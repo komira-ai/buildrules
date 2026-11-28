@@ -1,22 +1,22 @@
 """Black-box tests: packages put onto a base image, then a driver run in it, as one `buck2 test` target that runs on the farm (README.md).
 
-`blackbox_test(name, image, packages, driver)`: the image by digest, the packages (the service under test and every fake the test wants, each a pinned
-download or a package built in the same build), and the driver, the program run once the packages are on the image. The run is `blackbox_run run`
-(run.zig): it checks every pinned package, unpacks each package's files over the job's root in the order given, and runs the driver with that root as its
-one argument. Starting the service and the fakes, pointing one at the other, driving them and stopping them is the driver's. The test is the driver's
-status: a driver that fails is a red `buck2 test`.
+`blackbox_test(name, image, packages, driver, devices = [])`: the image by digest, the packages (the service under test and every fake the test wants,
+each a pinned download or a package built in the same build), the driver, the program run once the packages are on the image, and the devices its job
+is asked for (`fuse`: `/dev/fuse`, checks.bzl `DEVICES`). The run is `blackbox_run run` (run.zig): it checks every pinned package, unpacks each
+package's files over the job's root in the order given, and runs the driver with that root as its one argument. Starting the service and the fakes,
+pointing one at the other, driving them and stopping them is the driver's. The test is the driver's status: a driver that fails is a red `buck2 test`.
 
 The test carries its own executor (`test_executor`): the workers' property set (`[buildrules_re] linux_x86_64_properties`, every key, since an
-executor's properties replace the platform's) with `container-image` set to `image`, and the runner requires to be a farm job that received that image
-(farm.zig) and prints the job's action digest. It runs on a farm and nowhere else: in local mode the run fails, saying it is not a farm job. `buck2
-build` of the target runs nothing (a test target has no output); a check calls `buck2 test`.
+executor's properties replace the platform's) with `container-image` set to `image` and the properties of each device, and the runner requires to be
+a farm job that received that image (farm.zig) and prints the job's action digest. It runs on a farm and nowhere else: in local mode the run fails,
+saying it is not a farm job. `buck2 build` of the target runs nothing (a test target has no output); a check calls `buck2 test`.
 
 `farm_probe_test`: the toy that proved the mechanism. It passes only as a farm job whose frontend received exactly the workers' property set.
 """
 
 load("@buildrules//rules:platforms.bzl", "linux_x86_64_worker_properties", "worker_properties_missing")
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
-load(":checks.bzl", "candidate_keys", "check_candidate", "check_image", "check_pin", "executor_properties")
+load(":checks.bzl", "candidate_keys", "check_candidate", "check_devices", "check_image", "check_pin", "executor_properties")
 
 def test_executor(properties):
     """The executor of a test whose run goes to the farm with exactly `properties` (Buck2 replaces the execution platform's executor with it: nothing of
@@ -127,12 +127,14 @@ def blackbox_package(who, package, refuse = fail, config = None):
     check_pin(who, "a package", package["url"], package["sha256"], package["size"], refuse = refuse)
     return struct(pin = struct(url = package["url"], sha256 = package["sha256"], size = package["size"]), target = None)
 
-def blackbox_test(name, image, packages, driver, visibility = None):
+def blackbox_test(name, image, packages, driver, devices = [], visibility = None):
     """A `buck2 test` target that puts `packages` onto `image` and runs `driver` in it, on the farm (the module doc, README.md). `image` is by digest; each
     package is a pin (with an optional `candidate`) or a target label (`blackbox_package`); `driver` is a binary target, run with the root the packages
-    were put onto as its one argument, and the test is its status."""
+    were put onto as its one argument, and the test is its status. `devices` names the devices the job is asked for (`DEVICES` of checks.bzl: `fuse`),
+    each by its properties on the test's executor; none by default."""
     who = "//{}:{}".format(native.package_name(), name)
     check_image(who, image)
+    check_devices(who, devices)
     if type(packages) != "list" or not packages:
         fail("{}: `packages` must be a non-empty list: the service under test and the fakes the test wants".format(who))
     deps = []
@@ -154,7 +156,7 @@ def blackbox_test(name, image, packages, driver, visibility = None):
         packages = deps,
         pins = pins,
         driver = driver,
-        properties = executor_properties(props, image) if props else {},
+        properties = executor_properties(props, image, devices) if props else {},
         remote = props != None,
         visibility = visibility,
     )

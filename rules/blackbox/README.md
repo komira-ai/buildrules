@@ -30,6 +30,8 @@ blackbox_test(
     ],
     # The program run once the packages are on the image; the test is its status.
     driver = "//tests/blackbox:store_driver",
+    # The devices the job is asked for; none by default (below, "A FUSE mount").
+    devices = [],
 )
 ```
 
@@ -38,6 +40,7 @@ blackbox_test(
 | `image` | `[docker://]<repository>@sha256:<64 lower-case hex>`. A tag, alone or beside the digest, a missing or malformed digest, and a missing repository are refused when the BUCK file loads. |
 | `packages` | a non-empty list; no two may ship the same path. Each is a pin `{"url", "sha256", "size"}` (an https url, 64 lower-case hex digits, a positive length) with an optional `"candidate"`, or the label of a target whose output is a `.deb` built in the same build. The runner checks the size and sha256 of a pinned package again before it puts anything onto the image. |
 | `driver` | a binary target. It is run with one argument, the root the packages were put onto (`/` on a farm), and the test passes when it exits 0. |
+| `devices` | the devices the job is asked for, each named once: `fuse` (below). An unknown name is refused when the BUCK file loads. Default: none. |
 
 What a service is, its flags, which address each fake listens on, and starting and stopping them, are the driver's: the packages put the programs at
 their paths, and the driver runs them.
@@ -73,6 +76,30 @@ What a test can and cannot do today, as measured on the farm:
   may write it (it is the job's own copy), so a package's `/usr/bin/<name>` and `/etc/<name>` are where the package says.
 - Linux x86-64 only.
 - Loopback works and there is no other network.
+
+## A FUSE mount: `devices = ["fuse"]`
+
+A test whose service mounts a FUSE file system asks for the FUSE device with `devices = ["fuse"]`. The rule adds the property `fuse-jobs=true` to the
+test's executor: the job service's key for the FUSE device, which places the job only on a host that offers it and starts the job with `/dev/fuse`.
+A test without it has no `/dev/fuse`.
+
+The job stays an ordinary user, and the test needs no capability of the job: the driver makes a user namespace and a mount namespace of its own
+(`unshare(CLONE_NEWUSER | CLONE_NEWNS)`, its user and group mapped to 0 there), and the service it starts in them mounts with `mount(2)` and the `fd=`
+option naming the descriptor it opened on `/dev/fuse`. Linux lets a user namespace mount `fuse` (since 4.18); the mount, and every process that reads
+through it, live in those namespaces, and nothing outside sees it. Rules of that way:
+
+- The service opens `/dev/fuse` inside the user namespace that mounts: the kernel refuses an `fd=` opened in another (fs/fuse/inode.c, the check of
+  the `fd` option).
+- The setuid `fusermount3` is no way in a job: the job service starts every job with `no_new_privs`, so a set-uid bit gives nothing.
+- `user_id=` and `group_id=` name ids of the namespace (0 there). `allow_other` admits processes of that user namespace and of the ones below it.
+
+`//rules/blackbox/tests:fuse` is that test: toy-fuse (toy/fusefs.zig, a one-file file system speaking the kernel's protocol) mounted by its driver
+(toy/fuse_driver.zig), which reads the file through the mount, unmounts it and passes when toy-fuse exits 0.
+`//ci/faulty:blackbox_test_without_the_fuse_device` is the same test without `devices`, red by design: toy-fuse says `cannot open /dev/fuse`.
+
+What the farm gives today, as measured: the job makes its own namespaces and mounts in them (the driver's first step passes, as the job's ordinary
+user with no capability), and has no `/dev/fuse`. The frontend does not yet pass `fuse-jobs` on to the job service, and the job service's job API has
+no field yet to ask for the device, so `//rules/blackbox/tests:fuse` is red on the farm the way the test without `devices` is, until both carry it.
 
 An unset `[buildrules_re] linux_x86_64_properties` fails the target when it is analysed (the package still loads, so a query of it works).
 

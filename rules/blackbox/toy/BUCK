@@ -45,4 +45,29 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
+# The toy FUSE file system (fusefs.zig): one read-only file, served over the kernel's FUSE protocol by a program that mounts it with mount(2). Its package
+# is the service of the black-box test that mounts FUSE (rules/blackbox/tests, `fuse`).
+zig_exe(
+    name = "toy_fuse",
+    src = "fusefs.zig",
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+toy_package(
+    name = "toy_fuse_deb",
+    path = "usr/bin/toy-fuse",
+    program = ":toy_fuse",
+    visibility = ["PUBLIC"],
+)
+
+# The driver (fuse_driver.zig): in a user namespace and a mount namespace of its own, starts toy-fuse on an empty directory, reads its file through the
+# mount, unmounts it, and passes when the file read what toy-fuse serves. Red in a job that was not given `/dev/fuse`.
+zig_exe(
+    name = "toy_fuse_driver",
+    src = "fuse_driver.zig",
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
 scrub_files()

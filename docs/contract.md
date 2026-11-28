@@ -1305,17 +1305,19 @@ The tests: `rules/affected/tests` (the refusals, and the table cases that fail t
 `rules/blackbox` puts packages onto a base image and runs a driver in it, as one `buck2 test` target that runs on the farm. `rules/blackbox/README.md` is
 its full contract; this section is its summary.
 
-Load path: `load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")`. `blackbox_test(name, image, packages, driver, visibility = None)`. `image` is
-by digest only. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url", "sha256", "size"}` with an optional
-`"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all three or none; an empty one is refused), or
-a target label. `driver` is a binary target. The refusals are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a
-pin nor a label, a malformed pin or candidate) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`), each
-naming the target.
+Load path: `load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")`. `blackbox_test(name, image, packages, driver, devices = [], visibility =
+None)`. `image` is by digest only. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url", "sha256",
+"size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all three or
+none; an empty one is refused), or a target label. `driver` is a binary target. `devices` names the devices the job is asked for: `fuse` (`/dev/fuse`,
+asked for by the property `fuse-jobs=true`). The refusals are made when the BUCK file loads (the image, an empty `packages`, a package that is neither
+a pin nor a label, a malformed pin or candidate, a `devices` that is not a list of known names, each once) or when the target is analysed (in remote
+mode, an unset `[buildrules_re] linux_x86_64_properties`), each naming the target.
 
 The run is `blackbox_run run` (rules/blackbox): it requires to be a farm job that received the test's image, checks every pinned package, unpacks each
 package's files over the job's root without dpkg, and runs the driver with that root as its one argument. Its status is the test's: the driver's when it
 failed, 1 for anything else that failed, 2 for a wrong command line, 0 for a pass. What the service is, how it is started and pointed at its fakes, is
 the driver's.
 
-The test's `ExternalRunnerTestInfo.default_executor` is the workers' property set (every key, as Buck2 replaces the platform's executor with the test's)
-with `container-image` set to the image. It runs on a farm and nowhere else; `buck2 build` of it runs nothing, so a check calls `buck2 test`.
+The test's `ExternalRunnerTestInfo.default_executor` is the workers' property set (every key, as Buck2 replaces the platform's executor with the
+test's) with `container-image` set to the image and the properties of each device. It runs on a farm and nowhere else; `buck2 build` of it runs
+nothing, so a check calls `buck2 test`.

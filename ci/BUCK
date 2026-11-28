@@ -1276,6 +1276,7 @@ group(name = "all", deps = [
     "//rules/blackbox:blackbox_run",
     "//rules/blackbox:blackbox_exe_test",
     "//rules/blackbox/tests:farm_probe",
+    "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
     "//ci/blackbox_candidate:released_package",
     "//rules/toolbox:linux_aarch64_is_aarch64_linux_musl",

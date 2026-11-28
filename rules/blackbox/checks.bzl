@@ -62,9 +62,32 @@ def check_candidate(who, candidate, values, refuse = fail):
     check_pin(who, "the candidate package (`-c blackbox.{}_*`)".format(candidate), url, sha256, size, refuse = refuse)
     return struct(url = url, sha256 = sha256, size = size)
 
-def executor_properties(base, image):
+# The devices a test may ask its farm job for (`blackbox_test(devices = [...])`), and the properties each adds to the test's executor. `fuse`: the job
+# service's FUSE device (`/dev/fuse`), asked for by its capability key `fuse-jobs`, which places the job on a host that offers the device and no other.
+DEVICES = {
+    "fuse": {"fuse-jobs": "true"},
+}
+
+def check_devices(who, devices, refuse = fail):
+    """`devices`: a list of the names of `DEVICES`, each at most once. An unknown name is refused: a test that asks for a device the farm does not give
+    must not run without it, and a misspelt one must not pass as no request."""
+    if type(devices) != "list":
+        refuse("{}: `devices` must be a list of device names (one of: {}), got {}".format(who, ", ".join(sorted(DEVICES.keys())), repr(devices)))
+        return
+    seen = []
+    for device in devices:
+        if type(device) != "string" or device not in DEVICES:
+            refuse("{}: `devices`: {} is not a device a blackbox test can ask for (one of: {})".format(who, repr(device), ", ".join(sorted(DEVICES.keys()))))
+        elif device in seen:
+            refuse("{}: `devices` names {} twice".format(who, repr(device)))
+        else:
+            seen.append(device)
+
+def executor_properties(base, image, devices = []):
     """The property set a blackbox test is sent to the farm with: the workers' own (`base`, which the test's executor replaces whole, so every key of it
-    is repeated) with `container-image` set to the test's image."""
+    is repeated) with `container-image` set to the test's image, and the properties of each of `devices` (`DEVICES`)."""
     props = dict(base)
     props["container-image"] = image if image.startswith("docker://") else "docker://" + image
+    for device in devices:
+        props.update(DEVICES[device])
     return props
