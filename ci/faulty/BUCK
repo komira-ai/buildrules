@@ -813,4 +813,13 @@ blackbox_test(
     driver = "//rules/blackbox/toy:toy_driver_wrong",
 )
 
+# The black-box test that mounts FUSE (//rules/blackbox/tests:fuse) without asking for the device: red by design when `buck2 test` runs it, since its job
+# has no `/dev/fuse` (toy-fuse says so: `cannot open /dev/fuse`). (Control: //rules/blackbox/tests:fuse, the same test with `devices = ["fuse"]`.)
+blackbox_test(
+    name = "blackbox_test_without_the_fuse_device",
+    image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
+    packages = ["//rules/blackbox/toy:toy_fuse_deb"],
+    driver = "//rules/blackbox/toy:toy_fuse_driver",
+)
+
 scrub_files()

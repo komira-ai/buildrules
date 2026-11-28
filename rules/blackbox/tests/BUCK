@@ -1,8 +1,8 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The blackbox rule (rules/blackbox/README.md): the toy that proved a test can carry its own executor, the toy service and its fake run as a black-box
-# test, and every
-# refusal of the rule's checks as analysis tests (rules/rust/refusal.bzl), each beside the accepted form so a check that refuses everything is red too.
-load("//rules/blackbox:checks.bzl", "check_candidate", "check_image", "check_pin", "executor_properties")
+# test, the toy FUSE file system mounted by a test that asks for the FUSE device, and every refusal of the rule's checks as analysis tests
+# (rules/rust/refusal.bzl), each beside the accepted form so a check that refuses everything is red too.
+load("//rules/blackbox:checks.bzl", "check_candidate", "check_devices", "check_image", "check_pin", "executor_properties")
 load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "farm_probe_test")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
@@ -23,6 +23,18 @@ blackbox_test(
     image = UBUNTU,
     packages = ["//rules/blackbox/toy:toy_service_deb", "//rules/blackbox/toy:toy_fake_deb"],
     driver = "//rules/blackbox/toy:toy_driver",
+    visibility = ["PUBLIC"],
+)
+
+# The toy FUSE file system (../toy, fusefs.zig) as a black-box test that asks for the FUSE device: the driver, as the job's ordinary user with no
+# capability, makes a user namespace and a mount namespace of its own, mounts toy-fuse on an empty directory, reads its one file through the mount, and
+# unmounts it. The same test without `devices` is red by design (ci/faulty, `blackbox_test_without_the_fuse_device`): its job has no `/dev/fuse`.
+blackbox_test(
+    name = "fuse",
+    image = UBUNTU,
+    packages = ["//rules/blackbox/toy:toy_fuse_deb"],
+    driver = "//rules/blackbox/toy:toy_fuse_driver",
+    devices = ["fuse"],
     visibility = ["PUBLIC"],
 )
 
@@ -72,11 +84,23 @@ _ALL.append(refuses("candidate_with_a_bad_name_is_refused", check_candidate, [_W
 _ALL.append(refuses("package_pin_with_another_key_is_refused", blackbox_package, [_WHO, {"url": _URL, "sha256": _SHA, "size": 1, "service": "usr/bin/svc"}], ["must be a pin with the keys url, sha256 and size"]))
 _ALL.append(refuses("package_that_is_a_list_is_refused", blackbox_package, [_WHO, [_URL]], ["must be a pin with the keys url, sha256 and size"]))
 
+# The devices: a list of known names, each once.
+_ALL.append(accepts("devices_none_is_accepted", check_devices, [_WHO, []]))
+_ALL.append(accepts("devices_fuse_is_accepted", check_devices, [_WHO, ["fuse"]]))
+_ALL.append(refuses("devices_unknown_is_refused", check_devices, [_WHO, ["gpu"]], ["//pkg:svc_blackbox", "`devices`: \"gpu\" is not a device a blackbox test can ask for (one of: fuse)"]))
+_ALL.append(refuses("devices_misspelt_is_refused", check_devices, [_WHO, ["FUSE"]], ["\"FUSE\" is not a device a blackbox test can ask for"]))
+_ALL.append(refuses("devices_named_twice_is_refused", check_devices, [_WHO, ["fuse", "fuse"]], ["`devices` names \"fuse\" twice"]))
+_ALL.append(refuses("devices_not_a_list_is_refused", check_devices, [_WHO, "fuse"], ["`devices` must be a list of device names (one of: fuse), got \"fuse\""]))
+_ALL.append(refuses("devices_not_a_string_is_refused", check_devices, [_WHO, [1]], ["1 is not a device a blackbox test can ask for"]))
+
 # What is not a refusal: the values themselves.
 [fail("{}: got {}, want {}".format(what, got, want)) for what, got, want in [
     # The test's executor repeats every key of the workers' set (an executor's properties replace the platform's) and sets the image.
     ("executor properties", executor_properties({"OSFamily": "Linux", "ISA": "x86-64", "container-image": "docker://base@" + _DIGEST}, "svc@" + _DIGEST), {"OSFamily": "Linux", "ISA": "x86-64", "container-image": "docker://svc@" + _DIGEST}),
     ("executor properties of an image with its scheme", executor_properties({}, "docker://svc@" + _DIGEST), {"container-image": "docker://svc@" + _DIGEST}),
+    # A device adds its properties to the workers' set; none adds nothing.
+    ("executor properties with the fuse device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, ["fuse"]), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST, "fuse-jobs": "true"}),
+    ("executor properties with no device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, []), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST}),
 ] if got != want]
 
 group(name = "all", deps = _ALL, visibility = ["PUBLIC"])
