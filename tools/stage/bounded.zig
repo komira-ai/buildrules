@@ -8,7 +8,7 @@
 //! Progress is what the command writes: a line whose text, after a leading `[time] ` stamp, differs from the line before it on the same stream. buck2's
 //! console repeats one stamped `Waiting on ...` line every few seconds while nothing changes, so a build whose actions finish, start or are counted
 //! again moves, and one that waits on the same action with nothing else changing does not. A line that says the action waits in the farm's queue
-//! (buck2's `[re_queued]`) is progress even when it repeats: the farm answers and holds the action, and a full farm can hold it for longer than
+//! (buck2's `[re_queued]`, with or without a reason in parentheses) is progress even when it repeats: the farm answers and holds the action, and a full farm can hold it for longer than
 //! `quiet_ms` (a cold beta's chain of actions, each queued behind a busy farm). The deadline bounds that wait.
 //!
 //! Why: a build on a farm whose connection stops answering waits without end. Without a bound the step ran in silence until the job's own timeout,
@@ -72,8 +72,9 @@ pub fn content(line: []const u8) []const u8 {
     return line[close + 2 ..];
 }
 
-/// buck2's word for an action the farm holds in its queue.
-pub const queued_marker = "[re_queued]";
+/// How buck2's console marks an action the farm holds in its queue: `[re_queued]`, or with the reason it gives (`[re_queued(no_workers)]`,
+/// `[re_queued(over_quota: ...)]`, `[re_queued(waiting_on_deps)]`).
+pub const queued_marker = "[re_queued";
 
 /// Whether `line`, written after `prev` on the same stream, shows progress (the file's header).
 pub fn moved(prev: []const u8, line: []const u8) bool {
@@ -273,7 +274,7 @@ test "a quiet command is stopped at the quiet bound exactly, and not a reading b
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const cwd = try tmp.dir.realpathAlloc(a, ".");
-    // a clock that starts late: the limit is counted from the start of the command, and a reading at the limit stops it
+    // a clock that starts late: the quiet bound is counted from the start of a command that writes nothing, and a reading at the bound stops it
     var clk = Readings{ .at = &.{ 1000 * min, 1029 * min, 1030 * min, 1031 * min } };
     const r = try run(a, &.{ "sleep", "100000" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 60 * min }, clk.clock(), &log.writer);
     try t.expectEqual(@as(?u64, 30 * min), r.stopped_ms);
@@ -291,7 +292,7 @@ test "the stop reaches the processes the command started, so the streams close a
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const cwd = try tmp.dir.realpathAlloc(a, ".");
-    // `time` starts `sleep` as its child and waits for it; both hold the streams. The clock stays at the limit, so the wait after the stop ends
+    // `time` starts `sleep` as its child and waits for it; both hold the streams. The clock stays at the quiet bound, so the wait after the stop ends
     // only when the streams close: were `sleep` left alive, it would hold them, and this case would not finish.
     var clk = Readings{ .at = &.{ 0, 30 * min } };
     const r = try run(a, &.{ "time", "sleep", "100000" }, cwd, &env, bounds, clk.clock(), &log.writer);
@@ -318,7 +319,8 @@ test "a command that exited while a process it left behind holds its streams kee
 }
 
 // The three cases below run a busybox shell that writes one line after another as fast as it can, so each reading of the clock finds new whole lines.
-// Every pair of readings is under the quiet bound but the first and the last, so a command is stopped for quiet only when what it wrote did not move.
+// In the first case no two readings in a row are as far apart as the quiet bound, so nothing can stop it but the deadline. The other two each have one
+// gap of about 40 minutes, so whether they are stopped for quiet there depends only on whether what they wrote moved.
 
 // Catches: a build whose actions keep finishing stopped as hung once it has run for the quiet bound, or never stopped at all.
 test "a command whose lines keep changing is not stopped for quiet, and is stopped at the deadline" {
@@ -377,6 +379,8 @@ test "a line's text is what follows its stamp, and a queued action moves even wh
     try t.expect(!moved("[1] Waiting on //:a [re_execute]", "[2] Waiting on //:a [re_execute]"));
     try t.expect(moved("[1] Waiting on //:a, and 3 other actions", "[2] Waiting on //:a, and 2 other actions"));
     try t.expect(moved("[1] Waiting on //:a [re_queued]", "[2] Waiting on //:a [re_queued]"));
+    try t.expect(moved("[1] Waiting on //:a [re_queued(no_workers)]", "[2] Waiting on //:a [re_queued(no_workers)]"));
+    try t.expect(moved("[1] Waiting on //:a [re_queued(over_quota: cpu)]", "[2] Waiting on //:a [re_queued(over_quota: cpu)]"));
     try t.expect(moved("", "first line"));
     try t.expect(!moved("", ""));
 }

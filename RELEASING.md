@@ -597,7 +597,7 @@ A farm build whose connection stopped answering can wait without end: buck2 neit
 
 - **No progress for 30 minutes.** Progress is what the command writes: a line whose text, after a leading `[time] ` stamp, differs from the line before it on the same stream. buck2 repeats one stamped
   `Waiting on ...` line every few seconds while nothing changes, so a build whose actions finish, start or are counted again moves, and one stuck on the same action does not. A line that says the
-  action waits in the farm's queue (buck2's `[re_queued]`) is progress even when it repeats: on a busy farm each action of a cold build's chain can wait 15 minutes or more there.
+  action waits in the farm's queue (buck2's `[re_queued]`, with or without a reason such as `(no_workers)`) is progress even when it repeats: on a busy farm each action of a cold build's chain can wait 15 minutes or more there.
 - **The deadline.** 90 minutes for one command, progress or not. It leaves room inside the beta job's 120 for the steps before the build, and inside gamma's 240 for a cut build and its one rerun.
 - **On the way.** Every 5 minutes a line on stdout says the command is still running and when it is stopped, so the log of a quiet build shows it is alive.
 - **The end of a command** is its own exit. A process it left behind that still holds its output (a daemon that kept it) is waited for 10 seconds at most, and the
