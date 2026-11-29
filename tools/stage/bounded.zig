@@ -318,7 +318,8 @@ test "a command that exited while a process it left behind holds its streams kee
     try t.expectEqualStrings("", log.written());
 }
 
-// The three cases below run a busybox shell that writes one line after another as fast as it can, so each reading of the clock finds new whole lines.
+// The three cases below run a program that writes one line after another as fast as it can (`seq`, `yes`), so each reading of the clock finds new
+// whole lines.
 // In the first case no two readings in a row are as far apart as the quiet bound, so nothing can stop it but the deadline. The other two each have one
 // gap of about 40 minutes, so whether they are stopped for quiet there depends only on whether what they wrote moved.
 
@@ -333,12 +334,13 @@ test "a command whose lines keep changing is not stopped for quiet, and is stopp
     defer tmp.cleanup();
     const cwd = try tmp.dir.realpathAlloc(a, ".");
     var clk = Readings{ .at = &.{ 0, 10 * min, 20 * min, 40 * min, 60 * min, 80 * min, 95 * min } };
-    const r = try run(a, &.{ "sh", "-c", "i=0; while :; do i=$((i+1)); echo \"[t] Waiting on //:a, and $i other actions\" >&2; done" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
+    const r = try run(a, &.{ "seq", "1", "1000000000" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
     try t.expectEqual(@as(?u64, 95 * min), r.stopped_ms);
     try t.expectEqual(@as(?u64, null), r.quiet_ms);
 }
 
-// Catches: a build stuck on one action (the same line again and again, a fresh stamp each time) taken for one that moves, and so left to the deadline.
+// Catches: a build stuck on one action (the same line again and again) taken for one that moves, and so left to the deadline. That a fresh stamp does
+// not make a repeat move is held by the case on `content` and `moved` below.
 test "a command that writes the same line again is stopped for no progress before the deadline" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -349,7 +351,7 @@ test "a command that writes the same line again is stopped for no progress befor
     defer tmp.cleanup();
     const cwd = try tmp.dir.realpathAlloc(a, ".");
     var clk = Readings{ .at = &.{ 0, 1, 2, 3, 40 * min, 80 * min } };
-    const r = try run(a, &.{ "sh", "-c", "i=0; while :; do i=$((i+1)); echo \"[$i] Waiting on //:a -- zig_build_exe [re_execute]\"; done" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
+    const r = try run(a, &.{ "yes", "[1] Waiting on //:a -- zig_build_exe [re_execute]" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
     try t.expect(r.quiet_ms.? >= 30 * min);
     try t.expect(r.stopped_ms.? < 90 * min);
 }
@@ -365,7 +367,7 @@ test "a command waiting on an action the farm holds in its queue is not stopped 
     defer tmp.cleanup();
     const cwd = try tmp.dir.realpathAlloc(a, ".");
     var clk = Readings{ .at = &.{ 0, 1, 2, 40 * min, 80 * min, 95 * min } };
-    const r = try run(a, &.{ "sh", "-c", "while :; do echo \"[t] Waiting on //:a -- zig_build_exe [re_queued]\" >&2; done" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
+    const r = try run(a, &.{ "yes", "[1] Waiting on //:a -- zig_build_exe [re_queued]" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
     try t.expectEqual(@as(?u64, 95 * min), r.stopped_ms);
     try t.expectEqual(@as(?u64, null), r.quiet_ms);
 }
