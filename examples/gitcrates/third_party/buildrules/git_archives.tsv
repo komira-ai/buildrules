@@ -1,2 +1,3 @@
 # repository commit sha256 bytes top-directory; each archive was compared with cargo's checkout of the commit by `buildrules sync`
 github.com/dtolnay/thiserror 95a512669395f30cf9ae10343149726c0563ed76 5ee508c05307067f105be08305f58958268f7a51f0b5c259db33a07febfdbfe9 43994 thiserror-95a512669395f30cf9ae10343149726c0563ed76
+github.com/serde-rs/serde a866b336f14aa57a07f0d0be9f8762746e64ecb4 5da4fcd61246b68b36731a1b274ed79ed9d75377bb132a7adafc458a2010f218 202505 serde-a866b336f14aa57a07f0d0be9f8762746e64ecb4

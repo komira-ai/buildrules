@@ -6,6 +6,7 @@ members = ["crates/gdemo"]
 # Every external dependency is declared once, here; members name it with `workspace = true`. thiserror comes from its git repository,
 # pinned by commit (a branch, a tag or a short rev is refused by `buildrules sync`).
 [workspace.dependencies]
+serde_derive = { git = "https://github.com/serde-rs/serde", rev = "a866b336f14aa57a07f0d0be9f8762746e64ecb4" }
 thiserror = { git = "https://github.com/dtolnay/thiserror", rev = "95a512669395f30cf9ae10343149726c0563ed76" }
 
 [workspace.metadata.buildrules]

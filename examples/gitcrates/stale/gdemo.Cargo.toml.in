@@ -10,6 +10,7 @@ publish = false
 # the commit, pinned by the sha256 and size in third_party/buildrules/git_archives.tsv.
 [dependencies]
 fnv.workspace = true
+serde_derive.workspace = true
 thiserror.workspace = true
 
 [package.metadata.buildrules]

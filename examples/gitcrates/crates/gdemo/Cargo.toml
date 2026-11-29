@@ -9,6 +9,7 @@ publish = false
 # proc-macro thiserror-impl in impl/, which takes proc-macro2, quote and syn from crates.io. Both are built from GitHub's archive of
 # the commit, pinned by the sha256 and size in third_party/buildrules/git_archives.tsv.
 [dependencies]
+serde_derive.workspace = true
 thiserror.workspace = true
 
 [package.metadata.buildrules]
