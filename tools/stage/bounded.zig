@@ -1,18 +1,19 @@
 //! The real runner of the commands a stage starts (stage.zig `realRun`): each one in a process group of its own, both streams collected, and two bounds
-//! on how long it may run. A command that has shown no progress for `quiet_ms` is stopped, and so is one still running at `deadline_ms`, progress or not.
-//! A stopped command is stopped with its process group (a `buildrules sync` and the buck2 client it started; a buck2 daemon has left the group and is
-//! ended with the job). Its `Out` says how long it had run (`stopped_ms`) and, when it was stopped for showing no progress, for how long
-//! (`quiet_ms`); `Io.run` turns that into `error.CommandHung` with a line naming the command. While a command runs, a line says so each time `note_ms`
-//! more has passed, so a job's log shows that a quiet command is still running.
+//! on how long it may run. A command that has shown no progress for `quiet_ms` is stopped, and so is one still running at `deadline_ms` (what is left
+//! of the stage's budget, stage.zig), progress or not. A stopped command is stopped with its process group (a `buildrules sync` and the buck2 client it
+//! started; a buck2 daemon has left the group and is ended with the job). Its `Out` says how long it had run (`stopped_ms`) and, when it was stopped
+//! for showing no progress, for how long (`quiet_ms`); `Io.run` turns that into `error.CommandHung` with a line naming the command. While a command
+//! runs, a line says so each time `note_ms` more has passed, so a job's log shows that a quiet command is still running.
 //!
-//! Progress is what the command writes: a line whose text, after a leading `[time] ` stamp, differs from the line before it on the same stream. buck2's
-//! console repeats one stamped `Waiting on ...` line every few seconds while nothing changes, so a build whose actions finish, start or are counted
-//! again moves, and one that waits on the same action with nothing else changing does not. A line that says the action waits in the farm's queue
-//! (buck2's `[re_queued]`, with or without a reason in parentheses) is progress even when it repeats: the farm answers and holds the action, and a full farm can hold it for longer than
-//! `quiet_ms` (a cold beta's chain of actions, each queued behind a busy farm). The deadline bounds that wait.
+//! Progress is an action finishing. A buck2 build the stage starts runs with `-v 2`, and its console then writes `N / M: <action>` to stderr as each
+//! action ends, N the actions finished so far. A command moves when that N rises above the most it has written. Nothing else moves it: not a
+//! repeated `Waiting on ...` line, not an action buck2 says is waiting in the farm's queue (`[re_queued]`, which is also what an action the farm
+//! re-queues without end looks like), and not the `and N other actions` count, which rises and falls as actions start. A command that writes no
+//! such line (a clone, a `buildrules` step) shows no progress, so it has the quiet bound alone.
 //!
-//! Why: a build on a farm whose connection stops answering waits without end. Without a bound the step ran in silence until the job's own timeout,
-//! or until the hosted runner was lost and the log with it. A bound on time alone stopped builds that were moving, only slowly.
+//! Why: a build on a farm whose connection stops answering, or whose action the farm never runs, waits without end. Without a bound the step ran
+//! until the job's own timeout, and GitHub ended the runner with the log lost. A bound on one command's time alone stopped builds whose actions were
+//! still finishing, only slowly.
 //!
 //! The end of a command is its own exit, not the end of its streams: a process it left behind that still holds them is waited for `drain_ms` at
 //! most, and the command keeps its own status.
@@ -39,7 +40,7 @@ pub const Clock = struct {
     ctx: *anyopaque,
     now_fn: *const fn (ctx: *anyopaque) u64,
 
-    fn now(self: Clock) u64 {
+    pub fn now(self: Clock) u64 {
         return self.now_fn(self.ctx);
     }
 };
@@ -65,38 +66,40 @@ fn codeOf(status: u32) u8 {
     return if (posix.W.IFEXITED(status)) posix.W.EXITSTATUS(status) else 255;
 }
 
-/// The text of a line without the `[time] ` stamp buck2's console puts before it: two lines that differ only in the stamp say the same.
+/// The text of a line without the `[time] ` stamp buck2's console puts before it.
 pub fn content(line: []const u8) []const u8 {
     if (line.len == 0 or line[0] != '[') return line;
     const close = std.mem.indexOf(u8, line, "] ") orelse return line;
     return line[close + 2 ..];
 }
 
-/// How buck2's console marks an action the farm holds in its queue: `[re_queued]`, or with the reason it gives (`[re_queued(no_workers)]`,
-/// `[re_queued(over_quota: ...)]`, `[re_queued(waiting_on_deps)]`).
-pub const queued_marker = "[re_queued";
-
-/// Whether `line`, written after `prev` on the same stream, shows progress (the file's header).
-pub fn moved(prev: []const u8, line: []const u8) bool {
-    if (std.mem.indexOf(u8, line, queued_marker) != null) return true;
-    return !std.mem.eql(u8, content(prev), content(line));
+/// The N of a buck2 line `N / M: <action>` (the actions finished so far, written as one ends), or null for any other line.
+pub fn finished(line: []const u8) ?u64 {
+    const text = content(line);
+    const slash = std.mem.indexOf(u8, text, " / ") orelse return null;
+    const n = std.fmt.parseInt(u64, text[0..slash], 10) catch return null;
+    const rest = text[slash + 3 ..];
+    const colon = std.mem.indexOf(u8, rest, ": ") orelse return null;
+    _ = std.fmt.parseInt(u64, rest[0..colon], 10) catch return null;
+    return n;
 }
 
-/// What has been judged of one stream: how far it was read for whole lines, and where the last whole line lies (offsets into what the stream wrote,
-/// which is kept whole until the command ends).
+/// What has been judged of one stream: how far it was read for whole lines (an offset into what the stream wrote, which is kept whole until the
+/// command ends).
 const Seen = struct {
     scanned: usize = 0,
-    prev_start: usize = 0,
-    prev_end: usize = 0,
 
-    /// Judges the whole lines `text` holds past what was read before; true when one of them moved.
-    fn judge(self: *Seen, text: []const u8) bool {
+    /// Judges the whole lines `text` holds past what was read before against `most`, the most actions any line has said were finished; true
+    /// when one says more, and `most` is then that number.
+    fn judge(self: *Seen, text: []const u8, most: *u64) bool {
         var any = false;
         while (std.mem.indexOfScalarPos(u8, text, self.scanned, '\n')) |nl| {
-            const line = std.mem.trimRight(u8, text[self.scanned..nl], "\r");
-            if (moved(text[self.prev_start..self.prev_end], line)) any = true;
-            self.prev_start = self.scanned;
-            self.prev_end = self.scanned + line.len;
+            if (finished(std.mem.trimRight(u8, text[self.scanned..nl], "\r"))) |n| {
+                if (n > most.*) {
+                    most.* = n;
+                    any = true;
+                }
+            }
             self.scanned = nl + 1;
         }
         return any;
@@ -129,6 +132,7 @@ pub fn run(a: std.mem.Allocator, argv: []const []const u8, cwd: []const u8, env:
     var last_moved = start;
     var seen_out = Seen{};
     var seen_err = Seen{};
+    var most: u64 = 0;
     var stopped_ms: ?u64 = null;
     var quiet_ms: ?u64 = null;
     // When the command exited or was stopped: from then on only the drain runs.
@@ -148,8 +152,8 @@ pub fn run(a: std.mem.Allocator, argv: []const []const u8, cwd: []const u8, env:
             if (now -| at >= limit.drain_ms) break;
             continue;
         }
-        const out_moved = seen_out.judge(poller.reader(.stdout).buffered());
-        const err_moved = seen_err.judge(poller.reader(.stderr).buffered());
+        const out_moved = seen_out.judge(poller.reader(.stdout).buffered(), &most);
+        const err_moved = seen_err.judge(poller.reader(.stderr).buffered(), &most);
         if (out_moved or err_moved) last_moved = now;
         const ran = now -| start;
         const quiet = now -| last_moved;
@@ -161,7 +165,7 @@ pub fn run(a: std.mem.Allocator, argv: []const []const u8, cwd: []const u8, env:
             continue;
         }
         if (now >= next_note) {
-            try log.print("stage: `{s}` is still running after {d} min; it is stopped after {d} min with no progress, or at {d} min\n", .{ std.fs.path.basename(argv[0]), ran / std.time.ms_per_min, limit.quiet_ms / std.time.ms_per_min, limit.deadline_ms / std.time.ms_per_min });
+            try log.print("stage: `{s}` is still running after {d} min; it is stopped after {d} min with no action finished, or at {d} min\n", .{ std.fs.path.basename(argv[0]), ran / std.time.ms_per_min, limit.quiet_ms / std.time.ms_per_min, limit.deadline_ms / std.time.ms_per_min });
             try log.flush();
             next_note = now +| limit.note_ms;
         }
@@ -258,8 +262,8 @@ test "a command that writes nothing for the quiet bound is stopped, with how lon
     try t.expectEqual(@as(?u64, 31 * min), r.quiet_ms);
     try t.expectEqual(@as(u8, 255), r.code);
     try t.expectEqualStrings(
-        "stage: `sleep` is still running after 5 min; it is stopped after 30 min with no progress, or at 90 min\n" ++
-            "stage: `sleep` is still running after 10 min; it is stopped after 30 min with no progress, or at 90 min\n",
+        "stage: `sleep` is still running after 5 min; it is stopped after 30 min with no action finished, or at 90 min\n" ++
+            "stage: `sleep` is still running after 10 min; it is stopped after 30 min with no action finished, or at 90 min\n",
         log.written(),
     );
 }
@@ -280,6 +284,22 @@ test "a quiet command is stopped at the quiet bound exactly, and not a reading b
     try t.expectEqual(@as(?u64, 30 * min), r.stopped_ms);
     try t.expectEqual(@as(?u64, 30 * min), r.quiet_ms);
     try t.expectEqualStrings("", log.written());
+}
+
+// Catches: a command started after the stage's budget was spent (a deadline of nothing) run anyway, or stopped as quiet rather than by the budget.
+test "a command with no deadline left is stopped at its first reading, by the deadline" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var env = try testEnv(a);
+    var log = std.Io.Writer.Allocating.init(a);
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const cwd = try tmp.dir.realpathAlloc(a, ".");
+    var clk = Readings{ .at = &.{ 7 * min, 7 * min } };
+    const r = try run(a, &.{ "sleep", "100000" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 0, .note_ms = 5 * min }, clk.clock(), &log.writer);
+    try t.expectEqual(@as(?u64, 0), r.stopped_ms);
+    try t.expectEqual(@as(?u64, null), r.quiet_ms);
 }
 
 // Catches: the stop reaching the command but not what it started (a `buildrules sync` and the buck2 under it).
@@ -318,13 +338,13 @@ test "a command that exited while a process it left behind holds its streams kee
     try t.expectEqualStrings("", log.written());
 }
 
-// The three cases below run a program that writes one line after another as fast as it can (`seq`, `yes`), so each reading of the clock finds new
-// whole lines.
-// In the first case no two readings in a row are as far apart as the quiet bound, so nothing can stop it but the deadline. The other two each have one
-// gap of about 40 minutes, so whether they are stopped for quiet there depends only on whether what they wrote moved.
+// The four cases below run a program that writes one line after another as fast as it can (`seq`, `yes`), so each reading of the clock finds new whole
+// lines. `seq -s SEP` puts SEP between its numbers, which makes each number the start of a line. In the first case no two readings in a row are as far
+// apart as the quiet bound, so nothing can stop it but the deadline. The other three each have one gap of about 40 minutes, so whether they are
+// stopped for quiet there depends only on whether what they wrote said more actions had finished.
 
 // Catches: a build whose actions keep finishing stopped as hung once it has run for the quiet bound, or never stopped at all.
-test "a command whose lines keep changing is not stopped for quiet, and is stopped at the deadline" {
+test "a command whose finished actions keep rising is not stopped for quiet, and is stopped at the deadline" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -334,14 +354,13 @@ test "a command whose lines keep changing is not stopped for quiet, and is stopp
     defer tmp.cleanup();
     const cwd = try tmp.dir.realpathAlloc(a, ".");
     var clk = Readings{ .at = &.{ 0, 10 * min, 20 * min, 40 * min, 60 * min, 80 * min, 95 * min } };
-    const r = try run(a, &.{ "seq", "1", "1000000000" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
+    const r = try run(a, &.{ "seq", "-s", " / 1000000000: //:a\n", "1", "1000000000" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
     try t.expectEqual(@as(?u64, 95 * min), r.stopped_ms);
     try t.expectEqual(@as(?u64, null), r.quiet_ms);
 }
 
-// Catches: a build stuck on one action (the same line again and again) taken for one that moves, and so left to the deadline. That a fresh stamp does
-// not make a repeat move is held by the case on `content` and `moved` below.
-test "a command that writes the same line again is stopped for no progress before the deadline" {
+// Catches: a build stuck on one action, whose console says the same count again and again, taken for one that moves and left to the deadline.
+test "a command that says the same number of finished actions again is stopped for no progress before the deadline" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -351,13 +370,14 @@ test "a command that writes the same line again is stopped for no progress befor
     defer tmp.cleanup();
     const cwd = try tmp.dir.realpathAlloc(a, ".");
     var clk = Readings{ .at = &.{ 0, 1, 2, 3, 40 * min, 80 * min } };
-    const r = try run(a, &.{ "yes", "[1] Waiting on //:a -- zig_build_exe [re_execute]" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
+    const r = try run(a, &.{ "yes", "[1] 3 / 9: //:a" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
     try t.expect(r.quiet_ms.? >= 30 * min);
     try t.expect(r.stopped_ms.? < 90 * min);
 }
 
-// Catches: an action the farm holds in its queue (buck2's `[re_queued]`, the same line for as long as the queue holds it) stopped as hung.
-test "a command waiting on an action the farm holds in its queue is not stopped for quiet, only at the deadline" {
+// Catches: an action the farm re-queues without end (buck2's `[re_queued]`, the same line for as long as it lasts) taken for progress and left to
+// the deadline: the hang the stage was stopped for.
+test "a command waiting on an action buck2 says is queued, with nothing finishing, is stopped for no progress" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -368,32 +388,53 @@ test "a command waiting on an action the farm holds in its queue is not stopped 
     const cwd = try tmp.dir.realpathAlloc(a, ".");
     var clk = Readings{ .at = &.{ 0, 1, 2, 40 * min, 80 * min, 95 * min } };
     const r = try run(a, &.{ "yes", "[1] Waiting on //:a -- zig_build_exe [re_queued]" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
-    try t.expectEqual(@as(?u64, 95 * min), r.stopped_ms);
-    try t.expectEqual(@as(?u64, null), r.quiet_ms);
+    try t.expect(r.quiet_ms.? >= 30 * min);
+    try t.expect(r.stopped_ms.? < 90 * min);
 }
 
-// Catches: the stamp read as part of what a line says (every repeat would look like progress), or a line that merely looks stamped cut short.
-test "a line's text is what follows its stamp, and a queued action moves even when its line repeats" {
+// Catches: the `and N other actions` count of a waiting line, which changes as actions start, read as actions finishing.
+test "a waiting line whose count of other actions changes is not progress" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var env = try testEnv(a);
+    var log = std.Io.Writer.Allocating.init(a);
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const cwd = try tmp.dir.realpathAlloc(a, ".");
+    var clk = Readings{ .at = &.{ 0, 1, 2, 40 * min, 80 * min, 95 * min } };
+    const r = try run(a, &.{ "seq", "-s", " other actions\n[1] Waiting on //:a -- zig_build_exe [re_execute], and ", "1", "1000000000" }, cwd, &env, .{ .quiet_ms = 30 * min, .deadline_ms = 90 * min, .note_ms = 600 * min }, clk.clock(), &log.writer);
+    try t.expect(r.quiet_ms.? >= 30 * min);
+    try t.expect(r.stopped_ms.? < 90 * min);
+}
+
+// Catches: a line other than buck2's `N / M: <action>` read as a count, the stamp left in front of it, or N taken from the wrong side of the slash.
+test "the finished count is the N of a line `N / M: action`, after any stamp, and no other line has one" {
+    try t.expectEqual(@as(?u64, 12), finished("[2026-11-29T13:21:17.951+00:00] 12 / 40: buildrules//rules/toolbox:toolbox (zig_build_exe)"));
+    try t.expectEqual(@as(?u64, 3), finished("3 / 9: //:a"));
+    try t.expectEqual(@as(?u64, null), finished("[1] Waiting on //:a -- zig_build_exe [re_queued], and 3 other actions"));
+    try t.expectEqual(@as(?u64, null), finished("[1] Commands: 9 (cached: 4, remote: 5, local: 0)"));
+    try t.expectEqual(@as(?u64, null), finished("x / 9: //:a"));
+    try t.expectEqual(@as(?u64, null), finished("3 / y: //:a"));
+    try t.expectEqual(@as(?u64, null), finished("3 / 9 //:a"));
     try t.expectEqualStrings("Waiting on //:a", content("[2026-11-29T13:21:17.951+00:00] Waiting on //:a"));
     try t.expectEqualStrings("plain line", content("plain line"));
     try t.expectEqualStrings("[no close", content("[no close"));
     try t.expectEqualStrings("", content(""));
-    try t.expect(!moved("[1] Waiting on //:a [re_execute]", "[2] Waiting on //:a [re_execute]"));
-    try t.expect(moved("[1] Waiting on //:a, and 3 other actions", "[2] Waiting on //:a, and 2 other actions"));
-    try t.expect(moved("[1] Waiting on //:a [re_queued]", "[2] Waiting on //:a [re_queued]"));
-    try t.expect(moved("[1] Waiting on //:a [re_queued(no_workers)]", "[2] Waiting on //:a [re_queued(no_workers)]"));
-    try t.expect(moved("[1] Waiting on //:a [re_queued(over_quota: cpu)]", "[2] Waiting on //:a [re_queued(over_quota: cpu)]"));
-    try t.expect(moved("", "first line"));
-    try t.expect(!moved("", ""));
 }
 
-// Catches: a line split across two reads judged as two lines, a carriage return taken as a change, or a line judged twice.
-test "only whole lines are judged, once each, without their carriage return" {
+// Catches: a line split across two reads judged before it is whole, a carriage return kept in the count, a line judged twice, or a count that fell
+// read as progress.
+test "only whole lines are judged, once each, and only a count above the most so far moves" {
     var s = Seen{};
-    try t.expect(s.judge("[1] a\r\n[2] a"));
-    try t.expect(!s.judge("[1] a\r\n[2] a"));
-    try t.expect(!s.judge("[1] a\r\n[2] a\n"));
-    try t.expect(s.judge("[1] a\r\n[2] a\n[3] b\n"));
+    var most: u64 = 0;
+    try t.expect(s.judge("1 / 9: a\r\n2 / 9", &most));
+    try t.expectEqual(@as(u64, 1), most);
+    try t.expect(!s.judge("1 / 9: a\r\n2 / 9", &most));
+    try t.expect(s.judge("1 / 9: a\r\n2 / 9: b\r\n", &most));
+    try t.expectEqual(@as(u64, 2), most);
+    try t.expect(!s.judge("1 / 9: a\r\n2 / 9: b\r\n1 / 9: c\n2 / 9: d\n", &most));
+    try t.expectEqual(@as(u64, 2), most);
 }
 
 test "a program that is not there is an error of the run, not an output" {

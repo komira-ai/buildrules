@@ -142,7 +142,7 @@ pub fn run(a: std.mem.Allocator, io: Io, o: Options) !void {
         io_mod.say("gamma: {s} pinned to the candidate {s} (in the working copy only)\n", .{ repo, o.candidate });
 
         var argv = std.ArrayList([]const u8).empty;
-        try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple", "--materializations", "none" });
+        try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple", "-v", "2", "--materializations", "none" });
         var ts = std.mem.tokenizeScalar(u8, o.targets, ' ');
         while (ts.next()) |tg| try argv.append(a, tg);
         var b = try io.run(a, dir, argv.items);
@@ -341,7 +341,7 @@ test "gamma builds each repository in order with the candidate pinned and the fa
     }
     try t.expect(first_at != 0 and second_at > first_at);
     // the outputs stay on the farm: nothing the stage does not read is downloaded
-    try t.expectEqual(@as(usize, 2), fake.count("/bin/buck2 build --console simple --materializations none //..."));
+    try t.expectEqual(@as(usize, 2), fake.count("/bin/buck2 build --console simple -v 2 --materializations none //..."));
     // the working copies hold the candidate and the farm's settings
     const bc = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ work, "1-first/.buckconfig" }), 1 << 16);
     try t.expect(std.mem.indexOf(u8, bc, "commit_hash = " ++ cand) != null);

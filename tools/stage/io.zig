@@ -44,9 +44,9 @@ pub const Io = struct {
 pub fn hungMessage(a: std.mem.Allocator, argv: []const []const u8, ms: u64, r: Out) ![]const u8 {
     const cmd = try std.mem.join(a, " ", argv);
     const why = if (r.quiet_ms) |q|
-        try std.fmt.allocPrint(a, "had shown no progress for {d} min (no line that differs from the one before, and no action waiting in the farm's queue)", .{q / std.time.ms_per_min})
+        try std.fmt.allocPrint(a, "had finished no action for {d} min", .{q / std.time.ms_per_min})
     else
-        "had reached the deadline of one command of a stage";
+        "the stage's budget was spent";
     return std.fmt.allocPrint(a, "stage: `{s}` was still running after {d} min and {s}, so it was stopped with its process group. The last lines it wrote:\n{s}\n{s}\n", .{ cmd, ms / std.time.ms_per_min, why, tail(r.stderr, 30), tail(r.stdout, 10) });
 }
 
@@ -119,13 +119,13 @@ test "a command the runner stopped is CommandHung, and its line names it, the ti
     try t.expectError(error.CommandHung, io.run(a, "/", &.{ "buck2", "build", "//:a" }));
     const r = Out{ .code = 255, .stdout = "out\n", .stderr = "a\nb\n", .stopped_ms = 31 * std.time.ms_per_min + 59_999 };
     try t.expectEqualStrings(
-        "stage: `buck2 build //:a` was still running after 31 min and had reached the deadline of one command of a stage, so it was stopped with its process group. The last lines it wrote:\na\nb\n\nout\n\n",
+        "stage: `buck2 build //:a` was still running after 31 min and the stage's budget was spent, so it was stopped with its process group. The last lines it wrote:\na\nb\n\nout\n\n",
         try hungMessage(a, &.{ "buck2", "build", "//:a" }, r.stopped_ms.?, r),
     );
     var quiet = r;
     quiet.quiet_ms = 30 * std.time.ms_per_min + 59_999;
     try t.expectEqualStrings(
-        "stage: `buck2 build //:a` was still running after 31 min and had shown no progress for 30 min (no line that differs from the one before, and no action waiting in the farm's queue), so it was stopped with its process group. The last lines it wrote:\na\nb\n\nout\n\n",
+        "stage: `buck2 build //:a` was still running after 31 min and had finished no action for 30 min, so it was stopped with its process group. The last lines it wrote:\na\nb\n\nout\n\n",
         try hungMessage(a, &.{ "buck2", "build", "//:a" }, quiet.stopped_ms.?, quiet),
     );
 }

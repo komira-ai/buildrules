@@ -15,9 +15,9 @@
 //!
 //! Exit 0 when the stage passed (`beta` also for a planned leg), 1 when it failed, 2 on a bad command line.
 //!
-//! Every command a stage starts runs under `command_limit` (bounded.zig): one that has shown no progress for 30 minutes, or is still running
-//! after 90, is stopped with its process group (what it started), and the stage fails with `CommandHung` and a line naming it and why. A line says
-//! each 5 minutes that a command is still running.
+//! Every command a stage starts runs under `command_limit` (bounded.zig): one with no action finished for 30 minutes, or still running when the
+//! stage's budget (`budgetMs`) is spent, is stopped with its process group (what it started), and the stage fails with `CommandHung` and a line
+//! naming it and why. A line says each 5 minutes that a command is still running.
 const std = @import("std");
 const beta = @import("beta.zig");
 const gamma = @import("gamma.zig");
@@ -28,11 +28,32 @@ const steps_mod = @import("steps.zig");
 const io_mod = @import("io.zig");
 const bounded = @import("bounded.zig");
 
-/// The bounds of one command. A farm build whose connection stopped answering waits without end with nothing changing, and 30 minutes with no
-/// progress ends it. A cold build on a busy farm moves slowly: each action of a chain can wait 15 minutes or more in the farm's queue, which is
-/// progress (bounded.zig), so only the deadline ends it. 90 minutes leaves room inside the beta job's 120 for the steps before the build, and inside
-/// gamma's 240 for a cut build and its one rerun.
-pub const command_limit = bounded.Limit{ .quiet_ms = 30 * std.time.ms_per_min, .deadline_ms = 90 * std.time.ms_per_min, .note_ms = 5 * std.time.ms_per_min };
+/// The quiet bound of every command and its "still running" note. A farm build whose connection stopped answering, or whose action the farm never
+/// runs, finishes no action, and 30 minutes of that ends it. The deadline of a command is not here: it is what is left of the stage's budget when
+/// the command starts (`limitAfter`).
+pub const command_limit = bounded.Limit{ .quiet_ms = 30 * std.time.ms_per_min, .deadline_ms = 0, .note_ms = 5 * std.time.ms_per_min };
+
+/// How long one run of the stage tool may take, all its commands and reruns together. Each is under the `timeout-minutes` of the jobs that run that
+/// command (beta.yml, release.yml, farm-macos.yml), less what the job's steps before the stage take (a checkout, an artifact, joining the farm:
+/// minutes) and the minutes the stage needs to name a stopped command. A stage stopped by its budget then says so in the log, where a job ended by
+/// its timeout loses it.
+pub fn budgetMs(cmd: []const u8) u64 {
+    const minutes: u64 = if (std.mem.eql(u8, cmd, "gamma"))
+        220 // the gamma job: 240
+    else if (std.mem.eql(u8, cmd, "beta") or std.mem.eql(u8, cmd, "farm-macos"))
+        100 // the beta, beta_mojo and beta_farm jobs, and farm-macos's build job: 120
+    else
+        25; // the native legs: 30; the other commands run in jobs as long or longer, and take seconds
+    return minutes * std.time.ms_per_min;
+}
+
+/// The bounds of a command started `elapsed_ms` into a stage whose budget is `budget_ms`: the quiet bound, and what is left of the budget. A command
+/// started once the budget is spent is stopped at the first reading of its clock.
+pub fn limitAfter(budget_ms: u64, elapsed_ms: u64) bounded.Limit {
+    var l = command_limit;
+    l.deadline_ms = budget_ms -| elapsed_ms;
+    return l;
+}
 
 pub const Args = struct {
     names: []const []const u8,
@@ -80,6 +101,9 @@ pub fn parseArgs(a: std.mem.Allocator, argv: []const []const u8, allowed: []cons
 const State = struct {
     /// Directory put first on PATH: the `buildrules` command line starts `buck2` by that name.
     path_prefix: []const u8,
+    /// The stage's budget (`budgetMs`) and when the stage started, by `bounded.system_clock`.
+    budget_ms: u64,
+    started_ms: u64,
 };
 
 fn realRun(ctx: *anyopaque, a: std.mem.Allocator, cwd: []const u8, argv: []const []const u8) anyerror!io_mod.Out {
@@ -93,7 +117,7 @@ fn realRun(ctx: *anyopaque, a: std.mem.Allocator, cwd: []const u8, argv: []const
     try env.put("PWD", cwd);
     var buf: [1024]u8 = undefined;
     var w = std.fs.File.stdout().writer(&buf);
-    return bounded.run(a, argv, cwd, &env, command_limit, bounded.system_clock, &w.interface);
+    return bounded.run(a, argv, cwd, &env, limitAfter(st.budget_ms, bounded.system_clock.now() -| st.started_ms), bounded.system_clock, &w.interface);
 }
 
 fn appendFile(path: []const u8, bytes: []const u8) !void {
@@ -126,6 +150,8 @@ fn dirOf(path: []const u8) []const u8 {
 }
 
 fn run(a: std.mem.Allocator, cmd: []const u8, rest: []const []const u8) !u8 {
+    const budget_ms = budgetMs(cmd);
+    const started_ms = bounded.system_clock.now();
     if (std.mem.eql(u8, cmd, "plan")) {
         const g = try parseArgs(a, rest, &.{ "root", "output" });
         return plan(a, try g.need("root"), g.get("output"));
@@ -133,23 +159,23 @@ fn run(a: std.mem.Allocator, cmd: []const u8, rest: []const []const u8) !u8 {
     if (std.mem.eql(u8, cmd, "beta")) {
         const g = try parseArgs(a, rest, &beta_flags);
         const buck2 = try g.need("buck2");
-        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "" };
+        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "", .budget_ms = budget_ms, .started_ms = started_ms };
         return betaCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
     }
     if (std.mem.eql(u8, cmd, "native")) {
         const g = try parseArgs(a, rest, &native_flags);
         const buck2 = try g.need("buck2");
-        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "" };
+        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "", .budget_ms = budget_ms, .started_ms = started_ms };
         return nativeCommand(a, .{ .ctx = &st, .run_fn = realRun }, g, native.this_host);
     }
     if (std.mem.eql(u8, cmd, "version")) {
         const g = try parseArgs(a, rest, &.{ "buildrules", "output" });
-        var st = State{ .path_prefix = "" };
+        var st = State{ .path_prefix = "", .budget_ms = budget_ms, .started_ms = started_ms };
         return versionCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
     }
     if (std.mem.eql(u8, cmd, "action-ref")) {
         const g = try parseArgs(a, rest, &.{ "dir", "ref" });
-        var st = State{ .path_prefix = "" };
+        var st = State{ .path_prefix = "", .budget_ms = budget_ms, .started_ms = started_ms };
         const io = io_mod.Io{ .ctx = &st, .run_fn = realRun };
         try gamma.checkActionRef(a, io, try g.need("dir"), try g.need("ref"));
         io_mod.say("stage: the farm-connect action is at the commit FARM_CONNECT_REF names\n", .{});
@@ -174,12 +200,12 @@ fn run(a: std.mem.Allocator, cmd: []const u8, rest: []const []const u8) !u8 {
     if (std.mem.eql(u8, cmd, "gamma")) {
         const g = try parseArgs(a, rest, &gamma_flags);
         const buck2 = try g.need("buck2");
-        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "" };
+        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "", .budget_ms = budget_ms, .started_ms = started_ms };
         return gammaCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
     }
     if (std.mem.eql(u8, cmd, "farm-macos")) {
         const g = try parseArgs(a, rest, &farm_macos_flags);
-        var st = State{ .path_prefix = "" };
+        var st = State{ .path_prefix = "", .budget_ms = budget_ms, .started_ms = started_ms };
         return farmMacosCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
     }
     std.debug.print("stage: unknown command `{s}`\n", .{cmd});
@@ -264,7 +290,7 @@ pub fn betaCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
             if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: the connection to the farm was cut, and cut again when the command ran a second time (buck2: `{s}`)\n", .{ lang, farm.cut_marker }));
         }
         if (e == error.CommandHung) {
-            if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: a command showed no progress for {d} min, or was still running after {d} min, and was stopped; the log names it, says which, and shows the last lines it wrote\n", .{ lang, command_limit.quiet_ms / std.time.ms_per_min, command_limit.deadline_ms / std.time.ms_per_min }));
+            if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: a command finished no action for {d} min, or was still running when the stage's {d} min were spent, and was stopped; the log names it, says which, and shows the last lines it wrote\n", .{ lang, command_limit.quiet_ms / std.time.ms_per_min, budgetMs("beta") / std.time.ms_per_min }));
         }
         return e;
     };
@@ -521,4 +547,23 @@ test "gamma-vars is red, naming them, while a variable is empty" {
     // a flag not given at all is empty too
     try t.expectEqual(@as(u8, 1), try run(a, "gamma-vars", full[0..14]));
     try t.expectEqual(@as(u8, 1), try run(a, "gamma-vars", &.{}));
+}
+
+// Catches: a budget that does not fit inside the job that runs the command (the job's timeout ends the runner and the log is lost), or a later
+// command given the whole budget again, so two slow commands run past the job.
+test "each stage's budget is under its job's timeout, and a command gets only what the commands before it left" {
+    const m = std.time.ms_per_min;
+    // under the jobs' timeout-minutes: beta, beta_mojo, beta_farm and farm-macos's build job 120, gamma 240, the native legs 30
+    try t.expectEqual(@as(u64, 100 * m), budgetMs("beta"));
+    try t.expectEqual(@as(u64, 100 * m), budgetMs("farm-macos"));
+    try t.expectEqual(@as(u64, 220 * m), budgetMs("gamma"));
+    try t.expectEqual(@as(u64, 25 * m), budgetMs("native"));
+    try t.expectEqual(@as(u64, 25 * m), budgetMs("version"));
+    // the first command has the whole budget, a later one what is left, and one started after it is spent has none
+    try t.expectEqual(@as(u64, 100 * m), limitAfter(100 * m, 0).deadline_ms);
+    try t.expectEqual(@as(u64, 30 * m), limitAfter(100 * m, 70 * m).deadline_ms);
+    try t.expectEqual(@as(u64, 0), limitAfter(100 * m, 130 * m).deadline_ms);
+    // the quiet bound and the note are every command's
+    try t.expectEqual(command_limit.quiet_ms, limitAfter(100 * m, 70 * m).quiet_ms);
+    try t.expectEqual(command_limit.note_ms, limitAfter(100 * m, 70 * m).note_ms);
 }

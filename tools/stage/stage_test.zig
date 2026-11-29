@@ -278,8 +278,8 @@ test "gamma: a build cut once is built again and passes; each repository's build
     var fake = gamma.GFake{ .a = a, .build_out = g_built, .build_first = &.{ cut, g_built, cut } };
     try gamma.run(a, fake.io(), gamma.gammaOpts(work, "org/first org/second"));
     try t.expectEqual(@as(usize, 4), fake.count("buck2 build"));
-    try t.expectEqual(@as(usize, 2), fake.count("1-first :: /bin/buck2 build --console simple --materializations none //..."));
-    try t.expectEqual(@as(usize, 2), fake.count("2-second :: /bin/buck2 build --console simple --materializations none //..."));
+    try t.expectEqual(@as(usize, 2), fake.count("1-first :: /bin/buck2 build --console simple -v 2 --materializations none //..."));
+    try t.expectEqual(@as(usize, 2), fake.count("2-second :: /bin/buck2 build --console simple -v 2 --materializations none //..."));
     try t.expectEqual(@as(usize, 2), fake.count("buck2 kill"));
 }
 
@@ -341,7 +341,7 @@ test "stage gamma: from its command line, a build cut once passes after one reru
     try t.expectEqual(@as(u8, 0), try gammaCli(a, try gammaWork(a, &tmp), &once));
     // the first repository twice (cut, then built), the second once
     try t.expectEqual(@as(usize, 3), once.count("buck2 build"));
-    try t.expectEqual(@as(usize, 2), once.count("1-first :: /bin/buck2 build --console simple --materializations none //..."));
+    try t.expectEqual(@as(usize, 2), once.count("1-first :: /bin/buck2 build --console simple -v 2 --materializations none //..."));
 
     var tmp2 = t.tmpDir(.{});
     defer tmp2.cleanup();
@@ -374,7 +374,7 @@ test "beta farm: a build stopped under the bounds is red at once, is not run aga
     };
     var fake = beta.Fake{ .a = a, .rules = &rules };
     const md = try betaFarm(a, env, &fake, error.CommandHung);
-    try t.expectEqualStrings("- beta `demo`: **failed**: a command showed no progress for 30 min, or was still running after 90 min, and was stopped; the log names it, says which, and shows the last lines it wrote\n", md);
+    try t.expectEqualStrings("- beta `demo`: **failed**: a command finished no action for 30 min, or was still running when the stage's 100 min were spent, and was stopped; the log names it, says which, and shows the last lines it wrote\n", md);
     try t.expectEqual(@as(usize, 1), (try builds(a, &fake)).len);
     try t.expectEqual(@as(usize, 0), fake.waited().len);
 }
@@ -393,7 +393,7 @@ test "beta farm: the rerun after a cut, stopped under the bounds, is red with th
     };
     var fake = beta.Fake{ .a = a, .rules = &rules };
     const md = try betaFarm(a, env, &fake, error.CommandHung);
-    try t.expectEqualStrings("- beta `demo`: **failed**: a command showed no progress for 30 min, or was still running after 90 min, and was stopped; the log names it, says which, and shows the last lines it wrote\n", md);
+    try t.expectEqualStrings("- beta `demo`: **failed**: a command finished no action for 30 min, or was still running when the stage's 100 min were spent, and was stopped; the log names it, says which, and shows the last lines it wrote\n", md);
     try t.expectEqual(@as(usize, 2), (try builds(a, &fake)).len);
 }
 
