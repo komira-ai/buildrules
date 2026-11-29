@@ -1,0 +1,78 @@
+# A library source for cov_branch_classify's cases (README.md), staged as k.mojo: what Mojo 1.2.0 compiled to fixtures/kept.ll.
+
+from std.atomic import Atomic, Ordering
+from std.ffi import _Global
+from std.memory import OwnedPointer, UnsafePointer, alloc
+
+from versions_util import add_one
+
+
+def add_two(x: Int) -> Int:
+    return add_one(add_one(x))
+
+
+def _cells() -> OwnedPointer[Atomic[Int64]]:
+    var raw = alloc[Atomic[Int64]](1)
+    raw.unsafe_bitcast[Scalar[DType.int64]]().unsafe_write(Scalar[DType.int64](0))
+    return OwnedPointer[Atomic[Int64]](unsafe_from_raw_pointer=raw)
+
+
+struct Cell[name: StaticString]:
+    comptime _G = _Global[Self.name, _cells]
+
+    @staticmethod
+    @always_inline
+    def _check(slot: Int) raises:
+        if slot < 0 or slot >= 1:
+            raise Error("slot out of range")
+
+    @staticmethod
+    @always_inline
+    def read() raises -> Int:
+        Self._check(0)
+        var gp = Self._G.get_or_create_ptr()
+        var base = UnsafePointer(to=gp[][])
+        return Int(base[].load[ordering=Ordering.RELAXED]())
+
+    @staticmethod
+    @always_inline
+    def add(delta: Int) raises:
+        Self._check(0)
+        var gp = Self._G.get_or_create_ptr()
+        var base = UnsafePointer(to=gp[][])
+        _ = base[].fetch_add[ordering=Ordering.RELAXED](Int64(delta))
+
+
+comptime _C0 = Cell["versions_app_c0"]
+comptime _C1 = Cell["versions_app_c1"]
+comptime _C2 = Cell["versions_app_c2"]
+
+
+def note(which: Int, n: Int) raises:
+    if which == 0:
+        _C0.add(n)
+    elif which == 1:
+        _C1.add(n)
+    else:
+        _C2.add(n)
+
+
+def values(which: Int) raises -> Int:
+    if which == 0:
+        return _C0.read()
+    elif which == 1:
+        return _C1.read()
+    return _C2.read()
+
+
+@always_inline
+def _plain(p: UnsafePointer[Int, _]) raises -> Int:
+    if p[] < 0:
+        raise Error("negative")
+    return p[]
+
+
+def plain(which: Int, a: UnsafePointer[Int, _], b: UnsafePointer[Int, _]) raises -> Int:
+    if which == 0:
+        return _plain(a)
+    return _plain(b)

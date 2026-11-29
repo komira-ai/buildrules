@@ -1,0 +1,6 @@
+SF:src/pkg/k.mojo
+BRDA:61,5:br:0/1,0,1
+BRDA:61,5:br:0/1,1,2
+BRDA:63,5:br:0/1,0,1
+BRDA:63,5:br:0/1,1,1
+end_of_record
