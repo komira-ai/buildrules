@@ -1,6 +1,8 @@
 //! The gamma stage (RELEASING.md): our own repositories build with the candidate on the farm, one after the other. Each repository is cloned,
 //! its pin of buildrules in `.buckconfig` is set to the candidate commit in the working copy (nothing is committed), the farm's settings are
-//! written as its `.buckconfig.local`, and its targets are built by buck2. The build must succeed and must report `local: 0`. A build whose every
+//! written as its `.buckconfig.local`, and its targets are built by buck2 with `--materializations none`: the stage reads no output, so none is
+//! downloaded to the runner (a repository's `//...` holds trees of thousands of files, such as `node_modules`). The build must succeed and must
+//! report `local: 0`. A build whose every
 //! failure is a cut connection to the farm (`farm.onlyCuts`) is built once more; a second cut fails the stage naming the cut.
 //!
 //! The farm is never optional here: with no farm configured the stage fails and says which repository variables to set. The repositories are
@@ -140,7 +142,7 @@ pub fn run(a: std.mem.Allocator, io: Io, o: Options) !void {
         io_mod.say("gamma: {s} pinned to the candidate {s} (in the working copy only)\n", .{ repo, o.candidate });
 
         var argv = std.ArrayList([]const u8).empty;
-        try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple" });
+        try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple", "--materializations", "none" });
         var ts = std.mem.tokenizeScalar(u8, o.targets, ' ');
         while (ts.next()) |tg| try argv.append(a, tg);
         var b = try io.run(a, dir, argv.items);
@@ -338,6 +340,8 @@ test "gamma builds each repository in order with the candidate pinned and the fa
         if (std.mem.indexOf(u8, c, "2-second :: /bin/buck2 build") != null) second_at = i;
     }
     try t.expect(first_at != 0 and second_at > first_at);
+    // the outputs stay on the farm: nothing the stage does not read is downloaded
+    try t.expectEqual(@as(usize, 2), fake.count("/bin/buck2 build --console simple --materializations none //..."));
     // the working copies hold the candidate and the farm's settings
     const bc = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ work, "1-first/.buckconfig" }), 1 << 16);
     try t.expect(std.mem.indexOf(u8, bc, "commit_hash = " ++ cand) != null);

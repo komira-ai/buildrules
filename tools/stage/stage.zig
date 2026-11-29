@@ -15,8 +15,9 @@
 //!
 //! Exit 0 when the stage passed (`beta` also for a planned leg), 1 when it failed, 2 on a bad command line.
 //!
-//! Every command a stage starts runs under `command_limit` (bounded.zig): one still running after 30 minutes is stopped with its process group
-//! (what it started), and the stage fails with `CommandHung` and a line naming it. A line says each 5 minutes that a command is still running.
+//! Every command a stage starts runs under `command_limit` (bounded.zig): one that has shown no progress for 30 minutes, or is still running
+//! after 90, is stopped with its process group (what it started), and the stage fails with `CommandHung` and a line naming it and why. A line says
+//! each 5 minutes that a command is still running.
 const std = @import("std");
 const beta = @import("beta.zig");
 const gamma = @import("gamma.zig");
@@ -27,10 +28,11 @@ const steps_mod = @import("steps.zig");
 const io_mod = @import("io.zig");
 const bounded = @import("bounded.zig");
 
-/// The limit of one command. A beta leg took 1 to 5 minutes from start to end and the whole gamma job under 20 (release runs of main);
-/// a farm build whose connection stopped answering ran without end. 30 minutes is far above the first and ends the second well inside the job's
-/// 120: a cut command and its one rerun take 60 at most.
-pub const command_limit = bounded.Limit{ .limit_ms = 30 * std.time.ms_per_min, .note_ms = 5 * std.time.ms_per_min };
+/// The bounds of one command. A farm build whose connection stopped answering waits without end with nothing changing, and 30 minutes with no
+/// progress ends it. A cold build on a busy farm moves slowly: each action of a chain can wait 15 minutes or more in the farm's queue, which is
+/// progress (bounded.zig), so only the deadline ends it. 90 minutes leaves room inside the beta job's 120 for the steps before the build, and inside
+/// gamma's 240 for a cut build and its one rerun.
+pub const command_limit = bounded.Limit{ .quiet_ms = 30 * std.time.ms_per_min, .deadline_ms = 90 * std.time.ms_per_min, .note_ms = 5 * std.time.ms_per_min };
 
 pub const Args = struct {
     names: []const []const u8,
@@ -227,7 +229,7 @@ pub fn gammaCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
 pub const beta_flags = [_][]const u8{ "root", "lang", "work", "origin", "commit", "buck2", "buildrules", "exec", "farm-config", "summary" };
 
 /// `stage beta`: see beta.zig. The summary line says when a command of a farm leg ran again after a cut connection to the farm, and a leg that
-/// fails because the connection was cut on both runs, or because a command was stopped at `command_limit`, says so there too.
+/// fails because the connection was cut on both runs, or because a command was stopped under `command_limit`, says so there too.
 pub fn betaCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
     const mode = try g.need("exec");
     var exec: beta.Exec = .local;
@@ -262,7 +264,7 @@ pub fn betaCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
             if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: the connection to the farm was cut, and cut again when the command ran a second time (buck2: `{s}`)\n", .{ lang, farm.cut_marker }));
         }
         if (e == error.CommandHung) {
-            if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: a command was still running after {d} min and was stopped; the log names it and shows the last lines it wrote\n", .{ lang, command_limit.limit_ms / std.time.ms_per_min }));
+            if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: a command showed no progress for {d} min, or was still running after {d} min, and was stopped; the log names it, says which, and shows the last lines it wrote\n", .{ lang, command_limit.quiet_ms / std.time.ms_per_min, command_limit.deadline_ms / std.time.ms_per_min }));
         }
         return e;
     };
