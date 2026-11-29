@@ -278,8 +278,8 @@ test "gamma: a build cut once is built again and passes; each repository's build
     var fake = gamma.GFake{ .a = a, .build_out = g_built, .build_first = &.{ cut, g_built, cut } };
     try gamma.run(a, fake.io(), gamma.gammaOpts(work, "org/first org/second"));
     try t.expectEqual(@as(usize, 4), fake.count("buck2 build"));
-    try t.expectEqual(@as(usize, 2), fake.count("1-first :: /bin/buck2 build --console simple //..."));
-    try t.expectEqual(@as(usize, 2), fake.count("2-second :: /bin/buck2 build --console simple //..."));
+    try t.expectEqual(@as(usize, 2), fake.count("1-first :: /bin/buck2 build --console simple -v 2 --materializations none //..."));
+    try t.expectEqual(@as(usize, 2), fake.count("2-second :: /bin/buck2 build --console simple -v 2 --materializations none //..."));
     try t.expectEqual(@as(usize, 2), fake.count("buck2 kill"));
 }
 
@@ -341,7 +341,7 @@ test "stage gamma: from its command line, a build cut once passes after one reru
     try t.expectEqual(@as(u8, 0), try gammaCli(a, try gammaWork(a, &tmp), &once));
     // the first repository twice (cut, then built), the second once
     try t.expectEqual(@as(usize, 3), once.count("buck2 build"));
-    try t.expectEqual(@as(usize, 2), once.count("1-first :: /bin/buck2 build --console simple //..."));
+    try t.expectEqual(@as(usize, 2), once.count("1-first :: /bin/buck2 build --console simple -v 2 --materializations none //..."));
 
     var tmp2 = t.tmpDir(.{});
     defer tmp2.cleanup();
@@ -351,16 +351,16 @@ test "stage gamma: from its command line, a build cut once passes after one reru
     try t.expectEqual(@as(usize, 1), twice.count("git clone"));
 }
 
-// ---- a command stopped at its limit -----------------------------------------------------------------------------------------------------
+// ---- a command stopped under its bounds ---------------------------------------------------------------------------------------------------
 //
-// The real runner stops a command still running at `stage.command_limit` (bounded.zig) and says so in its `Out`; these hold what the stages do
+// The real runner stops a command under `stage.command_limit` (bounded.zig) and says so in its `Out`; these hold what the stages do
 // with that: the leg or the repository fails with CommandHung at once, and the command is never run again, even when what it wrote before the
 // stop reads as a cut connection to the farm.
 
 /// What the runner returns for a build it stopped: the cut lines it had written, so a stage that read it as a result would run it again.
-const stopped = io_mod.Out{ .code = 255, .stdout = "", .stderr = farm.sample_cut, .stopped_ms = stage.command_limit.limit_ms };
+const stopped = io_mod.Out{ .code = 255, .stdout = "", .stderr = farm.sample_cut, .stopped_ms = stage.command_limit.quiet_ms, .quiet_ms = stage.command_limit.quiet_ms };
 
-test "beta farm: a build stopped at the limit is red at once, is not run again, and the summary says it was stopped" {
+test "beta farm: a build stopped under the bounds is red at once, is not run again, and the summary says it was stopped" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -374,12 +374,12 @@ test "beta farm: a build stopped at the limit is red at once, is not run again, 
     };
     var fake = beta.Fake{ .a = a, .rules = &rules };
     const md = try betaFarm(a, env, &fake, error.CommandHung);
-    try t.expectEqualStrings("- beta `demo`: **failed**: a command was still running after 30 min and was stopped; the log names it and shows the last lines it wrote\n", md);
+    try t.expectEqualStrings("- beta `demo`: **failed**: a command finished no action for 30 min, or was still running when the stage's 100 min were spent, and was stopped; the log names it, says which, and shows the last lines it wrote\n", md);
     try t.expectEqual(@as(usize, 1), (try builds(a, &fake)).len);
     try t.expectEqual(@as(usize, 0), fake.waited().len);
 }
 
-test "beta farm: the rerun after a cut, stopped at the limit, is red with the stop and not run a third time" {
+test "beta farm: the rerun after a cut, stopped under the bounds, is red with the stop and not run a third time" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -393,11 +393,11 @@ test "beta farm: the rerun after a cut, stopped at the limit, is red with the st
     };
     var fake = beta.Fake{ .a = a, .rules = &rules };
     const md = try betaFarm(a, env, &fake, error.CommandHung);
-    try t.expectEqualStrings("- beta `demo`: **failed**: a command was still running after 30 min and was stopped; the log names it and shows the last lines it wrote\n", md);
+    try t.expectEqualStrings("- beta `demo`: **failed**: a command finished no action for 30 min, or was still running when the stage's 100 min were spent, and was stopped; the log names it, says which, and shows the last lines it wrote\n", md);
     try t.expectEqual(@as(usize, 2), (try builds(a, &fake)).len);
 }
 
-test "beta: a step command stopped at the limit fails the leg before any build, on a farm and off it" {
+test "beta: a step command stopped under the bounds fails the leg before any build, on a farm and off it" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -405,7 +405,7 @@ test "beta: a step command stopped at the limit fails the leg before any build, 
         var env = try beta.Env.make(a, beta.demo_steps);
         defer env.tmp.cleanup();
         var rules = [_]beta.Fake.Rule{
-            .{ .needle = "init", .out = .{ .code = 255, .stdout = "", .stderr = "", .stopped_ms = stage.command_limit.limit_ms } },
+            .{ .needle = "init", .out = .{ .code = 255, .stdout = "", .stderr = "", .stopped_ms = stage.command_limit.quiet_ms, .quiet_ms = stage.command_limit.quiet_ms } },
             .{ .needle = "init" },
         };
         var fake = beta.Fake{ .a = a, .rules = &rules };
@@ -415,7 +415,7 @@ test "beta: a step command stopped at the limit fails the leg before any build, 
     }
 }
 
-test "gamma: a build stopped at the limit is red at once, is not built again, and the next repository is not tried" {
+test "gamma: a build stopped under the bounds is red at once, is not built again, and the next repository is not tried" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();

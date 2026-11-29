@@ -6,8 +6,10 @@ pub const Out = struct {
     code: u8,
     stdout: []const u8,
     stderr: []const u8,
-    /// Set when the command was still running at the runner's limit and was stopped (bounded.zig): how long it had run, in milliseconds.
+    /// Set when the runner stopped the command (bounded.zig): how long it had run, in milliseconds.
     stopped_ms: ?u64 = null,
+    /// Set when it was stopped for showing no progress, not at the deadline: for how long it had shown none, in milliseconds.
+    quiet_ms: ?u64 = null,
 };
 
 pub const Io = struct {
@@ -18,8 +20,8 @@ pub const Io = struct {
     /// so no test depends on, or waits for, the clock.
     sleep_fn: *const fn (ctx: *anyopaque, ms: u64) void = realSleep,
 
-    /// Runs `argv` in `cwd`. A command the runner stopped at its limit is `error.CommandHung`, after a line that names it, says how long it ran,
-    /// and shows the last lines it wrote: a stopped command is never read as a result (not as a cut connection to rerun, nor as a failed build).
+    /// Runs `argv` in `cwd`. A command the runner stopped is `error.CommandHung`, after a line that names it, says how long it ran and why it was
+    /// stopped, and shows the last lines it wrote: a stopped command is never read as a result (not as a cut connection to rerun, nor as a failed build).
     pub fn run(self: Io, a: std.mem.Allocator, cwd: []const u8, argv: []const []const u8) !Out {
         const r = try self.run_fn(self.ctx, a, cwd, argv);
         if (r.stopped_ms) |ms| {
@@ -38,9 +40,14 @@ pub const Io = struct {
     }
 };
 
-/// What a stopped command says: the command, how long it ran, and the last lines of what it wrote.
+/// What a stopped command says: the command, how long it ran, why it was stopped, and the last lines of what it wrote.
 pub fn hungMessage(a: std.mem.Allocator, argv: []const []const u8, ms: u64, r: Out) ![]const u8 {
-    return std.fmt.allocPrint(a, "stage: `{s}` was still running after {d} min, the limit of one command of a stage, and was stopped with its process group. The last lines it wrote:\n{s}\n{s}\n", .{ try std.mem.join(a, " ", argv), ms / std.time.ms_per_min, tail(r.stderr, 30), tail(r.stdout, 10) });
+    const cmd = try std.mem.join(a, " ", argv);
+    const why = if (r.quiet_ms) |q|
+        try std.fmt.allocPrint(a, "had finished no action for {d} min", .{q / std.time.ms_per_min})
+    else
+        "the stage's budget was spent";
+    return std.fmt.allocPrint(a, "stage: `{s}` was still running after {d} min and {s}, so it was stopped with its process group. The last lines it wrote:\n{s}\n{s}\n", .{ cmd, ms / std.time.ms_per_min, why, tail(r.stderr, 30), tail(r.stdout, 10) });
 }
 
 /// The last `n` lines of `text`: what a failure shows of a long output.
@@ -98,7 +105,7 @@ test "tail keeps the last lines, and the whole text when it is shorter" {
 }
 
 // Catches: a stopped command read as a result (a cut to rerun, or a build that failed), or its line missing the command, the time, or its output.
-test "a command the runner stopped is CommandHung, and its line names it, the time it ran, and the last lines it wrote" {
+test "a command the runner stopped is CommandHung, and its line names it, the time it ran, why it was stopped, and the last lines it wrote" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -112,8 +119,14 @@ test "a command the runner stopped is CommandHung, and its line names it, the ti
     try t.expectError(error.CommandHung, io.run(a, "/", &.{ "buck2", "build", "//:a" }));
     const r = Out{ .code = 255, .stdout = "out\n", .stderr = "a\nb\n", .stopped_ms = 31 * std.time.ms_per_min + 59_999 };
     try t.expectEqualStrings(
-        "stage: `buck2 build //:a` was still running after 31 min, the limit of one command of a stage, and was stopped with its process group. The last lines it wrote:\na\nb\n\nout\n\n",
+        "stage: `buck2 build //:a` was still running after 31 min and the stage's budget was spent, so it was stopped with its process group. The last lines it wrote:\na\nb\n\nout\n\n",
         try hungMessage(a, &.{ "buck2", "build", "//:a" }, r.stopped_ms.?, r),
+    );
+    var quiet = r;
+    quiet.quiet_ms = 30 * std.time.ms_per_min + 59_999;
+    try t.expectEqualStrings(
+        "stage: `buck2 build //:a` was still running after 31 min and had finished no action for 30 min, so it was stopped with its process group. The last lines it wrote:\na\nb\n\nout\n\n",
+        try hungMessage(a, &.{ "buck2", "build", "//:a" }, quiet.stopped_ms.?, quiet),
     );
 }
 

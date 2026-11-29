@@ -116,7 +116,7 @@ pub fn run(a: std.mem.Allocator, io: Io, o: Options) !Result {
     for (targets) |x| io_mod.say("farm-macos: {s}\n", .{x});
 
     var argv = std.ArrayList([]const u8).empty;
-    try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple" });
+    try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple", "-v", "2" });
     try argv.appendSlice(a, targets);
     var cut_reruns: usize = 0;
     var r = try io.run(a, o.root, argv.items);
@@ -225,7 +225,7 @@ test "farm-macos: writes the farm's config, builds every labelled target on the 
     defer env.tmp.cleanup();
     var rules = [_]beta.Fake.Rule{
         .{ .needle = "uquery " ++ query, .out = found },
-        .{ .needle = "build --console simple root//tools/bootstrap:paths_macos root//tools/bootstrap:darwin_integration", .out = on_farm },
+        .{ .needle = "build --console simple -v 2 root//tools/bootstrap:paths_macos root//tools/bootstrap:darwin_integration", .out = on_farm },
         .{ .needle = "/b/buck2 kill" },
     };
     var fake = beta.Fake{ .a = a, .rules = &rules };

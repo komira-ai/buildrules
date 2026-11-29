@@ -157,8 +157,8 @@ which starts a buck2 daemon and fetches the candidate as a git cell from GitHub 
 
 `gamma` builds our own repositories with the candidate, one after the other, in the order the repository variable `GAMMA_REPOS` gives. For each:
 the repository is cloned, the `commit_hash` of `[external_cell_buildrules]` in its `.buckconfig` is set to the candidate in the working copy (nothing
-is committed), the farm's settings are written as its `.buckconfig.local`, and `buck2 build` of its targets (`GAMMA_TARGETS`, default `//...`) must succeed
-and print `local: 0` (a build whose every failure is a cut connection to the farm is built once more; see "A cut connection to the farm"). A repository with no buildrules cell in its `.buckconfig` is refused, since building it says nothing about the candidate: today the
+is committed), the farm's settings are written as its `.buckconfig.local`, and `buck2 build -v 2 --materializations none` of its targets (`GAMMA_TARGETS`, default `//...`) must succeed
+and print `local: 0`; no output is downloaded to the runner, so gamma does not check that the farm's outputs can be fetched (the beta, which runs what it built, does) (a build whose every failure is a cut connection to the farm is built once more; see "A cut connection to the farm"). A repository with no buildrules cell in its `.buckconfig` is refused, since building it says nothing about the candidate: today the
 mopm repository has one and the other repository planned for this stage does not, so `GAMMA_REPOS` is the mopm repository alone until the other uses buildrules.
 
 **With no farm configured gamma fails**, and so no release is made: its first step names every repository variable that is empty. The repository owner sets these
@@ -592,16 +592,19 @@ is the network, not the candidate, so the stage tool runs such a command once mo
 
 ## A command that does not end
 
-A farm build whose connection stopped answering can wait without end: buck2 neither fails nor finishes, and its output is shown only when it ends. So every command the stage tool starts
-(beta, on a farm and off it, native, gamma) runs under one limit, `command_limit` in `tools/stage/stage.zig`, by the runner in `tools/stage/bounded.zig`:
+A farm build whose connection stopped answering, or whose action the farm never runs, can wait without end: buck2 neither fails nor finishes, and its console says the same thing again and again. So every
+command the stage tool starts (beta, on a farm and off it, native, gamma, farm-macos) runs under two bounds, `command_limit` and `budgetMs` in `tools/stage/stage.zig`, by the runner in `tools/stage/bounded.zig`:
 
-- **The limit.** 30 minutes for one command. A beta leg took 1 to 5 minutes from start to end, and the whole gamma job under 20, on the release runs of main before this limit; a cut command and its
-  one rerun take 60 at most, inside the job's 120.
+- **No action finished for 30 minutes.** The stage runs its buck2 builds with `-v 2`, and buck2 then writes `N / M: <action>` as each action ends. A command makes progress when that N rises. A repeated
+  `Waiting on ...` line, an action buck2 says is queued (`[re_queued]`, also what an action the farm re-queues without end looks like) and the changing `and N other actions` count are not progress. A
+  command that writes no such line (a clone, a `buildrules` step) has this bound alone.
+- **The stage's budget.** All the commands of one run of the stage, reruns included, share one budget, under the timeout of the job that runs it: 100 minutes for `beta` and `farm-macos` (jobs of
+  120), 220 for `gamma` (240), 25 for the others (the native legs' jobs are 30). A command is stopped when the budget is spent, so the stage names it in the log before GitHub would end the job and lose it.
 - **On the way.** Every 5 minutes a line on stdout says the command is still running and when it is stopped, so the log of a quiet build shows it is alive.
 - **The end of a command** is its own exit. A process it left behind that still holds its output (a daemon that kept it) is waited for 10 seconds at most, and the
   command keeps its own status.
-- **At the limit.** The command is stopped with its process group (it runs in one of its own, so a `buildrules` step stops the buck2 client it started; a buck2 daemon leaves the group and ends with the job), and the stage fails at once with `CommandHung`
-  and a line that names the command, how long it ran and the last lines it wrote. A stopped command is never run again, also when what it wrote reads as a cut. A
+- **When it is stopped.** The command is stopped with its process group (it runs in one of its own, so a `buildrules` step stops the buck2 client it started; a buck2 daemon leaves the group and ends with the job), and the stage fails at once with `CommandHung`
+  and a line that names the command, how long it ran, which bound stopped it, and the last lines it wrote. A stopped command is never run again, also when what it wrote reads as a cut. A
   beta leg writes a **failed** summary line saying a command was stopped. Look at the farm, then re-run the job.
 
 ## Two pushes at once
