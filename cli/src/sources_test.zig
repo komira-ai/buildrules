@@ -275,7 +275,7 @@ test "vendor: a crate is unpacked where the generator reads registry packages, w
     try t.expectError(error.FileNotFound, l.tmp.dir.access(pkg ++ "/stale", .{}));
 }
 
-test "vendor: each package of a git commit is a directory of links into the unpacked archive, a member beside a link to the root manifest" {
+test "vendor: each package of a git commit is a directory of links into the unpacked archive; a member's manifest is a copy that names its workspace in the checkout" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -293,9 +293,15 @@ test "vendor: each package of a git commit is a directory of links into the unpa
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/src", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-0.1.0/src", &buf));
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/impl", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-0.1.0/impl", &buf));
     try t.expectEqualStrings("{\"files\":{},\"package\":null}\n", try l.read("repo/" ++ v_rel ++ "/r-0.1.0/.cargo-checksum.json"));
-    // the member: the entries of impl/, and the root manifest one level up for its inherited edition
-    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/impl/Cargo.toml", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-impl-0.1.0/Cargo.toml", &buf));
-    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/Cargo.toml", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/Cargo.toml", &buf));
+    // the root package is its own workspace: its manifest stays a link
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/Cargo.toml", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-0.1.0/Cargo.toml", &buf));
+    // the member: the entries of impl/, its manifest a file naming the root's directory in the checkout as its workspace, where
+    // cargo reads its inherited edition (and not from the workspace being synced, whose [workspace] cargo has read already)
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/impl/src", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-impl-0.1.0/src", &buf));
+    try t.expectError(error.NotLink, l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-impl-0.1.0/Cargo.toml", &buf));
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "[package]\nworkspace = \"{s}\"\nname = \"r-impl\"\nversion = \"0.1.0\"\nedition.workspace = true\n", .{co}), try l.read("repo/" ++ v_rel ++ "/r-impl-0.1.0/Cargo.toml"));
+    // nothing beside the packages: cargo's directory source holds one package per directory
+    try t.expectError(error.FileNotFound, l.tmp.dir.access("repo/" ++ v_rel ++ "/Cargo.toml", .{}));
     try t.expectEqualStrings("pub fn i() {}\n", try l.read("repo/" ++ v_rel ++ "/r-impl-0.1.0/src/lib.rs"));
     const cfg = try l.read("repo/buck-out/buildrules/cargo-home/config.toml");
     try t.expect(kit.contains(cfg, try std.fmt.allocPrint(a, "\n[source.buildrules-git-0]\ngit = \"https://github.com/o/r\"\nrev = \"" ++ rev ++ "\"\nreplace-with = \"buildrules-git-0-files\"\n\n" ++
@@ -430,9 +436,10 @@ test "vendor: a git package that a test fixture under another crate copies is la
     const co = try std.fmt.allocPrint(a, "{s}/git/checkouts/o_r/" ++ rev, .{l.home});
     const v_rel = sources.git_vendor_dir ++ "/o_r_" ++ rev;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    // each package is the crate in crates/, not the fixture's copy cargo skips ("skipping duplicate package")
+    // each package is the crate in crates/, not the fixture's copy cargo skips ("skipping duplicate package"); its manifest names the
+    // repository's root workspace, not the fixture's
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/crates/r/src", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-0.1.0/src", &buf));
-    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/crates/r-impl/Cargo.toml", .{co}), try l.tmp.dir.readLink("repo/" ++ v_rel ++ "/r-impl-0.1.0/Cargo.toml", &buf));
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "[package]\nworkspace = \"{s}\"\nname = \"r-impl\"\nversion.workspace = true\nedition.workspace = true\n", .{co}), try l.read("repo/" ++ v_rel ++ "/r-impl-0.1.0/Cargo.toml"));
     try t.expectEqualStrings("pub fn r() {}\n", try l.read("repo/" ++ v_rel ++ "/r-0.1.0/src/lib.rs"));
     try t.expectEqualStrings("pub fn i() {}\n", try l.read("repo/" ++ v_rel ++ "/r-impl-0.1.0/src/lib.rs"));
     try l.sweep(lock, try recordOf(a, archive));
@@ -467,7 +474,7 @@ test "vendor: cargo's config quotes a root with a quote in its name, and a root 
     try kit.sweepRefusal(sources.vendor, .{ l.src, gone, try entriesOf(a, try lockOf(a, sum, false)), null });
 }
 
-test "vendor: a package with no member beside it gets no root-manifest link, and a repository with no root manifest gets none either" {
+test "vendor: a package no workspace of the archive takes keeps the link to its manifest, and gets cargo's checksum file in place of its own" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -484,9 +491,151 @@ test "vendor: a package with no member beside it gets no root-manifest link, and
     var d = Diag.init(a);
     try l.vendor(&d, only_r, try recordOf(a, no_root));
     const v_rel = "repo/" ++ sources.git_vendor_dir ++ "/o_r_" ++ rev;
-    try t.expectError(error.FileNotFound, l.tmp.dir.access(v_rel ++ "/Cargo.toml", .{}));
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/git/checkouts/o_r/" ++ rev ++ "/crates/r/Cargo.toml", .{l.home}), try l.tmp.dir.readLink(v_rel ++ "/r-0.1.0/Cargo.toml", &buf));
     // a checksum file the package itself has is not linked: cargo's own is written in its place
     try t.expectEqualStrings("{\"files\":{},\"package\":null}\n", try l.read(v_rel ++ "/r-0.1.0/.cargo-checksum.json"));
+}
+
+/// GitHub's archive of github.com/o/r at `rev` holding the workspaces a package can take inherited keys from: the root workspace,
+/// whose member m inherits a dependency (and its lints, a `workspace` key of another table); a workspace nested in nested/, the
+/// nearest one above its member inner; a package ptr that names the root by its own `package.workspace = ".."`; and solo, which
+/// the root excludes and no other workspace takes.
+fn workspacesArchive(a: std.mem.Allocator) ![]u8 {
+    const top = "r-" ++ rev;
+    return kit.tarGz(a, &.{
+        .{ .path = top ++ "/Cargo.toml", .data = "[workspace]\nmembers = [\"crates/*\", \"ptr\"]\nexclude = [\"solo\"]\n\n[workspace.dependencies]\nx = \"1\"\n\n[workspace.lints.rust]\nunsafe_code = \"forbid\"\n\n[workspace.package]\nedition = \"2021\"\n" },
+        .{ .path = top ++ "/crates/m/Cargo.toml", .data = ws_member },
+        .{ .path = top ++ "/crates/m/src/lib.rs", .data = "pub fn m() {}\n" },
+        .{ .path = top ++ "/nested/Cargo.toml", .data = "[workspace]\nmembers = [\"inner\"]\n\n[workspace.package]\nversion = \"0.2.0\"\n" },
+        .{ .path = top ++ "/nested/inner/Cargo.toml", .data = "[ package ]\nname = \"inner\"\nversion.workspace = true\n" },
+        .{ .path = top ++ "/nested/inner/src/lib.rs", .data = "pub fn inner() {}\n" },
+        .{ .path = top ++ "/ptr/Cargo.toml", .data = "[package]\nname = \"ptr\"\nworkspace=\"..\"\nversion = \"0.1.0\"\nedition.workspace = true\n" },
+        .{ .path = top ++ "/crates/plain/Cargo.toml", .data = "package.name = \"plain\"\npackage.version = \"0.1.0\"\n" },
+        .{ .path = top ++ "/crates/plain/src/lib.rs", .data = "pub fn plain() {}\n" },
+        .{ .path = top ++ "/ptr/src/lib.rs", .data = "pub fn ptr() {}\n" },
+        .{ .path = top ++ "/solo/Cargo.toml", .data = "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n" },
+        .{ .path = top ++ "/solo/src/lib.rs", .data = "pub fn solo() {}\n" },
+    }, 0);
+}
+
+const ws_member = "[package] # the member\nname = \"m\"\nversion = \"0.1.0\"\n\n[dependencies]\nx.workspace = true\n\n[lints]\nworkspace = true\n";
+
+/// A Cargo.lock that names the packages `names` (each `name version`) of github.com/o/r at `rev`, and nothing else.
+fn gitLock(a: std.mem.Allocator, names: []const [2][]const u8) ![]const u8 {
+    var o = std.ArrayList(u8).empty;
+    try o.appendSlice(a, "version = 4\n");
+    for (names) |n| try o.print(a, "\n[[package]]\nname = \"{s}\"\nversion = \"{s}\"\nsource = \"" ++ git_src ++ "\"\n", .{ n[0], n[1] });
+    return o.items;
+}
+
+test "vendor: each package that takes inherited keys from a workspace of the archive names that workspace's directory in the checkout: the root, a nested one, the one its own package.workspace names" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    var l = try Layout.init(a);
+    defer l.tmp.cleanup();
+    const archive = try workspacesArchive(a);
+    try l.tmp.dir.writeFile(.{ .sub_path = "fetched/o_r_" ++ rev ++ ".tar.gz", .data = archive });
+    const lock = try gitLock(a, &.{ .{ "m", "0.1.0" }, .{ "inner", "0.2.0" }, .{ "ptr", "0.1.0" }, .{ "solo", "0.1.0" }, .{ "plain", "0.1.0" } });
+    var d = Diag.init(a);
+    l.vendor(&d, lock, try recordOf(a, archive)) catch |e| {
+        std.debug.print("{s}\n", .{try joinedMsgs(a, &d)});
+        return e;
+    };
+    const co = try std.fmt.allocPrint(a, "{s}/git/checkouts/o_r/" ++ rev, .{l.home});
+    const v_rel = "repo/" ++ sources.git_vendor_dir ++ "/o_r_" ++ rev;
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    // the root's member: the `workspace` key of [lints] is not [package]'s and stays
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "[package] # the member\nworkspace = \"{s}\"\nname = \"m\"\nversion = \"0.1.0\"\n\n[dependencies]\nx.workspace = true\n\n[lints]\nworkspace = true\n", .{co}), try l.read(v_rel ++ "/m-0.1.0/Cargo.toml"));
+    // the nested workspace's member: the nearest workspace above it, not the root (whose members do not list it)
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "[ package ]\nworkspace = \"{s}/nested\"\nname = \"inner\"\nversion.workspace = true\n", .{co}), try l.read(v_rel ++ "/inner-0.2.0/Cargo.toml"));
+    // its own `workspace=".."` (a path from its directory in the archive) is replaced by the directory it names in the checkout
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "[package]\nworkspace = \"{s}\"\nname = \"ptr\"\nversion = \"0.1.0\"\nedition.workspace = true\n", .{co}), try l.read(v_rel ++ "/ptr-0.1.0/Cargo.toml"));
+    // a member of the root that inherits nothing (cargo looks for no workspace for it), here in dotted keys: the archive's manifest
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/crates/plain/Cargo.toml", .{co}), try l.tmp.dir.readLink(v_rel ++ "/plain-0.1.0/Cargo.toml", &buf));
+    // excluded and in no other workspace: cargo inherits nothing for it from the archive, and the manifest is the archive's
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/solo/Cargo.toml", .{co}), try l.tmp.dir.readLink(v_rel ++ "/solo-0.1.0/Cargo.toml", &buf));
+    // every other entry of a rewritten package is still a link into the checkout
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/crates/m/src", .{co}), try l.tmp.dir.readLink(v_rel ++ "/m-0.1.0/src", &buf));
+    try l.sweep(lock, try recordOf(a, archive));
+}
+
+test "vendor: a member whose manifest has no `[package]` header line, which buildrules cannot point at its workspace, is refused by name before anything is written" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    var l = try Layout.init(a);
+    defer l.tmp.cleanup();
+    const top = "r-" ++ rev;
+    const dotted = try kit.tarGz(a, &.{
+        .{ .path = top ++ "/Cargo.toml", .data = "[workspace]\nmembers = [\"d\"]\n\n[workspace.package]\nedition = \"2021\"\n" },
+        .{ .path = top ++ "/d/Cargo.toml", .data = "package.name = \"d\"\npackage.version = \"0.1.0\"\npackage.edition.workspace = true\n" },
+        .{ .path = top ++ "/d/src/lib.rs", .data = "pub fn d() {}\n" },
+    }, 0);
+    try l.tmp.dir.writeFile(.{ .sub_path = "fetched/o_r_" ++ rev ++ ".tar.gz", .data = dotted });
+    const lock = try gitLock(a, &.{.{ "d", "0.1.0" }});
+    var d = Diag.init(a);
+    try t.expectError(error.Refused, l.vendor(&d, lock, try recordOf(a, dotted)));
+    try t.expectEqualStrings("d 0.1.0: d/Cargo.toml in the archive of github.com/o/r at " ++ rev ++ " takes inherited keys from the workspace of Cargo.toml. " ++
+        "A sync without the network names that workspace's directory in a copy of the manifest, as its `package.workspace`, which buildrules writes only below a `[package]` header line " ++
+        "(replacing a `workspace` key of that table only when it is on one line). Write the manifest's [package] table so, or run `buildrules sync` where there is a network", try joinedMsgs(a, &d));
+    try t.expectError(error.FileNotFound, l.tmp.dir.access("repo/" ++ sources.git_vendor_dir, .{}));
+    try t.expectError(error.FileNotFound, l.tmp.dir.access("repo/buck-out/buildrules/cargo-home/config.toml", .{}));
+    try l.sweep(lock, try recordOf(a, dotted));
+}
+
+test "pointWorkspace: the key goes below the [package] header line, a one-line `workspace` of that table is dropped, and every other table is as it was" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    // spaces inside the brackets, a comment after them, a `workspace` key with and without spaces, another table's `workspace`
+    try t.expectEqualStrings("[ package ]  # it\nworkspace = \"/co\"\nname = \"p\"\nversion = \"1.0.0\"\n\n[lints]\nworkspace = true\n", (try sources.pointWorkspace(a, "[ package ]  # it\nname = \"p\"\n  workspace = \"../..\"\nversion = \"1.0.0\"\n\n[lints]\nworkspace = true\n", "/co")).?);
+    try t.expectEqualStrings("[package]\nworkspace = \"/co\"\nname = \"p\"\n", (try sources.pointWorkspace(a, "[package]\nname = \"p\"\nworkspace=\"x\"\n", "/co")).?);
+    // keys that begin with `workspace` and are not it stay
+    try t.expectEqualStrings("[package]\nworkspace = \"/co\"\nname = \"p\"\nworkspace_dir = \"x\"\n", (try sources.pointWorkspace(a, "[package]\nname = \"p\"\nworkspace_dir = \"x\"\n", "/co")).?);
+    // [package.metadata] is not the [package] header: its `workspace` stays, and the key goes below [package] above it
+    try t.expectEqualStrings("[package]\nworkspace = \"/co\"\nname = \"p\"\n[package.metadata.x]\nworkspace = 1\n", (try sources.pointWorkspace(a, "[package]\nname = \"p\"\n[package.metadata.x]\nworkspace = 1\n", "/co")).?);
+    // a table before [package] with an array of arrays whose lines start with `[` (one closed, one not), and a file without a last newline
+    try t.expectEqualStrings("[x]\nf = [\n[\"a\"],\n[\"b\",\n\"c\"],\n]\n[package]\nworkspace = \"/co\"\nname = \"p\"", (try sources.pointWorkspace(a, "[x]\nf = [\n[\"a\"],\n[\"b\",\n\"c\"],\n]\n[package]\nname = \"p\"", "/co")).?);
+    // the directory is written as a TOML basic string
+    try t.expectEqualStrings("[package]\nworkspace = \"/w/q\\\"b\\\\s\"\nname = \"p\"\n", (try sources.pointWorkspace(a, "[package]\nname = \"p\"\n", "/w/q\"b\\s")).?);
+}
+
+test "pointWorkspace: null for what it cannot rewrite so that only the key changes" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const cases = [_][]const u8{
+        // no [package] header line: dotted keys, an array of tables named package, no package at all
+        "package.name = \"p\"\n",
+        "[[package]]\nname = \"p\"\n",
+        "[lib]\npath = \"x.rs\"\n",
+        // the manifest does not parse
+        "[package\nname = \"p\"\n",
+        // a `workspace` that is not on one line: dropping its first line leaves the rest
+        "[package]\nname = \"p\"\nworkspace = \"\"\"\n..\"\"\"\n",
+        // a `[package]` line in a multi-line string above the header: the key would land inside the string
+        "description = \"\"\"\n[package]\n\"\"\"\n[package]\nname = \"p\"\n",
+        // a quoted `workspace` key, which is not dropped: the key would be defined twice
+        "[package]\nname = \"p\"\n\"workspace\" = \"..\"\n",
+    };
+    for (cases) |c| {
+        const got = try sources.pointWorkspace(a, c, "/co");
+        if (got) |g| std.debug.print("rewrote:\n{s}\n", .{g});
+        try t.expect(got == null);
+    }
+}
+
+const PointCall = struct {
+    text: []const u8,
+    pub fn call(self: PointCall, alloc: std.mem.Allocator) !bool {
+        return (try sources.pointWorkspace(alloc, self.text, "/co")) != null;
+    }
+};
+
+test "pointWorkspace: every allocation failure is an error, never a manifest left as it was" {
+    try kit.sweepOom(PointCall{ .text = ws_member }, true);
 }
 
 test "vendor and list: the refusals of the list are the vendor's too, and allocation failures end both with an error or a message" {

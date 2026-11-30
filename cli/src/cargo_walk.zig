@@ -224,6 +224,21 @@ pub const Checkout = struct {
         return false;
     }
 
+    /// The directory of the workspace the package at `dir` (a directory `pick` gave) inherits its keys from, when that is
+    /// another directory of the archive; null when the package inherits nothing (cargo then looks for no workspace), its own
+    /// manifest has the [workspace], or no workspace of the archive takes it.
+    pub fn workspaceOf(c: *Checkout, dir: []const u8) error{OutOfMemory}!?[]const u8 {
+        const doc = (try c.manifest(dir)).?;
+        if (!try inherits(c.a, doc)) return null;
+        const ws = (try c.workspaceRoot(dir, doc)) orelse return null;
+        return if (std.mem.eql(u8, ws, dir)) null else ws;
+    }
+
+    /// The text of the manifest of the directory `dir`, which `pick` gave (so it is in the archive).
+    pub fn manifestText(c: *Checkout, dir: []const u8) error{OutOfMemory}![]const u8 {
+        return (try c.resolve(try join(c.a, dir, "Cargo.toml"))).?;
+    }
+
     /// The manifest cargo takes for the package `name` at `version` (Cargo.lock's), as `Pick` says.
     pub fn pick(c: *Checkout, name: []const u8, version: []const u8) error{OutOfMemory}!Pick {
         var dirs = std.ArrayList([]const u8).empty;
@@ -257,6 +272,18 @@ fn depTables(a: Allocator, doc: Value) error{OutOfMemory}![]const Value {
 
 fn appendDepTables(a: Allocator, out: *std.ArrayList(Value), v: Value) error{OutOfMemory}!void {
     for (dep_tables) |names| if (val.get(v, names[0]) orelse val.get(v, names[1])) |t| try out.append(a, t);
+}
+
+/// Whether the manifest takes anything from a workspace: a key of [package], a dependency (of a target too), or `lints.workspace`.
+fn inherits(a: Allocator, doc: Value) error{OutOfMemory}!bool {
+    var tables = std.ArrayList(Value).empty;
+    if (val.get(doc, "package")) |pkg| try tables.append(a, pkg);
+    try tables.appendSlice(a, try depTables(a, doc));
+    for (tables.items) |table| {
+        if (table != .object) continue;
+        for (table.object.values()) |v| if (isInherited(v)) return true;
+    }
+    return isInherited(val.get(doc, "lints") orelse return false);
 }
 
 /// `{ workspace = true }`.
