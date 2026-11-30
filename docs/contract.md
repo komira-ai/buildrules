@@ -219,8 +219,13 @@ a missing file or other bytes are refused with the package's name, before cargo 
 config (`buck-out/buildrules/cargo-home/config.toml`: `net.offline`, and `[source]` replacement of crates.io and of each git
 source by a directory source) points cargo at them, so every id it prints is crates.io's or the git source's and the files
 written are the ones a sync with the network writes. A git package is a directory of symbolic links to its files in the
-checkout (a directory source holds one package per directory) beside a link to the repository's root `Cargo.toml`, from which a
-member inherits workspace keys; the generator follows the links to the checkout. When the repository holds a package's manifest
+checkout (a directory source holds one package per directory); the generator follows the links to the checkout. A package that
+inherits keys from a workspace elsewhere in the archive (a member of the repository's own workspace: the nearest `[workspace]`
+above it that does not exclude it, or the one its `package.workspace` names) has, in place of the link to its `Cargo.toml`, a copy
+whose `package.workspace` is that workspace's directory in the checkout: below `buck-out/` cargo would otherwise take the keys from
+the workspace being synced, whose `[workspace]` it has read already. The copy has the line `workspace = "<directory>"` below the
+`[package]` header line, a one-line `workspace` key of that table dropped, and is checked to differ from the manifest in that key
+alone; a manifest it cannot be written for (no `[package]` header line, say) is refused by name. When the repository holds a package's manifest
 more than once (a test fixture that copies a crate), the package is the one cargo takes: the first manifest its walk of the
 checkout reads (cargo 0.96.0, `RecursivePathSource` in `src/cargo/sources/path.rs`: depth first, the names of a directory in
 byte order, a package's `path` dependencies as soon as it is met; `cli/src/cargo_walk.zig`). When `sync` cannot show that cargo

@@ -1,10 +1,11 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
-# A workspace whose one member depends on a git repository pinned by its full commit (thiserror, a root package with a build script and a
-# proc-macro package in a subdirectory), as a repository of its own: this directory is the cell `gitcrates` (the root .buckconfig), so the
+# A workspace whose one member depends on two git repositories pinned by their full commits (thiserror, a root package with a build script
+# and a proc-macro package in a subdirectory; serde_derive, a member of serde's workspace that inherits its dependencies from it), as a
+# repository of its own: this directory is the cell `gitcrates` (the root .buckconfig), so the
 # generated glue (`//:buildrules.bzl`, `//third_party/buildrules`) is what `buildrules sync` wrote, as in any repository; `:check` (a validation of
 # every step) holds the table to Cargo.lock and the manifests.
 #
-#   buck2 build //:ci                    lint and test the member; both git packages build from GitHub's archive of the commit
+#   buck2 build //:ci                    lint and test the member; the git packages build from GitHub's archive of each commit
 #   buck2 build //:sync_check            red unless the generated files are what `buildrules sync` writes now (on the farm, no network)
 #   buck2 build //:sync --out .         regenerate after a change to a Cargo.toml or Cargo.lock: writes the files the sync changed (on the farm)
 #   buck2 build //:sync_patch --out D   the same sync as a verdict and a patch (every cargo_workspace has it); here the verdict is `none`
