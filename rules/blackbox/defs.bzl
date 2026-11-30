@@ -171,7 +171,8 @@ def blackbox_test(name, image = None, packages = None, driver = None, devices = 
         chosen = blackbox_package(who, package)
         if chosen.pin != None:
             download = "{}.package{}".format(name, i)
-            pinned_file(name = download, url = chosen.pin.url, sha256 = chosen.pin.sha256, size_bytes = chosen.pin.size)
+            # Seen as the test is: a build that names the test (//ci:all builds what a Mac test runs) may name its download too.
+            pinned_file(name = download, url = chosen.pin.url, sha256 = chosen.pin.sha256, size_bytes = chosen.pin.size, visibility = visibility)
             deps.append(":" + download)
             pins.append("{}:{}".format(chosen.pin.sha256, chosen.pin.size))
         else:
