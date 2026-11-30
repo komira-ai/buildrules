@@ -13,6 +13,7 @@ _SRCS = [
     "connect.zig",
     "remote.zig",
     "run.zig",
+    "say.zig",
     "wait.zig",
 ]
 
@@ -21,13 +22,14 @@ _SRCS = [
 _FIXTURES = glob(["fixtures/*.log"])
 
 # Every file of the tool: the classification of a failed run over the recorded logs, the local-0 check, the bounded wait on a clock the
-# tests move, `farm connect` and `farm run` with a stand-in runner and wait, the real runner over busybox applets, and the real probe
-# against a listener on 127.0.0.1; and the farm-connect action held to the tool's command line.
+# tests move, `farm connect` and `farm run` with a stand-in runner and wait (and again with each allocation failing), the real runner over
+# busybox applets, the real probe against a listener on 127.0.0.1, the steps a failed system call goes through (steps_test.zig); and the
+# farm-connect action held to the tool's command line.
 zig_test(
     name = "farm_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "farm_test.zig",
-    imports = _SRCS + ["farm.zig", "classify_test.zig", "action_test.zig"] + _FIXTURES,
+    imports = _SRCS + ["farm.zig", "classify_test.zig", "action_test.zig", "steps_test.zig"] + _FIXTURES,
     data = {
         ".github/actions/farm-connect/action.yml": "//:farm-connect-action.yml",
     },

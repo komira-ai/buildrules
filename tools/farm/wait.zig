@@ -9,6 +9,8 @@
 //! The clock, the probe and the sleep are parameters: the tests pass ones they move by hand, so no case waits for time to pass.
 const std = @import("std");
 const posix = std.posix;
+const say_mod = @import("say.zig");
+const say = say_mod.say;
 
 /// The remote-execution service's host and port, from its address.
 pub const HostPort = struct { host: []const u8, port: u16 };
@@ -43,12 +45,12 @@ pub fn engineAddress(config: []const u8) ?[]const u8 {
     return null;
 }
 
-/// A clock in milliseconds; only differences between two readings are used.
+/// A clock in milliseconds; only differences between two readings are used. A clock that cannot be read ends the wait with its error.
 pub const Clock = struct {
     ctx: *anyopaque,
-    now_fn: *const fn (ctx: *anyopaque) u64,
+    now_fn: *const fn (ctx: *anyopaque) anyerror!u64,
 
-    fn now(self: Clock) u64 {
+    fn now(self: Clock) !u64 {
         return self.now_fn(self.ctx);
     }
 };
@@ -90,38 +92,52 @@ pub const Waited = union(enum) {
 
 /// Probes the farm until it answers or `b.limit_ms` has passed; the notes go to `log` (the job log).
 pub fn wait(probe: Probe, clock: Clock, pause: Sleep, b: Bounds, log: *std.Io.Writer) !Waited {
-    const start = clock.now();
+    const start = try clock.now();
     var next_note = start +| b.note_ms;
     while (true) {
-        if (probe.answers()) return .{ .answered = clock.now() -| start };
-        const now = clock.now();
+        const answered = probe.answers();
+        const now = try clock.now();
         const spent = now -| start;
+        if (answered) return .{ .answered = spent };
         if (spent >= b.limit_ms) return .{ .gave_up = spent };
         if (now >= next_note) {
-            try log.writeAll("farm: the farm does not answer yet; waited ");
-            try duration(log, spent);
-            try log.writeAll(" of ");
-            try duration(log, b.limit_ms);
-            try log.writeAll("\n");
-            try log.flush();
+            var waited: [32]u8 = undefined;
+            var limit: [32]u8 = undefined;
+            say(log, &.{ "farm: the farm does not answer yet; waited ", duration(&waited, spent), " of ", duration(&limit, b.limit_ms), "\n" });
             next_note = now +| b.note_ms;
         }
         pause.sleep(@min(b.interval_ms, b.limit_ms - spent));
     }
 }
 
-/// `4m05s`, `12s`, `20m00s`: a duration for a person, to the second.
-pub fn duration(w: *std.Io.Writer, ms: u64) std.Io.Writer.Error!void {
+/// `4m05s`, `12s`, `20m00s`: a duration for a person, to the second, in `buf`.
+pub fn duration(buf: *[32]u8, ms: u64) []const u8 {
     const s = ms / std.time.ms_per_s;
-    if (s < 60) return w.print("{d}s", .{s});
-    try w.print("{d}m{d:0>2}s", .{ s / 60, s % 60 });
+    var n: [20]u8 = undefined;
+    if (s < 60) {
+        const text = say_mod.num(&n, s);
+        @memcpy(buf[0..text.len], text);
+        buf[text.len] = 's';
+        return buf[0 .. text.len + 1];
+    }
+    const minutes = say_mod.num(&n, s / 60);
+    @memcpy(buf[0..minutes.len], minutes);
+    buf[minutes.len] = 'm';
+    buf[minutes.len + 1 ..][0..2].* = std.fmt.digits2(@intCast(s % 60));
+    buf[minutes.len + 3] = 's';
+    return buf[0 .. minutes.len + 4];
 }
 
 // ---- the real clock, probe and sleep --------------------------------------------------------------------------------------------------
 
-fn monotonicMs(_: *anyopaque) u64 {
-    // CLOCK_MONOTONIC exists on every host this runs on; without it no limit could be kept, so its absence is loud.
-    const ts = posix.clock_gettime(.MONOTONIC) catch @panic("farm: the monotonic clock cannot be read");
+fn monotonicMs(_: *anyopaque) anyerror!u64 {
+    return milliseconds(posix.clock_gettime(.MONOTONIC));
+}
+
+/// A reading of the monotonic clock in milliseconds, or its error. The reading is passed in as a value, so a test gives the failure no host
+/// produces (CLOCK_MONOTONIC exists on every host this runs on).
+pub fn milliseconds(reading: posix.ClockGetTimeError!posix.timespec) posix.ClockGetTimeError!u64 {
+    const ts = try reading;
     return @as(u64, @intCast(ts.sec)) * std.time.ms_per_s + @as(u64, @intCast(ts.nsec)) / std.time.ns_per_ms;
 }
 
@@ -158,24 +174,35 @@ pub fn tcpAnswers(a: std.mem.Allocator, target: HostPort, timeout_ms: i32) bool 
     const list = std.net.getAddressList(a, target.host, target.port) catch return false;
     defer list.deinit();
     for (list.addrs) |addr| {
-        if (connectWithin(addr, timeout_ms)) return true;
+        if (opened(posix.socket(addr.any.family, posix.SOCK.STREAM | posix.SOCK.NONBLOCK | posix.SOCK.CLOEXEC, posix.IPPROTO.TCP), addr, timeout_ms)) return true;
     }
     return false;
 }
 
-fn connectWithin(addr: std.net.Address, timeout_ms: i32) bool {
-    const fd = posix.socket(addr.any.family, posix.SOCK.STREAM | posix.SOCK.NONBLOCK | posix.SOCK.CLOEXEC, posix.IPPROTO.TCP) catch return false;
+// The steps of one connection. Each takes the result of the system call before it as a value, so a test gives each step the failures a test
+// host never produces (no socket, a poll that fails).
+
+/// With the socket `socket` opened for `addr`: true when the connection opens within `timeout_ms`. The socket is closed after.
+pub fn opened(socket: posix.SocketError!posix.socket_t, addr: std.net.Address, timeout_ms: i32) bool {
+    const fd = socket catch return false;
     defer posix.close(fd);
-    posix.connect(fd, &addr.any, addr.getOsSockLen()) catch |e| switch (e) {
+    return connected(fd, posix.connect(fd, &addr.any, addr.getOsSockLen()), timeout_ms);
+}
+
+/// After `connect` on the non-blocking `fd` returned `started`: true when the connection is open, at once or within `timeout_ms`.
+pub fn connected(fd: posix.socket_t, started: posix.ConnectError!void, timeout_ms: i32) bool {
+    started catch |e| {
         // In progress: the answer comes when the socket is writable.
-        error.WouldBlock => {
-            var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }};
-            const n = posix.poll(&fds, timeout_ms) catch return false;
-            if (n == 0) return false;
-            posix.getsockoptError(fd) catch return false;
-            return true;
-        },
-        else => return false,
+        if (e != error.WouldBlock) return false;
+        var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }};
+        return ready(fd, posix.poll(&fds, timeout_ms));
     };
     return true;
+}
+
+/// After the poll for a connection in progress on `fd` returned `polled`: true when it became writable and the connection has no error.
+pub fn ready(fd: posix.socket_t, polled: posix.PollError!usize) bool {
+    const n = polled catch return false;
+    if (n == 0) return false;
+    return say_mod.succeeded(posix.getsockoptError(fd));
 }

@@ -16,6 +16,7 @@
 const std = @import("std");
 const wait = @import("wait.zig");
 const args_mod = @import("args.zig");
+const say = @import("say.zig").say;
 
 pub const usage = "usage: farm connect --address <url> --instance <name> --properties <set> --out <file> --summary <file> [--tls true|false] [--wait-minutes N]\n";
 
@@ -42,29 +43,25 @@ pub const Waiter = struct {
 
 pub const flags = [_][]const u8{ "address", "instance", "properties", "tls", "out", "summary", "wait-minutes" };
 
-/// The options of `args`, or null after the reason is on `w`.
-pub fn parse(args: []const []const u8, w: *std.Io.Writer) !?Options {
+/// The options of `args`, or null after the reason and the usage are on `w`.
+pub fn parse(args: []const []const u8, w: *std.Io.Writer) ?Options {
+    const o = options(args, w);
+    if (o == null) say(w, &.{usage});
+    return o;
+}
+
+fn options(args: []const []const u8, w: *std.Io.Writer) ?Options {
     var got = args_mod.Flags(flags.len).init(&flags);
-    if (!try got.parse(args, w)) {
-        try w.writeAll(usage);
-        return null;
-    }
+    if (!got.parse(args, w)) return null;
     const required = [_][]const u8{ "address", "instance", "properties", "out", "summary" };
     var missing = false;
     for (required) |name| {
         if (got.get(name) == null) {
-            try w.print("farm connect: --{s} is required\n", .{name});
+            say(w, &.{ "farm connect: --", name, " is required\n" });
             missing = true;
         }
     }
-    if (missing) {
-        try w.writeAll(usage);
-        return null;
-    }
-    const wait_ms = (try args_mod.waitMs(got.get("wait-minutes"), "farm connect", w)) orelse {
-        try w.writeAll(usage);
-        return null;
-    };
+    if (missing) return null;
     return .{
         .address = got.get("address").?,
         .instance = got.get("instance").?,
@@ -72,7 +69,7 @@ pub fn parse(args: []const []const u8, w: *std.Io.Writer) !?Options {
         .tls = got.get("tls") orelse "false",
         .out = got.get("out").?,
         .summary = got.get("summary").?,
-        .wait_ms = wait_ms,
+        .wait_ms = args_mod.waitMs(got.get("wait-minutes"), "farm connect", w) orelse return null,
     };
 }
 
@@ -110,71 +107,55 @@ pub fn config(a: std.mem.Allocator, o: Options) ![]u8 {
     , .{ o.address, o.address, o.address, o.instance, o.tls, o.properties });
 }
 
-/// Appends `line` and a newline to the file at `path`, creating it if needed.
+/// Appends `line` (one line, with its newline) to the file at `path` in one write, creating the file if needed.
 pub fn appendLine(path: []const u8, line: []const u8) !void {
-    var f = try std.fs.cwd().createFile(path, .{ .truncate = false });
+    const fd = try std.posix.openat(std.fs.cwd().fd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true, .CLOEXEC = true }, 0o644);
+    const f = std.fs.File{ .handle = fd };
     defer f.close();
-    try f.seekFromEnd(0);
-    try f.writeAll(line);
-    try f.writeAll("\n");
+    return f.writeAll(line);
 }
 
 /// `farm connect <args>`: the header says what it does. `out` is the job log (stdout), `w` gets the errors (stderr). 0 when the buckconfig
 /// is written, 1 when the farm did not answer or a value is refused, 2 for a wrong command line or a file that cannot be written.
 pub fn main(a: std.mem.Allocator, args: []const []const u8, waiter: Waiter, out: *std.Io.Writer, w: *std.Io.Writer) !u8 {
-    const o = (try parse(args, w)) orelse {
-        try w.flush();
-        return 2;
-    };
+    const o = parse(args, w) orelse return 2;
     // The logs of a public repository are public: the farm's address is masked before anything could print it.
     if (o.address.len > 0 and std.mem.indexOfAny(u8, o.address, "\r\n") == null) {
-        try out.print("::add-mask::{s}\n", .{o.address});
-        if (wait.hostPort(o.address)) |hp| try out.print("::add-mask::{s}\n", .{hp.host});
-        try out.flush();
+        say(out, &.{ "::add-mask::", o.address, "\n" });
+        if (wait.hostPort(o.address)) |hp| say(out, &.{ "::add-mask::", hp.host, "\n" });
     }
     if (refusal(o)) |why| {
-        try w.print("::error title=farm connect::{s}\n", .{why});
-        try w.flush();
+        say(w, &.{ "::error title=farm connect::", why, "\n" });
         return 1;
     }
     if (std.fs.cwd().access(o.out, .{})) |_| {
-        try w.print("farm connect: {s} exists already; it is written here and nowhere else, so nothing of the farm's is mixed with another configuration\n", .{o.out});
-        try w.flush();
+        say(w, &.{ "farm connect: ", o.out, " exists already; it is written here and nowhere else, so nothing of the farm's is mixed with another configuration\n" });
         return 2;
     } else |_| {}
 
-    const target = wait.hostPort(o.address).?;
-    switch (try waiter.untilAnswers(target, o.wait_ms, out)) {
+    var took: [32]u8 = undefined;
+    switch (try waiter.untilAnswers(wait.hostPort(o.address).?, o.wait_ms, out)) {
         .gave_up => |spent| {
-            try w.writeAll("::error title=farm connect::the farm did not answer on its port within ");
-            try wait.duration(w, spent);
-            try w.writeAll(" of joining its network. Not building: with no farm buck2 would build on this runner. Look at whether the farm is up, the network policy between this job and the farm, and the trust of this job's token.\n");
-            try w.flush();
+            say(w, &.{ "::error title=farm connect::the farm did not answer on its port within ", wait.duration(&took, spent), " of joining its network. Not building: with no farm buck2 would build on this runner. Look at whether the farm is up, the network policy between this job and the farm, and the trust of this job's token.\n" });
             return 1;
         },
         .answered => |spent| {
             const text = try config(a, o);
             defer a.free(text);
             std.fs.cwd().writeFile(.{ .sub_path = o.out, .data = text, .flags = .{ .exclusive = true } }) catch |e| {
-                try w.print("farm connect: cannot write {s}: {s}\n", .{ o.out, @errorName(e) });
-                try w.flush();
+                say(w, &.{ "farm connect: cannot write ", o.out, ": ", @errorName(e), "\n" });
                 return 2;
             };
-            var line = std.Io.Writer.Allocating.init(a);
-            defer line.deinit();
             if (spent >= std.time.ms_per_s) {
-                try line.writer.writeAll("farm connect: the farm answered after a wait of ");
-                try wait.duration(&line.writer, spent);
-                try line.writer.writeAll(" (the connection to it was down when the job joined its network)");
-                appendLine(o.summary, line.written()) catch |e| {
-                    try w.print("farm connect: cannot write the job summary {s}: {s}\n", .{ o.summary, @errorName(e) });
-                    try w.flush();
+                const line = try std.mem.concat(a, u8, &.{ "farm connect: the farm answered after a wait of ", wait.duration(&took, spent), " (the connection to it was down when the job joined its network)\n" });
+                defer a.free(line);
+                appendLine(o.summary, line) catch |e| {
+                    say(w, &.{ "farm connect: cannot write the job summary ", o.summary, ": ", @errorName(e), "\n" });
                     return 2;
                 };
-                try out.print("{s}\n", .{line.written()});
+                say(out, &.{line});
             }
-            try out.print("farm connect: the farm answers; wrote {s}\n", .{o.out});
-            try out.flush();
+            say(out, &.{ "farm connect: the farm answers; wrote ", o.out, "\n" });
             return 0;
         },
     }

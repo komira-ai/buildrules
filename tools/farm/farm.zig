@@ -9,6 +9,7 @@ const std = @import("std");
 const connect = @import("connect.zig");
 const run = @import("run.zig");
 const wait = @import("wait.zig");
+const say = @import("say.zig").say;
 
 pub const usage = "usage: farm connect|run --flag value ... (tools/farm/README.md)\n";
 
@@ -23,8 +24,7 @@ fn realWait(ctx: *anyopaque, target: wait.HostPort, limit_ms: u64, log: *std.Io.
 pub fn dispatch(a: std.mem.Allocator, args: []const []const u8, runner: run.Runner, waiter: connect.Waiter, out: *std.Io.Writer, w: *std.Io.Writer) !u8 {
     if (args.len >= 1 and std.mem.eql(u8, args[0], "connect")) return connect.main(a, args[1..], waiter, out, w);
     if (args.len >= 1 and std.mem.eql(u8, args[0], "run")) return run.main(a, args[1..], runner, waiter, out, w);
-    try w.writeAll(usage);
-    try w.flush();
+    say(w, &.{usage});
     return 2;
 }
 

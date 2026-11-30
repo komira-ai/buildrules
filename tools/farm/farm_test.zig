@@ -14,6 +14,7 @@ const farm = @import("farm.zig");
 test {
     _ = @import("classify_test.zig");
     _ = @import("action_test.zig");
+    _ = @import("steps_test.zig");
 }
 
 const build_remote = @embedFile("fixtures/build_remote.log");
@@ -74,11 +75,20 @@ test "the local-0 verdict says why, for the job log" {
         .{ .v = .run_failed, .s = "the log ends a failed buck2 run (BUILD FAILED / BXL FAILED)" },
     };
     for (cases) |c| {
-        var buf: [256]u8 = undefined;
-        var w = std.Io.Writer.fixed(&buf);
-        try remote.describe(c.v, &w);
-        try t.expectEqualStrings(c.s, w.buffered());
+        var n: [20]u8 = undefined;
+        const parts = remote.describe(c.v, &n);
+        const said = try std.mem.concat(t.allocator, u8, &parts);
+        defer t.allocator.free(said);
+        try t.expectEqualStrings(c.s, said);
     }
+}
+
+test "a summary line with no readable local count adds nothing to the local actions" {
+    try t.expectEqual(@as(u64, 2), remote.localActions("[x] Commands: 1 (cached: 1, remote: 0)\n[x] Commands: 2 (cached: 0, remote: 0, local: 2)\n"));
+}
+
+test "a local count too large to read is an unreadable summary" {
+    try t.expectEqual(remote.Verdict.unreadable_summary, remote.verdict("[x] Commands: 1 (cached: 0, remote: 0, local: 99999999999999999999999)\n"));
 }
 
 // ---- wait.zig ----------------------------------------------------------------------------------------------------------------------
@@ -115,9 +125,16 @@ const Fake = struct {
     probes: usize = 0,
     sleeps: [16]u64 = undefined,
     n_sleeps: usize = 0,
+    readings: usize = 0,
+    /// The reading of the clock (1, 2, ...) that fails.
+    clock_fails_at: ?usize = null,
 
-    fn nowFn(ctx: *anyopaque) u64 {
+    fn nowFn(ctx: *anyopaque) anyerror!u64 {
         const self: *Fake = @ptrCast(@alignCast(ctx));
+        self.readings += 1;
+        if (self.clock_fails_at) |n| {
+            if (n == self.readings) return error.ClockUnreadable;
+        }
         return self.now;
     }
     fn answersFn(ctx: *anyopaque) bool {
@@ -176,15 +193,29 @@ test "a farm that never answers is given up at the limit, and the last pause sto
 
 test "a duration reads to the second" {
     const cases = [_]struct { ms: u64, s: []const u8 }{
-        .{ .ms = 0, .s = "0s" },       .{ .ms = 59_999, .s = "59s" },          .{ .ms = 60_000, .s = "1m00s" },
-        .{ .ms = 245_000, .s = "4m05s" }, .{ .ms = 20 * min, .s = "20m00s" }, .{ .ms = 125 * min + 9000, .s = "125m09s" },
+        .{ .ms = 0, .s = "0s" },                                   .{ .ms = 59_999, .s = "59s" },          .{ .ms = 60_000, .s = "1m00s" },
+        .{ .ms = 245_000, .s = "4m05s" },                          .{ .ms = 20 * min, .s = "20m00s" }, .{ .ms = 125 * min + 9000, .s = "125m09s" },
+        .{ .ms = std.math.maxInt(u64), .s = "307445734561825m51s" },
     };
     for (cases) |c| {
         var buf: [32]u8 = undefined;
-        var w = std.Io.Writer.fixed(&buf);
-        try wait.duration(&w, c.ms);
-        try t.expectEqualStrings(c.s, w.buffered());
+        try t.expectEqualStrings(c.s, wait.duration(&buf, c.ms));
     }
+}
+
+test "a clock that cannot be read ends the wait with its error, at the first reading or a later one" {
+    var log = std.Io.Writer.Allocating.init(t.allocator);
+    defer log.deinit();
+    for ([_]usize{ 1, 2, 3 }) |n| {
+        var f = Fake{ .answers_at = null, .clock_fails_at = n };
+        try t.expectError(error.ClockUnreadable, f.waitFor(.{ .limit_ms = 20 * min }, &log.writer));
+        try t.expectEqual(n, f.readings);
+    }
+}
+
+test "the monotonic clock's reading is in milliseconds, and its error is passed on" {
+    try t.expectEqual(@as(u64, 3_004), try wait.milliseconds(.{ .sec = 3, .nsec = 4_999_999 }));
+    try t.expectError(error.UnsupportedClock, wait.milliseconds(error.UnsupportedClock));
 }
 
 test "the real probe connects to a listening port on 127.0.0.1, and a closed port does not answer" {
@@ -200,9 +231,9 @@ test "the real probe connects to a listening port on 127.0.0.1, and a closed por
 }
 
 test "the real clock does not go back, and a pause of nothing returns" {
-    const a = wait.system_clock.now_fn(wait.system_clock.ctx);
+    const a = try wait.system_clock.now_fn(wait.system_clock.ctx);
     wait.system_sleep.sleep_fn(wait.system_sleep.ctx, 0);
-    try t.expect(wait.system_clock.now_fn(wait.system_clock.ctx) >= a);
+    try t.expect(try wait.system_clock.now_fn(wait.system_clock.ctx) >= a);
 }
 
 // ---- args.zig ----------------------------------------------------------------------------------------------------------------------
@@ -210,14 +241,14 @@ test "the real clock does not go back, and a pause of nothing returns" {
 test "the wait is 20 minutes unless given, a whole number of minutes up to 120" {
     var buf: [256]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
-    try t.expectEqual(@as(?u64, 20 * min), try args_mod.waitMs(null, "farm run", &w));
-    try t.expectEqual(@as(?u64, 0), try args_mod.waitMs("0", "farm run", &w));
-    try t.expectEqual(@as(?u64, 120 * min), try args_mod.waitMs("120", "farm run", &w));
+    try t.expectEqual(@as(?u64, 20 * min), args_mod.waitMs(null, "farm run", &w));
+    try t.expectEqual(@as(?u64, 0), args_mod.waitMs("0", "farm run", &w));
+    try t.expectEqual(@as(?u64, 120 * min), args_mod.waitMs("120", "farm run", &w));
     try t.expectEqualStrings("", w.buffered());
-    try t.expectEqual(@as(?u64, null), try args_mod.waitMs("121", "farm run", &w));
+    try t.expectEqual(@as(?u64, null), args_mod.waitMs("121", "farm run", &w));
     try t.expectEqualStrings("farm run: --wait-minutes is 121, more than 120: the job's own timeout would end it first\n", w.buffered());
     w = std.Io.Writer.fixed(&buf);
-    try t.expectEqual(@as(?u64, null), try args_mod.waitMs("1.5", "farm connect", &w));
+    try t.expectEqual(@as(?u64, null), args_mod.waitMs("1.5", "farm connect", &w));
     try t.expectEqualStrings("farm connect: --wait-minutes is 1.5, not a whole number of minutes\n", w.buffered());
 }
 
@@ -255,6 +286,8 @@ const FakeRunner = struct {
 
 const FakeWaiter = struct {
     result: wait.Waited = .{ .answered = 0 },
+    /// The wait fails (its clock cannot be read) instead of returning `result`.
+    fails: bool = false,
     calls: usize = 0,
     /// The host it was given, copied: the caller's text is freed when its command returns.
     host_buf: [64]u8 = undefined,
@@ -274,6 +307,7 @@ const FakeWaiter = struct {
         self.host_len = n;
         self.port = target.port;
         self.limit_ms = limit_ms;
+        if (self.fails) return error.ClockUnreadable;
         return self.result;
     }
 
@@ -319,13 +353,18 @@ const RunCase = struct {
 
     /// `farm run --config --log --summary <extra> -- buck2 <command>`.
     fn go(c: *RunCase, r: *FakeRunner, w: *FakeWaiter, extra: []const []const u8, command: []const []const u8) !u8 {
+        return c.goWith(t.allocator, r, w, extra, command);
+    }
+
+    /// `go`, with `gpa` the allocator `farm run` is given.
+    fn goWith(c: *RunCase, gpa: std.mem.Allocator, r: *FakeRunner, w: *FakeWaiter, extra: []const []const u8, command: []const []const u8) !u8 {
         const a = c.arena.allocator();
         var args = std.ArrayList([]const u8).empty;
         try args.appendSlice(a, &.{ "--config", c.config, "--log", c.log, "--summary", c.summary });
         try args.appendSlice(a, extra);
         try args.append(a, "--");
         try args.appendSlice(a, command);
-        return run.main(t.allocator, args.items, r.runner(), w.waiter(), &c.out.writer, &c.err.writer);
+        return run.main(gpa, args.items, r.runner(), w.waiter(), &c.out.writer, &c.err.writer);
     }
 
     fn read(c: *RunCase, name: []const u8) ![]u8 {
@@ -540,6 +579,46 @@ test "farm run: a wrong command line prints why and the usage, exits 2 and runs 
     }
 }
 
+test "farm run: a wait whose clock cannot be read fails the step with its error, and the command is not run again" {
+    const c = try RunCase.init();
+    defer c.deinit();
+    var r = FakeRunner{ .plays = &.{.{ .out = build_cut, .end = .{ .exited = 3 } }} };
+    var w = FakeWaiter{ .fails = true };
+    try t.expectError(error.ClockUnreadable, c.go(&r, &w, &.{}, &build_cmd));
+    try t.expectEqual(@as(usize, 1), r.calls);
+    try t.expectEqualStrings("", try c.read("summary.md"));
+}
+
+/// `farm run` of `plays`, again with its N-th allocation failing for every N until none fails: each run ends with the allocator's error, or
+/// exits 2 having said it cannot read a file it could not hold; the run with no failure exits `want`.
+fn sweepRun(plays: []const Play, result: wait.Waited, want: u8) !void {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        const c = try RunCase.init();
+        defer c.deinit();
+        var r = FakeRunner{ .plays = plays };
+        var w = FakeWaiter{ .result = result };
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = i });
+        const code = c.goWith(failing.allocator(), &r, &w, &.{}, &build_cmd) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        if (failing.has_induced_failure) {
+            try t.expectEqual(@as(u8, 2), code);
+            try t.expect(std.mem.indexOf(u8, c.err.written(), ": OutOfMemory\n") != null);
+            continue;
+        }
+        try t.expectEqual(want, code);
+        return;
+    }
+}
+
+test "farm run: an allocation that fails at any point ends the step with that error, never a different verdict" {
+    try sweepRun(&.{ .{ .out = build_cut, .end = .{ .exited = 3 } }, .{ .out = build_cut, .end = .{ .exited = 3 } } }, .{ .answered = 61_000 }, 3);
+    try sweepRun(&.{.{ .out = build_cut, .end = .{ .exited = 3 } }}, .{ .gave_up = 20 * min }, 3);
+    try sweepRun(&.{.{ .out = build_remote, .end = .{ .exited = 0 } }}, .{ .answered = 0 }, 0);
+}
+
 test "farm run: the first log sits beside the log, as <name>.first.log" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -581,11 +660,16 @@ const ConnectCase = struct {
 
     /// `farm connect` with the farm's values, `extra` after them.
     fn go(c: *ConnectCase, w: *FakeWaiter, address: []const u8, extra: []const []const u8) !u8 {
+        return c.goWith(c.arena.allocator(), w, address, extra);
+    }
+
+    /// `go`, with `gpa` the allocator `farm connect` is given.
+    fn goWith(c: *ConnectCase, gpa: std.mem.Allocator, w: *FakeWaiter, address: []const u8, extra: []const []const u8) !u8 {
         const a = c.arena.allocator();
         var args = std.ArrayList([]const u8).empty;
         try args.appendSlice(a, &.{ "--address", address, "--instance", "ci", "--properties", "OSFamily=linux", "--out", c.out_path, "--summary", c.summary });
         try args.appendSlice(a, extra);
-        return connect.main(a, args.items, w.waiter(), &c.out.writer, &c.err.writer);
+        return connect.main(gpa, args.items, w.waiter(), &c.out.writer, &c.err.writer);
     }
 
     fn read(c: *ConnectCase, name: []const u8) ![]u8 {
@@ -708,11 +792,41 @@ test "farm connect: an existing buckconfig, one that cannot be written, or a sum
     }
 }
 
+test "farm connect: a wait whose clock cannot be read fails the step with its error and writes nothing" {
+    const c = try ConnectCase.init();
+    defer c.deinit();
+    var w = FakeWaiter{ .fails = true };
+    try t.expectError(error.ClockUnreadable, c.go(&w, "grpc://example.farm:8980", &.{}));
+    try t.expectError(error.FileNotFound, c.tmp.dir.access(".buckconfig.local", .{}));
+}
+
+test "farm connect: an allocation that fails at any point ends the step with that error, before the job summary is written" {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        const c = try ConnectCase.init();
+        defer c.deinit();
+        var w = FakeWaiter{ .result = .{ .answered = 61_000 } };
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = i });
+        const code = c.goWith(failing.allocator(), &w, "grpc://example.farm:8980", &.{}) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            try t.expectEqualStrings("", try c.read("summary.md"));
+            continue;
+        };
+        try t.expect(!failing.has_induced_failure);
+        try t.expectEqual(@as(u8, 0), code);
+        try t.expectEqualStrings(written_config, try c.read(".buckconfig.local"));
+        return;
+    }
+}
+
 test "farm connect: a missing flag, an unknown one or a wrong wait prints why and the usage and exits 2" {
     const cases = [_]struct { args: []const []const u8, says: []const u8 }{
         .{ .args = &.{}, .says = "farm connect: --address is required\nfarm connect: --instance is required\nfarm connect: --properties is required\nfarm connect: --out is required\nfarm connect: --summary is required\n" },
         .{ .args = &.{ "--address", "a:1", "--instance", "i", "--properties", "p", "--out", "o" }, .says = "farm connect: --summary is required\n" },
         .{ .args = &.{"--port"}, .says = "farm: --port is not a flag of this command\n" },
+        .{ .args = &.{ "address", "x" }, .says = "farm: address is not a flag\n" },
+        .{ .args = &.{"--address"}, .says = "farm: --address has no value\n" },
+        .{ .args = &.{ "--address", "a", "--address", "b" }, .says = "farm: --address is given twice\n" },
     };
     for (cases) |k| {
         var out = std.Io.Writer.Allocating.init(t.allocator);

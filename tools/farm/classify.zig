@@ -37,6 +37,7 @@
 //!     a bxl script's error, a line of a shape not seen before) is a failure that is not a cut.
 //! Anything else is final: a log that mixes one real failure with any number of cuts is never run again.
 const std = @import("std");
+const say_mod = @import("say.zig");
 
 /// What a failed run's log shows.
 pub const Verdict = union(enum) {
@@ -421,16 +422,16 @@ pub fn classify(a: std.mem.Allocator, log: []const u8) !Verdict {
     return if (cuts == 0) .no_failure else .{ .cut = cuts };
 }
 
-/// Why a failed run is not run again, for the job log.
-pub fn describe(v: Verdict, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    switch (v) {
-        .cut => |n| try w.print("every failure ({d} block(s)) is a cut connection to the farm (buck2's `RE channel error`)", .{n}),
-        .failure => |l| try w.print("a failure that is not a cut connection: {s}", .{l}),
-        .test_status => |l| try w.print("a test result a cut connection does not explain: {s}", .{l}),
-        .unexplained => |l| try w.print("an error outside the failed actions and tests: {s}", .{l}),
-        .unmatched_target => |l| try w.print("a target failed with no failed action of its own: {s}", .{l}),
-        .no_failure => try w.writeAll("no failed action or test in the log"),
-    }
+/// Why a failed run is not run again, for the job log, as three parts of one line; `n` holds the number written.
+pub fn describe(v: Verdict, n: *[20]u8) [3][]const u8 {
+    return switch (v) {
+        .cut => |blocks| .{ "every failure (", say_mod.num(n, blocks), " block(s)) is a cut connection to the farm (buck2's `RE channel error`)" },
+        .failure => |l| .{ "a failure that is not a cut connection: ", l, "" },
+        .test_status => |l| .{ "a test result a cut connection does not explain: ", l, "" },
+        .unexplained => |l| .{ "an error outside the failed actions and tests: ", l, "" },
+        .unmatched_target => |l| .{ "a target failed with no failed action of its own: ", l, "" },
+        .no_failure => .{ "no failed action or test in the log", "", "" },
+    };
 }
 
 /// The buck2 subcommands that run again after a cut: they only read the farm and write buck-out (and `--out`), so a second run repeats the

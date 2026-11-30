@@ -22,6 +22,8 @@ const remote = @import("remote.zig");
 const wait = @import("wait.zig");
 const connect = @import("connect.zig");
 const args_mod = @import("args.zig");
+const say_mod = @import("say.zig");
+const say = say_mod.say;
 
 pub const usage = "usage: farm run --config <buckconfig> --log <file> --summary <file> [--wait-minutes N] -- <buck2> <subcommand> [args...]\n";
 
@@ -43,27 +45,76 @@ pub const Runner = struct {
 
 /// Runs `argv` with stdout and stderr read as they arrive, each chunk copied to fd 1 and to a new file at `log`, and waits for it.
 pub fn runTee(_: *anyopaque, a: std.mem.Allocator, argv: []const []const u8, log: []const u8) !End {
-    var file = try std.fs.cwd().createFile(log, .{});
+    const file = try std.fs.cwd().createFile(log, .{});
     defer file.close();
     var child = std.process.Child.init(argv, a);
     child.stdin_behavior = .Ignore;
     child.stdout_behavior = .Pipe;
     child.stderr_behavior = .Pipe;
     try child.spawn();
-    errdefer if (child.kill()) |_| {} else |_| {};
 
     var poller = std.Io.poll(a, enum { stdout, stderr }, .{ .stdout = child.stdout.?, .stderr = child.stderr.? });
     defer poller.deinit();
-    var write_error: ?anyerror = null;
-    while (try poller.poll()) {
-        tee(poller.reader(.stdout), &file, &write_error);
-        tee(poller.reader(.stderr), &file, &write_error);
+    var copy = Copy{ .file = file };
+    while (copy.more(poller.poll())) {
+        copy.tee(poller.reader(.stdout));
+        copy.tee(poller.reader(.stderr));
     }
-    tee(poller.reader(.stdout), &file, &write_error);
-    tee(poller.reader(.stderr), &file, &write_error);
-    const term = try child.wait();
-    if (write_error) |e| return e;
-    return endOf(term);
+    copy.tee(poller.reader(.stdout));
+    copy.tee(poller.reader(.stderr));
+    return copy.end(&child);
+}
+
+/// The copy of a running command's output to the job log and its log file. A failed write to the job log (a closed stdout) does not stop the
+/// run or its log; a failed poll or write to the log file fails the run. Each step takes the result of its system call as a value, so a test
+/// gives it the failures a test host never produces.
+pub const Copy = struct {
+    file: std.fs.File,
+    /// The first failure of a poll or of a write to the log file.
+    failed: ?anyerror = null,
+
+    /// Whether to poll again, after a poll that returned `polled`.
+    pub fn more(c: *Copy, polled: anyerror!bool) bool {
+        return polled catch |e| {
+            c.keep(e);
+            return false;
+        };
+    }
+
+    /// What `r` holds, copied to fd 1 and to the log file, then dropped.
+    pub fn tee(c: *Copy, r: *std.Io.Reader) void {
+        const chunk = r.buffered();
+        if (chunk.len == 0) return;
+        _ = say_mod.succeeded(std.fs.File.stdout().writeAll(chunk));
+        c.keep(c.file.writeAll(chunk));
+        r.toss(chunk.len);
+    }
+
+    /// Notes the failure `r` holds, unless one came first.
+    pub fn keep(c: *Copy, r: anyerror!void) void {
+        r catch |e| {
+            if (c.failed == null) c.failed = e;
+        };
+    }
+
+    /// How the run ended: the child's end, or the first failure (after the child is stopped).
+    pub fn end(c: *const Copy, child: *std.process.Child) !End {
+        if (c.failed) |e| {
+            stopped(child.kill());
+            return e;
+        }
+        return ended(child.wait());
+    }
+};
+
+/// Drops the end of a child that was stopped because its output could not be copied: the copy's failure is what the run reports.
+pub fn stopped(killed: anyerror!std.process.Child.Term) void {
+    if (killed) |_| {} else |_| {}
+}
+
+/// The end of a child, from what waiting for it returned.
+pub fn ended(waited: anyerror!std.process.Child.Term) !End {
+    return endOf(try waited);
 }
 
 /// How a child's end reads here: its exit code, or the signal (or status) that ended it.
@@ -72,17 +123,6 @@ pub fn endOf(term: std.process.Child.Term) End {
         .Exited => |c| .{ .exited = c },
         .Signal, .Stopped, .Unknown => |s| .{ .signal = s },
     };
-}
-
-/// What a reader holds, copied to fd 1 (the job log: a closed stdout must not stop the run or its log) and to the log file, then dropped.
-fn tee(r: *std.Io.Reader, file: *std.fs.File, write_error: *?anyerror) void {
-    const chunk = r.buffered();
-    if (chunk.len == 0) return;
-    std.fs.File.stdout().writeAll(chunk) catch {};
-    if (write_error.* == null) file.writeAll(chunk) catch |e| {
-        write_error.* = e;
-    };
-    r.toss(chunk.len);
 }
 
 /// `<dir>/<name>.first.log` for `<dir>/<name>.log` (`<log>.first` for a name without `.log`).
@@ -109,36 +149,42 @@ const Options = struct {
 
 const flags = [_][]const u8{ "config", "log", "summary", "wait-minutes" };
 
-fn parse(args: []const []const u8, w: *std.Io.Writer) !?Options {
+/// The options of `args`, or null after the reason and the usage are on `w`.
+fn parse(args: []const []const u8, w: *std.Io.Writer) ?Options {
+    const o = options(args, w);
+    if (o == null) say(w, &.{usage});
+    return o;
+}
+
+fn options(args: []const []const u8, w: *std.Io.Writer) ?Options {
     const dash = for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--")) break i;
     } else {
-        try w.writeAll("farm run: no `--` before the command\n");
+        say(w, &.{"farm run: no `--` before the command\n"});
         return null;
     };
     const command = args[dash + 1 ..];
     // The command is a program and its buck2 subcommand at least.
     if (command.len < 2) {
-        try w.writeAll("farm run: the command after `--` is a buck2 and its subcommand at least\n");
+        say(w, &.{"farm run: the command after `--` is a buck2 and its subcommand at least\n"});
         return null;
     }
     var got = args_mod.Flags(flags.len).init(&flags);
-    if (!try got.parse(args[0..dash], w)) return null;
+    if (!got.parse(args[0..dash], w)) return null;
     for ([_][]const u8{ "config", "log", "summary" }) |name| {
-        const v = got.get(name) orelse "";
-        if (v.len == 0) {
-            try w.print("farm run: --{s} is required\n", .{name});
+        if ((got.get(name) orelse "").len == 0) {
+            say(w, &.{ "farm run: --", name, " is required\n" });
             return null;
         }
     }
-    const wait_ms = (try args_mod.waitMs(got.get("wait-minutes"), "farm run", w)) orelse return null;
+    const wait_ms = args_mod.waitMs(got.get("wait-minutes"), "farm run", w) orelse return null;
     return .{ .config = got.get("config").?, .log = got.get("log").?, .summary = got.get("summary").?, .wait_ms = wait_ms, .command = command };
 }
 
 /// Reads the log a run wrote, or null after the reason is on `w`.
-fn readLog(a: std.mem.Allocator, path: []const u8, w: *std.Io.Writer) !?[]u8 {
+fn readLog(a: std.mem.Allocator, path: []const u8, w: *std.Io.Writer) ?[]u8 {
     return std.fs.cwd().readFileAlloc(a, path, max_log_bytes) catch |e| {
-        try w.print("farm run: cannot read {s}: {s}\n", .{ path, @errorName(e) });
+        say(w, &.{ "farm run: cannot read ", path, ": ", @errorName(e), "\n" });
         return null;
     };
 }
@@ -146,123 +192,113 @@ fn readLog(a: std.mem.Allocator, path: []const u8, w: *std.Io.Writer) !?[]u8 {
 /// The largest log read. A log over it is refused unread, never truncated: a verdict on part of a log would pass a run it had not seen.
 pub const max_log_bytes: usize = 2048 * 1024 * 1024;
 
-/// The end of a run that exited 0: 0 when it was all on the farm, 1 (and why) when not.
-fn passed(a: std.mem.Allocator, log_path: []const u8, w: *std.Io.Writer) !u8 {
-    const log = try readLog(a, log_path, w) orelse return 2;
+/// The end of a run that exited 0: 0 when it was all on the farm, 1 (and why) when not, 2 when its log cannot be read.
+fn passed(a: std.mem.Allocator, log_path: []const u8, w: *std.Io.Writer) u8 {
+    const log = readLog(a, log_path, w) orelse return 2;
+    defer a.free(log);
     const v = remote.verdict(log);
     if (v == .ok) return 0;
-    try w.writeAll("farm run: FAILED: buck2 passed, but ");
-    try remote.describe(v, w);
-    try w.writeAll("\n");
+    var n: [20]u8 = undefined;
+    const d = remote.describe(v, &n);
+    say(w, &.{ "farm run: FAILED: buck2 passed, but ", d[0], d[1], d[2], d[3], d[4], "\n" });
     return 1;
 }
 
 /// `farm run <args>`: the header says what it does. `out` is the job log (stdout); `w` gets the verdicts and errors (stderr).
 pub fn main(a: std.mem.Allocator, args: []const []const u8, runner: Runner, waiter: connect.Waiter, out: *std.Io.Writer, w: *std.Io.Writer) !u8 {
-    defer w.flush() catch {};
-    defer out.flush() catch {};
-    const p = (try parse(args, w)) orelse {
-        try w.writeAll(usage);
-        return 2;
-    };
-    var arena = std.heap.ArenaAllocator.init(a);
-    defer arena.deinit();
-    const ar = arena.allocator();
+    const p = parse(args, w) orelse return 2;
 
     // Read before the build: a run cut while the farm is gone must know where to wait for it.
-    const cfg = std.fs.cwd().readFileAlloc(ar, p.config, 1 << 20) catch |e| {
-        try w.print("farm run: cannot read the farm's buckconfig {s}: {s}\n", .{ p.config, @errorName(e) });
+    const cfg = std.fs.cwd().readFileAlloc(a, p.config, 1 << 20) catch |e| {
+        say(w, &.{ "farm run: cannot read the farm's buckconfig ", p.config, ": ", @errorName(e), "\n" });
         return 2;
     };
-    const target = (if (wait.engineAddress(cfg)) |addr| wait.hostPort(addr) else null) orelse {
-        try w.print("farm run: {s} names no engine_address with a host and port: there is no farm to build on\n", .{p.config});
+    defer a.free(cfg);
+    const target = wait.hostPort(wait.engineAddress(cfg) orelse "") orelse {
+        say(w, &.{ "farm run: ", p.config, " names no engine_address with a host and port: there is no farm to build on\n" });
         return 2;
     };
 
-    const first = runner.run(ar, p.command, p.log) catch |e| {
-        try w.print("farm run: cannot run the command or write {s}: {s}\n", .{ p.log, @errorName(e) });
+    var n: [20]u8 = undefined;
+    const first = runner.run(a, p.command, p.log) catch |e| {
+        say(w, &.{ "farm run: cannot run the command or write ", p.log, ": ", @errorName(e), "\n" });
         return 2;
     };
     switch (first) {
-        .exited => |c| if (c == 0) return passed(ar, p.log, w),
+        .exited => |c| if (c == 0) return passed(a, p.log, w),
         .signal => |s| {
-            try w.print("farm run: not run again: buck2 was ended by signal {d}\n", .{s});
+            say(w, &.{ "farm run: not run again: buck2 was ended by signal ", say_mod.num(&n, s), "\n" });
             return exitCode(first);
         },
     }
     const subcommand = p.command[1];
     if (!classify.retriable(subcommand)) {
-        try w.print("farm run: not run again: `{s}` is not build, test or bxl\n", .{subcommand});
+        say(w, &.{ "farm run: not run again: `", subcommand, "` is not build, test or bxl\n" });
         return exitCode(first);
     }
-    const log1 = try readLog(ar, p.log, w) orelse return 2;
-    const v1 = try classify.classify(ar, log1);
+    const log1 = readLog(a, p.log, w) orelse return 2;
+    defer a.free(log1);
+    const v1 = try classify.classify(a, log1);
     if (v1 != .cut) {
-        try w.writeAll("farm run: not run again: ");
-        try classify.describe(v1, w);
-        try w.writeAll("\n");
+        const d = classify.describe(v1, &n);
+        say(w, &.{ "farm run: not run again: ", d[0], d[1], d[2], "\n" });
         return exitCode(first);
     }
     const local1 = remote.localActions(log1);
     if (local1 != 0) {
-        try w.print("farm run: not run again: the cut run also ran {d} action(s) on this runner (`local: {d}`); a farm build runs every action on the farm\n", .{ local1, local1 });
+        const local = say_mod.num(&n, local1);
+        say(w, &.{ "farm run: not run again: the cut run also ran ", local, " action(s) on this runner (`local: ", local, "`); a farm build runs every action on the farm\n" });
         return exitCode(first);
     }
-    const first_log = try firstLogPath(ar, p.log);
+    const first_log = try firstLogPath(a, p.log);
+    defer a.free(first_log);
     std.fs.cwd().rename(p.log, first_log) catch |e| {
-        try w.print("farm run: cannot keep the first log as {s}: {s}\n", .{ first_log, @errorName(e) });
+        say(w, &.{ "farm run: cannot keep the first log as ", first_log, ": ", @errorName(e), "\n" });
         return 2;
     };
-    try out.print("farm run: the connection to the farm was cut ({d} failed block(s), each buck2's `RE channel error`); waiting for the farm to answer before running `{s}` again\n", .{ v1.cut, subcommand });
-    try out.flush();
+    const blocks = say_mod.num(&n, v1.cut);
+    say(out, &.{ "farm run: the connection to the farm was cut (", blocks, " failed block(s), each buck2's `RE channel error`); waiting for the farm to answer before running `", subcommand, "` again\n" });
 
-    var note = std.Io.Writer.Allocating.init(ar);
+    var took: [32]u8 = undefined;
     const waited = try waiter.untilAnswers(target, p.wait_ms, out);
-    switch (waited) {
-        .gave_up => |spent| {
-            try note.writer.print("farm run: `{s}` was cut by a lost connection to the farm ({d} failed block(s)), and the farm did not answer within a wait of ", .{ subcommand, v1.cut });
-            try wait.duration(&note.writer, spent);
-            try note.writer.print(": not run again; the run's log is {s}", .{std.fs.path.basename(first_log)});
-        },
-        .answered => |spent| {
-            try note.writer.print("farm run: `{s}` ran again after a cut connection to the farm (buck2's `RE channel error` in each of {d} failed block(s)), once the farm answered after a wait of ", .{ subcommand, v1.cut });
-            try wait.duration(&note.writer, spent);
-            try note.writer.print("; the first run's log is {s}", .{std.fs.path.basename(first_log)});
-        },
-    }
-    connect.appendLine(p.summary, note.written()) catch |e| {
-        try w.print("farm run: cannot write the job summary {s}: {s}\n", .{ p.summary, @errorName(e) });
+    const note = try switch (waited) {
+        .gave_up => |spent| std.mem.concat(a, u8, &.{ "farm run: `", subcommand, "` was cut by a lost connection to the farm (", blocks, " failed block(s)), and the farm did not answer within a wait of ", wait.duration(&took, spent), ": not run again; the run's log is ", std.fs.path.basename(first_log), "\n" }),
+        .answered => |spent| std.mem.concat(a, u8, &.{ "farm run: `", subcommand, "` ran again after a cut connection to the farm (buck2's `RE channel error` in each of ", blocks, " failed block(s)), once the farm answered after a wait of ", wait.duration(&took, spent), "; the first run's log is ", std.fs.path.basename(first_log), "\n" }),
+    };
+    defer a.free(note);
+    connect.appendLine(p.summary, note) catch |e| {
+        say(w, &.{ "farm run: cannot write the job summary ", p.summary, ": ", @errorName(e), "\n" });
         return 2;
     };
-    try w.print("{s}\n", .{note.written()});
+    say(w, &.{note});
     if (waited == .gave_up) {
-        try w.writeAll("farm run: FAILED: the farm did not answer again\n");
+        say(w, &.{"farm run: FAILED: the farm did not answer again\n"});
         return exitCode(first);
     }
 
-    const second = runner.run(ar, p.command, p.log) catch |e| {
-        try w.print("farm run: cannot run the command again or write {s}: {s}\n", .{ p.log, @errorName(e) });
+    const second = runner.run(a, p.command, p.log) catch |e| {
+        say(w, &.{ "farm run: cannot run the command again or write ", p.log, ": ", @errorName(e), "\n" });
         return 2;
     };
     switch (second) {
         .exited => |c| if (c == 0) {
-            const code = try passed(ar, p.log, w);
-            if (code == 0) try w.writeAll("farm run: the second run passed\n");
+            const code = passed(a, p.log, w);
+            if (code == 0) say(w, &.{"farm run: the second run passed\n"});
             return code;
         },
         .signal => |s| {
-            try w.print("farm run: FAILED: the second run was ended by signal {d}\n", .{s});
+            say(w, &.{ "farm run: FAILED: the second run was ended by signal ", say_mod.num(&n, s), "\n" });
             return exitCode(second);
         },
     }
-    const log2 = try readLog(ar, p.log, w) orelse return 2;
-    const v2 = try classify.classify(ar, log2);
+    const log2 = readLog(a, p.log, w) orelse return 2;
+    defer a.free(log2);
+    const v2 = try classify.classify(a, log2);
     if (v2 == .cut) {
-        try w.writeAll("farm run: FAILED: the second run was cut too: the connection to the farm was cut again (buck2's `RE channel error`); not run a third time\n");
+        say(w, &.{"farm run: FAILED: the second run was cut too: the connection to the farm was cut again (buck2's `RE channel error`); not run a third time\n"});
     } else {
-        try w.writeAll("farm run: FAILED: the second run failed: ");
-        try classify.describe(v2, w);
-        try w.writeAll("\n");
+        const d = classify.describe(v2, &n);
+        say(w, &.{ "farm run: FAILED: the second run failed: ", d[0], d[1], d[2], "\n" });
     }
     return exitCode(second);
 }

@@ -12,6 +12,7 @@
 //! with no `Cache hits:` line. A missing summary beside network traffic in any other log, or beside a `Cache hits:` line, means buck2's output
 //! changed shape, and that is a failure: the check must not pass by not finding what it looks for.
 const std = @import("std");
+const say_mod = @import("say.zig");
 
 pub const Verdict = union(enum) {
     ok,
@@ -96,13 +97,16 @@ pub fn verdict(log: []const u8) Verdict {
     return .ok;
 }
 
-/// Why a passing run fails this check, for the job log (`ok` says it passed).
-pub fn describe(v: Verdict, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    switch (v) {
-        .ok => try w.writeAll("every action ran on the farm or came from its cache (`local: 0`)"),
-        .local_execution => |n| try w.print("{d} action(s) ran on this runner (`local: {d}` in the Commands summary); a farm build runs every action on the farm", .{ n, n }),
-        .unreadable_summary => try w.writeAll("a `Commands:` line has no `local: N` field; buck2's summary changed shape"),
-        .missing_summary => try w.writeAll("no `Commands:` summary line, and the log does not show that no build action ran; it cannot show the build was on the farm"),
-        .run_failed => try w.writeAll("the log ends a failed buck2 run (BUILD FAILED / BXL FAILED)"),
-    }
+/// Why a passing run fails this check, for the job log (`ok` says it passed), as five parts of one line; `n` holds the number written.
+pub fn describe(v: Verdict, n: *[20]u8) [5][]const u8 {
+    return switch (v) {
+        .ok => .{ "every action ran on the farm or came from its cache (`local: 0`)", "", "", "", "" },
+        .local_execution => |count| local: {
+            const text = say_mod.num(n, count);
+            break :local .{ text, " action(s) ran on this runner (`local: ", text, "` in the Commands summary); a farm build runs every action on the farm", "" };
+        },
+        .unreadable_summary => .{ "a `Commands:` line has no `local: N` field; buck2's summary changed shape", "", "", "", "" },
+        .missing_summary => .{ "no `Commands:` summary line, and the log does not show that no build action ran; it cannot show the build was on the farm", "", "", "", "" },
+        .run_failed => .{ "the log ends a failed buck2 run (BUILD FAILED / BXL FAILED)", "", "", "", "" },
+    };
 }

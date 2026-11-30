@@ -420,25 +420,74 @@ test "a failed run with no failure block is final" {
 }
 
 test "the verdict says why, for the job log" {
-    var buf: [256]u8 = undefined;
-    var w = std.Io.Writer.fixed(&buf);
-    try fr.describe(.{ .cut = 4 }, &w);
-    try t.expectEqualStrings("every failure (4 block(s)) is a cut connection to the farm (buck2's `RE channel error`)", w.buffered());
-    w = std.Io.Writer.fixed(&buf);
-    try fr.describe(.{ .failure = "X" }, &w);
-    try t.expectEqualStrings("a failure that is not a cut connection: X", w.buffered());
-    w = std.Io.Writer.fixed(&buf);
-    try fr.describe(.{ .test_status = "X" }, &w);
-    try t.expectEqualStrings("a test result a cut connection does not explain: X", w.buffered());
-    w = std.Io.Writer.fixed(&buf);
-    try fr.describe(.{ .unexplained = "X" }, &w);
-    try t.expectEqualStrings("an error outside the failed actions and tests: X", w.buffered());
-    w = std.Io.Writer.fixed(&buf);
-    try fr.describe(.{ .unmatched_target = "X" }, &w);
-    try t.expectEqualStrings("a target failed with no failed action of its own: X", w.buffered());
-    w = std.Io.Writer.fixed(&buf);
-    try fr.describe(.no_failure, &w);
-    try t.expectEqualStrings("no failed action or test in the log", w.buffered());
+    const cases = [_]struct { v: fr.Verdict, s: []const u8 }{
+        .{ .v = .{ .cut = 4 }, .s = "every failure (4 block(s)) is a cut connection to the farm (buck2's `RE channel error`)" },
+        .{ .v = .{ .failure = "X" }, .s = "a failure that is not a cut connection: X" },
+        .{ .v = .{ .test_status = "X" }, .s = "a test result a cut connection does not explain: X" },
+        .{ .v = .{ .unexplained = "X" }, .s = "an error outside the failed actions and tests: X" },
+        .{ .v = .{ .unmatched_target = "X" }, .s = "a target failed with no failed action of its own: X" },
+        .{ .v = .no_failure, .s = "no failed action or test in the log" },
+    };
+    for (cases) |c| {
+        var n: [20]u8 = undefined;
+        const parts = fr.describe(c.v, &n);
+        const said = try std.mem.concat(t.allocator, u8, &parts);
+        defer t.allocator.free(said);
+        try t.expectEqualStrings(c.s, said);
+    }
+}
+
+test "a count on the test line too large to read is final, as is a count with no number" {
+    const huge = "Tests finished: Pass 1. Fail 1. Timeout 99999999999999999999999. Fatal 0. Infra Failure 0";
+    try expectFinal(cut_block ++ huge ++ "\n", .test_status, huge);
+    const bare = "Tests finished: Pass 1. Fail 1. Timeout x. Fatal 0. Infra Failure 0";
+    try expectFinal(cut_block ++ bare ++ "\n", .test_status, bare);
+}
+
+test "empty lines of buck2's after a cut test's second line stay in its block: the test is still a cut" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const empty = "[2026-11-25T02:24:32.807+00:00]\n";
+    try expectCut(try edit(arena.allocator(), test_cut, unrun_execute ++ unrun_cut ++ unrun_next, unrun_execute ++ unrun_cut ++ empty ++ empty ++ unrun_next), 56);
+}
+
+test "an action whose head goes straight to Stderr is judged by its head: a cut with the cut line, final without" {
+    const stamp = "[2026-11-21T16:48:35.653+00:00] ";
+    const head = stamp ++ "Action failed: app//src/a:a (app//tools/build/platforms:linux-x86_64#03cc1a891c89e4be) (mojo_build)";
+    try expectCut(head ++ "\n" ++ stamp ++ cut_error ++ "\n" ++ stamp ++ "Stderr: <empty>\n\nBUILD FAILED\n", 1);
+    try expectFinal(head ++ "\n" ++ stamp ++ "Stderr: <empty>\n\nBUILD FAILED\n", .failure, head);
+}
+
+test "a failed action still open at the end of the log is final" {
+    const head = "[2026-11-21T16:00:00.000+00:00] Action failed: app//src/a:a (cfg) (c)";
+    try expectFinal(head ++ "\n[2026-11-21T16:00:00.000+00:00] Stdout: <empty>\n", .failure, head);
+}
+
+test "a line that opens like buck2's stamp but has no closing bracket is not buck2's: final" {
+    const line = "[1 not a stamp";
+    try expectFinal(line ++ "\n" ++ cut_block ++ "BUILD FAILED\n", .unexplained, line);
+}
+
+test "a label inside a word, or with no count after it, is not read as the count" {
+    // `xTimeout 5` is not the Timeout count; the one after it is, and it is 0
+    try expectCut(cut_block ++ "Tests finished: Pass 1. Fail 1. xTimeout 5. Timeout 0. Fatal 0. Infra Failure 0\n", 1);
+    // `Fatal` only at the end of the line, with no count: the counts cannot be read
+    const no_count = "Tests finished: Pass 1. Fail 1. Timeout 0. Infra Failure 0. Fatal";
+    try expectFinal(cut_block ++ no_count ++ "\n", .test_status, no_count);
+}
+
+test "a log whose line cannot be held fails with the allocator's error, at every allocation" {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = i });
+        const v = fr.classify(failing.allocator(), build_cut) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expect(!failing.has_induced_failure);
+        try t.expectEqualDeep(fr.Verdict{ .cut = 4 }, v);
+        break;
+    }
 }
 
 // ---- recorded runs of the Rust workspaces and mopm on the farm -----------------------------------------------------------------------
