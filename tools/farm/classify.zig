@@ -190,7 +190,8 @@ fn count(line: []const u8, label: []const u8) ?u64 {
     var from: usize = 0;
     while (std.mem.indexOfPos(u8, line, from, label)) |at| {
         from = at + label.len;
-        const before_ok = at == 0 or line[at - 1] == ' ';
+        // The line starts with `Tests finished: `, so a label is never at its start.
+        const before_ok = line[at - 1] == ' ';
         if (!before_ok or from >= line.len or line[from] != ' ') continue;
         var end = from + 1;
         while (end < line.len and std.ascii.isDigit(line[end])) end += 1;

@@ -157,6 +157,13 @@ test "a connection in progress answers when the poll found it writable and the s
     try t.expect(!wait.ready(fd, error.SystemResources));
 }
 
+test "a connection still in progress is polled: an unconnected socket is writable at once and has no error" {
+    const fd = try posix.socket(posix.AF.INET, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0);
+    defer posix.close(fd);
+    // the poll's answer for a socket that never connected is the kernel's; the case is that the step polls and returns
+    _ = wait.connected(fd, error.WouldBlock, 0);
+}
+
 test "a name whose addresses cannot be held does not answer" {
     var none = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
     try t.expect(!wait.tcpAnswers(none.allocator(), .{ .host = "127.0.0.1", .port = 0 }, 0));

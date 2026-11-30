@@ -87,6 +87,14 @@ test "a summary line with no readable local count adds nothing to the local acti
     try t.expectEqual(@as(u64, 2), remote.localActions("[x] Commands: 1 (cached: 1, remote: 0)\n[x] Commands: 2 (cached: 0, remote: 0, local: 2)\n"));
 }
 
+test "a local count at the very end of the text is read" {
+    try t.expectEqual(@as(u64, 7), remote.localActions("[x] Commands: 1 (cached: 0, remote: 0, local: 7"));
+}
+
+test "a finished test run with a cache-hit line but no summary cannot show it was on the farm" {
+    try t.expectEqual(remote.Verdict.missing_summary, remote.verdict(test_cached_remote ++ "\nCache hits: 50%\n"));
+}
+
 test "a local count too large to read is an unreadable summary" {
     try t.expectEqual(remote.Verdict.unreadable_summary, remote.verdict("[x] Commands: 1 (cached: 0, remote: 0, local: 99999999999999999999999)\n"));
 }

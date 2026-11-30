@@ -476,6 +476,37 @@ test "a label inside a word, or with no count after it, is not read as the count
     try expectFinal(cut_block ++ no_count ++ "\n", .test_status, no_count);
 }
 
+test "a colour sequence cut off at the end of a line leaves nothing of it" {
+    try expectCut(cut_block ++ "\x1b[31\n", 1);
+}
+
+test "a line only shaped like buck2's log warning is final: a long time stamp, or a space before the warning" {
+    const stamp = "[2026-11-21T15:40:33.203+00:00] ";
+    for ([_][]const u8{ "1" ++ "a" ** 45 ++ "Z  WARN x", "1 2Z  WARN x" }) |c| {
+        try expectFinal(stamp ++ c ++ "\n" ++ cut_block ++ "BUILD FAILED\n", .unexplained, stamp ++ c);
+    }
+}
+
+test "a skipped count with nothing after it, a cut-short list line with no end, and a line of digits are final" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const skipped = "[2026-11-26T20:18:27.976+00:00] Skipped 27";
+    try expectFinal(skipped ++ "\n" ++ cut_block ++ "BUILD FAILED\n", .unexplained, skipped);
+    try expectFinal(try edit(arena.allocator(), test_cut, "  ...and 46 more not shown...", "  ...and 46"), .unexplained, "  ...and 46");
+    try expectFinal("415\n" ++ cut_block ++ "BUILD FAILED\n", .unexplained, "415");
+}
+
+test "empty lines of buck2's before a cut test's first stderr line stay in its block: the test is still a cut" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try expectCut(try edit(arena.allocator(), test_cut, unrun_stderr ++ unrun_execute, unrun_stderr ++ "[2026-11-25T02:24:32.807+00:00]\n" ++ unrun_execute), 56);
+}
+
+test "a log that ends inside a passing test's output counts only the failures before it" {
+    const pass = "[2026-11-21T16:00:01.000+00:00] \xe2\x9c\x93 Pass: app//src/b:test_b (0.4s)\n[2026-11-21T16:00:01.000+00:00] ---- STDOUT ----\n[2026-11-21T16:00:01.000+00:00]\n";
+    try expectCut(cut_block ++ pass, 1);
+}
+
 test "a log whose line cannot be held fails with the allocator's error, at every allocation" {
     var i: usize = 0;
     while (true) : (i += 1) {
