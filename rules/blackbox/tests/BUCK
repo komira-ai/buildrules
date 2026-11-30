@@ -1,8 +1,8 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The blackbox rule (rules/blackbox/README.md): the toy that proved a test can carry its own executor, the toy service and its fake run as a black-box
-# test, the toy FUSE file system mounted by a test that asks for the FUSE device, and every refusal of the rule's checks as analysis tests
+# test (on the farm's linux image, and as a Mac job), the toy FUSE file system mounted by a test that asks for the FUSE device, and every refusal of the rule's checks as analysis tests
 # (rules/rust/refusal.bzl), each beside the accepted form so a check that refuses everything is red too.
-load("//rules/blackbox:checks.bzl", "check_candidate", "check_devices", "check_image", "check_pin", "executor_properties")
+load("//rules/blackbox:checks.bzl", "check_candidate", "check_devices", "check_image", "check_pin", "check_platform", "executor_properties")
 load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "farm_probe_test")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
@@ -23,6 +23,19 @@ blackbox_test(
     image = UBUNTU,
     packages = ["//rules/blackbox/toy:toy_service_deb", "//rules/blackbox/toy:toy_fake_deb"],
     driver = "//rules/blackbox/toy:toy_driver",
+    labels = ["blackbox-scheduled"],
+    visibility = ["PUBLIC"],
+)
+
+# The same toy as a Mac job: the service and the fake built for macOS, as a release's archives put onto a fresh root, as the fresh account the job
+# service runs the job as, and the same driver built for macOS. Incompatible while no Mac workers are configured (`[buildrules_re]
+# macos_aarch64_properties`); `buck2 test` runs it on a farm's Mac.
+blackbox_test(
+    name = "toy_macos",
+    platform = "macos-arm64",
+    packages = ["//rules/blackbox/toy:toy_service_macos_tar_gz", "//rules/blackbox/toy:toy_fake_macos_tar_gz"],
+    driver = "//rules/blackbox/toy:toy_driver_macos_aarch64",
+    labels = ["blackbox-scheduled"],
     visibility = ["PUBLIC"],
 )
 
@@ -93,6 +106,15 @@ _ALL.append(refuses("devices_named_twice_is_refused", check_devices, [_WHO, ["fu
 _ALL.append(refuses("devices_not_a_list_is_refused", check_devices, [_WHO, "fuse"], ["`devices` must be a list of device names (one of: fuse), got \"fuse\""]))
 _ALL.append(refuses("devices_not_a_string_is_refused", check_devices, [_WHO, [1]], ["1 is not a device a blackbox test can ask for"]))
 
+# The platform: linux-x86_64 with its image, macos-arm64 with none and no device; linux-arm64 says what the farm needs first.
+_ALL.append(accepts("platform_linux_with_an_image_is_accepted", check_platform, [_WHO, "linux-x86_64", "svc@" + _DIGEST, ["fuse"]]))
+_ALL.append(accepts("platform_macos_without_an_image_is_accepted", check_platform, [_WHO, "macos-arm64", None, []]))
+_ALL.append(refuses("platform_linux_without_an_image_is_refused", check_platform, [_WHO, "linux-x86_64", None, []], ["//pkg:svc_blackbox: `image` is required on linux-x86_64"]))
+_ALL.append(refuses("platform_macos_with_an_image_is_refused", check_platform, [_WHO, "macos-arm64", "svc@" + _DIGEST, []], ["`image` with `platform` macos-arm64: a Mac job runs no container image"]))
+_ALL.append(refuses("platform_macos_with_a_device_is_refused", check_platform, [_WHO, "macos-arm64", None, ["fuse"]], ["`devices` with `platform` macos-arm64: the devices a test can ask for are a Linux job's"]))
+_ALL.append(refuses("platform_linux_arm64_is_refused_with_what_the_farm_needs", check_platform, [_WHO, "linux-arm64", "svc@" + _DIGEST, []], ["`platform` linux-arm64: the farm has no linux arm64 job yet", "`[buildrules_re] linux_aarch64_properties`", "an arm64 manifest of the base image"]))
+_ALL.append(refuses("platform_unknown_is_refused", check_platform, [_WHO, "macos-x86_64", None, []], ["`platform` \"macos-x86_64\" is not one a blackbox test runs on (one of: linux-x86_64, macos-arm64)"]))
+
 # What is not a refusal: the values themselves.
 [fail("{}: got {}, want {}".format(what, got, want)) for what, got, want in [
     # The test's executor repeats every key of the workers' set (an executor's properties replace the platform's) and sets the image.
@@ -101,6 +123,8 @@ _ALL.append(refuses("devices_not_a_string_is_refused", check_devices, [_WHO, [1]
     # A device adds its properties to the workers' set; none adds nothing.
     ("executor properties with the fuse device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, ["fuse"]), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST, "fuse-jobs": "true"}),
     ("executor properties with no device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, []), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST}),
+    # A Mac test is sent with the Mac workers' set as it is: no image.
+    ("executor properties of a Mac test", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None), {"OSFamily": "Darwin", "ISA": "arm-a64"}),
 ] if got != want]
 
 group(name = "all", deps = _ALL, visibility = ["PUBLIC"])

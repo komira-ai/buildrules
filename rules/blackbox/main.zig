@@ -1,7 +1,8 @@
 //! blackbox_run: the program a `blackbox_test` target runs (README.md). `main` only forwards to `entry` (cli.zig) with the process's own streams,
-//! arguments, environment, working directory and user, the root of the file system, and the real platform (plat.zig).
+//! arguments, environment, working directory, system and user, the root of the file system, and the real platform (plat.zig).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const cli = @import("cli.zig");
 
 pub fn main() u8 {
@@ -25,5 +26,7 @@ pub fn main() u8 {
         .environ = environ,
         .cwd = cwd,
         .plat = @import("plat.zig").real(),
+        .macos = builtin.os.tag == .macos,
+        .euid = std.posix.geteuid(),
     });
 }

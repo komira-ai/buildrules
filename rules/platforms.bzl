@@ -160,6 +160,14 @@ def linux_x86_64_worker_properties():
         return {}
     return _properties("linux_x86_64_properties")
 
+def macos_aarch64_worker_properties():
+    """The property set of the macOS arm64 workers, parsed (`[buildrules_re] macos_aarch64_properties`, the root cell's), or None when no farm's Macs are
+    configured: in local mode, and in remote mode when the key is unset. A Mac black-box test (rules/blackbox) is sent with exactly this set, and is
+    incompatible while it is None."""
+    if _mode() == "local" or not read_root_config("buildrules_re", "macos_aarch64_properties", "").strip():
+        return None
+    return _properties("macos_aarch64_properties")
+
 def worker_properties_missing(who):
     """Why `who`, a target that carries its own executor, cannot be analysed in remote mode with `[buildrules_re] linux_x86_64_properties` unset."""
     return ("{}: `[buildrules_re] linux_x86_64_properties` is not set, and this test's executor is the workers' property set with its image. Set it in " +

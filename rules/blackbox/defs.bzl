@@ -1,8 +1,9 @@
 """Black-box tests: packages put onto a base image, then a driver run in it, as one `buck2 test` target that runs on the farm (README.md).
 
-`blackbox_test(name, image, packages, driver, devices = [])`: the image by digest, the packages (the service under test and every fake the test wants,
-each a pinned download or a package built in the same build), the driver, the program run once the packages are on the image, and the devices its job
-is asked for (`fuse`: `/dev/fuse`, checks.bzl `DEVICES`). The run is `blackbox_run run` (run.zig): it checks every pinned package, unpacks each
+`blackbox_test(name, image, packages, driver, devices = [], visibility = None, platform = "linux-x86_64", labels = [])`: the image by digest, the packages (the service
+under test and every fake the test wants, each a pinned download or a package built in the same build), the driver, the program run once the packages
+are on the image, the devices its job is asked for (`fuse`: `/dev/fuse`, checks.bzl `DEVICES`), the platform it runs on (checks.bzl `PLATFORMS`), and
+labels a selection finds it by (`blackbox-scheduled`: run daily and after each release, README.md). The run is `blackbox_run run` (run.zig): it checks every pinned package, unpacks each
 package's files over the job's root in the order given, and runs the driver with that root as its one argument. Starting the service and the fakes,
 pointing one at the other, driving them and stopping them is the driver's. The test is the driver's status: a driver that fails is a red `buck2 test`.
 
@@ -11,12 +12,16 @@ executor's properties replace the platform's) with `container-image` set to `ima
 a farm job that received that image (farm.zig) and prints the job's action digest. It runs on a farm and nowhere else: in local mode the run fails,
 saying it is not a farm job. `buck2 build` of the target runs nothing (a test target has no output); a check calls `buck2 test`.
 
+A Mac test (`platform = "macos-arm64"`) names no image: its executor is the Mac workers' property set (`[buildrules_re] macos_aarch64_properties`)
+as it is, its runner is `blackbox_run` built for aarch64-macos, run with `--macos-job` (a fresh account, not root, onto a fresh root `blackbox-root`,
+the packages a release's tar archives), and its driver is a program built for macOS. It is incompatible while no Mac workers are configured.
+
 `farm_probe_test`: the toy that proved the mechanism. It passes only as a farm job whose frontend received exactly the workers' property set.
 """
 
-load("@buildrules//rules:platforms.bzl", "linux_x86_64_worker_properties", "worker_properties_missing")
+load("@buildrules//rules:platforms.bzl", "linux_x86_64_worker_properties", "macos_aarch64_worker_properties", "worker_properties_missing")
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
-load(":checks.bzl", "candidate_keys", "check_candidate", "check_devices", "check_image", "check_pin", "executor_properties")
+load(":checks.bzl", "candidate_keys", "check_candidate", "check_devices", "check_image", "check_pin", "check_platform", "executor_properties")
 
 def test_executor(properties):
     """The executor of a test whose run goes to the farm with exactly `properties` (Buck2 replaces the execution platform's executor with it: nothing of
@@ -77,8 +82,12 @@ def _impl(ctx):
     who = str(ctx.label.raw_target())
     if ctx.attrs.remote and not ctx.attrs.properties:
         fail(worker_properties_missing(who))
-    # The farm job's root is the image's, which the job may write: the packages are put there, at the paths they name.
-    args = [ctx.attrs._runner[RunInfo], "run", "--farm", "--image", ctx.attrs.image, "--root", "/"]
+    if ctx.attrs.macos:
+        # A Mac job runs no image: its packages go onto a fresh root in the job's working directory, which the runner makes, as a fresh account.
+        args = [ctx.attrs._runner_macos[RunInfo], "run", "--macos-job", "--root", MACOS_ROOT]
+    else:
+        # The farm job's root is the image's, which the job may write: the packages are put there, at the paths they name.
+        args = [ctx.attrs._runner[RunInfo], "run", "--farm", "--image", ctx.attrs.image, "--root", "/"]
     for dep, pin in zip(ctx.attrs.packages, ctx.attrs.pins):
         args += ["--package", dep[DefaultInfo].default_outputs[0]]
         if pin:
@@ -87,14 +96,18 @@ def _impl(ctx):
     args += ["--driver", ctx.attrs.driver[RunInfo]]
     return [
         DefaultInfo(),
-        _test_info(cmd_args(args), ["test", "blackbox"], ctx.attrs.properties if ctx.attrs.remote else None),
+        _test_info(cmd_args(args), ["test", "blackbox"] + ctx.attrs.labels, ctx.attrs.properties if ctx.attrs.remote else None),
     ]
 
 _blackbox_test = rule(
     impl = _impl,
     attrs = {
         "driver": attrs.dep(providers = [RunInfo]),
-        "image": attrs.string(),
+        "image": attrs.string(default = ""),
+        # What a selection finds the test by (`attrfilter(labels, ...)`; README.md, `blackbox-scheduled`).
+        "labels": attrs.list(attrs.string(), default = []),
+        # A Mac test (`platform = "macos-arm64"`): the runner for aarch64-macos with `--macos-job`, no image.
+        "macos": attrs.bool(default = False),
         # The packages in the order they are put onto the image, and beside each its pin (`<sha256>:<size>`, checked again by the runner), or "" for a
         # package built in the same build.
         "packages": attrs.list(attrs.dep()),
@@ -102,8 +115,16 @@ _blackbox_test = rule(
         "properties": attrs.dict(attrs.string(), attrs.string(), default = {}),
         "remote": attrs.bool(),
         "_runner": attrs.exec_dep(default = "buildrules//rules/blackbox:blackbox_run", providers = [RunInfo]),
+        "_runner_macos": attrs.exec_dep(default = "buildrules//rules/blackbox:blackbox_run_macos_aarch64", providers = [RunInfo]),
     },
 )
+
+# Where a Mac test's packages are put: a directory the runner makes in the job's working directory (the runner refuses one that exists).
+MACOS_ROOT = "blackbox-root"
+
+# The constraint no platform has (tools/bootstrap/BUCK): a Mac test requires it while no Mac workers are configured, so it is incompatible and a wildcard
+# build skips it.
+_WAITING_ON_MACOS = "buildrules//tools/bootstrap:waiting_on_macos_workers"
 
 def blackbox_package(who, package, refuse = fail, config = None):
     """One package of a blackbox test: a pin `{"url": ..., "sha256": ..., "size": ...}`, with an optional `"candidate": NAME` naming the
@@ -127,28 +148,53 @@ def blackbox_package(who, package, refuse = fail, config = None):
     check_pin(who, "a package", package["url"], package["sha256"], package["size"], refuse = refuse)
     return struct(pin = struct(url = package["url"], sha256 = package["sha256"], size = package["size"]), target = None)
 
-def blackbox_test(name, image, packages, driver, devices = [], visibility = None):
+# `platform` and `labels` come after `visibility`, so a call that passed the arguments before them by position means what it meant.
+def blackbox_test(name, image = None, packages = None, driver = None, devices = [], visibility = None, platform = "linux-x86_64", labels = []):
     """A `buck2 test` target that puts `packages` onto `image` and runs `driver` in it, on the farm (the module doc, README.md). `image` is by digest; each
     package is a pin (with an optional `candidate`) or a target label (`blackbox_package`); `driver` is a binary target, run with the root the packages
     were put onto as its one argument, and the test is its status. `devices` names the devices the job is asked for (`DEVICES` of checks.bzl: `fuse`),
-    each by its properties on the test's executor; none by default."""
+    each by its properties on the test's executor; none by default. `platform` is where it runs (`PLATFORMS` of checks.bzl): `linux-x86_64` (the
+    default) or `macos-arm64`, which takes no `image` and no `devices`, a release's tar archives as its packages and a driver built for macOS. `labels`
+    are what a selection finds the test by (`blackbox-scheduled`: daily and after each release)."""
     who = "//{}:{}".format(native.package_name(), name)
-    check_image(who, image)
+    check_platform(who, platform, image, devices)
+    if image != None:
+        check_image(who, image)
     check_devices(who, devices)
     if type(packages) != "list" or not packages:
         fail("{}: `packages` must be a non-empty list: the service under test and the fakes the test wants".format(who))
+    if driver == None:
+        fail("{}: `driver` is required: the program run once the packages are on the image".format(who))
     deps = []
     pins = []
     for i, package in enumerate(packages):
         chosen = blackbox_package(who, package)
         if chosen.pin != None:
             download = "{}.package{}".format(name, i)
-            pinned_file(name = download, url = chosen.pin.url, sha256 = chosen.pin.sha256, size_bytes = chosen.pin.size)
+            # Seen as the test is: a build that names the test (//ci:all builds what a Mac test runs) may name its download too.
+            pinned_file(name = download, url = chosen.pin.url, sha256 = chosen.pin.sha256, size_bytes = chosen.pin.size, visibility = visibility)
             deps.append(":" + download)
             pins.append("{}:{}".format(chosen.pin.sha256, chosen.pin.size))
         else:
             deps.append(chosen.target)
             pins.append("")
+    if platform == "macos-arm64":
+        # Sent with the Mac workers' set as it is (no image); incompatible while it is not configured, in local mode too: a Mac test runs on a farm's
+        # Mac and nowhere else.
+        props = macos_aarch64_worker_properties()
+        _blackbox_test(
+            name = name,
+            packages = deps,
+            pins = pins,
+            driver = driver,
+            labels = labels,
+            macos = True,
+            properties = executor_properties(props, None) if props else {},
+            remote = True,
+            target_compatible_with = [] if props else [_WAITING_ON_MACOS],
+            visibility = visibility,
+        )
+        return
     props = linux_x86_64_worker_properties()
     _blackbox_test(
         name = name,
@@ -156,6 +202,7 @@ def blackbox_test(name, image, packages, driver, devices = [], visibility = None
         packages = deps,
         pins = pins,
         driver = driver,
+        labels = labels,
         properties = executor_properties(props, image, devices) if props else {},
         remote = props != None,
         visibility = visibility,

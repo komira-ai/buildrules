@@ -7,7 +7,7 @@
 //!    unit tests), and the beta, the gamma, the signing, the attestation and the verification are this workflow's, after the merge; the workflow-level
 //!    concurrency is one group for every push, which never cancels a run;
 //!  - the token: `permissions: {}` at the top, every job states its own, and a write scope only where it belongs: `contents: write` in the job
-//!    `publish` (and nowhere else; `tag` holds `contents: read` and writes with the release bot's token, minted by one step with exact inputs and used by the tag step alone), `id-token: write` and `attestations: write` in `attest` (and `id-token` in `gamma`, in the call of `beta`, for the farm, and in the `apt-deploy-*` jobs, for the cloud role), each of
+//!    `publish` (and nowhere else; `tag` holds `contents: read` and writes with the release bot's token, minted by one step with exact inputs and used by the tag step alone), `id-token: write` and `attestations: write` in `attest` (and `id-token` in `gamma`, in the calls of `beta` and `blackbox`, for the farm, and in the `apt-deploy-*` jobs, for the cloud role), each of
 //!    `attest`, `verify`, `tag`, `publish` and `bump` under its exact `if:` (a push to main, not a fork, a commit the plan released) so that no pull request signs, attests, tags or publishes, and every `: write` of the file accounted for by a job's permissions block;
 //!  - the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, with no job before the tag waiting for it (a failure
 //!    before the tag leaves no tag behind), a release made only when the plan released, and no status function (`always()`, `failure()`, `cancelled()`) or
@@ -19,6 +19,9 @@
 //!  - `tap` (the Homebrew formula as a pull request in the tap): `contents: read`, the exact `if:` of `publish`, a wait for the plan, the tag, the publish and the tool, nothing
 //!    waiting for it, the environment `release`, the formula rendered by one exact command before any token exists, the release bot's token minted for the tap
 //!    repository alone in the second to last step (exact inputs) and given to the last step alone, and the arguments the tap's guard depends on;
+//!  - `blackbox` (the black-box tests on the farm, with the release's macOS command line as the candidate): the call of blackbox.yml, `contents: read` and
+//!    `id-token: write` alone, the exact `if:` of `publish`, a wait for the plan, the tag and the publish, the number the tag job settled and `release-dist` as its
+//!    inputs, and nothing waiting for it;
 //!  - the apt repository (`apt-deploy-read`, `apt-index`, `apt-deploy-write`, in three attempts): the signing key (environment `apt-signing`, secrets `APT_GPG_*`) is read
 //!    by the `apt-index` jobs alone, in the signing step, and the cloud role (environment `apt-publish`, `id-token: write`, `APT_PUBLISH_ROLE_ARN`) by the
 //!    `apt-deploy-*` jobs alone, so no job holds both; every step that reads, signs or writes is behind the gate that makes a job without the settings end
@@ -56,6 +59,10 @@ pub const released_if = "${{ needs.plan.outputs.released == 'true' && needs.plan
 const released_clause = "needs.plan.outputs.released == 'true'";
 const ci_call = "./.github/workflows/ci.yml";
 const beta_call = "./.github/workflows/beta.yml";
+const blackbox_call = "./.github/workflows/blackbox.yml";
+/// What the call of blackbox.yml is given: the number the tag job settled, and the verified files.
+const blackbox_with = "\nwith:\nnumber: ${{ needs.tag.outputs.number }}\ndist: release-dist";
+const blackbox_needs = [_][]const u8{ "plan", "tag", "publish" };
 /// The farm-connect action, checked out of the repository a variable names at the commit another names, then used from the checkout.
 const farm_action = "./farm-action/.github/actions/farm-connect";
 const tool_target = "//tools/release:release";
@@ -101,6 +108,9 @@ const order = [_][2][]const u8{
     .{ "tap", "tag" },
     .{ "tap", "publish" },
     .{ "tap", "tool" },
+    .{ "blackbox", "plan" },
+    .{ "blackbox", "tag" },
+    .{ "blackbox", "publish" },
     .{ "apt-deploy-read", "plan" },
     .{ "apt-deploy-read", "tag" },
     .{ "apt-deploy-read", "publish" },
@@ -121,6 +131,7 @@ const order = [_][2][]const u8{
 const before_tag = [_][]const u8{ "gate", "tool", "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify" };
 const all_jobs = [_][]const u8{
     "gate", "tool", "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify", "tag", "site", "publish", "bump", "tap",
+    "blackbox",
     "apt-deploy-read", "apt-index", "apt-deploy-write", "apt-deploy-read-2", "apt-index-2", "apt-deploy-write-2", "apt-deploy-read-3", "apt-index-3", "apt-deploy-write-3",
 };
 /// The three attempts of the apt publish: the jobs of each, in order, and the suffix of its artifacts. A lost write hands over to the next attempt.
@@ -397,11 +408,11 @@ pub fn permLevel(j: *const Job, scope: []const u8) ?[]const u8 {
 }
 
 /// Whether a job may hold `scope: write`: `contents` in publish (tag, bump and tap write with the release bot's token, not their own); `id-token` in attest (the
-/// signature and the attestation), in gamma (the farm's network), in beta (the call of beta.yml, whose farm leg joins the farm's network) and in the apt-deploy jobs
-/// (the OIDC exchange for the publish role); `attestations` in attest.
+/// signature and the attestation), in gamma (the farm's network), in beta and blackbox (the calls of beta.yml and blackbox.yml, whose farm jobs join the farm's
+/// network) and in the apt-deploy jobs (the OIDC exchange for the publish role); `attestations` in attest.
 fn writeAllowed(job: []const u8, scope: []const u8) bool {
     if (std.mem.eql(u8, scope, "contents")) return std.mem.eql(u8, job, "publish");
-    if (std.mem.eql(u8, scope, "id-token")) return std.mem.eql(u8, job, "attest") or std.mem.eql(u8, job, "gamma") or std.mem.eql(u8, job, "beta") or isAptDeploy(job);
+    if (std.mem.eql(u8, scope, "id-token")) return std.mem.eql(u8, job, "attest") or std.mem.eql(u8, job, "gamma") or std.mem.eql(u8, job, "beta") or std.mem.eql(u8, job, "blackbox") or isAptDeploy(job);
     if (std.mem.eql(u8, scope, "attestations")) return std.mem.eql(u8, job, "attest");
     return false;
 }
@@ -417,7 +428,7 @@ fn isAptIndex(job: []const u8) bool {
 
 fn writeOwners(scope: []const u8) []const u8 {
     if (std.mem.eql(u8, scope, "contents")) return "publish";
-    if (std.mem.eql(u8, scope, "id-token")) return "attest, gamma, beta and the apt-deploy jobs";
+    if (std.mem.eql(u8, scope, "id-token")) return "attest, gamma, beta, blackbox and the apt-deploy jobs";
     if (std.mem.eql(u8, scope, "attestations")) return "attest";
     return "no job";
 }
@@ -716,7 +727,7 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     // Actions: every `uses:` pinned to a commit, but the call of ci.yml; a checkout drops its credentials.
     try wc.noContinueOnError(a, &f, text);
     try wc.noInlineContext(a, &f, text);
-    const uses = try wc.pinnedUses(a, &f, text, &.{ ci_call, beta_call, farm_action });
+    const uses = try wc.pinnedUses(a, &f, text, &.{ ci_call, beta_call, blackbox_call, farm_action });
     if (uses == 0) try add(a, &f, "no `uses:` line found (this parser is blind)", .{});
     if (std.mem.count(u8, text, "actions/checkout@") != std.mem.count(u8, text, "persist-credentials: false"))
         try add(a, &f, "a checkout keeps the token in the checkout (`persist-credentials: false` is missing)", .{});
@@ -850,6 +861,19 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     for (jobs) |*j| {
         if (hasNeed(j, "bump")) try add(a, &f, "the job `{s}` waits for `bump`: nothing may, a failed bump un-releases nothing", .{j.name});
         if (hasNeed(j, "tap")) try add(a, &f, "the job `{s}` waits for `tap`: nothing may, a failed tap un-releases nothing", .{j.name});
+        if (hasNeed(j, "blackbox")) try add(a, &f, "the job `{s}` waits for `blackbox`: nothing may, a red black-box run un-releases nothing", .{j.name});
+    }
+    // blackbox: the call of blackbox.yml after publish, with the release's number and verified files, read access and the farm job's token only.
+    if (jobNamed(jobs, "blackbox")) |j| {
+        if (j.uses == null or !std.mem.eql(u8, j.uses.?, blackbox_call)) try add(a, &f, "the job `blackbox` does not call {s}", .{blackbox_call});
+        if (j.perms.items.len != 2 or permLevel(j, "contents") == null or !std.mem.eql(u8, permLevel(j, "contents").?, "read") or permLevel(j, "id-token") == null or !std.mem.eql(u8, permLevel(j, "id-token").?, "write"))
+            try add(a, &f, "the job `blackbox` is not `contents: read` and `id-token: write` alone", .{});
+        if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, publish_if)) try add(a, &f, "the job `blackbox` is not under its exact `if:` ({s})", .{publish_if});
+        for (blackbox_needs) |need| {
+            if (!hasNeed(j, need)) try add(a, &f, "the job `blackbox` does not wait for `{s}` (it tests the files the release published, once they are published)", .{need});
+        }
+        const jt = try j.text(a);
+        if (!std.mem.endsWith(u8, jt, blackbox_with)) try add(a, &f, "the job `blackbox` does not give blackbox.yml the number the tag job settled and the verified files (`with: number: ${{{{ needs.tag.outputs.number }}}}`, `dist: release-dist`)", .{});
     }
     // The race of two pushes that plan the same number: the tag job (alone in its concurrency group) settles it, and what comes after takes the tag from its outputs.
     if (jobNamed(jobs, "tag")) |_| {
@@ -1745,6 +1769,17 @@ const fixture_wf =
     \\          GH_TOKEN: ${{ steps.tap_bot.outputs.token }}
     \\        run: tool/tap --repo "$GITHUB_REPOSITORY" --version "$NUMBER" --formula-file tap/buildrules.rb --tap-repo "$OWNER/homebrew-tap" --formula buildrules --asset buildrules-cli --workdir "$RUNNER_TEMP/tap-clone"
     \\
+    \\  blackbox:
+    \\    needs: [plan, tag, publish]
+    \\    if: ${{ needs.plan.outputs.released == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.tag.outputs.superseded != 'true' }}
+    \\    permissions:
+    \\      contents: read
+    \\      id-token: write
+    \\    uses: ./.github/workflows/blackbox.yml
+    \\    with:
+    \\      number: ${{ needs.tag.outputs.number }}
+    \\      dist: release-dist
+    \\
     \\  apt-deploy-read:
     \\    needs: [plan, tag, publish, tool]
     \\    if: ${{ needs.plan.outputs.released == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.tag.outputs.superseded != 'true' }}
@@ -2279,7 +2314,10 @@ test "the jobs are parsed as the rules read them" {
     const a = ar.allocator();
     const r = try fx(a);
     const jobs = try parseJobs(a, try body(a, r.wf));
-    try t.expectEqual(@as(usize, 23), jobs.len);
+    try t.expectEqual(all_jobs.len, jobs.len);
+    const bb = jobNamed(jobs, "blackbox").?;
+    try t.expectEqualStrings(blackbox_call, bb.uses.?);
+    try t.expectEqualStrings(publish_if, bb.if_expr.?);
     const bp = jobNamed(jobs, "bump").?;
     try t.expect(hasNeed(bp, "plan") and hasNeed(bp, "tag") and hasNeed(bp, "publish") and hasNeed(bp, "tool"));
     try t.expectEqualStrings(publish_if, bp.if_expr.?);
@@ -2638,6 +2676,31 @@ test "rule: beta is a call of beta.yml with the command line build-cli built, th
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta", "cli-artifact: release-cli-bin", "cli-artifact: \"\""), "`beta` does not run the command line that `build-cli` built");
     // the workflow it calls must be pinned like any other local reference: only these three are allowed
     try expectFinding(a, r, try mutate(a, r.wf, "uses: ./.github/workflows/beta.yml", "uses: ./.github/workflows/beta2.yml"), "not pinned");
+}
+
+test "rule: blackbox is a call of blackbox.yml after publish, with the settled number and the verified files, the farm job's token and nothing else, and nothing waits for it" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    try expectFinding(a, r, try mutate(a, r.wf, "\n  blackbox:\n", "\n  black-box:\n"), "the job `blackbox` is missing");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    uses: ./.github/workflows/blackbox.yml\n", "    uses: ./.github/workflows/beta.yml\n"), "`blackbox` does not call");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "uses: ./.github/workflows/blackbox.yml", "uses: ./.github/workflows/blackbox2.yml"), "not pinned");
+    // the token: the farm job's id-token and read access, nothing more and nothing less
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      id-token: write\n", ""), "`blackbox` is not `contents: read` and `id-token: write` alone");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      id-token: write\n", "      id-token: write\n      packages: read\n"), "`blackbox` is not `contents: read` and `id-token: write` alone");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      contents: read\n", "      contents: write\n"), "job `blackbox` holds `contents: write`");
+    // after publish, for a release that was published, and not for a superseded run
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ publish_if ++ "\n", "    if: " ++ tag_if ++ "\n"), "`blackbox` is not under its exact `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ publish_if ++ "\n", ""), "`blackbox` is not under its exact `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan, tag, publish]\n", "    needs: [plan, tag]\n"), "`blackbox` does not wait for `publish`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan, tag, publish]\n", "    needs: [plan, publish]\n"), "`blackbox` does not wait for `tag`");
+    // the number the tag job settled (not the plan's), and the verified files (not the unsigned ones)
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "needs.tag.outputs.number", "needs.plan.outputs.number"), "`blackbox` does not give blackbox.yml the number");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      dist: release-dist\n", "      dist: release-unsigned\n"), "`blackbox` does not give blackbox.yml the number");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    with:\n      number: ${{ needs.tag.outputs.number }}\n      dist: release-dist\n", ""), "`blackbox` does not give blackbox.yml the number");
+    // nothing waits for it
+    try expectFinding(a, r, try mutateIn(a, r.wf, "apt-deploy-read", "    needs: [plan, tag, publish, tool]\n", "    needs: [plan, tag, publish, tool, blackbox]\n"), "waits for `blackbox`");
 }
 
 test "rule: gamma holds the farm's token and no more, runs for a released commit only, and checks the action it uses before it uses it" {
