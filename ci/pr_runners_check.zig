@@ -18,6 +18,7 @@ const workflows = [_][]const u8{
     "advisories.yml",
     "apt-rotation.yml",
     "beta.yml",
+    "blackbox.yml",
     "ci.yml",
     "farm-macos.yml",
     "lintian.yml",

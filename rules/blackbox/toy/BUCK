@@ -45,6 +45,41 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
+# The toy for a Mac test (rules/blackbox/tests, `toy_macos`): the same programs built for aarch64-macos on the linux execution platform, the service and
+# the fake as a release's archives (a Mac job's packages), and the same driver.
+zig_exe(
+    name = "toy_macos_aarch64",
+    src = "toy.zig",
+    deps = ["//rules/blackbox:debkit"],
+    target = "aarch64-macos",
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+toy_package(
+    name = "toy_service_macos_tar_gz",
+    path = "usr/bin/toy-service",
+    program = ":toy_macos_aarch64",
+    tar_gz = True,
+    visibility = ["PUBLIC"],
+)
+
+toy_package(
+    name = "toy_fake_macos_tar_gz",
+    path = "usr/bin/toy-fake",
+    program = ":toy_macos_aarch64",
+    tar_gz = True,
+    visibility = ["PUBLIC"],
+)
+
+zig_exe(
+    name = "toy_driver_macos_aarch64",
+    src = "driver.zig",
+    target = "aarch64-macos",
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
 # The toy FUSE file system (fusefs.zig): one read-only file, served over the kernel's FUSE protocol by a program that mounts it with mount(2). Its package
 # is the service of the black-box test that mounts FUSE (rules/blackbox/tests, `fuse`).
 zig_exe(

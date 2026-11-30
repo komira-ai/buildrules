@@ -45,6 +45,9 @@ pub const Case = struct {
     plat: *Plat,
     environ: []const []const u8,
     argv: []const []const u8 = &.{ "buck-out/blackbox_run", "run" },
+    /// The system and the user the run is told it has: a Linux job's ordinary user unless a case says otherwise.
+    macos: bool = false,
+    euid: u32 = 1000,
 
     pub fn init() !Case {
         const arena = try t.allocator.create(std.heap.ArenaAllocator);
@@ -80,6 +83,8 @@ pub const Case = struct {
             .environ = c.environ,
             .cwd = c.dir,
             .plat = c.plat.real(),
+            .macos = c.macos,
+            .euid = c.euid,
         };
     }
 
@@ -145,6 +150,31 @@ pub fn expectHas(haystack: []const u8, needle: []const u8) !void {
 // ---- the command line of a run of the toy package (run_test.zig, sweeps_test.zig) ----------------------------------------------------
 
 pub const image = "docker://repo@sha256:" ++ "1" ** 64;
+
+/// A release's archive as a Mac job's package: a gzip'd tar of `files` at the names given, as a release tarball lays them out (no `./`).
+pub fn archiveOf(a: Alloc, files: []const debkit.Entry) []const u8 {
+    return debkit.gzip(a, debkit.tar(a, files) catch @panic("oom")) catch @panic("oom");
+}
+
+/// A Mac job's case: macOS, an ordinary account (uid 501) whose home is a fresh directory of the case (`home`), and the archive `rel.tar.gz` holding
+/// `usr/bin/svc` (`#!svc`) and `rel-1.0/LICENSE`.
+pub fn macCase() !Case {
+    var c = try Case.init();
+    c.macos = true;
+    c.euid = 501;
+    try c.tmp.dir.makePath("home");
+    c.environ = try c.a.dupe([]const u8, &.{ "A=1", try std.fmt.allocPrint(c.a, "HOME={s}", .{c.path("home")}) });
+    c.put("rel.tar.gz", archiveOf(c.a, &.{ .{ .name = "usr/bin/svc", .mode = 0o755, .data = "#!svc\n" }, .{ .name = "rel-1.0/LICENSE", .data = "L" } }));
+    return c;
+}
+
+/// The command line of a Mac job's run of `rel.tar.gz` onto the fresh root `macroot`, followed by `extra`.
+pub fn macArgs(c: *Case, extra: []const []const u8) []const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    out.appendSlice(c.a, &.{ "--macos-job", "--root", c.path("macroot"), "--package", c.path("rel.tar.gz"), "--driver", "/d/drv" }) catch @panic("oom");
+    out.appendSlice(c.a, extra) catch @panic("oom");
+    return out.items;
+}
 
 /// The command line of a run of the toy package with one fake, `up`, and the driver, followed by `extra`.
 pub fn runArgs(c: *Case, extra: []const []const u8) []const []const u8 {

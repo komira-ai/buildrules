@@ -6,6 +6,7 @@ test {
     _ = @import("cli_test.zig");
     _ = @import("deb_test.zig");
     _ = @import("farm_test.zig");
+    _ = @import("macos_test.zig");
     _ = @import("plat_test.zig");
     _ = @import("probe_test.zig");
     _ = @import("run_test.zig");

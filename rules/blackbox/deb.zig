@@ -101,24 +101,30 @@ pub const Listing = struct { paths: []const []const u8 = &.{}, why: ?[]const u8 
 pub fn files(a: Alloc, bytes: []const u8) Oom!Listing {
     var why: []const u8 = "";
     const data = (try dataOf(a, bytes, &why)) orelse return .{ .why = why };
+    return listTar(a, try std.fmt.allocPrint(a, "its `{s}`", .{data.name}), data.format, data.bytes);
+}
+
+/// The paths of every entry of the tar `bytes` (in `format`) that is not a directory, `./` taken off, or why it cannot be read: `label` names the
+/// tar in that message ("its `data.tar.gz`", "the archive"). Shared by a Debian package's data member and a Mac job's archive (tarball.zig).
+pub fn listTar(a: Alloc, label: []const u8, format: bootstrap.Format, bytes: []const u8) Oom!Listing {
     var c = Collect{ .a = a };
-    const plain: []const u8 = switch (data.format) {
+    const plain: []const u8 = switch (format) {
         .tar_gz, .tar_xz => blk: {
-            const decoded = if (data.format == .tar_gz) bootstrap.inflate.gunzip(a, data.bytes, bootstrap.stream.sinkOf(Collect, &c)) else bootstrap.xz.unxz(a, data.bytes, bootstrap.stream.sinkOf(Collect, &c));
+            const decoded = if (format == .tar_gz) bootstrap.inflate.gunzip(a, bytes, bootstrap.stream.sinkOf(Collect, &c)) else bootstrap.xz.unxz(a, bytes, bootstrap.stream.sinkOf(Collect, &c));
             decoded catch |e| switch (e) {
                 error.OutOfMemory => return error.OutOfMemory,
-                else => return .{ .why = try std.fmt.allocPrint(a, "its `{s}` cannot be read: {s}", .{ data.name, @errorName(e) }) },
+                else => return .{ .why = try std.fmt.allocPrint(a, "{s} cannot be read: {s}", .{ label, @errorName(e) }) },
             };
             break :blk c.out.items;
         },
-        else => data.bytes,
+        else => bytes,
     };
     var in: std.Io.Reader = .fixed(plain);
     var name_buf: [std.fs.max_path_bytes]u8 = undefined;
     var link_buf: [std.fs.max_path_bytes]u8 = undefined;
     var it = std.tar.Iterator.init(&in, .{ .file_name_buffer = &name_buf, .link_name_buffer = &link_buf });
     var out: std.ArrayList([]const u8) = .empty;
-    while (it.next() catch |e| return .{ .why = try std.fmt.allocPrint(a, "its `{s}` cannot be read: {s}", .{ data.name, @errorName(e) }) }) |f| {
+    while (it.next() catch |e| return .{ .why = try std.fmt.allocPrint(a, "{s} cannot be read: {s}", .{ label, @errorName(e) }) }) |f| {
         if (f.kind == .directory) continue;
         var name = f.name;
         while (std.mem.startsWith(u8, name, "./")) name = name[2..];
@@ -131,11 +137,16 @@ pub fn files(a: Alloc, bytes: []const u8) Oom!Listing {
 pub fn unpack(a: Alloc, bytes: []const u8, dir: std.fs.Dir) Oom!?[]const u8 {
     var why: []const u8 = "";
     const data = (try dataOf(a, bytes, &why)) orelse return why;
+    return unpackTar(a, try std.fmt.allocPrint(a, "its `{s}`", .{data.name}), data.format, data.bytes, dir);
+}
+
+/// Unpacks the tar `bytes` (in `format`) into `dir` by the extractor of `unpack`; null when it was, else why not, `label` naming the tar (`listTar`).
+pub fn unpackTar(a: Alloc, label: []const u8, format: bootstrap.Format, bytes: []const u8, dir: std.fs.Dir) Oom!?[]const u8 {
     var ex = bootstrap.extract.Extractor.init(a, dir, 0);
     defer ex.deinit();
-    bootstrap.extractBytes(a, data.bytes, data.format, &ex) catch |e| switch (e) {
+    bootstrap.extractBytes(a, bytes, format, &ex) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return try std.fmt.allocPrint(a, "its `{s}` cannot be unpacked: {s} (at the entry `{s}`)", .{ data.name, @errorName(e), ex.lastName() }),
+        else => return try std.fmt.allocPrint(a, "{s} cannot be unpacked: {s} (at the entry `{s}`)", .{ label, @errorName(e), ex.lastName() }),
     };
     return null;
 }

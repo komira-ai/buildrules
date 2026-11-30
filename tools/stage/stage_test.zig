@@ -8,6 +8,7 @@ test {
     _ = @import("gamma.zig");
     _ = @import("native.zig");
     _ = @import("macos_farm.zig");
+    _ = @import("blackbox.zig");
     _ = @import("stage.zig");
 }
 

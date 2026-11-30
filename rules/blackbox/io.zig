@@ -1,5 +1,5 @@
-//! What every command of blackbox_run is given: its streams, its arguments, the root of the file system, its environment, and the platform (`Plat`) that
-//! runs the driver. The program passes the real ones (main.zig, plat.zig); the tests pass buffers, a directory of their own and a scripted platform, so
+//! What every command of blackbox_run is given: its streams, its arguments, the root of the file system, its environment, the system and the user it
+//! runs as, and the platform (`Plat`) that runs the driver. The program passes the real ones (main.zig, plat.zig); the tests pass buffers, a directory of their own and a scripted platform, so
 //! every command runs in-process and its exact messages are read back.
 
 const std = @import("std");
@@ -37,6 +37,9 @@ pub const Io = struct {
     /// The working directory, absolute.
     cwd: []const u8,
     plat: Plat,
+    /// Whether this program runs on macOS, and the user it runs as (its effective uid): what a Mac job's run checks (run.zig, `--macos-job`).
+    macos: bool = false,
+    euid: u32 = 0,
 
     /// One message line on stderr, `blackbox_run: <message>`. A failed write of it is not reported anywhere. (The formatting is generic and has no error
     /// path of its own, so the one place a failed write is dropped, `emit`, is one block however many messages there are.)

@@ -1,9 +1,11 @@
 //! The toy a `blackbox_test` of this repository runs (README.md, "The toy"): a service with one outside call, a fake of that call, and the packer that
-//! makes each a Debian package (its driver is driver.zig). One program, the first argument naming the part:
+//! makes each a package (its driver is driver.zig). One program, the first argument naming the part:
 //!
 //!   toy service --listen ADDR --upstream ADDR   answers each line it is sent with `service saw: <what the upstream answered to "ask">`
 //!   toy fake --listen ADDR --answer TEXT        answers each line it is sent with TEXT
-//!   toy pack --out FILE --file PATH=SOURCE...   writes the package holding each SOURCE at PATH (mode 0755), its data member data.tar.gz
+//!   toy pack --out FILE --file PATH=SOURCE... [--tar-gz]
+//!                                               writes the package holding each SOURCE at PATH (mode 0755): a Debian package whose data member is
+//!                                               data.tar.gz, or with `--tar-gz` a release's archive (a gzip'd tar), a Mac job's package
 //!
 //! ADDR is `127.0.0.1:PORT`. Every line read and written is said on stdout, so the logs of a run say what happened. A fixture of the tests: it is not
 //! measured (rules/blackbox/BUCK).
@@ -92,7 +94,9 @@ fn pack(a: std.mem.Allocator, args: []const []const u8) u8 {
         const data = std.fs.cwd().readFileAlloc(a, v[eq + 1 ..], 1 << 30) catch return 1;
         files.append(a, .{ .name = v[0..eq], .mode = 0o755, .data = data }) catch return 1;
     }
-    const bytes = debkit.packageOf(a, files.items) catch return 1;
+    var tar_gz = false;
+    for (args) |arg| tar_gz = tar_gz or std.mem.eql(u8, arg, "--tar-gz");
+    const bytes = (if (tar_gz) debkit.gzip(a, debkit.tar(a, files.items) catch return 1) else debkit.packageOf(a, files.items)) catch return 1;
     std.fs.cwd().writeFile(.{ .sub_path = flag(args, "--out"), .data = bytes }) catch return 1;
     return 0;
 }

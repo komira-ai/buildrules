@@ -625,7 +625,20 @@ actionlint_check(
     name = "workflow_lint",
     exec_compatible_with = LINUX_X86_64,
     actionlint = "buildrules//rules/pins:actionlint_linux_amd64.tar.gz",
-    workflows = ["//:ci.yml", "//:release.yml", "//:beta.yml", "//:site.yml", "//:site-publish.yml", "//:advisories.yml", "//:lintian.yml", "//:publish-unpack.yml", "//:mopm-pin.yml", "//:apt-rotation.yml", "//:farm-macos.yml"],
+    workflows = [
+        "//:ci.yml",
+        "//:release.yml",
+        "//:beta.yml",
+        "//:blackbox.yml",
+        "//:site.yml",
+        "//:site-publish.yml",
+        "//:advisories.yml",
+        "//:lintian.yml",
+        "//:publish-unpack.yml",
+        "//:mopm-pin.yml",
+        "//:apt-rotation.yml",
+        "//:farm-macos.yml",
+    ],
 )
 
 zig_test(
@@ -774,6 +787,26 @@ zig_test(
     },
 )
 
+# The blackbox workflow (.github/workflows/blackbox.yml, RELEASING.md "Black-box tests on a schedule and after a release"): actionlint accepts it (above), and
+# ci/blackbox_check.zig holds it to a daily schedule, a manual run and release.yml's call (with the release's number and artifact) and nothing else, a token that reads the
+# contents with the id-token in the farm job alone, hosted linux runners, the pinned buck2 in local mode for the stage tool, the farm joined at FARM_CONNECT_REF with the macOS
+# worker set, the jobs under the exact conditions of the variables, and `stage blackbox` run with the pins, or with the release's macOS command line as the candidate. Each of
+# its rules is tested against an edited copy of the file that breaks it.
+zig_test(
+    name = "blackbox_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "blackbox_check.zig",
+    imports = ["workflow_check.zig", "release_check.zig"],
+    data = {
+        ".github/workflows/blackbox.yml": "//:blackbox.yml",
+        ".github/workflows/ci.yml": "//:ci.yml",
+        ".github/workflows/release.yml": "//:release.yml",
+        "tools/buck2": "//:buck2.pin",
+        # the tests of the two files this one imports run here too
+        "ci/BUCK": "BUCK",
+    },
+)
+
 # The publish-unpack workflow (.github/workflows/publish-unpack.yml, tools/bootstrap/README.md): actionlint accepts it (above), and ci/publish_unpack_check.zig holds it to a manual
 # trigger and nothing else, the main-ref guard, a read-only token, the release bot's token minted by release.yml's own step and only when `apply` is true (and given to the last step
 # alone), the pinned buck2, local mode, and no forcing or clobbering. It reuses the rules of workflow_check.zig and the job parser of release_check.zig, and each of its rules is tested against an edited copy of the file that breaks it.
@@ -805,6 +838,7 @@ zig_test(
         ".github/workflows/advisories.yml": "//:advisories.yml",
         ".github/workflows/apt-rotation.yml": "//:apt-rotation.yml",
         ".github/workflows/beta.yml": "//:beta.yml",
+        ".github/workflows/blackbox.yml": "//:blackbox.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         ".github/workflows/farm-macos.yml": "//:farm-macos.yml",
         ".github/workflows/lintian.yml": "//:lintian.yml",
@@ -877,6 +911,7 @@ _PACKAGES = [
     "//ci/faulty:scrub_files",
     "//ci:scrub_files",
     "//cli:scrub_files",
+    "//cli/blackbox:scrub_files",
     "//docs:scrub_files",
     "//examples/cxx:scrub_files",
     "//examples/hello:scrub_files",
@@ -1088,7 +1123,7 @@ zig_test(
     },
 )
 
-group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":site_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":farm_macos_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
+group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":site_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":farm_macos_check", ":blackbox_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
 
 # The coverage of every package with Zig unit tests (rules/coverage/README.md, "Zig coverage"), each held to its floor (`coverage_floor.txt` beside its
 # BUCK file) both ways: a fall fails, and so does a rise the floor has not been raised to. Building this builds the tests again under kcov and with block
@@ -1274,10 +1309,20 @@ group(name = "all", deps = [
     "//rules/toolbox:toolbox",
     "//rules/toolbox:toolbox_exe_test",
     "//rules/blackbox:blackbox_run",
+    "//rules/blackbox:blackbox_run_macos_aarch64",
     "//rules/blackbox:blackbox_exe_test",
+    "//rules/blackbox:macos_aarch64_is_aarch64_macos",
     "//rules/blackbox/tests:farm_probe",
     "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
+    # What a Mac black-box test runs, built on linux (the tests themselves are incompatible here, ci/all.bzl): the Mac toy and its archives, and the driver
+    # of the release's test with the pinned release tarball it puts onto its root.
+    "//rules/blackbox/toy:toy_driver_macos_aarch64",
+    "//rules/blackbox/toy:toy_fake_macos_tar_gz",
+    "//rules/blackbox/toy:toy_macos_aarch64",
+    "//rules/blackbox/toy:toy_service_macos_tar_gz",
+    "//cli/blackbox:release_driver_macos_aarch64",
+    "//cli/blackbox:release_macos_arm64.package0",
     "//ci/blackbox_candidate:released_package",
     "//rules/toolbox:linux_aarch64_is_aarch64_linux_musl",
     "//rules/toolbox:macos_arm64_is_aarch64_macos",

@@ -1,4 +1,4 @@
-"""The checks of `blackbox_test` (defs.bzl), of its image and of each package's pin: pure functions of plain values. Each takes `refuse`, `fail` in the rule; a test passes a recorder
+"""The checks of `blackbox_test` (defs.bzl), of its platform, its image and of each package's pin: pure functions of plain values. Each takes `refuse`, `fail` in the rule; a test passes a recorder
 (rules/rust/refusal.bzl), so every refusal is held by a target that is green when the check refuses and red when it accepts what it must refuse."""
 
 _HEX = "0123456789abcdef"
@@ -83,11 +83,40 @@ def check_devices(who, devices, refuse = fail):
         else:
             seen.append(device)
 
+# The platforms a blackbox test runs on (`blackbox_test(platform = ...)`), by the release platforms' names. linux-x86_64: a container job on the farm's
+# base image, its packages Debian packages put over the image's root. macos-arm64: a job on a farm's Mac, which runs no image: an account of its own
+# (the runner requires one no earlier black-box run used, not root), its packages a release's tar archives put onto a fresh root.
+PLATFORMS = ["linux-x86_64", "macos-arm64"]
+
+# Why linux-arm64 is not a platform yet: what the farm would need first (README.md, "linux arm64").
+LINUX_ARM64_NEEDS = ("the farm has no linux arm64 job yet. It needs linux arm64 workers that run container jobs, registered with their property set " +
+                     "(`[buildrules_re] linux_aarch64_properties`), and a frontend that serves them an arm64 manifest of the base image (today it serves " +
+                     "the linux-amd64 manifest alone and refuses any other digest)")
+
+def check_platform(who, platform, image, devices, refuse = fail):
+    """`platform` is one of `PLATFORMS`; linux-arm64 is refused with what the farm would need. A Linux test names its `image`; a Mac test names none
+    (a Mac job runs no container image) and asks for no `devices` (each device is a Linux job's)."""
+    if platform == "linux-arm64":
+        refuse("{}: `platform` linux-arm64: {}".format(who, LINUX_ARM64_NEEDS))
+        return
+    if platform not in PLATFORMS:
+        refuse("{}: `platform` {} is not one a blackbox test runs on (one of: {})".format(who, repr(platform), ", ".join(PLATFORMS)))
+        return
+    if platform == "macos-arm64":
+        if image != None:
+            refuse("{}: `image` with `platform` macos-arm64: a Mac job runs no container image; its packages go onto a fresh root of a fresh account".format(who))
+        if devices:
+            refuse("{}: `devices` with `platform` macos-arm64: the devices a test can ask for are a Linux job's".format(who))
+    elif image == None:
+        refuse("{}: `image` is required on {}: the base image, by digest, its packages are put onto".format(who, platform))
+
 def executor_properties(base, image, devices = []):
     """The property set a blackbox test is sent to the farm with: the workers' own (`base`, which the test's executor replaces whole, so every key of it
-    is repeated) with `container-image` set to the test's image, and the properties of each of `devices` (`DEVICES`)."""
+    is repeated) with `container-image` set to the test's image (none for a Mac test, `image` None), and the properties of each of `devices`
+    (`DEVICES`)."""
     props = dict(base)
-    props["container-image"] = image if image.startswith("docker://") else "docker://" + image
+    if image != None:
+        props["container-image"] = image if image.startswith("docker://") else "docker://" + image
     for device in devices:
         props.update(DEVICES[device])
     return props
