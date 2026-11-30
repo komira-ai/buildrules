@@ -39,7 +39,8 @@
 //! attribute's last `.`, a name, a list literal's `[`); compiler-made `+`
 //! (br), `//`, `//=` and `%` (select), a subscript's `[` (a br on a raising
 //! call's error flag), and the `(` of a call off a `for` line (`name(` or
-//! `name[...](`: br; select only on a raising call's error flag), unless the
+//! `name[...](`: br; select only on a raising call's error flag, its own or
+//! that of a raising call inlined at it, carried in one-value phis), unless the
 //! callee is a measured `@always_inline("nodebug")` function, whose code
 //! carries its callers' locations. In the body of a `try:` of its function,
 //! a br at a call, a subscript or a `+` is a source decision of kind `try`
@@ -382,8 +383,11 @@ fn branch(st: *State, kind: Kind, arms: usize, cond: []const u8, text: []const u
     if (c.class == .call and kind == .select and ir_mod.zeroOneSelect(text)) {
         return .{ .weights = w };
     }
-    if (c.class == .call and kind == .select and !st.fun.raisingFlag(cond, dbg, false) and !st.fun.brOn(cond, dbg, prof)) {
-        st.err("{s}: a select at '{s}' that is not on a raising call's error flag (field 0 of the {{ i1, ... }} a call at this location returns, or a value a br at this location with the same weights tests, or a Bool converted to an Int: a select between 0 and 1): what it is is not known: {s}", .{ where, c.token, code });
+    // A select at a call on the error flag of a raising call inlined there,
+    // carried in one-value phis, keeps the result held before the call when
+    // it raised (README.md, "A raising call's result kept").
+    if (c.class == .call and kind == .select and !st.fun.raisingFlag(cond, dbg, false) and !st.fun.brOn(cond, dbg, prof) and !st.fun.carriedFlag(cond, dbg, st)) {
+        st.err("{s}: a select at '{s}' that is not on a raising call's error flag (field 0 of the {{ i1, ... }} a call at this location returns, or of one a call inlined here returns, carried in phis of one value, or a value a br at this location with the same weights tests, or a Bool converted to an Int: a select between 0 and 1): what it is is not known: {s}", .{ where, c.token, code });
         return .{ .weights = w };
     }
     if (!c.class.decision()) return .{ .weights = w };

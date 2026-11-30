@@ -41,6 +41,7 @@ files is red (section 8), never silently used.
 | `@buildrules//rules/rust:cargo_unit.bzl` **[p7]** | `cargo_unit`, `crate_src`: one compile / build-script / test / lint action each | the generated `third_party/buildrules/BUCK` |
 | `@buildrules//rules/rust:toolchain.bzl` | `rust_toolchains()` | the `toolchains` cell, one call |
 | `@buildrules//rules/rust:rust_analyzer.bzl` | `rust_analyzer_inputs` (the target of that name, below) | `cargo.bzl` (`cargo_workspace`) |
+| `@buildrules//rules/blackbox:defs.bzl` **[chosen]** | `blackbox_test`, `farm_probe_test`, `blackbox_package`, `test_executor` (section 16) | a service repository's BUCK files, by hand |
 
 `defs.bzl` re-exporting the two macros is the one change this contract makes to p7's tree; `cargo.bzl`
 keeps p7's names and signatures.
@@ -218,14 +219,31 @@ a missing file or other bytes are refused with the package's name, before cargo 
 config (`buck-out/buildrules/cargo-home/config.toml`: `net.offline`, and `[source]` replacement of crates.io and of each git
 source by a directory source) points cargo at them, so every id it prints is crates.io's or the git source's and the files
 written are the ones a sync with the network writes. A git package is a directory of symbolic links to its files in the
-checkout (a directory source holds one package per directory) beside a link to the repository's root `Cargo.toml`, from which a
-member inherits workspace keys; the generator follows the links to the checkout. Only the packages `Cargo.lock` names can be
+checkout (a directory source holds one package per directory); the generator follows the links to the checkout. A package that
+inherits keys from a workspace elsewhere in the archive (a member of the repository's own workspace: the nearest `[workspace]`
+above it that does not exclude it, or the one its `package.workspace` names) has, in place of the link to its `Cargo.toml`, a copy
+whose `package.workspace` is that workspace's directory in the checkout: below `buck-out/` cargo would otherwise take the keys from
+the workspace being synced, whose `[workspace]` it has read already. The copy has the line `workspace = "<directory>"` below the
+`[package]` header line, a one-line `workspace` key of that table dropped, and is checked to differ from the manifest in that key
+alone; a manifest it cannot be written for (no `[package]` header line, say) is refused by name. When the repository holds a package's manifest
+more than once (a test fixture that copies a crate), the package is the one cargo takes: the first manifest its walk of the
+checkout reads (cargo 0.96.0, `RecursivePathSource` in `src/cargo/sources/path.rs`: depth first, the names of a directory in
+byte order, a package's `path` dependencies as soon as it is met; `cli/src/cargo_walk.zig`). When `sync` cannot show that cargo
+reads the first one it meets (its workspace lacks a key, the version or a dependency it inherits, or the archive holds none of
+its `src/lib.rs`, `src/main.rs`, `[lib]` path or `[[bin]]` path; nothing else of a manifest is checked), the package is refused,
+naming every manifest of it. Only the packages `Cargo.lock` names can be
 resolved: a crate it does not name is refused by cargo, and a git commit without a line in the record by `sync`. A git package
 that only another platform uses has no line (no unit comes from it), so a workspace with one cannot be synced this way. A later `sync`
 without `--sources` removes the config. `sync --list-sources FILE` reads `Cargo.lock` and the record and writes the files
 `--sources` needs as JSON (`{"sources": [{"file", "url", "sha256", "size"}]}`, `size` null for a crate), refusing by name a package
 that cannot be fetched by hash; it runs nothing. `cargo_sync` (`rules/rust/sync.bzl`) is the two as farm actions: the list, a
 download of each file by its hash, then the sync in a copy of the workspace, whose output is every file the sync wrote or changed.
+With `patch = True` (the `:sync_patch` every `cargo_workspace` declares) the output is instead `verdict.txt` (`none`, `tables`: only
+the generated files changed, or `lock`: Cargo.lock too; then `M`, `A` or `D` and the path of each file), and `offer/`, empty when the verdict is
+`none`: `offer/sync.patch` (every change as one patch `git apply` takes, paths relative to the workspace root) and `offer/files/` (the
+files the sync wrote or changed); the target is green whether the files are stale or not (`rules/rust/sync_patch.zig`). The table check
+(`:check`) names each file that changed and then says once that the table alone is stale (`STALE TABLE ONLY: ...`), so the compile errors
+of the same build in the crates those files touch read as what follows from it.
 
 A reader refuses a table whose `SCHEMA` is not the one it understands (`2`). `sync` first lets cargo resolve: `cargo fetch` creates
 `Cargo.lock` if there is none and changes it only as far as the manifests require (a new dependency adds its crates; nothing else is
@@ -1286,3 +1304,30 @@ Failures, in either format, as the message's prefix: `EMPTY: ` (no changed path)
 Platforms. The selector reads the unconfigured graph and the checkout only, so its answer does not depend on the host, the execution platform or `--target-platforms`: run it once and build its list on each platform. The list is a superset across platforms (incompatible targets and every `select()` branch are in the unconfigured graph): `buck2 build` fails on a named label that is incompatible with the target platform, and `--skip-incompatible-targets` skips it and names it in the log. A `-c` that changes which targets exist must reach the selector too. The aggregate's package is subtracted from the reverse-dependency universe, but Buck2 answers `rdeps` over the universe's dependency closure, so a target of `universe` that depends on the aggregate brings it back: keep such targets out of `universe`.
 
 The tests: `rules/affected/tests` (the refusals, and the table cases that fail the package's load while one answers otherwise; built by `//ci:refusals`) and `ci/affected.bzl` (the real graph of `ci/affected_fixture`, run by `ci/completeness.bxl`).
+
+## 16. Black-box tests **[chosen]**
+
+`rules/blackbox` puts packages onto a base image and runs a driver in it, as one `buck2 test` target that runs on the farm. `rules/blackbox/README.md` is
+its full contract; this section is its summary.
+
+Load path: `load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")`. `blackbox_test(name, image = None, packages = None, driver = None,
+devices = [], visibility = None, platform = "linux-x86_64", labels = [])`; `packages` and `driver` are required. `image` is by digest only, required on
+`linux-x86_64` and refused on `macos-arm64`. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
+"sha256", "size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all
+three or none; an empty one is refused), or a target label. `driver` is a binary target. `devices` names the devices the job is asked for: `fuse`
+(`/dev/fuse`, asked for by the property `fuse-jobs=true`; Linux only). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
+what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily and after each release). The refusals
+are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
+`devices` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no image on a Linux
+test) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`), each naming the target.
+
+The run is `blackbox_run run` (rules/blackbox): it requires to be a farm job that received the test's image, checks every pinned package, unpacks each
+package's files over the job's root without dpkg, and runs the driver with that root as its one argument. Its status is the test's: the driver's when
+it failed, 1 for anything else that failed, 2 for a wrong command line, 0 for a pass. A Mac test's run (`--macos-job`) runs no image: it requires
+macOS, an account that is not root and whose home holds no earlier black-box run, and unpacks each package, a release's tar archive, onto a fresh root
+it makes. What the service is, how it is started and pointed at its fakes, is the driver's.
+
+The test's `ExternalRunnerTestInfo.default_executor` is the workers' property set (every key, as Buck2 replaces the platform's executor with the
+test's) with `container-image` set to the image and the properties of each device; a Mac test's is the Mac workers' set (`[buildrules_re]
+macos_aarch64_properties`) as it is, and the test is incompatible while that key is not set. It runs on a farm and nowhere else; `buck2 build` of it
+runs nothing, so a check calls `buck2 test`.

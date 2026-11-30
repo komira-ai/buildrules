@@ -26,6 +26,13 @@ export_file(
     visibility = ["//ci:", "//site:"],
 )
 
+# Read by the blackbox workflow check (ci/BUCK).
+export_file(
+    name = "blackbox.yml",
+    src = ".github/workflows/blackbox.yml",
+    visibility = ["//ci:"],
+)
+
 # Read by the site workflow check (ci/BUCK).
 export_file(
     name = "site.yml",
@@ -120,4 +127,20 @@ export_file(
     visibility = ["//ci:"],
 )
 
-scrub_files(extra = [".buckconfig", ".buckconfig.local.example", ".gitignore", ".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/beta.yml", ".github/workflows/farm-macos.yml", ".github/workflows/site.yml", ".github/workflows/site-publish.yml", ".github/workflows/advisories.yml", ".github/workflows/lintian.yml", ".github/workflows/publish-unpack.yml", ".github/workflows/mopm-pin.yml", ".github/actions/farm-connect/action.yml"])
+scrub_files(extra = [
+    ".buckconfig",
+    ".buckconfig.local.example",
+    ".gitignore",
+    ".github/actions/farm-connect/action.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/beta.yml",
+    ".github/workflows/blackbox.yml",
+    ".github/workflows/farm-macos.yml",
+    ".github/workflows/site.yml",
+    ".github/workflows/site-publish.yml",
+    ".github/workflows/advisories.yml",
+    ".github/workflows/lintian.yml",
+    ".github/workflows/publish-unpack.yml",
+    ".github/workflows/mopm-pin.yml",
+])

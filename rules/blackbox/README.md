@@ -1,0 +1,209 @@
+# blackbox
+
+A black-box test as one `buck2 test` target: a base image, the packages put onto it (the service under test and every fake the test wants), and a
+driver run in it once they are there. The target carries its own remote-execution properties and runs on the farm.
+
+```
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+```
+
+This directory holds the rule (`defs.bzl`, `checks.bzl`), the runner `blackbox_run` (the Zig sources below, `BUCK`), the toy that proves it
+(`toy/`, `tests/`) and its tests.
+
+## A service repository's test
+
+```
+blackbox_test(
+    name = "store_blackbox",
+    # The base image, by digest (a tag is refused). Today, the farm's one base image (below).
+    image = "docker://docker.io/library/ubuntu@sha256:<64 hex digits>",
+    # The packages put onto the image, in this order: the service under test, then the fakes. Each is pinned, or built in the same build.
+    packages = [
+        {
+            "url": "https://github.com/<owner>/<repo>/releases/download/v1.4.0/store_1.4.0_amd64.deb",
+            "sha256": "<64 hex digits>",
+            "size": 8812345,
+            # A release passes the package it is about to publish by these keys (below).
+            "candidate": "store",
+        },
+        "//tests/fakes:object_store_deb",
+    ],
+    # The program run once the packages are on the image; the test is its status.
+    driver = "//tests/blackbox:store_driver",
+    # The devices the job is asked for; none by default (below, "A FUSE mount").
+    devices = [],
+    # Where it runs: linux-x86_64 (the default) or macos-arm64 (below, "A Mac job").
+    platform = "linux-x86_64",
+    # What a selection finds it by: `blackbox-scheduled` runs it daily and after each release (below).
+    labels = ["blackbox-scheduled"],
+)
+```
+
+| argument | what it is |
+|---|---|
+| `image` | `[docker://]<repository>@sha256:<64 lower-case hex>`. A tag, alone or beside the digest, a missing or malformed digest, and a missing repository are refused when the BUCK file loads. Required on `linux-x86_64`, refused on `macos-arm64`. |
+| `packages` | a non-empty list; no two may ship the same path. Each is a pin `{"url", "sha256", "size"}` (an https url, 64 lower-case hex digits, a positive length) with an optional `"candidate"`, or the label of a target whose output is the package, built in the same build. A Linux test's packages are `.deb`s, a Mac test's tar archives. The runner checks the size and sha256 of a pinned package again before it puts anything onto the image (a Mac test's root). |
+| `driver` | a binary target. It is run with one argument, the root the packages were put onto (`/` on a farm), and the test passes when it exits 0. |
+| `devices` | the devices the job is asked for, each named once: `fuse` (below). An unknown name is refused when the BUCK file loads. Default: none. |
+| `platform` | `linux-x86_64` (the default) or `macos-arm64` (below, "A Mac job"). `linux-arm64` is refused, saying what the farm needs first (below); any other value is refused. |
+| `labels` | strings a selection finds the target by (`attrfilter(labels, ...)`); `blackbox-scheduled` is the one this repository's schedule runs (below). Default: none. |
+
+What a service is, its flags, which address each fake listens on, and starting and stopping them, are the driver's: the packages put the programs at
+their paths, and the driver runs them.
+
+A pin with `"candidate": "store"` is replaced, when they are given, by `-c blackbox.store_url=... -c blackbox.store_sha256=... -c blackbox.store_size=...`.
+None given: the pin. All three given: they pin the package and are checked as the pin is. One or two given, or one given empty, is refused: a release
+whose value went missing must not test the last release in its place. A release job, after it built the package and before it publishes it:
+
+```
+buck2 test //tests/blackbox:store_blackbox \
+  -c blackbox.store_url=<where the job put the .deb> -c blackbox.store_sha256=<its sha256> -c blackbox.store_size=<its size>
+```
+
+The values change the target's inputs (the package is a pinned download of them), so a result is the result of those bytes. `ci/blackbox_candidate.bxl`
+holds which package a test runs with and without the keys.
+
+## Where it runs: the farm
+
+The test's executor is its own: `ExternalRunnerTestInfo(default_executor = CommandExecutorConfig(local_enabled = False, remote_enabled = True,
+remote_execution_properties = ...))`. Buck2 replaces the execution platform's executor with it and keeps nothing of the platform's property set, so the
+rule starts from the workers' whole set (`[buildrules_re] linux_x86_64_properties`, every key: `OSFamily`, `ISA` and the rest) and sets
+`container-image` to the test's image. The test's result is never cached. The runner checks that it is a farm job whose frontend received that image
+(below) and prints the job's action digest. It runs nowhere else: in local mode the run fails, saying it is not a farm job, before it writes anything.
+
+`buck2 build` of a `blackbox_test` runs nothing: a test target has no output. A check calls `buck2 test` (on a farm, `local: 0`) and reads its result.
+
+What a test can and cannot do today, as measured on the farm:
+
+- The image is the farm's one base image (Ubuntu 24.04, the linux-amd64 manifest). The farm's frontend refuses an action that names another digest (its
+  check of the base image: `the action's container-image ... is not the base environment this executor serves`), and the test is red with that message.
+- The packages are unpacked, not installed: each package's files (its data member) are put over the job's root at the paths they name. There is no
+  `dpkg -i`, no maintainer script, no systemd, and no root: the job is an ordinary user with no capabilities. The job's root is the image's, and the job
+  may write it (it is the job's own copy), so a package's `/usr/bin/<name>` and `/etc/<name>` are where the package says.
+- Linux x86-64 here; a Mac is the other platform (below, "A Mac job").
+- Loopback works and there is no other network.
+
+## A FUSE mount: `devices = ["fuse"]`
+
+A test whose service mounts a FUSE file system asks for the FUSE device with `devices = ["fuse"]`. The rule adds the property `fuse-jobs=true` to the
+test's executor: the job service's key for the FUSE device, which places the job only on a host that offers it and starts the job with `/dev/fuse`.
+A test without it has no `/dev/fuse`.
+
+The job stays an ordinary user, and the test needs no capability of the job: the driver makes a user namespace and a mount namespace of its own
+(`unshare(CLONE_NEWUSER | CLONE_NEWNS)`, its user and group mapped to 0 there), and the service it starts in them mounts with `mount(2)` and the `fd=`
+option naming the descriptor it opened on `/dev/fuse`. Linux lets a user namespace mount `fuse` (since 4.18); the mount, and every process that reads
+through it, live in those namespaces, and nothing outside sees it. Rules of that way:
+
+- The service opens `/dev/fuse` inside the user namespace that mounts: the kernel refuses an `fd=` opened in another (fs/fuse/inode.c, the check of
+  the `fd` option).
+- The setuid `fusermount3` is no way in a job: the job service starts every job with `no_new_privs`, so a set-uid bit gives nothing.
+- `user_id=` and `group_id=` name ids of the namespace (0 there). `allow_other` admits processes of that user namespace and of the ones below it.
+
+`//rules/blackbox/tests:fuse` is that test: toy-fuse (toy/fusefs.zig, a one-file file system speaking the kernel's protocol) mounted by its driver
+(toy/fuse_driver.zig), which reads the file through the mount, unmounts it and passes when toy-fuse exits 0.
+`//ci/faulty:blackbox_test_without_the_fuse_device` is the same test without `devices`, red by design: toy-fuse says `cannot open /dev/fuse`.
+
+What the farm gives today, as measured: the job makes its own namespaces and mounts in them (the driver's first step passes, as the job's ordinary
+user with no capability), and has no `/dev/fuse`. The frontend does not yet pass `fuse-jobs` on to the job service, and the job service's job API has
+no field yet to ask for the device, so `//rules/blackbox/tests:fuse` is red on the farm the way the test without `devices` is, until both carry it.
+
+An unset `[buildrules_re] linux_x86_64_properties` fails the target when it is analysed (the package still loads, so a query of it works).
+
+## A Mac job: `platform = "macos-arm64"`
+
+```
+blackbox_test(
+    name = "release_macos_arm64",
+    platform = "macos-arm64",
+    packages = [{"url": ".../buildrules-cli-<V>-macos-arm64.tar.gz", "sha256": "<64 hex digits>", "size": 1105686, "candidate": "buildrules_cli_macos_arm64"}],
+    driver = ":release_driver_macos_aarch64",
+)
+```
+
+A Mac job runs no container image: the job runs on a farm's Mac as an account of its own, in a working directory of the job's. The runner checks the
+part of that a test relies on: that the account is not root and that no earlier black-box run used it. So a Mac test names no `image` and no `devices` (both refused when the BUCK file loads), its
+packages are what a release publishes for a Mac, a tar archive (`.tar`, `.tar.gz`, `.tar.xz`, told by its first bytes; a `.deb` is refused by the
+runner), and its driver is a program built for macOS (a `zig_exe` with `target = "aarch64-macos"`, as the toy's and the release's drivers are).
+
+- The executor's properties are the Mac workers' set as it is (`[buildrules_re] macos_aarch64_properties`, every key), with no `container-image`. While
+  that key is not set, and in local mode, the target is incompatible (it requires `//tools/bootstrap:waiting_on_macos_workers`), so a wildcard build
+  skips it: a Mac test runs on a farm's Mac and nowhere else.
+- The runner is `blackbox_run_macos_aarch64`, the same source and unit tests built for aarch64-macos, run as `blackbox_run run --macos-job --root
+  blackbox-root ...`. Before it reads a package it requires to run on macOS, as an account that is not root, whose home (`HOME`, absolute) holds no
+  `.blackbox_run`; once every package is checked it makes that file (exclusively: two runs in one account cannot both pass as fresh) and makes the root,
+  `blackbox-root` in the job's working directory, which must not exist. Each archive is unpacked onto that root by the same extractor as a Debian
+  package's data member (step 3 below), each file at the path the archive names (`buildrules-cli-<V>-macos-arm64/buildrules`).
+- What the runner does not show on a Mac: the job's action digest. It reads no job directory there (the farm check of a Linux job, step 1 below, is
+  not made); the test's executor never runs it on the machine running buck2 (`local_enabled = False`), and the runner, built for aarch64-macos, runs
+  on nothing else.
+
+`//rules/blackbox/tests:toy_macos` is the toy as a Mac job: the toy service and its fake built for macOS as `.tar.gz` archives, and the toy driver built
+for macOS. `//cli/blackbox:release_macos_arm64` is the release's command line: the macOS arm64 tarball a release published, pinned (`candidate`
+`buildrules_cli_macos_arm64`), and `cli/blackbox/release_driver.zig`, which runs, in the fresh account's home, `buildrules --version` (the version the
+tarball is named for), `buildrules init` of a new repository (its files, the commit pinned), `init` again (nothing changes), `buildrules check` there (exit
+1: no table yet) and `init` with a commit that is not 40 hex digits (exit 2), each step `PASS` or `FAIL`.
+
+## linux arm64: what the farm needs first
+
+`platform = "linux-arm64"` is refused today. A Linux arm64 black-box job needs, on the farm: linux arm64 workers that run container jobs, registered with
+their property set (`[buildrules_re] linux_aarch64_properties`, with `linux_arm64_enabled`, rules/platforms.bzl), and a frontend that serves them an
+arm64 manifest of the base image (it serves the linux-amd64 manifest of the one base image today and refuses any other digest). In this repository it
+then takes `blackbox_run` built for aarch64-linux-musl and `linux-arm64` in `PLATFORMS` (checks.bzl), its executor the arm64 workers' set with the image.
+
+## Daily and after each release: `blackbox-scheduled`
+
+`buck2 build` runs no black-box test, so nothing in a build of this repository runs one. A `blackbox_test` labelled `blackbox-scheduled` is run by
+`.github/workflows/blackbox.yml` every day, and after each release, when `release.yml` calls it: `stage blackbox` (tools/stage/blackbox.zig) finds the
+labelled targets with `attrfilter(labels, blackbox-scheduled, //...)`, runs `buck2 test` of them once on the farm, and is green only when buck2 exits 0,
+says `local: 0` and counts every labelled target as passed. After a release, the release's macOS command line is the candidate of the pin whose
+`"candidate"` is `buildrules_cli_macos_arm64`: the `-c blackbox.buildrules_cli_macos_arm64_url/_sha256/_size` keys name the file the release published,
+at its download URL, with the sha256 and size of the verified file. A test that is red on the farm by design or for something the farm does not give yet
+(`tests:fuse`) is not labelled. RELEASING.md, "Black-box tests on a schedule and after a release", says when it runs and what it needs.
+
+## The runner, `blackbox_run run`
+
+```
+blackbox_run run (--image REF [--farm] | --macos-job) --root DIR --package FILE [--sha256 HEX --size N] [--package FILE [--sha256 HEX --size N]]... --driver PROGRAM
+```
+
+The rule builds this argument list (a Linux test: `--image`, `--root /`, `--farm`; a Mac test: `--macos-job`, `--root blackbox-root`); nothing else
+needs to. In order:
+
+1. `--farm`: require the job's directory (the one top-level `.<name>/` holding `action` and `command`, farm.zig), print the action digest and the
+   property set, and require `container-image` to be the test's image. `--macos-job` (no `--image`, not with `--farm`): require macOS, an account that
+   is not root, and a home with no `.blackbox_run` (above, "A Mac job").
+2. Read every package; refuse one whose `--sha256` and `--size` (the pin of the `--package` before them) are not its own. Nothing is written before
+   every package is checked.
+3. Refuse two packages that ship the same path (a file or a link; directories are shared), naming the path and both packages. Unpack each package
+   (deb.zig) over DIR, each file at the path its package ships it, replacing the image's own file there; without dpkg, which the image need
+   not have and the job could not run. The `ar` archive's `data.tar`, `data.tar.gz` or `data.tar.xz` is read by the extractor of `unpack`
+   (tools/bootstrap): an absolute name, a `..`, a link that climbs out and an entry written through a link are refused, set-uid, set-gid and sticky bits
+   are dropped. `data.tar.zst` is refused by name. The control member (the maintainer scripts) is not read. With `--macos-job` each package is a tar
+   archive (tarball.zig) read by the same extractor, and before it is unpacked the home is marked and DIR is made (it must not exist).
+4. Run PROGRAM with DIR, made absolute, as its one argument, with this process's environment and streams, and wait for it.
+
+The status is the driver's when it failed, 1 when anything else failed (a package that is not the pinned one or cannot be unpacked, a driver that
+cannot be started, a farm job that is not the test's, a Mac job that is not a fresh account's), 2 for a wrong command line, 0 for a pass.
+
+## The toy, and what it proves
+
+`farm_probe_test` (`tests:farm_probe`) is the first test of this repository that carries its own executor, with the workers' own property set. It
+passes only as a farm job whose frontend received exactly that set: `blackbox_run probe --expect NAME=VALUE...` reads the job directory of a farm job's
+root (the REAPI Action and Command; a root with two is refused), prints the action digest (the sha256 of the Action's bytes and their length, the
+digest `buck2 log what-ran` prints for the run) and the Action's platform (the Command's when the Action has none, as Buck2 sends it), and fails unless
+the Command's arguments are its own and the set is exactly the `--expect` pairs. A local run has no such files; writing them takes root on that machine
+and the bytes of an Action whose Command is that run's own argument list. Every `blackbox_test` makes the same check for its image.
+
+`tests:toy` is the toy (`toy/`) as a black-box test: two packages, the toy service at `usr/bin/toy-service` (a service with one outside call) and the
+toy fake at `usr/bin/toy-fake`, and the toy driver (`toy/driver.zig`), which starts the fake and the service from the root, points the service at the
+fake, and passes only when the service's answer went through the fake. `//ci/faulty:blackbox_test_whose_driver_fails` is the same test with a driver
+that expects another answer, red by design.
+
+## Tests
+
+The unit tests (`*_test.zig`, one target per part and `all_unit`) run every part in-process on a scripted platform (`testkit.zig`: no process is
+started); `macos_test.zig` runs a Mac job's run (`--macos-job`) and its archives there, the system and the user being values of the case;
+`plat_test.zig` runs the real platform with a real program. `blackbox_exe_test` runs the built runner on the toy's two packages and its driver
+on a root of its own: a pass, a driver that fails, a package that is not the pinned one, a driver that is not there. `tests:all` holds every refusal of
+the rule's checks (`rules/rust/refusal.bzl`), each beside its accepted form. The coverage (`:coverage`) is held at `coverage_floor.txt`; `main.zig`
+only forwards to `cli.zig` and is compiled into no unit test.
