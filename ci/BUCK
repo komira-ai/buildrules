@@ -236,6 +236,7 @@ group(name = "refusals", deps = [
     "//rules/mojo/tests:loaded_archive_named_by_its_soname_alone_is_refused",
     "//rules/mojo/tests:loaded_shared_library_is_accepted",
     "//rules/mojo/tests:mode_other_than_load_is_refused",
+    "//rules/mojo/tests:native_unit_without_a_soname_is_renamed_nowhere",
     "//rules/mojo/tests:packed_native_names_are_mopms",
     "//rules/mojo/tests:provided_shared_native_supplied_by_natives_is_accepted",
     "//rules/mojo/tests:provided_shared_native_without_an_entry_is_refused",
