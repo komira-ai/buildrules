@@ -167,7 +167,15 @@ test "a wrong command line is exit 2, each way, with its message" {
         .{ .args = &.{ "--package", "p", "--size", "ten" }, .says = P ++ "`--size ten` is not a number of bytes\n" },
         .{ .args = &.{}, .says = P ++ "`--image` is required\n" },
         .{ .args = &.{ "--image", "i" }, .says = P ++ "`--root` is required\n" },
-        .{ .args = &.{ "--image", "i", "--root", "r" }, .says = P ++ "`--driver` is required\n" },
+        .{ .args = &.{ "--image", "i", "--root", "r" }, .says = P ++ "`--driver` or `--driver-in-package` is required\n" },
+        .{ .args = &.{ "--image", "i", "--root", "r", "--driver", "d", "--driver-in-package", "a/b" }, .says = P ++ "`--driver` and `--driver-in-package` are two drivers, and a run has one\n" },
+        .{ .args = &.{ "--driver-in-package", "/a" }, .says = P ++ "`--driver-in-package /a` is not a path inside the packages: it starts with `/`: it is relative to the root\n" },
+        .{ .args = &.{ "--driver-in-package", "" }, .says = P ++ "`--driver-in-package ` is not a path inside the packages: it is empty\n" },
+        .{ .args = &.{ "--driver-in-package", "./x" }, .says = P ++ "`--driver-in-package ./x` is not a path inside the packages: it has a `.` component (a listing names no `./`)\n" },
+        .{ .args = &.{ "--driver-in-package", "a/./x" }, .says = P ++ "`--driver-in-package a/./x` is not a path inside the packages: it has a `.` component (a listing names no `./`)\n" },
+        .{ .args = &.{ "--driver-in-package", "a/../x" }, .says = P ++ "`--driver-in-package a/../x` is not a path inside the packages: it has a `..` component\n" },
+        .{ .args = &.{ "--driver-in-package", "a//x" }, .says = P ++ "`--driver-in-package a//x` is not a path inside the packages: it has an empty component (`//`, or a `/` at its end)\n" },
+        .{ .args = &.{ "--driver-in-package", "a/" }, .says = P ++ "`--driver-in-package a/` is not a path inside the packages: it has an empty component (`//`, or a `/` at its end)\n" },
         .{ .args = &.{ "--image", "i", "--root", "r", "--driver", "d" }, .says = P ++ "no `--package`: a test puts at least one package onto its image\n" },
         .{ .args = &.{ "--image", "i", "--root", "r", "--driver", "d", "--package", "p", "--package", "q", "--sha256", "x" }, .says = P ++ "the package q: `--sha256` and `--size` go together, it is pinned by both or by neither\n" },
     };
@@ -186,4 +194,31 @@ test "a package whose files are listed but whose unpacking is refused (an entry 
     try t.expectEqual(@as(u8, 1), try run.run(c.a, c.io(), args(&c, &.{})));
     try t.expectEqualStrings(try std.fmt.allocPrint(c.a, "blackbox_run: run: the package {s} cannot be put onto {s}: its `data.tar.gz` cannot be unpacked: AbsolutePath (at the entry `/etc/passwd`)\n", .{ c.path("pkg.deb"), c.path("root") }), c.stderr());
     try t.expectEqual(@as(?[]const u8, null), c.plat.ran);
+}
+
+test "--driver-in-package: the driver run is the file a package ships, under the root, with the root as its argument; its failure names it" {
+    var c = try kit.Case.init();
+    defer c.deinit();
+    _ = c.toyPackage();
+    const argv = [_][]const u8{ "--image", image, "--root", c.path("root"), "--package", c.path("pkg.deb"), "--driver-in-package", "usr/bin/svc" };
+    try t.expectEqual(@as(u8, 0), try run.run(c.a, c.io(), &argv));
+    try t.expectEqualStrings(try std.fmt.allocPrint(c.a, "{s}/usr/bin/svc {s}", .{ c.path("root"), c.path("root") }), c.plat.ran.?);
+    var d = try kit.Case.init();
+    defer d.deinit();
+    _ = d.toyPackage();
+    d.plat.answer = error.AccessDenied;
+    const argv_d = [_][]const u8{ "--image", image, "--root", d.path("root"), "--package", d.path("pkg.deb"), "--driver-in-package", "usr/bin/svc" };
+    try t.expectEqual(@as(u8, 1), try run.run(d.a, d.io(), &argv_d));
+    try t.expectEqualStrings(try std.fmt.allocPrint(d.a, "blackbox_run: run: cannot run the driver {s}/usr/bin/svc (shipped by a package, `--driver-in-package`): AccessDenied\n", .{d.path("root")}), d.stderr());
+}
+
+test "--driver-in-package: a path no package ships fails the run before anything is put onto the root" {
+    var c = try kit.Case.init();
+    defer c.deinit();
+    _ = c.toyPackage();
+    const argv = [_][]const u8{ "--image", image, "--root", c.path("root"), "--package", c.path("pkg.deb"), "--driver-in-package", "usr/bin/other" };
+    try t.expectEqual(@as(u8, 1), try run.run(c.a, c.io(), &argv));
+    try t.expectEqualStrings("blackbox_run: run: the driver usr/bin/other is shipped by no package: --driver-in-package names a file one of the packages puts onto the image\n", c.stderr());
+    try t.expectEqual(@as(?[]const u8, null), c.plat.ran);
+    try t.expectError(error.FileNotFound, c.tmp.dir.access("root/usr/bin/svc", .{}));
 }

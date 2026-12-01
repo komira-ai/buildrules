@@ -43,9 +43,11 @@ blackbox_test(
 |---|---|
 | `image` | `[docker://]<repository>@sha256:<64 lower-case hex>`. A tag, alone or beside the digest, a missing or malformed digest, and a missing repository are refused when the BUCK file loads. Required on `linux-x86_64`, refused on `macos-arm64`. |
 | `packages` | a non-empty list; no two may ship the same path. Each is a pin `{"url", "sha256", "size"}` (an https url, 64 lower-case hex digits, a positive length) with an optional `"candidate"`, or the label of a target whose output is the package, built in the same build. A Linux test's packages are `.deb`s, a Mac test's tar archives. The runner checks the size and sha256 of a pinned package again before it puts anything onto the image (a Mac test's root). |
-| `driver` | a binary target. It is run with one argument, the root the packages were put onto (`/` on a farm), and the test passes when it exits 0. |
+| `driver` | a binary target. It is run with one argument, the root the packages were put onto (`/` on a farm), and the test passes when it exits 0. A test gives `driver` or `driver_in_package`, not both and not neither. |
+| `driver_in_package` | in place of `driver`: the path of a program one of the packages ships, relative, as the package names it (`usr/bin/store-check`, `store-1.4.0-macos-arm64/store-check`); an absolute path or one with an empty, `.` or `..` part is refused when the BUCK file loads, and a path no package ships is refused by the runner before anything is written. It is run from the root the same way (below, "A driver a package ships"). |
 | `devices` | the devices the job is asked for, each named once: `fuse` (below). An unknown name is refused when the BUCK file loads. Default: none. |
 | `platform` | `linux-x86_64` (the default) or `macos-arm64` (below, "A Mac job"). `linux-arm64` is refused, saying what the farm needs first (below); any other value is refused. |
+| `access` | what a Mac job is asked for beyond its loopback TCP and UDP, each named once: `loopback` and `mount` (below, "Loopback and a mount on a Mac"). An unknown name is refused when the BUCK file loads, and so is `access` on `linux-x86_64`. Default: none. |
 | `labels` | strings a selection finds the target by (`attrfilter(labels, ...)`); `blackbox-scheduled` is the one this repository's schedule runs (below). Default: none. |
 
 What a service is, its flags, which address each fake listens on, and starting and stopping them, are the driver's: the packages put the programs at
@@ -123,9 +125,11 @@ blackbox_test(
 A Mac job runs no container image: the job runs on a farm's Mac as an account of its own, in a working directory of the job's. The runner checks the
 part of that a test relies on: that the account is not root and that no earlier black-box run used it. So a Mac test names no `image` and no `devices` (both refused when the BUCK file loads), its
 packages are what a release publishes for a Mac, a tar archive (`.tar`, `.tar.gz`, `.tar.xz`, told by its first bytes; a `.deb` is refused by the
-runner), and its driver is a program built for macOS (a `zig_exe` with `target = "aarch64-macos"`, as the toy's and the release's drivers are).
+runner), and its driver is a program built for macOS: a `zig_exe` with `target = "aarch64-macos"`, as the toy's and the release's drivers are, or a
+program one of its packages ships (`driver_in_package`, below), as a driver in Rust is.
 
-- The executor's properties are the Mac workers' set as it is (`[buildrules_re] macos_aarch64_properties`, every key), with no `container-image`. While
+- The executor's properties are the Mac workers' set (`[buildrules_re] macos_aarch64_properties`, every key), with no `container-image`, and the
+  properties of each of the test's `access` (below). While
   that key is not set, and in local mode, the target is incompatible (it requires `//tools/bootstrap:waiting_on_macos_workers`), so a wildcard build
   skips it: a Mac test runs on a farm's Mac and nowhere else.
 - The runner is `blackbox_run_macos_aarch64`, the same source and unit tests built for aarch64-macos, run as `blackbox_run run --macos-job --root
@@ -143,6 +147,77 @@ for macOS. `//cli/blackbox:release_macos_arm64` is the release's command line: t
 tarball is named for), `buildrules init` of a new repository (its files, the commit pinned), `init` again (nothing changes), `buildrules check` there (exit
 1: no table yet) and `init` with a commit that is not 40 hex digits (exit 2), each step `PASS` or `FAIL`.
 
+## Loopback and a mount on a Mac: `access = ["loopback", "mount"]`
+
+Every Mac job has TCP and UDP on the Mac's loopback (127.0.0.1), shared with every other job on that Mac, and nothing else of the network: the job
+service runs it under a sandbox profile that refuses a Unix socket and every mount. A test whose service binds Unix sockets, or mounts its own file
+system (an NFS export it serves on 127.0.0.1, a disk image), asks for them:
+
+| `access` | the property added to the test's executor | what the job may then also do |
+|---|---|---|
+| `loopback` | `kbf-network=loopback` | bind and connect Unix sockets below the job's own directory |
+| `mount` | `kbf-mount=local` | mount a file system at a directory strictly below the job's own directory, as the job's account (`mount_nfs ... 127.0.0.1:/ <dir>`, `hdiutil attach -mountpoint <dir>`) |
+
+The farm's frontend maps each property to the job service's option of a Mac job (`unix_sockets`, `local_mounts`), and the job service places the job
+only on a Mac whose agent reports it can give it. Nothing else is opened: no Unix socket or mount outside the job's directory, no network beyond
+loopback, no root. macOS mounts a file system of an account that is not root `nosuid` and `nodev`, only on a directory it owns. Whatever the job
+leaves mounted below its directory is unmounted when the job ends. The root a Mac test's packages go onto (`blackbox-root`) is in the job's directory,
+so a socket or a mount point below the root is below it. A Unix socket's path is at most 104 bytes on macOS: a driver binds one by a name relative to
+its working directory, as the toy's does.
+
+A Linux test takes no `access` (refused when the BUCK file loads): its job has loopback and Unix sockets in a network namespace of its own, and a FUSE
+mount is `devices = ["fuse"]` (above).
+
+`//rules/blackbox/tests:nfs_macos` is that test: toy-nfs (toy/nfs.zig, an NFS version 3 server of one read-only file, toy/nfs_proto.zig) listens on a
+Unix socket below the root, its control socket, and serves NFS over TCP and UDP on 127.0.0.1; its driver (toy/nfs_driver.zig) reads the port from
+that socket, mounts the export at `<root>/mnt` with `mount_nfs -o vers=3,tcp,port=P,mountport=P,...`, reads the file through the mount, unmounts it
+and stops toy-nfs. `//ci/faulty:blackbox_test_without_loopback_and_mount` is the same test without `access`, red by design (toy-nfs says
+`cannot listen on the Unix socket toy-nfs.sock`), and `//ci/faulty:blackbox_test_without_the_mount` the same with `loopback` alone, red by design
+at the driver's `mount` step.
+
+What the farm gives today, as measured: a Mac job without `access` is refused its Unix socket (the test without `access` is red as above, toy-nfs
+saying `AccessDenied`). A job with `loopback` does not start: the farm's Mac task tool, which reads `kbf-network` in the job, is older than the value
+`loopback` and refuses it (the frontend answers `the task tool exited nonzero (exit code Some(11))`), so `//rules/blackbox/tests:nfs_macos` and the
+test with `loopback` alone are red that way until the farm's Macs run a task tool that takes it. So `nfs_macos` is not labelled `blackbox-scheduled`
+yet, and the mount through `mount_nfs` is measured on the farm once they do.
+
+## A driver a package ships: `driver_in_package`
+
+A test's `driver` is a binary target of the build, which is what the toy's and this repository's own drivers are. A Mac test's driver must be built
+for macOS, and this repository's rules build a program for macOS from Linux only with zig (a `zig_exe` with `target = "aarch64-macos"`): they have no
+Rust for aarch64-apple-darwin, no standard library of that triple, no way to link it against the macOS libraries, and no Mac execution platform. A
+service whose driver is a Rust program already has what builds it: the service's own macOS build, which makes the service's binary with that
+compiler, on a Mac. So the supported way is to ship the driver the way the service is shipped, and run it from
+the root:
+
+1. The service's macOS build also builds its driver (`cargo build --release -p store-blackbox --bin store-check` beside the service's own binary) and
+   publishes it as a tar archive of its own, a release file beside the service's archive (`store-check-1.4.0-macos-arm64.tar.gz`, holding
+   `store-check-1.4.0-macos-arm64/store-check`). It is not put into the service's archive: a user who installs the service does not get the test.
+2. The test pins that archive as a package beside the service's, with a `candidate` of its own so a release tests the driver it is about to publish
+   with the service it is about to publish, and names the driver by its path in the archive:
+
+```
+blackbox_test(
+    name = "store_blackbox_macos",
+    platform = "macos-arm64",
+    packages = [
+        {"url": "https://github.com/<owner>/<repo>/releases/download/v1.4.0/store-1.4.0-macos-arm64.tar.gz", "sha256": "<64 hex digits>", "size": 9123456, "candidate": "store_macos"},
+        {"url": "https://github.com/<owner>/<repo>/releases/download/v1.4.0/store-check-1.4.0-macos-arm64.tar.gz", "sha256": "<64 hex digits>", "size": 2345678, "candidate": "store_check_macos"},
+    ],
+    driver_in_package = "store-check-1.4.0-macos-arm64/store-check",
+    access = ["loopback", "mount"],
+)
+```
+
+The runner puts every package onto the root, then runs `<root>/store-check-1.4.0-macos-arm64/store-check <root>`, as it runs a `driver` target: the
+same one argument, environment and streams, and the test is its status. It checks before anything is written that one of the packages ships that path
+(a file, not a directory), and refuses the run, naming the path, when none does. The driver is a pinned download, so a result is the result of those
+bytes; with the candidate keys a release passes, of the bytes it is about to publish. A driver given by its path stays one program for every platform:
+a Linux test of the same driver pins the Linux build's `.deb` of it and names the path that package ships it at (`driver_in_package = "usr/bin/store-check"`).
+
+`//rules/blackbox/tests:toy_driver_in_package` and `:toy_driver_in_package_macos` are the toy with its driver shipped that way: the toy's driver,
+built in this build, as a third package (`toy_driver_deb`, `toy_driver_macos_tar_gz`) at `usr/bin/toy-driver`, beside the service and the fake.
+
 ## linux arm64: what the farm needs first
 
 `platform = "linux-arm64"` is refused today. A Linux arm64 black-box job needs, on the farm: linux arm64 workers that run container jobs, registered with
@@ -158,12 +233,13 @@ labelled targets with `attrfilter(labels, blackbox-scheduled, //...)`, runs `buc
 says `local: 0` and counts every labelled target as passed. After a release, the release's macOS command line is the candidate of the pin whose
 `"candidate"` is `buildrules_cli_macos_arm64`: the `-c blackbox.buildrules_cli_macos_arm64_url/_sha256/_size` keys name the file the release published,
 at its download URL, with the sha256 and size of the verified file. A test that is red on the farm by design or for something the farm does not give yet
-(`tests:fuse`) is not labelled. RELEASING.md, "Black-box tests on a schedule and after a release", says when it runs and what it needs.
+(`tests:fuse`, `tests:nfs_macos`) is not labelled. RELEASING.md, "Black-box tests on a schedule and after a release", says when it runs and what it needs.
 
 ## The runner, `blackbox_run run`
 
 ```
-blackbox_run run (--image REF [--farm] | --macos-job) --root DIR --package FILE [--sha256 HEX --size N] [--package FILE [--sha256 HEX --size N]]... --driver PROGRAM
+blackbox_run run (--image REF [--farm] | --macos-job) --root DIR --package FILE [--sha256 HEX --size N] [--package FILE [--sha256 HEX --size N]]...
+                 (--driver PROGRAM | --driver-in-package PATH)
 ```
 
 The rule builds this argument list (a Linux test: `--image`, `--root /`, `--farm`; a Mac test: `--macos-job`, `--root blackbox-root`); nothing else
@@ -180,10 +256,13 @@ needs to. In order:
    (tools/bootstrap): an absolute name, a `..`, a link that climbs out and an entry written through a link are refused, set-uid, set-gid and sticky bits
    are dropped. `data.tar.zst` is refused by name. The control member (the maintainer scripts) is not read. With `--macos-job` each package is a tar
    archive (tarball.zig) read by the same extractor, and before it is unpacked the home is marked and DIR is made (it must not exist).
-4. Run PROGRAM with DIR, made absolute, as its one argument, with this process's environment and streams, and wait for it.
+   With `--driver-in-package`, refuse a PATH that no package ships as a file, before anything is written.
+4. Run PROGRAM (with `--driver-in-package`, DIR/PATH) with DIR, made absolute, as its one argument, with this process's environment and streams, and
+   wait for it.
 
 The status is the driver's when it failed, 1 when anything else failed (a package that is not the pinned one or cannot be unpacked, a driver that
-cannot be started, a farm job that is not the test's, a Mac job that is not a fresh account's), 2 for a wrong command line, 0 for a pass.
+cannot be started or that no package ships, a farm job that is not the test's, a Mac job that is not a fresh account's), 2 for a wrong command line, 0
+for a pass.
 
 ## The toy, and what it proves
 
@@ -204,6 +283,8 @@ that expects another answer, red by design.
 The unit tests (`*_test.zig`, one target per part and `all_unit`) run every part in-process on a scripted platform (`testkit.zig`: no process is
 started); `macos_test.zig` runs a Mac job's run (`--macos-job`) and its archives there, the system and the user being values of the case;
 `plat_test.zig` runs the real platform with a real program. `blackbox_exe_test` runs the built runner on the toy's two packages and its driver
-on a root of its own: a pass, a driver that fails, a package that is not the pinned one, a driver that is not there. `tests:all` holds every refusal of
+on a root of its own: a pass, a driver that fails, a package that is not the pinned one, a driver that is not there, a driver a third package ships
+(`--driver-in-package`) and a path no package ships. `toy/nfs_test.zig` (`toy:toy_nfs_unit`) answers every call toy-nfs serves, and every one it
+refuses, byte for byte; `toy/nfs_exe_test.zig` (`toy:toy_nfs_exe_test`) runs toy-nfs on linux, over its control socket, TCP and UDP. `tests:all` holds every refusal of
 the rule's checks (`rules/rust/refusal.bzl`), each beside its accepted form. The coverage (`:coverage`) is held at `coverage_floor.txt`; `main.zig`
 only forwards to `cli.zig` and is compiled into no unit test.

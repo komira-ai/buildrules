@@ -200,3 +200,19 @@ test "a Mac job's run: an allocation that fails is the error, at every allocatio
         } else |e| try t.expectEqual(error.OutOfMemory, e);
     }
 }
+
+test "a Mac job's --driver-in-package: the driver run is the file the archive ships under the fresh root; a path no archive ships fails before the home is marked or the root made" {
+    var c = try kit.macCase();
+    defer c.deinit();
+    const argv = [_][]const u8{ "--macos-job", "--root", c.path("macroot"), "--package", c.path("rel.tar.gz"), "--driver-in-package", "usr/bin/svc" };
+    try t.expectEqual(@as(u8, 0), try run.run(c.a, c.io(), &argv));
+    try t.expectEqualStrings(try std.fmt.allocPrint(c.a, "{s}/usr/bin/svc {s}", .{ c.path("macroot"), c.path("macroot") }), c.plat.ran.?);
+    var d = try kit.macCase();
+    defer d.deinit();
+    const bad = [_][]const u8{ "--macos-job", "--root", d.path("macroot"), "--package", d.path("rel.tar.gz"), "--driver-in-package", "usr/bin/nope" };
+    try t.expectEqual(@as(u8, 1), try run.run(d.a, d.io(), &bad));
+    try t.expectEqualStrings(try std.fmt.allocPrint(d.a, "{s}" ++ P ++ "the driver usr/bin/nope is shipped by no package: --driver-in-package names a file one of the packages puts onto the root\n", .{jobLine(&d)}), d.stderr());
+    try t.expectEqual(@as(?[]const u8, null), d.plat.ran);
+    try t.expect(!exists(&d, "macroot"));
+    try t.expect(!exists(&d, "home/" ++ run.marker));
+}

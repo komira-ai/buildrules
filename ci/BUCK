@@ -1315,11 +1315,18 @@ group(name = "all", deps = [
     "//rules/blackbox/tests:farm_probe",
     "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
+    "//rules/blackbox/tests:toy_driver_in_package",
+    # The toy NFS server of the Mac test of loopback and a mount (//rules/blackbox/tests:nfs_macos), its protocol and the program, run on linux.
+    "//rules/blackbox/toy:toy_nfs_exe_test",
+    "//rules/blackbox/toy:toy_nfs_unit",
     # What a Mac black-box test runs, built on linux (the tests themselves are incompatible here, ci/all.bzl): the Mac toy and its archives, and the driver
     # of the release's test with the pinned release tarball it puts onto its root.
     "//rules/blackbox/toy:toy_driver_macos_aarch64",
+    "//rules/blackbox/toy:toy_driver_macos_tar_gz",
     "//rules/blackbox/toy:toy_fake_macos_tar_gz",
     "//rules/blackbox/toy:toy_macos_aarch64",
+    "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
+    "//rules/blackbox/toy:toy_nfs_macos_tar_gz",
     "//rules/blackbox/toy:toy_service_macos_tar_gz",
     "//cli/blackbox:release_driver_macos_aarch64",
     "//cli/blackbox:release_macos_arm64.package0",

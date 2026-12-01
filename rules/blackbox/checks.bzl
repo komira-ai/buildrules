@@ -68,20 +68,58 @@ DEVICES = {
     "fuse": {"fuse-jobs": "true"},
 }
 
+def _check_names(who, arg, what, one, names, table, refuse):
+    """`names`: a list of the keys of `table`, each at most once. In a message, `arg` is the argument's name, `what` the kind of its names and `one` what
+    one name is (with its article)."""
+    if type(names) != "list":
+        refuse("{}: `{}` must be a list of {} names (one of: {}), got {}".format(who, arg, what, ", ".join(sorted(table.keys())), repr(names)))
+        return
+    seen = []
+    for name in names:
+        if type(name) != "string" or name not in table:
+            refuse("{}: `{}`: {} is not {} a blackbox test can ask for (one of: {})".format(who, arg, repr(name), one, ", ".join(sorted(table.keys()))))
+        elif name in seen:
+            refuse("{}: `{}` names {} twice".format(who, arg, repr(name)))
+        else:
+            seen.append(name)
+
 def check_devices(who, devices, refuse = fail):
     """`devices`: a list of the names of `DEVICES`, each at most once. An unknown name is refused: a test that asks for a device the farm does not give
     must not run without it, and a misspelt one must not pass as no request."""
-    if type(devices) != "list":
-        refuse("{}: `devices` must be a list of device names (one of: {}), got {}".format(who, ", ".join(sorted(DEVICES.keys())), repr(devices)))
+    _check_names(who, "devices", "device", "a device", devices, DEVICES, refuse)
+
+# What a Mac test may ask its job for beyond what every Mac job has (`blackbox_test(platform = "macos-arm64", access = [...])`), and the properties each
+# adds to the test's executor. Every Mac job has TCP and UDP on the Mac's loopback; the farm's frontend maps each property to the job service's native
+# option of a Mac job, and the job service places the job only on a Mac whose agent can give it. `loopback`: Unix sockets too, bound and connected below
+# the job's own directory (`kbf-network=loopback`). `mount`: a mount of a file system at a directory strictly below the job's own directory, as the
+# job's account, such as an NFS export served on 127.0.0.1 (`mount_nfs`) or a disk image (`hdiutil attach`) (`kbf-mount=local`).
+ACCESS = {
+    "loopback": {"kbf-network": "loopback"},
+    "mount": {"kbf-mount": "local"},
+}
+
+def check_access(who, access, refuse = fail):
+    """`access`: a list of the names of `ACCESS`, each at most once. An unknown name is refused, as an unknown device is (`check_devices`)."""
+    _check_names(who, "access", "access", "an access", access, ACCESS, refuse)
+
+def check_driver(who, driver, driver_in_package, refuse = fail):
+    """A test has one driver: `driver`, a binary target, or `driver_in_package`, the path of a program one of its packages ships (relative, as the
+    package names it: no leading `/`, no empty, `.` or `..` part). The runner checks again, before anything is written, that a package ships it."""
+    if (driver == None) == (driver_in_package == None):
+        refuse("{}: give the driver once: `driver` (a binary target) or `driver_in_package` (the path of a program a package ships), {}".format(
+            who,
+            "not both" if driver != None else "neither is given",
+        ))
         return
-    seen = []
-    for device in devices:
-        if type(device) != "string" or device not in DEVICES:
-            refuse("{}: `devices`: {} is not a device a blackbox test can ask for (one of: {})".format(who, repr(device), ", ".join(sorted(DEVICES.keys()))))
-        elif device in seen:
-            refuse("{}: `devices` names {} twice".format(who, repr(device)))
-        else:
-            seen.append(device)
+    if driver_in_package == None:
+        return
+    path = driver_in_package
+    if type(path) != "string" or not path:
+        refuse("{}: `driver_in_package` must be the path of a program a package ships, got {}".format(who, repr(path)))
+    elif path.startswith("/"):
+        refuse("{}: `driver_in_package` {} is absolute: name it as the package does, relative to the root the packages are put onto".format(who, repr(path)))
+    elif [part for part in path.split("/") if part in ("", ".", "..")]:
+        refuse("{}: `driver_in_package` {} has an empty, `.` or `..` part: name it as the package does".format(who, repr(path)))
 
 # The platforms a blackbox test runs on (`blackbox_test(platform = ...)`), by the release platforms' names. linux-x86_64: a container job on the farm's
 # base image, its packages Debian packages put over the image's root. macos-arm64: a job on a farm's Mac, which runs no image: an account of its own
@@ -93,9 +131,10 @@ LINUX_ARM64_NEEDS = ("the farm has no linux arm64 job yet. It needs linux arm64 
                      "(`[buildrules_re] linux_aarch64_properties`), and a frontend that serves them an arm64 manifest of the base image (today it serves " +
                      "the linux-amd64 manifest alone and refuses any other digest)")
 
-def check_platform(who, platform, image, devices, refuse = fail):
-    """`platform` is one of `PLATFORMS`; linux-arm64 is refused with what the farm would need. A Linux test names its `image`; a Mac test names none
-    (a Mac job runs no container image) and asks for no `devices` (each device is a Linux job's)."""
+def check_platform(who, platform, image, devices, refuse = fail, access = []):
+    """`platform` is one of `PLATFORMS`; linux-arm64 is refused with what the farm would need. A Linux test names its `image` and asks for no
+    `access` (a Linux job has loopback and Unix sockets in its own network namespace, and mounts in namespaces of its own, `devices`); a Mac test names
+    none (a Mac job runs no container image) and asks for no `devices` (each device is a Linux job's)."""
     if platform == "linux-arm64":
         refuse("{}: `platform` linux-arm64: {}".format(who, LINUX_ARM64_NEEDS))
         return
@@ -107,16 +146,22 @@ def check_platform(who, platform, image, devices, refuse = fail):
             refuse("{}: `image` with `platform` macos-arm64: a Mac job runs no container image; its packages go onto a fresh root of a fresh account".format(who))
         if devices:
             refuse("{}: `devices` with `platform` macos-arm64: the devices a test can ask for are a Linux job's".format(who))
-    elif image == None:
-        refuse("{}: `image` is required on {}: the base image, by digest, its packages are put onto".format(who, platform))
+    else:
+        if image == None:
+            refuse("{}: `image` is required on {}: the base image, by digest, its packages are put onto".format(who, platform))
+        if access:
+            refuse(("{}: `access` with `platform` {}: a Linux job already has loopback and Unix sockets in its own network namespace, and mounts in " +
+                    "namespaces of its own (a FUSE mount: `devices = [\"fuse\"]`); `access` is a Mac job's").format(who, platform))
 
-def executor_properties(base, image, devices = []):
+def executor_properties(base, image, devices = [], access = []):
     """The property set a blackbox test is sent to the farm with: the workers' own (`base`, which the test's executor replaces whole, so every key of it
-    is repeated) with `container-image` set to the test's image (none for a Mac test, `image` None), and the properties of each of `devices`
-    (`DEVICES`)."""
+    is repeated) with `container-image` set to the test's image (none for a Mac test, `image` None), the properties of each of `devices` (`DEVICES`)
+    and of each of `access` (`ACCESS`)."""
     props = dict(base)
     if image != None:
         props["container-image"] = image if image.startswith("docker://") else "docker://" + image
     for device in devices:
         props.update(DEVICES[device])
+    for name in access:
+        props.update(ACCESS[name])
     return props

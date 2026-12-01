@@ -1,7 +1,7 @@
 //! `blackbox_run run`: one black-box test (README.md, defs.bzl): packages put onto an image, then a driver run in it.
 //!
 //!   blackbox_run run (--image REF [--farm] | --macos-job) --root DIR --package FILE [--sha256 HEX --size N] [--package FILE [--sha256 HEX --size N]]...
-//!                    --driver PROGRAM
+//!                    (--driver PROGRAM | --driver-in-package PATH)
 //!
 //! In order: with `--farm`, it requires to be a farm job whose frontend received REF as `container-image`, and prints the job's action digest
 //! (farm.zig). With `--macos-job` (a Mac job runs no image), it requires to run on macOS, as an account that is not root, whose home (HOME) holds no
@@ -10,7 +10,10 @@
 //! Debian packages, unpacked over DIR (deb.zig: the data member, not the maintainer scripts), so each file is at the path its package ships it,
 //! replacing the image's own file there. A Mac job's are a release's tar archives (tarball.zig), unpacked onto DIR, which the run makes and which must
 //! not exist before (a fresh root); the home is marked before they are. It runs PROGRAM with DIR, made absolute, as its one argument, with this
-//! process's environment and streams, and waits for it: what the test does (start the service and the fakes the packages hold, drive them, stop them,
+//! process's environment and streams, and waits for it. PROGRAM is a path the test gives; with `--driver-in-package` the driver is a file a package
+//! ships instead (a consumer whose driver is built elsewhere, for a Mac by its own Mac build, ships it as a pinned package beside the service): PATH
+//! is its path inside the packages, relative, as a package's listing names it (no leading `/`, no `./`, no empty, `.` or `..` component), a run is
+//! given exactly one of the two, and a PATH that no package ships fails the run before anything is written. The driver run is then DIR/PATH. What the test does (start the service and the fakes the packages hold, drive them, stop them,
 //! print what they said) is the driver's.
 //!
 //! The status is the driver's when it failed, 1 when anything else failed (a package that is not the pinned one or cannot be unpacked, a driver that
@@ -38,6 +41,8 @@ pub const Options = struct {
     root: []const u8 = "",
     packages: std.ArrayList(Package) = .empty,
     driver: []const u8 = "",
+    /// The driver a package ships, as a package's listing names it; empty when the driver is `driver`.
+    driver_in_package: []const u8 = "",
     farm: bool = false,
     macos_job: bool = false,
 };
@@ -47,6 +52,19 @@ pub const marker = ".blackbox_run";
 
 fn usage(io: Io, comptime fmt: []const u8, args: anytype) ?Options {
     io.say("run: " ++ fmt, args);
+    return null;
+}
+
+/// Why `path` is not a path as a package's listing names a file, or null when it is one.
+fn pathProblem(path: []const u8) ?[]const u8 {
+    if (path.len == 0) return "it is empty";
+    if (path[0] == '/') return "it starts with `/`: it is relative to the root";
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0) return "it has an empty component (`//`, or a `/` at its end)";
+        if (std.mem.eql(u8, part, ".")) return "it has a `.` component (a listing names no `./`)";
+        if (std.mem.eql(u8, part, "..")) return "it has a `..` component";
+    }
     return null;
 }
 
@@ -86,6 +104,9 @@ pub fn parse(a: Alloc, io: Io, args: []const []const u8) Oom!?Options {
             }
         } else if (std.mem.eql(u8, opt, "--driver")) {
             o.driver = v;
+        } else if (std.mem.eql(u8, opt, "--driver-in-package")) {
+            if (pathProblem(v)) |why| return usage(io, "`--driver-in-package {s}` is not a path inside the packages: {s}", .{ v, why });
+            o.driver_in_package = v;
         } else {
             return usage(io, "`{s}` is not an option", .{opt});
         }
@@ -94,9 +115,11 @@ pub fn parse(a: Alloc, io: Io, args: []const []const u8) Oom!?Options {
     if (o.macos_job and o.image.len > 0) return usage(io, "`--image` with `--macos-job`: a Mac job runs no container image", .{});
     // A Mac job has no image; every other run names the one its packages are put onto.
     const image_req: []const u8 = if (o.macos_job) "-" else o.image;
-    for ([_]struct { []const u8, []const u8 }{ .{ "--image", image_req }, .{ "--root", o.root }, .{ "--driver", o.driver } }) |req| {
+    for ([_]struct { []const u8, []const u8 }{ .{ "--image", image_req }, .{ "--root", o.root } }) |req| {
         if (req[1].len == 0) return usage(io, "`{s}` is required", .{req[0]});
     }
+    if (o.driver.len > 0 and o.driver_in_package.len > 0) return usage(io, "`--driver` and `--driver-in-package` are two drivers, and a run has one", .{});
+    if (o.driver.len == 0 and o.driver_in_package.len == 0) return usage(io, "`--driver` or `--driver-in-package` is required", .{});
     if (o.packages.items.len == 0) return usage(io, "no `--package`: a test puts at least one package onto its image", .{});
     for (o.packages.items) |p| {
         if ((p.sha256 == null) != (p.size == null)) return usage(io, "the package {s}: `--sha256` and `--size` go together, it is pinned by both or by neither", .{p.path});
@@ -157,6 +180,10 @@ pub fn run(a: Alloc, io: Io, args: []const []const u8) Oom!u8 {
             got.value_ptr.* = k;
         }
     }
+    if (o.driver_in_package.len > 0 and !owner.contains(o.driver_in_package)) {
+        io.say("run: the driver {s} is shipped by no package: --driver-in-package names a file one of the packages puts onto {s}", .{ o.driver_in_package, onto });
+        return 1;
+    }
     if (o.macos_job and !(try freshRoot(a, io, home, root))) return 1;
     var dir = std.fs.cwd().openDir(root, .{}) catch |e| {
         io.say("run: cannot open the root {s}: {s}", .{ root, @errorName(e) });
@@ -174,8 +201,10 @@ pub fn run(a: Alloc, io: Io, args: []const []const u8) Oom!u8 {
         const eq = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
         try env.put(entry[0..eq], entry[eq + 1 ..]);
     }
-    const status = io.plat.runInherit(io.plat.ctx, a, &.{ o.driver, root }, &env) catch |e| {
-        io.say("run: cannot run the driver {s}: {s}", .{ o.driver, @errorName(e) });
+    const packaged = o.driver_in_package.len > 0;
+    const driver = if (packaged) try std.fs.path.join(a, &.{ root, o.driver_in_package }) else o.driver;
+    const status = io.plat.runInherit(io.plat.ctx, a, &.{ driver, root }, &env) catch |e| {
+        io.say("run: cannot run the driver {s}{s}: {s}", .{ driver, if (packaged) " (shipped by a package, `--driver-in-package`)" else "", @errorName(e) });
         return 1;
     };
     if (status != 0) {

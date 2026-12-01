@@ -2,7 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The blackbox rule (rules/blackbox/README.md): the toy that proved a test can carry its own executor, the toy service and its fake run as a black-box
 # test (on the farm's linux image, and as a Mac job), the toy FUSE file system mounted by a test that asks for the FUSE device, and every refusal of the rule's checks as analysis tests
 # (rules/rust/refusal.bzl), each beside the accepted form so a check that refuses everything is red too.
-load("//rules/blackbox:checks.bzl", "check_candidate", "check_devices", "check_image", "check_pin", "check_platform", "executor_properties")
+load("//rules/blackbox:checks.bzl", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "executor_properties")
 load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "farm_probe_test")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
@@ -48,6 +48,40 @@ blackbox_test(
     packages = ["//rules/blackbox/toy:toy_fuse_deb"],
     driver = "//rules/blackbox/toy:toy_fuse_driver",
     devices = ["fuse"],
+    visibility = ["PUBLIC"],
+)
+
+# The toy NFS server (../toy, nfs.zig) as a Mac job that asks for loopback and a mount (`access`): the driver starts toy-nfs, which listens on a Unix
+# socket below the root (its control socket) and serves NFS on 127.0.0.1, mounts its export with `mount_nfs` at a directory below the root, reads its
+# one file through the mount, unmounts it and stops toy-nfs. Without `access` it is red by design (ci/faulty, `blackbox_test_without_loopback_and_mount`:
+# toy-nfs cannot listen on its Unix socket), and with `loopback` alone (`blackbox_test_without_the_mount`: the mount is refused).
+blackbox_test(
+    name = "nfs_macos",
+    platform = "macos-arm64",
+    packages = ["//rules/blackbox/toy:toy_nfs_macos_tar_gz"],
+    driver = "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
+    access = ["loopback", "mount"],
+    visibility = ["PUBLIC"],
+)
+
+# A driver a package ships (`driver_in_package`): the toy's driver put onto the root as a third package, beside the service and the fake, and run from
+# there. The way a service whose driver is built by its own release build (a Rust program built for macOS) runs it (README.md, "A driver a package
+# ships"). On the farm's linux image, and as a Mac job.
+blackbox_test(
+    name = "toy_driver_in_package",
+    image = UBUNTU,
+    packages = ["//rules/blackbox/toy:toy_service_deb", "//rules/blackbox/toy:toy_fake_deb", "//rules/blackbox/toy:toy_driver_deb"],
+    driver_in_package = "usr/bin/toy-driver",
+    labels = ["blackbox-scheduled"],
+    visibility = ["PUBLIC"],
+)
+
+blackbox_test(
+    name = "toy_driver_in_package_macos",
+    platform = "macos-arm64",
+    packages = ["//rules/blackbox/toy:toy_service_macos_tar_gz", "//rules/blackbox/toy:toy_fake_macos_tar_gz", "//rules/blackbox/toy:toy_driver_macos_tar_gz"],
+    driver_in_package = "usr/bin/toy-driver",
+    labels = ["blackbox-scheduled"],
     visibility = ["PUBLIC"],
 )
 
@@ -106,11 +140,33 @@ _ALL.append(refuses("devices_named_twice_is_refused", check_devices, [_WHO, ["fu
 _ALL.append(refuses("devices_not_a_list_is_refused", check_devices, [_WHO, "fuse"], ["`devices` must be a list of device names (one of: fuse), got \"fuse\""]))
 _ALL.append(refuses("devices_not_a_string_is_refused", check_devices, [_WHO, [1]], ["1 is not a device a blackbox test can ask for"]))
 
+# What a Mac job is asked for: a list of known names, each once.
+_ALL.append(accepts("access_none_is_accepted", check_access, [_WHO, []]))
+_ALL.append(accepts("access_loopback_and_mount_is_accepted", check_access, [_WHO, ["loopback", "mount"]]))
+_ALL.append(refuses("access_unknown_is_refused", check_access, [_WHO, ["network"]], ["//pkg:svc_blackbox", "`access`: \"network\" is not an access a blackbox test can ask for (one of: loopback, mount)"]))
+_ALL.append(refuses("access_named_as_its_property_is_refused", check_access, [_WHO, ["kbf-mount=local"]], ["\"kbf-mount=local\" is not an access a blackbox test can ask for"]))
+_ALL.append(refuses("access_named_twice_is_refused", check_access, [_WHO, ["mount", "loopback", "mount"]], ["`access` names \"mount\" twice"]))
+_ALL.append(refuses("access_not_a_list_is_refused", check_access, [_WHO, "loopback"], ["`access` must be a list of access names (one of: loopback, mount), got \"loopback\""]))
+
+# The driver: a target or a program a package ships, once, by a relative path as the package names it.
+_ALL.append(accepts("driver_as_a_target_is_accepted", check_driver, [_WHO, "//pkg:driver", None]))
+_ALL.append(accepts("driver_in_a_package_is_accepted", check_driver, [_WHO, None, "svc-1.2.3-macos-arm64/svc-check"]))
+_ALL.append(refuses("driver_given_twice_is_refused", check_driver, [_WHO, "//pkg:driver", "usr/bin/svc-check"], ["//pkg:svc_blackbox: give the driver once: `driver` (a binary target) or `driver_in_package` (the path of a program a package ships), not both"]))
+_ALL.append(refuses("driver_not_given_is_refused", check_driver, [_WHO, None, None], ["give the driver once", "neither is given"]))
+_ALL.append(refuses("driver_in_package_empty_is_refused", check_driver, [_WHO, None, ""], ["`driver_in_package` must be the path of a program a package ships, got \"\""]))
+_ALL.append(refuses("driver_in_package_absolute_is_refused", check_driver, [_WHO, None, "/usr/bin/svc-check"], ["`driver_in_package` \"/usr/bin/svc-check\" is absolute"]))
+_ALL.append(refuses("driver_in_package_climbing_out_is_refused", check_driver, [_WHO, None, "usr/../../bin/svc"], ["`driver_in_package` \"usr/../../bin/svc\" has an empty, `.` or `..` part"]))
+_ALL.append(refuses("driver_in_package_with_a_dot_part_is_refused", check_driver, [_WHO, None, "./usr/bin/svc"], ["has an empty, `.` or `..` part"]))
+_ALL.append(refuses("driver_in_package_with_an_empty_part_is_refused", check_driver, [_WHO, None, "usr//bin/svc"], ["has an empty, `.` or `..` part"]))
+_ALL.append(refuses("driver_in_package_ending_in_a_slash_is_refused", check_driver, [_WHO, None, "usr/bin/"], ["has an empty, `.` or `..` part"]))
+
 # The platform: linux-x86_64 with its image, macos-arm64 with none and no device; linux-arm64 says what the farm needs first.
 _ALL.append(accepts("platform_linux_with_an_image_is_accepted", check_platform, [_WHO, "linux-x86_64", "svc@" + _DIGEST, ["fuse"]]))
 _ALL.append(accepts("platform_macos_without_an_image_is_accepted", check_platform, [_WHO, "macos-arm64", None, []]))
 _ALL.append(refuses("platform_linux_without_an_image_is_refused", check_platform, [_WHO, "linux-x86_64", None, []], ["//pkg:svc_blackbox: `image` is required on linux-x86_64"]))
 _ALL.append(refuses("platform_macos_with_an_image_is_refused", check_platform, [_WHO, "macos-arm64", "svc@" + _DIGEST, []], ["`image` with `platform` macos-arm64: a Mac job runs no container image"]))
+_ALL.append(accepts("platform_macos_with_access_is_accepted", check_platform, [_WHO, "macos-arm64", None, []], kwargs = dict(access = ["loopback", "mount"])))
+_ALL.append(refuses("platform_linux_with_access_is_refused", check_platform, [_WHO, "linux-x86_64", "svc@" + _DIGEST, []], ["//pkg:svc_blackbox: `access` with `platform` linux-x86_64: a Linux job already has loopback and Unix sockets", "`devices = [\"fuse\"]`"], kwargs = dict(access = ["mount"])))
 _ALL.append(refuses("platform_macos_with_a_device_is_refused", check_platform, [_WHO, "macos-arm64", None, ["fuse"]], ["`devices` with `platform` macos-arm64: the devices a test can ask for are a Linux job's"]))
 _ALL.append(refuses("platform_linux_arm64_is_refused_with_what_the_farm_needs", check_platform, [_WHO, "linux-arm64", "svc@" + _DIGEST, []], ["`platform` linux-arm64: the farm has no linux arm64 job yet", "`[buildrules_re] linux_aarch64_properties`", "an arm64 manifest of the base image"]))
 _ALL.append(refuses("platform_unknown_is_refused", check_platform, [_WHO, "macos-x86_64", None, []], ["`platform` \"macos-x86_64\" is not one a blackbox test runs on (one of: linux-x86_64, macos-arm64)"]))
@@ -125,6 +181,10 @@ _ALL.append(refuses("platform_unknown_is_refused", check_platform, [_WHO, "macos
     ("executor properties with no device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, []), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST}),
     # A Mac test is sent with the Mac workers' set as it is: no image.
     ("executor properties of a Mac test", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None), {"OSFamily": "Darwin", "ISA": "arm-a64"}),
+    # A Mac test's access adds the properties the farm's frontend maps to the job's native options; each alone adds its own.
+    ("executor properties of a Mac test with loopback and a mount", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None, access = ["loopback", "mount"]), {"OSFamily": "Darwin", "ISA": "arm-a64", "kbf-network": "loopback", "kbf-mount": "local"}),
+    ("executor properties of a Mac test with loopback", executor_properties({"OSFamily": "Darwin"}, None, access = ["loopback"]), {"OSFamily": "Darwin", "kbf-network": "loopback"}),
+    ("executor properties of a Mac test with a mount", executor_properties({"OSFamily": "Darwin"}, None, access = ["mount"]), {"OSFamily": "Darwin", "kbf-mount": "local"}),
 ] if got != want]
 
 group(name = "all", deps = _ALL, visibility = ["PUBLIC"])
