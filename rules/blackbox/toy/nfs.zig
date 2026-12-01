@@ -7,7 +7,7 @@
 //! It binds a TCP listener on `127.0.0.1` port 0 and a UDP socket on the port the system chose (the system picks the TCP port alone, so its UDP twin may be
 //! taken by another program: then the next pick is tried, at most 16 in all), and then listens on the Unix socket SOCKET, a path as the process's working
 //! directory resolves it (the driver gives a relative name, because a Unix socket path is at most 104 bytes on a Mac and the root a job runs in is deep).
-//! A job that was not given Unix sockets (the platform property `kbf-network=loopback`) fails there, with `EPERM`: toy-nfs says so on stderr and exits 1,
+//! A job that was not given Unix sockets (a test's `access` `loopback`) fails there, with `EPERM`: toy-nfs says so on stderr and exits 1,
 //! which is what the red-by-design test shows. When it listens it says `serving greeting.txt on 127.0.0.1:PORT (tcp and udp)` on stdout, and serves each
 //! TCP connection on a thread of its own and the datagrams on one more.
 //!

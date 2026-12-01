@@ -15,7 +15,8 @@ a farm job that received that image (farm.zig) and prints the job's action diges
 saying it is not a farm job. `buck2 build` of the target runs nothing (a test target has no output); a check calls `buck2 test`.
 
 A Mac test (`platform = "macos-arm64"`) names no image: its executor is the Mac workers' property set (`[buildrules_re] macos_aarch64_properties`)
-as it is, with the properties of each of its `access`, its runner is `blackbox_run` built for aarch64-macos, run with `--macos-job` (a fresh account,
+with the properties of each of its `access` (each name's `[buildrules_re]` key, checks.bzl `ACCESS`: `macos_loopback_properties`,
+`macos_mount_properties`; a name whose key is unset fails the target when it is analysed), its runner is `blackbox_run` built for aarch64-macos, run with `--macos-job` (a fresh account,
 not root, onto a fresh root `blackbox-root`, the packages a release's tar archives), and its driver is a program built for macOS: a binary target built
 for aarch64-macos, or a program a package ships (`driver_in_package`, such as a Rust program the service's own macOS build makes). It is incompatible
 while no Mac workers are configured.
@@ -25,7 +26,7 @@ while no Mac workers are configured.
 
 load("@buildrules//rules:platforms.bzl", "linux_x86_64_worker_properties", "macos_aarch64_worker_properties", "worker_properties_missing")
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
-load(":checks.bzl", "candidate_keys", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "executor_properties")
+load(":checks.bzl", "access_properties", "candidate_keys", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "executor_properties")
 
 def test_executor(properties):
     """The executor of a test whose run goes to the farm with exactly `properties` (Buck2 replaces the execution platform's executor with it: nothing of
@@ -86,6 +87,9 @@ def _impl(ctx):
     who = str(ctx.label.raw_target())
     if ctx.attrs.remote and not ctx.attrs.properties:
         fail(worker_properties_missing(who))
+    if ctx.attrs.access_missing:
+        # Refused when the target is analysed, not when its package loads, so a package that names it still loads (as for the workers' set).
+        fail(ctx.attrs.access_missing)
     if ctx.attrs.macos:
         # A Mac job runs no image: its packages go onto a fresh root in the job's working directory, which the runner makes, as a fresh account.
         args = [ctx.attrs._runner_macos[RunInfo], "run", "--macos-job", "--root", MACOS_ROOT]
@@ -110,6 +114,8 @@ def _impl(ctx):
 _blackbox_test = rule(
     impl = _impl,
     attrs = {
+        # Why a Mac test's `access` cannot be sent (a `[buildrules_re]` key unset or malformed, checks.bzl `access_properties`), or "".
+        "access_missing": attrs.string(default = ""),
         # The driver: a binary target, or (`driver_in_package`) the path of a program a package ships; exactly one is given (checks.bzl `check_driver`).
         "driver": attrs.option(attrs.dep(providers = [RunInfo]), default = None),
         "driver_in_package": attrs.string(default = ""),
@@ -168,8 +174,8 @@ def blackbox_test(name, image = None, packages = None, driver = None, devices = 
     each by its properties on the test's executor; none by default. `platform` is where it runs (`PLATFORMS` of checks.bzl): `linux-x86_64` (the
     default) or `macos-arm64`, which takes no `image` and no `devices`, a release's tar archives as its packages and a driver built for macOS. `labels`
     are what a selection finds the test by (`blackbox-scheduled`: daily and after each release). `access` names what a Mac job is asked for beyond
-    what every Mac job has (`ACCESS` of checks.bzl: `loopback`, `mount`), each by its properties on the test's executor; none by default, refused on
-    linux-x86_64."""
+    what every Mac job has (`ACCESS` of checks.bzl: `loopback`, `mount`), each by the properties its `[buildrules_re]` key holds, on the test's
+    executor; none by default, refused on linux-x86_64."""
     who = "//{}:{}".format(native.package_name(), name)
     check_platform(who, platform, image, devices, access = access)
     if image != None:
@@ -196,6 +202,8 @@ def blackbox_test(name, image = None, packages = None, driver = None, devices = 
         # Sent with the Mac workers' set (no image) and the properties of each of its `access`; incompatible while it is not configured, in local mode
         # too: a Mac test runs on a farm's Mac and nowhere else.
         props = macos_aarch64_worker_properties()
+        missing = []
+        access_props = access_properties(who, access, lambda key: read_root_config("buildrules_re", key, None), refuse = missing.append) if props else {}
         _blackbox_test(
             name = name,
             packages = deps,
@@ -204,7 +212,8 @@ def blackbox_test(name, image = None, packages = None, driver = None, devices = 
             driver_in_package = driver_in_package or "",
             labels = labels,
             macos = True,
-            properties = executor_properties(props, None, access = access) if props else {},
+            properties = executor_properties(props, None, access = access_props) if props else {},
+            access_missing = "\n".join(missing),
             remote = True,
             target_compatible_with = [] if props else [_WAITING_ON_MACOS],
             visibility = visibility,

@@ -153,13 +153,16 @@ Every Mac job has TCP and UDP on the Mac's loopback (127.0.0.1), shared with eve
 service runs it under a sandbox profile that refuses a Unix socket and every mount. A test whose service binds Unix sockets, or mounts its own file
 system (an NFS export it serves on 127.0.0.1, a disk image), asks for them:
 
-| `access` | the property added to the test's executor | what the job may then also do |
+| `access` | the `[buildrules_re]` key whose properties are added to the test's executor | what the job may then also do |
 |---|---|---|
-| `loopback` | `kbf-network=loopback` | bind and connect Unix sockets below the job's own directory |
-| `mount` | `kbf-mount=local` | mount a file system at a directory strictly below the job's own directory, as the job's account (`mount_nfs ... 127.0.0.1:/ <dir>`, `hdiutil attach -mountpoint <dir>`) |
+| `loopback` | `macos_loopback_properties` | bind and connect Unix sockets below the job's own directory |
+| `mount` | `macos_mount_properties` | mount a file system at a directory strictly below the job's own directory, as the job's account (`mount_nfs ... 127.0.0.1:/ <dir>`, `hdiutil attach -mountpoint <dir>`) |
 
-The farm's frontend maps each property to the job service's option of a Mac job (`unix_sockets`, `local_mounts`), and the job service places the job
-only on a Mac whose agent reports it can give it. Nothing else is opened: no Unix socket or mount outside the job's directory, no network beyond
+Which platform property asks a farm for each is the farm's, so it is configured where the workers' property sets are (.buckconfig.local, beside
+`macos_aarch64_properties`): each key holds `key=value` pairs, comma separated, as the workers' sets do. A Mac test whose `access` names a key that is
+unset or holds a pair with no `=` fails when the target is analysed, naming the key; its package still loads. The farm's frontend maps the properties
+to the job service's options of a Mac job (Unix sockets, local mounts), and the job service places the job only on a Mac whose agent reports it can
+give them. Nothing else is opened: no Unix socket or mount outside the job's directory, no network beyond
 loopback, no root. macOS mounts a file system of an account that is not root `nosuid` and `nodev`, only on a directory it owns. Whatever the job
 leaves mounted below its directory is unmounted when the job ends. The root a Mac test's packages go onto (`blackbox-root`) is in the job's directory,
 so a socket or a mount point below the root is below it. A Unix socket's path is at most 104 bytes on macOS: a driver binds one by a name relative to
@@ -176,10 +179,10 @@ and stops toy-nfs. `//ci/faulty:blackbox_test_without_loopback_and_mount` is the
 at the driver's `mount` step.
 
 What the farm gives today, as measured: a Mac job without `access` is refused its Unix socket (the test without `access` is red as above, toy-nfs
-saying `AccessDenied`). A job with `loopback` does not start: the farm's Mac task tool, which reads `kbf-network` in the job, is older than the value
-`loopback` and refuses it (the frontend answers `the task tool exited nonzero (exit code Some(11))`), so `//rules/blackbox/tests:nfs_macos` and the
-test with `loopback` alone are red that way until the farm's Macs run a task tool that takes it. So `nfs_macos` is not labelled `blackbox-scheduled`
-yet, and the mount through `mount_nfs` is measured on the farm once they do.
+saying `AccessDenied`). A job with `loopback` does not run yet: on one run the farm's Mac task tool, older than the loopback value, refused it before
+the job started (`the task tool exited nonzero (exit code Some(11))`), and on a later one the job waited queued, no Mac reporting it can give Unix
+sockets, until the command's timeout ended it. So `//rules/blackbox/tests:nfs_macos` and the test with `loopback` alone are not run by anything yet:
+`nfs_macos` is not labelled `blackbox-scheduled`, and the mount through `mount_nfs` is measured on the farm once its Macs give both.
 
 ## A driver a package ships: `driver_in_package`
 

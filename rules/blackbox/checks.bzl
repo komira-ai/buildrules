@@ -88,19 +88,46 @@ def check_devices(who, devices, refuse = fail):
     must not run without it, and a misspelt one must not pass as no request."""
     _check_names(who, "devices", "device", "a device", devices, DEVICES, refuse)
 
-# What a Mac test may ask its job for beyond what every Mac job has (`blackbox_test(platform = "macos-arm64", access = [...])`), and the properties each
-# adds to the test's executor. Every Mac job has TCP and UDP on the Mac's loopback; the farm's frontend maps each property to the job service's native
-# option of a Mac job, and the job service places the job only on a Mac whose agent can give it. `loopback`: Unix sockets too, bound and connected below
-# the job's own directory (`kbf-network=loopback`). `mount`: a mount of a file system at a directory strictly below the job's own directory, as the
-# job's account, such as an NFS export served on 127.0.0.1 (`mount_nfs`) or a disk image (`hdiutil attach`) (`kbf-mount=local`).
+# What a Mac test may ask its job for beyond what every Mac job has (`blackbox_test(platform = "macos-arm64", access = [...])`), and the
+# `[buildrules_re]` key that holds the platform properties each adds to the test's executor (`access_properties`). Every Mac job has TCP and UDP on the
+# Mac's loopback. `loopback`: Unix sockets too, bound and connected below the job's own directory. `mount`: a mount of a file system at a directory
+# strictly below the job's own directory, as the job's account, such as an NFS export served on 127.0.0.1 (`mount_nfs`) or a disk image (`hdiutil
+# attach`). What property asks the farm for each is the farm's, so it is configured beside the workers' property sets (.buckconfig.local), not
+# written here.
 ACCESS = {
-    "loopback": {"kbf-network": "loopback"},
-    "mount": {"kbf-mount": "local"},
+    "loopback": "macos_loopback_properties",
+    "mount": "macos_mount_properties",
+}
+
+# What each of `ACCESS` gives the job, in a message.
+_ACCESS_GIVES = {
+    "loopback": "Unix sockets below the job's directory",
+    "mount": "a mount below the job's directory",
 }
 
 def check_access(who, access, refuse = fail):
     """`access`: a list of the names of `ACCESS`, each at most once. An unknown name is refused, as an unknown device is (`check_devices`)."""
     _check_names(who, "access", "access", "an access", access, ACCESS, refuse)
+
+def access_properties(who, access, read, refuse = fail):
+    """The platform properties `access` (names of `ACCESS`, already checked) adds to a Mac test's executor: for each name, the `key=value` pairs, comma
+    separated, of its `[buildrules_re]` key, read by `read(key)` (None when unset, as `read_root_config` answers). A name whose key is unset or empty, or
+    holds a pair with no `=`, is refused naming the key: a test that asks for access the configuration cannot give must not run without it."""
+    props = {}
+    for name in access:
+        key = ACCESS[name]
+        raw = (read(key) or "").strip()
+        if not raw:
+            refuse(("{}: `access` names {}, and `[buildrules_re] {}` is not set: set it in .buckconfig.local to the platform properties (key=value, " +
+                    "comma separated) with which the farm gives a Mac job {} (rules/blackbox/README.md)").format(who, repr(name), key, _ACCESS_GIVES[name]))
+            continue
+        for pair in [p.strip() for p in raw.split(",") if p.strip()]:
+            if "=" not in pair or not pair.split("=", 1)[0].strip():
+                refuse("{}: `[buildrules_re] {}`: expected key=value, got {}".format(who, key, repr(pair)))
+                continue
+            k, v = pair.split("=", 1)
+            props[k.strip()] = v.strip()
+    return props
 
 def check_driver(who, driver, driver_in_package, refuse = fail):
     """A test has one driver: `driver`, a binary target, or `driver_in_package`, the path of a program one of its packages ships (relative, as the
@@ -153,15 +180,14 @@ def check_platform(who, platform, image, devices, refuse = fail, access = []):
             refuse(("{}: `access` with `platform` {}: a Linux job already has loopback and Unix sockets in its own network namespace, and mounts in " +
                     "namespaces of its own (a FUSE mount: `devices = [\"fuse\"]`); `access` is a Mac job's").format(who, platform))
 
-def executor_properties(base, image, devices = [], access = []):
+def executor_properties(base, image, devices = [], access = {}):
     """The property set a blackbox test is sent to the farm with: the workers' own (`base`, which the test's executor replaces whole, so every key of it
     is repeated) with `container-image` set to the test's image (none for a Mac test, `image` None), the properties of each of `devices` (`DEVICES`)
-    and of each of `access` (`ACCESS`)."""
+    and the properties of a Mac test's `access` (`access_properties`)."""
     props = dict(base)
     if image != None:
         props["container-image"] = image if image.startswith("docker://") else "docker://" + image
     for device in devices:
         props.update(DEVICES[device])
-    for name in access:
-        props.update(ACCESS[name])
+    props.update(access)
     return props

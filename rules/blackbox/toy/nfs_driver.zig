@@ -8,10 +8,10 @@
 //!            path is at most 104 bytes on a Mac and the root is deep);
 //!   control  connects to `toy-nfs.sock` there, by changing this program's own working directory to `ROOT/run` and connecting to the relative name,
 //!            while the socket does not exist yet (at most 300 tries 100 ms apart; it stops at once when toy-nfs has exited, saying its status). A job
-//!            that was not given Unix sockets (`kbf-network=loopback`) fails in toy-nfs, which says so on its stderr, and this step says toy-nfs ended;
+//!            that was not given Unix sockets (`access` `loopback`) fails in toy-nfs, which says so on its stderr, and this step says toy-nfs ended;
 //!   port     reads the port toy-nfs serves on;
 //!   mount    runs `/sbin/mount_nfs -o vers=3,tcp,port=P,mountport=P,nolocks,locallocks,soft,intr,timeo=10,retrans=2 127.0.0.1:/ ROOT/mnt`, which a job
-//!            that was not given a mount (`kbf-mount=local`) is refused;
+//!            that was not given a mount (`access` `mount`) is refused;
 //!   read     reads `ROOT/mnt/greeting.txt` and compares it with what toy-nfs serves;
 //!   umount   runs `/sbin/umount ROOT/mnt`;
 //!   stop     writes `stop\n` to toy-nfs and requires it to exit 0.

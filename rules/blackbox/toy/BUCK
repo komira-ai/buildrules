@@ -134,7 +134,7 @@ toy_package(
 )
 
 # The driver (nfs_driver.zig): starts toy-nfs with a Unix socket in its run directory, mounts its export with mount_nfs below the root, reads the file
-# through the mount, unmounts, and stops it. Red in a job without `kbf-network=loopback` (the Unix socket) or without `kbf-mount=local` (the mount).
+# through the mount, unmounts, and stops it. Red in a job not given Unix sockets (`access` `loopback`) or a mount (`access` `mount`).
 zig_exe(
     name = "toy_nfs_driver_macos_aarch64",
     src = "nfs_driver.zig",

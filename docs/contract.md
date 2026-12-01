@@ -1258,7 +1258,8 @@ the lockfile's `os`/`cpu`/`libc` and nothing finer.
 
 `[buildrules_re] mode` (`-c buildrules_re.mode=...` or the root cell's `.buckconfig.local`) picks the executor of the execution platforms (`rules/platforms.bzl`).
 
-Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
+Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`, and the access properties of a Mac
+black-box test, `macos_loopback_properties` and `macos_mount_properties`, section 16) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
 
 | mode | meaning | refused when |
 |---|---|---|
@@ -1319,12 +1320,13 @@ three or none; an empty one is refused), or a target label. `driver` is a binary
 program one of the packages ships (relative, as the package names it, with no empty, `.` or `..` part), so a driver built elsewhere, such as a Rust
 program a service's own macOS build makes, is pinned as a package beside the service. `devices` names the devices the job is asked for: `fuse`
 (`/dev/fuse`, asked for by the property `fuse-jobs=true`; Linux only). `access` names what a Mac job is asked for beyond its loopback TCP and UDP:
-`loopback` (Unix sockets below the job's directory, the property `kbf-network=loopback`) and `mount` (a mount strictly below the job's directory,
-such as an NFS export served on 127.0.0.1, the property `kbf-mount=local`); macOS only. `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
+`loopback` (Unix sockets below the job's directory) and `mount` (a mount strictly below the job's directory,
+such as an NFS export served on 127.0.0.1); macOS only, each by the platform properties of its `[buildrules_re]` key (`macos_loopback_properties`,
+`macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
 what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily and after each release). The refusals
 are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
 `devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no
-image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`), each naming the target.
+image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed), each naming the target.
 
 The run is `blackbox_run run` (rules/blackbox): it requires to be a farm job that received the test's image, checks every pinned package, unpacks each
 package's files over the job's root without dpkg, and runs the driver with that root as its one argument (a `driver_in_package` from the root,

@@ -2,7 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The blackbox rule (rules/blackbox/README.md): the toy that proved a test can carry its own executor, the toy service and its fake run as a black-box
 # test (on the farm's linux image, and as a Mac job), the toy FUSE file system mounted by a test that asks for the FUSE device, and every refusal of the rule's checks as analysis tests
 # (rules/rust/refusal.bzl), each beside the accepted form so a check that refuses everything is red too.
-load("//rules/blackbox:checks.bzl", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "executor_properties")
+load("//rules/blackbox:checks.bzl", "access_properties", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "executor_properties")
 load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "farm_probe_test")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
@@ -144,9 +144,19 @@ _ALL.append(refuses("devices_not_a_string_is_refused", check_devices, [_WHO, [1]
 _ALL.append(accepts("access_none_is_accepted", check_access, [_WHO, []]))
 _ALL.append(accepts("access_loopback_and_mount_is_accepted", check_access, [_WHO, ["loopback", "mount"]]))
 _ALL.append(refuses("access_unknown_is_refused", check_access, [_WHO, ["network"]], ["//pkg:svc_blackbox", "`access`: \"network\" is not an access a blackbox test can ask for (one of: loopback, mount)"]))
-_ALL.append(refuses("access_named_as_its_property_is_refused", check_access, [_WHO, ["kbf-mount=local"]], ["\"kbf-mount=local\" is not an access a blackbox test can ask for"]))
+_ALL.append(refuses("access_named_as_a_property_is_refused", check_access, [_WHO, ["net=unix"]], ["\"net=unix\" is not an access a blackbox test can ask for"]))
 _ALL.append(refuses("access_named_twice_is_refused", check_access, [_WHO, ["mount", "loopback", "mount"]], ["`access` names \"mount\" twice"]))
 _ALL.append(refuses("access_not_a_list_is_refused", check_access, [_WHO, "loopback"], ["`access` must be a list of access names (one of: loopback, mount), got \"loopback\""]))
+
+# The properties of each access name come from its `[buildrules_re]` key: set, it is read as key=value pairs; unset, empty or malformed, it is refused
+# naming the key (when the target is analysed, defs.bzl).
+_ACCESS_CONFIG = {"macos_loopback_properties": "net=unix", "macos_mount_properties": " mounts=local , fs=nfs "}
+_ALL.append(accepts("access_properties_of_both_are_read", access_properties, [_WHO, ["loopback", "mount"], config_of(_ACCESS_CONFIG)]))
+_ALL.append(accepts("access_properties_of_none_need_no_key", access_properties, [_WHO, [], config_of({})]))
+_ALL.append(refuses("access_properties_of_an_unset_key_are_refused", access_properties, [_WHO, ["loopback", "mount"], config_of({"macos_loopback_properties": "net=unix"})], ["//pkg:svc_blackbox: `access` names \"mount\", and `[buildrules_re] macos_mount_properties` is not set: set it in .buckconfig.local to the platform properties (key=value, comma separated) with which the farm gives a Mac job a mount below the job's directory"]))
+_ALL.append(refuses("access_properties_of_an_empty_key_are_refused", access_properties, [_WHO, ["loopback"], config_of({"macos_loopback_properties": "  "})], ["`[buildrules_re] macos_loopback_properties` is not set", "Unix sockets below the job's directory"]))
+_ALL.append(refuses("access_properties_without_an_equals_sign_are_refused", access_properties, [_WHO, ["loopback"], config_of({"macos_loopback_properties": "net=unix,unix"})], ["//pkg:svc_blackbox: `[buildrules_re] macos_loopback_properties`: expected key=value, got \"unix\""]))
+_ALL.append(refuses("access_properties_without_a_key_are_refused", access_properties, [_WHO, ["mount"], config_of({"macos_mount_properties": "=local"})], ["`[buildrules_re] macos_mount_properties`: expected key=value, got \"=local\""]))
 
 # The driver: a target or a program a package ships, once, by a relative path as the package names it.
 _ALL.append(accepts("driver_as_a_target_is_accepted", check_driver, [_WHO, "//pkg:driver", None]))
@@ -181,10 +191,11 @@ _ALL.append(refuses("platform_unknown_is_refused", check_platform, [_WHO, "macos
     ("executor properties with no device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, []), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST}),
     # A Mac test is sent with the Mac workers' set as it is: no image.
     ("executor properties of a Mac test", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None), {"OSFamily": "Darwin", "ISA": "arm-a64"}),
-    # A Mac test's access adds the properties the farm's frontend maps to the job's native options; each alone adds its own.
-    ("executor properties of a Mac test with loopback and a mount", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None, access = ["loopback", "mount"]), {"OSFamily": "Darwin", "ISA": "arm-a64", "kbf-network": "loopback", "kbf-mount": "local"}),
-    ("executor properties of a Mac test with loopback", executor_properties({"OSFamily": "Darwin"}, None, access = ["loopback"]), {"OSFamily": "Darwin", "kbf-network": "loopback"}),
-    ("executor properties of a Mac test with a mount", executor_properties({"OSFamily": "Darwin"}, None, access = ["mount"]), {"OSFamily": "Darwin", "kbf-mount": "local"}),
+    # A Mac test's access adds the properties its `[buildrules_re]` keys hold (read and trimmed by access_properties); none adds nothing.
+    ("access properties of both", access_properties(_WHO, ["loopback", "mount"], config_of(_ACCESS_CONFIG)), {"net": "unix", "mounts": "local", "fs": "nfs"}),
+    ("access properties of loopback alone", access_properties(_WHO, ["loopback"], config_of(_ACCESS_CONFIG)), {"net": "unix"}),
+    ("access properties of a mount alone", access_properties(_WHO, ["mount"], config_of(_ACCESS_CONFIG)), {"mounts": "local", "fs": "nfs"}),
+    ("executor properties of a Mac test with access", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None, access = {"net": "unix", "mounts": "local"}), {"OSFamily": "Darwin", "ISA": "arm-a64", "net": "unix", "mounts": "local"}),
 ] if got != want]
 
 group(name = "all", deps = _ALL, visibility = ["PUBLIC"])
