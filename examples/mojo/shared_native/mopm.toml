@@ -1,0 +1,20 @@
+[package]
+name = "example/shared_native"
+version = "0.1.0"
+mojo = ["1.0.0"]
+
+# Two shared libraries a rule of the build makes (`provided = true`): the tests link `sdk`, and the package opens `engine` itself by its bare name, so it is beside the
+# binary and not on the link line. mopm names each `lib<id>.so` on Linux and `lib<id>.dylib` on macOS.
+[native.sdk]
+kind = "shared"
+mode = "link"
+provided = true
+
+[native.engine]
+kind = "shared"
+mode = "load"
+provided = true
+
+[targets]
+lib = { path = "src/shared_native" }
+tests = ["tests"]

@@ -37,7 +37,9 @@ library it needs) with nothing written in the BUCK file. A workspace member's ow
 (`native:<package>/<id>`): its package builds it from its C sources, `:native_<id>_cxx` (a `cxx_library`) and `:native_<id>` (its `native_archive`, rules/cxx/native.bzl),
 and every unit that links it has an entry with `built` that this macro maps to that target, again with nothing written in the BUCK file. A package that builds natives
 also gets `:conda`, with the archives packed as `lib<id>.a`; `conda = True` gives any package one (a package whose dependencies are workspace members, children or siblings, is packed with each as a versioned dependency: its `mopm.toml` writes `{ path = "../b", version = "0.1" }`). The names `:native_<id>` and `:native_<id>_cxx` are stable: a repository that lists libraries by target can name
-them. Any other native library (a shared one) is an entry of `natives = {"<soname>": "<target>"}`; one the lock or the graph provides may not also be named there.
+them. Any other native library (a shared one) is an entry of `natives = {"<soname>": "<target>"}`; one the lock or the graph provides may not also be named there. A member's
+`[native.<id>] kind = "shared"`, `provided = true` is such an entry under its linux-64 name (`lib<id>.so`): the units of macOS get the same target as `lib<id>.dylib`, and `:conda`
+packs it under the name of its subdir.
 Every library target carries `MojoNativeArchiveInfo` (its natives in link order, and their files), which a label that adopts the package hands to a dependent
 that links through other rules, and `:lib` carries `MojoSystemLibsInfo` (the directories of the system libraries the graph pins, rules/mojo/system_libs.bzl), which the
 label hands to a dependent whose tests run through other rules.
@@ -84,7 +86,7 @@ load("//rules/core:url_map.bzl", "mapped_url")
 load("//rules/cxx:native.bzl", "native_static")
 load(":pack.bzl", "mojo_conda")
 load(":system_libs.bzl", _check_graph_format = "check_graph_format", _compile_format = "compile_format", _mojo_system_lib = "mojo_system_lib_rule", _system_libs_of = "system_libs_of")
-load(":link.bzl", _is_provided = "is_provided", _slice_has_provided = "slice_has_provided", _unit_link = "unit_link")
+load(":link.bzl", _is_loaded = "is_loaded", _is_provided = "is_provided", _slice_has_provided = "slice_has_provided", _unit_link = "unit_link")
 load(":names.bzl", _import_name = "import_name")
 load(":subdirs.bzl", "BASE_SUBDIR", "by_subdir", "subdir_suffix", "unsupported_platform")
 load(":versions.bzl", "by_mojo", "check_mojos", "check_toolchain_file_present", "check_toolchain_file_recorded", "ids_by_slot", "unit_slot", "unsupported_mojo")
@@ -333,7 +335,7 @@ def own_static_natives(unit):
 
 def is_native_unit(uid):
     """A native unit of the graph (`native:<package>/<id>`, the package a full name `<namespace>/<name>` in a graph of format 6): a static library a workspace member
-    builds from its own C sources."""
+    builds from its own C sources, or a library a rule of the build supplies (`provided`: an archive, or a shared library)."""
     return uid.startswith("native:")
 
 def native_unit_id(uid, package, refuse = fail):
@@ -350,7 +352,7 @@ def native_wiring(unit, prebuilt_packages, user_natives, here, refuse = fail, bu
     """Where each native library of `unit` comes from: `(sonames, labels)`, `sonames` in the order mopm's graph lists them (a library before every
     library it needs: the order of the link line) and `labels` the target for each. A static library of a registry package of the graph is the
     sub-target `:prebuilt_<import name>[<soname>]` of the unpacked `.conda` (`prebuilt_packages` are the full names), so the lock alone gives it; a library a workspace member builds (an entry
-    with `built`, the id of a native unit) is `built[<that id>]`, the target of the member's `native_static`; every other native (a shared library)
+    with `built`, the id of a native unit) is `built[<that id>]`, the target of the member's `native_static`, or the target `natives = {...}` gives a provided one (an archive or a shared library); every other native (a shared library)
     is a user's `natives = {soname: target}` entry. A library the lock or the graph provides that `user_natives` also names is refused: two sources
     for one file. `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
     sonames = []
@@ -376,12 +378,47 @@ def native_wiring(unit, prebuilt_packages, user_natives, here, refuse = fail, bu
             refuse("{}: {} links the native library {}; add it to mojo_package(natives = {{...}})".format(here, unit["id"], soname))
     return sonames, labels
 
+def is_shared_soname(soname):
+    """Whether a native library named `soname` is a shared library: a static one is `lib<stem>.a` (docs/contract.md, section 12.4), anything else is loaded."""
+    return not soname.endswith(".a")
+
 def check_provided_native(here, nid, soname, user_natives, refuse = fail):
-    """A `provided = true` native (graph format 4) has its archive supplied by `natives = {...}`: the graph has no sources for it, and an archive that nothing supplies
-    would be an empty one. `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
-    if soname not in user_natives:
-        refuse(("{}: [native.{}] is `provided = true`, so its archive is built by a rule and not compiled from sources: add `natives = {{\"{}\": \"<native_library target>\"}}` to mojo_package " +
-                "(a target with NativeArchiveInfo, rules/native/defs.bzl)").format(here, nid, soname))
+    """A `provided = true` native (graph format 4) has its library supplied by `natives = {...}`: the graph has no sources for it, and a library that nothing supplies
+    would be an empty one. A static one is an archive (a `native_library`); a shared one (`lib<id>.so`, mopm 0.0.151 and later) is the file of any target whose output is
+    the shared library of the target platform. `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
+    if soname in user_natives:
+        return
+    if is_shared_soname(soname):
+        refuse(("{}: [native.{}] is `provided = true` and shared, so its library is built by a rule and not compiled from sources: add `natives = {{\"{}\": \"<target>\"}}` to mojo_package " +
+                "(a target whose output is the shared library: lib{}.so on Linux, lib{}.dylib on macOS, which the same entry supplies)").format(here, nid, soname, nid, nid))
+        return
+    refuse(("{}: [native.{}] is `provided = true`, so its archive is built by a rule and not compiled from sources: add `natives = {{\"{}\": \"<native_library target>\"}}` to mojo_package " +
+            "(a target with NativeArchiveInfo, rules/native/defs.bzl)").format(here, nid, soname))
+
+def check_member_native_built(here, uid, soname, provided, refuse = fail):
+    """A native unit the package compiles from its sources (`native_static`) is an archive: a shared one is refused, naming the fix. mopm prints a shared member native only
+    when it is `provided = true` (the library is a target of `natives = {...}`), so a graph with another is not mopm's."""
+    if is_shared_soname(soname) and not provided:
+        refuse("{}: {} is the shared library {} and is not `provided`: a member's native built from sources is a static archive; a shared one is `provided = true` in mopm.toml and supplied by natives = {{...}}".format(here, uid, soname))
+
+def native_sonames_by_subdir(graphs):
+    """`{subdir: {linux-64 soname: the soname in that subdir's graph}}` for every native unit. An archive has one name everywhere; a provided shared library is
+    `lib<id>.so` in a Linux graph and `lib<id>.dylib` in the osx-arm64 one (mopm's spec/unit-graph.md, "Provided natives"). `natives = {...}` keys a library by its
+    linux-64 soname, and the units of each subdir are given it under their own graph's name. Every graph names the same native units (`check_same_units`)."""
+    # A native unit without a `soname` is `lib<id>.a` in every graph (the default the macro gives it): nothing to rename.
+    base = {u["id"]: u["soname"] for u in graphs[BASE_SUBDIR]["units"] if is_native_unit(u["id"]) and u.get("soname")}
+    out = {}
+    for sd in sorted(graphs.keys()):
+        out[sd] = {base[u["id"]]: u["soname"] for u in graphs[sd]["units"] if u["id"] in base and u.get("soname")}
+    return out
+
+def natives_by_subdir(sonames, labels, names):
+    """The `native_sonames` and `natives` of a unit for each subdir, `{subdir: (sonames, {soname: label})}`: the unit's list and targets (`native_wiring`, by linux-64
+    soname) under the names `names` (`native_sonames_by_subdir`) gives them. None when every subdir names every library as linux-64 does, so the attributes stay plain
+    values and a package without a provided shared native is configured as before."""
+    if not [s for sd in names.keys() for s, got in names[sd].items() if got != s]:
+        return None
+    return {sd: ([names[sd].get(s, s) for s in sonames], {names[sd].get(s, s): l for s, l in labels.items()}) for sd in sorted(names.keys())}
 
 def check_natives_used(here, user_natives, linked_sonames, refuse = fail):
     """Every entry of `mojo_package(natives = {...})` names a library the package's graph links or builds: `linked_sonames` are the sonames of every unit's natives and of the
@@ -586,14 +623,23 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                     return natives[soname]
         return None
 
-    # The static libraries of the package's own `[native.<id>]` that `natives = {...}` supplies as `native_library` targets, by soname: they are built where they are
-    # declared and not from the package's sources (the entry in the manifest names a source until mopm has `provided = true`; it is not compiled).
+    # The libraries of the package's own `[native.<id>]` that `natives = {...}` supplies (an archive as a `native_library` target, or a provided shared library), by
+    # soname: they are built where they are declared and not from the package's sources (the entry in the manifest names a source until mopm has `provided = true`; it is not compiled).
     provided_natives = {}
+
+    # The soname of each native in the graph of each subdir: a provided shared library is `lib<id>.dylib` on macOS where linux-64's is `lib<id>.so`.
+    soname_in = native_sonames_by_subdir(graphs)
 
     def common(uid, kind, product, profile = None):
         u = units[uid]
         cl = _closure(units, uid)
         sonames, native_labels = native_wiring(u, prebuilt_packages, {k: v for k, v in natives.items() if k not in provided_natives}, here, built = built_labels)
+        # A unit of another subdir is given each library under its own graph's name, which is what its slice tells `mopm unit build` to find. A coverage build
+        # (`profile`) is a linux-64 build and keeps linux-64's names.
+        per_subdir = None if profile else natives_by_subdir(sonames, native_labels, soname_in)
+        if per_subdir:
+            sonames = by_subdir(graphs, {sd: per_subdir[sd][0] for sd in subdirs})
+            native_labels = by_subdir(graphs, {sd: per_subdir[sd][1] for sd in subdirs})
         return dict(
             deps = [label_of(d, ":lib_ungated" if kind == "test" else ":lib") for d in u["deps"]],
             graph = by_version(lambda v: slice_of(v, uid, profile)) if profile else by_cell(lambda v, sd: slice_of(v, uid, None, sd)),
@@ -628,15 +674,16 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         if u["package"] != root:
             continue
         nid = native_unit_id(uid, u["package"])
-        if u.get("kind") == "shared":
-            fail("{}: {} is a shared library; a member's native library is static".format(here, uid))
+        check_member_native_built(here, uid, u.get("soname") or "lib{}.a".format(nid), _is_provided(u))
         # The files of the native unit are named as the graph names every file: from the repository root when it is rooted, so below the package like the
         # Mojo sources. Its `includes` are directories below the package whichever base the graph prints (`native_include_dirs`: mopm prints them
         # package-relative, so they are not rooted again).
         srcs = [in_package(s["path"]) for s in u.get("srcs", [])]
         if _is_provided(u):
-            # `provided = true` (graph format 4): the archive is the product of a rule of the build, so a target of `natives = {...}` must supply it. The graph has no sources for it, and
-            # an archive that nothing supplies is an empty one: refused, naming the library, rather than built from nothing.
+            # `provided = true` (graph format 4): the archive, or the shared library (`lib<id>.so`), is the product of a rule of the build, so a target of `natives = {...}` must
+            # supply it. The graph has no sources for it, and a library that nothing supplies is an empty one: refused, naming the library, rather than built from nothing. A
+            # shared one is keyed by its linux-64 name; the units of macOS get the same target as `lib<id>.dylib` (`native_sonames_by_subdir`), and `:conda` packs it under
+            # the name of its subdir (rules/mojo/pack.bzl).
             soname = u.get("soname") or "lib{}.a".format(nid)
             check_provided_native(here, nid, soname, natives)
             own_native_ids[nid] = soname
@@ -877,6 +924,9 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                     branch = branch_tc,
                     check = ":check",
                     native_needs = {n["soname"]: n["needs"] for n in u["natives"] if n.get("needs")},
+                    # A library the test opens itself (`"mode": "load"`) is not on its link line (`mopm unit build` copies it beside the binary and links it not): the
+                    # instrumented binary finds it in `[libs]` and links it not either.
+                    native_loads = [n["soname"] for n in u["natives"] if _is_loaded(n)],
                     native_sonames = pgo_sonames,
                     natives = pgo_natives,
                     link = _unit_link(u),
