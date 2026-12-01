@@ -822,4 +822,24 @@ blackbox_test(
     driver = "//rules/blackbox/toy:toy_fuse_driver",
 )
 
+# The Mac black-box test that serves NFS and mounts it (//rules/blackbox/tests:nfs_macos) without asking for loopback and a mount: red by design when
+# `buck2 test` runs it, since its job may bind no Unix socket (toy-nfs says so: `cannot listen on the Unix socket toy-nfs.sock`). (Control:
+# //rules/blackbox/tests:nfs_macos, the same test with `access = ["loopback", "mount"]`.)
+blackbox_test(
+    name = "blackbox_test_without_loopback_and_mount",
+    platform = "macos-arm64",
+    packages = ["//rules/blackbox/toy:toy_nfs_macos_tar_gz"],
+    driver = "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
+)
+
+# The same test with loopback and without the mount: red by design, at the mount (the driver's `mount` step: `mount_nfs` is refused). (Control:
+# //rules/blackbox/tests:nfs_macos.)
+blackbox_test(
+    name = "blackbox_test_without_the_mount",
+    platform = "macos-arm64",
+    packages = ["//rules/blackbox/toy:toy_nfs_macos_tar_gz"],
+    driver = "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
+    access = ["loopback"],
+)
+
 scrub_files()

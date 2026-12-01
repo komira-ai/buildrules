@@ -54,8 +54,13 @@ const Case = struct {
 
     /// `blackbox_run run` of the toy's two packages (the service's pinned by `sha256`) and `driver`.
     fn run(c: *Case, driver: []const u8, sha256: []const u8) !Run {
+        return c.runWith(&.{ "--driver", driver }, &.{}, sha256);
+    }
+
+    /// The same run with `driver` (its option and value) and `more` words after the packages.
+    fn runWith(c: *Case, driver: []const []const u8, more: []const []const u8, sha256: []const u8) !Run {
         const a = c.arena.allocator();
-        const argv = [_][]const u8{
+        const argv = try std.mem.concat(a, []const u8, &.{ &.{
             c.runner,    "run",
             "--image",   "docker://repo@sha256:" ++ "1" ** 64,
             "--root",    try std.fs.path.join(a, &.{ c.dir, "root" }),
@@ -63,9 +68,8 @@ const Case = struct {
             "--sha256",  sha256,
             "--size",    c.size,
             "--package", c.fake,
-            "--driver",  driver,
-        };
-        const r = try std.process.Child.run(.{ .allocator = a, .argv = &argv, .cwd = c.dir, .max_output_bytes = 1 << 22 });
+        }, more, driver });
+        const r = try std.process.Child.run(.{ .allocator = a, .argv = argv, .cwd = c.dir, .max_output_bytes = 1 << 22 });
         const code: u8 = switch (r.term) {
             .Exited => |x| x,
             else => {
@@ -121,4 +125,29 @@ test "a driver that is not there turns the run red, naming it" {
     const r = try c.run(try std.fs.path.join(c.arena.allocator(), &.{ c.dir, "no-driver" }), c.sha256);
     try t.expectEqual(@as(u8, 1), r.code);
     try has(r.stderr, "cannot run the driver ");
+}
+
+test "a driver the packages ship: a third package holds it, and --driver-in-package runs it there, as the first case does" {
+    var c = try Case.init();
+    defer c.deinit();
+    const a = c.arena.allocator();
+    const driver = try std.fs.cwd().readFileAlloc(a, try tool(a, "TOY_DRIVER"), 1 << 26);
+    try c.tmp.dir.writeFile(.{ .sub_path = "driver.deb", .data = try debkit.packageOf(a, &.{.{ .name = "usr/bin/toy-driver", .mode = 0o755, .data = driver }}) });
+    const deb = try std.fs.path.join(a, &.{ c.dir, "driver.deb" });
+    const r = try c.runWith(&.{ "--driver-in-package", "usr/bin/toy-driver" }, &.{ "--package", deb }, c.sha256);
+    if (r.code != 0) std.debug.print("{s}\n{s}\n", .{ r.stdout, r.stderr });
+    try t.expectEqual(@as(u8, 0), r.code);
+    try has(r.stdout, "got `ask`, answered `from the fake`\n");
+    try has(r.stdout, "got `hello`, answered `service saw: from the fake`\n");
+    try has(r.stdout, "driver: the service answered `service saw: from the fake`\n");
+    try has(r.stderr, "blackbox_run: run: passed: 3 package(s) put onto ");
+}
+
+test "a driver path no package ships turns the run red before anything is put onto the root" {
+    var c = try Case.init();
+    defer c.deinit();
+    const r = try c.runWith(&.{ "--driver-in-package", "usr/bin/toy-driver" }, &.{}, c.sha256);
+    try t.expectEqual(@as(u8, 1), r.code);
+    try has(r.stderr, "blackbox_run: run: the driver usr/bin/toy-driver is shipped by no package: --driver-in-package names a file one of the packages puts onto the image\n");
+    try t.expectError(error.FileNotFound, c.tmp.dir.access("root/usr/bin/toy-service", .{}));
 }

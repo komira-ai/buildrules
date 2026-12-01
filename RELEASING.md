@@ -178,7 +178,8 @@ and nothing waits for it, so **a red black-box run un-releases nothing**; it is 
 `ci/blackbox_check.zig` (part of `//ci:workflow`) holds the workflow to this, and `ci/release_check.zig` holds the job that calls it.
 
 To add a test to the set: label the `blackbox_test` `blackbox-scheduled`. A test that is red on the farm by design or for want of something the farm does not give
-yet (`//rules/blackbox/tests:fuse` until the farm passes the FUSE device on) is left out, as a red scheduled run would then say nothing.
+yet (`//rules/blackbox/tests:fuse` until the farm passes the FUSE device on, `//rules/blackbox/tests:nfs_macos` until the farm's Macs give a job
+Unix sockets and a mount) is left out, as a red scheduled run would then say nothing.
 
 ## The gamma stage
 
