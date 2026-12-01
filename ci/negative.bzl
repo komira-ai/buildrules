@@ -18,6 +18,7 @@ load(":mojo_versions.bzl", "versions_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
 load("//examples/mojo/member_native:buildrules.mojo.lock.bzl", MEMBER_NATIVE_GRAPH = "GRAPH")
 load("//examples/mojo/member_native/cshim:buildrules.mojo.lock.bzl", CSHIM_GRAPH = "GRAPH")
+load("//examples/mojo/shared_native:buildrules.mojo.lock.bzl", SHARED_NATIVE_GRAPH = "GRAPH")
 
 PLATFORM = "buildrules//platforms:linux_x86_64_v3"
 FIXTURE = "//ci/negative:v3_test_without_isa_property"
@@ -221,6 +222,7 @@ BRANCH_PACKAGES = [
     ("//examples/mojo/installed", "test_installed_layout", True),
     ("//examples/mojo/member_native", "test_cshim_user", True),
     ("//examples/mojo/member_native/cshim", "test_cshim", True),
+    ("//examples/mojo/shared_native", "test_shared_native", True),
     ("//examples/mojo/load_native", "test_load_sqlite", True),
     ("//examples/mojo/load_native", "test_load_brotli", True),
 ]
@@ -231,6 +233,8 @@ NATIVE_PACKAGES = [
     ("//examples/mojo/ws", "test_app", WS_GRAPH),
     ("//examples/mojo/member_native", "test_cshim_user", MEMBER_NATIVE_GRAPH),
     ("//examples/mojo/member_native/cshim", "test_cshim", CSHIM_GRAPH),
+    # Two shared libraries the package provides: the test links `libsdk.so` and opens `libengine.so` itself, which is in `native_loads` and not on the link line.
+    ("//examples/mojo/shared_native", "test_shared_native", SHARED_NATIVE_GRAPH),
 ]
 
 def coverage_branch_wiring_problems(ctx):

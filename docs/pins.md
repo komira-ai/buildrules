@@ -112,6 +112,14 @@ It repeats a request whose TLS handshake or TLS read fails, as it repeated one w
 rejected server certificate instead of `TlsInitializationFailed`. It also lets one package version carry a build per Mojo compiler (`mopm stage --artifacts <mojo>=<dir>`).
 Its unit graph format, `lock_version` and `plan.json` version are those of 0.0.135, so `rules/mojo` and `buildrules mojo sync` read it unchanged. No example names it yet.
 
+## mopm 0.0.151
+
+mopm 0.0.151 is the published release, https://github.com/komira-ai/mopm/releases/tag/v0.0.151, pinned for all three hosts beside 0.0.138 in the same two tables, with the sizes and digests of its assets
+as in the release's `SHA256SUMS` (downloaded and `sha256sum -c` checked; `mopm-pin / verify` checks each tarball's Sigstore bundle). A member's `[native.<id>] kind = "shared"`, `provided = true`
+is a native unit of its `plan --unit-graph` (`lib<id>.so` on Linux, `lib<id>.dylib` for osx-arm64), listed as `built` by the units that link it, with `"mode": "load"` when the package opens it
+itself; `mopm unit build` links a linked one and copies both kinds beside a test or program, and `mopm pack` takes one as `lib<id>.so` or `lib<id>.dylib`. The unit graph stays format 6
+(`mode` is a new optional key), so `rules/mojo` and `buildrules mojo sync` read the graphs of older releases unchanged. `examples/mojo/shared_native` names it in its `mopm-toolchain.toml`.
+
 ## Postgres 17.12 (the fixture of the Rust tests)
 
 `rules/postgres/pins.bzl` `POSTGRES_PACKAGES`: conda-forge's `postgresql 17.12` for linux-64 (`hfefc96f_0`) and every package of its run closure but one, one build per name, 27 packages and 41267099 bytes.

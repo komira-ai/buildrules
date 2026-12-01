@@ -353,6 +353,12 @@ group(name = "mojo", deps = [
     "//examples/mojo/rooted/native:ci",
     "//examples/mojo/rooted/native:conda",
     "//examples/mojo/rooted/native:coverage",
+    "//examples/mojo/shared_native:ci",
+    "//examples/mojo/shared_native:conda",
+    "//examples/mojo/shared_native:conda_holds",
+    "//examples/mojo/shared_native:coverage",
+    "//examples/mojo/shared_native:sync",
+    "//examples/mojo/shared_native:sync_check",
     "//examples/mojo/installed:ci",
     "//examples/mojo/installed:coverage",
     "//examples/mojo/installed:coverage_floor",
@@ -953,6 +959,7 @@ _PACKAGES = [
     "//examples/mojo/nsreg:scrub_files",
     "//examples/mojo/rooted/data:scrub_files",
     "//examples/mojo/rooted/native:scrub_files",
+    "//examples/mojo/shared_native:scrub_files",
     "//examples/mojo/coverage_floors:scrub_files",
     "//examples/mojo/installed:scrub_files",
     "//examples/mojo/partial:scrub_files",
@@ -1179,6 +1186,7 @@ group(name = "mojo_tables", deps = [
     "//examples/mojo/installed:table",
     "//examples/mojo/rooted/data:table",
     "//examples/mojo/rooted/native:table",
+    "//examples/mojo/shared_native:table",
     "//examples/mojo/member_native:table",
     "//examples/mojo/member_native/cshim:table",
     "//examples/mojo/member_native_macos:table",
@@ -1389,6 +1397,8 @@ group(name = "all", deps = [
     # The mopm that repeats a request whose TLS handshake or TLS read fails (docs/pins.md "mopm 0.0.138"), which no example names yet: the same
     # download and unpack at its own pinned sha256, size and `dir`.
     "toolchains//:mopm_0_0_138",
+    # The mopm whose unit graph carries a member's provided shared native (docs/pins.md "mopm 0.0.151"), which examples/mojo/shared_native names.
+    "toolchains//:mopm_0_0_151",
 ])
 
 # Read by //ci/negative:negative_check, which holds the known defect's files to each other.

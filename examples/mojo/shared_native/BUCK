@@ -1,0 +1,58 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/cxx:defs.bzl", "c_shared")
+load("@buildrules//rules/mojo:pack.bzl", "mojo_conda_holds")
+load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
+load(":buildrules.mojo.bzl", "mojo_package")
+
+# A package whose two native libraries are shared and made by rules of the build (`[native.<id>] kind = "shared"`, `provided = true`, mopm 0.0.151): `natives` supplies each
+# by its linux-64 name. The test links `libsdk.so`, and opens `libengine.so` by its bare name (`mode = "load"`): `mopm unit build` copies both to `lib/` beside the test
+# binary and links only the first, and the instrumented binary of branch coverage is linked and run the same way. Linux x86_64: the libraries are glibc ones.
+mojo_package(
+    path = ".",
+    natives = {
+        "libengine.so": ":engine",
+        "libsdk.so": ":sdk",
+    },
+)
+
+c_shared(
+    name = "engine",
+    exec_compatible_with = LINUX_X86_64,
+    soname = "libengine.so",
+    src = "native/engine.c",
+    visibility = ["PUBLIC"],
+)
+
+c_shared(
+    name = "sdk",
+    exec_compatible_with = LINUX_X86_64,
+    soname = "libsdk.so",
+    src = "native/sdk.c",
+    visibility = ["PUBLIC"],
+)
+
+# The `.conda` of `:conda` holds each shared library that was built and tested, as `lib/lib<id>.so`, with exactly its bytes, and nothing of another package.
+mojo_conda_holds(
+    name = "conda_holds",
+    conda = ":conda",
+    holds = {
+        "lib/libengine.so": ":engine",
+        "lib/libsdk.so": ":sdk",
+    },
+    package = "shared_native",
+    sole = True,
+    visibility = ["//ci:"],
+)
+
+# `buildrules mojo sync` as a farm action (rules/mojo/sync.bzl): `buck2 run //examples/mojo/shared_native:sync` writes the lock and the glue.
+mojo_sync(
+    name = "sync",
+    committed = ["buildrules.mojo.lock.bzl", "buildrules.mojo.bzl"],
+    files = [],
+    mopm = "0.0.151",
+    visibility = ["//ci:"],
+    workspaces = [":workspace"],
+)
+
+scrub_files()

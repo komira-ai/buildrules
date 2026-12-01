@@ -803,7 +803,7 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
 has `"provided": true` and no `srcs` (a graph that has one is format 4). `mojo_package` takes the archive from `natives = {"<soname>": "<target>"}` (a `native_library`, or any target with `NativeArchiveInfo`): `:native_<id>` is an alias of it,
 its file is an input of every action that links it, so the action key of a unit moves with the archive's digest and so do those of the units of every package that links it through a member; a provided native no `natives` entry
 supplies is refused by name, because an archive that nothing supplies would be an empty one. A provided native can also be a shared library (`kind = "shared"`, `mode = "link"` or `"load"`;
-mopm MOPMV and later): its native unit is `lib<id>.so` in the graphs of linux-64 and linux-aarch64 and `lib<id>.dylib` in the graph of osx-arm64, and every unit that links it lists it as
+mopm 0.0.151 and later): its native unit is `lib<id>.so` in the graphs of linux-64 and linux-aarch64 and `lib<id>.dylib` in the graph of osx-arm64, and every unit that links it lists it as
 `built`, with `"mode": "load"` when the package opens it itself. `natives = {"lib<id>.so": "<target>"}` supplies it by its linux-64 name, with any target whose output is the shared library
 of the target platform; a unit of osx-arm64 is given the same target as `lib<id>.dylib` (`native_sonames_by_subdir` in rules/mojo/defs.bzl), so its slice and its `--natives` agree. `mopm unit
 build` links a linked one and copies both kinds to `lib/` beside a test or a program, where its run path finds them; the instrumented link of branch coverage links the linked ones only and

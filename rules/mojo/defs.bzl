@@ -384,7 +384,7 @@ def is_shared_soname(soname):
 
 def check_provided_native(here, nid, soname, user_natives, refuse = fail):
     """A `provided = true` native (graph format 4) has its library supplied by `natives = {...}`: the graph has no sources for it, and a library that nothing supplies
-    would be an empty one. A static one is an archive (a `native_library`); a shared one (`lib<id>.so`, mopm MOPMV and later) is the file of any target whose output is
+    would be an empty one. A static one is an archive (a `native_library`); a shared one (`lib<id>.so`, mopm 0.0.151 and later) is the file of any target whose output is
     the shared library of the target platform. `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
     if soname in user_natives:
         return
