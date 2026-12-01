@@ -249,20 +249,21 @@ def coverage_branch_wiring_problems(ctx):
     return problems
 
 def _test_natives(graph):
-    """(soname list in the graph's order, soname -> what it needs) of the test unit of a package's committed graph."""
+    """(soname list in the graph's order, soname -> what it needs, the sonames the test opens itself) of the test unit of a package's committed graph."""
     for u in graph["units"]:
         if u["kind"] == "test":
-            return [n["soname"] for n in u["natives"]], {n["soname"]: n["needs"] for n in u["natives"] if n.get("needs")}
-    return [], {}
+            return [n["soname"] for n in u["natives"]], {n["soname"]: n["needs"] for n in u["natives"] if n.get("needs")}, [n["soname"] for n in u["natives"] if n.get("mode") == "load"]
+    return [], {}, []
 
 def native_link_problems(ctx):
     """Every way the instrumented link of a package whose tests link native libraries is not given the graph's natives: a list of strings, empty when it is.
     `mojo_package` must hand `__pgo` the graph's list and each library's `needs` (the order check reads them), and the action must pass the libraries to
-    `cov_branch link` as `--native` flags in the graph's order, which is the order of the ordinary link."""
+    `cov_branch link` as `--native` flags in the graph's order, which is the order of the ordinary link. A library the test opens itself (`"mode": "load"`) is in
+    `native_loads` and is not passed: the ordinary link leaves it off too."""
     problems = []
     for package, stem, graph in NATIVE_PACKAGES:
         label = "{}:{}__pgo".format(package, stem)
-        want, want_needs = _test_natives(graph)
+        want, want_needs, want_loads = _test_natives(graph)
         node = ctx.configured_targets(label, target_platform = GATE_PLATFORM)
         attrs = node.attrs_eager()
         got = list(attrs.native_sonames.value())
@@ -271,6 +272,9 @@ def native_link_problems(ctx):
         got_needs = {k: list(v) for k, v in attrs.native_needs.value().items()}
         if got_needs != want_needs:
             problems.append("{}: native_needs is {}, the graph's `needs` are {}: the order check has nothing to hold".format(label, got_needs, want_needs))
+        got_loads = list(attrs.native_loads.value())
+        if got_loads != want_loads:
+            problems.append("{}: native_loads is {}, the libraries the graph's test opens itself are {}".format(label, got_loads, want_loads))
         emitted = []
         for action in ctx.aquery().all_actions(node):
             # The command prints as `[arg, arg, ...]`; an action that runs no command has none.
@@ -278,8 +282,9 @@ def native_link_problems(ctx):
                 continue
             cmd = str(action.attrs.cmd).lstrip("[").rstrip("]").split(", ")
             emitted += [cmd[i + 1].split("/")[-1] for i in range(len(cmd) - 1) if cmd[i] == "--native"]
-        if emitted != want:
-            problems.append("{}: the link action passes --native {} in this order, the graph's order is {}".format(label, emitted, want))
+        linked = [s for s in want if s not in want_loads]
+        if emitted != linked:
+            problems.append("{}: the link action passes --native {} in this order, the graph's linked libraries in its order are {}".format(label, emitted, linked))
         if not want:
             problems.append("{}: the graph's test links no native library, so there is nothing to hold here".format(label))
     return problems

@@ -8,6 +8,7 @@ load("//rules/rust:refusal.bzl", "accepts", "recording", "refusal_test", "refuse
 load(":generated.bzl", "generated_member_below_the_package_is_named_by_its_manifest_directory", "generated_sibling_is_named_by_its_manifest_directory", "longest_manifest_directory_wins", "manifest_directories_are_those_of_the_recorded_manifests", "src_name_is_read_before_the_manifests")
 load(":natives.bzl", "BUILT", "BUILT_UNIT", "PREBUILT", "UNIT", "USER", "built_natives_are_the_targets_of_their_units", "native_includes_are_below_the_package_in_both_bases", "native_includes_default_to_the_header_directories_below_the_package", "native_units_are_told_by_their_id", "own_natives", "reversed_graph_is_reversed", "wiring_is_as_the_graph_says")
 load(":pack.bzl", "member_leaving_the_repository_is_refused", "member_on_a_staged_manifest_is_refused", "neither_programs_nor_members_is_the_manifest_alone", "package_leaving_the_repository_is_refused", "program_source_outside_the_package_is_refused", "program_through_a_dot_dot_or_naming_a_directory_is_refused", "programs_are_the_packages_own_below_it", "two_paths_of_one_program_are_refused", "package_without_programs_stages_what_it_did", "program_is_staged_at_its_path", "program_leaving_the_package_is_refused", "program_on_a_staged_manifest_is_refused")
+load(":shared_native.bzl", "a_built_or_provided_native_is_accepted", "a_library_no_native_unit_names_keeps_its_name_in_every_subdir", "a_loaded_archive_is_refused", "a_loaded_archive_named_by_its_soname_alone_is_refused", "a_loaded_shared_library_is_accepted", "a_mode_other_than_load_is_refused", "a_package_of_archives_alone_keeps_one_value_for_every_subdir", "a_shared_native_built_from_sources_is_refused", "a_shared_native_of_linux_is_its_dylib_on_macos", "packed_names_are_mopms", "provided_shared_native_supplied_by_natives_is_accepted", "provided_shared_native_without_an_entry_is_refused", "shared_sonames_are_every_name_but_an_archive")
 load(":siblings.bzl", "graph_paths_below_the_package", "nested_member_keeps_its_target", "sibling_is_named_by_its_directory", "sibling_with_a_path_up_is_named_by_its_directory", "workspace_is_flat_at_repository_paths")
 load("//rules/mojo:sync.bzl", "sync_packages", "sync_stage_tree")
 load(":sync.bzl", "packages_are_normalized", "stage_holds_the_workspaces_and_the_other_files_once")
@@ -793,6 +794,59 @@ refuses(
     check = check_provided_native,
     args = ["examples/x", "shim", "libshim.a", {"libother.a": "//x:other"}],
     contains = ["examples/x: [native.shim] is `provided = true`", "its archive is built by a rule", "natives = {\"libshim.a\":"],
+)
+
+# A member's provided shared library (rules/mojo/defs.bzl, link.bzl, pack.bzl; the checks and the graphs are in tests/shared_native.bzl): `natives = {...}` keys it by its linux-64
+# name, the units of osx-arm64 get the same target as `lib<id>.dylib`, a package without one is configured as before, and the graph's `mode` is held to what mopm writes.
+accepts(name = "shared_native_is_its_dylib_on_macos", check = a_shared_native_of_linux_is_its_dylib_on_macos, args = [])
+
+accepts(name = "archives_alone_keep_one_value_for_every_subdir", check = a_package_of_archives_alone_keeps_one_value_for_every_subdir, args = [])
+
+accepts(name = "library_without_a_native_unit_keeps_its_name_in_every_subdir", check = a_library_no_native_unit_names_keeps_its_name_in_every_subdir, args = [])
+
+accepts(name = "shared_sonames_are_every_name_but_an_archive", check = shared_sonames_are_every_name_but_an_archive, args = [])
+
+accepts(name = "built_or_provided_native_is_accepted", check = a_built_or_provided_native_is_accepted, args = [])
+
+refuses(
+    name = "shared_native_built_from_sources_is_refused",
+    check = a_shared_native_built_from_sources_is_refused,
+    args = [],
+    contains = ["examples/x: native:example/sdk/sdk is the shared library libsdk.so and is not `provided`", "a member's native built from sources is a static archive", "`provided = true` in mopm.toml"],
+)
+
+accepts(name = "loaded_shared_library_is_accepted", check = a_loaded_shared_library_is_accepted, args = [])
+
+refuses(
+    name = "mode_other_than_load_is_refused",
+    check = a_mode_other_than_load_is_refused,
+    args = [],
+    contains = ["g: example/sdk@0.1.0#mojo1.0.0/lib lists libengine.so with the mode \"link\"", "mopm writes `load` or nothing"],
+)
+
+refuses(
+    name = "loaded_archive_is_refused",
+    check = a_loaded_archive_is_refused,
+    args = [],
+    contains = ["loads libshim.a, a static archive", "never opened at run time"],
+)
+
+refuses(
+    name = "loaded_archive_named_by_its_soname_alone_is_refused",
+    check = a_loaded_archive_named_by_its_soname_alone_is_refused,
+    args = [],
+    contains = ["loads libengine.a, a static archive"],
+)
+
+accepts(name = "packed_native_names_are_mopms", check = packed_names_are_mopms, args = [])
+
+accepts(name = "provided_shared_native_supplied_by_natives_is_accepted", check = provided_shared_native_supplied_by_natives_is_accepted, args = [])
+
+refuses(
+    name = "provided_shared_native_without_an_entry_is_refused",
+    check = provided_shared_native_without_an_entry_is_refused,
+    args = [],
+    contains = ["examples/x: [native.sdk] is `provided = true` and shared", "natives = {\"libsdk.so\": \"<target>\"}", "libsdk.so on Linux, libsdk.dylib on macOS"],
 )
 
 # The names of a graph of format 6 (rules/mojo/names.bzl; the checks are in tests/names.bzl, over mopm 0.0.113's real graph in tests/graph6.bzl): a package is
