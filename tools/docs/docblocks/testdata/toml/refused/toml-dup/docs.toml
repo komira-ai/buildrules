@@ -1,0 +1,5 @@
+# `name` defined twice.
+schema = 1
+name = "tierstore"
+summary = "An object store with an S3 API."
+name = "tierstore-again"

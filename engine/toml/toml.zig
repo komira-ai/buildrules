@@ -3,7 +3,8 @@
 //! - this file: the tree (`Value`, `Table`, `Array`, `Datetime`). Nothing in it frees: a tree lives in the allocator it was built with
 //!   (the one `parse`, `put` and `append` were handed), which is meant to be an arena that is freed as a whole.
 //! - parse.zig: `parse`, TOML text to a tree, with its limits (`Options`) and the line, column and class of a failure (`Report`). The tree
-//!   it builds holds the line of every key and of every table (`Table.lines`, `Table.line`), for a reader that names the line of a fault.
+//!   it builds holds the line of every key, of every table and of every element of an array (`Table.lines`, `Table.line`, `Array.lines`),
+//!   for a reader that names the line of a fault.
 //! - emit.zig: `emit`, a tree to canonical TOML (sorted keys, one style), which parses back to an equal tree.
 //!
 //! The tests run the toml-test corpus (toml-lang/toml-test, pinned in PINS.tsv) over both: corpus_test.zig.
@@ -59,11 +60,23 @@ pub const Origin = enum {
 
 pub const Array = struct {
     items: std.ArrayList(Value) = .empty,
+    /// The line of the source each element starts on, from 1, in the order of `items`: an element of an array of tables at its
+    /// `[[header]]`; 0 for an element `append` added by hand.
+    lines: std.ArrayList(u32) = .empty,
     /// Created by `[[header]]`: a later `[[header]]` of the same path appends to it.
     of_tables: bool = false,
 
+    /// Appends `v`; its line is 0 (`appendAt` gives it one).
     pub fn append(self: *Array, gpa: Allocator, v: Value) Allocator.Error!void {
-        try self.items.append(gpa, v);
+        return self.appendAt(gpa, v, 0);
+    }
+
+    /// `append`, with the line of the source the element starts on.
+    pub fn appendAt(self: *Array, gpa: Allocator, v: Value, line: u32) Allocator.Error!void {
+        try self.items.ensureUnusedCapacity(gpa, 1);
+        try self.lines.ensureUnusedCapacity(gpa, 1);
+        self.items.appendAssumeCapacity(v);
+        self.lines.appendAssumeCapacity(line);
     }
 
     pub fn eql(a: *const Array, b: *const Array) bool {

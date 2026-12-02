@@ -1,0 +1,4 @@
+# A backslash and `q` in a basic string: no escape of TOML.
+schema = 1
+name = "tierstore"
+summary = "An object store \q with an S3 API."
