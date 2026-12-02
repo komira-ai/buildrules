@@ -26,7 +26,7 @@ def _pkg(label):
 def _package_problems(q):
     problems = []
     packages = {}
-    for t in q.eval("//... + crates//... + gitcrates//... + toolchains//... + rootcell//..."):
+    for t in q.eval("//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//..."):
         packages[_pkg(t.label)] = True
     both = {}
     for name, owner in [("//ci:no_shell", "ci/BUCK"), ("//tools/scrub:scrub", "tools/scrub/BUCK")]:
@@ -47,7 +47,7 @@ def _package_problems(q):
 
 def _impl(ctx):
     q = ctx.uquery()
-    tree = "(//... + crates//... + gitcrates//...)"
+    tree = "(//... + crates//... + gitcrates//... + docs_consumer//...)"
     problems = _package_problems(q)
 
     for pattern in EXCLUDED:

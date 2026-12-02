@@ -1,0 +1,17 @@
+# The docs tools of buildrules 0.0.0, each pinned by its sha256 and size for every release target. Copy the tables into your pins.toml.
+
+[docblocks]
+version = "0.0.0"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-docblocks-{version}-{platform}"
+
+[docblocks.platform.linux-aarch64]
+sha256 = "ed84a54ba69ab605145ff78d3384d2d97e76b98d3cce5574616a34dc166f6386"
+size = 48704
+
+[docblocks.platform.linux-x86_64]
+sha256 = "68b172c4d0c20dce287d7e16fe17557a4bf9346052c72d3256b505c45a75bad9"
+size = 53192
+
+[docblocks.platform.macos-arm64]
+sha256 = "024910c5ed16c442f739468a788ad26539d9400eb6ffafab393affbbbdf0937a"
+size = 90424

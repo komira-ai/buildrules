@@ -1,9 +1,10 @@
 # tools/docs/docblocks: the docs tool that reads the doc blocks of a package's sources (tools/docs/README.md). So far its skeleton: the flag
 # parser, the refusal report (src/report.zig: JSON of file, line, code and message, sorted, exit 1 when it holds a refusal) and the verbs
-# `manifest`, `links` and `run`, which exit 2 as not implemented, and `selftest-refuse`, which writes one fixed refusal for the tests.
+# `manifest`, `links` and `run`, which exit 2 as not implemented, and `selftest-refuse` and `selftest-pass`, which write a fixed report of one
+# refusal and of none. It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -20,7 +21,7 @@ zig_test(
     zig = _ZIG,
 )
 
-# flags_unknown_refused_exit_2, the rest of the flag grammar's refusals, the verbs, the exact bytes of `selftest-refuse`, writeReport's
+# flags_unknown_refused_exit_2, selftest_pass_writes_an_empty_report_and_exits_0, the rest of the flag grammar's refusals, the verbs, the exact bytes of `selftest-refuse`, writeReport's
 # exits, and every allocation failing on every path.
 zig_test(
     name = "cli_unit",
@@ -40,7 +41,37 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# The built program end to end: selftest_refuse_writes_the_exact_report_and_exits_1, and exit 2 for a verb not implemented yet and for an
+# The executables of a release, one per release target (tools/docs/release.bzl puts each in //cli:release_binaries as `<target>/docblocks`). Each is
+# the zig_exe above for another zig target triple, built on the linux execution platform (zig cross-compiles a program that needs no SDK), behind the
+# same unit tests. The triple of each is written twice on purpose: here, and as the `expect` of its zig_exe_target_test below, so a change to one
+# alone is red. The linux-x86_64 one is the release's own build of the default triple.
+_CROSS = {
+    "linux_x86_64": "x86_64-linux-musl",
+    "linux_aarch64": "aarch64-linux-musl",
+    "macos_arm64": "aarch64-macos",
+}
+
+[
+    zig_exe(
+        name = "docblocks_" + name,
+        exec_compatible_with = LINUX_X86_64,
+        src = "src/main.zig",
+        imports = _SRCS,
+        zig = _ZIG,
+        target = triple,
+        unit_tests = [":cli_unit", ":report_unit", "buildrules//rules/pins:zig_next_version"],
+        visibility = ["PUBLIC"],
+    )
+    for name, triple in _CROSS.items()
+]
+
+zig_exe_target_test(name = "linux_x86_64_is_x86_64_linux_musl", exe = ":docblocks_linux_x86_64", expect = "x86_64-linux-musl", same_tests_as = ":docblocks", visibility = ["PUBLIC"])
+
+zig_exe_target_test(name = "linux_aarch64_is_aarch64_linux_musl", exe = ":docblocks_linux_aarch64", expect = "aarch64-linux-musl", same_tests_as = ":docblocks", visibility = ["PUBLIC"])
+
+zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":docblocks_macos_arm64", expect = "aarch64-macos", same_tests_as = ":docblocks", visibility = ["PUBLIC"])
+
+# The built program end to end: selftest_refuse_writes_the_exact_report_and_exits_1, selftest_pass_writes_an_empty_report_and_exits_0_end_to_end, and exit 2 for a verb not implemented yet and for an
 # unknown flag.
 zig_test(
     name = "docblocks_driver",

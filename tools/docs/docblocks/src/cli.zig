@@ -8,6 +8,10 @@
 //!     docblocks selftest-refuse --report <file>
 //!         Writes to --report the report (report.zig) of one fixed refusal, `selftest_refusal`, prints it as
 //!         `<file>:<line>:<code>: <message>` and exits 1: the report path end to end, for the tests of the tool.
+//!     docblocks selftest-pass --report <file>
+//!         Writes to --report the report of no refusal, `{"refusals":[]}`, prints nothing and exits 0: the same path with nothing found,
+//!         for the tests of the tool and for a build that checks that the docblocks it pins runs where its actions run
+//!         (`docs_check`, rules/docs/defs.bzl).
 //!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused.
 //! Everything goes to stdout.
@@ -28,7 +32,8 @@ pub const Outcome = struct { code: u8, stdout: []const u8 };
 const USAGE = "usage: docblocks manifest\n" ++
     "       docblocks links\n" ++
     "       docblocks run\n" ++
-    "       docblocks selftest-refuse --report FILE\n";
+    "       docblocks selftest-refuse --report FILE\n" ++
+    "       docblocks selftest-pass --report FILE\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docblocks: ", why, "\n", USAGE }) };
@@ -106,6 +111,15 @@ fn selftestRefuse(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) A
     return writeReport(alloc, dir, v[0], &refusals);
 }
 
+fn selftestPass(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const v = switch (try flags(alloc, argv, &.{"report"})) {
+        .values => |v| v,
+        .refused => |o| return o,
+    };
+    var none = [_]report.Refusal{};
+    return writeReport(alloc, dir, v[0], &none);
+}
+
 fn notImplemented(alloc: Allocator, verb: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "docblocks: {s} is not implemented\n", .{verb}) };
 }
@@ -116,5 +130,6 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     const verb = argv[1];
     if (std.mem.eql(u8, verb, "manifest") or std.mem.eql(u8, verb, "links") or std.mem.eql(u8, verb, "run")) return notImplemented(alloc, verb);
     if (std.mem.eql(u8, verb, "selftest-refuse")) return selftestRefuse(alloc, dir, argv);
+    if (std.mem.eql(u8, verb, "selftest-pass")) return selftestPass(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }

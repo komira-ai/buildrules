@@ -8,6 +8,8 @@
   crates = examples/crates
   # A workspace whose dependency is a git repository pinned by commit, built from GitHub's archive of the commit.
   gitcrates = examples/gitcrates
+  # A repository that consumes the docs tools of a release, as a cell of its own with its own target platform (tests/docs_consumer/README.md).
+  docs_consumer = tests/docs_consumer
   # A cell inside the repository whose own configuration has no [buildrules_re] keys (ci/root_keys.bxl).
   rootcell = ci/rootcell
   prelude = prelude
@@ -31,7 +33,7 @@
   name = BUCK
 
 [parser]
-  target_platform_detector_spec = target:buildrules//...->buildrules//platforms:linux_x86_64 target:toolchains//...->buildrules//platforms:linux_x86_64 target:crates//...->buildrules//platforms:linux_x86_64 target:gitcrates//...->buildrules//platforms:linux_x86_64
+  target_platform_detector_spec = target:buildrules//...->buildrules//platforms:linux_x86_64 target:toolchains//...->buildrules//platforms:linux_x86_64 target:crates//...->buildrules//platforms:linux_x86_64 target:gitcrates//...->buildrules//platforms:linux_x86_64 target:docs_consumer//...->docs_consumer//platforms:host
 
 [build]
   execution_platforms = buildrules//platforms/exec:exec
