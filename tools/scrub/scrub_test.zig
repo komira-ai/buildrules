@@ -67,6 +67,20 @@ test "scrub: LICENSE is not scanned for dates (its own text carries one); it is 
     try t.expectEqual(@as(usize, 1), (try hitsOf(a, "LICENSE", "Copyright " ++ name_a ++ "\n")).len);
 }
 
+test "scrub: a licence in any directory, LICENSE or a third-party notice LICENSE-<name>, is not scanned for dates; other names are" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const date = "Version 2.0, January 20" ++ "04\n";
+    for ([_][]const u8{ "LICENSE", "third/party/LICENSE", "starlark/conformance/data/LICENSE-upstream" }) |f| {
+        try t.expectEqual(@as(usize, 0), (try hitsOf(a, f, date)).len);
+    }
+    for ([_][]const u8{ "LICENSE.md", "LICENSES", "docs/LICENSE.txt", "notes-LICENSE-x", "LICENSE-x/README.md" }) |f| {
+        try t.expectEqual(@as(usize, 1), (try hitsOf(a, f, date)).len);
+    }
+    try t.expectEqual(@as(usize, 1), (try hitsOf(a, "data/LICENSE-upstream", "Copyright " ++ name_a ++ "\n")).len);
+}
+
 test "scrub: emails, home paths, private hosts, IP addresses and endpoints" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();

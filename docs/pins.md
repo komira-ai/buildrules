@@ -158,6 +158,12 @@ Left out: `libedit` (only krb5's `bin/ktutil` and `bin/kadmin` link it, read fro
 | tzdata | 2026e | h5d301ff_0 | 119208 | 2b7ca858879f183ce2dcc65b300f48a0133d5430550f35b23d80d405a0788dbf |
 | zstd | 1.5.7 | hb78ec9c_7 | 601301 | 47d682b9f6d6ec9eb1a6e6c3e75ea6273e899e78fb7fc59f81d39745009fbc60 |
 
+## Starlark conformance data
+
+`starlark/conformance/data/PINS.tsv` pins the vendored evaluation scripts of starlark-rust (commit `e275d8a166e664018e99ac8a1adaa2e7b2c51794`),
+their README, the two licence notices and the harness `go.rs` they are read with, one row per file with its sha256 and size.
+`//starlark/conformance:pins_unit` recomputes them; `starlark/README.md` says how to re-pin.
+
 ## Mirrors
 
 `buildrules.url_map` (rules/core/url_map.bzl) replaces the leading part of a download's URL and nothing else: the sha256 and size are still checked, so a mirror
