@@ -1,0 +1,10 @@
+fence-attr-bad.md:3:fence-attr-bad: `verbose` is not an attribute: they are no_run, module, ignore (reason), exit=N, group=NAME and file=PATH
+fence-attr-bad.md:7:fence-attr-bad: `no-run` is not an attribute; write `no_run`
+fence-attr-bad.md:11:fence-attr-bad: `noRun` is not an attribute; write `no_run`
+fence-attr-bad.md:15:fence-attr-bad: `Module` is not an attribute; write `module`
+fence-attr-bad.md:19:fence-attr-bad: `module` is given twice
+fence-attr-bad.md:23:fence-attr-bad: `no_run=1` takes no value
+fence-attr-bad.md:27:fence-attr-bad: `group=a/b`: write group=NAME, NAME of letters, digits, `_`, `.` and `-`
+fence-attr-bad.md:31:fence-attr-bad: `group`: write group=NAME, NAME of letters, digits, `_`, `.` and `-`
+fence-attr-bad.md:35:fence-attr-bad: an output fence is ```output (what the block before it prints) or ```output stderr
+fence-attr-bad.md:39:fence-attr-bad: an output fence is ```output (what the block before it prints) or ```output stderr

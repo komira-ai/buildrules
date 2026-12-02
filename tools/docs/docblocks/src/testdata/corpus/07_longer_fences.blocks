@@ -1,0 +1,11 @@
+fence 3 markdown
+|```sh
+|echo inner
+|```
+fence 9 markdown
+|```sh
+|echo inner too
+|```
+fence 15
+|````
+|not closed by a shorter run
