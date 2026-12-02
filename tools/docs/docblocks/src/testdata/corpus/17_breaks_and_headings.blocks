@@ -1,0 +1,8 @@
+fence 3 sh
+|after setext
+fence 7 sh
+|after a break
+fence 11 sh
+|after atx
+fence 15 sh
+|interrupts the paragraph

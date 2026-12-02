@@ -6,7 +6,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 
 | tool | what it does | where it lives |
 |---|---|---|
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal. Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
 | protodoc | Planned: writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package. | `tools/docs/protodoc/` (not added yet) |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
@@ -18,6 +18,31 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 
 Its verbs: `manifest` (below); `links` and `run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`,
 which writes a report of one fixed refusal and exits 1 and exists for the tool's own tests.
+
+The fence reader `run` is to use is in place, though no verb calls it yet. `src/fence.zig` finds the fenced code blocks of a page as a
+CommonMark reader does, in list items and quotes too, each with the page line of its opening fence. `src/info.zig` reads an info string:
+
+    info = lang *( SP attr )
+    attr = word | word=value | ignore SP (reason)
+
+The words are `no_run`, `module`, `ignore (reason)`, `exit=N`, `group=NAME` and `file=PATH`. `src/page.zig` joins them: it gives each block
+the ```` ```output ```` (stdout) and ```` ```output stderr ```` fences after it (blank lines may come between), and refuses each malformed
+fence with its file and line:
+
+| code | the fence |
+|---|---|
+| `fence-attr-bad` | names an attribute twice, gives a value to a word that takes none, holds a word the grammar does not know, has a `group=` name that is not letters, digits, `_`, `.` and `-`, is not UTF-8, or is an output fence with a word other than `stderr` |
+| `fence-exit-bad` | has an `exit=` that is not a decimal number from 0 to 255 without a leading zero |
+| `fence-file-path` | has a `file=` path that is absolute or holds `..` |
+| `fence-group-single` | names a group no other block of the page is in (checked once every info string of the page parses) |
+| `fence-ignore-reason` | has an `ignore` without a reason in parentheses of 8 to 160 characters |
+| `fence-no-lang` | has no info string, or an attribute where its language should be |
+| `fence-no-run-unsupported` | says `no_run` where the language cannot be checked without running |
+| `fence-output-orphan` | is an output fence with no code block just before it (blank lines may come between), after a block that does not run, or a second one for the same stream of a block |
+| `fence-unclosed` | is never closed |
+| `fence-unknown-lang` | names a language the runner table does not have |
+
+A near miss (`mojo-module`, `noRun`, `Sh`) is refused with what it was probably meant to be.
 
 The report is one line of JSON and a newline:
 

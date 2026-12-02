@@ -1,0 +1,7 @@
+fence-unknown-lang.md:3:fence-unknown-lang: `python` is not a language of the runner table
+fence-unknown-lang.md:7:fence-unknown-lang: `Shell` is not a language of the runner table; write ```shell
+fence-unknown-lang.md:11:fence-unknown-lang: `.shell` is not a language of the runner table; write ```shell
+fence-unknown-lang.md:15:fence-unknown-lang: `shell,no_run` is not a language of the runner table; write ```shell no_run
+fence-unknown-lang.md:19:fence-unknown-lang: `mojo-module` is not a language of the runner table; write ```mojo module
+fence-unknown-lang.md:23:fence-unknown-lang: `Output` is not a language of the runner table; write ```output
+fence-unknown-lang.md:27:fence-unknown-lang: `output-stderr` is not a language of the runner table; write ```output stderr

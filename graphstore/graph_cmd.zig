@@ -4,10 +4,14 @@
 //!    manifest for a later trunk; then the manifest and the head.
 //!  - `check` runs the whole of it on a checkout: Buck2's version, the uquery, the base set, then Buck2's `deps`, `rdeps` and `owner` answers for
 //!    a fixed sample, compared with reads of the tables (verify.zig). It writes Buck2's outputs beside the tables and exits 1 on any difference.
+//!  - `compact` merges one level of a table name into the next in a directory store and writes the replacement manifest and the result
+//!    object (compact.zig, docs/compaction.md). It is the command the compaction job runs; it deletes nothing and does not move the head.
 //!
 //! Buck2 runs through `Io.runner`: `spawn` in the program, a fake in the tests. Exit codes: 0 ok, 1 failed, 2 usage.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const cp = @import("compact.zig");
+const hd = @import("head.zig");
 const os = @import("object_store.zig");
 const mf = @import("manifest.zig");
 const R = @import("reader.zig");
@@ -23,6 +27,8 @@ pub const exit_usage: u8 = 2;
 pub const usage_text =
     \\usage: buildrules graph from-buck2 --uquery FILE --cell CELL --trunk N --out DIR [--base DIGEST] [--repo DIR] [--space SPACE]
     \\       buildrules graph check --buck2 BUCK2 --cell CELL --out DIR [--repo DIR] [--space SPACE] [--trunk N] [--sample N] [--buck2-config KEY=VALUE]...
+    \\       buildrules graph compact --store DIR --level L [--space SPACE] [--at DIGEST] [--table NAME] [--retain DIGEST]...
+    \\                                [--l0-tables N] [--level-bytes N] [--level-ratio N] [--table-bytes N]
     \\
     \\from-buck2  the build graph tables (targets, edges, edges_rev, files) of FILE, the output of
     \\            `buck2 uquery '//...' --output-all-attributes --json`, for the targets of CELL (the repository's root
@@ -33,6 +39,16 @@ pub const usage_text =
     \\            to DIR, and compares deps, rdeps and owner read from the tables with BUCK2's answers for the first
     \\            --sample (default 200) targets and paths; exit 1 on any difference. Each --buck2-config is passed
     \\            to every BUCK2 command as -c KEY=VALUE.
+    \\compact     for the compaction job: merges the tables of level L of one table name in the directory store DIR
+    \\            into level L + 1, and writes the merged tables, a replacement manifest for the same trunk and the
+    \\            result object of the job, each create-only. It deletes nothing and does not move the head.
+    \\            --at: the manifest to compact (default: the head's of SPACE, default main). --table: the name
+    \\            (default: the first of the schema whose level L meets its trigger). --retain: a manifest that
+    \\            must resolve before anything is written; may be given many times. The triggers: level 0 at
+    \\            --l0-tables tables or more (default 8); level L from 1 at more than --level-bytes (default
+    \\            67108864) times --level-ratio (default 10) to the power L bytes. --table-bytes: an output table is
+    \\            closed at that many bytes of keys and values (default 67108864). Prints one line of JSON,
+    \\            {"job":"<hex>","manifest":"<hex>","reused":false}, or {"job":null} when no trigger is met.
     \\
     \\Exit codes: 0 ok, 1 failed, 2 usage.
     \\
@@ -87,6 +103,7 @@ pub fn run(io: Io, argv: []const []const u8) u8 {
     }
     if (std.mem.eql(u8, cmd, "from-buck2")) return fromBuck2(io, argv[1..]);
     if (std.mem.eql(u8, cmd, "check")) return check(io, argv[1..]);
+    if (std.mem.eql(u8, cmd, "compact")) return compact(io, argv[1..]);
     return io.usage("unknown subcommand {s}", .{cmd});
 }
 
@@ -311,5 +328,80 @@ fn check(io: Io, argv: []const []const u8) u8 {
         return io.fail("{s}", .{@errorName(e)});
     io.say("verified: deps {d}/{d} and rdeps {d}/{d} targets, owner {d}/{d} paths", .{ rep.deps_equal, rep.targets, rep.rdeps_equal, rep.targets, rep.owners_equal, rep.paths });
     if (rep.mismatches() != 0) return io.fail("{d} answers of the tables differ from Buck2's", .{rep.mismatches()});
+    return exit_ok;
+}
+
+/// A flag's number that must fit in 32 bits.
+fn number32(io: Io, v: []const u8, name: []const u8) union(enum) { ok: u32, code: u8 } {
+    const n = std.fmt.parseUnsigned(u32, v, 10) catch return .{ .code = io.usage("{s} {s} is not a number below 2^32", .{ name, v }) };
+    return .{ .ok = n };
+}
+
+/// A flag's manifest digest: 64 lowercase hex digits.
+fn digestArg(io: Io, v: []const u8, name: []const u8) union(enum) { ok: mf.Digest, code: u8 } {
+    var d: mf.Digest = undefined;
+    const ok = v.len == 64 and if (std.fmt.hexToBytes(&d, v)) |_| std.mem.eql(u8, &std.fmt.bytesToHex(d, .lower), v) else |_| false;
+    if (!ok) return .{ .code = io.usage("{s} {s} is not a manifest digest (64 lowercase hex digits)", .{ name, v }) };
+    return .{ .ok = d };
+}
+
+fn compact(io: Io, argv: []const []const u8) u8 {
+    const names = [_][]const u8{ "--store", "--level", "--space", "--at", "--table", "--l0-tables", "--level-bytes", "--level-ratio", "--table-bytes" };
+    var vals: [names.len]?[]const u8 = @splat(null);
+    var retained: std.ArrayList([]const u8) = .empty;
+    defer retained.deinit(io.gpa);
+    if (parseFlags(io, argv, &names, &vals, "--retain", &retained)) |code| return code;
+    const store_path = switch (required(io, vals[0], names[0])) {
+        .ok => |x| x,
+        .code => |c| return c,
+    };
+    var cfg = cp.Config{ .level = switch (required(io, vals[1], names[1])) {
+        .ok => |x| switch (number32(io, x, names[1])) {
+            .ok => |n| n,
+            .code => |c| return c,
+        },
+        .code => |c| return c,
+    } };
+    const space = vals[2] orelse "main";
+    if (!mf.validName(space)) return io.usage("--space {s} is not a name", .{space});
+    var at: ?mf.Digest = null;
+    if (vals[3]) |v| at = switch (digestArg(io, v, names[3])) {
+        .ok => |d| d,
+        .code => |c| return c,
+    };
+    cfg.table = vals[4];
+    if (vals[5]) |v| cfg.l0_tables = switch (number32(io, v, names[5])) {
+        .ok => |n| n,
+        .code => |c| return c,
+    };
+    if (vals[6]) |v| cfg.level_bytes = switch (number(io, v, names[6])) {
+        .ok => |n| n,
+        .code => |c| return c,
+    };
+    if (vals[7]) |v| cfg.level_ratio = switch (number(io, v, names[7])) {
+        .ok => |n| n,
+        .code => |c| return c,
+    };
+    if (vals[8]) |v| cfg.table_bytes = switch (number(io, v, names[8])) {
+        .ok => |n| n,
+        .code => |c| return c,
+    };
+    const retain = io.gpa.alloc(mf.Digest, retained.items.len) catch |e| return io.fail("{s}", .{@errorName(e)});
+    defer io.gpa.free(retain);
+    for (retained.items, retain) |v, *d| d.* = switch (digestArg(io, v, "--retain")) {
+        .ok => |x| x,
+        .code => |c| return c,
+    };
+
+    var dir = io.dir.openDir(store_path, .{}) catch |e| return io.fail("cannot open {s}: {s}", .{ store_path, @errorName(e) });
+    defer dir.close();
+    var ds = os.DirStore.init(io.gpa, dir);
+    const from = at orelse (hd.read(io.gpa, ds.store(), space) catch |e| return io.fail("the head of {s}: {s}", .{ space, @errorName(e) })).head.manifest;
+    const outcome = cp.compact(io.gpa, ds.store(), space, from, cfg, retain) catch |e| return io.fail("{s}", .{@errorName(e)});
+    const r = outcome orelse {
+        io.say("{{\"job\":null}}", .{});
+        return exit_ok;
+    };
+    io.say("{{\"job\":\"{x}\",\"manifest\":\"{x}\",\"reused\":{any}}}", .{ r.job[0..], r.manifest[0..], r.reused });
     return exit_ok;
 }
