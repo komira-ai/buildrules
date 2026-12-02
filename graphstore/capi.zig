@@ -15,6 +15,10 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
+const os = @import("object_store.zig");
+const hs = @import("http_store.zig");
+const mf = @import("manifest.zig");
+const rd = @import("reader.zig");
 const hn = @import("handles.zig");
 
 /// The version of the ABI: of the signatures, the code numbers and the ownership rules. It changes only when one of those changes in a way
@@ -127,63 +131,260 @@ pub fn lastError() [*:0]const u8 {
     return last_error.ptr;
 }
 
+/// The bytes `p[0..len]`; a NULL `p` is the empty string when `len` is 0 and refused otherwise.
+fn bytes(p: ?[*]const u8, len: usize) error{BadArgument}![]const u8 {
+    if (len == 0) return "";
+    const q = p orelse return error.BadArgument;
+    return q[0..len];
+}
 
+/// `bytes`, except that a NULL `p` (with `len` 0) is no bytes at all: null.
+fn optionalBytes(p: ?[*]const u8, len: usize) error{BadArgument}!?[]const u8 {
+    if (p == null and len == 0) return null;
+    return try bytes(p, len);
+}
 
+fn out(comptime T: type, p: ?*T) error{BadArgument}!*T {
+    return p orelse error.BadArgument;
+}
 
+fn checkAbi(caller: u32) error{AbiVersion}!void {
+    if (caller != abi_version) return error.AbiVersion;
+}
+
+/// An open store: a directory store or an HTTP store, and the copies of the strings an HTTP store borrows.
+const Store = struct {
+    impl: union(enum) { dir: os.DirStore, http: hs.HttpStore },
+    strings: []u8 = &.{},
+    /// Open readers over this store: while there is one, the store is not closed.
+    readers: usize = 0,
+
+    fn objectStore(s: *Store) os.ObjectStore {
+        return switch (s.impl) {
+            .dir => |*d| d.store(),
+            .http => |*h| h.store(),
+        };
+    }
+
+    fn destroy(s: *Store, gpa: Allocator) void {
+        switch (s.impl) {
+            .dir => |*d| d.root.close(),
+            .http => |*h| h.deinit(),
+        }
+        gpa.free(s.strings);
+        gpa.destroy(s);
+    }
+};
+
+const Reader = struct {
+    graph: rd.GraphReader,
+    store: *Store,
+    /// Open scans of this reader: while there is one, the reader is not closed.
+    scans: usize = 0,
+};
+
+const Scan = struct {
+    rows: rd.Scan,
+    reader: *Reader,
+    /// The copy of the scan's end key (the table iterators compare against it until the scan is closed); null with no end.
+    end: ?[]u8,
+};
 
 /// The library's state: its allocator and its handles. The exported functions use one per process (`global`); a test makes its own.
-/// Not implemented yet: every call answers `GS_E_OTHER` (`Unimplemented`).
 pub const Api = struct {
     gpa: Allocator,
     handles: hn.Handles = .{},
 
+    /// Frees the handle table. Objects whose handles are still open are leaked: close every handle first.
     pub fn deinit(a: *Api) void {
         a.handles.deinit(a.gpa);
     }
 
+    fn handleOf(a: *Api, h: u64, comptime T: type, kind: hn.Kind) error{InvalidHandle}!*T {
+        return @ptrCast(@alignCast(try a.handles.get(h, kind)));
+    }
+
     pub fn storeOpenDir(a: *Api, abi: u32, path: ?[*]const u8, path_len: usize, store: ?*u64) i32 {
-        _ = .{ a, abi, path, path_len, store };
-        return status(error.Unimplemented);
+        return status(a.openDir(abi, path, path_len, store));
+    }
+
+    fn openDir(a: *Api, abi: u32, path: ?[*]const u8, path_len: usize, store: ?*u64) anyerror!Code {
+        try checkAbi(abi);
+        const o = try out(u64, store);
+        var dir = try std.fs.cwd().openDir(try bytes(path, path_len), .{});
+        errdefer dir.close();
+        const s = try a.gpa.create(Store);
+        errdefer a.gpa.destroy(s);
+        s.* = .{ .impl = .{ .dir = os.DirStore.init(a.gpa, dir) } };
+        o.* = try a.handles.add(a.gpa, .store, s);
+        return .ok;
     }
 
     pub fn storeOpenHttp(a: *Api, abi: u32, args: [5]?[*]const u8, lens: [5]usize, store: ?*u64) i32 {
-        _ = .{ a, abi, args, lens, store };
-        return status(error.Unimplemented);
+        return status(a.openHttp(abi, args, lens, store));
+    }
+
+    fn openHttp(a: *Api, abi: u32, args: [5]?[*]const u8, lens: [5]usize, store: ?*u64) anyerror!Code {
+        try checkAbi(abi);
+        const o = try out(u64, store);
+        var parts: [5][]const u8 = undefined;
+        var total: usize = 0;
+        for (&parts, args, lens) |*p, ptr, len| {
+            p.* = try bytes(ptr, len);
+            total += len;
+        }
+        // Credentials are a key id and a secret, both or neither; a region without them would sign nothing.
+        const signed = parts[2].len != 0;
+        if (signed != (parts[3].len != 0) or (!signed and parts[4].len != 0)) return error.BadCredentials;
+        const buf = try a.gpa.alloc(u8, total);
+        errdefer a.gpa.free(buf);
+        var at: usize = 0;
+        for (&parts) |*p| {
+            @memcpy(buf[at..][0..p.len], p.*);
+            p.* = buf[at..][0..p.len];
+            at += p.len;
+        }
+        var creds = hs.Credentials{ .access_key_id = parts[2], .secret_access_key = parts[3] };
+        if (parts[4].len != 0) creds.region = parts[4];
+        var http = try hs.HttpStore.init(a.gpa, .{ .endpoint = parts[0], .bucket = parts[1], .credentials = if (signed) creds else null });
+        errdefer http.deinit();
+        const s = try a.gpa.create(Store);
+        errdefer a.gpa.destroy(s);
+        s.* = .{ .impl = .{ .http = http }, .strings = buf };
+        o.* = try a.handles.add(a.gpa, .store, s);
+        return .ok;
     }
 
     pub fn openHead(a: *Api, store: u64, space: ?[*]const u8, space_len: usize, reader: ?*u64) i32 {
-        _ = .{ a, store, space, space_len, reader };
-        return status(error.Unimplemented);
+        return status(a.openReader(store, space, space_len, null, reader));
     }
 
     pub fn openAtDigest(a: *Api, store: u64, space: ?[*]const u8, space_len: usize, digest: ?*const [32]u8, reader: ?*u64) i32 {
-        _ = .{ a, store, space, space_len, digest, reader };
-        return status(error.Unimplemented);
+        const d = digest orelse return status(error.BadArgument);
+        return status(a.openReader(store, space, space_len, d, reader));
+    }
+
+    fn openReader(a: *Api, store: u64, space: ?[*]const u8, space_len: usize, digest: ?*const [32]u8, reader: ?*u64) anyerror!Code {
+        const o = try out(u64, reader);
+        const sp = try bytes(space, space_len);
+        const s = try a.handleOf(store, Store, .store);
+        const at: rd.At = if (digest) |d| .{ .manifest = d.* } else .head;
+        var graph = try rd.GraphReader.open(a.gpa, s.objectStore(), sp, at);
+        errdefer graph.deinit();
+        const r = try a.gpa.create(Reader);
+        errdefer a.gpa.destroy(r);
+        r.* = .{ .graph = graph, .store = s };
+        o.* = try a.handles.add(a.gpa, .reader, r);
+        s.readers += 1;
+        return .ok;
     }
 
     pub fn readerDigest(a: *Api, reader: u64, digest: ?*[32]u8) i32 {
-        _ = .{ a, reader, digest };
-        return status(error.Unimplemented);
+        return status(a.digestOf(reader, digest));
+    }
+
+    fn digestOf(a: *Api, reader: u64, digest: ?*[32]u8) anyerror!Code {
+        const o = try out([32]u8, digest);
+        o.* = (try a.handleOf(reader, Reader, .reader)).graph.digest;
+        return .ok;
     }
 
     pub fn get(a: *Api, reader: u64, table: ?[*]const u8, table_len: usize, key: ?[*]const u8, key_len: usize, value: ?*?[*]const u8, value_len: ?*usize) i32 {
-        _ = .{ a, reader, table, table_len, key, key_len, value, value_len };
-        return status(error.Unimplemented);
+        return status(a.getRow(reader, table, table_len, key, key_len, value, value_len));
+    }
+
+    fn getRow(a: *Api, reader: u64, table: ?[*]const u8, table_len: usize, key: ?[*]const u8, key_len: usize, value: ?*?[*]const u8, value_len: ?*usize) anyerror!Code {
+        const vp = try out(?[*]const u8, value);
+        const lp = try out(usize, value_len);
+        const name = try bytes(table, table_len);
+        const k = try bytes(key, key_len);
+        const r = try a.handleOf(reader, Reader, .reader);
+        const v = (try r.graph.get(name, k)) orelse {
+            vp.* = null;
+            lp.* = 0;
+            return .no_row;
+        };
+        vp.* = v.ptr;
+        lp.* = v.len;
+        return .ok;
     }
 
     pub fn scan(a: *Api, reader: u64, table: ?[*]const u8, table_len: usize, start: ?[*]const u8, start_len: usize, end: ?[*]const u8, end_len: usize, rows: ?*u64) i32 {
-        _ = .{ a, reader, table, table_len, start, start_len, end, end_len, rows };
-        return status(error.Unimplemented);
+        return status(a.openScan(reader, table, table_len, start, start_len, end, end_len, rows));
+    }
+
+    fn openScan(a: *Api, reader: u64, table: ?[*]const u8, table_len: usize, start: ?[*]const u8, start_len: usize, end: ?[*]const u8, end_len: usize, rows: ?*u64) anyerror!Code {
+        const o = try out(u64, rows);
+        const name = try bytes(table, table_len);
+        const from = try bytes(start, start_len);
+        const to = try optionalBytes(end, end_len);
+        const r = try a.handleOf(reader, Reader, .reader);
+        const s = try a.gpa.create(Scan);
+        errdefer a.gpa.destroy(s);
+        const end_copy: ?[]u8 = if (to) |e| try a.gpa.dupe(u8, e) else null;
+        errdefer if (end_copy) |e| a.gpa.free(e);
+        s.* = .{ .rows = try r.graph.scan(name, from, end_copy), .reader = r, .end = end_copy };
+        errdefer s.rows.deinit();
+        o.* = try a.handles.add(a.gpa, .scan, s);
+        r.scans += 1;
+        return .ok;
     }
 
     pub fn scanNext(a: *Api, rows: u64, key: ?*?[*]const u8, key_len: ?*usize, value: ?*?[*]const u8, value_len: ?*usize) i32 {
-        _ = .{ a, rows, key, key_len, value, value_len };
-        return status(error.Unimplemented);
+        return status(a.nextRow(rows, key, key_len, value, value_len));
+    }
+
+    fn nextRow(a: *Api, rows: u64, key: ?*?[*]const u8, key_len: ?*usize, value: ?*?[*]const u8, value_len: ?*usize) anyerror!Code {
+        const kp = try out(?[*]const u8, key);
+        const klp = try out(usize, key_len);
+        const vp = try out(?[*]const u8, value);
+        const vlp = try out(usize, value_len);
+        const s = try a.handleOf(rows, Scan, .scan);
+        const e = (try s.rows.next()) orelse {
+            kp.* = null;
+            klp.* = 0;
+            vp.* = null;
+            vlp.* = 0;
+            return .end;
+        };
+        kp.* = e.key.ptr;
+        klp.* = e.key.len;
+        vp.* = e.value.ptr;
+        vlp.* = e.value.len;
+        return .ok;
     }
 
     pub fn close(a: *Api, handle: u64) i32 {
-        _ = .{ a, handle };
-        return status(error.Unimplemented);
+        return status(a.closeHandle(handle));
+    }
+
+    fn closeHandle(a: *Api, handle: u64) anyerror!Code {
+        const e = try a.handles.lookup(handle);
+        switch (e.kind) {
+            .store => {
+                const s: *Store = @ptrCast(@alignCast(e.ptr));
+                if (s.readers != 0) return error.InUse;
+                a.handles.remove(handle);
+                s.destroy(a.gpa);
+            },
+            .reader => {
+                const r: *Reader = @ptrCast(@alignCast(e.ptr));
+                if (r.scans != 0) return error.InUse;
+                a.handles.remove(handle);
+                r.store.readers -= 1;
+                r.graph.deinit();
+                a.gpa.destroy(r);
+            },
+            .scan => {
+                const s: *Scan = @ptrCast(@alignCast(e.ptr));
+                a.handles.remove(handle);
+                s.reader.scans -= 1;
+                s.rows.deinit();
+                if (s.end) |x| a.gpa.free(x);
+                a.gpa.destroy(s);
+            },
+        }
+        return .ok;
     }
 };
 
