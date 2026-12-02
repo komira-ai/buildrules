@@ -1,0 +1,160 @@
+# The build graph tables
+
+A repository's build graph as four graph tables ([table-format.md](table-format.md)) in a space of an object store
+([manifest-and-head.md](manifest-and-head.md)): `targets`, `edges`, `edges_rev` and `files`. Their first producer reads Buck2's graph of one
+commit (`from_buck2.zig`); `buildrules graph` writes them and checks them against Buck2 (`graph_cmd.zig`). The layouts are in
+`graph_tables.zig`, the verifier in `verify.zig`.
+
+## Where the rows come from
+
+The producer reads the output of one query, run in the root of the checkout:
+
+```
+buck2 uquery --output-all-attributes --json '//...'
+```
+
+with the buck2 release `tools/buck2` pins (2026-09-15; `buck2 --version` prints `buck2 2026-09-14-6507dd157a6f81a810c48583edf1758dd0c337c5`).
+`//...` is every target of the root cell; `--output-all-attributes` gives every attribute of each, after the configuration-free resolution
+of `uquery` (a `select` keeps all its branches), and `--json` makes it one JSON object: label -> attributes. Buck2 adds its own attributes,
+named `buck.*`; the producer reads two of them:
+
+| attribute | what it is | read as |
+|---|---|---|
+| the key | the target's label, `cell//package:name` | `targets.label`; a target of a cell other than `--cell` is left out |
+| `buck.type` | the rule type, as `rule_name` | `targets.kind` |
+| `buck.deps` | every dependency of the target that `deps()` and `rdeps()` follow (declared deps, exec deps, toolchain deps, transition and plugin deps) | `targets.deps`, one `edges` and one `edges_rev` row each |
+| any other attribute | the rule's own attributes (`srcs`, `test_srcs`, `src`, `data`, `imports`, ...) | each string that is a source file of the target, at any depth (lists, dicts, dict keys): `targets.srcs` and a `files` row |
+
+A string is a source file of a target in package `pkg` of cell `cell` when it is `cell//pkg/relative` (`cell///relative` in the root
+package), the way Buck2 prints a source path; its path in the repository is `pkg/relative`. A label (`:` in it), a pattern (`...`), a path of
+another package or cell, and the strings of `visibility` and `within_view` are not source files. This is the same set `buck2 uquery
+'owner(path)'` reads: every attribute of the target that holds a source path.
+
+An attribute that holds no source path of the target changes nothing in the tables, whatever its name or type: a later Buck2 that adds
+one of its own (`buck.*`) or a rule attribute of any other kind leaves every byte as it was. A new rule attribute that does hold a source path
+of the target adds that path, as `owner()` would. A target whose attributes are
+not an object, that has no `buck.type` string or no `buck.deps` list, or whose `buck.deps` holds something that is not a label, is refused by
+name (`BadUquery`, `MissingAttribute`, `BadLabel`), with the label in the message.
+
+## Keys and values
+
+Every key component is an h64 (`keys.zig`: the first 8 bytes of SHA-256) of a label or a path, or one byte. Every value starts with the
+version byte `0x00` (a tombstone is the one byte `0xFF`, [table-format.md](table-format.md)), then its fields in order:
+
+- a string is a varint (LEB128, as the table format's) length, then that many bytes;
+- a list is a varint count, then that many strings;
+- a digest is 32 bytes;
+- a count is a varint.
+
+A reader reads the fields it knows and ignores any bytes after them; a value whose first byte is not `0x00` is refused
+(`error.UnknownRowVersion`), and one that ends inside a field is `error.BadRow`.
+
+### targets
+
+| | bytes | from |
+|---|---|---|
+| key | `h64(label)` (8) | the label |
+| value | `0x00` | |
+| | label (string) | the label |
+| | kind (string) | `buck.type` |
+| | deps (list) | `buck.deps`, sorted, each once |
+| | srcs (list) | the target's source files (paths from the repository root), sorted, each once |
+
+### edges and edges_rev
+
+| | `edges` | `edges_rev` |
+|---|---|---|
+| key | `kind` (1) ‖ `h64(src)` (8) ‖ `h64(dst)` (8) | `kind` (1) ‖ `h64(dst)` (8) ‖ `h64(src)` (8) |
+| value | `0x00`, then the label of `dst` (string) | `0x00`, then the label of `src` (string) |
+
+`src` is the target, `dst` an entry of its `buck.deps`. `kind` is `0x01`, an entry of `buck.deps`, the only kind today. The deps of a target
+are one scan of `edges` over the prefix `0x01 ‖ h64(src)`; its rdeps one scan of `edges_rev` over `0x01 ‖ h64(dst)`. The value names the
+other end, so the scan needs no second read, and a dependency in another cell (which has no `targets` row) is still named.
+
+### files
+
+| | bytes | from |
+|---|---|---|
+| key | `h64(path)` (8) | the path from the repository root |
+| value | `0x00` | |
+| | path (string) | |
+| | owners (list) | the label of every target with the path among its sources, sorted |
+| | language (string) | the extension, by the table below; empty when the table does not have it |
+| | state (1 byte) | `0x00` a file, `0x01` a directory, `0x02` absent from the checkout |
+| | sha256 (32) | the file's SHA-256 in the checkout; 32 zero bytes for a directory or an absent path |
+| | symbols (count) | `0`: no symbol indexer fills it yet |
+
+A path can be owned by several targets (Buck2's `owner()` answers all of them), so the row holds the list. The language comes from the
+extension, case included:
+
+| extension | language |
+|---|---|
+| `bxl`, `bzl`, `star` | `starlark` |
+| `c`, `h` | `c` |
+| `cc`, `cpp`, `cxx`, `hpp` | `cpp` |
+| `cjs`, `js`, `mjs` | `javascript` |
+| `go` | `go` |
+| `java` | `java` |
+| `json` | `json` |
+| `md` | `markdown` |
+| `mojo`, `🔥` | `mojo` |
+| `proto` | `protobuf` |
+| `py` | `python` |
+| `rs` | `rust` |
+| `toml` | `toml` |
+| `ts`, `tsx` | `typescript` |
+| `txt` | `text` |
+| `yaml`, `yml` | `yaml` |
+| `zig` | `zig` |
+
+Two different labels, or two different paths, with one h64 are refused (`error.HashCollision`, naming both and the h64): a key names one
+thing, and no table is written.
+
+## The manifest
+
+The four tables of a trunk are written as one manifest ([manifest-and-head.md](manifest-and-head.md)) with the schema
+
+```json
+{"edges":1,"edges_rev":1,"files":1,"targets":1}
+```
+
+A table is stored under `cas/l/<sha256 of its bytes>`, written create-only (a table already there has these bytes). A table that would have
+no row is not written, and the manifest does not list it.
+
+- **Base** (`from-buck2` without `--base`): each table at level 1, kind `base`; the manifest has no parent.
+- **Delta** (`--base DIGEST`): the graph the base manifest reads (its own deltas included) is compared with the new one, table by table, in
+  key order. A row whose key is new or whose value changed is written; a key that is gone gets a tombstone. Each table with a change gets one
+  delta at level 0; the manifest lists the deltas, then every table of the base, and names the base and its trunk as its parent. The delta's
+  trunk must be the one after the base's (`error.TrunkOrder`: the head moves one trunk at a time, so the base is the head) and the base must list the four tables at version 1 (`error.BaseSchema`).
+
+Then the head of the space moves to the manifest (`head.advance`: one trunk forward, or the same manifest again).
+
+The same uquery output and checkout give the same bytes: rows are sorted by key, values hold sorted lists, and nothing depends on time, on the
+order of the JSON object, or on the order of a hash map. A base read at trunk N and a base plus a delta read at trunk N hold the same rows.
+
+## Verifying
+
+`buildrules graph check` runs the query, writes the base set, and compares three reads of the tables with Buck2's own answers, for a fixed
+sample: the first `--sample` targets of `targets` and the first `--sample` paths of `files`, in key order (by h64, so spread over the graph).
+
+| read of the tables | Buck2's answer | equal when |
+|---|---|---|
+| the labels of the `edges` of X | `buck2 uquery --json 'deps(%s, 1)' X...` | the same set, X itself left out |
+| the labels of the `edges_rev` of X | `buck2 uquery --json 'rdeps(//..., %s, 1)' X...` | the same set, X itself left out |
+| the owners in the `files` row of P | `buck2 uquery --json 'owner(%s)' P...` | the same set |
+
+Each is one multi-query over the whole sample; its output is an object from each argument to its labels. An argument Buck2 answered with an
+error (`{"$error": ...}`) fails the check. Every difference is one line on standard error, `deps X: missing a b; extra c`, and the command
+exits 1 when there is any. Buck2's outputs are written beside the tables, to `DIR/buck2/` (`uquery.json`, `deps.json`, `rdeps.json`,
+`owner.json`).
+
+## The command
+
+```
+buildrules graph from-buck2 --uquery FILE --cell CELL --trunk N --out DIR [--base DIGEST] [--repo DIR] [--space SPACE]
+buildrules graph check --buck2 BUCK2 --cell CELL --out DIR [--repo DIR] [--space SPACE] [--trunk N] [--sample N] [--buck2-config KEY=VALUE]...
+```
+
+`DIR` is a directory store (`DirStore`); `--repo` is the checkout the digests are read from (default `.`); `--space` the graph's name
+(default `main`). `from-buck2` prints the manifest's digest, the trunk, the size of the graph and the rows and tombstones of each table
+written. Exit codes: 0 ok, 1 failed, 2 usage.
