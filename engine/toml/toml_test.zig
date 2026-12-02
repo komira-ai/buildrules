@@ -1,6 +1,8 @@
-const std = @import("std");
-const module = @import("toml.zig");
+//! The tests of the `toml` module, one file each: the parser (parse_test.zig), the writer and the tree (emit_test.zig), and the toml-test
+//! corpus over both (corpus_test.zig).
 
-test "toml: the module answers to the name engine/modules.bzl lists it by" {
-    try std.testing.expectEqualStrings("toml", module.name());
+test {
+    _ = @import("parse_test.zig");
+    _ = @import("emit_test.zig");
+    _ = @import("corpus_test.zig");
 }
