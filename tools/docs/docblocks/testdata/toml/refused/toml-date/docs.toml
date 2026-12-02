@@ -1,0 +1,4 @@
+# A date: TOML has them, a docs.toml has none.
+schema = 1
+name = "tierstore"
+updated = 2026-12-02

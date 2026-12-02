@@ -7,6 +7,8 @@
 //!
 //! Date-time values are kept as text with their kind (toml.zig, `Datetime`), after the text is checked: the fields are in range and the day
 //! exists in its month.
+//!
+//! `parseLines` parses as `parse` does and also records the line of every key and value of the tree (lines.zig, `Lines`).
 
 const std = @import("std");
 const tree = @import("toml.zig");
@@ -16,6 +18,7 @@ const Table = tree.Table;
 const Array = tree.Array;
 const Datetime = tree.Datetime;
 const Origin = tree.Origin;
+const Lines = @import("lines.zig").Lines;
 
 pub const Options = struct {
     /// How deep tables and arrays may nest. The root table is at depth 0; a table or an array is one deeper than the table or array that
@@ -94,13 +97,25 @@ pub const Error = error{ OutOfMemory, InvalidToml };
 /// Parses `src` into a tree allocated from `arena` and returns its root. `report` is reset, then holds the steps taken and, after
 /// `error.InvalidToml`, the failure. The tree does not refer to `src`.
 pub fn parse(arena: Allocator, src: []const u8, options: Options, report: *Report) Error!*Table {
+    return run(arena, src, options, report, null);
+}
+
+/// As `parse`, and `lines` is reset, then holds the line of every key and value of the tree it returns (lines.zig), allocated from
+/// `arena` too. After a failure its records are of no use.
+pub fn parseLines(arena: Allocator, src: []const u8, options: Options, report: *Report, lines: *Lines) Error!*Table {
+    lines.* = .{};
+    return run(arena, src, options, report, lines);
+}
+
+fn run(arena: Allocator, src: []const u8, options: Options, report: *Report, lines: ?*Lines) Error!*Table {
     report.* = .{};
     if (src.len > options.max_bytes) return failAt(report, src, .too_large, 0);
     if (firstInvalidUtf8(src)) |at| return failAt(report, src, .invalid_utf8, at);
     report.steps += src.len;
+    if (lines) |l| l.* = try Lines.index(arena, src);
     const root = try arena.create(Table);
     root.* = .{};
-    var p: Parser = .{ .a = arena, .src = src, .opts = options, .report = report, .root = root, .current = root };
+    var p: Parser = .{ .a = arena, .src = src, .opts = options, .report = report, .root = root, .current = root, .lines = lines };
     try p.document();
     return root;
 }
@@ -161,6 +176,18 @@ const Parser = struct {
     /// The table the key/value pairs of the current section go to: the root, or the table of the last header.
     current: *Table,
     depth: u32 = 0,
+    /// Where the line of each key and value goes (`parseLines`), or null.
+    lines: ?*Lines = null,
+
+    /// Records the line of the key `table` was just given, at `key_at`, and of its value, at `value_at`, when lines are recorded.
+    fn markKey(p: *Parser, table: *const Table, key_at: usize, value_at: usize) Allocator.Error!void {
+        if (p.lines) |l| try l.addKey(p.a, table, key_at, value_at);
+    }
+
+    /// Records the line of the element `arr` was just given, at `at`, when lines are recorded.
+    fn markElement(p: *Parser, arr: *const Array, at: usize) Allocator.Error!void {
+        if (p.lines) |l| try l.addElement(p.a, arr, at);
+    }
 
     fn fail(p: *Parser, class: Class, at: usize) error{InvalidToml} {
         return failAt(p.report, p.src, class, at);
@@ -289,10 +316,12 @@ const Parser = struct {
         return p.a.dupe(u8, p.src[start..p.pos]);
     }
 
-    fn newTable(p: *Parser, parent: *Table, name: []const u8, origin: Origin) Allocator.Error!*Table {
+    /// A new table under `name` in `parent`, the key at offset `at`.
+    fn newTable(p: *Parser, parent: *Table, name: []const u8, origin: Origin, at: usize) Allocator.Error!*Table {
         const t = try p.a.create(Table);
         t.* = .{ .origin = origin };
         _ = try parent.put(p.a, name, .{ .table = t });
+        try p.markKey(parent, at, at);
         return t;
     }
 
@@ -329,11 +358,14 @@ const Parser = struct {
                 };
                 if (!arr.of_tables) return p.fail(.duplicate_key, last.at);
                 try arr.append(p.a, .{ .table = elem });
+                try p.markElement(arr, last.at);
             } else {
                 const arr = try p.a.create(Array);
                 arr.* = .{ .of_tables = true };
                 try arr.append(p.a, .{ .table = elem });
+                try p.markElement(arr, last.at);
                 _ = try t.put(p.a, last.name, .{ .array = arr });
+                try p.markKey(t, last.at, last.at);
             }
             p.current = elem;
         } else if (t.get(last.name)) |existing| {
@@ -343,9 +375,10 @@ const Parser = struct {
             };
             if (child.origin != .implicit) return p.fail(.table_redefined, last.at);
             child.origin = .header;
+            if (p.lines) |l| l.define(t, last.name, last.at);
             p.current = child;
         } else {
-            p.current = try p.newTable(t, last.name, .header);
+            p.current = try p.newTable(t, last.name, .header, last.at);
         }
         p.depth = depth;
     }
@@ -354,7 +387,7 @@ const Parser = struct {
     /// of tables it names.
     fn headerParent(p: *Parser, t: *Table, part: KeyPart, depth: *u32) Error!*Table {
         depth.* += 1;
-        const existing = t.get(part.name) orelse return p.newTable(t, part.name, .implicit);
+        const existing = t.get(part.name) orelse return p.newTable(t, part.name, .implicit, part.at);
         switch (existing) {
             .table => |child| {
                 if (child.origin == .inline_table) return p.fail(.table_redefined, part.at);
@@ -392,11 +425,13 @@ const Parser = struct {
                 if (child.origin != .dotted) return p.fail(.table_redefined, part.at);
                 t = child;
             } else {
-                t = try p.newTable(t, part.name, .dotted);
+                t = try p.newTable(t, part.name, .dotted, part.at);
             }
         }
+        const value_at = p.pos;
         const v = try p.value(depth);
         if (!try t.put(p.a, last.name, v)) return p.fail(.duplicate_key, last.at);
+        try p.markKey(t, last.at, value_at);
     }
 
     /// A value held by a table or array at `depth`.
@@ -429,7 +464,9 @@ const Parser = struct {
         while (true) {
             try p.skipBlank();
             if ((p.peek() orelse 0) == ']') break;
+            const at = p.pos;
             try arr.append(p.a, try p.value(depth));
+            try p.markElement(arr, at);
             try p.skipBlank();
             const c = p.peek() orelse 0;
             if (c == ']') break;

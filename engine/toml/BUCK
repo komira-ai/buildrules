@@ -27,6 +27,7 @@ toml_test_corpus(
 engine_module(
     srcs = [
         "emit.zig",
+        "lines.zig",
         "parse.zig",
     ],
     test_srcs = [
@@ -34,10 +35,13 @@ engine_module(
         "corpus_test.zig",
         "emit_test.zig",
         "exclusions.tsv",
+        "lines_test.zig",
         "parse_test.zig",
     ],
     data = {
         "toml-test": ":toml-test",
         "toml-test.tar.gz": ":toml-test.tar.gz",
     },
+    # docblocks reads docs.toml through this parser (tools/docs/README.md).
+    visibility = ["//tools/docs/docblocks:"],
 )

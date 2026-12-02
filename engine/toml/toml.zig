@@ -2,7 +2,9 @@
 //!
 //! - this file: the tree (`Value`, `Table`, `Array`, `Datetime`). Nothing in it frees: a tree lives in the allocator it was built with
 //!   (the one `parse`, `put` and `append` were handed), which is meant to be an arena that is freed as a whole.
-//! - parse.zig: `parse`, TOML text to a tree, with its limits (`Options`) and the line, column and class of a failure (`Report`).
+//! - parse.zig: `parse`, TOML text to a tree, with its limits (`Options`) and the line, column and class of a failure (`Report`); and
+//!   `parseLines`, which also records where each key and value stands.
+//! - lines.zig: `Lines`, the line of every key and value of a tree `parseLines` returned.
 //! - emit.zig: `emit`, a tree to canonical TOML (sorted keys, one style), which parses back to an equal tree.
 //!
 //! The tests run the toml-test corpus (toml-lang/toml-test, pinned in PINS.tsv) over both: corpus_test.zig.
@@ -122,6 +124,12 @@ pub const Failure = parser.Failure;
 pub const Report = parser.Report;
 pub const Error = parser.Error;
 pub const parse = parser.parse;
+pub const parseLines = parser.parseLines;
+
+const lines = @import("lines.zig");
+
+pub const Lines = lines.Lines;
+pub const Place = lines.Place;
 
 pub const EmitError = emitter.Error;
 pub const emit = emitter.emit;
