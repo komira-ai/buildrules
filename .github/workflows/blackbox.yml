@@ -63,9 +63,9 @@ jobs:
       # The release pinned in tools/buck2 (the digest is the sha256 of the .zst); ci/blackbox_check.zig compares both.
       # One command a step: download, check, decompress, make executable.
       - name: Download buck2
-        run: curl --fail --silent --show-error --location --retry 3 --output buck2.zst https://github.com/facebook/buck2/releases/download/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst
+        run: curl --fail --silent --show-error --location --retry 3 --output buck2.zst https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-gnu.zst
       - name: buck2 is the pinned release
-        run: test "$(sha256sum buck2.zst)" = "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89  buck2.zst"
+        run: test "$(sha256sum buck2.zst)" = "51d209f834c3509bc83024bf4ede62cd907135e7b289b29ed69d763dcde67b04  buck2.zst"
       - name: Decompress buck2
         run: zstd --decompress --quiet buck2.zst -o buck2
       - name: Make buck2 executable
