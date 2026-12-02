@@ -1,0 +1,2 @@
+# The coverage of ci/docs_check.zig and ci/engine_names_check.zig (//ci:engine_coverage), lines only: zig 0.12 has no block counters.
+lines 99.00
