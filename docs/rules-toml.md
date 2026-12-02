@@ -1,0 +1,294 @@
+# RULES.toml
+
+`RULES.toml` is one file at the root of a repository. It tells the build engine where the cells are, which platforms and toolchains to use,
+and which configuration keys a build can read. It replaces the sections of `.buckconfig`.
+
+The engine reads the file with `engine/rules_toml` (`load.zig`). It refuses a file that has a fault. The error gives the file, the line
+and the key of the fault. For a fault in an item of an array, the line is the line of the key of the array. For a fault in the TOML syntax,
+the error gives the file and the line only.
+
+This page gives the shape of each key. `engine/rules_toml` checks the shape. This page also gives the meaning of each key. The modules of
+the engine that use a key follow that meaning.
+
+The tests of `engine/rules_toml` read this page. Each `toml` block on this page must load with no error.
+
+## The sections
+
+The file has these keys at the top level. All of them are optional. The engine refuses a key that is not on this list.
+
+| key | TOML type | what it holds |
+|---|---|---|
+| `build_file_name` | string | the name of the build file of a package: `RULES` (the default) or `BUCK` |
+| `globals` | string | the path of one `.bzl` file; each build file can use what it exports |
+| `ignore` | array of strings | the paths that the engine does not read |
+| `execution_platforms` | array of strings | the platforms that can run actions, by their names in `[platforms]` |
+| `cells` | table | each cell: its name and its path |
+| `external_cells` | table of tables | each cell that comes from another git repository, pinned |
+| `cell_aliases` | table | other names for cells |
+| `platforms` | table | each platform: its name and its target |
+| `toolchains` | table | each toolchain: its name and its target |
+| `config` | table of tables | each configuration key: its type, its default and its documentation |
+| `platform_detectors` | array of tables | which platform a package gets, by its path |
+
+Put all keys of the top level before the first table. For example, write `build_file_name`, `globals`, `ignore` and
+`execution_platforms` before `[cells]`.
+
+A name contains only the letters `A` to `Z` and `a` to `z`, the digits, `_` and `-`. This rule applies to the names of cells, external
+cells, cell aliases, platforms, toolchains and configuration keys.
+
+A path is relative to the root of the repository. It uses `/` between its parts. It has no empty part, no `.` part and no `..` part. The
+root of the repository is `.`.
+
+## A complete example
+
+```toml
+build_file_name = "RULES"
+globals = "rules/globals.bzl"
+ignore = ["third_party/big", "out"]
+execution_platforms = ["linux-x86_64"]
+
+[cells]
+root = "."
+prelude = "prelude"
+rules = "rules"
+
+[external_cells.zlib]
+git = "https://github.com/example/zlib.git"
+commit = "0123456789abcdef0123456789abcdef01234567"
+sha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+
+[cell_aliases]
+config = "prelude"
+cfg = "config"
+
+[platforms]
+linux-x86_64 = "root//platforms:linux-x86_64"
+linux-arm64 = "root//platforms:linux-arm64"
+macos-arm64 = "root//platforms:macos-arm64"
+
+[toolchains]
+zig = "root//toolchains:zig"
+cxx = "root//toolchains:cxx"
+
+[config.opt_level]
+type = "string"
+default = "2"
+doc = "The optimization level that C and C++ compiles use."
+
+[config.jobs]
+type = "int"
+default = 8
+doc = "The number of link actions that can run at one time."
+
+[config.strip]
+type = "bool"
+default = false
+doc = "Remove the debug symbols from release binaries."
+
+[config.warnings]
+type = "list"
+default = ["-Wall", "-Wextra"]
+doc = "The warning flags of each C and C++ compile."
+
+[[platform_detectors]]
+path = "mobile/arm"
+platform = "linux-arm64"
+
+[[platform_detectors]]
+path = "."
+platform = "linux-x86_64"
+```
+
+## build_file_name
+
+`build_file_name` is the name of the build file in each package. The value is `RULES` or `BUCK`. The default is `RULES`. The engine
+accepts `BUCK` because the two build systems run side by side for some time. The engine refuses all other values.
+
+```toml
+build_file_name = "BUCK"
+```
+
+## globals
+
+`globals` is the path of one `.bzl` file. The path ends with `.bzl`. Each build file can use the symbols that this file exports, with no
+`load()`.
+
+```toml
+globals = "rules/globals.bzl"
+```
+
+## ignore
+
+`ignore` is an array of paths. The engine does not read files below these paths.
+
+```toml
+ignore = ["node_modules", "third_party/big"]
+```
+
+## cells
+
+`[cells]` gives the name and the path of each cell. Two cells must not have the same path. A cell can be inside the directory of another
+cell.
+
+```toml
+[cells]
+root = "."
+prelude = "prelude"
+```
+
+## external_cells
+
+`[external_cells.<name>]` gives a cell that comes from another git repository. It has three keys. All three are necessary:
+
+- `git`: the URL of the repository.
+- `commit`: the commit, as 40 lowercase hexadecimal digits. A branch or a tag is not a commit.
+- `sha256`: the SHA-256 of the tree of that commit after it is unpacked, as 64 lowercase hexadecimal digits.
+
+The engine refuses an external cell that has no commit or no `sha256`. Without them, two builds can get different files for one cell.
+
+An external cell must not have the name of a cell.
+
+The commit and the `sha256` in the examples on this page are placeholders. They do not identify a real commit.
+
+```toml
+[external_cells.zlib]
+git = "https://github.com/example/zlib.git"
+commit = "0123456789abcdef0123456789abcdef01234567"
+sha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+```
+
+## cell_aliases
+
+`[cell_aliases]` gives other names for cells. The value of an alias is the name of a cell, an external cell or another alias. An alias must
+not have the name of a cell or of an external cell. The engine refuses aliases that make a cycle, for example `a = "b"` and `b = "a"`.
+
+```toml
+[cells]
+prelude = "prelude"
+
+[cell_aliases]
+config = "prelude"
+cfg = "config"
+```
+
+## platforms
+
+`[platforms]` gives the name of each platform and its target. Other sections use the name.
+
+```toml
+[platforms]
+linux-x86_64 = "root//platforms:linux-x86_64"
+```
+
+## execution_platforms
+
+`execution_platforms` is an array of platform names. Each name is in `[platforms]`, and only one time. These platforms can run actions.
+
+```toml
+execution_platforms = ["linux-x86_64", "linux-arm64"]
+
+[platforms]
+linux-x86_64 = "root//platforms:linux-x86_64"
+linux-arm64 = "root//platforms:linux-arm64"
+```
+
+## toolchains
+
+`[toolchains]` gives the name of each toolchain and its target.
+
+```toml
+[toolchains]
+zig = "root//toolchains:zig"
+```
+
+## config
+
+`[config.<key>]` declares one configuration key. A build can read only a key that this file declares. The engine refuses a read of a key
+that is not declared. The error gives the file and the line of the read.
+
+Each key has these three fields. All three are necessary:
+
+- `type`: one of `string`, `int`, `bool` and `list`. A `list` is an array of strings. An `int` is a 64-bit signed integer.
+- `default`: the value of the key. It has the type of `type`.
+- `doc`: one or more sentences that tell what the key does.
+
+The engine refuses a default that does not have the declared type.
+
+```toml
+[config.opt_level]
+type = "string"
+default = "2"
+doc = "The optimization level that C and C++ compiles use."
+
+[config.features]
+type = "list"
+default = []
+doc = "The features that each target gets."
+```
+
+An inline table is the same declaration on one line:
+
+```toml
+config.strip = { type = "bool", default = true, doc = "Remove the debug symbols from release binaries." }
+```
+
+### The digest of the configuration keys
+
+`configKeysDigest()` gives one digest of the declared keys and their values, for the target key of each target. The digest is the SHA-256
+of these bytes:
+
+1. The text `rules-config-keys-1` and one byte 0.
+2. For each key, in byte order of the names:
+   - the name and one byte 0;
+   - the type (`string`, `int`, `bool` or `list`) and one byte 0;
+   - the value:
+     - `string`: the length of the text as 8 bytes (little-endian), then the text;
+     - `int`: the value as 8 bytes (little-endian, two's complement);
+     - `bool`: one byte, 1 for true and 0 for false;
+     - `list`: the number of items as 8 bytes (little-endian), then each item as a `string`.
+
+The order of the keys in the file does not change the digest. A change of a type or of a value changes the digest. The `doc` text is not
+part of the digest, so a change of a `doc` does not cause a new build.
+
+## platform_detectors
+
+`[[platform_detectors]]` gives the platform that a package gets, by the path of the package. Each detector has two keys. Both are
+necessary:
+
+- `path`: a path. A detector matches each package at this path or below it. The path `.` matches all packages.
+- `platform`: a name in `[platforms]`.
+
+The engine uses the first detector that matches. Put the longest paths first.
+
+```toml
+[platforms]
+linux-x86_64 = "root//platforms:linux-x86_64"
+linux-arm64 = "root//platforms:linux-arm64"
+
+[[platform_detectors]]
+path = "mobile/arm"
+platform = "linux-arm64"
+
+[[platform_detectors]]
+path = "."
+platform = "linux-x86_64"
+```
+
+## Sections of .buckconfig that are gone
+
+Some sections of `.buckconfig` have no equivalent in `RULES.toml`. The engine refuses them, and the error tells why:
+
+| section | why it is gone |
+|---|---|
+| `[buck2]` | It set options of the buck2 program. `RULES.toml` describes the build, not one program that runs it. |
+| `[http]` | It set the HTTP client of buck2. Each download of the engine is a pinned file, and the engine needs no settings to get it. |
+| `[buck2_re_client]` | It told buck2 where to send actions. The client that runs a build makes that choice, not the repository. |
+
+Some other sections moved to a different key. The error gives the new key:
+
+| section | the key that replaces it |
+|---|---|
+| `[repositories]` | `[cells]` |
+| `[repository_aliases]` | `[cell_aliases]` |
+| `[buildfile]` | `build_file_name` |
+| `[project]` | `ignore` |

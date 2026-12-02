@@ -161,9 +161,21 @@ const Parser = struct {
     /// The table the key/value pairs of the current section go to: the root, or the table of the last header.
     current: *Table,
     depth: u32 = 0,
+    /// The line of the byte at `line_at` (`lineAt`), from 1.
+    line: u32 = 1,
+    line_at: usize = 0,
 
     fn fail(p: *Parser, class: Class, at: usize) error{InvalidToml} {
         return failAt(p.report, p.src, class, at);
+    }
+
+    /// The line of the byte at `at`, from 1. The parser asks for the lines of keys and tables in the order they appear, so each call counts
+    /// the newlines from the last one asked for: the whole document is counted once.
+    fn lineAt(p: *Parser, at: usize) u32 {
+        p.report.steps += at - p.line_at;
+        p.line += @intCast(std.mem.count(u8, p.src[p.line_at..at], "\n"));
+        p.line_at = at;
+        return p.line;
     }
 
     fn peekAt(p: *Parser, ahead: usize) ?u8 {
@@ -289,10 +301,12 @@ const Parser = struct {
         return p.a.dupe(u8, p.src[start..p.pos]);
     }
 
-    fn newTable(p: *Parser, parent: *Table, name: []const u8, origin: Origin) Allocator.Error!*Table {
+    /// A table named by the key part at `at`, added to `parent`.
+    fn newTable(p: *Parser, parent: *Table, part: KeyPart, origin: Origin) Allocator.Error!*Table {
+        const line = p.lineAt(part.at);
         const t = try p.a.create(Table);
-        t.* = .{ .origin = origin };
-        _ = try parent.put(p.a, name, .{ .table = t });
+        t.* = .{ .origin = origin, .line = line };
+        _ = try parent.putAt(p.a, part.name, .{ .table = t }, line);
         return t;
     }
 
@@ -319,9 +333,10 @@ const Parser = struct {
         // Every table on the path is shallower, so this one check bounds them all.
         depth += if (of_tables) 2 else 1;
         try p.checkDepth(depth, last.at);
+        const line = p.lineAt(last.at);
         if (of_tables) {
             const elem = try p.a.create(Table);
-            elem.* = .{};
+            elem.* = .{ .line = line };
             if (t.get(last.name)) |existing| {
                 const arr = switch (existing) {
                     .array => |x| x,
@@ -333,7 +348,7 @@ const Parser = struct {
                 const arr = try p.a.create(Array);
                 arr.* = .{ .of_tables = true };
                 try arr.append(p.a, .{ .table = elem });
-                _ = try t.put(p.a, last.name, .{ .array = arr });
+                _ = try t.putAt(p.a, last.name, .{ .array = arr }, line);
             }
             p.current = elem;
         } else if (t.get(last.name)) |existing| {
@@ -343,9 +358,10 @@ const Parser = struct {
             };
             if (child.origin != .implicit) return p.fail(.table_redefined, last.at);
             child.origin = .header;
+            child.line = line;
             p.current = child;
         } else {
-            p.current = try p.newTable(t, last.name, .header);
+            p.current = try p.newTable(t, last, .header);
         }
         p.depth = depth;
     }
@@ -354,7 +370,7 @@ const Parser = struct {
     /// of tables it names.
     fn headerParent(p: *Parser, t: *Table, part: KeyPart, depth: *u32) Error!*Table {
         depth.* += 1;
-        const existing = t.get(part.name) orelse return p.newTable(t, part.name, .implicit);
+        const existing = t.get(part.name) orelse return p.newTable(t, part, .implicit);
         switch (existing) {
             .table => |child| {
                 if (child.origin == .inline_table) return p.fail(.table_redefined, part.at);
@@ -392,11 +408,12 @@ const Parser = struct {
                 if (child.origin != .dotted) return p.fail(.table_redefined, part.at);
                 t = child;
             } else {
-                t = try p.newTable(t, part.name, .dotted);
+                t = try p.newTable(t, part, .dotted);
             }
         }
+        const line = p.lineAt(last.at);
         const v = try p.value(depth);
-        if (!try t.put(p.a, last.name, v)) return p.fail(.duplicate_key, last.at);
+        if (!try t.putAt(p.a, last.name, v, line)) return p.fail(.duplicate_key, last.at);
     }
 
     /// A value held by a table or array at `depth`.
@@ -444,7 +461,7 @@ const Parser = struct {
         try p.checkDepth(depth, p.pos);
         p.pos += 1;
         const t = try p.a.create(Table);
-        t.* = .{ .origin = .inline_table };
+        t.* = .{ .origin = .inline_table, .line = p.lineAt(p.pos) };
         p.skipWs();
         if ((p.peek() orelse 0) == '}') {
             p.pos += 1;
