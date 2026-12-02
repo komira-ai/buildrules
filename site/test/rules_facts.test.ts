@@ -233,7 +233,7 @@ describe('the Rust version table on the pages is the table in pins.bzl', () => {
 
   test('the toolchain targets named on the page are the ones rust_toolchains declares', () => {
     const tc = repoFile('rules/rust/toolchain.bzl');
-    for (const role of ['sysroot', 'cargo', 'clippy']) {
+    for (const role of ['sysroot', 'cargo', 'clippy', 'rustfmt']) {
       expect(tc).toContain(`name = "${role}_" + n`);
       expect(rust).toContain(`:${role}_${vname(oldest)}`);
     }
@@ -529,6 +529,7 @@ describe('every `buildrules` command in a code block is a verb the program has, 
     npm: usage('npm_cmd'),
     mojo: usage('mojo_cmd'),
     autopin: usage('autopin'),
+    'rust-project': usage('rust_project'),
   };
   const lines: { line: string; verb: string; sub: string; flags: string[] }[] = [];
   for (const p of PAGES) {
@@ -538,16 +539,17 @@ describe('every `buildrules` command in a code block is a verb the program has, 
         const m = /^buildrules\s+(.*)$/.exec(l.trim());
         if (!m) continue;
         const words = m[1].split(/\s+/);
-        if (!/^[a-z]+$/.test(words[0])) continue;
-        const sub = ['cargo', 'npm', 'mojo', 'autopin'].includes(words[0]) && /^[a-z]+$/.test(words[1] ?? '') ? words[1] : '';
+        if (!/^[a-z][a-z-]*$/.test(words[0])) continue;
+        const sub = ['cargo', 'npm', 'mojo', 'autopin', 'rust-project'].includes(words[0]) && /^[a-z]+$/.test(words[1] ?? '') ? words[1] : '';
         lines.push({ line: l.trim(), verb: words[0], sub, flags: [...l.matchAll(/\s(--[a-z][a-z0-9-]*)/g)].map((f) => f[1]) });
       }
     }
   }
 
   test('the pages show commands of every verb', () => {
-    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual(['autopin', 'cargo', 'check', 'init', 'mojo', 'npm', 'sync']);
+    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual(['autopin', 'cargo', 'check', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
     expect(lines.some((l) => l.verb === 'npm' && l.sub === 'sync')).toBe(true);
+    expect(lines.some((l) => l.verb === 'rust-project' && l.sub === 'develop')).toBe(true);
     expect(lines.some((l) => l.verb === 'mojo' && l.sub === 'check')).toBe(true);
   });
 
@@ -633,6 +635,7 @@ describe('the stages of the release: the page, RELEASING.md, beta.yml and releas
   const releasing = repoFile('RELEASING.md');
   const release = repoFile('.github/workflows/release.yml');
   const beta = repoFile('.github/workflows/beta.yml');
+  const farmMacos = repoFile('.github/workflows/farm-macos.yml');
   const checkZig = repoFile('beta/check.zig');
 
   test('the order is gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, in the workflow and in RELEASING.md', () => {
@@ -676,7 +679,7 @@ describe('the stages of the release: the page, RELEASING.md, beta.yml and releas
 
   test('every repository variable the workflows read is documented in RELEASING.md, and every documented one is read', () => {
     const used = new Set<string>();
-    for (const wf of [release, beta]) for (const m of wf.matchAll(/vars\.([A-Z][A-Z0-9_]+)/g)) used.add(m[1]);
+    for (const wf of [release, beta, farmMacos]) for (const m of wf.matchAll(/vars\.([A-Z][A-Z0-9_]+)/g)) used.add(m[1]);
     const section = releasing.slice(releasing.indexOf('## The gamma stage'), releasing.indexOf('## The release page'));
     const documented = new Set<string>();
     for (const line of section.split('\n')) {

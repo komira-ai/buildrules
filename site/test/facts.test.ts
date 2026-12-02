@@ -41,12 +41,12 @@ function usageText(zig: string): string {
 
 describe('CLI page against the command line', () => {
   const cliText = pageText(page('/cli/'));
-  const sources = ['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin'].map((n) => usageText(repoFile(`cli/src/${n}.zig`)));
+  const sources = ['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'rust_project'].map((n) => usageText(repoFile(`cli/src/${n}.zig`)));
   const main = usageText(repoFile('cli/src/main.zig'));
 
   test('every command in the usage text has a section', () => {
-    const commands = [...main.matchAll(/^ {2}([a-z]+) {2,}\S/gm)].map((m) => m[1]);
-    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'init', 'mojo', 'npm', 'sync']);
+    const commands = [...main.matchAll(/^ {2}([a-z][a-z-]*) {2,}\S/gm)].map((m) => m[1]);
+    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
     const headings = page('/cli/').blocks.filter((b) => b.kind === 'h2').map((b) => slug((b as { text: string }).text));
     for (const c of commands) expect(headings.some((h) => h === c || h.startsWith(`${c}-`))).toBe(true);
   });
@@ -56,7 +56,7 @@ describe('CLI page against the command line', () => {
     const mopmFlags = ['--locked', '--unit-graph'];
     const flags = new Set(sources.flatMap((s) => [...s.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])).filter((f) => !mopmFlags.includes(f)));
     expect([...flags].sort()).toEqual(
-      ['--accept-changed', '--app-login', '--author-email', '--author-name', '--buck2', '--cargo', '--cell', '--check', '--commit', '--dir', '--event', '--git', '--github-output', '--lib', '--mopm', '--out', '--path', '--pins', '--plan', '--rust-version', '--rustc', '--seed', '--set', '--toolchains', '--vcs'].sort(),
+      ['--accept-changed', '--app-login', '--author-email', '--author-name', '--buck2', '--cargo', '--cell', '--check', '--commit', '--dir', '--event', '--git', '--github-output', '--inputs', '--lib', '--list-sources', '--mopm', '--out', '--path', '--pins', '--plan', '--project', '--rust-version', '--rustc', '--seed', '--set', '--sources', '--toolchains', '--vcs'].sort(),
     );
     for (const f of flags) expect({ flag: f, documented: cliText.includes(f) }).toEqual({ flag: f, documented: true });
   });
@@ -128,10 +128,10 @@ describe('rule pages against the rule sources', () => {
 
   test('the rust macros take the arguments the page lists', () => {
     const src = sources['/rules/rust/'];
-    expect(src).toMatch(/def cargo_package\(path = "\.", table = None, third_party = None, check = None, extra_srcs = \[\], refuse = fail\)/);
+    expect(src).toMatch(/def cargo_package\(path = "\.", table = None, third_party = None, check = None, extra_srcs = \[\], refuse = fail, stamp_env = \{\}, stamp_rustc_env = \{\}, coverage_branches = True\)/);
     expect(src).toMatch(/def cargo_workspace\(path = "\.", table = None\)/);
     const t = pageText(page('/rules/rust/'));
-    expect(t).toContain('cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail)');
+    expect(t).toContain('cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True)');
     expect(t).toContain('cargo_workspace(path = ".", table)');
   });
 

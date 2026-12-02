@@ -279,12 +279,12 @@ describe('init and the generated files', () => {
   test('the policy init writes, and the policy keys the page lists', () => {
     expect(contract).toContain('resolver = \\"3\\"');
     expect(contract).toContain('incremental = false');
-    expect(contract).toContain('policy_keys = [_][]const u8{ "default-action", "actions", "lint" }');
+    expect(contract).toContain('policy_keys = [_][]const u8{ "default-action", "actions", "lint", "postgres" }');
     expect(contract).toContain('lint_keys = [_][]const u8{"deny-warnings"}');
-    expect(contract).toContain('steps = [_][]const u8{ "lint", "debug", "test", "release", "coverage" }');
+    expect(contract).toContain('steps = [_][]const u8{ "fmt", "lint", "typecheck", "debug", "test", "release", "coverage" }');
     const t = pageText(HOW[1]);
-    for (const k of ['`actions`', '`lint.deny-warnings`', '`default-action`', 'resolver = "3"', '`incremental = false`']) expect({ k, has: t.includes(k) }).toEqual({ k, has: true });
-    expect(t).toContain('Steps are `lint`, `debug`, `test`, `release` and `coverage`');
+    for (const k of ['`actions`', '`lint.deny-warnings`', '`default-action`', '`postgres`', 'resolver = "3"', '`incremental = false`']) expect({ k, has: t.includes(k) }).toEqual({ k, has: true });
+    expect(t).toContain('Steps are `fmt`, `lint`, `typecheck`, `debug`, `test`, `release` and `coverage`');
   });
   test('the How pages name no flag that no command has', () => {
     const usage = (zig: string): string => {
@@ -294,7 +294,7 @@ describe('init and the generated files', () => {
     // the options of the install script (a program of its own, in site/static/install.sh), from its usage text
     const install = new Set([...usageOf(repoFile('site/static/install.sh')).matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0]));
     const real = new Set(
-      ['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'main'].flatMap((n) => [...usage(repoFile(`cli/src/${n}.zig`)).matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])),
+      ['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'rust_project', 'main'].flatMap((n) => [...usage(repoFile(`cli/src/${n}.zig`)).matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])),
     );
     // other programs' flags the pages mention: buck2, curl, gh, mopm, rustc, the linker
     const others = ['--ignore-missing', '--show-output', '--target-platforms', '--repo', '--unit-graph', '--locked', '--test', '--strip-debug', '--verify-tag', '--help', '--version'];

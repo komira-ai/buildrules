@@ -184,7 +184,7 @@ Staleness has three layers, from cheap to thorough:
 
 1. `buildrules check` is offline and read-only. It compares hashes and the presence of files and
    exits 1 on any difference, printing the fix. It is meant for pull requests.
-2. `:check`, a Buck2 *validation* attached to every `:debug`, `:release`, `:test` and `:lint`
+2. `:check`, a Buck2 *validation* attached to every `:debug`, `:release`, `:test`, `:lint` and `:typecheck`
    target, compares the same hashes at build time. A stale table cannot be built.
 3. `buildrules sync --check` regenerates into `buck-out/` and exits 1 unless every generated file
    is byte-identical to the committed one.
@@ -223,7 +223,9 @@ A unit has one of four modes:
 the environment from nothing (an empty `PATH`; private `HOME`, `TMPDIR` and Zig caches), remaps the
 working directory to `.`, and acts as the linker: it runs `zig cc` from the pinned Zig, with
 `-Wl,--strip-debug`, because Zig's C runtime start-up objects otherwise record the directory they
-were built in.
+were built in. The target is glibc, which `zig cc` cannot link statically, so a static link
+(`-C target-feature=+crt-static`, in a crate's flags or in a build script that runs `RUSTC`) fails
+and names the flag; without that refusal it would succeed with a dynamically linked program.
 
 **Build scripts** run under `bs_runner`, which reproduces what Cargo gives a script: `OUT_DIR`,
 `CARGO_CFG_*` (from `rustc --print=cfg`), `DEP_<LINKS>_<KEY>` from direct dependencies with `links`,
@@ -243,8 +245,8 @@ means the tests passed on identical inputs. (Doctests are not run; section 9.)
 
 **Refusals at load.** The macros refuse, with the fix in the message: a compiler that is not
 pinned; a table whose recorded toolchain hashes differ from the pins; lto, a custom codegen
-backend, rpath, incremental and split-debuginfo profile fields; git or alternate-registry
-dependencies; a root `[package]`.
+backend, rpath, incremental and split-debuginfo profile fields; alternate-registry dependencies,
+and git dependencies not pinned by commit or not on github.com (refused by `sync`); a root `[package]`.
 
 There is also a set of hand-written rules (`rust_library`, `rust_binary`, `rust_test`) for
 crates described without Cargo. They share the toolchain and the launcher. `rust_library` can weld
@@ -543,9 +545,9 @@ channels are planned (section 9).
   built for them. `beta.yml` runs the command line of each (`ubuntu-24.04-arm`, `macos-15`) natively on a
   hello-world repository, up to the build: its version, `init`, Buck2 loading the candidate. It cannot
   build there: no toolchain of the rules runs on those hosts.
-- **Rust:** crates.io only; the workspace root is the repository root and must be a virtual workspace;
+- **Rust:** crates.io, and git repositories on github.com pinned by commit; the workspace root is the repository root and must be a virtual workspace;
   every package listed in `members` (a glob other than `dir/*` is refused); doctests not run;
-  `:coverage` refuses; lto, rpath, incremental and split-debuginfo refused; `sync` needs the network
+  `:coverage` is linux x86_64 only and counts a member's own tests; lto, rpath, incremental and split-debuginfo refused; `sync` needs the network
   the first time a registry crate is fetched.
 - **Node:** lockfile version 3 only; no workspaces; registry tarballs over https only; install
   scripts do not run; scripts must fit the shell-free subset; one `dist` directory.

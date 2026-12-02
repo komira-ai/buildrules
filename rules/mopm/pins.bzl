@@ -60,6 +60,30 @@ MOPM_VERSIONS = {
         "size": 1299129,
         "dir": "mopm-0.0.101-linux-x86_64",
     },
+    "0.0.113": {
+        "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.113/mopm-0.0.113-linux-x86_64.tar.gz",
+        "sha256": "4b0e054900f7efe92b9413d328f9a343a599d149a92fdbec7426aa833e359718",
+        "size": 1606312,
+        "dir": "mopm-0.0.113-linux-x86_64",
+    },
+    "0.0.135": {
+        "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.135/mopm-0.0.135-linux-x86_64.tar.gz",
+        "sha256": "8592b603cdd224f9cabded0ed53cd2ab7a1aea5460ff1b8c7611286b54e3f23d",
+        "size": 1627361,
+        "dir": "mopm-0.0.135-linux-x86_64",
+    },
+    "0.0.138": {
+        "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.138/mopm-0.0.138-linux-x86_64.tar.gz",
+        "sha256": "e9f6de55c1754d3692d27127bbe465325af5227a21fd9ad2321a3f72dba124a1",
+        "size": 1701883,
+        "dir": "mopm-0.0.138-linux-x86_64",
+    },
+    "0.0.151": {
+        "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.151/mopm-0.0.151-linux-x86_64.tar.gz",
+        "sha256": "fb0f18458daa675a0aa152c88e2087666b9c907484cc906df54b41c08fa6339f",
+        "size": 1712374,
+        "dir": "mopm-0.0.151-linux-x86_64",
+    },
 }
 
 def vname(version):

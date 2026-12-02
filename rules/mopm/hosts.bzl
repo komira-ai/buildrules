@@ -6,7 +6,9 @@ A Mojo package built for linux aarch64 or macOS arm64 is planned, packed and com
 `mopm-<version>-<platform>/{mopm,LICENSE}`. The spelling of the key is the one of `host_name()` (rules/platforms.bzl) and rules/pins/hosts.bzl.
 
 A version with no row here has no pin for that host: a Mojo package that needs its mopm there fails analysis and says which version and host (rules/mopm/toolchain.bzl),
-and a version the user pins in `buildrules-pins.toml` has linux x86_64 only. Never copy a hash from another release.
+and a version the user pins in `buildrules-pins.toml` has linux x86_64 only. Every version of `MOPM_VERSIONS` has a row here for both hosts except 0.0.48, which is kept
+linux x86_64 only as the subject of that refusal's check (ci/exec_select.bzl); `mopm-pin / verify` (ci/mopm_pin.zig, `linux_x86_64_only`) fails on any other version
+without both. Never copy a hash from another release.
 """
 
 MOPM_HOST_ASSETS = {
@@ -92,6 +94,62 @@ MOPM_HOST_ASSETS = {
             "sha256": "99e2083041cc30f6165406fce24a1e2f1c6a91a1e1d55d51393a9a8b23a5333f",
             "size": 1370189,
             "dir": "mopm-0.0.101-macos-arm64",
+        },
+    },
+    "0.0.113": {
+        "linux-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.113/mopm-0.0.113-linux-aarch64.tar.gz",
+            "sha256": "b924fd6c69e11102b8c58c4a9c4579f73e0374d1cd1168cc1f058db43c2a40cf",
+            "size": 1621843,
+            "dir": "mopm-0.0.113-linux-aarch64",
+        },
+        "macos-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.113/mopm-0.0.113-macos-arm64.tar.gz",
+            "sha256": "039cb4b6b24617dfcd2d9afae9441877a1a5397887120563703dd34212fe9f22",
+            "size": 1679774,
+            "dir": "mopm-0.0.113-macos-arm64",
+        },
+    },
+    "0.0.135": {
+        "linux-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.135/mopm-0.0.135-linux-aarch64.tar.gz",
+            "sha256": "d8c494e86ae6c77857fbfbf0cee84193e27498fe0c6dcb057b35f29a2100926d",
+            "size": 1640119,
+            "dir": "mopm-0.0.135-linux-aarch64",
+        },
+        "macos-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.135/mopm-0.0.135-macos-arm64.tar.gz",
+            "sha256": "aa6f654519476d749a357fd03f39604dbabc51169cbfb6b389ddb99ba9bbd1ec",
+            "size": 1699329,
+            "dir": "mopm-0.0.135-macos-arm64",
+        },
+    },
+    "0.0.138": {
+        "linux-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.138/mopm-0.0.138-linux-aarch64.tar.gz",
+            "sha256": "b28c3d9eff71309b2da075b5b8c8ddcd6fb5f9c33d822f0a42a1a06a6ae6b1b8",
+            "size": 1708275,
+            "dir": "mopm-0.0.138-linux-aarch64",
+        },
+        "macos-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.138/mopm-0.0.138-macos-arm64.tar.gz",
+            "sha256": "be374a975d91316cea2a18eab545c80aa96b46cd5934f3e0ce14e31630939605",
+            "size": 1773408,
+            "dir": "mopm-0.0.138-macos-arm64",
+        },
+    },
+    "0.0.151": {
+        "linux-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.151/mopm-0.0.151-linux-aarch64.tar.gz",
+            "sha256": "61b793c08884195006e39dd5a1a5da2018ef8ee142f86197b083c109cc0dcca6",
+            "size": 1718614,
+            "dir": "mopm-0.0.151-linux-aarch64",
+        },
+        "macos-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.151/mopm-0.0.151-macos-arm64.tar.gz",
+            "sha256": "01dd0caa293bdb59606e4d3cdfdca2ebce15c81c72992d4acafd1a5c8be3672a",
+            "size": 1784232,
+            "dir": "mopm-0.0.151-macos-arm64",
         },
     },
 }

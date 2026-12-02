@@ -10,28 +10,66 @@
 //!   stage action-ref --dir DIR --ref SHA
 //!   stage gamma-vars (--farm-address V --farm-instance V --farm-properties V --ts-client-id V --ts-audience V --connect-repo V --connect-ref V --repos V)
 //!   stage gamma  --work DIR --candidate SHA --repos "owner/name ..." --targets "//..." --buck2 PATH --farm-config FILE
+//!   stage farm-macos --root DIR --buck2 PATH --farm-config FILE [--summary FILE]
+//!                (the targets labelled `macos-farm` built on a farm with macOS workers; macos_farm.zig)
+//!   stage blackbox --root DIR --buck2 PATH --farm-config FILE [--summary FILE] [--candidate NAME=FILE ... --release-url URL]
+//!                (the black-box tests labelled `blackbox-scheduled` run once with `buck2 test` on that farm; blackbox.zig)
 //!
 //! Exit 0 when the stage passed (`beta` also for a planned leg), 1 when it failed, 2 on a bad command line.
+//!
+//! Every command a stage starts runs under `command_limit` (bounded.zig): one with no action finished for 30 minutes, or still running when the
+//! stage's budget (`budgetMs`) is spent, is stopped with its process group (what it started), and the stage fails with `CommandHung` and a line
+//! naming it and why. A line says each 5 minutes that a command is still running.
 const std = @import("std");
 const beta = @import("beta.zig");
 const gamma = @import("gamma.zig");
 const native = @import("native.zig");
 const farm = @import("farm.zig");
+const macos_farm = @import("macos_farm.zig");
+const blackbox = @import("blackbox.zig");
 const steps_mod = @import("steps.zig");
 const io_mod = @import("io.zig");
+const bounded = @import("bounded.zig");
 
-const Args = struct {
+/// The quiet bound of every command and its "still running" note. A farm build whose connection stopped answering, or whose action the farm never
+/// runs, finishes no action, and 30 minutes of that ends it. The deadline of a command is not here: it is what is left of the stage's budget when
+/// the command starts (`limitAfter`).
+pub const command_limit = bounded.Limit{ .quiet_ms = 30 * std.time.ms_per_min, .deadline_ms = 0, .note_ms = 5 * std.time.ms_per_min };
+
+/// How long one run of the stage tool may take, all its commands and reruns together. Each is under the `timeout-minutes` of the jobs that run that
+/// command (beta.yml, release.yml, farm-macos.yml, blackbox.yml), less what the job's steps before the stage take (a checkout, an artifact, joining the farm:
+/// minutes) and the minutes the stage needs to name a stopped command. A stage stopped by its budget then says so in the log, where a job ended by
+/// its timeout loses it.
+pub fn budgetMs(cmd: []const u8) u64 {
+    const minutes: u64 = if (std.mem.eql(u8, cmd, "gamma"))
+        220 // the gamma job: 240
+    else if (std.mem.eql(u8, cmd, "beta") or std.mem.eql(u8, cmd, "blackbox") or std.mem.eql(u8, cmd, "farm-macos"))
+        100 // the beta, beta_mojo and beta_farm jobs, blackbox.yml's test job and farm-macos's build job: 120
+    else
+        25; // the native legs: 30; the other commands run in jobs as long or longer, and take seconds
+    return minutes * std.time.ms_per_min;
+}
+
+/// The bounds of a command started `elapsed_ms` into a stage whose budget is `budget_ms`: the quiet bound, and what is left of the budget. A command
+/// started once the budget is spent is stopped at the first reading of its clock.
+pub fn limitAfter(budget_ms: u64, elapsed_ms: u64) bounded.Limit {
+    var l = command_limit;
+    l.deadline_ms = budget_ms -| elapsed_ms;
+    return l;
+}
+
+pub const Args = struct {
     names: []const []const u8,
     values: []const []const u8,
 
-    fn get(self: Args, name: []const u8) ?[]const u8 {
+    pub fn get(self: Args, name: []const u8) ?[]const u8 {
         for (self.names, self.values) |n, v| {
             if (std.mem.eql(u8, n, name)) return v;
         }
         return null;
     }
 
-    fn need(self: Args, name: []const u8) ![]const u8 {
+    pub fn need(self: Args, name: []const u8) ![]const u8 {
         return self.get(name) orelse {
             std.debug.print("stage: --{s} is required\n", .{name});
             return error.Usage;
@@ -39,7 +77,7 @@ const Args = struct {
     }
 };
 
-fn parseArgs(a: std.mem.Allocator, argv: []const []const u8, allowed: []const []const u8) !Args {
+pub fn parseArgs(a: std.mem.Allocator, argv: []const []const u8, allowed: []const []const u8) !Args {
     var names = std.ArrayList([]const u8).empty;
     var values = std.ArrayList([]const u8).empty;
     var i: usize = 0;
@@ -66,6 +104,9 @@ fn parseArgs(a: std.mem.Allocator, argv: []const []const u8, allowed: []const []
 const State = struct {
     /// Directory put first on PATH: the `buildrules` command line starts `buck2` by that name.
     path_prefix: []const u8,
+    /// The stage's budget (`budgetMs`) and when the stage started, by `bounded.system_clock`.
+    budget_ms: u64,
+    started_ms: u64,
 };
 
 fn realRun(ctx: *anyopaque, a: std.mem.Allocator, cwd: []const u8, argv: []const []const u8) anyerror!io_mod.Out {
@@ -77,12 +118,9 @@ fn realRun(ctx: *anyopaque, a: std.mem.Allocator, cwd: []const u8, argv: []const
     }
     // the shell variable PWD names the directory the stage was started in; a program that trusts it would work there
     try env.put("PWD", cwd);
-    const r = try std.process.Child.run(.{ .allocator = a, .argv = argv, .cwd = cwd, .env_map = &env, .max_output_bytes = 1 << 28 });
-    const code: u8 = switch (r.term) {
-        .Exited => |c| c,
-        else => 255,
-    };
-    return .{ .code = code, .stdout = r.stdout, .stderr = r.stderr };
+    var buf: [1024]u8 = undefined;
+    var w = std.fs.File.stdout().writer(&buf);
+    return bounded.run(a, argv, cwd, &env, limitAfter(st.budget_ms, bounded.system_clock.now() -| st.started_ms), bounded.system_clock, &w.interface);
 }
 
 fn appendFile(path: []const u8, bytes: []const u8) !void {
@@ -98,7 +136,7 @@ pub fn main() !u8 {
     const a = arena.allocator();
     const argv = try std.process.argsAlloc(a);
     if (argv.len < 2) {
-        std.debug.print("usage: stage plan|beta|native|version|action-ref|gamma --flag value ...\n", .{});
+        std.debug.print("usage: stage plan|beta|native|version|action-ref|gamma|farm-macos|blackbox --flag value ...\n", .{});
         return 2;
     }
     return run(a, argv[1], argv[2..]) catch |e| switch (e) {
@@ -115,76 +153,32 @@ fn dirOf(path: []const u8) []const u8 {
 }
 
 fn run(a: std.mem.Allocator, cmd: []const u8, rest: []const []const u8) !u8 {
+    const budget_ms = budgetMs(cmd);
+    const started_ms = bounded.system_clock.now();
     if (std.mem.eql(u8, cmd, "plan")) {
         const g = try parseArgs(a, rest, &.{ "root", "output" });
         return plan(a, try g.need("root"), g.get("output"));
     }
     if (std.mem.eql(u8, cmd, "beta")) {
-        const g = try parseArgs(a, rest, &.{ "root", "lang", "work", "origin", "commit", "buck2", "buildrules", "exec", "farm-config", "summary" });
-        const mode = try g.need("exec");
-        var exec: beta.Exec = .local;
-        if (std.mem.eql(u8, mode, "farm")) {
-            const cfg_path = try g.need("farm-config");
-            const raw = std.fs.cwd().readFileAlloc(a, cfg_path, 1 << 20) catch {
-                std.debug.print("{s}", .{gamma.not_configured_message});
-                return error.FarmNotConfigured;
-            };
-            const cfg = try farm.buildrulesConfig(a, raw);
-            if (!farm.farmConfigured(cfg)) {
-                std.debug.print("{s}", .{gamma.not_configured_message});
-                return error.FarmNotConfigured;
-            }
-            exec = .{ .farm = cfg };
-        } else if (!std.mem.eql(u8, mode, "local")) {
-            std.debug.print("stage: --exec is local or farm\n", .{});
-            return error.Usage;
-        }
+        const g = try parseArgs(a, rest, &beta_flags);
         const buck2 = try g.need("buck2");
-        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "" };
-        const io = io_mod.Io{ .ctx = &st, .run_fn = realRun };
-        const lang = try g.need("lang");
-        const res = try beta.run(a, io, .{
-            .lang = lang,
-            .root = try g.need("root"),
-            .work = try g.need("work"),
-            .origin = try g.need("origin"),
-            .commit = try g.need("commit"),
-            .buck2 = buck2,
-            .buildrules = try g.need("buildrules"),
-            .exec = exec,
-        });
-        var md = std.ArrayList(u8).empty;
-        switch (res.outcome) {
-            .planned => {
-                io_mod.say("beta {s}: PLANNED (skipped): {s}\n", .{ lang, res.reason });
-                try md.print(a, "- beta `{s}`: **planned**, skipped: {s}\n", .{ lang, res.reason });
-            },
-            .passed => {
-                for (res.outputs) |x| io_mod.say("beta {s}: {s} {s} sha256 {s}\n", .{ lang, x.target, x.path, x.sha256 });
-                if (res.deterministic) |d| {
-                    io_mod.say("beta {s}: {d} output(s), {s} after a rebuild in another directory\n", .{ lang, res.outputs.len, if (d) "identical bytes" else "DIFFERENT" });
-                }
-                try md.print(a, "- beta `{s}`: passed, {d} output(s); {s}\n", .{ lang, res.outputs.len, if (res.deterministic == null) "determinism not checked on a farm" else "identical bytes after a clean rebuild" });
-                for (res.outputs) |x| try md.print(a, "  - `{s}` sha256 `{s}`\n", .{ x.target, x.sha256 });
-            },
-        }
-        if (g.get("summary")) |p| try appendFile(p, md.items);
-        return 0;
+        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "", .budget_ms = budget_ms, .started_ms = started_ms };
+        return betaCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
     }
     if (std.mem.eql(u8, cmd, "native")) {
         const g = try parseArgs(a, rest, &native_flags);
         const buck2 = try g.need("buck2");
-        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "" };
+        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "", .budget_ms = budget_ms, .started_ms = started_ms };
         return nativeCommand(a, .{ .ctx = &st, .run_fn = realRun }, g, native.this_host);
     }
     if (std.mem.eql(u8, cmd, "version")) {
         const g = try parseArgs(a, rest, &.{ "buildrules", "output" });
-        var st = State{ .path_prefix = "" };
+        var st = State{ .path_prefix = "", .budget_ms = budget_ms, .started_ms = started_ms };
         return versionCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
     }
     if (std.mem.eql(u8, cmd, "action-ref")) {
         const g = try parseArgs(a, rest, &.{ "dir", "ref" });
-        var st = State{ .path_prefix = "" };
+        var st = State{ .path_prefix = "", .budget_ms = budget_ms, .started_ms = started_ms };
         const io = io_mod.Io{ .ctx = &st, .run_fn = realRun };
         try gamma.checkActionRef(a, io, try g.need("dir"), try g.need("ref"));
         io_mod.say("stage: the farm-connect action is at the commit FARM_CONNECT_REF names\n", .{});
@@ -207,25 +201,155 @@ fn run(a: std.mem.Allocator, cmd: []const u8, rest: []const []const u8) !u8 {
         return 1;
     }
     if (std.mem.eql(u8, cmd, "gamma")) {
-        const g = try parseArgs(a, rest, &.{ "work", "candidate", "repos", "targets", "buck2", "farm-config" });
-        const raw = std.fs.cwd().readFileAlloc(a, try g.need("farm-config"), 1 << 20) catch "";
+        const g = try parseArgs(a, rest, &gamma_flags);
         const buck2 = try g.need("buck2");
-        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "" };
-        const io = io_mod.Io{ .ctx = &st, .run_fn = realRun };
-        try std.fs.cwd().makePath(try g.need("work"));
-        try gamma.run(a, io, .{
-            .repos = try g.need("repos"),
-            .candidate = try g.need("candidate"),
-            .targets = g.get("targets") orelse "//...",
-            .work = try g.need("work"),
-            .buck2 = buck2,
-            .farm_config = try farm.buildrulesConfig(a, raw),
-        });
-        io_mod.say("gamma: every repository built on the farm with the candidate\n", .{});
-        return 0;
+        var st = State{ .path_prefix = if (std.mem.eql(u8, std.fs.path.basename(buck2), "buck2")) dirOf(buck2) else "", .budget_ms = budget_ms, .started_ms = started_ms };
+        return gammaCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
+    }
+    if (std.mem.eql(u8, cmd, "farm-macos")) {
+        const g = try parseArgs(a, rest, &farm_macos_flags);
+        var st = State{ .path_prefix = "", .budget_ms = budget_ms, .started_ms = started_ms };
+        return farmMacosCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
+    }
+    if (std.mem.eql(u8, cmd, "blackbox")) {
+        const g = try parseArgs(a, rest, &blackbox_flags);
+        var st = State{ .path_prefix = "", .budget_ms = budget_ms, .started_ms = started_ms };
+        return blackboxCommand(a, .{ .ctx = &st, .run_fn = realRun }, g);
     }
     std.debug.print("stage: unknown command `{s}`\n", .{cmd});
     return error.Usage;
+}
+
+pub const farm_macos_flags = [_][]const u8{ "root", "buck2", "farm-config", "summary" };
+
+/// `stage farm-macos`: see macos_farm.zig. A farm config that is missing or names no farm is red as a farm leg's is; one with no macOS worker set says which
+/// variables to set.
+pub fn farmMacosCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
+    const root = try g.need("root");
+    const buck2 = try g.need("buck2");
+    const raw = std.fs.cwd().readFileAlloc(a, try g.need("farm-config"), 1 << 20) catch {
+        std.debug.print("{s}", .{gamma.not_configured_message});
+        return error.FarmNotConfigured;
+    };
+    const cfg = try macos_farm.macosConfig(a, raw);
+    if (!farm.farmConfigured(cfg)) {
+        std.debug.print("{s}", .{gamma.not_configured_message});
+        return error.FarmNotConfigured;
+    }
+    const res = try macos_farm.run(a, io, .{ .root = root, .buck2 = buck2, .config = cfg });
+    io_mod.say("farm-macos: passed: {d} target(s) built on the farm, Commands: {d} (cached: {d}, remote: {d}, local: {d})\n", .{ res.targets.len, res.summary.total, res.summary.cached, res.summary.remote, res.summary.local });
+    if (g.get("summary")) |p| try appendFile(p, try macos_farm.summary(a, res));
+    return 0;
+}
+
+pub const blackbox_flags = [_][]const u8{ "root", "buck2", "farm-config", "summary", "candidate", "release-url" };
+
+/// `stage blackbox`: see blackbox.zig. `--candidate` may be given more than once, each naming its own file. The candidates are read before anything else, so a
+/// bad one is a usage error that runs nothing; a farm config that is missing or names no farm is red as farm-macos's is.
+pub fn blackboxCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
+    const root = try g.need("root");
+    const buck2 = try g.need("buck2");
+    const cfg_path = try g.need("farm-config");
+    var specs = std.ArrayList([]const u8).empty;
+    for (g.names, g.values) |n, v| {
+        if (std.mem.eql(u8, n, "candidate")) try specs.append(a, v);
+    }
+    const cands = try blackbox.candidates(a, specs.items, g.get("release-url"));
+    const raw = std.fs.cwd().readFileAlloc(a, cfg_path, 1 << 20) catch {
+        std.debug.print("{s}", .{gamma.not_configured_message});
+        return error.FarmNotConfigured;
+    };
+    const cfg = try macos_farm.macosConfig(a, raw);
+    if (!farm.farmConfigured(cfg)) {
+        std.debug.print("{s}", .{gamma.not_configured_message});
+        return error.FarmNotConfigured;
+    }
+    const res = try blackbox.run(a, io, .{ .root = root, .buck2 = buck2, .config = cfg, .candidates = cands });
+    io_mod.say("blackbox: passed: {d} test(s) on the farm, Commands: {d} (cached: {d}, remote: {d}, local: {d})\n", .{ res.tests.pass, res.summary.total, res.summary.cached, res.summary.remote, res.summary.local });
+    if (g.get("summary")) |p| try appendFile(p, try blackbox.summary(a, res));
+    return 0;
+}
+
+pub const gamma_flags = [_][]const u8{ "work", "candidate", "repos", "targets", "buck2", "farm-config" };
+
+/// `stage gamma`: see gamma.zig.
+pub fn gammaCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
+    const raw = std.fs.cwd().readFileAlloc(a, try g.need("farm-config"), 1 << 20) catch "";
+    try std.fs.cwd().makePath(try g.need("work"));
+    try gamma.run(a, io, .{
+        .repos = try g.need("repos"),
+        .candidate = try g.need("candidate"),
+        .targets = g.get("targets") orelse "//...",
+        .work = try g.need("work"),
+        .buck2 = try g.need("buck2"),
+        .farm_config = try farm.buildrulesConfig(a, raw),
+    });
+    io_mod.say("gamma: every repository built on the farm with the candidate\n", .{});
+    return 0;
+}
+
+pub const beta_flags = [_][]const u8{ "root", "lang", "work", "origin", "commit", "buck2", "buildrules", "exec", "farm-config", "summary" };
+
+/// `stage beta`: see beta.zig. The summary line says when a command of a farm leg ran again after a cut connection to the farm, and a leg that
+/// fails because the connection was cut on both runs, or because a command was stopped under `command_limit`, says so there too.
+pub fn betaCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
+    const mode = try g.need("exec");
+    var exec: beta.Exec = .local;
+    if (std.mem.eql(u8, mode, "farm")) {
+        const cfg_path = try g.need("farm-config");
+        const raw = std.fs.cwd().readFileAlloc(a, cfg_path, 1 << 20) catch {
+            std.debug.print("{s}", .{gamma.not_configured_message});
+            return error.FarmNotConfigured;
+        };
+        const cfg = try farm.buildrulesConfig(a, raw);
+        if (!farm.farmConfigured(cfg)) {
+            std.debug.print("{s}", .{gamma.not_configured_message});
+            return error.FarmNotConfigured;
+        }
+        exec = .{ .farm = cfg };
+    } else if (!std.mem.eql(u8, mode, "local")) {
+        std.debug.print("stage: --exec is local or farm\n", .{});
+        return error.Usage;
+    }
+    const lang = try g.need("lang");
+    const res = beta.run(a, io, .{
+        .lang = lang,
+        .root = try g.need("root"),
+        .work = try g.need("work"),
+        .origin = try g.need("origin"),
+        .commit = try g.need("commit"),
+        .buck2 = try g.need("buck2"),
+        .buildrules = try g.need("buildrules"),
+        .exec = exec,
+    }) catch |e| {
+        if (e == error.FarmConnectionCut) {
+            if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: the connection to the farm was cut, and cut again when the command ran a second time (buck2: `{s}`)\n", .{ lang, farm.cut_marker }));
+        }
+        if (e == error.CommandHung) {
+            if (g.get("summary")) |p| try appendFile(p, try std.fmt.allocPrint(a, "- beta `{s}`: **failed**: a command finished no action for {d} min, or was still running when the stage's {d} min were spent, and was stopped; the log names it, says which, and shows the last lines it wrote\n", .{ lang, command_limit.quiet_ms / std.time.ms_per_min, budgetMs("beta") / std.time.ms_per_min }));
+        }
+        return e;
+    };
+    var md = std.ArrayList(u8).empty;
+    switch (res.outcome) {
+        .planned => {
+            io_mod.say("beta {s}: PLANNED (skipped): {s}\n", .{ lang, res.reason });
+            try md.print(a, "- beta `{s}`: **planned**, skipped: {s}\n", .{ lang, res.reason });
+        },
+        .passed => {
+            for (res.outputs) |x| io_mod.say("beta {s}: {s} {s} sha256 {s}\n", .{ lang, x.target, x.path, x.sha256 });
+            if (res.deterministic) |d| {
+                io_mod.say("beta {s}: {d} output(s), {s} after a rebuild in another directory\n", .{ lang, res.outputs.len, if (d) "identical bytes" else "DIFFERENT" });
+            }
+            if (res.cut_reruns != 0) io_mod.say("beta {s}: passed; {d} command(s) ran again after a cut connection to the farm\n", .{ lang, res.cut_reruns });
+            try md.print(a, "- beta `{s}`: passed, {d} output(s); {s}", .{ lang, res.outputs.len, if (res.deterministic == null) "determinism not checked on a farm" else "identical bytes after a clean rebuild" });
+            if (res.cut_reruns != 0) try md.print(a, "; {d} command(s) ran again after a cut connection to the farm", .{res.cut_reruns});
+            try md.append(a, '\n');
+            for (res.outputs) |x| try md.print(a, "  - `{s}` sha256 `{s}`\n", .{ x.target, x.sha256 });
+        },
+    }
+    if (g.get("summary")) |p| try appendFile(p, md.items);
+    return 0;
 }
 
 const native_flags = [_][]const u8{ "root", "lang", "work", "origin", "commit", "buck2", "buildrules", "host", "version", "summary" };
@@ -322,6 +446,18 @@ test "an unknown command, and a beta with a bad mode or a missing flag, are usag
     try t.expectError(error.Usage, run(a, "version", &.{ "--output", "/w" }));
 }
 
+test "the commands through the real runner: version runs the program it is named, action-ref and farm-macos refuse before they run anything" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `true` (an applet on the PATH the test is given) exits 0 and prints no version: the program was started, and its answer is refused
+    try t.expectError(error.WrongVersion, run(a, "version", &.{ "--buildrules", "true" }));
+    // a ref that is not a full commit sha is refused before git is asked
+    try t.expectError(error.BadRef, run(a, "action-ref", &.{ "--dir", ".", "--ref", "main" }));
+    // with no farm file there is nothing to build, and nothing is started
+    try t.expectError(error.FarmNotConfigured, run(a, "farm-macos", &.{ "--root", ".", "--buck2", "/b/buck2", "--farm-config", "/nonexistent/farm.buckconfig" }));
+}
+
 test "plan lists the legs, planned ones with the reason, from the checkout" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -337,7 +473,7 @@ test "plan lists the legs, planned ones with the reason, from the checkout" {
     try tmp.dir.writeFile(.{ .sub_path = "out", .data = "" });
     const root = try tmp.dir.realpathAlloc(a, ".");
     const outp = try std.fs.path.join(a, &.{ root, "out" });
-    try t.expectEqual(@as(u8, 0), try plan(a, root, outp));
+    try t.expectEqual(@as(u8, 0), try run(a, "plan", &.{ "--root", root, "--output", outp }));
     try t.expectEqualStrings("mojo=planned\nzig=ready\n", try tmp.dir.readFileAlloc(a, "out", 1 << 10));
     // the pin loses its marker: mojo is ready
     try tmp.dir.writeFile(.{ .sub_path = "rules/mopm/pins.bzl", .data = "X = {\"sha256\": \"a\"}\n" });
@@ -447,4 +583,96 @@ test "gamma-vars is red, naming them, while a variable is empty" {
     // a flag not given at all is empty too
     try t.expectEqual(@as(u8, 1), try run(a, "gamma-vars", full[0..14]));
     try t.expectEqual(@as(u8, 1), try run(a, "gamma-vars", &.{}));
+}
+
+test "blackbox: a bad candidate or a missing flag is a usage error, and a farm that is missing or not configured is red, before anything runs" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "empty.buckconfig", .data = "[buildrules_re]\n" });
+    try tmp.dir.writeFile(.{ .sub_path = "cli.tar.gz", .data = "x" });
+    const base = try tmp.dir.realpathAlloc(a, ".");
+    const none = try std.fs.path.join(a, &.{ base, "missing.buckconfig" });
+    const empty = try std.fs.path.join(a, &.{ base, "empty.buckconfig" });
+    const cand = try std.fmt.allocPrint(a, "cli={s}/cli.tar.gz", .{base});
+    const common = [_][]const u8{ "--root", base, "--buck2", "/b/buck2", "--farm-config" };
+    try t.expectError(error.Usage, run(a, "blackbox", &.{ "--root", base }));
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--candidate", cand })));
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--release-url", "https://example.invalid/d" })));
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--targets", "//a:b" })));
+    try t.expectError(error.FarmNotConfigured, run(a, "blackbox", &(common ++ [_][]const u8{none})));
+    try t.expectError(error.FarmNotConfigured, run(a, "blackbox", &(common ++ [_][]const u8{ empty, "--candidate", cand, "--release-url", "https://example.invalid/d" })));
+}
+
+test "blackbox: the candidates given reach buck2 test as the release's url, sha256 and size, and the summary says what was tested" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("root");
+    try tmp.dir.makePath("dist");
+    try tmp.dir.writeFile(.{ .sub_path = "dist/cli-1.2.3-macos-arm64.tar.gz", .data = "abc" });
+    try tmp.dir.writeFile(.{ .sub_path = "summary", .data = "" });
+    const k_re = "[" ++ "kom" ++ "ira_re]";
+    try tmp.dir.writeFile(.{ .sub_path = "farm.buckconfig", .data = "[buck2_re_client]\n  engine_address = grpc://example.invalid:1\n" ++ k_re ++ "\n  linux_x86_64_properties = a=b\n  darwin_arm64_properties = os=macos\n" });
+    const base = try tmp.dir.realpathAlloc(a, ".");
+    const root = try std.fs.path.join(a, &.{ base, "root" });
+    const summary = try std.fs.path.join(a, &.{ base, "summary" });
+    const cfg = try std.fs.path.join(a, &.{ base, "farm.buckconfig" });
+    const argv = [_][]const u8{
+        "--root",      root,
+        "--buck2",     "/b/buck2",
+        "--farm-config", cfg,
+        "--summary",   summary,
+        "--candidate", try std.fmt.allocPrint(a, "cli_mac={s}/dist/cli-1.2.3-macos-arm64.tar.gz", .{base}),
+        "--release-url", "https://example.invalid/releases/download/v1.2.3",
+    };
+    const g = try parseArgs(a, &argv, &blackbox_flags);
+    const sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    var rules = [_]beta.Fake.Rule{
+        .{ .needle = "uquery", .out = beta.okOut("root//cli/blackbox:release_macos_arm64\n", "") },
+        .{ .needle = "/b/buck2 test --console simple -v 2 -c blackbox.cli_mac_url=https://example.invalid/releases/download/v1.2.3/cli-1.2.3-macos-arm64.tar.gz -c blackbox.cli_mac_sha256=" ++ sha ++ " -c blackbox.cli_mac_size=3 root//cli/blackbox:release_macos_arm64", .out = beta.okOut("", "Commands: 2 (cached: 0, remote: 2, local: 0)\nTests finished: Pass 1. Fail 0. Timeout 0. Fatal 0. Skip 0. Omit 0. Infra Failure 0. Build failure 0\n") },
+        .{ .needle = " kill" },
+    };
+    var fake = beta.Fake{ .a = a, .rules = &rules };
+    try t.expectEqual(@as(u8, 0), try blackboxCommand(a, fake.io(), g));
+    try t.expectEqualStrings(
+        "- blackbox: 1 test(s) passed on the farm; `Commands: 2 (cached: 0, remote: 2, local: 0)`\n" ++
+            "  - candidate `cli_mac`: https://example.invalid/releases/download/v1.2.3/cli-1.2.3-macos-arm64.tar.gz (3 bytes, sha256 `" ++ sha ++ "`)\n" ++
+            "  - `root//cli/blackbox:release_macos_arm64`\n",
+        try tmp.dir.readFileAlloc(a, "summary", 1 << 12),
+    );
+    // with no candidate the pins are tested, and with no summary file it only says it
+    try tmp.dir.deleteFile("root/.buckconfig.local");
+    var pins = [_]beta.Fake.Rule{
+        rules[0],
+        .{ .needle = "/b/buck2 test --console simple -v 2 root//cli/blackbox:release_macos_arm64", .out = rules[1].out },
+        rules[2],
+    };
+    var fake2 = beta.Fake{ .a = a, .rules = &pins };
+    try t.expectEqual(@as(u8, 0), try blackboxCommand(a, fake2.io(), try parseArgs(a, argv[0..6], &blackbox_flags)));
+    try t.expectEqual(@as(usize, 0), fake2.count("-c blackbox."));
+}
+
+// Catches: a budget that does not fit inside the job that runs the command (the job's timeout ends the runner and the log is lost), or a later
+// command given the whole budget again, so two slow commands run past the job.
+test "each stage's budget is under its job's timeout, and a command gets only what the commands before it left" {
+    const m = std.time.ms_per_min;
+    // under the jobs' timeout-minutes: beta, beta_mojo, beta_farm, blackbox.yml's test job and farm-macos's build job 120, gamma 240, the native legs 30
+    try t.expectEqual(@as(u64, 100 * m), budgetMs("beta"));
+    try t.expectEqual(@as(u64, 100 * m), budgetMs("blackbox"));
+    try t.expectEqual(@as(u64, 100 * m), budgetMs("farm-macos"));
+    try t.expectEqual(@as(u64, 220 * m), budgetMs("gamma"));
+    try t.expectEqual(@as(u64, 25 * m), budgetMs("native"));
+    try t.expectEqual(@as(u64, 25 * m), budgetMs("version"));
+    // the first command has the whole budget, a later one what is left, and one started after it is spent has none
+    try t.expectEqual(@as(u64, 100 * m), limitAfter(100 * m, 0).deadline_ms);
+    try t.expectEqual(@as(u64, 30 * m), limitAfter(100 * m, 70 * m).deadline_ms);
+    try t.expectEqual(@as(u64, 0), limitAfter(100 * m, 130 * m).deadline_ms);
+    // the quiet bound and the note are every command's
+    try t.expectEqual(command_limit.quiet_ms, limitAfter(100 * m, 70 * m).quiet_ms);
+    try t.expectEqual(command_limit.note_ms, limitAfter(100 * m, 70 * m).note_ms);
 }

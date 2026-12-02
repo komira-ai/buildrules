@@ -40,38 +40,98 @@ files is red (section 8), never silently used.
 | `@buildrules//rules/rust:cargo.bzl` **[p7]** | the unbound macros (`table` and `third_party` are required arguments) | `defs.bzl` |
 | `@buildrules//rules/rust:cargo_unit.bzl` **[p7]** | `cargo_unit`, `crate_src`: one compile / build-script / test / lint action each | the generated `third_party/buildrules/BUCK` |
 | `@buildrules//rules/rust:toolchain.bzl` | `rust_toolchains()` | the `toolchains` cell, one call |
+| `@buildrules//rules/rust:rust_analyzer.bzl` | `rust_analyzer_inputs` (the target of that name, below) | `cargo.bzl` (`cargo_workspace`) |
+| `@buildrules//rules/blackbox:defs.bzl` **[chosen]** | `blackbox_test`, `farm_probe_test`, `blackbox_package`, `test_executor` (section 16) | a service repository's BUCK files, by hand |
 
 `defs.bzl` re-exporting the two macros is the one change this contract makes to p7's tree; `cargo.bzl`
 keeps p7's names and signatures.
 
 ### `cargo_workspace(path = ".", table)` **[p7]**
 Called once, in the package of the workspace root (v0: the repository root). Declares `:check`, the
-`Cargo.toml` / `Cargo.lock` / `rust-toolchain.toml` (and `clippy.toml` if present) exports, one aggregate
-target per step (`:lint :debug :test :release`) and one per action named in the policy. Each aggregate
+`Cargo.toml` / `Cargo.lock` / `rust-toolchain.toml` (and `clippy.toml` if present) exports, `:rustfmt_config`
+(the workspace root's `.rustfmt.toml` or `rustfmt.toml`, else an empty file), one aggregate
+target per step (`:fmt :lint :typecheck :debug :test :release`) and one per action named in the policy. Each aggregate
 depends on the same-named target of every member listed in the table.
 
-### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail)` **[p7]**
+It also declares `:rust_analyzer_inputs` (`rules/rust/rust_analyzer.bzl`): what rust-analyzer needs that only a build makes, as one
+directory. `index.json` (`"version": 1`, the table's `rustc`, the unit ids that `rust-project.json` has a row for, and where each part
+is, and each member's directories outside its package that its `extra_srcs` name), `sysroot/` (the pinned sysroot: `bin/rustc`, `lib/`,
+and `libexec/rust-analyzer-proc-macro-srv`, the proc-macro server of the compiler that built the proc-macros; with the pinned `rust_analyzer`
+component's binary as `bin/rust-analyzer`, beside the libraries it loads), `rust-src/library/` (the pinned `rust_src` component, section 6),
+`crates/<name>-<version>/` (each registry crate's sources, patched as its units compile them), `build/<unit>/` (each build-script run:
+`OUT_DIR/`, `rustc_args`, `rustc_env`) and `proc-macro/<unit>/lib<name>.so` (each proc-macro). The rows are the units `cargo build`
+and `cargo test` of the members reach, without descending into a registry crate's build-script run (what only a registry build script
+uses, an override may drop: section 2.11 of `docs/how.md`); a registry crate's sources and run come from its unit's provider, so a
+dropped run is simply absent. It carries `:check` as a validation. For a table whose Rust version does not pin both components it is
+a target that fails naming why when built, and that a wildcard skips. `buildrules rust-project develop` (section 8) builds it.
+
+### `cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True)` **[p7]**
 Called once per member, in the member's own package. `path` is the member directory relative to the BUCK
 file (`.`). `table` is the generated table as a dict; `third_party` is the package holding registry
-units; `check` overrides the label of the workspace `:check` (default `//:check`); `extra_srcs` are files outside the package that its sources read at
-compile time; `refuse` is what a refused table calls with the reason (default `fail`, which stops the load; the tests of the refusal pass a recorder,
+units; `check` overrides the label of the workspace `:check` (default `//:check`); `extra_srcs` are files or directories that its sources (`#[path]`,
+`include_str!`) or its build script read and a unit does not see by itself, outside the package or in it (below), inputs of every unit of the package; each must be a file of the tree at its own path,
+`export_file(mode = "reference")`, and a copy made by a rule is refused at analysis naming that fix. `stamp_env` and `stamp_rustc_env` map a name
+to the label of a text file (`stamp_file`), an input of the runs of the package's build script only: `stamp_env` sets the variable to the
+file's trimmed text, `stamp_rustc_env` replaces the value the script prints for that `rustc-env` name (or sets it). They give a commit in place
+of `git rev-parse`, which a build script cannot run here (its `PATH` is an empty directory). `coverage_branches = False` builds the member's
+`:coverage` without branch counters (lines only; its floor is then `lines NN.NN` alone), for a member whose branch records the pinned llvm-cov
+cannot read: `examples/crates/crates/protos` is one, and its BUCK file says why. `refuse` is what a refused table calls with the reason (default `fail`, which stops the load; the tests of the refusal pass a recorder,
 `rules/rust/refusal.bzl`). Through `//:buildrules.bzl` the table and the third-party package are bound and the call is `cargo_package(path = ".")`. Every
 member package also has `:sources`, a `filegroup` of its files (a glob of the root package cannot cross into a member's package), and the generated
-`third_party/buildrules` has `:files` (its `BUCK`, `crate_sizes.tsv` and `overrides.json` when there is one); `cargo_sync` (`rules/rust/sync.bzl`) stages a
+`third_party/buildrules` has `:files` (its `BUCK`, `crate_sizes.tsv`, and `git_archives.tsv` and `overrides.json` when there is one); `cargo_sync` (`rules/rust/sync.bzl`) stages a
 workspace from them.
 
 Targets of a member **[p7]**: `:lib`, `:bin` (only when the member has a binary), `:debug`, `:release`,
 `:test` (one `.passed` marker per cargo test target; doctests are out of v0), `:lint` (clippy-driver with
 the member's `[lints]` as flags, `clippy.toml` as an input, `-D warnings` when the policy says so),
-`:coverage` (refuses until P8), and one target per action in the policy. Every `:debug :release :test
-:lint` carries the workspace `:check` as a validation. No compile action takes a `Cargo.toml` as an
+`:typecheck` (the pinned rustc over the units `:lint` checks, to metadata only, as `cargo check --all-targets`: no clippy and no `-D warnings`, so a type or borrow error is red and a clippy warning is not; the member's `[lints.rust]` levels apply, as under `cargo check`), `:fmt` (the pinned `rustfmt --check`, red on any difference; below),
+`:flycheck` (the same clippy runs as `:lint` as diagnostics runs: `rules/rust/rustc_diag.zig` writes rustc's diagnostics as JSON
+lines to the unit's output and succeeds when rustc's status is `1`, an error in the code; one directory of `<unit>.json` files,
+built even when the code has errors; what `buildrules rust-project check` builds),
+`:coverage` (below), `:coverage_floor` (only with a `coverage_floor.txt` beside the member's BUCK file), and one target per action in the policy. Every `:debug :release :test
+:lint :typecheck :fmt :flycheck :coverage` carries the workspace `:check` as a validation. No compile action takes a `Cargo.toml` as an
 input, so a policy edit re-runs the check and nothing else. The `cargo_unit` targets themselves are named
 by content id (`<crate>-<version>_<hash>`).
+
+What each unit of a member sees **[p7]** (`rules/rust/cargo.bzl`, `globs_for`). A unit's inputs are files of its package, never
+`BUCK`, `Cargo.toml`, `coverage_floor.txt` or `target/`, plus the package's `extra_srcs`:
+
+| Unit | Files of its package |
+| --- | --- |
+| the library, and its test binary | `src/**` and `build.rs` |
+| a binary (`[[bin]]`), and its test binary | `src/**` |
+| an integration test (`tests/*.rs`, `[[test]]`) | `tests/**` |
+| a target whose root is in another top directory of the package | also that directory: a `[[bin]]` at `tests/bin/example_hook.rs` has `tests/**`, a `[[test]]` at `src/check.rs` has `src/**`, a `[[bin]]` at `tools/lambda/canary/main.rs` has `tools/**` |
+| the build script, compiled and run | every file of the package, as under cargo, where it runs in the package directory (`rerun-if-changed` is recorded, not used to narrow this, so any edit in the package re-runs the script, and a script that reads its own `Cargo.toml` fails) |
+
+The run of a test reads `src/**`, `tests/**`, `build.rs`, the directories of the package's roots outside `src/` and `tests/`, the
+package's binaries and `extra_srcs`, with the package directory as its working directory. So a file a unit reads outside its own set
+builds under cargo and is missing here until the package declares it in `extra_srcs`: a library's `include_str!("../tests/fixtures/a.json")`
+(`extra_srcs = ["tests/fixtures/a.json"]`, a path in the package), an integration test's `#[path = "../src/testdir.rs"]` (`"src/testdir.rs"`), a
+file outside the package (`"//:docs/conformance.md"`, exported by reference). An entry is an input of every unit of the package and of its
+test runs.
+
+Every unit is compiled with `CARGO` set to the pinned cargo of the table's Rust version (`env!("CARGO")`), an absolute path, as cargo
+sets it for every crate it compiles; a test runs with `CARGO` set to the same cargo. Of cargo's other variables, a compile gets
+`CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, `CARGO_CRATE_NAME`, `OUT_DIR` (a package with a build script) and, for an integration test,
+`CARGO_BIN_EXE_<name>` and `CARGO_TARGET_TMPDIR`. A build script's run gets the variables `rules/rust/cargo_unit.bzl`'s header lists,
+and no `CARGO`.
 
 Refused at load (the rule `fail`s with the fix): a table whose `RUSTC` is neither a version of `rules/rust/pins.bzl`
 `RUST_VERSIONS` nor one the table records as pinned by the repository (`TOOLCHAIN.origin`, section 6), or whose recorded
 `TOOLCHAIN` hashes are not the pinned ones; a path that is not a member in the table; lto, a codegen backend, rpath, incremental or
 split-debuginfo profile fields (v0).
+
+`:fmt` (`rules/rust/fmt.bzl`) runs the pinned rustfmt of the table's Rust version as `rustfmt --check --edition <E> --config-path <config> <roots>`,
+one action per edition, with every `.rs` file of the member (and its `extra_srcs`) as inputs; it is red when rustfmt would change a file or cannot parse
+one, and the failure is rustfmt's own difference. The roots are what `cargo fmt --check -p <member>` hands rustfmt: the root of every unit of the member
+in the table, and every file at one of cargo's conventional target paths (`src/lib.rs`, `src/main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`, and the
+same two shapes under `examples/`, `tests/` and `benches/`, and `build.rs`), so examples and benches, which have no unit, are checked too. A root of the
+table keeps its unit's edition; any other takes the edition most of the member's units have. rustfmt follows `mod` from each root. The config is one
+file, given with `--config-path` so rustfmt reads nothing else: the member directory's `.rustfmt.toml` or `rustfmt.toml` (in that order, as rustfmt
+looks), else the workspace root's (`:rustfmt_config`), else an empty file (rustfmt's defaults). Refused when built, naming the files: a config in a
+directory between the member and one of its roots, or between the workspace root and a member (`cargo fmt` would read it for those files and `:fmt`
+would not); a root outside the member directory; a Rust version whose row pins no rustfmt (a version of `buildrules-pins.toml`).
 
 ## 3. The files and who writes them
 
@@ -95,7 +155,10 @@ root (v0). "Committed" means the file belongs in git.
 | `BUCK` (root) | `sync`, only if absent | once; yours after that, but it must keep the `cargo_workspace` call | yes | Buck2 |
 | `third_party/buildrules/BUCK` | `sync` (the generator, `buckgen.zig`) | every sync | yes | member packages (registry units) |
 | `third_party/buildrules/crate_sizes.tsv` | `sync` (`buckgen.zig`, sizes) | every sync | yes | the generator; each row's sha256 was checked against `Cargo.lock` |
+| `third_party/buildrules/git_archives.tsv` | `sync` (`git_archive.zig`), only when the table has a git unit; removed with the last one | every sync; a row is never rewritten | yes | the generator, `check`; see "Git sources" below |
 | `buck-out/buildrules/` | `sync` | scratch: cargo home, unit graphs, the `--check` output | no (under `buck-out/`) | `sync` |
+| `buck-out/buildrules/ra/`, `buck-out/buildrules/flycheck/` | `rust-project develop`, `rust-project check` | emptied and downloaded again (`buck2 build --out`) on every run | no (under `buck-out/`) | `rust-project`, rust-analyzer |
+| `rust-project.json` | `rust-project develop` | when you run it | no: absolute paths of this machine; add it to `.gitignore` | rust-analyzer |
 
 Generated files say "Do not edit" in their first line. `check` fails on a hand-edited `buildrules.bzl`;
 `sync --check` fails on any hand-edited generated file.
@@ -120,12 +183,67 @@ MANIFEST_SHA256 = {
 `MANIFEST_SHA256` is written one entry per line, sorted, closed by a `}` at column 0; its keys are the
 root `Cargo.toml`, `rust-toolchain.toml`, `buildrules-pins.toml` (when there is one) and every member's `Cargo.toml`. Then: `TOOLCHAIN` (section 6), `WORKSPACE` (resolved
 policy, `clippy_conf`), `PACKAGES` (one row per member: `path`, `version`, `check_cfg`, `lints.rust`,
-`lints.clippy`, `actions`, `deny_warnings`, `default_action`), `GRAPHS` (whole-workspace graphs; empty from
+`lints.clippy`, `actions`, `deny_warnings`, `default_action`, and `postgres` = `{"url_env": NAME}` only in the row of a member that has
+the fixture, section 5; `WORKSPACE` has it only when the workspace declares it), `GRAPHS` (whole-workspace graphs; empty from
 the CLI), `MEMBERS` (per member and verb `build|test|release`: `roots`, `units`, `graph_units`) and
-`UNITS` (one entry per distinct unit: `crate`, `version`, `source` = `path|registry`, `target_kind`,
+`UNITS` (one entry per distinct unit: `crate`, `version`, `source` = `path|registry|git`, `target_kind`,
 `crate_types`, `target_name`, `mode`, `side`, `edition`, `crate_root`, `features`, `cfgs`, `profile`,
-`deps` = `[extern name, unit id]`, `path` or `sha256`, `test_flags`). A unit id is
+`deps` = `[extern name, unit id]`, `path` (a member), `sha256` (a registry crate) or `repo`, `rev` and `subdir`
+(a git package), `test_flags`). A unit id is
 `<crate>-<version>:<10 hex>`, the hash of the unit's body (profile name excluded: rustc never sees it).
+
+**Git sources.** A git dependency is accepted when `Cargo.lock` pins it as
+`git+https://github.com/<owner>/<repository>[.git]?rev=<40 lower-case hex>#<the same 40 hex>`, that is, Cargo.toml names the
+commit itself (`rev = "<full commit>"`). A branch, a tag, the default branch (no reference), a short or upper-case rev, another
+host and any scheme but https are refused by `sync` and by `check`, with the package's name and version and the fix. Its units
+are `source = "git"` with `repo` (`github.com/<owner>/<repository>`, no `.git`), `rev` and `subdir` (the package's directory in
+the repository, `""` at its top; the nearest directory above the target whose `Cargo.toml` names the package). `Cargo.lock`
+records no hash of a git package, so `sync` measures one: for each repository and commit it downloads GitHub's archive
+`https://github.com/<owner>/<repository>/archive/<rev>.tar.gz`, compares it file by file (contents and symbolic-link targets)
+with cargo's own checkout of the commit under `buck-out/buildrules/cargo-home/git/checkouts` (cargo's `.git` and `.cargo-ok`
+aside), and writes `third_party/buildrules/git_archives.tsv`, one line per commit the units come from (a git package of
+`Cargo.lock` that no unit uses, such as a dependency of another platform, is not downloaded): `repository commit sha256 bytes
+top-directory`. An archive that differs from the checkout (a submodule, an `export-ignore` or `export-subst` attribute) is
+refused with the paths that differ. A line, once written, is the trust anchor: when the archive of a recorded commit no longer
+has the recorded sha256 and size, `sync` refuses it by name and leaves the file as it was (delete the line only after finding
+out why). The generated `third_party/buildrules/BUCK` has one `crate_src` per repository and commit (`git-<owner>_<repository>-<rev>`,
+with `top`, the archive's one directory), and each git unit names it as `src` and its `subdir` as `src_dir`; the whole unpacked
+repository is the unit's input, as cargo's checkout is, so a build script or `include_str!` that reads a file of the repository
+outside the package works. `sync --check` reads the record and downloads nothing.
+
+**Sync without the network.** `sync --sources DIR` downloads nothing (`cli/src/sources.zig`): `DIR` holds every crates.io
+package of `Cargo.lock` as `<name>-<version>.crate`, which must have the sha256 `Cargo.lock` records, and every git commit as
+GitHub's archive `<owner>_<repository>_<commit>.tar.gz`, which must have the sha256 and size of its line in `git_archives.tsv`;
+a missing file or other bytes are refused with the package's name, before cargo runs. Each crate is unpacked to
+`buck-out/buildrules/vendor/registry/src/crates-io/<name>-<version>/` and each archive to cargo's checkout directory, and cargo's
+config (`buck-out/buildrules/cargo-home/config.toml`: `net.offline`, and `[source]` replacement of crates.io and of each git
+source by a directory source) points cargo at them, so every id it prints is crates.io's or the git source's and the files
+written are the ones a sync with the network writes. A git package is a directory of symbolic links to its files in the
+checkout (a directory source holds one package per directory); the generator follows the links to the checkout. A package that
+inherits keys from a workspace elsewhere in the archive (a member of the repository's own workspace: the nearest `[workspace]`
+above it that does not exclude it, or the one its `package.workspace` names) has, in place of the link to its `Cargo.toml`, a copy
+whose `package.workspace` is that workspace's directory in the checkout: below `buck-out/` cargo would otherwise take the keys from
+the workspace being synced, whose `[workspace]` it has read already. The copy has the line `workspace = "<directory>"` below the
+`[package]` header line, a one-line `workspace` key of that table dropped, and is checked to differ from the manifest in that key
+alone; a manifest it cannot be written for (no `[package]` header line, say) is refused by name. When the repository holds a package's manifest
+more than once (a test fixture that copies a crate), the package is the one cargo takes: the first manifest its walk of the
+checkout reads (cargo 0.96.0, `RecursivePathSource` in `src/cargo/sources/path.rs`: depth first, the names of a directory in
+byte order, a package's `path` dependencies as soon as it is met; `cli/src/cargo_walk.zig`). When `sync` cannot show that cargo
+reads the first one it meets (its workspace lacks a key, the version or a dependency it inherits, or the archive holds none of
+its `src/lib.rs`, `src/main.rs`, `[lib]` path or `[[bin]]` path; nothing else of a manifest is checked), the package is refused,
+naming every manifest of it. Only the packages `Cargo.lock` names can be
+resolved: a crate it does not name is refused by cargo, and a git commit without a line in the record by `sync`. A git package
+that only another platform uses has no line (no unit comes from it), so a workspace with one cannot be synced this way. A later `sync`
+without `--sources` removes the config. `sync --list-sources FILE` reads `Cargo.lock` and the record and writes the files
+`--sources` needs as JSON (`{"sources": [{"file", "url", "sha256", "size"}]}`, `size` null for a crate), refusing by name a package
+that cannot be fetched by hash; it runs nothing. `cargo_sync` (`rules/rust/sync.bzl`) is the two as farm actions: the list, a
+download of each file by its hash, then the sync in a copy of the workspace, whose output is every file the sync wrote or changed.
+With `patch = True` (the `:sync_patch` every `cargo_workspace` declares) the output is instead `verdict.txt` (`none`, `tables`: only
+the generated files changed, or `lock`: Cargo.lock too; then `M`, `A` or `D` and the path of each file), and `offer/`, empty when the verdict is
+`none`: `offer/sync.patch` (every change as one patch `git apply` takes, paths relative to the workspace root) and `offer/files/` (the
+files the sync wrote or changed); the target is green whether the files are stale or not (`rules/rust/sync_patch.zig`). The table check
+(`:check`) names each file that changed and then says once that the table alone is stale (`STALE TABLE ONLY: ...`), so the compile errors
+of the same build in the crates those files touch read as what follows from it.
 
 A reader refuses a table whose `SCHEMA` is not the one it understands (`2`). `sync` first lets cargo resolve: `cargo fetch` creates
 `Cargo.lock` if there is none and changes it only as far as the manifests require (a new dependency adds its crates; nothing else is
@@ -145,10 +263,47 @@ them from there. Allowed in `[workspace.metadata.buildrules]` and, overriding it
 | key | type | meaning |
 |---|---|---|
 | `default-action` | string | an action or a step; recorded in the table (`WORKSPACE`, `PACKAGES`), no target is derived from it in v0 |
-| `actions` | table: name -> non-empty list of steps | `ci = ["lint", "test"]`; a name may not be a step name |
+| `actions` | table: name -> non-empty list of steps | `ci = ["fmt", "lint", "test"]`; a name may not be a step name |
 | `lint.deny-warnings` | bool | clippy `-D warnings` for `:lint` |
+| `postgres` | table `{ url-env = "NAME" }` | every test of the package runs with a private Postgres, its URL in `NAME` (below); a package's replaces the workspace's as a whole |
 
-Steps: `lint`, `debug`, `test`, `release`, `coverage` (`coverage` refuses until P8).
+Steps: `fmt`, `lint`, `typecheck`, `debug`, `test`, `release`, `coverage` (`coverage` is the measurement; the floor is `:coverage_floor`, which a step does not name).
+
+**Coverage of a member** (`rules/rust/coverage.bzl`). `:coverage` builds each of the member's test targets again with LLVM's coverage counters
+(`-C instrument-coverage -Z coverage-options=branch`; branch counters are unstable, so those compiles alone get `RUSTC_BOOTSTRAP=1` from the pinned
+stable rustc, and nothing else of the build changes), and with them the libraries and binaries of the workspace's members the tests link or run;
+registry and git crates, build scripts and proc-macros are the plain build's units, shared with it. Each test runs as under `:test` (the Postgres
+fixture included) with `LLVM_PROFILE_FILE` naming an output directory, so a binary of the package that a test runs writes its profile too. The pinned
+`llvm-profdata` and `llvm-cov` (the `llvm-tools` component of the same release; a version that pins none has no `:coverage`) merge and read them in one
+action (`rules/rust/rust_cov.zig`). The output, `coverage.txt`, is the text of every package's coverage (`rules/coverage/README.md`): a row
+`<path> <hit>/<total> <n>%` per source file of the member (paths from the project root; the files under `tests/`, `benches/` and `examples/` are
+shown with `(not counted)`), `total`, and the same rows of branch arms prefixed `branches `. A line is one llvm-cov line record, hit when its count is not
+0; a branch is one arm of a decision llvm-cov records, hit when taken. A member's figures are its own tests over its own sources (and its `extra_srcs`):
+code only another member's tests run counts as not run, a member nested in another's directory is not counted in it, and generated code under
+`OUT_DIR` is not counted. `:coverage[lcov]` is llvm-cov's report of the same files. `:coverage_floor` holds the figures to `coverage_floor.txt`
+(`lines NN.NN`, and `branches NN.NN` when the code has a decision) with `cov_floor`, the check of the Zig, Node and Mojo packages: a figure below its
+floor is red. The workspace's `//:coverage` builds every member's `:coverage`.
+
+**The test's TMPDIR.** Every run of a cargo test (`:test`, `:coverage`'s runs, and the same `buck2 test` targets) gets a `TMPDIR` of its own:
+`/tmp/br_tmp.<16 random hexadecimal digits>`, a link made fresh for the run to a fresh, empty directory of the same name (readable by its owner only)
+in the action's scratch path (`check --tmpdir-link-in /tmp`, rules/check/README.md). Both are removed after the run, whether the test passed or
+failed. The link is short, so a test that binds a Unix socket below `std::env::temp_dir()` has room in the 107 bytes of a socket path, as under
+cargo, where `TMPDIR` is `/tmp`; the action's scratch path is about 98 bytes deep on the farm. What the test writes there lands in the scratch path,
+which has the action's room and is not `noexec` (a job container's `/tmp` can be both small and `noexec`), so a program a test writes there can be
+run. A test that resolves the path (`std::fs::canonicalize`) gets the scratch path. A run that is itself killed (SIGKILL) leaves the link behind
+(its directory goes with the action's scratch path), dangling once that is gone.
+
+**The Postgres fixture.** `postgres = { url-env = "NAME" }` makes every test target of the package (`:test`, and the same `buck2 test` targets) run
+under `pg_run` (rules/postgres/README.md): before the test it starts a private server of the pinned Postgres (`rules/postgres/pins.bzl`, conda-forge,
+by version, sha256 and size) with a fresh database cluster in the action's scratch directory, listening only on a Unix socket in a directory of its own
+in the action's `TMPDIR`, or in `/tmp` when that path would not fit the 107 bytes of a socket path (a local action's `TMPDIR` is its scratch directory)
+(no TCP listener: `listen_addresses` is empty); the test gets `NAME=postgresql://postgres@<socket directory, percent-encoded>:5432/postgres`
+(user `postgres`, trust authentication, the form the `postgres` and `sqlx` crates read as a socket directory); after the test the server is stopped
+and both directories are removed. The run's status is the test's; a server that does not start, is not ready within 300 s, or exits during the
+test fails the run with a `pg_run:` line that says so. `sync` refuses: a `postgres` that is not a table, a key other than `url-env`, a missing or
+non-string `url-env`, a value that is not an environment variable name, and a name the test run sets itself (`PATH`, `HOME`, `TMPDIR`,
+`TEST_TMPDIR`, `LD_LIBRARY_PATH`, `CARGO_*`, `BUILDRULES_*`). A test that needs the server and runs without the fixture finds `NAME` unset; it is the
+test's own business to fail saying so (examples/crates/crates/pgdemo does, and ci/faulty holds that it does).
 
 `init` writes this root manifest **[chosen]** (a virtual workspace: v0 refuses a root `[package]`):
 
@@ -187,11 +342,14 @@ Plain `cargo` (rustup) and Buck2 therefore use the same compiler, and `rust-tool
 (no date anywhere). The toolchain refuses to exist unless `rustc --version` and `cargo --version` print the prefixes `rustc <version> (` and
 `cargo <version> (`; plus `RUST_DEFAULT` (the version `toolchains//:rust` is) and `RUST_OLDEST` (the oldest supported).
 Today: 1.95.0 (default) and 1.85.0 (oldest; edition 2024 needs 1.85). The default row also pins the `llvm-tools-preview`
-component (`llvm_tools`, for `isa_audit`, section 11). Nothing is fetched without a hash.
+component (`llvm_tools`, for `isa_audit`, section 11), every row the `rustfmt-preview` component (`rustfmt`, for `:fmt`), and, for code
+intelligence, `rust_src` (`rust-src-<version>.tar.gz`, the standard library's sources: one tarball for every triple, so the file name carries
+none) and `rust_analyzer` (the `rust-analyzer-preview` component). Nothing is fetched without a hash.
 
-`rust_toolchains()` declares one toolchain per version: `toolchains//:rust_<v>`, `:sysroot_<v>`, `:cargo_<v>`, `:clippy_<v>` and the
-pins behind them (`<v>` is the version with `_` for `.`: `rust_1_85_0`). `:rust`, `:sysroot`, `:cargo`, `:clippy`
-(and `:llvm_tools`) are aliases of the default's. A toolchain is an input of every compile, test and lint action of its
+`rust_toolchains()` declares one toolchain per version: `toolchains//:rust_<v>`, `:sysroot_<v>`, `:cargo_<v>`, `:clippy_<v>`, `:rustfmt_<v>`
+(a version whose row pins rustfmt) and the pins behind them (`<v>` is the version with `_` for `.`: `rust_1_85_0`). `:rust`, `:sysroot`, `:cargo`, `:clippy`
+(and `:llvm_tools`, `:rustfmt`, `:rust_src`, `:rust_analyzer`) are aliases of the default's. A version whose row pins them also has `:rust_src_<v>` and
+`:rust_analyzer_<v>`, each unpacked by the pinned `unpack`, checked against the pin's sha256 and size and bounded at 64 MiB decompressed (`buildrules-pins.toml` cannot pin these two). A toolchain is an input of every compile, test and lint action of its
 units, so **two versions never share an action key**.
 
 **Which toolchain a target uses:** the table's `RUSTC` (the macros pass it as `rustc =`), or `RUST_DEFAULT` for the hand-written
@@ -287,8 +445,10 @@ limit (section 12.8). It is not `124`, which is a killed compiler deadlock that 
 | `cargo new PATH [--cargo C] [--lib]` | `cargo new --vcs none`, then adopt | the pinned cargo, if `--cargo` |
 | `cargo init [PATH] [--cargo C] [--lib]` | same for an existing directory | same |
 | `cargo adopt [PATH...]` | metadata table + BUCK + `members` for packages that already build with cargo; no PATH = every member | nothing |
-| `sync [--check] [--cargo C --rustc R --pins F] [--buck2 B]` | section 3 rows marked `sync`; with no tool flags builds `toolchains//:cargo_<v>`, `:sysroot_<v>` (the version of `rust-toolchain.toml`) and `buildrules//rules/rust:pins.bzl` through `buck2`; the generator is part of the program | cargo |
+| `sync [--check] [--cargo C --rustc R --pins F] [--buck2 B] [--sources D \| --list-sources F]` | section 3 rows marked `sync`; with no tool flags builds `toolchains//:cargo_<v>`, `:sysroot_<v>` (the version of `rust-toolchain.toml`) and `buildrules//rules/rust:pins.bzl` through `buck2`; the generator is part of the program; `--sources` and `--list-sources`: "Sync without the network", section 4 | cargo (nothing with `--list-sources`) |
 | `check [--dir D]` | read-only comparison, below | nothing |
+| `rust-project develop [--dir D] [--buck2 B] [--inputs I] [--project F]` | builds `//:rust_analyzer_inputs` into an emptied `buck-out/buildrules/ra` (`buck2 build --out`; with `--inputs I`, reads `I` and builds nothing) and writes `rust-project.json` (or `F`), below | `buck2` |
+| `rust-project check [--dir D] [--buck2 B] TARGET` | builds `TARGET` (a member's `:flycheck`) into an emptied `buck-out/buildrules/flycheck` and prints its diagnostics | `buck2` |
 
 `cargo new/init/adopt` refuse (exit 1, nothing written) unless the root `Cargo.toml` is a virtual
 workspace; `init PATH` and `adopt .` refuse the workspace root itself.
@@ -298,16 +458,36 @@ table is out of date): `rust-toolchain.toml` missing / floating / has `path`; th
 another `SCHEMA`; `Cargo.lock` missing or its sha256 differs from `CARGO_LOCK_SHA256`; the channel differs
 from `RUSTC`; `toolchains/rust_pins.bzl` differs from what `buildrules-pins.toml` generates, or that file is invalid; the root or any member `Cargo.toml` differs from `MANIFEST_SHA256`, a member exists that the
 table does not know, or the table lists one that is gone; `buildrules.bzl` differs from what `sync` writes;
-the root `BUCK` has no `cargo_workspace` call; a member has no `cargo_package` call. It does not compare
+the root `BUCK` has no `cargo_workspace` call; a member has no `cargo_package` call; a git source of `Cargo.lock` is not
+pinned by commit; a commit the table's git units come from has no line in `git_archives.tsv`, or a `Cargo.lock` git source
+has none while the file holds its repository at another commit (the message names both commits: Cargo.lock moved it); a line
+names a commit no unit of the table comes from; the file is missing while the table has git units, or left while it has none.
+A git package of `Cargo.lock` that no unit uses (a dependency of another platform) needs no line. It does not compare
 the compiler with `pins.bzl` (that needs the cell; the rules do it at load).
 
 `sync --check` is the heavier gate: it regenerates into `buck-out/` and exits 1 unless every generated
 file is byte-identical to the committed one (it needs the pinned cargo, never the network for sizes).
 
-On the build side the same staleness is red too: `:check` (the validation on `:test :lint :debug
+On the build side the same staleness is red too: `:check` (the validation on `:test :lint :typecheck :fmt :debug
 :release`) compares the sha256 of `Cargo.lock`, `rust-toolchain.toml` and every `Cargo.toml` with the
 table. Two layers on purpose: `check` is the cheap pull-request gate, `:check` is what makes a stale
 table impossible to build.
+
+`rust-project develop` writes one crate per unit `index.json` names that rustc compiles (a build-script run is not a crate; the
+script it runs is), each with its table dependencies by extern name (not a run, not a binary of the package), the unit's cfgs plus
+`debug_assertions` from its profile, `test` for a test unit, an override's `cfgs` for a registry crate, cargo's package variables,
+and, from the run it is compiled with, `OUT_DIR`, the run's `--cfg` values and `rustc_env` variables (the run's `{OUT_DIR}` and
+`{MANIFEST_DIR}` tokens made paths); the crate's directory, its `OUT_DIR` and, for a member, the directories of its `extra_srcs` are its
+source directories. A field the table leaves out gets cargo's default (no version, the crate's name, edition 2015). A proc-macro names its shared
+object; a member names its `:flycheck` as its build label, and the file's one runnable, the check on save, is this program's
+`rust-project check --dir <root> --buck2 <buck2> {label}`. The standard library is described in the file (`sysroot_project`: `core`,
+`alloc`, `std`, `proc_macro`, `test`, and `std_detect` when the sources have it), so rust-analyzer runs no cargo to find it. Paths are
+absolute. It refuses, naming the unit or file, inputs made for another `rustc` or another index version, and inputs that lack a run,
+a proc-macro or a registry crate's sources the table needs (a registry run an override drops is not needed). It empties
+`buck-out/buildrules/ra` before the build, so after a failed build the inputs are gone until `develop` succeeds. `rust-project check`
+prints each diagnostic, one JSON object per line, with every relative `file_name` made absolute against `buck2 root --kind project`;
+it exits 1 when the build fails or its output cannot be read (no project root from buck2, a line that is not JSON), never for a
+diagnostic. Neither verb runs a rustc, cargo or rust-analyzer of the machine.
 
 ## 9. Convergence with p7, and v0 limits
 
@@ -316,11 +496,14 @@ table impossible to build.
 - The generator is Zig, in the command line (`unitgen.zig`: graphs, Cargo.lock and the manifests to the table; `buckgen.zig`: the table to the
   registry package and the sizes; `toml.zig` and `val.zig`: the readers and writers). Its output is byte for byte what the Python generator
   it replaced wrote: the content ids are the hashes of the same canonical JSON. No interpreter is needed anywhere.
-- Limits: Linux x86_64 only; crates.io registry only (git and alternate registries refused); a root
+- Limits: Linux x86_64 only; crates.io and git repositories on github.com pinned by commit (alternate registries refused); a root
   `[package]` refused; `members` globs other than `dir/*` refused by `adopt`/`check`/`sync`; every
-  workspace package must be listed in `members`; doctests and coverage out; lto / rpath / incremental refused;
+  workspace package must be listed in `members`; doctests out (`:coverage` does not run them either); lto / rpath / incremental refused;
   `sync` needs the network the first time a registry crate is fetched (cargo's own cache under
-  `buck-out/buildrules/cargo-home`).
+  `buck-out/buildrules/cargo-home`), and on every sync that has a git source (its archive is downloaded and compared).
+- Code intelligence (`rust-project`): the pinned rust-analyzer is Linux x86_64 only; `buildrules-pins.toml` cannot pin `rust_src` or
+  `rust_analyzer`, so a version of your own has no `:rust_analyzer_inputs`; an `extra_srcs` entry adds its parent directory to the
+  member's source directories, so a directory given there adds the directory above it as well.
 
 ## 10. The CI matrix **[chosen]**
 
@@ -465,7 +648,7 @@ not covered by this.
 ```toml
 [toolchain]
 mopm = "0.0.48"     # an exact release: a version of rules/mopm/pins.bzl, or one buildrules-pins.toml gives a URL, sha256 and size for
-mojo = "1.0.0"     # an exact release mopm pins a toolchain for; the graph is made for it
+mojo = "1.0.0"     # an exact release mopm pins a toolchain for; the graph is made for it (the default of a mopm.toml that lists several: 12.3)
 ```
 
 **It is required**, like `rust-toolchain.toml`, and there is no implicit default: without it `mojo sync`, `mojo check` and the analysis of every
@@ -530,6 +713,49 @@ the graphs the table has. A table with the graph of linux-64 alone is built for 
 execution platform for linux aarch64 or macOS arm64 yet, so the gate is analysis). Every compile action still declares a linux x86_64 execution platform, so the compiler chosen for
 another target platform would not run on it: a real aarch64 or macOS build also needs execution-platform selection, and the analysis gate is no proof that such a build works.
 
+**One graph per Mojo version.** A package's `mopm.toml` may list several Mojo versions (`[package] mojo = ["1.0.0", "1.1.0", "1.2.0"]`); `mopm-toolchain.toml` still names one
+mopm and one Mojo, the **default**, which must be one of them. `sync` asks mopm for the graph of each listed version (`mopm plan --unit-graph --locked --mojo <v>`, which mopm
+requires when the manifest lists several, and `--subdir <s>` for every other subdir the lock records for that version), normalised as above. Everything listed so far is the
+default's, unchanged; after it the table holds, for each other version in the order the manifest lists them, its blocks, and then `MOJOS`, which names every version (the default by
+reference) with its own closure hash and its graph per subdir:
+
+```python
+GRAPH_JSON_MOJO_1_2_0 = r'''<plan --mojo 1.2.0>'''
+GRAPH_JSON_MOJO_1_2_0_OSX_ARM64 = r'''<plan --mojo 1.2.0 --subdir osx-arm64>'''
+MOJOS = {
+    "1.0.0": {"CLOSURE_SHA256": CLOSURE_SHA256, "GRAPHS": GRAPHS},                  # {"linux-64": GRAPH} for a table without GRAPHS
+    "1.2.0": {"CLOSURE_SHA256": "<sha256>", "GRAPHS": {"linux-64": json.decode(GRAPH_JSON_MOJO_1_2_0), "osx-arm64": json.decode(GRAPH_JSON_MOJO_1_2_0_OSX_ARM64)}},
+}
+```
+
+`MOJOS` is a new optional key of schema 1 (the schema number does not move): a table without it is a table of one version, and a buildrules that does not know the key builds a table
+that has it at its default, as before. `buildrules.mojo.bzl` loads and passes `MOJOS` only for such a table, and `toolchains/mojo_pins.bzl` gets the rows of every version. A manifest
+that lists one version gets the table, the glue and the pins it always had.
+
+The analysis of the table (`_check_table` in rules/mojo/defs.bzl, then `check_mojos` in rules/mojo/versions.bzl) holds, besides what is above for
+each graph of each version: `MOJO` is one of `MOJOS` and its entry is `CLOSURE_SHA256` and the default's graphs; each block is for its version and its subdir; each version's
+`CLOSURE_SHA256` is its linux-64 graph's; every version has graphs for the same subdirs and the same units (compared by the unit id without the package's version and the Mojo version:
+a registry package may resolve to another version for each Mojo), with the same sources, outputs, native libraries, links and dependencies, and the same system libraries; and a
+version other than the default is one a platform can ask for. Each is refused naming what differs and `buildrules mojo sync`. `mojo check` holds, offline, the part it can read without the rules: the versions of `MOJOS` are those of the manifest, each once and each digits and dots, `MOJO` is among them, and each block is for its version and subdir with its entry's closure; the comparison of units, subdirs and system libraries across versions is the analysis's.
+
+The version is chosen by the **target platform**: the constraint `buildrules//platforms:mojo_version`, one value `mojo_<v>` for each version of `MOJO_VERSIONS`
+(rules/mojo/version_names.bzl: 1.0.0, 1.1.0 and 1.2.0; names, not pins), with the config settings `mojo_is_<v>`. The graph, the toolchain (`toolchains//:mojo_<v>`, with `_<subdir>` as
+above, and the version's coverage toolchains `_cov_link` and `_cov_branch`), the unit ids, the `.conda` of a registry package (`prebuilt_<import>.conda_mojo_<v>[_<subdir>]`) and the
+name of `:conda` (`-mojo<v>_0.conda`) of every target follow it, through a `select` by version around the `select` by subdir. A platform with no Mojo constraint builds the default,
+so a repository whose packages list one Mojo and whose platforms set none builds the same targets with the same actions and outputs as before (ci/mojo_versions.bzl holds eight
+examples to the paths of their outputs). A package's dependencies are configured with the same platform, so each is built from its own graph for that version with that version's
+toolchain, and the closure check of 12.4 refuses a library built for another. A platform that asks for a version a package's table has no graph for fails the analysis of its `:check`, and so of every target that carries it (the units, the tests, `:lib`, `:conda`, `:coverage`, the groups):
+
+```
+<pkg>:check: the target platform asks for Mojo 1.2.0 and buildrules.mojo.lock.bzl holds unit graphs for Mojo 1.0.0 only. List 1.2.0 in `mojo = [...]` of the package's mopm.toml,
+run `mopm lock`, then `buildrules mojo sync` (default Mojo: 1.0.0, from mopm-toolchain.toml)
+```
+
+One cell is `buck2 build --target-platforms buildrules//platforms:linux_x86_64_mojo_1_2_0 //pkg:lib`; several in one build are `mojo_at(name, version, deps)` of rules/matrix.bzl,
+which sets the constraint on whatever platform the build is for, as `rust_at` sets the Rust version. Each version is another configuration, so its actions have their own keys,
+outputs and cache entries. `:table` asks mopm for every version's graphs (`table_check --also <v>[@<subdir>]`). examples/mojo/versions is a package of three versions whose other
+two graphs are fixture data written by hand (no released mopm pins 1.1.0 or 1.2.0): //ci:all builds it at 1.0.0, and ci/mojo_versions.bzl analyses it at each version.
+
 ### 12.4 How a unit becomes an action
 
 `mopm unit build --unit ID --graph G --out O --toolchain T [--src S] [--deps D] [--natives N]` is the one compile entry (offline; it checks
@@ -539,14 +765,14 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
   mopm's `key` hashes every dependency's key, so it moves with any edit below the unit; Buck2's own key (the digests of the inputs) replaces it, and a
   dependency's sources, key and profile are not inputs of the unit that imports it. This is what makes unchanged `.mojoc` bytes stop a cascade.
 - `--src`: the unit's sources at the paths the graph names (from the package, or from the repository root when the table's `workspace_root` is true); the target's `srcs` are the graph's, so a file the graph does not name is not an input.
-- `--deps`: `<package>.mojoc` of every unit in the closure, flat: the outputs of the dependency targets (a member's `:lib`, a registry package's `prebuilt_<name>`),
+- `--deps`: `<import>.mojoc` of every unit in the closure, flat (the import name: section 12.13): the outputs of the dependency targets (a member's `:lib`, a registry package's `prebuilt_<import>`),
   checked against the graph's closure at analysis: the same packages, and each built as the graph names it (the unit id, `<package>@<version>#mojo<Mojo version>/lib`, of the
   dependency target's `MojoLibInfo` is the graph's), so a sibling on another version or another Mojo is refused, naming both ids.
 - `--natives`: the native libraries by soname. mopm checks each against the sha256 in the graph before it compiles anything. A static library (`lib<stem>.a`) of a registry package is
-  not named in the BUCK file: it is the sub-target `:prebuilt_<package>[<soname>]` of the package's unpacked `.conda`, chosen from the graph (`kind` static, the package of the unit that ships it). Every other
+  not named in the BUCK file: it is the sub-target `:prebuilt_<import>[<soname>]` of the package's unpacked `.conda`, chosen from the graph (`kind` static, the package of the unit that ships it). Every other
   native is a target of `natives = {...}`, and one the lock provides may not be named there. mopm lists the libraries of a unit in link order (a library before every library it needs), `native_sonames` keeps
   that order, and mopm links them in it; `--natives` itself is a flat directory. A static library a workspace member builds from its own C (`[native.<id>] kind = "static"` in its `mopm.toml`) is a
-  native unit of the graph (format 2; these rules read formats 1 to 5, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
+  native unit of the graph (format 2; these rules read formats 1 to 6, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
   naming that unit and no `sha256`: it is a product of this build. It is not named in the BUCK file either. `mojo_package` of the member compiles the unit's `srcs` with the pinned zig into `:native_<id>_cxx`
   (a `cxx_library`, at the platform's baseline CPU whatever ISA level the rest of the program is built for, optimised, with `-I` for each of the unit's `includes`, `cflags` and then the
   flags of the OS) and writes `lib<id>.a` as `:native_<id>` (`native_archive`, rules/cxx/native.bzl); a dependent's units take the member's target. These two names are stable: a repository that lists
@@ -565,10 +791,10 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
   beside its `path`: the `.conda` holds the package alone and records the member as `mojo-<name> <range>`, never a path. `mojo_conda_holds(sole = True, depends = [...])` requires exactly that of the built file:
   nothing under `lib/mojo/` but the package's own `.mojoc` and `.mopm.json`, and, after the compiler, exactly the listed dependencies in order. A package that lists programs
   (`[targets] bins`) is packed in the same workspace with the source of each program at `<dir>/<path>`, the path as the manifest writes it, because `mopm pack` reads and ships it
-  (at `lib/mojo/<package>.bins/<name>.mojo`, named by the program's `name` and not by its path: `{ name = "greet", path = "bins/tools/say.mojo" }` is `lib/mojo/<package>.bins/greet.mojo`); `mojo_package` takes the programs from the package's own `bin` units of the graph, and `mojo_conda` takes them as `bins = {"<path>": <file>}`.
+  (at `lib/mojo/<import>.bins/<name>.mojo`, named by the program's `name` and not by its path: `{ name = "greet", path = "bins/tools/say.mojo" }` is `lib/mojo/<import>.bins/greet.mojo`); `mojo_package` takes the programs from the package's own `bin` units of the graph, and `mojo_conda` takes them as `bins = {"<path>": <file>}`.
   Nothing else of the package is staged. A program path that leaves the package's directory (absolute, climbing out with `..`, or naming the directory itself), goes through a directory with `..` or ends in `/` or `/.`, or lands on a file already staged, is refused when the
   rule is analysed. A package with neither members nor programs passes its manifest alone. `mojo_conda_holds(holds = {"<member>": <file>})` requires the `.conda` to carry each
-  member with exactly the file's bytes; with `sole = True` the package's own programs (`lib/mojo/<package>.bins/`) are part of it.
+  member with exactly the file's bytes; with `sole = True` the package's own programs (`lib/mojo/<import>.bins/`) are part of it.
 - `--toolchain`: a directory assembled from `mojo_launch` (as `mojo_compile`), the wrapper (`wrapper`), the compiler closure (`compiler`), the zig (`zig`), `CLOSURE_SHA256`
   and `toolchain.cfg`. `mojo_launch` puts the wrapper's options (where the closure and the zig are) in front of mopm's arguments, inserts the ISA flags after `build`,
   and rewrites mopm's `--source-root` for `precompile` (below). It runs no compiler and owns no policy.
@@ -576,7 +802,14 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
 **`provided` and `link` (formats 4 and 5).** A static native can be `provided = true` in `mopm.toml` (mopm 0.0.101 and later): the archive is the product of a rule of the build, not compiled from sources, so its native unit
 has `"provided": true` and no `srcs` (a graph that has one is format 4). `mojo_package` takes the archive from `natives = {"<soname>": "<target>"}` (a `native_library`, or any target with `NativeArchiveInfo`): `:native_<id>` is an alias of it,
 its file is an input of every action that links it, so the action key of a unit moves with the archive's digest and so do those of the units of every package that links it through a member; a provided native no `natives` entry
-supplies is refused by name, because an archive that nothing supplies would be an empty one. `[native.<id>] link = ["c++"]` names the system libraries a consumer's final link adds, from the closed list `c++`, `dl`, `m`, `pthread` (none twice):
+supplies is refused by name, because an archive that nothing supplies would be an empty one. A provided native can also be a shared library (`kind = "shared"`, `mode = "link"` or `"load"`;
+mopm 0.0.151 and later): its native unit is `lib<id>.so` in the graphs of linux-64 and linux-aarch64 and `lib<id>.dylib` in the graph of osx-arm64, and every unit that links it lists it as
+`built`, with `"mode": "load"` when the package opens it itself. `natives = {"lib<id>.so": "<target>"}` supplies it by its linux-64 name, with any target whose output is the shared library
+of the target platform; a unit of osx-arm64 is given the same target as `lib<id>.dylib` (`native_sonames_by_subdir` in rules/mojo/defs.bzl), so its slice and its `--natives` agree. `mopm unit
+build` links a linked one and copies both kinds to `lib/` beside a test or a program, where its run path finds them; the instrumented link of branch coverage links the linked ones only and
+gives the run every shared one in `[libs]`. `:conda` packs it as `lib<id>.so` or `lib<id>.dylib` by the subdir (`packed_native_name` in rules/mojo/pack.bzl: a native whose file is not named
+`.a` is shared). A native unit that is shared and not provided is refused (`check_member_native_built`), and so is an entry's `mode` that is not `load` or that is on an archive
+(rules/mojo/link.bzl). A package without a shared provided native is configured as before: its units' `natives` are one value for every subdir. `[native.<id>] link = ["c++"]` names the system libraries a consumer's final link adds, from the closed list `c++`, `dl`, `m`, `pthread` (none twice):
 mopm gives each unit that links archives (`lib`, `test`, `bin`, `prebuilt`) a `link`, the names of its natives' lists in the order c++, dl, m, pthread, and a graph with any is format 5. **That field is the one source of the system
 libraries of a link**: the unit rule writes `link_tail=-l<name>` for each in `toolchain.cfg`, once, after every archive, the archives a `native_library` brings through its `deps` included (rules/native/link.bzl); the coverage link ends with the
 same names. `mopm unit build` is given a slice without `link` (it would add the libraries before the appended archives) and without `loads`, in format 2, or in format 4 when the slice holds a provided native unit. A link that holds an archive with C++ sources
@@ -710,6 +943,8 @@ two cache entries, and the refusal `http_core 1.2.0 has no .mojoc for Mojo 1.1.0
 | a prebuilt whose bytes are not the pinned ones | the download | `Invalid sha256 digest. Expected A, got B` |
 | the toolchain's closure hash differs from the graph's | `mopm unit build` | `the toolchain at T is closure A, but the graph pins B` |
 | the two copies of the closure hash in the table differ | analysis; `mojo check` | `the table records toolchain closure A but its unit graph pins B: the file was edited by hand` |
+| a platform asks for a Mojo version the table has no graph for | analysis (the package's `:check`) | `<pkg>:check: the target platform asks for Mojo 1.2.0 and buildrules.mojo.lock.bzl holds unit graphs for Mojo 1.0.0 only. ... then `buildrules mojo sync`` |
+| the graph of one Mojo version names other units than the default's | analysis (`check_mojos`, rules/mojo/versions.bzl) | `the unit graph for Mojo 1.2.0 does not name the units of the graph for Mojo 1.0.0` |
 | the table's Mojo is not the graph's, or mopm-toolchain.toml names another | analysis; `mojo check`; `mojo sync` (mopm exit 4) | `the table says Mojo 1.1.0 but its unit graph is for Mojo 1.0.0`; `mopm has no pinned toolchain for mojo 1.1.0` |
 | a native library other than the pinned one | `mopm unit build` | `native library X has sha256 B, but the graph declares A` |
 | a library source no test compiled, that has any statement beyond comments, docstrings, imports, alias declarations and trait declarations (a re-export-only `__init__.mojo`, a file of `comptime NAME = ...` aliases, or a file of `trait` blocks whose methods have a body of only `pass`, `...` or a docstring, has none, is omitted by the report, and is listed `0/0`; a trait method with any other statement in its default body, and a struct or function, are code) | `:coverage` | `<file> is in no report: no test compiled it, or kcov could not open it` |
@@ -799,7 +1034,8 @@ mojo_package(
   the committed table or in `:table`. They are arguments of the unit action, as the ISA flags are (`build_arg=` lines of its toolchain file, put right after `build`), and the action's key moves with them: a changed define builds and runs the test again, an unchanged one is a cache hit.
 - **Scratch the runner owns.** Every test run and every coverage run, in either layout, gets `TMPDIR`, `TEST_TMPDIR` and `HOME` of its own: absolute paths of directories that exist, are empty when the test starts, and are
   writable. `TMPDIR` and `TEST_TMPDIR` are the same directory, `HOME` another. They are made fresh for each run (the directory is `buildrules_test.<random>`, in `BUCK_SCRATCH_PATH`, else `TMPDIR`, else `/tmp`, with no
-  link in its path), so two tests never share them, and the whole directory is removed when the run ends. The three names are the runner's: `test_env` refuses them, and nothing a build or an earlier run left in the process's
+  link in its path; the branch-coverage run makes it in its own scratch directory, `<BUCK_SCRATCH_PATH>/cov_branch_run`), so two tests never share them, and the whole directory is removed when the run ends
+  (the branch-coverage run keeps it, with the rest of its scratch, when the test fails). The three names are the runner's: `test_env` refuses them, and nothing a build or an earlier run left in the process's
   own environment reaches the test under them. `BUCK_SCRATCH_PATH`, which Buck2 sets for a build action (not for `buck2 test`), is left as it is and is **relative** to the action's directory, not to the test's working
   directory: a test must not use it, `TMPDIR` is the absolute path to write under.
 - **The installed layout.** `test_layout = "installed"` (the default is `"default"`, the layout above, unchanged) runs each test the way a program installed on a machine runs: from a fresh root made for that run, in the
@@ -849,7 +1085,7 @@ in either BUCK file; `cshim:conda` packs the archive and `cshim:conda_holds` req
 same archive bytes. `examples/mojo/member_native_macos` is those two members again at mopm 0.0.73, whose lock has a graph for `osx-arm64`: built for macOS arm64 their tests run on the macOS worker with the shim's archive in the link, and `ci/native_macos.bzl` (a part of `ci/negative.bxl`) holds from the configured targets that the shim is compiled for `aarch64-macos` on macOS arm64 and for `x86_64-linux-gnu.2.34` on linux x86_64. The proofs and their `Commands:` lines are in the commit message of the branch `mojo`.
 
 Limits: linux x86-64 only (macOS arm64 builds Mojo units, and a member's static native library; no coverage, no other C or C++); one Mojo version (mopm pins one); the coverage is line coverage of what the compiler emitted code for (a function no test reaches emits none, so the percentage is an
-upper bound); a workspace member's native library is static (a `shared` one is refused by mopm); the archive's undefined-symbol check knows the C library only by `floor_symbols.txt`, so a call to a symbol
+upper bound); a workspace member's native library built from its sources is static (a shared one is `provided = true`, section 12.4); the archive's undefined-symbol check knows the C library only by `floor_symbols.txt`, so a call to a symbol
 that list lacks is refused until it is added there (`native_archive` takes `allow`, but a manifest has no field for it); `mopm unit test` and the supervisor, a published mopm release, and Arm are not covered.
 
 ### 12.10 `mojo_sync`: the sync as a build action
@@ -906,9 +1142,29 @@ The directories are inputs of the run, so a change to a pin re-runs the tests th
 - **Assembly preprocessing.** `asm_split` names `.S` sources (by the beginning of the path: a directory ending in `/`, or one file ending in `.S`, so `arm` is refused and cannot also name `armv8/`) whose preprocessed text has its `;` turned into line breaks before it is assembled: a rule of its own (rules/native/asm_split.bzl) runs the toolchain's compiler with the library's flags and `-E`, the tool rules/cxx/asm_split.zig writes the text with every `;` a line break, and the library assembles the `.s` files it makes (it follows whatever C/C++ toolchain the repository has). Mach-O arm64 assembly reads `;` as a comment, so a macro of `;`-joined instructions (s2n-bignum's) otherwise keeps only its first instruction and the routine computes the wrong thing without any error. The step runs on every platform for the named sources, so a `;` that is not a statement separator in one (inside a `.ascii` string, or a `#` comment on x86) breaks the assemble, loudly; a `.S` that includes a header the library ships as its own `exported_headers` fails with file not found; a pattern that begins no source is refused. The fixture `examples/native/asm_split` returns 42 on both platforms with it and 7 on macOS without.
 - **Prefix hooks.** `prefix = {..., "extra_symbols": [...]}` renames names the library refers to and does not define (a weak hook a program defines, such as aws-lc's `OPENSSL_memory_*`), which the names derived from the archive's definitions cannot include. `examples/native/hooks` is answered by a provider that defines the prefixed hook. `cxx_namespaces` names C++ namespaces (identifiers that do not start with a digit, never `std`) whose mangled names the library may define without the prefix, which a header of macros cannot rename (`archive_check --cxx-namespace`).
 - **C++.** A library with a C++ source has `cxx_runtime` (stating `cxx_runtime = True` or `False` is checked against the sources). `archive_check --runtime c++` lets the C++ runtime's symbols stay undefined. The C++ runtime is linked because the unit's graph says so, not because of the provider: a test or binary that links such a library must have `c++` in the `link` of its unit (`[native.<id>] link = ["c++"]` of the member's `mopm.toml`), and gets `-lc++` once at the end of its link (zig's libc++ on Linux, the host's on macOS), also on the instrumented coverage link; without it, analysis is refused naming the fix (`check_cxx_link`, rules/native/link.bzl).
-- **`mojo_package`.** An entry of `natives` whose key is the soname of one of the package's own `[native.<id>]` is that target: `:native_<id>` is an alias of it and nothing is compiled from the manifest's sources. The manifest says `provided = true` for such a native (mopm 0.0.101 and later; an older mopm needed a source that was never compiled), and a provided native that no entry of `natives` supplies is refused. An entry of `natives` that no unit of the graph links and no `[native.<id>]` of the manifest builds is refused by name (`check_natives_used`). `validate = False` turns the archive check into an output of the target: it is for tests that count the failed action (ci/faulty), not for a library anyone links.
+- **`mojo_package`.** An entry of `natives` whose key is the soname of one of the package's own `[native.<id>]` is that target: `:native_<id>` is an alias of it and nothing is compiled from the manifest's sources. The manifest says `provided = true` for such a native (mopm 0.0.101 and later; an older mopm needed a source that was never compiled), and a provided native that no entry of `natives` supplies is refused. A provided shared library (section 12.4) is supplied the same way, keyed by its linux-64 name `lib<id>.so`, by a target whose output is the library. An entry of `natives` that no unit of the graph links and no `[native.<id>]` of the manifest builds is refused by name (`check_natives_used`). `validate = False` turns the archive check into an output of the target: it is for tests that count the failed action (ci/faulty), not for a library anyone links.
 
 The examples are `examples/native` (zlib from a pinned tarball, a C++ library, assembly chosen by the CPU, a chain of dependencies) and `examples/mojo/native_library`, whose tests call each through `natives` on linux x86_64 and macOS arm64; `ci/faulty` holds that a dependent which includes a header its dependency does not export fails to compile.
+
+### 12.13 Package names: unit graph format 6
+
+mopm 0.0.113 and later name a package by its full name, `<namespace>/<name>` (`example/json`, written so in `mopm.toml`), and Mojo code imports it by its import name, the name
+after the `/` (`import json`). Its `plan --unit-graph` prints format 6: the unit ids (`example/json@0.1.0#mojo1.0.0/lib`), a unit's `package`, the `package` of a native entry, a native
+unit's id (`native:example/json/<id>`) and the root `package` carry the full name, and every unit has `import`; its `mopm lock` writes `lock_version` 3, whose path dependencies are keyed by the
+full name. buildrules reads the lock for the toolchain closures it records alone, which keep their shape, and reads graphs of format 6 beside formats 1 to 5:
+
+- every target, file and directory the rules make from a package is made from its import name (rules/mojo/names.bzl, `import_name`): `:prebuilt_<import>`, `<import>.mojoc`, the
+  staged sources and the coverage names (`<import>/<file>`), and a path dependency is the package above `src/<import>`. Two packages of one import name never meet in one graph (mopm
+  refuses the closure), so the name is enough within a package's build. A package of a graph before format 6 has no namespace, its name is its import name, and every name is as it was.
+- the `.conda` `mojo_conda` makes is `mojo-<namespace>.<name>-<version>-mojo<Mojo>_0.conda`, the name `mopm pack` gives it.
+- a native unit's id is its package's full name and then the id of `[native.<id>]`: `native:example/json/shim` is `:native_shim`.
+- the slice `mopm unit build` is given says format 6: the mopm that prints such a graph reads no other format. A graph of an older format is sliced as before (format 2, or 4 with a
+  provided native), since the mopm that printed it reads those.
+- a unit of a format 6 graph without `import`, or with one that is not the name of its package's full name, and `import` in an older graph, are refused by `buildrules mojo sync` and when
+  the table is loaded: the rules would name a library otherwise than its importers look for it.
+
+`examples/mojo/namespaced` (`example/nsuser` over the member `example/nsshim`, which builds a C shim) names mopm 0.0.113 in its `mopm-toolchain.toml`; the other examples keep the mopm
+they name and the formats it prints.
 
 ## 13. npm packages: `npm_package(path = ".")` **[chosen]**
 
@@ -1009,7 +1265,8 @@ the lockfile's `os`/`cpu`/`libc` and nothing finer.
 
 `[buildrules_re] mode` (`-c buildrules_re.mode=...` or the root cell's `.buckconfig.local`) picks the executor of the execution platforms (`rules/platforms.bzl`).
 
-Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
+Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`, and the access properties of a Mac
+black-box test, `macos_loopback_properties` and `macos_mount_properties`, section 16) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
 
 | mode | meaning | refused when |
 |---|---|---|
@@ -1035,3 +1292,57 @@ through `buildrules.url_map` from a mirror a public runner does not have. `//ci:
 `//ci:all` therefore also builds `//ci:lock_hashes` (`ci/lock_hashes_check.zig`), which needs no Mojo and no network: it reads every committed `buildrules.mojo.lock.bzl`, hashes each source file the lock lists (`{"path": P, "sha256": H}`) and fails, naming the lock, the path, the declared hash and the actual hash, for a hash that differs or a file that is not there. A source edited without `buildrules mojo sync` is thus red on the public runner and not only in `//ci:mojo`. It reads the files of every package (the packages list of the no-shell lint, which `ci/completeness.bxl` holds to the tree) and not a glob, so a lock in a new package is read and a package missing from the list is a completeness failure. Its unit tests (a fixture lock with a wrong hash and one that lists a missing file, each refused) run with its build.
 
 `ci.yml` runs on pull requests (build and unit tests on linux x86_64 runners; the other platforms are the beta stage of the release, `beta.yml`), and `.github/workflows/release.yml` calls it as the first stage for a push to `main`; a green push that changes more than documentation or CI is then tagged and released with no human action (RELEASING.md). `//ci:workflow` checks the three workflows (`ci/workflow_check.zig`, `ci/release_check.zig`, `ci/stages_check.zig`), and `ci/pr_runners_check.zig` holds every workflow a pull request starts to linux x86_64 runners.
+
+## 15. The affected-target selector **[chosen]**
+
+`rules/affected` maps the files of a change to the targets a pull request check builds and tests: the owners of the files and everything that depends on them within the check set, or the whole check set (the aggregate) when a file cannot be mapped. `rules/affected/README.md` is its full contract; this section is its summary.
+
+Load path: `load("@buildrules//rules/affected:defs.bzl", "affected_config", "affected_impl", "held_config")`. `defs.bzl` loads its siblings only, so a selector run depends on no execution-platform configuration (it never reads `[buildrules_re]`). It also exports, for a consumer's own cases, the verdict kinds `AFFECTED`, `WIDENED`, `VACUOUS`, `EMPTY`, `BROKEN` and the pure functions (`select`, `plan`, `heavy_split`, `pattern_matches`, `widen_reason`, `is_inert`, `label_package`, `is_held_file`, `parse_held_lines`, `held_refusals`, `affected_answer`, `answer_json`, `affected_output`) and the graph facade (`make_graph`, `without_left_out`).
+
+The wrapper. There is no BXL entry point in buildrules. A consumer repository keeps an `affected.bxl` whose `bxl_main` declares the options below and calls `affected_impl(ctx, config)`, because `ctx.cell_root()` and the owner query answer for the cell of the `.bxl` that was run: the script must live in the repository whose files are asked about. The template is in the README.
+
+Configuration: `affected_config(universe, aggregate, default = "", excluded = [], heavy = [], widen = [], inert = [], held = None, where = None, refuse = fail)`. `universe` (a non-empty list of target patterns) and `aggregate` (a label `cell//package:name`) are required; every other field is optional, so a field added later breaks no consumer. A bad field is refused with a message starting `affected_config: `: a `universe` that is empty or not a list of strings, an `aggregate` that is not a label, a `widen` or `excluded` row that is not two strings, an `inert` entry that is not a string, a `heavy` row that is not `(target, own, roots, reason)` with at least one root, `heavy` rows without `default`, a `held` that is not `held_config(file, message)` with a file name, a `where` that is not `struct(excluded, heavy)`.
+
+Options: `--changed` (list, paths relative to the cell root, blank ones ignored), `--held` (list of `rev:path:lineno:text`, read only with `held`), `--head` (default `HEAD`), `--scope` (list, default the `universe`), `--aggregate` (default the configuration's), `--format` (`labels`, the default, or `json`).
+
+Output. With `--format labels`, stdout is one label per line and nothing else: AFFECTED, the targets reached without the `excluded` ones and those the `heavy` rows leave out; WIDENED, the aggregate (or `default` plus the roots of the `heavy` rows the change owns). With `--format json`, stdout is one line, `{"schema":1,"verdict":...,"reason":...,"labels":[...],"notes":[...],"warnings":[...],"files":N}`, with `verdict` `AFFECTED` or `WIDENED`; keys may be added, and `schema` changes only when a key is removed or changes meaning. The log lines (stderr) start `affected: `: the warnings, the verdict's line, the notes.
+
+Failures, in either format, as the message's prefix: `EMPTY: ` (no changed path), `VACUOUS: ` (the files reach no target), `BROKEN: a coverage hold was dropped (<message>): ` (a hold marker lost a metric while its package stays). A failed query, a malformed `--held` line and an unknown `--format` fail with Buck2's own error; nothing is caught, so a broken graph never widens or passes. The exit code is Buck2's.
+
+Platforms. The selector reads the unconfigured graph and the checkout only, so its answer does not depend on the host, the execution platform or `--target-platforms`: run it once and build its list on each platform. The list is a superset across platforms (incompatible targets and every `select()` branch are in the unconfigured graph): `buck2 build` fails on a named label that is incompatible with the target platform, and `--skip-incompatible-targets` skips it and names it in the log. A `-c` that changes which targets exist must reach the selector too. The aggregate's package is subtracted from the reverse-dependency universe, but Buck2 answers `rdeps` over the universe's dependency closure, so a target of `universe` that depends on the aggregate brings it back: keep such targets out of `universe`.
+
+The tests: `rules/affected/tests` (the refusals, and the table cases that fail the package's load while one answers otherwise; built by `//ci:refusals`) and `ci/affected.bzl` (the real graph of `ci/affected_fixture`, run by `ci/completeness.bxl`).
+
+## 16. Black-box tests **[chosen]**
+
+`rules/blackbox` puts packages onto a base image and runs a driver in it, as one `buck2 test` target that runs on the farm. `rules/blackbox/README.md` is
+its full contract; this section is its summary.
+
+Load path: `load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")`. `blackbox_test(name, image = None, packages = None, driver = None,
+devices = [], visibility = None, platform = "linux-x86_64", labels = [], access = [], driver_in_package = None)`; `packages` is required, and the
+driver is given once, as `driver` or as `driver_in_package`. `image` is by digest only, required on
+`linux-x86_64` and refused on `macos-arm64`. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
+"sha256", "size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all
+three or none; an empty one is refused), or a target label. `driver` is a binary target; `driver_in_package`, in its place, is the path of a
+program one of the packages ships (relative, as the package names it, with no empty, `.` or `..` part), so a driver built elsewhere, such as a Rust
+program a service's own macOS build makes, is pinned as a package beside the service. `devices` names the devices the job is asked for: `fuse`
+(`/dev/fuse`, asked for by the property `fuse-jobs=true`; Linux only). `access` names what a Mac job is asked for beyond its loopback TCP and UDP:
+`loopback` (Unix sockets below the job's directory) and `mount` (a mount strictly below the job's directory,
+such as an NFS export served on 127.0.0.1); macOS only, each by the platform properties of its `[buildrules_re]` key (`macos_loopback_properties`,
+`macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
+what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily and after each release). The refusals
+are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
+`devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no
+image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed), each naming the target.
+
+The run is `blackbox_run run` (rules/blackbox): it requires to be a farm job that received the test's image, checks every pinned package, unpacks each
+package's files over the job's root without dpkg, and runs the driver with that root as its one argument (a `driver_in_package` from the root,
+once it has checked, before anything is written, that a package ships that path). Its status is the test's: the driver's when
+it failed, 1 for anything else that failed, 2 for a wrong command line, 0 for a pass. A Mac test's run (`--macos-job`) runs no image: it requires
+macOS, an account that is not root and whose home holds no earlier black-box run, and unpacks each package, a release's tar archive, onto a fresh root
+it makes. What the service is, how it is started and pointed at its fakes, is the driver's.
+
+The test's `ExternalRunnerTestInfo.default_executor` is the workers' property set (every key, as Buck2 replaces the platform's executor with the
+test's) with `container-image` set to the image and the properties of each device; a Mac test's is the Mac workers' set (`[buildrules_re]
+macos_aarch64_properties`) with the properties of each of its `access`, and the test is incompatible while that key is not set. It runs on a farm and nowhere else; `buck2 build` of it
+runs nothing, so a check calls `buck2 test`.

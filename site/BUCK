@@ -47,6 +47,7 @@ jest_test(
     data = {
         ".github/workflows/ci.yml": "//:ci.yml",
         ".github/workflows/beta.yml": "//:beta.yml",
+        ".github/workflows/farm-macos.yml": "//:farm-macos.yml",
         ".github/workflows/release.yml": "//:release.yml",
         "beta/check.zig": "//beta:check.zig",
         "RELEASING.md": "//:RELEASING.md",
@@ -61,6 +62,7 @@ jest_test(
         "cli/src/mojo_cmd.zig": "//cli:mojo_cmd.zig",
         "cli/src/npm_cmd.zig": "//cli:npm_cmd.zig",
         "cli/src/pins_toml.zig": "//cli:pins_toml.zig",
+        "cli/src/rust_project.zig": "//cli:rust_project.zig",
         "cli/src/sync.zig": "//cli:sync.zig",
         "docs/contract.md": "//docs:contract.md",
         "docs/cxx_defects.md": "//docs:cxx_defects.md",
@@ -82,6 +84,7 @@ jest_test(
         "rules/node/defs.bzl": "//rules/node:defs.bzl",
         "rules/node/npm.bzl": "//rules/node:npm.bzl",
         "rules/node/pins.bzl": "//rules/node:pins.bzl",
+        "rules/postgres/pins.bzl": "//rules/postgres:pins.bzl",
         "rules/rust/pins.bzl": "//rules/rust:pins.bzl",
         "rules/rust/cargo.bzl": "//rules/rust:cargo.bzl",
         "rules/rust/rust.bzl": "//rules/rust:rust.bzl",

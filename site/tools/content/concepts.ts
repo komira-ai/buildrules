@@ -55,7 +55,7 @@ export const concepts: Page = {
     p('A table that no longer matches Cargo\'s files is red, never silently used. There are three layers, from cheap to thorough:'),
     ul(
       '`buildrules check` is offline and read-only. It compares hashes and the presence of files. It is meant for pull requests.',
-      '`:check`, a Buck2 validation attached to `:debug`, `:release`, `:test` and `:lint`, compares the same hashes at build time, so a stale table cannot be built.',
+      '`:check`, a Buck2 validation attached to `:debug`, `:release`, `:test`, `:lint`, `:typecheck` and `:fmt`, compares the same hashes at build time, so a stale table cannot be built.',
       '`buildrules sync --check` regenerates into `buck-out/` and exits 1 unless every generated file is byte-identical to the committed one. It needs the pinned Cargo (which Buck2 builds), and the network only the first time.',
     ),
     p('Generated files say "Do not edit" in their first line. `check` fails on a hand-edited `buildrules.bzl`. A second `sync` on unchanged inputs writes the same bytes.'),
@@ -69,14 +69,13 @@ export const concepts: Page = {
     p('Some Cargo behavior is not reproduced yet:'),
     ul(
       'Doctests are not run by `:test`; `cargo test` runs them.',
-      'Coverage is not built; the `:coverage` target refuses.',
       'Install scripts of npm packages do not run, here or in the Buck2 build; if a package needs one to work, it needs a rule of its own.',
       'Link-time optimization, a custom codegen backend, rpath, incremental compilation and split debuginfo profile fields are refused for Rust.',
     ),
     h2('Limits today'),
     ul(
       'Linux x86_64 only, for clients as well as the farm.',
-      'Rust: crates.io only (git and alternate registries are refused), the Cargo workspace root is the repository root, and a root `[package]` is refused.',
+      'Rust: crates.io, and git repositories on github.com pinned by commit (alternate registries, and a branch or tag, are refused), the Cargo workspace root is the repository root, and a root `[package]` is refused.',
       'Every workspace package must be listed in `members`; a `members` glob other than `dir/*` is refused.',
       'Python rules are planned and do not exist yet. macOS, Windows and Arm are planned too. Mojo builds with the one Mojo version that mopm pins. A release is a tagged source archive and the command line for three platforms: see [Releases](/rules/#releases).',
     ),

@@ -10,12 +10,15 @@ control's own error. ci/negative_check.zig holds the wiring of this file to the 
 load("//examples/mojo/sys_app:buildrules.mojo.lock.bzl", SYS_APP_GRAPH = "GRAPH")
 load("//examples/mojo/ws:buildrules.mojo.lock.bzl", WS_GRAPH = "GRAPH")
 load("//rules/mopm:pins.bzl", "MOPM_DEFAULT", "vname")
+load("//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST", rust_vname = "vname")
 load(":native_library.bzl", "native_library_problems", "native_link_cfg_problems")
 load(":native_macos.bzl", "native_macos_problems")
 load(":system_libs.bzl", "system_libs_problems")
+load(":mojo_versions.bzl", "versions_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
 load("//examples/mojo/member_native:buildrules.mojo.lock.bzl", MEMBER_NATIVE_GRAPH = "GRAPH")
 load("//examples/mojo/member_native/cshim:buildrules.mojo.lock.bzl", CSHIM_GRAPH = "GRAPH")
+load("//examples/mojo/shared_native:buildrules.mojo.lock.bzl", SHARED_NATIVE_GRAPH = "GRAPH")
 
 PLATFORM = "buildrules//platforms:linux_x86_64_v3"
 FIXTURE = "//ci/negative:v3_test_without_isa_property"
@@ -33,6 +36,7 @@ CASES = [
     ("//ci/negative:cxx_library_gated_by_the_wrong_kind", PLATFORM, "Attribute requires a dep that provides `ValidationInfo`"),
     ("//ci/negative:npm_tarball_with_a_dep_of_the_wrong_kind", PLATFORM, "Attribute requires a dep that provides `NpmPackageInfo`"),
     ("//ci/negative:zig_coverage_of_no_test", PLATFORM, "test_targets is empty: a package with no test has no coverage to measure"),
+    ("//ci/negative:postgres_on_a_library_unit", PLATFORM, ":postgres_on_a_library_unit: postgres_url_env is for a unit in mode test (the run of a test), not mode build"),
     ("//ci/negative:cross_exe_with_other_tests", PLATFORM, "waits for the unit tests"),
     ("//ci/negative:mojo_instrumented_link_without_a_native_the_unit_links", PLATFORM, "the unit links the native library libbase_sys.a and the instrumented link of its branch coverage is not given it"),
     ("//ci/negative:mojo_instrumented_link_with_a_needed_archive_before_its_user", PLATFORM, "libbase_sys.a is linked before libprobe_sys.a, which needs it"),
@@ -54,6 +58,12 @@ CASES = [
     ("//examples/mojo/registry/cnative:coverage", "buildrules//platforms:linux_x86_64", "coverage_unmeasured.txt exists but this package has no library or no test"),
     ("//examples/mojo/registry/probe_sys:coverage", "buildrules//platforms:linux_x86_64", "this package has no test, so there is no coverage to measure"),
     ("//examples/mojo/registry/probe_sys/base_sys:coverage", "buildrules//platforms:linux_x86_64", "this package has no test, so there is no coverage to measure"),
+    # A platform that asks for a Mojo version the table of a package has no graph for: refused by the package's :check, naming the package, the version and the fix
+    # (rules/mojo/versions.bzl, `unsupported_mojo`). The package has the graph of 1.0.0 alone; on the platform without the constraint it builds as before (//ci:all).
+    ("//examples/mojo/subdirs:lib_ungated", "buildrules//platforms:linux_x86_64_mojo_1_2_0", "examples/mojo/subdirs:check: the target platform asks for Mojo 1.2.0 and buildrules.mojo.lock.bzl holds unit graphs for Mojo 1.0.0 only. List 1.2.0 in `mojo = [...]` of the package's mopm.toml, run `mopm lock`, then `buildrules mojo sync`"),
+    # A chain a -> b -> c of one version at 1.1.0: refused by the :check of whichever package of the chain is analysed first (a's, or b's or c's through a's
+    # dependencies), so the text held is the part every one of them says.
+    ("//examples/mojo/sibfake/chain/a:lib", "buildrules//platforms:linux_x86_64_mojo_1_1_0", ":check: the target platform asks for Mojo 1.1.0 and buildrules.mojo.lock.bzl holds unit graphs for Mojo 1.0.0 only"),
     # A sibling whose table names another version of the library than the one next to it is (rules/mojo/unit.bzl, `check_closure_ids`).
     ("//examples/mojo/sibfake/stale:lib_ungated", "buildrules//platforms:linux_x86_64", "the graph imports chain_c as chain_c@0.2.0#mojo1.0.0/lib but the dependency target provides chain_c@0.1.0#mojo1.0.0/lib"),
     # A package with a graph per subdir, built for a platform that matches none of them (macOS on Intel): refused at analysis, and the message names the graphs it has
@@ -64,6 +74,19 @@ CASES = [
     # at analysis, naming the target.
     ("//ci/faulty:zig_dist_of_a_short_sha256", "buildrules//platforms:linux_x86_64", "`sha256` must be the archive's 64 lower-case hex digits"),
     ("//ci/faulty:zig_dist_of_a_zero_max_output", "buildrules//platforms:linux_x86_64", "`max_output` must be a positive number of decompressed bytes"),
+    # A crate unit's extra source must be the file of the tree, at the path a `#[path]` or `include_str!` names, and not a copy (rules/rust/cargo_unit.bzl).
+    ("//ci/faulty:rust_unit_with_a_copied_extra_source", "buildrules//platforms:linux_x86_64", "a copy made by a rule and not a file of the tree: a source or a build script reads it at its own path. Export it with `export_file("),
+    # `:fmt` (rules/rust/fmt.bzl) refuses by name: a toolchain that pins no rustfmt, and a member or workspace whose rustfmt config it would not read as cargo fmt does.
+    ("//ci/faulty:fmt_with_a_toolchain_without_rustfmt", "buildrules//platforms:linux_x86_64", "has no pinned rustfmt (a version pinned in buildrules-pins.toml pins none)"),
+    ("//ci/faulty:fmt_refused_with_its_reason", "buildrules//platforms:linux_x86_64", "fmt_refused_with_its_reason: src/bin/rustfmt.toml is the rustfmt config of src/bin/tool.rs"),
+    ("//ci/faulty:fmt_config_refused_with_its_reason", "buildrules//platforms:linux_x86_64", "fmt_config_refused_with_its_reason: crates/rustfmt.toml is the rustfmt config of the member crates/a"),
+    # A crate unit in mode typecheck runs no clippy (rules/rust/cargo_unit.bzl): clippy's flags and `-D warnings` given to one are refused by name, not dropped.
+    ("//ci/faulty:typecheck_given_clippy_settings", "buildrules//platforms:linux_x86_64", "typecheck_given_clippy_settings: lint_flags, deny_warnings, conf_dir configure clippy, which mode typecheck does not run; they are for mode lint"),
+    # A member's `:coverage` on a platform that selects a Rust release without pinned llvm-tools (rules/rust/coverage.bzl): refused at analysis, naming that release.
+    ("crates//crates/covdemo:coverage", "buildrules//platforms:linux_x86_64_rust_" + rust_vname(RUST_OLDEST), "coverage needs the llvm-tools component (llvm-profdata, llvm-cov) of the Rust release the member compiles with, and buildrules pins none for " + RUST_OLDEST + " (rules/rust/pins.bzl)"),
+    # Coverage counters (rules/rust/cargo_unit.bzl, `coverage = True`) are for code a test runs on the target: a lint unit and a proc-macro given them are refused by name.
+    ("//ci/faulty:coverage_of_a_lint", "buildrules//platforms:linux_x86_64", "coverage_of_a_lint: coverage is for a unit in mode build or test, not mode lint"),
+    ("//ci/faulty:coverage_of_a_proc_macro", "buildrules//platforms:linux_x86_64", "coverage_of_a_proc_macro: coverage is for a unit that runs on the target; a build script or a proc-macro runs on the build host"),
 ] + [
     ("//examples/mojo/subdirs:lib", platform, "has no unit graph for this target platform. It holds graphs for linux-64, linux-aarch64, osx-arm64")
     for platform in UNSUPPORTED_SUBDIR_PLATFORMS
@@ -96,7 +119,7 @@ def negative_problems(ctx):
             problems.append("{} analysed on {}: the known defect is no longer red".format(label, platform))
         elif reason not in str(got.unwrap_err()):
             problems.append("{} is red on {}, but not for the reason it carries (expected \"{}\"): {}".format(label, platform, reason, str(got.unwrap_err())))
-    return problems + subdir_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx)
+    return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx)
 
 # Coverage fixtures that fail when their actions run, not at analysis (so CASES cannot hold them): built here, each must FAIL and say why. The partner
 # that is green is //examples/mojo/reexport:coverage, built by //ci:mojo: the same package with a __init__.mojo that only re-exports.
@@ -106,6 +129,12 @@ COVERAGE_REDS = [
     ("//examples/mojo/coverage_floors:branches_floor_above_the_coverage", "branch coverage is 50.00% (1/2), below its floor 60.00%: coverage fell"),
     ("//examples/mojo/coverage_floors:floor_without_branches", "the tests record branches (1/2) and the floor file has no `branches` figure: add `branches 50.00`"),
     ("//examples/mojo/coverage_floors:branches_floor_on_no_decisions", "the floor file has a `branches` figure and the coverage has no branches to hold"),
+    # A cargo member's coverage (rules/rust/coverage.bzl) under its floor. The figures are what llvm-cov reads of covdemo's tests: lines 18/21 and
+    # branch arms 4/6 only when the integration test links the instrumented library and the binary it runs writes its profile. Its floor is the
+    # 99% every package holds; the members held green at it are in //ci:crates.
+    ("crates//crates/covdemo:coverage_floor", "line coverage is 85.71% (18/21), below its floor 99.00%: coverage fell"),
+    ("crates//crates/covdemo:coverage_floor", "branch coverage is 66.66% (4/6), below its floor 99.00%: coverage fell"),
+    ("crates//crates/covdemo:coverage_floor_without_branches", "the tests record branches (4/6) and the floor file has no `branches` figure: add `branches 66.66`"),
 ]
 
 def coverage_red_problems(ctx):
@@ -134,6 +163,18 @@ COVERAGE_FLOOR_PACKAGES = [
     ("//examples/mojo/ws", False),
     ("//examples/mojo/ws/util", False),
     ("//examples/mojo/ws/util/base", False),
+    # The cargo members (rules/rust/cargo.bzl): a floor file gives `:coverage_floor`, its absence none.
+    ("crates//crates/covdemo", True),
+    ("crates//crates/hook", True),
+    ("crates//crates/linked", True),
+    ("crates//crates/linkuser", True),
+    ("crates//crates/macros", True),
+    ("crates//crates/pgdemo", True),
+    ("crates//crates/selfdev", True),
+    ("crates//crates/stamped", True),
+    ("crates//crates/zdemo", True),
+    ("crates//crates/protos", False),
+    ("gitcrates//crates/gdemo", True),
 ]
 
 def coverage_floor_wiring_problems(ctx):
@@ -181,6 +222,7 @@ BRANCH_PACKAGES = [
     ("//examples/mojo/installed", "test_installed_layout", True),
     ("//examples/mojo/member_native", "test_cshim_user", True),
     ("//examples/mojo/member_native/cshim", "test_cshim", True),
+    ("//examples/mojo/shared_native", "test_shared_native", True),
     ("//examples/mojo/load_native", "test_load_sqlite", True),
     ("//examples/mojo/load_native", "test_load_brotli", True),
 ]
@@ -191,6 +233,8 @@ NATIVE_PACKAGES = [
     ("//examples/mojo/ws", "test_app", WS_GRAPH),
     ("//examples/mojo/member_native", "test_cshim_user", MEMBER_NATIVE_GRAPH),
     ("//examples/mojo/member_native/cshim", "test_cshim", CSHIM_GRAPH),
+    # Two shared libraries the package provides: the test links `libsdk.so` and opens `libengine.so` itself, which is in `native_loads` and not on the link line.
+    ("//examples/mojo/shared_native", "test_shared_native", SHARED_NATIVE_GRAPH),
 ]
 
 def coverage_branch_wiring_problems(ctx):
@@ -209,20 +253,21 @@ def coverage_branch_wiring_problems(ctx):
     return problems
 
 def _test_natives(graph):
-    """(soname list in the graph's order, soname -> what it needs) of the test unit of a package's committed graph."""
+    """(soname list in the graph's order, soname -> what it needs, the sonames the test opens itself) of the test unit of a package's committed graph."""
     for u in graph["units"]:
         if u["kind"] == "test":
-            return [n["soname"] for n in u["natives"]], {n["soname"]: n["needs"] for n in u["natives"] if n.get("needs")}
-    return [], {}
+            return [n["soname"] for n in u["natives"]], {n["soname"]: n["needs"] for n in u["natives"] if n.get("needs")}, [n["soname"] for n in u["natives"] if n.get("mode") == "load"]
+    return [], {}, []
 
 def native_link_problems(ctx):
     """Every way the instrumented link of a package whose tests link native libraries is not given the graph's natives: a list of strings, empty when it is.
     `mojo_package` must hand `__pgo` the graph's list and each library's `needs` (the order check reads them), and the action must pass the libraries to
-    `cov_branch link` as `--native` flags in the graph's order, which is the order of the ordinary link."""
+    `cov_branch link` as `--native` flags in the graph's order, which is the order of the ordinary link. A library the test opens itself (`"mode": "load"`) is in
+    `native_loads` and is not passed: the ordinary link leaves it off too."""
     problems = []
     for package, stem, graph in NATIVE_PACKAGES:
         label = "{}:{}__pgo".format(package, stem)
-        want, want_needs = _test_natives(graph)
+        want, want_needs, want_loads = _test_natives(graph)
         node = ctx.configured_targets(label, target_platform = GATE_PLATFORM)
         attrs = node.attrs_eager()
         got = list(attrs.native_sonames.value())
@@ -231,6 +276,9 @@ def native_link_problems(ctx):
         got_needs = {k: list(v) for k, v in attrs.native_needs.value().items()}
         if got_needs != want_needs:
             problems.append("{}: native_needs is {}, the graph's `needs` are {}: the order check has nothing to hold".format(label, got_needs, want_needs))
+        got_loads = list(attrs.native_loads.value())
+        if got_loads != want_loads:
+            problems.append("{}: native_loads is {}, the libraries the graph's test opens itself are {}".format(label, got_loads, want_loads))
         emitted = []
         for action in ctx.aquery().all_actions(node):
             # The command prints as `[arg, arg, ...]`; an action that runs no command has none.
@@ -238,8 +286,9 @@ def native_link_problems(ctx):
                 continue
             cmd = str(action.attrs.cmd).lstrip("[").rstrip("]").split(", ")
             emitted += [cmd[i + 1].split("/")[-1] for i in range(len(cmd) - 1) if cmd[i] == "--native"]
-        if emitted != want:
-            problems.append("{}: the link action passes --native {} in this order, the graph's order is {}".format(label, emitted, want))
+        linked = [s for s in want if s not in want_loads]
+        if emitted != linked:
+            problems.append("{}: the link action passes --native {} in this order, the graph's linked libraries in its order are {}".format(label, emitted, linked))
         if not want:
             problems.append("{}: the graph's test links no native library, so there is nothing to hold here".format(label))
     return problems
@@ -439,8 +488,12 @@ FAULTY = [
     ("//ci/faulty:c_check_of_other_stdout", "//ci/faulty:c_check_of_its_stdout", "c_check: expected output equal to 'not what it prints' but"),
     ("//ci/faulty:mojo_same_of_other_bytes", "//ci/mojo_gate:consumer_of_green", "differ at byte 1"),
     ("//ci/faulty:table_of_other_bytes", "//ci/faulty:table_in_sync", "STALE ci/faulty/empty.txt"),
+    ("//ci/faulty:table_of_other_bytes_says_stale_only", "//ci/faulty:table_in_sync", "check digest: STALE TABLE ONLY: the files above changed since `buildrules sync` wrote the table"),
     ("//ci/faulty:rust_toolchain_of_other_version", "toolchains//:rust", "rust_toolchain: expected output starting with 'rustc 0.0.0 (' but"),
     ("//ci/faulty:fails", "//examples/hello:hello_lib_test", "this test fails by design"),
+    ("//ci/faulty:binary_with_crt_static", "//examples/hello:hello", "rustc_launch: a static link (-static-pie, which rustc passes for -C target-feature=+crt-static) for the glibc target x86_64-linux-gnu.2.34 is refused"),
+    ("//ci/faulty:host_run_of_a_failing_test", "//ci/faulty:host_run_of_a_passing_test", "FailsByDesign"),
+    ("//ci/faulty:pgdemo_row_without_postgres", "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", "PGDEMO_URL names no Postgres server"),
     ("//ci/faulty:lib_behind_a_failing_test", "//examples/hello:hello_lib", "this test fails by design"),
     ("//ci/faulty:mojo_test_that_fails", None, "check marker: TEST FAILED: "),
     # A test that blocks forever (ci/faulty/hang.zig) under a hang limit of one second (`test_hang_limit_s = 1`): red, with the hang-limit verdict (docs/contract.md, section 12.8)
@@ -497,15 +550,51 @@ FAULTY = [
     ("//ci/faulty:zig_dist_of_other_bytes", "//rules/pins:zig", "the archive's sha256 is not the one given with --sha256"),
     ("//ci/faulty:zig_dist_over_its_max_output", "//rules/pins:zig", "the archive holds more decompressed bytes than --max-output allows"),
     ("//ci/faulty:zig_dist_of_a_corrupt_archive", "//rules/pins:zig", "the compressed data is corrupt"),
+    # A commit stamp is an input of the build script's run (cargo_package's stamp_env and stamp_rustc_env, examples/crates/crates/stamped/BUCK): the same
+    # units run without it find no `git`, say `unknown`, and the library's test refuses that. The control is the package's test, given the stamp.
+    ("crates//crates/stamped:test_without_the_stamps", "crates//crates/stamped:test", "the commit is not the stamp given as an input"),
+    # `:fmt` (rules/rust/fmt.bzl): the pinned rustfmt finds a file it would change, as a root, as a module reached only through `mod`, and as a file under
+    # the config it is given (and not under its defaults); rustfmt names the file and the line (`Diff in <path>:<line>:`). The control is the same rule over a
+    # file it leaves as it is.
+    ("//ci/faulty:fmt_of_a_badly_formatted_file", "//ci/faulty:fmt_of_a_well_formatted_file", "ci/faulty/fmt/bad.rs:1:"),
+    ("//ci/faulty:fmt_of_a_badly_formatted_module", "//ci/faulty:fmt_of_a_well_formatted_file", "ci/faulty/fmt/module/inner.rs:1:"),
+    ("//ci/faulty:fmt_against_its_config", "//ci/faulty:fmt_of_a_well_formatted_file", "ci/faulty/fmt/good.rs:2:"),
+    # `:typecheck` (rules/rust/cargo_unit.bzl, mode typecheck): the pinned rustc is red on a type error, in a library and in code only its test target
+    # compiles, with rustc's own error. Clippy under `-D warnings` is red on the file whose type check is the control: the type check passes a clippy warning.
+    ("//ci/faulty:typecheck_of_a_type_error", "//ci/faulty:typecheck_of_a_clippy_warning", "error[E0308]: mismatched types"),
+    ("//ci/faulty:typecheck_of_a_type_error_in_its_tests", "//ci/faulty:typecheck_of_the_library_beside_a_type_error_in_its_tests", "cannot add `&str` to `u32`"),
+    ("//ci/faulty:lint_of_a_clippy_warning", "//ci/faulty:typecheck_of_a_clippy_warning", "unneeded `return` statement"),
 ]
+
+# Defects only a farm shows. An action of local mode runs in the checkout (docs/contract.md, section 14), where a file a unit does not declare is there to
+# read anyway; on a farm an action has only its declared inputs. So a unit with a declared input left out is red on a farm and may be green in local mode.
+# The rows are held like those of FAULTY when the mode is remote (the default); in local mode they are not built, and the check says so and why.
+FAULTY_ON_A_FARM = [
+    # A `#[path]` module outside the crate's directory is an input only through cargo_package's extra_srcs (examples/crates/crates/stamped/BUCK): the build
+    # script compiled without it cannot read it. The control is the package's debug build, which compiles that script with it.
+    ("crates//crates/stamped:script_without_its_outside_source", "crates//crates/stamped:debug", "couldn't read `examples/crates/crates/stamped/../../shared/stamp.rs`"),
+    # A directory outside the package that a build script reads at run time (protox's import path ../../shared/proto, extra_srcs of crates/protos): the run
+    # without it finds no import. The control is the package's debug build, whose run has it.
+    ("crates//crates/protos:script_run_without_the_shared_protos", "crates//crates/protos:debug", "import 'common/v1/labels.proto' not found"),
+]
+
+def on_a_farm():
+    """True when the actions run on a farm (`[buildrules_re] mode`, remote by default, rules/platforms.bzl), where an action has only its declared inputs."""
+    return read_root_config("buildrules_re", "mode", "remote").strip() == "remote"
+
+def farm_only_note():
+    """What the check did not build in local mode, and why: empty on a farm."""
+    if on_a_farm():
+        return ""
+    return "; not built in local mode, which runs actions in the checkout where an undeclared file is readable: {}".format(", ".join([r[0] for r in FAULTY_ON_A_FARM]))
 
 # Every action that unpacks an archive is the pinned `unpack` given the archive's sha256 and size, its format and a limit on its decompressed bytes
 # (rules/core/unpack.bzl). The rules are found by kind in the closure of what CI builds, their actions are read, and each must run the program pinned for the
 # execution platform (rules/pins:unpack, a download: no rule builds it) with all four checks and a well formed value for each. The targets that must be among them
 # are named, so a rule that stops unpacking this way (or stops being built) does not leave an empty list that passes.
-UNPACK_KINDS = "zig_dist_rule|_mopm"
-UNPACK_CATEGORIES = ["zig_unpack", "mopm_unpack"]
-UNPACK_TARGETS = ["buildrules//rules/pins:zig", "buildrules//rules/pins:zig_next", "toolchains//:mopm_" + vname(MOPM_DEFAULT), "toolchains//:mojo_1_0_0_zig"]
+UNPACK_KINDS = "zig_dist_rule|_mopm|rustfmt_dist"
+UNPACK_CATEGORIES = ["zig_unpack", "mopm_unpack", "rustfmt_unpack"]
+UNPACK_TARGETS = ["buildrules//rules/pins:zig", "buildrules//rules/pins:zig_next", "toolchains//:mopm_" + vname(MOPM_DEFAULT), "toolchains//:mojo_1_0_0_zig", "toolchains//:rustfmt_" + rust_vname(RUST_DEFAULT)]
 
 # The pin `//rules/pins:unpack` resolves to on each platform that has one, and a platform that has none (macOS on Intel), which is refused with the platform named.
 UNPACK_PLATFORMS = [
@@ -581,7 +670,7 @@ def _failures(ctx, label):
 def faulty_problems(ctx):
     """Every way a check or marker does not refuse its bad input for its reason, or its control is not green: a list of strings, empty when all hold."""
     problems = []
-    for faulty, control, reason in FAULTY:
+    for faulty, control, reason in FAULTY + (FAULTY_ON_A_FARM if on_a_farm() else []):
         built, failed = _built(ctx, faulty)
         if not failed:
             problems.append("{} built ({} artifact(s)): the check it carries is gone, a failure leaves the target green".format(faulty, built))
@@ -596,12 +685,12 @@ def faulty_problems(ctx):
 # The command `buck2 test` runs for a test (its ExternalRunnerTestInfo): `check run`, the start options, then `--` and the program. No build action of CI runs it,
 # so a command that lost its options is green everywhere but under `buck2 test`; this holds the text of the command of one cargo test (the working directory, the
 # absolute directories and the one that is made) and of one Mojo test run (the compiler's lib on the library path), and that the program is the test's binary.
-# It also holds the rest of what `buck2 test` is given: the environment (the keys a test reads: CARGO_MANIFEST_DIR, the package's CARGO_PKG_*, the nonce, and
+# It also holds the rest of what `buck2 test` is given: the environment (the keys a test reads: CARGO_MANIFEST_DIR, the package's CARGO_PKG_*, CARGO, the nonce, and
 # CARGO_TARGET_TMPDIR for an integration test only), the labels, and the inputs the run reads (`hidden`). The three kinds of cargo test are here: a library
 # test (examples/p4ws), a binary's test and an integration test (ci/cargo_run). Each row: label, text of the command, keys the environment has, keys it has not,
 # labels, text of the command's `hidden`.
-_CARGO_START = "\"run\", \"--tmpdir\", \"--abs\", \"CARGO_MANIFEST_DIR\", \"--cwd-env\", \"CARGO_MANIFEST_DIR\", "
-_CARGO_ENV = ["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME", "CARGO_PKG_VERSION", "BUILDRULES_NONCE"]
+_CARGO_START = "\"run\", \"--tmpdir-link-in\", \"/tmp\", \"--abs\", \"CARGO_MANIFEST_DIR\", \"--cwd-env\", \"CARGO_MANIFEST_DIR\", \"--abs\", \"CARGO\", "
+_CARGO_ENV = ["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME", "CARGO_PKG_VERSION", "CARGO", "BUILDRULES_NONCE"]
 TEST_COMMANDS = [
     ("//ci/cargo_run:env_test", [
         _CARGO_START + "\"--abs\", \"CARGO_TARGET_TMPDIR\", \"--mkdir-env\", \"CARGO_TARGET_TMPDIR\", \"--\", <build artifact env_test__bin_bin/env",
@@ -609,6 +698,12 @@ TEST_COMMANDS = [
     ("//ci/cargo_run:bin_test", [
         _CARGO_START + "\"--\", <build artifact bin_test__bin_bin/cargo_run",
     ], _CARGO_ENV, ["CARGO_TARGET_TMPDIR"], ["test", "cargo_run"], ["hidden=[", "ci/cargo_run/src/main.rs"]),
+    # A test of a package with the Postgres fixture: the `check run` of the start above, under `pg_run`, given the pinned tree and the variable the package names.
+    ("crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", [
+        "\"--url-env\", \"PGDEMO_URL\", \"--\", RunInfo(args=cmd_args(cmd_args(<build artifact check",
+        "\"--prefix\", <build artifact prefix",
+        _CARGO_START + "\"--abs\", \"CARGO_TARGET_TMPDIR\", \"--mkdir-env\", \"CARGO_TARGET_TMPDIR\", \"--\", <build artifact",
+    ], _CARGO_ENV + ["CARGO_TARGET_TMPDIR"], ["PGDEMO_URL"], ["test"], ["hidden=[", "tests/row.rs"]),
     ("//examples/p4ws/crates/probe_ok:probe_ok-0.1.0_2662e7548e", [
         _CARGO_START + "\"--\", <build artifact",
     ], _CARGO_ENV, ["CARGO_TARGET_TMPDIR"], ["test"], ["hidden=[", "src/lib.rs"]),

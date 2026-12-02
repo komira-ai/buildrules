@@ -3,9 +3,11 @@
 `rust_toolchains()` is the one call a consumer's toolchains/BUCK makes. It declares, in the
 calling package: busybox, zig (+ its archive) and, for EVERY Rust version in `RUST_VERSIONS` (pins.bzl) plus the
 user's `extra` versions (the generated `rust_pins.bzl`, from `buildrules-pins.toml`): the rustc, rust-std, cargo and
-clippy pins, `sysroot_<v>`, `cargo_<v>`, `clippy_<v>` and `rust_<v>` (`v` = the version with `_` for `.`: `rust_1_85_0`).
-`:rust`, `:sysroot`, `:cargo` and `:clippy` are aliases of the default version's (`RUST_DEFAULT`); the Rust rules
-take `:rust` unless a platform or the table selects another (cargo.bzl).
+clippy pins, `sysroot_<v>`, `cargo_<v>`, `clippy_<v>` and `rust_<v>` (`v` = the version with `_` for `.`: `rust_1_85_0`), `rustfmt_<v>` for a
+version whose row pins rustfmt (every version of `RUST_VERSIONS`; none of the user's), and `llvm_tools_<v>`, `rust_src_<v>` and
+`rust_analyzer_<v>` for a version whose row pins them.
+`:rust`, `:sysroot`, `:cargo`, `:clippy` and `:rustfmt` (and `:llvm_tools`, `:rust_src`, `:rust_analyzer` when the default pins them) are
+aliases of the default version's (`RUST_DEFAULT`); the Rust rules take `:rust` unless a platform or the table selects another (cargo.bzl).
 
 Every tool an action runs is one of its inputs; nothing is searched on the worker's PATH.
 The worker supplies glibc, libgcc_s.so.1 and libz.so.1 (rustc's own dependencies), a Linux
@@ -13,6 +15,7 @@ kernel, and nothing else; no host rustc, cargo or cc is read.
 """
 
 load("//rules/core:pinned_file.bzl", "pinned_file")
+load("//rules/core:unpack.bzl", "UNPACK", "unpack_cmd")
 load(":pins.bzl", "PINS", "RUST_DEFAULT", "RUST_TRIPLE", "RUST_VERSIONS", "ZIG_CC_TARGET", "ZIG_STRIP_PREFIX", "component", "vname")
 load(":providers.bzl", "RustToolchainInfo")
 
@@ -212,6 +215,84 @@ llvm_tools_dist = rule(
     },
 )
 
+# The most decompressed bytes (the tar stream, headers and padding included) a rustfmt archive may hold: 16 MiB. The 1.95.0 archive decompresses to
+# 9112576 bytes and the 1.85.0 one to 11510272 (`gzip -dc | wc -c`), so the limit leaves about 45% to spare over the larger.
+_RUSTFMT_MAX_OUTPUT = 16 * 1024 * 1024
+
+def _rustfmt_dist_impl(ctx):
+    out = ctx.actions.declare_output("rustfmt", dir = True)
+
+    # The archive holds `rustfmt-<version>-<triple>/rustfmt-preview/{bin,share}`: two components are dropped, so `bin/rustfmt` is at the top of the output
+    # (and the installer's own files beside `rustfmt-preview`, which have two components or fewer, are left out).
+    ctx.actions.run(
+        unpack_cmd(
+            ctx.label,
+            ctx.attrs.unpack,
+            _file(ctx.attrs.archive),
+            out,
+            ctx.attrs.sha256,
+            ctx.attrs.size_bytes,
+            _RUSTFMT_MAX_OUTPUT,
+            2,
+            "tar.gz",
+        ),
+        category = "rustfmt_unpack",
+        env = _ENV,
+    )
+    return [DefaultInfo(default_output = out)]
+
+# The rustfmt of one version (the `rustfmt-preview` component), unpacked by the pinned `unpack` with the pin's sha256 and size: `bin/rustfmt`, which loads
+# rustc's own libraries from the sysroot of the same version.
+rustfmt_dist = rule(
+    impl = _rustfmt_dist_impl,
+    attrs = {
+        "archive": attrs.dep(),
+        "sha256": attrs.string(),
+        "size_bytes": attrs.int(),
+        "unpack": attrs.exec_dep(default = UNPACK, providers = [RunInfo]),
+    },
+)
+
+# ---- code intelligence: rust-src and rust-analyzer --------------------------------
+
+# The most decompressed bytes (the tar stream, headers and padding included) a rust-src or rust-analyzer archive may hold: 64 MiB. The 1.95.0 archives
+# decompress to 49426944 bytes (rust-src) and 44780544 (rust-analyzer) (`gzip -dc | wc -c`), so the limit leaves about 30% to spare over the larger.
+_COMPONENT_MAX_OUTPUT = 64 * 1024 * 1024
+
+def _component_dist_impl(ctx):
+    out = ctx.actions.declare_output(ctx.label.name, dir = True)
+
+    # The archive holds `<component>-<version>[-<triple>]/<component dir>/...`: two components are dropped, as for rustfmt (rust-src: `lib/rustlib/src/rust/library`;
+    # rust-analyzer: `bin/rust-analyzer`), and the installer's own files beside the component directory are left out.
+    ctx.actions.run(
+        unpack_cmd(
+            ctx.label,
+            ctx.attrs.unpack,
+            _file(ctx.attrs.archive),
+            out,
+            ctx.attrs.sha256,
+            ctx.attrs.size_bytes,
+            _COMPONENT_MAX_OUTPUT,
+            2,
+            "tar.gz",
+        ),
+        category = "rust_component_unpack",
+        env = _ENV,
+    )
+    return [DefaultInfo(default_output = out)]
+
+# An unpacked component (`rust_src_<v>`: `lib/rustlib/src/rust/library`; `rust_analyzer_<v>`: `bin/rust-analyzer`), unpacked by the pinned `unpack` with the
+# pin's sha256 and size, for rules/rust/rust_analyzer.bzl.
+rust_component_dist = rule(
+    impl = _component_dist_impl,
+    attrs = {
+        "archive": attrs.dep(),
+        "sha256": attrs.string(),
+        "size_bytes": attrs.int(),
+        "unpack": attrs.exec_dep(default = UNPACK, providers = [RunInfo]),
+    },
+)
+
 # ---- the toolchain ---------------------------------------------------------------
 
 def _rust_toolchain_impl(ctx):
@@ -248,9 +329,11 @@ def _rust_toolchain_impl(ctx):
             cc_target = ctx.attrs.cc_target,
             launcher = _file(ctx.attrs.launcher),
             bs_runner = _file(ctx.attrs.bs_runner),
+            cargo = _file(ctx.attrs.cargo),
             version_ok = ok,
             version = ctx.attrs.version,
             clippy = _file(ctx.attrs.clippy),
+            rustfmt = _file(ctx.attrs.rustfmt) if ctx.attrs.rustfmt else None,
         ),
     ]
 
@@ -259,9 +342,13 @@ rust_toolchain = rule(
     attrs = {
         "bs_runner": attrs.exec_dep(default = "buildrules//rules/rust:bs_runner"),
         "busybox": attrs.exec_dep(),
+        # The pinned cargo of the same version (`cargo_dist`): `CARGO` of every unit and test run.
+        "cargo": attrs.exec_dep(),
         "cc_target": attrs.string(),
         "clippy": attrs.exec_dep(),
         "launcher": attrs.exec_dep(default = "buildrules//rules/rust:rustc_launch"),
+        # None for a version that pins no rustfmt: its `:fmt` is refused by name (rules/rust/fmt.bzl).
+        "rustfmt": attrs.option(attrs.exec_dep(), default = None),
         "sysroot": attrs.exec_dep(),
         "version": attrs.string(),
         "version_line": attrs.string(),
@@ -277,7 +364,12 @@ def rust_toolchains(extra = {}):
         extra: version -> row, the user's own pins (the `EXTRA_RUST_VERSIONS` of the generated `rust_pins.bzl`): `date` and,
             per component `rustc`, `rust_std`, `cargo`, `clippy`, `{"sha256", "size"}`. A version already in `RUST_VERSIONS` is
             refused: the table's hashes are the reviewed ones.
+
+    The generated `rust_pins.bzl` of the package is also a target of that name, a file the workspace's `:sync_patch` stages at
+    `toolchains/rust_pins.bzl` (cargo.bzl): the sync rewrites that file, so its copy must be the repository's.
     """
+    if native.glob(["rust_pins.bzl"]):
+        native.export_file(name = "rust_pins.bzl", src = "rust_pins.bzl", visibility = ["PUBLIC"])
     for role in ["busybox", "zig"]:
         p = PINS[role]
         pinned_file(
@@ -360,9 +452,47 @@ def rust_toolchains(extra = {}):
                 version = v,
                 visibility = ["PUBLIC"],
             )
+        if "rustfmt" in row:
+            p = component(v, row, "rustfmt")
+            pinned_file(
+                name = "rustfmt_pin_" + n,
+                out = p["name"],
+                url = p["url"],
+                sha256 = p["sha256"],
+                size_bytes = p["size"],
+                visibility = ["PUBLIC"],
+            )
+            rustfmt_dist(
+                name = "rustfmt_" + n,
+                archive = ":rustfmt_pin_" + n,
+                sha256 = p["sha256"],
+                size_bytes = p["size"],
+                visibility = ["PUBLIC"],
+            )
+        for role in ["rust_src", "rust_analyzer"]:
+            if role not in row:
+                continue
+            p = component(v, row, role)
+            pinned_file(
+                name = "{}_pin_{}".format(role, n),
+                out = p["name"],
+                url = p["url"],
+                sha256 = p["sha256"],
+                size_bytes = p["size"],
+                visibility = ["PUBLIC"],
+            )
+            rust_component_dist(
+                name = "{}_{}".format(role, n),
+                archive = ":{}_pin_{}".format(role, n),
+                sha256 = p["sha256"],
+                size_bytes = p["size"],
+                visibility = ["PUBLIC"],
+            )
         rust_toolchain(
             name = "rust_" + n,
+            cargo = ":cargo_" + n,
             clippy = ":clippy_" + n,
+            rustfmt = (":rustfmt_" + n) if "rustfmt" in row else None,
             busybox = ":busybox_pin",
             sysroot = ":sysroot_" + n,
             zig = ":zig",
@@ -372,5 +502,6 @@ def rust_toolchains(extra = {}):
             visibility = ["PUBLIC"],
         )
     d = vname(RUST_DEFAULT)
-    for name in ["rust", "sysroot", "cargo", "clippy"] + (["llvm_tools"] if "llvm_tools" in versions[RUST_DEFAULT] else []):
+    optional = [r for r in ["llvm_tools", "rustfmt", "rust_src", "rust_analyzer"] if r in versions[RUST_DEFAULT]]
+    for name in ["rust", "sysroot", "cargo", "clippy"] + optional:
         native.alias(name = name, actual = ":{}_{}".format(name, d), visibility = ["PUBLIC"])

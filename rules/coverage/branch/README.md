@@ -117,12 +117,16 @@ directory of shared native libraries ([above](#native-libraries)), the test's `-
 A package whose tests run in the installed layout (`test_layout = "installed"`, docs/contract.md, section 12.9) also gives `--installed` and, when the test has data, `--data <directory>`: the run is
 laid out as the test run and the kcov run have it (`install_root.zig`, shared with `check` and `cov_run`). The directory of `--binary` (the instrumented test) is copied to `<root>/bin` and the test is started as
 `<root>/bin/<name>`, so `/proc/self/exe` is there; `--share` (the sources) is copied into `<root>`, `--data` into `<root>/share` (empty without `--data`), `<root>` is the working directory, and `--data-env` names
-`<root>/share`. `TMPDIR`, `TEST_TMPDIR` and `HOME` are the empty directories of the run's own, beside `<root>`; `--env` and `--data-env` may not name them. A `--share` that holds a `bin` or a `share` is refused
+`<root>/share`, beside the run's private directories (below). A `--share` that holds a `bin` or a `share` is refused
 (exit 1, the test never starts). The layout is made inside the scratch directory, so a failed run keeps it with the rest of the scratch for diagnosis and a success removes it. The profile does not name the binary
 or the sources: it is keyed by function name and hash, so the annotate and classify steps read the same counters whether the test ran from the build output or from `<root>/bin`.
 
+Every run, in either layout, gives the test `TMPDIR`, `TEST_TMPDIR` and `HOME` of its own (docs/contract.md, "Scratch the runner owns"): absolute paths of empty directories made by `install_root.zig` in a fresh
+`<scratch>/buildrules_test.<random>`, `TMPDIR` and `TEST_TMPDIR` the same directory, `HOME` another, never the host's `/tmp` (which can be a small tmpfs, too small for a test that writes large files). `--env`
+and `--data-env` may not name them. They are inside the scratch directory: a success removes them with it, a failure keeps them.
+
 1. The test runs in `--share`, the tree of copies of the test source and the library's sources at the relative names the line tables use (the tree `cov_run` gives kcov), with exactly this
-   environment: `PATH=/usr/bin:/bin`, `LD_LIBRARY_PATH=<compiler>/lib` followed by each `--lib-dir` (made absolute), the `--env` entries, `--data-env`'s variable, and `LLVM_PROFILE_FILE=<scratch>/prof/%p.profraw` (`%p`, the pid: a child the test starts writes
+   environment: `PATH=/usr/bin:/bin`, `LD_LIBRARY_PATH=<compiler>/lib` followed by each `--lib-dir` (made absolute), the `--env` entries, `--data-env`'s variable, `TMPDIR`, `TEST_TMPDIR`, `HOME` and `LLVM_PROFILE_FILE=<scratch>/prof/%p.profraw` (`%p`, the pid: a child the test starts writes
    a profile of its own; setting it by `--env` is a usage error). Nothing of the tool's own environment reaches the test. The test must pass; when it fails, so does the action, with the
    test's output and `BRANCH COVERAGE RUN FAILED`.
 2. At least one `.profraw` was written there; otherwise `The test passed but wrote no .profraw` (the runtime was not linked, the variable did not reach the test, or the test left without
@@ -168,14 +172,14 @@ Exit status: 1 when a step fails (`BRANCH COVERAGE ANNOTATE FAILED: ...`, naming
 
 Reads the annotated IR and writes the records ([`cov_branch_classify.zig`](cov_branch_classify.zig), the branch walk; [`cov_branch_andor.zig`](cov_branch_andor.zig), the `and`/`or` rules;
 [`cov_branch_source.zig`](cov_branch_source.zig), the source side; [`cov_branch_ir.zig`](cov_branch_ir.zig), the metadata, one function's index and the instruction shapes;
-[`cov_branch_records.zig`](cov_branch_records.zig), the output). Flags: `--ir`, `--out`, `--map <import>/=<repository directory>/`, `--src <directory>/`, `--stdlib <prefix>/`, `--gen <path>`
+[`cov_branch_records.zig`](cov_branch_records.zig), the output). Flags: `--ir`, `--out`, `--map <import>/=<repository directory>/`, `--src <directory>/`, `--stdlib <prefix>/` (repeatable, one or more), `--gen <path>`
 (repeatable), `--exclude <prefix>/` (repeatable) and `--exclude-file <name>` (repeatable). It reads no environment variable.
 
 **Files.** Each branch is attributed to its innermost `!dbg` location (an inlined instruction's own file, line and column, not its call site's). A package's `.mojoc` records its sources as
 `<import>/<file>`, so the library's are named so in the IR of a test that imports it: given as `--map <import>/=<repository dir>/` and read in `--src`, a directory holding them at those
-names, so a record names `examples/mojo/partial/src/partial/__init__.mojo`; a generated source (`--gen`) is not measured. The standard library (`oss/modular/`), the closure's other
+names, so a record names `examples/mojo/partial/src/partial/__init__.mojo`; a generated source (`--gen`) is not measured. The standard library (`oss/modular/` in Mojo 1.0, `Mojo/stdlib/` in Mojo 1.1), the closure's other
 packages (`<their import>/`, an `--exclude` each), the test itself (`--exclude-file`) and `<unknown>` are left out by name; **any other name fails the action**, so a library whose sources
-the IR names by the path of a build directory is refused instead of read as measured with nothing in it. `--stdlib oss/modular/` says where the standard library's sources are named (a
+the IR names by the path of a build directory is refused instead of read as measured with nothing in it. `--stdlib oss/modular/ --stdlib Mojo/stdlib/` says where the standard library's sources are named, one flag for each layout a toolchain may use (a file is the standard library's when its name starts with any of them; a
 String's last-reference test, below, is its code). Every `.mojo` file of `--src` is read for the functions it declares `@always_inline("nodebug")` (below).
 
 **String lifetime.** Mojo 1.0's `String` destructor and copy are `nodebug` inline code: their branches carry the location of whatever token used or consumed the String (`==`, `!=`, `+=`,
@@ -207,7 +211,7 @@ the count:
 | compiler-made | `+` | br | a String temporary's destructor before the String-lifetime rule read it |
 | compiler-made | `//`, `//=`, `%` | select | the selects of floor division and modulo. `%=` has shown none and is refused |
 | compiler-made | a subscript's `[` (after a name, `]` or `)`) | br on a raising call's error flag: the `i1` a `[tail] call i1 @...` at the branch's location returns, or field 0 of the `{ i1, ... }` one returns | `Dict.__getitem__`'s KeyError. Any other branch at `[` is refused (no user decision sits there). In a `try:` body the error check is a decision ([try](#try)) |
-| compiler-made | the `(` of a call off a `for` line's head: `name(`, or `name[...](` (the name before the `[`, which may be lines above; brackets in one-line string literals and comments are skipped; a `"""` or `'''` between the `[` and `]`, which can open a string running over lines, refuses the branch) | br; select on a raising call's error flag (field 0 of a `{ i1, ... }`) or on a value a br at the same location with the same weights tests | code that carries the call's location: a raising call's error check, and the code of standard-library functions declared `@always_inline("nodebug")` (no location of their own). A select between the constants 0 and 1 is a Bool converted to an Int ([below](#bool-to-int)). Any other select at a call is refused. The error check of a call whose error goes to its caller (outside a `try:` body) is one; in a `try:` body it is a decision ([try](#try)), and any other br at the call is refused there |
+| compiler-made | the `(` of a call off a `for` line's head: `name(`, or `name[...](` (the name before the `[`, which may be lines above; brackets in one-line string literals and comments are skipped; a `"""` or `'''` between the `[` and `]`, which can open a string running over lines, refuses the branch) | br; select on a raising call's error flag (field 0 of a `{ i1, ... }`), on that of a raising call in code inlined at the `(`, carried in one-value phis ([below](#a-raising-calls-result-kept)), or on a value a br at the same location with the same weights tests | code that carries the call's location: a raising call's error check, and the code of standard-library functions declared `@always_inline("nodebug")` (no location of their own). A select between the constants 0 and 1 is a Bool converted to an Int ([below](#bool-to-int)). Any other select at a call is refused. The error check of a call whose error goes to its caller (outside a `try:` body) is one; in a `try:` body it is a decision ([try](#try)), and any other br at the call is refused there |
 
 A branch at the `(` of a call to a function the library's own sources declare `@always_inline("nodebug")` is refused, whatever its shape: that function's code has no location of its own, so
 its decisions land on the call, where they cannot be told from the compiler's. A plain `@always_inline` keeps its locations (with `inlinedAt`), and its decisions are recorded where they are
@@ -279,7 +283,7 @@ Known shapes, with what each gives:
 
 **What stays refused** (the classifier fails the action naming `file:line:col`; none is read as a pass): a `comptime for` whose
 unrolled calls share one `inlinedAt` (copies of different sizes are not refused, [above](#cov_branch_classify)); a br at a call in a `try:` body on something else than the call's flag; a short-circuit and/or with no result phi (an `if` folded away when both arms
-return alike; a `debug_assert` condition; a non-`Bool` `and` whose result goes through memory); a select at a call on something else than a raising call's flag or a select between 0 and 1; a phi at an and/or that is no
+return alike; a `debug_assert` condition; a non-`Bool` `and` whose result goes through memory); a select at a call on something else than a raising call's flag (its own, or one inlined at it and carried in one-value phis) or a select between 0 and 1; a phi at an and/or that is no
 short-circuit one's (a reload of the left operand after String destructor code); copies computing a condition in different headers; zero branches parsed in a file with a branch-like instruction on a decision line (a decision line the build folded to straight-line code is 0/0);
 a `with` in measured code, whose branches (the `__exit__(err)` result that suppresses the error, and the context manager's state) no rule reads. The refusal of a library is a failed
 `:coverage`, not a figure: a package that hits one has the line figure from its `[reports]` and no branch figure until the classifier learns the shape, from evidence, in a test.
@@ -313,6 +317,17 @@ end_of_record
 The source has no decision there, so a select at a call whose two values are the constants 0 and 1 is compiler-made: counted with the `call(` class, not written. A select at a call with any other values (a value
 that is not a constant, 2 and 0, 1 and 1) is refused as before; a ternary `1 if flag else 0` is a select at its `if` and stays a decision. The decision, if there is one, is where the Bool was computed
 (`Int(a < b)` has the `<`'s own code, and an `and` in it its own record).
+
+### A raising call's result kept
+
+Mojo 1.2.0 writes a select at the `(` of a call that returns from an arm of an `if`/`elif` chain when the callee is an inlined (`@always_inline`) raising function that itself calls a raising
+function: `return Counter.read()`, whose `read` calls `_Global.get_or_create_ptr()`. The function's result is carried through the chain as a value, and in an arm reached through an `elif`'s test it
+arrives as `phi i64 [ undef, <the test's block> ]`; at the end of the inlined callee Mojo keeps that value when the inner call raised and takes the value read when it returned:
+`select i1 %flag, i64 <the result before the call>, i64 <the call's value>`, `%flag` a `phi i1` forwarding field 0 of the `{ i1, ptr }` the inner call returns, that call's location inlined at
+the `(`. The first arm has no result before the call, and has no select. It is the call's error handling, as the select on a call's own flag is: compiler-made, counted with the `call(` class, not
+written. The flag must be field 0 of the `{ i1, ... }` a call returns, that call's location inlined at the select's (directly or through other inlined calls), reached through `phi i1`s that each
+forward one value, or no phi. A phi joining two values, a phi of a constant, a comparison, another field, or the flag of a call inlined at another location is refused as before
+(`fixtures/kept.ll`, one function of the IR Mojo 1.2.0 made of `fixtures/k.src`).
 
 ### Unrolled loops
 
@@ -430,7 +445,7 @@ By behaviour, each run as a build action on the farm, and a defect each catches:
   one (an edit that changes nothing fails the case). It checks the exit status, the output file byte for byte or by line, the messages on stderr and that nothing is written to stdout.
   `case`, 1 to 9c on `fixtures/case.ll`: the golden output, the metadata order, a second test's counts, unknown tokens, file names, `--gen`, zero branches, a name no prefix covers, sources named by
   import name with `--src` (8d to 8g), malformed IR, copies, and/or shapes refused. `andor`, 9j and 9k: and/or results no test reads, error flags, three on one line. `files`, 9d to 9i: nodebug
-  callees, kinds, invokes, decision-free and twice-spelled files. `rules`, 11 to 11f on `fixtures/rules.ll`: the shape rules. `try`, 12 to 12c on `fixtures/try.ll`. `unequal`, U1 to U6 on `fixtures/case.ll`: copies holding different numbers of branches at one location (the largest is kept and a hit only in a smaller one covers no arm; equal copies, and several largest, still summed). `fold`, 13 to 15, on IR written in the test file: a Bool converted to an Int, an unrolled loop in instances of two widths (and a chain with an `elif`, where the larger chain is kept and the smaller one's hits dropped), and a condition the build decided (a target query, a literal; a runtime flag and an unspecialised query still decisions). `main`: bad usage (exit 2, the
+  callees, kinds, invokes, decision-free and twice-spelled files. `rules`, 11 to 11f on `fixtures/rules.ll`: the shape rules. `try`, 12 to 12c on `fixtures/try.ll`. `stdlib`, S1 to S5 on `fixtures/rules.ll` and `fixtures/rules_mojo11.ll`: the standard library named in either layout, both in one run, a second `--stdlib`, and a layout not given not taken as the standard library. `unequal`, U1 to U6 on `fixtures/case.ll`: copies holding different numbers of branches at one location (the largest is kept and a hit only in a smaller one covers no arm; equal copies, and several largest, still summed). `kept`, 16 to 16b on `fixtures/kept.ll` (real Mojo 1.2.0 IR): the select that keeps a raising call's result before the call, its flag directly or through two phis, and each other condition refused. `fold`, 13 to 15, on IR written in the test file: a Bool converted to an Int, an unrolled loop in instances of two widths (and a chain with an `elif`, where the larger chain is kept and the smaller one's hits dropped), and a condition the build decided (a target query, a literal; a runtime flag and an unspecialised query still decisions). `main`: bad usage (exit 2, the
   message and the usage line) and an output whose write fails (a file size limit in the child: exit 1, nothing written, no temporary file left).
 - **The tool.** `cov_branch_unit`: link (the exact lld and zig command lines and environments, each input missing or empty, a bitcode without the magic, an lld or zig that fails with the last
   lines of its log, an output that is no ELF file or that holds a directory of the action; with native libraries: the libraries after the object in the order given, `llvm-nm` run on the

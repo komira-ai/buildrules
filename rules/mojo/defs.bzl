@@ -37,7 +37,9 @@ library it needs) with nothing written in the BUCK file. A workspace member's ow
 (`native:<package>/<id>`): its package builds it from its C sources, `:native_<id>_cxx` (a `cxx_library`) and `:native_<id>` (its `native_archive`, rules/cxx/native.bzl),
 and every unit that links it has an entry with `built` that this macro maps to that target, again with nothing written in the BUCK file. A package that builds natives
 also gets `:conda`, with the archives packed as `lib<id>.a`; `conda = True` gives any package one (a package whose dependencies are workspace members, children or siblings, is packed with each as a versioned dependency: its `mopm.toml` writes `{ path = "../b", version = "0.1" }`). The names `:native_<id>` and `:native_<id>_cxx` are stable: a repository that lists libraries by target can name
-them. Any other native library (a shared one) is an entry of `natives = {"<soname>": "<target>"}`; one the lock or the graph provides may not also be named there.
+them. Any other native library (a shared one) is an entry of `natives = {"<soname>": "<target>"}`; one the lock or the graph provides may not also be named there. A member's
+`[native.<id>] kind = "shared"`, `provided = true` is such an entry under its linux-64 name (`lib<id>.so`): the units of macOS get the same target as `lib<id>.dylib`, and `:conda`
+packs it under the name of its subdir.
 Every library target carries `MojoNativeArchiveInfo` (its natives in link order, and their files), which a label that adopts the package hands to a dependent
 that links through other rules, and `:lib` carries `MojoSystemLibsInfo` (the directories of the system libraries the graph pins, rules/mojo/system_libs.bzl), which the
 label hands to a dependent whose tests run through other rules.
@@ -71,6 +73,9 @@ member's units, a binary, `:build`, a conda package made from it). Build `:lib_u
 
 The ISA level of the target platform reaches the test and binary builds as compiler flags (rules/isa.bzl, one table for every
 toolchain) and the test runs as the platform's `exec_compatible_with`, so the farm schedules it on a worker that has the level.
+
+The Mojo version of the target platform (`buildrules//platforms:mojo_<v>`; none: the default, `MOJO`) chooses the graph, the toolchain and the unit ids of every target
+of a package whose table holds graphs for several versions (`MOJOS`), and its dependencies are configured with it: rules/mojo/versions.bzl.
 """
 
 load("//rules:isa.bzl", "ISA_LEVELS", "isa_select", "required_isa", "test_exec_compatible_with")
@@ -80,9 +85,11 @@ load("//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
 load("//rules/core:url_map.bzl", "mapped_url")
 load("//rules/cxx:native.bzl", "native_static")
 load(":pack.bzl", "mojo_conda")
-load(":system_libs.bzl", _check_graph_format = "check_graph_format", _check_loads = "check_loads", _check_same_system_libs = "check_same_system_libs", _compile_format = "compile_format", _mojo_system_lib = "mojo_system_lib_rule", _system_libs_of = "system_libs_of")
-load(":link.bzl", _check_link_keys = "check_link_keys", _check_same_links = "check_same_links", _is_provided = "is_provided", _slice_has_provided = "slice_has_provided", _unit_link = "unit_link")
-load(":subdirs.bzl", "BASE_SUBDIR", "by_subdir", "check_same_units", "subdir_suffix", "table_graphs", "unsupported_platform")
+load(":system_libs.bzl", _check_graph_format = "check_graph_format", _compile_format = "compile_format", _mojo_system_lib = "mojo_system_lib_rule", _system_libs_of = "system_libs_of")
+load(":link.bzl", _is_loaded = "is_loaded", _is_provided = "is_provided", _slice_has_provided = "slice_has_provided", _unit_link = "unit_link")
+load(":names.bzl", _import_name = "import_name")
+load(":subdirs.bzl", "BASE_SUBDIR", "by_subdir", "subdir_suffix", "unsupported_platform")
+load(":versions.bzl", "by_mojo", "check_mojos", "check_toolchain_file_present", "check_toolchain_file_recorded", "ids_by_slot", "unit_slot", "unsupported_mojo")
 load("//rules/coverage:zig_cover.bzl", "zig_coverage_floor_rule")
 load("//rules/mopm:pins.bzl", "vname")
 load(":check.bzl", _check = "mojo_check_rule", _table = "mojo_table_rule", _workspace = "mojo_workspace_rule")
@@ -122,8 +129,9 @@ mojo_system_lib_rule = gated(_mojo_system_lib)
 
 SCHEMA = 1
 
-# What `mopm unit build` reads of a unit it only imports (spec/unit-graph.md, "Running a unit"): the ids, the closure, the .mojoc name.
-_DEP_FIELDS = ["id", "package", "version", "kind", "root", "deps", "outputs", "mojoc"]
+# What `mopm unit build` reads of a unit it only imports (spec/unit-graph.md, "Running a unit"): the ids, the closure, the .mojoc name (and, in a graph of format 6,
+# the import name, which a unit of that format always has).
+_DEP_FIELDS = ["id", "package", "import", "version", "kind", "root", "deps", "outputs", "mojoc"]
 
 # The profile of a coverage build: no optimisation, every assertion, debug information (`mopm unit build` passes -g).
 _COVERAGE_PROFILE = {"opt": 0, "assert": "all", "debug": True}
@@ -148,6 +156,38 @@ def _closure(units, uid):
     if todo:
         fail("{}: the dependency graph has a cycle".format(uid))
     return sorted(seen.keys())
+
+def unit_slice(g, us, uid, profile = None):
+    """What `mopm unit build` is given for the unit `uid` of the graph `g` (`us`: its units by id): the unit's own entry, whole but for its `key`; every unit it
+    imports reduced to what `mopm unit build` reads of a dependency (its identity, its place in the graph and the name of its .mojoc). A dependency's sources, key
+    and profile are not inputs of this unit: they change when the dependency changes, and what this unit is built from is the dependency's `.mojoc`, an input of the
+    action by its digest. mopm's `key` hashes every dependency's key, so it moves with any edit below the unit; Buck2's own action key replaces it, and a rebuild that
+    leaves a dependency's `.mojoc` as it was stops there (docs/contract.md, section 12). The native units a `built` entry of the unit names stay whole (but for their
+    `key`): the archive is the unit's input, and the entry has to name a unit of the graph it is given. `profile`, when given, replaces the unit's own.
+
+    The slice says the format the pinned mopm reads (`compile_format`): a graph of format 6 comes from a mopm that reads 6 alone, an older one from a mopm that reads
+    the format of what a compile needs."""
+    cut = []
+    wanted = {n["built"]: True for n in us[uid]["natives"] if n.get("built")}
+    for i in sorted(_closure(us, uid) + [uid] + [b for b in wanted.keys() if b in us]):
+        u = us[i]
+        if i == uid or is_native_unit(i):
+            # `loads` is for the test run, not for the compile: `mopm unit build` is given the unit without it (and the compile's own bytes do not move with a pin).
+            # `link` is not given either: the system libraries end the link line with the archives the listed libraries bring, which only the unit rule knows
+            # (rules/native/link.bzl), so the unit rule writes them (toolchain.cfg) and mopm adds none.
+            u = {k: v for k, v in u.items() if k not in ("key", "loads", "link")}
+            if profile and i == uid:
+                u["profile"] = profile
+        else:
+            u = {k: v for k, v in u.items() if k in _DEP_FIELDS}
+        cut.append(u)
+    return {
+        "unit_graph": _compile_format(g["unit_graph"], _slice_has_provided(cut)),
+        "package": g["package"],
+        "mojo": g["mojo"],
+        "toolchain": g["toolchain"],
+        "units": cut,
+    }
 
 def _join(*parts):
     return "/".join([p for p in parts if p and p != "."])
@@ -180,22 +220,23 @@ def _within(path):
             out.append(p)
     return "/".join(out)
 
-def member_label(here, uid, package, root, base, refuse = fail, manifest_dirs = None):
+def member_label(here, uid, name, root, base, refuse = fail, manifest_dirs = None):
     """The target of a path dependency's library, `//<its directory>:lib`, from the `root` of its unit (the graph's, relative to `base`, the directory
     its paths start at: the package's own for a mopm without --workspace-root, the repository root with it). The directory is derived from the
-    repository path of the root, so a package next to this one (a sibling) is named like one below it. A root outside the repository root has no
-    target, a library that is not at `<dir>/src/<package>` is not a package's library, and one whose directory is `here`, the package that imports it, would
+    repository path of the root, so a package next to this one (a sibling) is named like one below it. `name` is the package's import name (`import_name`: a full
+    name's `<namespace>/` is no directory). A root outside the repository root has no
+    target, a library that is not at `<dir>/src/<name>` is not a package's library, and one whose directory is `here`, the package that imports it, would
     be that package's own `:lib` (a cycle through its tests): all refused (`refuse` is `fail` in a build; a test passes a recorder,
     rules/rust/refusal.bzl), with None as the answer.
 
-    A library that is not at `<dir>/src/<package>` (a package whose `mopm.toml` says `[targets] lib = { path = "generated/<name>" }`) is named by its
+    A library that is not at `<dir>/src/<name>` (a package whose `mopm.toml` says `[targets] lib = { path = "generated/<name>" }`) is named by its
     manifest: `manifest_dirs` are the repository paths of the directories whose `mopm.toml` the table records (`manifest_directories`), and the
-    package's directory is the longest of them that holds the root. The `src/<package>` form, when the root has it, is read as before."""
+    package's directory is the longest of them that holds the root. The `src/<name>` form, when the root has it, is read as before."""
     repo_root = _within(_join(base, root)) if not root.startswith("/") else None
     if repo_root == None:
         refuse("{}: {} lives in {}, which is outside the repository root: a path dependency must be a directory below the root that holds .buckconfig".format(here, uid, root))
         return None
-    suffix = "src/" + package
+    suffix = "src/" + name
     directory = None
     if repo_root == suffix or repo_root.endswith("/" + suffix):
         directory = repo_root[:-len(suffix)].rstrip("/")
@@ -274,25 +315,8 @@ def stage_package_test_data(where, test_graph_of, lib_names, test_data, installe
     held = {t: ([] if installed else [test_graph_of[t]] + sorted(lib_names)) for t in tests}
     return stage_test_data(where, tests, test_data, held, refuse)
 
-TOOLCHAIN_FILE = "mopm-toolchain.toml"
-
-# mopm-toolchain.toml is required: no mopm and no Mojo is chosen for a package that does not name them.
-TOOLCHAIN_FILE_HELP = ("{} is required and there is no default. Create it at or above the package directory, for example:\n\n" +
-                       "[toolchain]\nmopm = \"0.0.48\"\nmojo = \"1.0.0\"\n\n(an exact release each), then run `buildrules mojo sync`.").format(TOOLCHAIN_FILE)
-
-def check_toolchain_file_recorded(t, refuse = fail):
-    """A table made without mopm-toolchain.toml (or by hand) is refused: the file is what chooses mopm and Mojo. `refuse` is `fail` in a
-    build; a test passes a recorder (rules/rust/refusal.bzl)."""
-    names = [k for k in t.get("MANIFEST_SHA256", {}).keys() if k.split("/")[-1] == TOOLCHAIN_FILE]
-    if not names:
-        refuse("buildrules.mojo.lock.bzl records no {}: {}".format(TOOLCHAIN_FILE, TOOLCHAIN_FILE_HELP))
-
-def check_toolchain_file_present(where, present, refuse = fail):
-    """The file the table names is not in the checkout (`present` is the result of a glob): refused, naming the file and an example."""
-    if not present:
-        refuse("{}: {}".format(where, TOOLCHAIN_FILE_HELP))
-
 def _check_table(t):
+    """The table's checks (rules/mojo/subdirs.bzl, rules/mojo/versions.bzl); returns its graphs by Mojo version and subdir (`table_mojos`)."""
     check_toolchain_file_recorded(t)
     if t.get("SCHEMA") != SCHEMA:
         fail("buildrules.mojo.lock.bzl has SCHEMA {} but these rules read {}: run `buildrules mojo sync` with a matching buildrules".format(t.get("SCHEMA"), SCHEMA))
@@ -302,18 +326,7 @@ def _check_table(t):
         fail("the table says Mojo {} but its unit graph is for Mojo {}: run `buildrules mojo sync`".format(t["MOJO"], g["mojo"]))
     if g["toolchain"]["closure_sha256"] != t["CLOSURE_SHA256"]:
         fail("the table records toolchain closure {} but its unit graph pins {}: the file was edited by hand; run `buildrules mojo sync`".format(t["CLOSURE_SHA256"], g["toolchain"]["closure_sha256"]))
-    graphs = table_graphs(t)
-    check_same_units(graphs)
-    _check_same_system_libs(graphs, BASE_SUBDIR)
-    _check_same_links(graphs, BASE_SUBDIR)
-    for sd, x in sorted(graphs.items()):
-        _check_graph_format("the committed unit graph of {}".format(sd), x["unit_graph"])
-        _check_link_keys("the committed unit graph of {}".format(sd), x)
-        _check_loads("the committed unit graph of {}".format(sd), x, _system_libs_of("the committed unit graph of {}".format(sd), x))
-        if x["mojo"] != t["MOJO"] or x["toolchain"]["mojo"] != t["MOJO"]:
-            fail("the table says Mojo {} but its unit graph of {} is for Mojo {}: run `buildrules mojo sync`".format(t["MOJO"], sd, x["mojo"]))
-        if x["toolchain"].get("subdir", BASE_SUBDIR) != sd:
-            fail("the graph kept for {} is the graph of {}: the file was edited by hand; run `buildrules mojo sync`".format(sd, x["toolchain"].get("subdir", BASE_SUBDIR)))
+    return check_mojos(t)
 
 def own_static_natives(unit):
     """The static native libraries a registry package ships, `{soname: sha256}`, in the order of the unit's `natives` (mopm's link order). The
@@ -321,18 +334,25 @@ def own_static_natives(unit):
     return {n["soname"]: n["sha256"] for n in unit["natives"] if n.get("kind") == "static" and n["package"] == unit["package"]}
 
 def is_native_unit(uid):
-    """A native unit of the graph (`native:<package>/<id>`): a static library a workspace member builds from its own C sources."""
+    """A native unit of the graph (`native:<package>/<id>`, the package a full name `<namespace>/<name>` in a graph of format 6): a static library a workspace member
+    builds from its own C sources, or a library a rule of the build supplies (`provided`: an archive, or a shared library)."""
     return uid.startswith("native:")
 
-def native_unit_id(uid):
-    """The id of the native in its member's manifest (`[native.<id>]`) out of the unit id `native:<package>/<id>`."""
-    return uid[len("native:"):].partition("/")[2]
+def native_unit_id(uid, package, refuse = fail):
+    """The id of the native in its member's manifest (`[native.<id>]`) out of the unit id `native:<package>/<id>`, `package` being the unit's: what follows the
+    package, which in a graph of format 6 is a full name with a `/` of its own (`native:example/app/shim`). A unit id that does not start with its package's is
+    refused (`refuse` is `fail` in a build; a test passes a recorder, rules/rust/refusal.bzl), with None as the answer."""
+    prefix = "native:" + package + "/"
+    if not uid.startswith(prefix):
+        refuse("the native unit {} is not named for its package {}: run `buildrules mojo sync`".format(uid, package))
+        return None
+    return uid[len(prefix):]
 
 def native_wiring(unit, prebuilt_packages, user_natives, here, refuse = fail, built = {}):
     """Where each native library of `unit` comes from: `(sonames, labels)`, `sonames` in the order mopm's graph lists them (a library before every
     library it needs: the order of the link line) and `labels` the target for each. A static library of a registry package of the graph is the
-    sub-target `:prebuilt_<package>[<soname>]` of the unpacked `.conda`, so the lock alone gives it; a library a workspace member builds (an entry
-    with `built`, the id of a native unit) is `built[<that id>]`, the target of the member's `native_static`; every other native (a shared library)
+    sub-target `:prebuilt_<import name>[<soname>]` of the unpacked `.conda` (`prebuilt_packages` are the full names), so the lock alone gives it; a library a workspace member builds (an entry
+    with `built`, the id of a native unit) is `built[<that id>]`, the target of the member's `native_static`, or the target `natives = {...}` gives a provided one (an archive or a shared library); every other native (a shared library)
     is a user's `natives = {soname: target}` entry. A library the lock or the graph provides that `user_natives` also names is refused: two sources
     for one file. `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
     sonames = []
@@ -351,19 +371,54 @@ def native_wiring(unit, prebuilt_packages, user_natives, here, refuse = fail, bu
         elif n.get("kind") == "static" and owner in prebuilt_packages:
             if soname in user_natives:
                 refuse("{}: the native library {} comes from the lock (the registry package {}); remove it from mojo_package(natives = {{...}})".format(here, soname, owner))
-            labels[soname] = ":prebuilt_{}[{}]".format(owner, soname)
+            labels[soname] = ":prebuilt_{}[{}]".format(_import_name(owner), soname)
         elif soname in user_natives:
             labels[soname] = user_natives[soname]
         else:
             refuse("{}: {} links the native library {}; add it to mojo_package(natives = {{...}})".format(here, unit["id"], soname))
     return sonames, labels
 
+def is_shared_soname(soname):
+    """Whether a native library named `soname` is a shared library: a static one is `lib<stem>.a` (docs/contract.md, section 12.4), anything else is loaded."""
+    return not soname.endswith(".a")
+
 def check_provided_native(here, nid, soname, user_natives, refuse = fail):
-    """A `provided = true` native (graph format 4) has its archive supplied by `natives = {...}`: the graph has no sources for it, and an archive that nothing supplies
-    would be an empty one. `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
-    if soname not in user_natives:
-        refuse(("{}: [native.{}] is `provided = true`, so its archive is built by a rule and not compiled from sources: add `natives = {{\"{}\": \"<native_library target>\"}}` to mojo_package " +
-                "(a target with NativeArchiveInfo, rules/native/defs.bzl)").format(here, nid, soname))
+    """A `provided = true` native (graph format 4) has its library supplied by `natives = {...}`: the graph has no sources for it, and a library that nothing supplies
+    would be an empty one. A static one is an archive (a `native_library`); a shared one (`lib<id>.so`, mopm 0.0.151 and later) is the file of any target whose output is
+    the shared library of the target platform. `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
+    if soname in user_natives:
+        return
+    if is_shared_soname(soname):
+        refuse(("{}: [native.{}] is `provided = true` and shared, so its library is built by a rule and not compiled from sources: add `natives = {{\"{}\": \"<target>\"}}` to mojo_package " +
+                "(a target whose output is the shared library: lib{}.so on Linux, lib{}.dylib on macOS, which the same entry supplies)").format(here, nid, soname, nid, nid))
+        return
+    refuse(("{}: [native.{}] is `provided = true`, so its archive is built by a rule and not compiled from sources: add `natives = {{\"{}\": \"<native_library target>\"}}` to mojo_package " +
+            "(a target with NativeArchiveInfo, rules/native/defs.bzl)").format(here, nid, soname))
+
+def check_member_native_built(here, uid, soname, provided, refuse = fail):
+    """A native unit the package compiles from its sources (`native_static`) is an archive: a shared one is refused, naming the fix. mopm prints a shared member native only
+    when it is `provided = true` (the library is a target of `natives = {...}`), so a graph with another is not mopm's."""
+    if is_shared_soname(soname) and not provided:
+        refuse("{}: {} is the shared library {} and is not `provided`: a member's native built from sources is a static archive; a shared one is `provided = true` in mopm.toml and supplied by natives = {{...}}".format(here, uid, soname))
+
+def native_sonames_by_subdir(graphs):
+    """`{subdir: {linux-64 soname: the soname in that subdir's graph}}` for every native unit. An archive has one name everywhere; a provided shared library is
+    `lib<id>.so` in a Linux graph and `lib<id>.dylib` in the osx-arm64 one (mopm's spec/unit-graph.md, "Provided natives"). `natives = {...}` keys a library by its
+    linux-64 soname, and the units of each subdir are given it under their own graph's name. Every graph names the same native units (`check_same_units`)."""
+    # A native unit without a `soname` is `lib<id>.a` in every graph (the default the macro gives it): nothing to rename.
+    base = {u["id"]: u["soname"] for u in graphs[BASE_SUBDIR]["units"] if is_native_unit(u["id"]) and u.get("soname")}
+    out = {}
+    for sd in sorted(graphs.keys()):
+        out[sd] = {base[u["id"]]: u["soname"] for u in graphs[sd]["units"] if u["id"] in base and u.get("soname")}
+    return out
+
+def natives_by_subdir(sonames, labels, names):
+    """The `native_sonames` and `natives` of a unit for each subdir, `{subdir: (sonames, {soname: label})}`: the unit's list and targets (`native_wiring`, by linux-64
+    soname) under the names `names` (`native_sonames_by_subdir`) gives them. None when every subdir names every library as linux-64 does, so the attributes stay plain
+    values and a package without a provided shared native is configured as before."""
+    if not [s for sd in names.keys() for s, got in names[sd].items() if got != s]:
+        return None
+    return {sd: ([names[sd].get(s, s) for s in sonames], {names[sd].get(s, s): l for s, l in labels.items()}) for sd in sorted(names.keys())}
 
 def check_natives_used(here, user_natives, linked_sonames, refuse = fail):
     """Every entry of `mojo_package(natives = {...})` names a library the package's graph links or builds: `linked_sonames` are the sonames of every unit's natives and of the
@@ -396,8 +451,9 @@ def mojo_coverage_floor(name, coverage, floor, visibility = ["PUBLIC"]):
 def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_env = {}, test_defines = {}, test_layout = "default", test_hang_limit_s = {}, conda = False, visibility = ["PUBLIC"]):
     if table == None:
         fail("mojo_package needs its table: load mojo_package from the buildrules.mojo.bzl next to mopm.toml (`buildrules mojo sync` writes it)")
-    _check_table(table)
+    mojos = _check_table(table)
     graph = table["GRAPH"]
+    # The default Mojo version: the one mopm-toolchain.toml names, built on a platform that asks for none (rules/mojo/versions.bzl).
     mojo = table["MOJO"]
     project = "" if path == "." else path
     here = native.package_name()
@@ -409,18 +465,34 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     graph_from = "" if rooted else pkg_dir
     units = {u["id"]: u for u in graph["units"]}
     root = graph["package"].split("@")[0]
+    # The name the package's own library is imported by, staged under and measured as (`<import>/<file>`): the root's name in a graph before format 6.
+    root_import = _import_name(root)
     prebuilt_packages = {u["package"]: True for u in graph["units"] if u["kind"] == "prebuilt"}
-    graphs = table_graphs(table)
-    units_by = {sd: {u["id"]: u for u in g["units"]} for sd, g in graphs.items()}
+    graphs = mojos[mojo]["graphs"]
     subdirs = sorted(graphs.keys())
 
-    def toolchain_of(sd):
-        return "toolchains//:mojo_" + vname(mojo) + ("" if sd == BASE_SUBDIR else "_" + subdir_suffix(sd))
+    # The units of every graph by id, and the id of each unit of the default graph in the graph of every version (the same unit has another id there:
+    # rules/mojo/versions.bzl, `unit_slot`). Every version has graphs for the same subdirs (`check_mojos`).
+    units_at = {v: {sd: {u["id"]: u for u in g["units"]} for sd, g in mojos[v]["graphs"].items()} for v in mojos.keys()}
+    slot_ids = {v: ids_by_slot(mojos[v]["graphs"][BASE_SUBDIR]) for v in mojos.keys()}
 
-    # The graph, the toolchain and the `.conda` directory of a unit follow the target platform (rules/mojo/subdirs.bzl). A coverage build is a linux-64
-    # build: it runs where kcov and the instrumented link are (rules/coverage), so what it is built from and run with names the linux-64 ones.
-    toolchain_base = toolchain_of(BASE_SUBDIR)
-    toolchain = by_subdir(graphs, {sd: toolchain_of(sd) for sd in subdirs})
+    def id_at(v, uid):
+        return slot_ids[v][unit_slot(uid)]
+
+    def by_version(value):
+        return by_mojo(mojos, mojo, value)
+
+    def by_cell(value):
+        # `value(version, subdir)`, chosen by the Mojo version of the target platform and then by its OS and CPU: a plain value for a table of one version and one graph.
+        return by_version(lambda v: by_subdir(mojos[v]["graphs"], {sd: value(v, sd) for sd in subdirs}))
+
+    def toolchain_of(v, sd):
+        return "toolchains//:mojo_" + vname(v) + ("" if sd == BASE_SUBDIR else "_" + subdir_suffix(sd))
+
+    # The graph, the toolchain and the `.conda` directory of a unit follow the target platform (rules/mojo/subdirs.bzl, rules/mojo/versions.bzl). A coverage build is a
+    # linux-64 build: it runs where kcov and the instrumented link are (rules/coverage), so what it is built from and run with names the linux-64 ones.
+    toolchain_base = by_version(lambda v: toolchain_of(v, BASE_SUBDIR))
+    toolchain = by_cell(toolchain_of)
     mopm = "toolchains//:mopm_" + vname(table["MOPM"]["version"])
     build_args = isa_select(lambda l: list(ISA_LEVELS[l]["mojo"]), [])
     taken = {}
@@ -456,13 +528,14 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         check_names.append(full)
     mojo_check_rule(
         name = name_once("check"),
-        expect_toolchain = by_subdir(graphs, {sd: {k: v for k, v in graphs[sd]["toolchain"].items() if k != "mojo"} for sd in subdirs}),
+        expect_toolchain = by_cell(lambda v, sd: {k: x for k, x in mojos[v]["graphs"][sd]["toolchain"].items() if k != "mojo"}),
         files = check_files,
         hashes = check_hashes,
-        mojo = mojo,
+        mojo = by_version(lambda v: v),
         names = check_names,
         toolchain = toolchain,
         unsupported = unsupported_platform(graphs, here + ":check"),
+        unsupported_mojo = unsupported_mojo(mojos, mojo, here + ":check"),
         exec_missing = unsupported_exec(here + ":check"),
         exec_compatible_with = TOOL_EXEC,
         visibility = visibility,
@@ -475,7 +548,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     member_libs = {}
     for mu in graph["units"]:
         if mu["kind"] == "lib" and mu["package"] != root and not is_native_unit(mu["id"]):
-            member_libs[mu["id"]] = member_label(here, mu["id"], mu["package"], mu["root"], graph_from, manifest_dirs = manifest_dirs)
+            member_libs[mu["id"]] = member_label(here, mu["id"], _import_name(mu["package"]), mu["root"], graph_from, manifest_dirs = manifest_dirs)
 
     # :table, the check that the committed graph is what the pinned mopm prints now (rules/mojo/check.bzl). mopm reads the whole workspace, so `:workspace`
     # lays out this package's files with the workspace of every path dependency, flat, each file at its path from the repository root.
@@ -491,6 +564,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         mopm = mopm,
         package_dir = pkg_dir,
         subdirs = [sd for sd in subdirs if sd != BASE_SUBDIR],
+        also = [v + ("" if sd == BASE_SUBDIR else "@" + sd) for v in sorted(mojos.keys()) if v != mojo for sd in subdirs],
         table = _join(project, "buildrules.mojo.lock.bzl"),
         workspace = ":workspace",
         workspace_root = rooted,
@@ -503,7 +577,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         # import the compiled `:lib_ungated` (they are what `:lib` waits for).
         u = units[uid]
         if u["kind"] == "prebuilt":
-            return ":prebuilt_" + u["package"]
+            return ":prebuilt_" + _import_name(u["package"])
         if u["package"] == root:
             return own
         return member_libs[uid]
@@ -512,37 +586,9 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         # A path of the graph below this package's directory (what the BUCK file's labels are relative to).
         return graph_path_in_package(path, pkg_dir, rooted)
 
-    def slice_of(uid, profile = None, sd = BASE_SUBDIR):
-        # The unit's own entry, whole but for its `key`; every unit it imports reduced to what `mopm unit build` reads of a dependency
-        # (its identity, its place in the graph and the name of its .mojoc). A dependency's sources, key and profile are not inputs
-        # of this unit: they change when the dependency changes, and what this unit is built from is the dependency's `.mojoc`, an input
-        # of the action by its digest. mopm's `key` hashes every dependency's key, so it moves with any edit below the unit; Buck2's own
-        # action key replaces it, and a rebuild that leaves a dependency's `.mojoc` as it was stops there (docs/contract.md, section 12).
-        # The native units a `built` entry of the unit names stay whole (but for their `key`): the archive is the unit's input, and the
-        # entry has to name a unit of the graph it is given.
-        us = units_by[sd]
-        g = graphs[sd]
-        cut = []
-        wanted = {n["built"]: True for n in us[uid]["natives"] if n.get("built")}
-        for i in sorted(_closure(us, uid) + [uid] + [b for b in wanted.keys() if b in us]):
-            u = us[i]
-            if i == uid or is_native_unit(i):
-                # `loads` is for the test run, not for the compile: `mopm unit build` is given the unit without it (and the compile's own bytes do not move with a pin).
-                # `link` is not given either: the system libraries end the link line with the archives the listed libraries bring, which only the unit rule knows
-                # (rules/native/link.bzl), so the unit rule writes them (toolchain.cfg) and mopm adds none.
-                u = {k: v for k, v in u.items() if k not in ("key", "loads", "link")}
-                if profile and i == uid:
-                    u["profile"] = profile
-            else:
-                u = {k: v for k, v in u.items() if k in _DEP_FIELDS}
-            cut.append(u)
-        return json.encode({
-            "unit_graph": _compile_format(g["unit_graph"], _slice_has_provided(cut)),
-            "package": g["package"],
-            "mojo": g["mojo"],
-            "toolchain": g["toolchain"],
-            "units": cut,
-        })
+    def slice_of(v, uid, profile = None, sd = BASE_SUBDIR):
+        # The slice of the unit `uid` (its id in the default graph) of the graph of Mojo `v` and subdir `sd`.
+        return json.encode(unit_slice(mojos[v]["graphs"][sd], units_at[v][sd], id_at(v, uid), profile))
 
     def member_package_label(package):
         # The package (`//<dir>`) of the workspace member `package`, from the target of its library (`member_label` has refused a root it cannot name).
@@ -554,8 +600,8 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     def native_label(uid):
         # The archive target of a native unit: this package's own (`:native_<id>`), or the member's (its `native_static`, in the member's package).
         # The names are the contract with a repository that lists a library by its target (docs/contract.md, section 12).
-        nid = native_unit_id(uid)
         u = units[uid]
+        nid = native_unit_id(uid, u["package"])
         if u["package"] == root:
             return ":native_" + nid
         return member_package_label(u["package"]) + ":native_" + nid
@@ -572,37 +618,47 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                 if n.get("built"):
                     return built_labels.get(n["built"])
                 if n.get("kind") == "static" and n["package"] in prebuilt_packages:
-                    return ":prebuilt_{}[{}]".format(n["package"], soname)
+                    return ":prebuilt_{}[{}]".format(_import_name(n["package"]), soname)
                 if soname in natives:
                     return natives[soname]
         return None
 
-    # The static libraries of the package's own `[native.<id>]` that `natives = {...}` supplies as `native_library` targets, by soname: they are built where they are
-    # declared and not from the package's sources (the entry in the manifest names a source until mopm has `provided = true`; it is not compiled).
+    # The libraries of the package's own `[native.<id>]` that `natives = {...}` supplies (an archive as a `native_library` target, or a provided shared library), by
+    # soname: they are built where they are declared and not from the package's sources (the entry in the manifest names a source until mopm has `provided = true`; it is not compiled).
     provided_natives = {}
+
+    # The soname of each native in the graph of each subdir: a provided shared library is `lib<id>.dylib` on macOS where linux-64's is `lib<id>.so`.
+    soname_in = native_sonames_by_subdir(graphs)
 
     def common(uid, kind, product, profile = None):
         u = units[uid]
         cl = _closure(units, uid)
         sonames, native_labels = native_wiring(u, prebuilt_packages, {k: v for k, v in natives.items() if k not in provided_natives}, here, built = built_labels)
+        # A unit of another subdir is given each library under its own graph's name, which is what its slice tells `mopm unit build` to find. A coverage build
+        # (`profile`) is a linux-64 build and keeps linux-64's names.
+        per_subdir = None if profile else natives_by_subdir(sonames, native_labels, soname_in)
+        if per_subdir:
+            sonames = by_subdir(graphs, {sd: per_subdir[sd][0] for sd in subdirs})
+            native_labels = by_subdir(graphs, {sd: per_subdir[sd][1] for sd in subdirs})
         return dict(
             deps = [label_of(d, ":lib_ungated" if kind == "test" else ":lib") for d in u["deps"]],
-            graph = slice_of(uid, profile) if profile else by_subdir(graphs, {sd: slice_of(uid, None, sd) for sd in subdirs}),
+            graph = by_version(lambda v: slice_of(v, uid, profile)) if profile else by_cell(lambda v, sd: slice_of(v, uid, None, sd)),
             kind = kind,
-            mojo = mojo,
+            mojo = by_version(lambda v: v),
             mopm = mopm,
             native_sonames = sonames,
             natives = native_labels,
             link = _unit_link(u),
-            closure_ids = {units[c]["package"]: c for c in cl},
+            # Keyed and named by the import name: the `.mojoc` of a library is `<import>.mojoc`, which is what `mopm unit build` looks for among the dependencies.
+            closure_ids = by_version(lambda v: {_import_name(units[c]["package"]): id_at(v, c) for c in cl}),
             graph_base = graph_from,
-            package = u["package"],
+            package = _import_name(u["package"]),
             product = product,
             check = ":check",
             src_paths = [s["path"] for s in u["srcs"]],
             srcs = [_join(project, in_package(s["path"])) for s in u["srcs"]],
             toolchain = toolchain_base if profile else toolchain,
-            unit_id = uid,
+            unit_id = by_version(lambda v: id_at(v, uid)),
             # A coverage build (`profile`) is compiled with the linux x86_64 toolchain: it stays on linux x86_64 (coverage runs there only).
             exec_compatible_with = LINUX_X86_64 if profile else unit_exec(),
             visibility = visibility,
@@ -617,16 +673,17 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         u = units[uid]
         if u["package"] != root:
             continue
-        nid = native_unit_id(uid)
-        if u.get("kind") == "shared":
-            fail("{}: {} is a shared library; a member's native library is static".format(here, uid))
+        nid = native_unit_id(uid, u["package"])
+        check_member_native_built(here, uid, u.get("soname") or "lib{}.a".format(nid), _is_provided(u))
         # The files of the native unit are named as the graph names every file: from the repository root when it is rooted, so below the package like the
         # Mojo sources. Its `includes` are directories below the package whichever base the graph prints (`native_include_dirs`: mopm prints them
         # package-relative, so they are not rooted again).
         srcs = [in_package(s["path"]) for s in u.get("srcs", [])]
         if _is_provided(u):
-            # `provided = true` (graph format 4): the archive is the product of a rule of the build, so a target of `natives = {...}` must supply it. The graph has no sources for it, and
-            # an archive that nothing supplies is an empty one: refused, naming the library, rather than built from nothing.
+            # `provided = true` (graph format 4): the archive, or the shared library (`lib<id>.so`), is the product of a rule of the build, so a target of `natives = {...}` must
+            # supply it. The graph has no sources for it, and a library that nothing supplies is an empty one: refused, naming the library, rather than built from nothing. A
+            # shared one is keyed by its linux-64 name; the units of macOS get the same target as `lib<id>.dylib` (`native_sonames_by_subdir`), and `:conda` packs it under
+            # the name of its subdir (rules/mojo/pack.bzl).
             soname = u.get("soname") or "lib{}.a".format(nid)
             check_provided_native(here, nid, soname, natives)
             own_native_ids[nid] = soname
@@ -681,14 +738,14 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         if units[uid]["kind"] == "lib" and units[uid]["package"] == root and not is_native_unit(uid):
             own_lib = units[uid]
     branches = []
-    branch_tc = "toolchains//:mojo_{}_cov_branch".format(vname(mojo))
+    branch_tc = by_version(lambda v: "toolchains//:mojo_{}_cov_branch".format(vname(v)))
     # Branch coverage of the package's tests (rules/coverage/branch/README.md): bitcode, an instrumented binary, its run, the annotated IR and
     # the classified records, five actions after the compile. A test that links native libraries is instrumented too: its instrumented link is given
     # the same libraries in the same order (`__pgo`), and its run finds the shared ones through the library path. A package with `test_layout = "installed"`
     # runs the instrumented binary in the installed layout too (`__profdata` is given the layout), so it has branch rows like any other.
     branches_on = own_lib != None and bool([x for x in units.values() if x["kind"] == "test"])
 
-    # The library's sources: in the coverage tree at the names its `.mojoc` gives them (`<import>/<file>`), and for the classifier by the name relative
+    # The library's sources: in the coverage tree at the names its `.mojoc` gives them (`<import>/<file>`, `root_import`), and for the classifier by the name relative
     # to the library root.
     lib_share = {}
     lib_srcs = {}
@@ -697,7 +754,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         for s in own_lib["srcs"]:
             if not s["path"].startswith(prefix):
                 fail("{}: source {} is not under the library root {}".format(here, s["path"], own_lib["root"]))
-            lib_share[root + "/" + s["path"][len(prefix):]] = _join(project, in_package(s["path"]))
+            lib_share[root_import + "/" + s["path"][len(prefix):]] = _join(project, in_package(s["path"]))
             lib_srcs[s["path"][len(prefix):]] = _join(project, in_package(s["path"]))
 
     # What the tests are given besides their binaries (rules/mojo/test_data.bzl): `test_data` per test file, `test_env` for all. The coverage run's
@@ -765,20 +822,22 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
         if kind == "prebuilt":
             if u["package"] == root:
                 fail("{}: the graph holds a prebuilt unit for the root package itself".format(uid))
-            # The `.conda` of a registry package is the one of the subdir: `prebuilt_<package>.conda` is the linux-64 one, `..._<subdir>` the others.
+            # The `.conda` of a registry package is the one of the subdir and the Mojo version: `prebuilt_<import>.conda` is the linux-64 one of the default
+            # version, `..._<subdir>` the others; another version's are `..._mojo_<v>` and `..._mojo_<v>_<subdir>`.
             archives = {}
-            for sd in subdirs:
-                a = units_by[sd][uid]["artifact"]
-                fname = "prebuilt_" + u["package"] + ".conda" + ("" if sd == BASE_SUBDIR else "_" + subdir_suffix(sd))
-                pinned_file(name = name_once(fname), url = mapped_url(a["url"]), sha256 = a["sha256"], size_bytes = a["size"])
-                archives[sd] = ":" + fname
+            for v in sorted(mojos.keys()):
+                for sd in subdirs:
+                    a = units_at[v][sd][id_at(v, uid)]["artifact"]
+                    fname = "prebuilt_" + _import_name(u["package"]) + ".conda" + ("" if v == mojo else "_mojo_" + vname(v)) + ("" if sd == BASE_SUBDIR else "_" + subdir_suffix(sd))
+                    pinned_file(name = name_once(fname), url = mapped_url(a["url"]), sha256 = a["sha256"], size_bytes = a["size"])
+                    archives[(v, sd)] = ":" + fname
             mojo_prebuilt_rule(
-                name = name_once("prebuilt_" + u["package"]),
-                archive = by_subdir(graphs, archives),
+                name = name_once("prebuilt_" + _import_name(u["package"])),
+                archive = by_cell(lambda v, sd: archives[(v, sd)]),
                 deps = [label_of(d) for d in u["deps"]],
-                natives = by_subdir(graphs, {sd: own_static_natives(units_by[sd][uid]) for sd in subdirs}),
-                package = u["package"],
-                unit_id = uid,
+                natives = by_cell(lambda v, sd: own_static_natives(units_at[v][sd][id_at(v, uid)])),
+                package = _import_name(u["package"]),
+                unit_id = by_version(lambda v: id_at(v, uid)),
                 visibility = visibility,
                 exec_compatible_with = unit_exec(),
             )
@@ -815,7 +874,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             mojo_unit_rule(
                 name = name_once(stem + "__cov_bin"),
                 build_args = build_args + define_args,
-                zig_override = "toolchains//:mojo_{}_cov_link".format(vname(mojo)),
+                zig_override = by_version(lambda v: "toolchains//:mojo_{}_cov_link".format(vname(v))),
                 **common(uid, "test", stem, _COVERAGE_PROFILE)
             )
             # The test file is compiled under the path the graph names (from the package, or from the repository root when the table is rooted), and
@@ -830,8 +889,8 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             includes = [test_graph]
             if own_lib:
                 share.update(lib_share)
-                maps.append(root + "/=" + _join(here_repo, in_package(own_lib["root"])) + "/")
-                includes.append(root)
+                maps.append(root_import + "/=" + _join(here_repo, in_package(own_lib["root"])) + "/")
+                includes.append(root_import)
             mojo_cov_run_rule(
                 name = name_once(stem + "__cov"),
                 bin = ":" + stem + "__cov_bin",
@@ -865,6 +924,9 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                     branch = branch_tc,
                     check = ":check",
                     native_needs = {n["soname"]: n["needs"] for n in u["natives"] if n.get("needs")},
+                    # A library the test opens itself (`"mode": "load"`) is not on its link line (`mopm unit build` copies it beside the binary and links it not): the
+                    # instrumented binary finds it in `[libs]` and links it not either.
+                    native_loads = [n["soname"] for n in u["natives"] if _is_loaded(n)],
                     native_sonames = pgo_sonames,
                     natives = pgo_natives,
                     link = _unit_link(u),
@@ -902,10 +964,10 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
                     name = name_once(stem + "__info"),
                     check = ":check",
                     # The packages the test imports other than the library are named in the IR by their import names and are not measured.
-                    excludes = [units[c]["package"] + "/" for c in _closure(units, uid) if units[c]["package"] != root],
+                    excludes = [_import_name(units[c]["package"]) + "/" for c in _closure(units, uid) if units[c]["package"] != root],
                     exclude_files = [test_graph],
                     ir = ":" + stem + "__ir",
-                    map = root + "/=" + _join(here_repo, in_package(own_lib["root"])) + "/",
+                    map = root_import + "/=" + _join(here_repo, in_package(own_lib["root"])) + "/",
                     srcs = lib_srcs,
                     exec_compatible_with = LINUX_X86_64,
                     visibility = visibility,
@@ -918,7 +980,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             name = name_once("lib"),
             lib = ":lib_ungated",
             test_runs = tests,
-            package = own_lib["package"],
+            package = _import_name(own_lib["package"]),
             # Every library the graph pins, for a label that adopts the package: a dependent's tests load what this package's tests load.
             system_libs = [syslib_label[n] for n in sorted(syslib_label.keys())],
             check = ":check",
@@ -963,7 +1025,7 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             dir = pkg_dir,
             manifest = ":mopm.toml",
             members = {_relative(pkg_dir, l[2:-len(":lib")]): l[:-len(":lib")] + ":mopm.toml" for l in member_libs.values() if l != None},
-            mojo = mojo,
+            mojo = by_version(lambda v: v),
             mopm = mopm,
             natives = {nid: ":native_" + nid for nid in own_native_ids.keys()},
             link = _unit_link(own_lib) if own_lib else [],

@@ -25,7 +25,7 @@ zig_exe(
 # crate_patch (crate_patch.zig): the `patch` of a `crate_src`, run in a build action where cargo would have run the
 # crate's build script (a crate whose native code a buildrules target replaces). Built behind its unit tests.
 load("//rules/core:platform.bzl", "LINUX_X86_64")
-load("//rules/zig:zig.bzl", seed_zig_exe = "zig_exe", seed_zig_test = "zig_test")
+load("//rules/zig:zig.bzl", seed_zig_exe = "zig_exe", seed_zig_module = "zig_module", seed_zig_test = "zig_test")
 
 seed_zig_test(
     name = "crate_patch_unit",
@@ -45,12 +45,63 @@ seed_zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# (Zig 0.15, like the launcher itself.) The version test of the launcher's `-C linker-features` rule (Rust 1.90+ only).
+# rustc_diag (rustc_diag.zig): a lint unit's run as a diagnostics run (`:flycheck`), a tool of its own so the launcher, and with it the key of
+# every compile, stays as it is. Built behind its unit tests, which run it with programs of the test's PATH in place of rustc.
+seed_zig_test(
+    name = "rustc_diag_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "rustc_diag_test.zig",
+    imports = ["rustc_diag.zig"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+seed_zig_exe(
+    name = "rustc_diag",
+    exec_compatible_with = LINUX_X86_64,
+    src = "rustc_diag.zig",
+    unit_tests = [":rustc_diag_unit"],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# rust_cov (rust_cov.zig): a member's `:coverage` (coverage.bzl), the profiles of its instrumented tests merged and read with the pinned llvm-cov into
+# the text cov_floor holds to the member's floor. Built behind its unit tests, which run it with programs of the test's PATH in place of the llvm tools.
+seed_zig_test(
+    name = "rust_cov_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "rust_cov_test.zig",
+    imports = ["rust_cov.zig"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+seed_zig_exe(
+    name = "rust_cov",
+    exec_compatible_with = LINUX_X86_64,
+    src = "rust_cov.zig",
+    unit_tests = [":rust_cov_unit"],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# (Zig 0.15, like the launcher itself.) The launcher's own tests (the version test of its `-C linker-features` rule, Rust 1.90+ only, and the
+# arguments its shims give zig) and the refusal of a static link for a glibc target (rustc_launch_test.zig).
 seed_zig_test(
     name = "rustc_launch_unit",
     exec_compatible_with = LINUX_X86_64,
-    src = "rustc_launch.zig",
+    src = "rustc_launch_test.zig",
+    imports = ["rustc_launch.zig"],
     busybox = "buildrules//rules/pins:busybox",
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# A static link (-C target-feature=+crt-static) for the glibc target, through the pinned rustc and the launcher, in a compile and in a build
+# script's RUSTC: refused by name, and the same runs without it link as before (crt_static_test.zig).
+seed_zig_test(
+    name = "crt_static_test",
+    exec_compatible_with = LINUX_X86_64,
+    src = "crt_static_test.zig",
+    exec_tools = {"LAUNCH": ":rustc_launch", "SYSROOT": "toolchains//:sysroot", "ZIG": "toolchains//:zig"},
     zig = "buildrules//rules/pins:zig_next",
     visibility = ["PUBLIC"],
 )
@@ -79,7 +130,7 @@ export_file(
     visibility = ["//site:"],
 )
 
-# `buildrules sync` on the farm, in a copy of a workspace and against a local copy of the registry (sync_stage.zig, rules/rust/sync.bzl).
+# `buildrules sync` on the farm, in a copy of a workspace, against the packages of its Cargo.lock fetched by hash (sync_stage.zig, rules/rust/sync.bzl).
 seed_zig_test(
     name = "sync_stage_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -97,6 +148,36 @@ seed_zig_exe(
     busybox = "buildrules//rules/pins:busybox",
     zig = "buildrules//rules/pins:zig_next",
     visibility = ["PUBLIC"],
+)
+
+# `:sync_patch` of every cargo_workspace (sync_patch.zig, rules/rust/sync.bzl): the staging and the sync of sync_stage, then the verdict, the
+# patch and the files of what the sync changed; and `summary`, what CI writes into a job summary from them (docs/how.md). The entry point,
+# sync_patch_main.zig, only forwards the process to the library's `run`; no test imports it, so it is not in `expect` below.
+seed_zig_test(
+    name = "sync_patch_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "sync_patch_test.zig",
+    imports = ["sync_patch.zig", "sync_stage.zig"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+seed_zig_exe(
+    name = "sync_patch",
+    exec_compatible_with = LINUX_X86_64,
+    src = "sync_patch_main.zig",
+    imports = ["sync_patch.zig", "sync_stage.zig"],
+    unit_tests = [":sync_patch_unit"],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# The library as a module, for the end-to-end test in rules/rust/tests (which consumers never load, so it may name this repository's fixture
+# cells): zig refuses a relative import across directories.
+seed_zig_module(
+    name = "sync_patch_lib",
+    src = "sync_patch.zig",
+    imports = ["sync_stage.zig"],
+    visibility = ["//rules/rust/tests:"],
 )
 
 # Read by the buildrules.dev site tests (site/BUCK).
@@ -121,8 +202,16 @@ export_file(
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. crate_patch.zig is
 # built and tested by zig 0.12, which has no block counters, so its report is lines only (coverage_crate_patch).
 zig_coverage(
-    test_targets = [":rustc_launch_unit", ":sync_stage_unit"],
-    expect = ["rules/rust/rustc_launch.zig", "rules/rust/sync_stage.zig"],
+    test_targets = [":rustc_launch_unit", ":sync_stage_unit", ":rustc_diag_unit", ":rust_cov_unit"],
+    expect = ["rules/rust/rustc_launch.zig", "rules/rust/sync_stage.zig", "rules/rust/rustc_diag.zig", "rules/rust/rust_cov.zig"],
+)
+
+# sync_patch.zig, measured on its own: rules/rust's figure above is older and lower, and this one is held at the 99% of new code.
+zig_coverage(
+    name = "coverage_sync_patch",
+    floor = "coverage_sync_patch_floor.txt",
+    test_targets = [":sync_patch_unit"],
+    expect = ["rules/rust/sync_patch.zig"],
 )
 
 zig_coverage(

@@ -16,28 +16,49 @@ hand-written rules:
 Starlark cannot read TOML and a `load` cannot name a computed path, so the table is passed in as a value. Nothing here parses a
 manifest: lints, policy, features, profiles and dependency edges were baked into the table by `buildrules sync`.
 
-Targets of a member package (all always present; `coverage` refuses until P8):
+Targets of a member package (all always present but `:coverage_floor`):
 
     :lib       the library units (debug profile)                :bin       the binaries (only if the member has some)
     :debug     lib + bins, as `cargo build -p`                  :release   the same under `--release`
     :test      every cargo test target: the lib test binary, each tests/*.rs, each bin test; one `.passed` marker each
                Each is also a `buck2 test` target (label `test`): the same pinned binary, environment and working directory.
+               A package that declares `postgres = { url-env = "NAME" }` runs each with a private Postgres, its URL in NAME.
     :lint      clippy over every unit `cargo clippy -p --all-targets` checks, `[lints]` as flags, `clippy.toml` as an input
-    :coverage  refuses with the reason (P8)
+    :typecheck the pinned rustc over the same units to metadata only, as `cargo check -p --all-targets`: no clippy and no `-D warnings`,
+               so a type error is red and a clippy warning is not (the member's `[lints.rust]` levels apply, as under cargo)
+    :fmt       the pinned `rustfmt --check` over the files `cargo fmt --check -p` reads, red on any difference (fmt.bzl)
+    :flycheck  the same runs as diagnostics: one directory of `<unit>.json` files (rustc's JSON diagnostics, one per line), built
+               even when the code has errors; what `buildrules rust-project check` builds for an editor's check on save
+    :coverage  llvm-cov's line and branch figures of the member's sources under its own tests, built again with coverage counters
+               (coverage.bzl): `coverage.txt`, the text of every package's coverage (rules/coverage/README.md); `[lcov]` llvm-cov's report
+    :coverage_floor  only with a `coverage_floor.txt` beside the BUCK file: `cov_floor` holds `:coverage` to it, red when a figure fell below
     :<action>  one per action named in [workspace.metadata.buildrules] / [package.metadata.buildrules]: its steps, chained
 
-Actions (policy only, resolved at sync):  `actions = { ci = ["lint", "test"] }`; an action may not take a step's name.
+Actions (policy only, resolved at sync):  `actions = { ci = ["fmt", "typecheck", "test"] }`; an action may not take a step's name.
+The Postgres fixture (resolved at sync, the package's over the workspace's): `postgres = { url-env = "NAME" }` (rules/postgres/README.md).
 Doctests are out of v0: `:test` runs what `cargo test` runs minus them (a recorded gap).
 
-A stale table is red: every `:test`, `:lint`, `:debug` and `:release` carries the workspace's `:check` as a validation, which compares
+The workspace root package also has `:rust_analyzer_inputs` (rules/rust/rust_analyzer.bzl): what rust-analyzer needs that only a build
+makes, which `buildrules rust-project develop` downloads and writes rust-project.json from; and `:sync_patch` (rules/rust/sync.bzl):
+`buildrules sync` of the workspace on the farm, and the patch it makes when the generated files are stale (the verdict, the patch and the
+files; what CI offers when the farm build of a pull request fails, docs/how.md).
+
+A stale table is red: every `:test`, `:lint`, `:typecheck`, `:fmt`, `:coverage`, `:debug` and `:release` carries the workspace's `:check` as a validation, which compares
 the sha256 of Cargo.lock, rust-toolchain.toml and every Cargo.toml with what the table was made from. The compile actions
-never take a Cargo.toml as an input, so editing policy or metadata re-runs the check and nothing else.
+never take a Cargo.toml as an input, so editing policy or metadata re-runs the check and nothing else. The check names each file that
+changed and then says, once, that the table alone is stale: the compile errors of the same build in the crates those files touch follow from it.
 """
 
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage_floor_rule")
+load("//rules/core:platform.bzl", "LINUX_X86_64")
 load(":cargo_unit.bzl", "cargo_unit", "unit_group")
+load(":coverage.bzl", "rust_coverage")
+load(":fmt.bzl", "AUTO_ROOTS", "CONFIG_NAMES", "fmt_plan", "rustfmt_check", "rustfmt_config", "workspace_config_candidates", "workspace_fmt_config")
 load(":pins.bzl", "RUST_VERSIONS")
-
-_STEPS = ["lint", "debug", "test", "release", "coverage"]
+load(":refusal.bzl", "recording")
+load(":rust_analyzer.bzl", "rust_analyzer_inputs")
+load(":select.bzl", "has_llvm_tools", "llvm_tools_for", "rust_version_for", "toolchain_for")
+load(":sync.bzl", "cargo_sync")
 
 def _tname(uid):
     return uid.replace(":", "_")
@@ -84,21 +105,49 @@ def _member_of(table, path):
 
 def _label(did, units, ws, third_party, here):
     d = units[did]
-    if d["source"] == "registry":
+    if d["source"] != "path":
+        # registry and git units are generated in the third-party package
         return third_party + ":" + _tname(did)
     pkg = _join(ws, d["path"])
     return (":" if pkg == here else "//" + pkg + ":") + _tname(did)
 
-def _deps_of(u, units, ws, third_party, here):
-    """extern name -> label. A binary of the package is keyed `bin:<name>` (it becomes CARGO_BIN_EXE_<name>, not `--extern`)."""
-    deps = {}
+def unit_deps(u, units, label_of, refuse = fail):
+    """The dependency edges of table unit `u` as cargo_unit takes them: `{"deps": {extern name: label}, "link_deps": [label]}`.
+
+    A binary of the package is keyed `bin:<name>` (it becomes CARGO_BIN_EXE_<name>, not `--extern`). A build-script run's dependencies on the
+    runs of dependencies with `links` are its `link_deps` (their metadata reaches the script as DEP_<LINKS>_<KEY>), as cli/src/buckgen.zig
+    makes them for registry units; its `deps` is then its own compiled script alone. The same edge listed twice is taken once: cargo lists a
+    package's own library twice in a test's dependencies when a dev-dependency on the package itself turns on a feature.
+
+    `label_of(id)` is the label of a unit. `refuse` is called with the reason when two different units have one name, or a run depends on
+    the run of a package without `links`; the default, `fail`, stops the load. Returns None after a refusal that did not stop.
+    """
+    deps, ids, link_deps = {}, {}, []
     for ext, did in u["deps"]:
         d = units[did]
+        if u["mode"] == "run-custom-build" and d["mode"] == "run-custom-build":
+            if not d.get("links"):
+                refuse("{}: depends on the run of {}, which has no links".format(u["crate"], did))
+                return None
+            link_deps.append(label_of(did))
+            continue
         key = ("bin:" + d["target_name"]) if d["target_kind"] == ["bin"] and d["mode"] == "build" else ext
         if key in deps:
-            fail("{}: two dependencies named {}".format(u["crate"], key))
-        deps[key] = _label(did, units, ws, third_party, here)
-    return deps
+            if ids[key] == did:
+                continue
+            refuse("{}: two dependencies named {}".format(u["crate"], key))
+            return None
+        deps[key] = label_of(did)
+        ids[key] = did
+    return {"deps": deps, "link_deps": link_deps}
+
+def _edges_of(kw, u, units, ws, third_party, here):
+    """Sets the `deps` and `link_deps` of cargo_unit arguments `kw` from unit `u` (unit_deps; a refusal stops the load)."""
+    e = unit_deps(u, units, lambda did: _label(did, units, ws, third_party, here))
+    if e["deps"]:
+        kw["deps"] = e["deps"]
+    if e["link_deps"]:
+        kw["link_deps"] = e["link_deps"]
 
 def _unit_args(uid, u, row, kind_globs):
     p = u["profile"]
@@ -135,6 +184,9 @@ def _unit_args(uid, u, row, kind_globs):
     )
     if custom:
         kw["build_script_name"] = u["target_name"].replace("-", "_")
+    if u["mode"] == "run-custom-build" and u.get("links"):
+        # The package's `links`: CARGO_MANIFEST_LINKS of its script, and the name its metadata reaches dependents' scripts under (DEP_<LINKS>_<KEY>).
+        kw["links"] = u["links"]
     if p["panic"] != "unwind":
         kw["panic"] = p["panic"]
     if _strip_of(p):
@@ -143,25 +195,45 @@ def _unit_args(uid, u, row, kind_globs):
         kw["codegen_units"] = str(p["codegen_units"])
     if u["cfgs"]:
         kw["cfgs"] = list(u["cfgs"])
-    kw["srcs"] = native.glob(kind_globs)
+    kw["srcs"] = native.glob(kind_globs, exclude = _NOT_SOURCES)
     return kw
 
-def _globs_for(u):
+# Files of a package that no unit reads: the BUCK file, the manifest (the table holds what the compile needs from it, and `:check` its hash) and
+# cargo's own output directory.
+_NOT_SOURCES = ["BUCK", "Cargo.toml", "coverage_floor.txt", "target/**"]
+
+def globs_for(u):
+    """The globs, relative to the package directory, of the files table unit `u` of a member compiles from (its `srcs`; `_NOT_SOURCES` are left out).
+
+    A build script, compiled and run, has the whole package (`**`). Any other unit has the directory of its kind: an integration test `tests/**`,
+    every other target `src/**` (a library also `build.rs`). A target whose root is in another top directory of the package also has that
+    directory: a `[[bin]]` at `tests/bin/example_hook.rs` has `tests/**`, a `[[test]]` at `src/check.rs` has `src/**`, a `[[bin]]` at
+    `tools/lambda/canary/main.rs` has `tools/**`. A root at the top of the package (`path = "main.rs"`) adds nothing.
+    """
     kind = u["target_kind"][0]
-    g = {"test": ["tests/**"], "custom-build": ["build.rs"]}.get(kind, ["src/**"])
+
+    # A build script, compiled and run, has the whole package, as under cargo: it reads what it compiles from (`proto/`) and its `#[path]`
+    # modules (`src/names.rs`) from there. A cargo `rerun-if-changed` would narrow that; it is recorded, not used (cargo_unit.bzl).
+    if kind == "custom-build":
+        return ["**"]
+    g = ["tests/**"] if kind == "test" else ["src/**"]
     if kind == "lib":
         g = g + ["build.rs"]
-    # A [[bin]] or [[test]] whose `path` is outside src/ and tests/ (tools/lambda/canary/main.rs): its directory is a source too.
-    rootdir = u["crate_root"].rsplit("/", 1)[0] if "/" in u["crate_root"] else ""
-    if kind != "custom-build" and rootdir and not (rootdir == "src" or rootdir.startswith("src/") or rootdir == "tests" or rootdir.startswith("tests/")):
-        g = g + [rootdir.split("/")[0] + "/**"]
+    root = u["crate_root"]
+    if "/" in root:
+        top = root.split("/", 1)[0] + "/**"
+        if top not in g:
+            g = g + [top]
     return g
 
 def _outside_globs(mine):
     """Globs of the directories that hold the roots of this package's targets outside src/ and tests/."""
     out = []
     for u in mine.values():
-        for g in _globs_for(u):
+        if u["target_kind"] == ["custom-build"]:
+            # A build script's whole package is its own input; a test run reads what its targets read.
+            continue
+        for g in globs_for(u):
             if not (g.startswith("src/") or g.startswith("tests/") or g == "build.rs") and g not in out:
                 out.append(g)
     return out
@@ -181,6 +253,24 @@ def _step_impl(ctx):
 
 _step = rule(
     impl = _step_impl,
+    attrs = {
+        "check": attrs.option(attrs.dep(), default = None),
+        "deps": attrs.list(attrs.dep()),
+    },
+)
+
+def _flycheck_step_impl(ctx):
+    # One directory, so that `buck2 build --out` can copy it: `<unit>.json` per diagnostics run.
+    out = ctx.actions.copied_dir(ctx.label.name, {d.label.name + ".json": d[DefaultInfo].default_outputs[0] for d in ctx.attrs.deps})
+    info = [DefaultInfo(default_output = out)]
+    if ctx.attrs.check:
+        info.append(ValidationInfo(validations = [
+            ValidationSpec(name = "cargo_table_in_sync", validation_result = ctx.attrs.check[DefaultInfo].default_outputs[0]),
+        ]))
+    return info
+
+_flycheck_step = rule(
+    impl = _flycheck_step_impl,
     attrs = {
         "check": attrs.option(attrs.dep(), default = None),
         "deps": attrs.list(attrs.dep()),
@@ -208,6 +298,91 @@ def _closure_ids(roots, units):
             todo.append(d)
     return seen
 
+def instrumented(u):
+    """True for a unit that a member's `:coverage` builds with coverage counters (`<unit>_cov`): a library or binary of a workspace member compiled
+    for the target. Registry and git crates, build scripts and proc-macros (which run on the build host) stay the plain build's."""
+    return (u["source"] == "path" and u["mode"] == "build" and u["side"] == "target" and
+            u["target_kind"] != ["custom-build"] and "proc-macro" not in u["crate_types"])
+
+def check_coverage_toolchain(rustc, refuse = fail):
+    """True when a member compiled by rustc `rustc` (the table's `RUSTC`) can have a `:coverage`: buildrules pins the llvm-tools component of
+    that release (rules/rust/pins.bzl), whose llvm-profdata and llvm-cov read that rustc's profiles. Otherwise `refuse` is called with the
+    reason and False is returned; `fail`, the default, stops the load (a test passes a recorder, rules/rust/refusal.bzl)."""
+    if has_llvm_tools(rustc):
+        return True
+    refuse("coverage needs the llvm-tools component (llvm-profdata, llvm-cov) of rustc {}, which rules/rust/pins.bzl does not pin".format(rustc))
+    return False
+
+def _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc, extra_srcs, pg, chk, branches):
+    """The `_cov` units of a member, its `:coverage` and, with a `coverage_floor.txt` beside the BUCK file, its `:coverage_floor`. For a
+    release without pinned llvm-tools, `:coverage` refuses by name when built, and a wildcard build skips it."""
+    floor = native.glob(["coverage_floor.txt"])
+    why, refuse_cov = recording()
+    if not check_coverage_toolchain(rustc, refuse_cov):
+        _refuse(name = "coverage", why = why[0], target_compatible_with = ["buildrules//platforms:not_implemented"], visibility = ["PUBLIC"])
+    else:
+        def cov_label(did):
+            lab = _label(did, units, ws, third_party, here)
+            return lab + "_cov" if instrumented(units[did]) else lab
+
+        # Only the units some member's test target links or runs: a unit of the release profile, or one only a doctest links (`:coverage` runs no
+        # doctest, as `:test` runs none), has no twin, so no target here is built by nothing.
+        linked = _closure_ids([r for m in table["MEMBERS"].values() for r in m["test"]["roots"] if units[r]["mode"] == "test"], units)
+        for uid in sorted(mine):
+            u = mine[uid]
+            if not ((instrumented(u) and uid in linked) or uid in tests):
+                continue
+            kw = _unit_args(uid, u, row, globs_for(u))
+            if extra_srcs:
+                kw["extra_srcs"] = list(extra_srcs)
+            if u["mode"] == "test":
+                kw["run_data"] = native.glob(["src/**", "tests/**", "build.rs"] + _outside_globs(mine))
+                if pg:
+                    kw["postgres_url_env"] = pg["url_env"]
+            e = unit_deps(u, units, cov_label)
+            if e["deps"]:
+                kw["deps"] = e["deps"]
+            if e["link_deps"]:
+                kw["link_deps"] = e["link_deps"]
+            kw["rustc"] = rustc
+            kw["coverage"] = True
+            if not branches:
+                kw["coverage_branches"] = False
+            cargo_unit(name = _tname(uid) + "_cov", **kw)
+
+        # Members whose directory is inside this one's (the workspace root as a member holds the others): their sources are theirs.
+        mine_path = row["path"]
+        nested = []
+        for other, orow in table["PACKAGES"].items():
+            p = orow["path"]
+            if other == name or p == mine_path:
+                continue
+            if mine_path in ("", "."):
+                nested.append(p)
+            elif p.startswith(mine_path + "/"):
+                nested.append(p[len(mine_path) + 1:])
+        rust_coverage(
+            name = "coverage",
+            anchor = "Cargo.toml",
+            runs = [":" + _tname(r) + "_cov" for r in tests],
+            exclude = sorted(nested),
+            extra = list(extra_srcs),
+            llvm_tools = llvm_tools_for(rustc),
+            rustc = rust_version_for(rustc),
+            branches = branches,
+            check = chk,
+            visibility = ["PUBLIC"],
+        )
+    if floor:
+        # The floor mechanism of every package (rules/coverage/README.md): no file, no target.
+        zig_coverage_floor_rule(
+            name = "coverage_floor",
+            coverage = ":coverage",
+            floor = floor[0],
+            exec_compatible_with = LINUX_X86_64,
+            visibility = ["PUBLIC"],
+        )
+
 def check_toolchain(table, refuse = fail):
     """The table's Rust version, refused unless buildrules knows how to fetch it, with the hashes the table recorded.
 
@@ -230,18 +405,27 @@ def check_toolchain(table, refuse = fail):
         return None
     return v
 
-def cargo_package(path = ".", table = None, third_party = None, check = None, extra_srcs = [], refuse = fail):
+def cargo_package(path = ".", table = None, third_party = None, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True):
     """Declares the targets of one cargo package (see the module comment).
 
     Args:
         path: the member directory, relative to the BUCK file calling this (`.` in the member's own package).
         table: the generated table as a dict (`UNITS`, `MEMBERS`, `PACKAGES`, `WORKSPACE`, `RUSTC`, ...).
-        third_party: the package holding the registry units, e.g. `//third_party/buildrules`.
+        third_party: the package holding the registry and git units, e.g. `//third_party/buildrules`.
         check: the workspace's `:check` target (a label string) carried as a validation; default `//<workspace package>:check`.
-        extra_srcs: files or directories of the source tree outside this package that the sources read at compile time
-            (`include_str!("../../../api/golden.json")`), as labels (`//service/api:golden.json`, `//:tests/corpus`): inputs of
-            every unit of the package, and of its test runs. Cargo needs them at those same paths, so a build that works
-            under cargo works here.
+        extra_srcs: files or directories of the source tree that the sources read and a unit does not see by itself (`globs_for`): outside
+            this package (`include_str!("../../../api/golden.json")`), as labels (`//service/api:golden.json`, `//:tests/corpus`), or in it
+            outside a unit's own files (a library's `include_str!("../tests/fixtures/a.json")`), by their path (`tests/fixtures/a.json`):
+            inputs of every unit of the package, and of its test runs. Cargo needs them at those same paths, so a build that works
+            under cargo works here. Each must be a file (or directory) of the tree, not a copy: `export_file(mode = "reference")`.
+        stamp_env: variable name -> label of a text file (`stamp_file`), for the runs of the package's build script: the variable is set to
+            the file's text, trimmed. A script that reads a commit from a variable it prefers to `git` gets it this way.
+        stamp_rustc_env: rustc-env name -> label of a text file: the value the build script prints for that name (from `git rev-parse`,
+            which it cannot run here) is replaced by the file's text, trimmed (and set, if the script printed none). The stamp is an input of the run only, so a new commit
+            re-runs the script and rebuilds what reads the value, and nothing else.
+        coverage_branches: build the member's `:coverage` with branch counters (`-Z coverage-options=branch`, unstable in the pinned rustc).
+            False is lines only, for a member whose branch records llvm-cov cannot read (its floor is then `lines NN.NN` alone): say why
+            beside it. It applies to the member's own tests and to the instrumented twins of its library and binaries.
         refuse: what a refused table calls with the reason; `fail` (the default) stops the load. Only the tests of the refusal
             pass anything else (rules/rust/refusal.bzl): a package that was refused declares nothing.
     """
@@ -267,17 +451,26 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
 
     m = table["MEMBERS"][name]
 
+    # `postgres = { url-env = "NAME" }` (resolved by sync, absent from the rows of packages that do not declare it): every test of the package runs with a
+    # private Postgres, its URL in NAME (rules/postgres/README.md).
+    pg = row.get("postgres")
+
     # 1. the member's units, one cargo_unit each (named by content id, as in third_party)
     for uid in sorted(mine):
         u = mine[uid]
-        kw = _unit_args(uid, u, row, _globs_for(u))
+        kw = _unit_args(uid, u, row, globs_for(u))
         if extra_srcs:
             kw["extra_srcs"] = list(extra_srcs)
         if u["mode"] == "test":
             kw["run_data"] = native.glob(["src/**", "tests/**", "build.rs"] + _outside_globs(mine))
-        deps = _deps_of(u, units, ws, third_party, here)
-        if deps:
-            kw["deps"] = deps
+            if pg:
+                kw["postgres_url_env"] = pg["url_env"]
+        if u["mode"] == "run-custom-build":
+            if stamp_env:
+                kw["stamp_env"] = dict(stamp_env)
+            if stamp_rustc_env:
+                kw["stamp_rustc_env"] = dict(stamp_rustc_env)
+        _edges_of(kw, u, units, ws, third_party, here)
         kw["rustc"] = rustc
         cargo_unit(name = _tname(uid), **kw)
 
@@ -299,34 +492,65 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
     _step(name = "release", deps = [t(r) for r in release], check = chk, visibility = ["PUBLIC"])
     _step(name = "test", deps = [t(r) for r in tests], check = chk, visibility = ["PUBLIC"])
 
-    # 3. lint: every unit of this package that `cargo clippy -p <pkg> --all-targets` checks (lib, bins, test targets), not build scripts
+    # 3. lint and typecheck: every unit of this package that `cargo clippy -p <pkg> --all-targets` (and `cargo check -p <pkg> --all-targets`) checks (lib,
+    # bins, test targets), not build scripts. `:lint` is clippy-driver with the clippy flags, clippy.toml and the policy's `-D warnings`; `:typecheck` is the
+    # pinned rustc with none of them (cargo_unit.bzl, mode typecheck). Both depend on the dependency units `:debug` builds, so a dependency is compiled once for all three.
     reach = _closure_ids(build + test_roots, units)
     lint_ids = sorted([k for k in reach if k in mine and mine[k]["target_kind"] != ["custom-build"] and mine[k]["mode"] in ("build", "test")])
-    for uid in lint_ids:
-        u = mine[uid]
-        kw = _unit_args(uid, u, row, _globs_for(u))
-        if extra_srcs:
-            kw["extra_srcs"] = list(extra_srcs)
-        kw["mode"] = "lint"
-        kw["unit_mode"] = u["mode"]
-        kw["lint_flags"] = list(row["lints"]["clippy"])
-        kw["deny_warnings"] = row["deny_warnings"]
-        if conf:
-            kw["conf_dir"] = conf
-        deps = _deps_of(u, units, ws, third_party, here)
-        if deps:
-            kw["deps"] = deps
-        kw["rustc"] = rustc
-        cargo_unit(name = _tname(uid) + "_lint", **kw)
-    _step(name = "lint", deps = [t(r) + "_lint" for r in lint_ids], check = chk, visibility = ["PUBLIC"])
-    _refuse(name = "coverage", why = "coverage is P8: not implemented in this prototype", target_compatible_with = ["buildrules//platforms:not_implemented"], visibility = ["PUBLIC"])
+    for mode in ["lint", "typecheck"]:
+        for uid in lint_ids:
+            u = mine[uid]
+            kw = _unit_args(uid, u, row, globs_for(u))
+            if extra_srcs:
+                kw["extra_srcs"] = list(extra_srcs)
+            kw["mode"] = mode
+            kw["unit_mode"] = u["mode"]
+            if mode == "lint":
+                kw["lint_flags"] = list(row["lints"]["clippy"])
+                kw["deny_warnings"] = row["deny_warnings"]
+                if conf:
+                    kw["conf_dir"] = conf
+            _edges_of(kw, u, units, ws, third_party, here)
+            kw["rustc"] = rustc
+            cargo_unit(name = _tname(uid) + "_" + mode, **kw)
+            if mode == "lint":
+                # The same run as diagnostics, for an editor (`:flycheck`).
+                cargo_unit(name = _tname(uid) + "_flycheck", diag = True, **kw)
+        _step(name = mode, deps = [t(r) + "_" + mode for r in lint_ids], check = chk, visibility = ["PUBLIC"])
+    _flycheck_step(name = "flycheck", deps = [t(r) + "_flycheck" for r in lint_ids], check = chk, visibility = ["PUBLIC"])
+
+    # 3a. coverage (coverage.bzl): every test of the member again, built with coverage counters and linked against the instrumented libraries and
+    # binaries of the workspace's members (`<unit>_cov`), run by cov_run; `:coverage` reads their profiles. Every unit of this member that another
+    # member's instrumented test may link or run gets its `_cov` twin here, as `_label` names it.
+    _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc, extra_srcs, pg, chk, coverage_branches)
+
+    # 3b. fmt: rustfmt over the roots `cargo fmt -p <pkg>` hands it (fmt.bzl). A member that `:fmt` cannot check as cargo fmt would is refused when built, by name.
+    why, refuse_fmt = recording()
+    plan = fmt_plan(
+        [mine[k] for k in sorted(mine)],
+        native.glob(AUTO_ROOTS, exclude = ["target/**"]),
+        native.glob(["**/" + n for n in CONFIG_NAMES], exclude = ["target/**"]),
+        refuse = refuse_fmt,
+    )
+    ws_conf = "//" + ws + ":rustfmt_config" if ws else "//:rustfmt_config"
+    rustfmt_check(
+        name = "fmt_rustfmt",
+        roots = plan["roots"] if plan else {},
+        config = (plan["config"] or ws_conf) if plan else ws_conf,
+        srcs = native.glob(["**/*.rs"], exclude = ["target/**"]) + list(extra_srcs),
+        toolchain = toolchain_for(rustc),
+        why = why[0] if why else None,
+        visibility = ["PUBLIC"],
+    )
+    _step(name = "fmt", deps = [":fmt_rustfmt"], check = chk, visibility = ["PUBLIC"])
 
     # 4. actions: the policy's chains of steps
     for act, steps in row["actions"].items():
         _step(name = act, deps = [":" + s for s in steps], visibility = ["PUBLIC"])
 
 def cargo_workspace(path = ".", table = None):
-    """The workspace root package: `:check`, the clippy.toml export, and one aggregate target per step and per action.
+    """The workspace root package: `:check`, the clippy.toml export, `:rustfmt_config`, and one aggregate target per step (`:coverage`: every
+    member's measurement; a member's floor is its own `:coverage_floor`) and per action.
 
     Every member listed in the table must have its own package (`<root>/<member path>/BUCK` calling `cargo_package`).
     """
@@ -348,9 +572,31 @@ def cargo_workspace(path = ".", table = None):
     files.append(":Cargo.lock")
     hashes.append(table["CARGO_LOCK_SHA256"])
     names.append(_join(ws, "Cargo.lock"))
-    _check(name = "check", files = files, hashes = hashes, names = names, visibility = ["PUBLIC"])
+    _check(name = "check", files = files, hashes = hashes, names = names, note = stale_note("//" + ws + ":sync_patch"), visibility = ["PUBLIC"])
+    _sync_patch(path, ws, table)
+    here = native.package_name()
+    third_party = "//" + _join(ws, "third_party/buildrules")
+    rust_analyzer_inputs(
+        name = "rust_analyzer_inputs",
+        table = table,
+        label_of = lambda uid: _label(uid, table["UNITS"], ws, third_party, here),
+        check = ":check",
+    )
+
+    # :rustfmt_config: the workspace root's rustfmt config, which a member's `:fmt` reads unless it has its own (fmt.bzl); refused when a directory between
+    # the root and a member holds one, since `cargo fmt` would read that one instead.
+    members = [rows[n]["path"] for n in sorted(rows)]
+    found = [c for c in workspace_config_candidates(members) if native.glob([_join(path, c) if path not in ("", ".") else c])]
+    why, refuse_fmt = recording()
+    conf = workspace_fmt_config(members, found, refuse = refuse_fmt)
+    rustfmt_config(
+        name = "rustfmt_config",
+        src = (_join(path, conf) if path not in ("", ".") else conf) if conf else None,
+        why = why[0] if why else None,
+        visibility = ["PUBLIC"],
+    )
     names = sorted(rows)
-    for step in ["lint", "debug", "test", "release"]:
+    for step in ["fmt", "lint", "typecheck", "debug", "test", "release", "coverage"]:
         _step(name = step, deps = ["//" + _join(ws, rows[n]["path"]) + ":" + step for n in names], visibility = ["PUBLIC"])
     acts = {}
     for n in names:
@@ -359,15 +605,56 @@ def cargo_workspace(path = ".", table = None):
     for a, deps in sorted(acts.items()):
         _step(name = a, deps = deps, visibility = ["PUBLIC"])
 
+# ---- :sync_patch -----------------------------------------------------------------
+
+def _sync_patch(path, ws, table):
+    """`:sync_patch`: `cargo_sync(patch = True)` (sync.bzl) of this workspace, its inputs found without the table's help where the table
+    may be the stale thing: the root's files by name (and the optional ones by glob), each member's `:sources` and the generated
+    third-party package's `:files`. A member the table does not list yet is not staged (its package cannot load until the table has it),
+    and cargo names it. `toolchains/rust_pins.bzl` is the root's own file when the root package holds it (a repository whose toolchains/
+    has no BUCK file, such as this repository's examples); otherwise the `toolchains` cell's export of it (rust_toolchains, toolchain.bzl)."""
+    def here(f):
+        return _join(path, f) if path not in ("", ".") else f
+
+    srcs = [here(f) for f in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "BUCK", "buildrules.bzl", "buildrules.lock.bzl"]]
+    srcs += native.glob([here(f) for f in ["clippy.toml", "buildrules-pins.toml", "toolchains/**"]])
+    named = {}
+    if not native.glob([here("toolchains/rust_pins.bzl")]):
+        named["toolchains/rust_pins.bzl"] = "toolchains//:rust_pins.bzl"
+    rows = table["PACKAGES"]
+    # A member at the workspace root is this package: its files are staged from here (a directory at the root would hold the root's own files).
+    members = [n for n in sorted(rows) if rows[n]["path"] not in ("", ".")]
+    if len(members) != len(rows):
+        srcs += native.glob([here("**")], exclude = [here("target/**"), here("buck-out/**")])
+    cargo_sync(
+        name = "sync_patch",
+        patch = True,
+        rustc = table["RUSTC"],
+        root = ws,
+        srcs = srcs,
+        named = named,
+        deps = ["//" + _join(ws, rows[n]["path"]) + ":sources" for n in members] + ["//" + _join(ws, "third_party/buildrules") + ":files"],
+        visibility = ["PUBLIC"],
+    )
+
 # ---- :check ----------------------------------------------------------------------
 
+def stale_note(sync_patch):
+    """What the table check says once after the files that changed: that the table alone is stale, so the compile errors of the same build
+    that come from it are not faults of their own, and how to regenerate it (`sync_patch`, the label of the workspace's `:sync_patch`)."""
+    return ("STALE TABLE ONLY: the files above changed since `buildrules sync` wrote the table, and nothing else is wrong that this check can see. " +
+            "The compile errors after this in the crates those files touch (an unresolved import, a crate that cannot be found) follow from the stale " +
+            "table: regenerate it with `buck2 build {} --out DIR` (the sync on the farm and its patch; docs/how.md), then build again.").format(sync_patch)
+
 # `check digest` (rules/check): the arguments come in triples, the expected sha256, the file and the name to report. Every file that is not what the
-# table was generated from is said by name with the digest it has (status 1, and no output); only when all match is the output written.
+# table was generated from is said by name with the digest it has (status 1, and no output), then the note once; only when all match is the output written.
 _SUCCESS = '{"version": 1, "data": {"status": "success"}}\n'
 
 def _check_impl(ctx):
     out = ctx.actions.declare_output("table_in_sync")
     args = cmd_args(ctx.attrs._check_exe[RunInfo], "digest", "--out", out.as_output(), "--stamp", _SUCCESS)
+    if ctx.attrs.note:
+        args.add("--note", ctx.attrs.note)
     for h, f, n in zip(ctx.attrs.hashes, ctx.attrs.files, ctx.attrs.names):
         args.add("sha256:" + h, f[DefaultInfo].default_outputs[0], "STALE " + n + " (run `buildrules sync` and commit the regenerated table)")
     ctx.actions.run(args, category = "cargo_table_check", identifier = ctx.label.name)
@@ -379,6 +666,8 @@ _check = rule(
         "files": attrs.list(attrs.dep()),
         "hashes": attrs.list(attrs.string()),
         "names": attrs.list(attrs.string()),
+        # Said once after the files that do not match (`stale_note`); nothing when empty.
+        "note": attrs.string(default = ""),
         "_check_exe": attrs.exec_dep(default = "buildrules//rules/check:check", providers = [RunInfo]),
     },
 )

@@ -2,6 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//ci/faulty:applets.bzl", "archive_files_over_applets")
 load("@buildrules//ci/mojo_gate:fixture.bzl", "gate_fixture_lib")
 load("@buildrules//rules:isa.bzl", "test_exec_compatible_with")
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
 load("@buildrules//rules/core:run_check.bzl", "run_check")
 load("@buildrules//rules/cxx:archive.bzl", "archive_files")
 load("@buildrules//rules/cxx:defs.bzl", "c_check")
@@ -10,12 +11,17 @@ load("@buildrules//rules/cxx:native.bzl", "native_static")
 load("@buildrules//rules/native:defs.bzl", "native_library")
 load("@buildrules//rules/mojo:same.bzl", "mojo_same")
 load("@buildrules//rules/mojo:unit.bzl", "mojo_test_run_rule")
-load("@buildrules//rules/rust:cargo.bzl", "cargo_table_check")
-load("@buildrules//rules/rust:defs.bzl", "rust_library", "rust_test")
+load("@buildrules//rules/rust:cargo.bzl", "cargo_table_check", "stale_note")
+load("@buildrules//rules/rust:cargo_unit.bzl", "cargo_unit")
+load("@buildrules//rules/rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@buildrules//rules/rust:fmt.bzl", "rustfmt_check", "rustfmt_config")
 load("@buildrules//rules/rust:pins.bzl", "RUST_DEFAULT", "ZIG_CC_TARGET")
+load("@buildrules//rules/rust:test_run.bzl", "test_run")
 load("@buildrules//rules/rust:toolchain.bzl", "rust_toolchain")
 load("@buildrules//rules/pins:pins.bzl", "PINS", "strip_prefix")
-load("@buildrules//rules/zig:zig.bzl", "zig_dist", "zig_exe")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//tools/bootstrap:macos.bzl", "host_run", "zig_test_bin")
+load("@buildrules//rules/zig:zig.bzl", "zig_dist", "zig_exe", "zig_test")
 load(":fixture.bzl", "faulty_mojo_exe", "faulty_mojo_toolchain")
 
 # Bad inputs for the checks and markers of the rules. Each target below is a rule given an input its action must refuse, so its build must be red: an action
@@ -72,6 +78,16 @@ cargo_table_check(
     names = ["ci/faulty/empty.txt"],
 )
 
+# The same check with the note a workspace's `:check` carries (cargo.bzl, `stale_note`): said once, after the files that do not match.
+# (Control: `table_in_sync`.)
+cargo_table_check(
+    name = "table_of_other_bytes_says_stale_only",
+    files = [":empty.txt"],
+    hashes = ["0000000000000000000000000000000000000000000000000000000000000000"],
+    names = ["ci/faulty/empty.txt"],
+    note = stale_note("//ci/faulty:sync_patch"),
+)
+
 cargo_table_check(
     name = "table_in_sync",
     files = [":empty.txt"],
@@ -86,6 +102,7 @@ cargo_table_check(
 rust_toolchain(
     name = "rust_toolchain_of_other_version",
     busybox = "toolchains//:busybox_pin",
+    cargo = "toolchains//:cargo",
     cc_target = ZIG_CC_TARGET,
     clippy = "toolchains//:clippy",
     sysroot = "toolchains//:sysroot",
@@ -102,6 +119,189 @@ rust_test(
     crate_name = "fails",
 )
 
+# A static link (-C target-feature=+crt-static) of a binary for the glibc target: the linker (rules/rust/rustc_launch.zig) refuses it by name, as zig cc
+# cannot link glibc statically and would give a dynamically linked program. (Control: //examples/hello:hello, a binary the same rule links.)
+rust_binary(
+    name = "binary_with_crt_static",
+    srcs = ["crt_static.rs"],
+    crate_root = "crt_static.rs",
+    rustc_flags = ["-C", "target-feature=+crt-static"],
+)
+
+# `:fmt` (rules/rust/fmt.bzl): the pinned rustfmt over files it would change, each red with rustfmt's own difference. The control is the same rule over
+# fmt/good.rs, which rustfmt leaves as it is (built by //ci:all); the macro's own `:fmt` over a member is crates//crates/zdemo:fmt, also built by //ci:all.
+rustfmt_config(name = "fmt_defaults")
+
+rustfmt_check(
+    name = "fmt_of_a_well_formatted_file",
+    roots = {"2021": ["fmt/good.rs"]},
+    config = ":fmt_defaults",
+    srcs = ["fmt/good.rs"],
+    toolchain = "toolchains//:rust",
+    visibility = ["//ci:"],
+)
+
+# A root rustfmt would change.
+rustfmt_check(
+    name = "fmt_of_a_badly_formatted_file",
+    roots = {"2021": ["fmt/bad.rs"]},
+    config = ":fmt_defaults",
+    srcs = ["fmt/bad.rs"],
+    toolchain = "toolchains//:rust",
+)
+
+# A formatted root whose module, reached only through `mod inner;`, rustfmt would change: what is checked is every file a root reaches, not the roots alone.
+rustfmt_check(
+    name = "fmt_of_a_badly_formatted_module",
+    roots = {"2021": ["fmt/module/lib.rs"]},
+    config = ":fmt_defaults",
+    srcs = ["fmt/module/lib.rs", "fmt/module/inner.rs"],
+    toolchain = "toolchains//:rust",
+)
+
+# fmt/good.rs under a config that indents by two: red only if the config given is the one rustfmt reads (it is in no directory above the file, so rustfmt
+# would not find it by itself).
+rustfmt_check(
+    name = "fmt_against_its_config",
+    roots = {"2021": ["fmt/good.rs"]},
+    config = "fmt/config/rustfmt.toml",
+    srcs = ["fmt/good.rs"],
+    toolchain = "toolchains//:rust",
+)
+
+# Refused at analysis, by name (ci/negative.bzl, CASES): a toolchain with no rustfmt (as a version of buildrules-pins.toml has: the toolchain of the version
+# check above is declared without one), a check given a reason to refuse (a member whose rustfmt config `:fmt` would not read as cargo fmt does), and a
+# workspace config given one.
+rustfmt_check(
+    name = "fmt_with_a_toolchain_without_rustfmt",
+    roots = {"2021": ["fmt/good.rs"]},
+    config = ":fmt_defaults",
+    srcs = ["fmt/good.rs"],
+    toolchain = ":rust_toolchain_of_other_version",
+)
+
+rustfmt_check(
+    name = "fmt_refused_with_its_reason",
+    roots = {"2021": ["fmt/good.rs"]},
+    config = ":fmt_defaults",
+    srcs = ["fmt/good.rs"],
+    toolchain = "toolchains//:rust",
+    why = "src/bin/rustfmt.toml is the rustfmt config of src/bin/tool.rs under `cargo fmt`",
+)
+
+rustfmt_config(name = "fmt_config_refused_with_its_reason", why = "crates/rustfmt.toml is the rustfmt config of the member crates/a under `cargo fmt`")
+
+# `:typecheck` (rules/rust/cargo_unit.bzl, mode typecheck): the pinned rustc to metadata only, with no clippy. Each is a crate unit as cargo_package makes them, over
+# one file of typecheck/. The control is the type check of a well-typed file that carries a clippy warning (built by //ci:all): green, while clippy under
+# `-D warnings` over the same file (`lint_of_a_clippy_warning`) is red, so the file does carry the warning the type check passes. The macro's own
+# `:typecheck` over the members is crates//:typecheck, also built by //ci:all.
+_TYPECHECK = dict(
+    pkg = "typecheck",
+    version = "0.1.0",
+    crate_name = "typecheck",
+    edition = "2021",
+    crate_hash = "0",
+    opt_level = "0",
+    debuginfo = "0",
+    debug_assertions = True,
+    overflow_checks = True,
+)
+
+cargo_unit(
+    name = "typecheck_of_a_clippy_warning",
+    mode = "typecheck",
+    root = "typecheck/clippy_warning.rs",
+    srcs = ["typecheck/clippy_warning.rs"],
+    visibility = ["//ci:"],
+    **_TYPECHECK
+)
+
+# The same file under clippy, with `-D warnings`: red with clippy's warning.
+cargo_unit(
+    name = "lint_of_a_clippy_warning",
+    mode = "lint",
+    deny_warnings = True,
+    root = "typecheck/clippy_warning.rs",
+    srcs = ["typecheck/clippy_warning.rs"],
+    **_TYPECHECK
+)
+
+# A type error: red with rustc's error.
+cargo_unit(
+    name = "typecheck_of_a_type_error",
+    mode = "typecheck",
+    root = "typecheck/type_error.rs",
+    srcs = ["typecheck/type_error.rs"],
+    **_TYPECHECK
+)
+
+# A type error inside `#[cfg(test)]`: the type check of the test target (`unit_mode = "test"`, compiled with `--test`, as `cargo check --all-targets` checks
+# it) is red; the type check of the library over the same file is green (its control, built by //ci:all).
+cargo_unit(
+    name = "typecheck_of_a_type_error_in_its_tests",
+    mode = "typecheck",
+    unit_mode = "test",
+    root = "typecheck/type_error_in_tests.rs",
+    srcs = ["typecheck/type_error_in_tests.rs"],
+    **_TYPECHECK
+)
+
+cargo_unit(
+    name = "typecheck_of_the_library_beside_a_type_error_in_its_tests",
+    mode = "typecheck",
+    root = "typecheck/type_error_in_tests.rs",
+    srcs = ["typecheck/type_error_in_tests.rs"],
+    visibility = ["//ci:"],
+    **_TYPECHECK
+)
+
+# Refused at analysis, by name (ci/negative.bzl, CASES): a type check given clippy's settings (its flags, `-D warnings` and a clippy.toml directory), which it
+# would drop.
+cargo_unit(
+    name = "typecheck_given_clippy_settings",
+    mode = "typecheck",
+    deny_warnings = True,
+    lint_flags = ["-W", "clippy::pedantic"],
+    conf_dir = "typecheck/clippy_warning.rs",
+    root = "typecheck/clippy_warning.rs",
+    srcs = ["typecheck/clippy_warning.rs"],
+    **_TYPECHECK
+)
+
+# Refused at analysis, by name (ci/negative.bzl, CASES): coverage counters (rules/rust/cargo_unit.bzl, `coverage = True`, what a member's `:coverage` builds) on a unit
+# whose mode runs no test code, and on a proc-macro, which runs on the build host inside the compile. The units a `:coverage` builds are crates//:coverage, built by //ci:all.
+cargo_unit(
+    name = "coverage_of_a_lint",
+    mode = "lint",
+    coverage = True,
+    root = "typecheck/clippy_warning.rs",
+    srcs = ["typecheck/clippy_warning.rs"],
+    **_TYPECHECK
+)
+
+cargo_unit(
+    name = "coverage_of_a_proc_macro",
+    mode = "build",
+    crate_type = "proc-macro",
+    coverage = True,
+    root = "typecheck/clippy_warning.rs",
+    srcs = ["typecheck/clippy_warning.rs"],
+    **_TYPECHECK
+)
+
+# The control of that refusal: the test target of a proc-macro crate is a test binary on the target, instrumented and run like any other (a
+# workspace member that is a proc-macro has one in its `:coverage`). Built by //ci:all.
+cargo_unit(
+    name = "coverage_of_a_proc_macro_test",
+    mode = "test",
+    crate_type = "proc-macro",
+    coverage = True,
+    root = "coverage/proc_macro_test.rs",
+    srcs = ["coverage/proc_macro_test.rs"],
+    visibility = ["//ci:"],
+    **_TYPECHECK
+)
+
 # A library welded to that test: the copy that is the published library is made by an action that reads the test's marker. (Control: //examples/hello:hello_lib.)
 rust_library(
     name = "lib_behind_a_failing_test",
@@ -109,6 +309,14 @@ rust_library(
     crate_root = "fails.rs",
     crate_name = "fails",
     gate_tests = [":fails"],
+)
+
+# The Postgres fixture: the binary of examples/crates' pgdemo row test (tests/row.rs), run as its package would run it but without the fixture: no server is
+# started and PGDEMO_URL is not set, so the test must fail saying so. (Control: the generated run of the same binary, which has the fixture.)
+test_run(
+    name = "pgdemo_row_without_postgres",
+    unit = "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80__bin",
+    exec_compatible_with = test_exec_compatible_with(),
 )
 
 # The run of a Mojo test that fails (the program exits 2), with a stand-in for the compiler. The real runs, which pass, are the tests of //ci:mojo.
@@ -543,6 +751,98 @@ zig_dist(
     sha256 = _ZIG["sha256"],
     size_bytes = _ZIG["size"],
     strip_prefix = strip_prefix("zig"),
+)
+
+# A crate unit whose extra source (a file outside its package that `#[path]` or `include_str!` reads at its own path) is a copy made by a rule (export_file's
+# default mode puts it in buck-out, where the relative path finds nothing): refused at analysis, naming the fix (rules/rust/cargo_unit.bzl). The same file
+# exported as itself is what examples/crates/shared/BUCK gives crates/stamped, which //ci:all builds.
+export_file(name = "fails_rs_copied", src = "fails.rs")
+
+cargo_unit(
+    name = "rust_unit_with_a_copied_extra_source",
+    pkg = "fails",
+    version = "0.1.0",
+    crate_name = "fails",
+    mode = "build",
+    edition = "2021",
+    root = "fails.rs",
+    crate_hash = "0",
+    opt_level = "0",
+    debuginfo = "0",
+    debug_assertions = True,
+    overflow_checks = True,
+    srcs = ["fails.rs"],
+    extra_srcs = [":fails_rs_copied"],
+)
+
+# host_run over zig_test_bin (tools/bootstrap/macos.bzl): the two rules that run unpack's tests on a farm's Mac, here on linux x86_64, so a pull request runs
+# them. A test compiled and not run, then run by `check marker`: red when the test fails, with the test's own failure. (Control: `host_run_of_a_passing_test`,
+# unpack's `paths` tests the same way, built by //ci:all.)
+zig_test(
+    name = "zig_test_that_fails",
+    src = "fails_test.zig",
+    exec_compatible_with = LINUX_X86_64,
+)
+
+[
+    [
+        zig_test_bin(
+            name = name + "_bin",
+            test = test,
+            target = "x86_64-linux-musl",
+            exec_compatible_with = LINUX_X86_64,
+        ),
+        host_run(
+            name = name,
+            exe = ":" + name + "_bin",
+            exec_compatible_with = LINUX_X86_64,
+            visibility = ["//ci:"],
+        ),
+    ]
+    for name, test in {
+        "host_run_of_a_failing_test": ":zig_test_that_fails",
+        "host_run_of_a_passing_test": "//tools/bootstrap:paths_unit",
+    }.items()
+]
+
+# The black-box test of the toy (rules/blackbox/tests:toy) with a driver that expects another answer: red by design when `buck2 test` runs it on a farm,
+# with what the service, the fake and the driver said. No build action of it fails (a test target has no output), so it is not a FAULTY row; the same
+# failure is held in //ci:all by //rules/blackbox:blackbox_exe_test ("a driver that fails turns the run red"), which runs the runner on the same packages
+# and the same driver.
+blackbox_test(
+    name = "blackbox_test_whose_driver_fails",
+    image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
+    packages = ["//rules/blackbox/toy:toy_service_deb", "//rules/blackbox/toy:toy_fake_deb"],
+    driver = "//rules/blackbox/toy:toy_driver_wrong",
+)
+
+# The black-box test that mounts FUSE (//rules/blackbox/tests:fuse) without asking for the device: red by design when `buck2 test` runs it, since its job
+# has no `/dev/fuse` (toy-fuse says so: `cannot open /dev/fuse`). (Control: //rules/blackbox/tests:fuse, the same test with `devices = ["fuse"]`.)
+blackbox_test(
+    name = "blackbox_test_without_the_fuse_device",
+    image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
+    packages = ["//rules/blackbox/toy:toy_fuse_deb"],
+    driver = "//rules/blackbox/toy:toy_fuse_driver",
+)
+
+# The Mac black-box test that serves NFS and mounts it (//rules/blackbox/tests:nfs_macos) without asking for loopback and a mount: red by design when
+# `buck2 test` runs it, since its job may bind no Unix socket (toy-nfs says so: `cannot listen on the Unix socket toy-nfs.sock`). (Control:
+# //rules/blackbox/tests:nfs_macos, the same test with `access = ["loopback", "mount"]`.)
+blackbox_test(
+    name = "blackbox_test_without_loopback_and_mount",
+    platform = "macos-arm64",
+    packages = ["//rules/blackbox/toy:toy_nfs_macos_tar_gz"],
+    driver = "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
+)
+
+# The same test with loopback and without the mount: red by design, at the mount (the driver's `mount` step: `mount_nfs` is refused). (Control:
+# //rules/blackbox/tests:nfs_macos.)
+blackbox_test(
+    name = "blackbox_test_without_the_mount",
+    platform = "macos-arm64",
+    packages = ["//rules/blackbox/toy:toy_nfs_macos_tar_gz"],
+    driver = "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
+    access = ["loopback"],
 )
 
 scrub_files()

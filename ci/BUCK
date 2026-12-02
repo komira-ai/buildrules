@@ -31,6 +31,8 @@ _RUST = [
 
 group(name = "rust_default", deps = _RUST + [
     "//rules/rust:rustc_launch_unit",
+    "//rules/rust:crt_static_test",
+    "//rules/rust/tests:sync_patch_roundtrip",
     "//examples/zig:hello_zig",
     "//examples/zig:hello_unit",
 ])
@@ -57,6 +59,30 @@ group(name = "refusals", deps = [
     "//rules/rust/tests:unpinned_without_record_is_refused",
     "//rules/rust/tests:recorded_hashes_must_be_the_pinned_ones",
     "//rules/rust/tests:pinned_version_with_user_origin_is_refused",
+    "//rules/rust/tests:coverage_with_llvm_tools_is_accepted",
+    "//rules/rust/tests:coverage_without_llvm_tools_is_refused",
+    "//rules/rust/tests:edges_take_the_same_edge_listed_twice_once",
+    "//rules/rust/tests:edges_refuse_two_units_under_one_name",
+    "//rules/rust/tests:edges_make_the_runs_of_links_dependencies_link_deps",
+    "//rules/rust/tests:edges_refuse_the_run_of_a_package_without_links",
+    "//rules/rust/tests:edges_keep_a_compiles_script_run_and_binaries_as_deps",
+    "//rules/rust/tests:globs_give_a_target_the_top_directory_of_its_root",
+    "//rules/rust/tests:globs_of_the_conventional_layouts",
+    "//rules/rust/tests:fmt_takes_each_table_root_once_under_its_edition",
+    "//rules/rust/tests:fmt_adds_discovered_examples_and_benches_under_the_package_edition",
+    "//rules/rust/tests:fmt_reads_the_member_config_dot_name_first",
+    "//rules/rust/tests:fmt_reads_the_member_config",
+    "//rules/rust/tests:fmt_refuses_a_config_between_the_member_and_a_root",
+    "//rules/rust/tests:fmt_refuses_a_config_above_a_discovered_root",
+    "//rules/rust/tests:fmt_refuses_a_root_outside_the_member",
+    "//rules/rust/tests:fmt_refuses_a_member_without_units",
+    "//rules/rust/tests:fmt_refuses_an_absolute_root",
+    "//rules/rust/tests:fmt_refuses_a_root_through_dot_dot",
+    "//rules/rust/tests:fmt_breaks_an_edition_tie_by_the_lower_edition",
+    "//rules/rust/tests:fmt_workspace_config_is_the_root_one",
+    "//rules/rust/tests:fmt_workspace_without_config_has_none",
+    "//rules/rust/tests:fmt_workspace_refuses_a_config_between_the_root_and_a_member",
+    "//rules/rust/tests:fmt_workspace_globs_the_root_and_each_directory_above_a_member",
     "//examples/unpinned/crates/app:unpinned_rustc_is_refused",
     "//rules/mojo/tests:table_without_toolchain_file_is_refused",
     "//rules/mojo/tests:table_without_manifest_is_refused",
@@ -138,10 +164,26 @@ group(name = "refusals", deps = [
     "//rules/mojo/tests:graphs_that_differ_only_in_toolchain_are_accepted",
     "//rules/mojo/tests:graph_of_a_subdir_mopm_does_not_plan_for_is_refused",
     "//rules/mojo/tests:graphs_without_the_linux_64_one_are_refused",
+    "//rules/mojo/tests:mojo_unit_slots_are_the_id_without_the_versions",
+    "//rules/mojo/tests:mojo_table_without_mojos_has_its_default_alone",
+    "//rules/mojo/tests:mojo_table_of_three_versions_is_accepted",
+    "//rules/mojo/tests:mojo_one_version_leaves_every_attribute_a_plain_value",
+    "//rules/mojo/tests:mojo_platforms_of_the_versions_of_a_table_are_accepted",
+    "//rules/mojo/tests:mojo_version_a_one_version_table_lacks_is_refused",
+    "//rules/mojo/tests:mojo_version_a_several_version_table_lacks_is_refused",
+    "//rules/mojo/tests:mojo_default_entry_edited_by_hand_is_refused",
+    "//rules/mojo/tests:mojo_mojos_without_the_default_is_refused",
+    "//rules/mojo/tests:mojo_other_version_no_platform_can_ask_for_is_refused",
+    "//rules/mojo/tests:mojo_version_with_a_unit_more_is_refused",
+    "//rules/mojo/tests:mojo_version_with_other_dependencies_is_refused",
+    "//rules/mojo/tests:mojo_version_with_other_subdirs_is_refused",
+    "//rules/mojo/tests:mojo_version_with_other_system_libs_is_refused",
+    "//rules/mojo/tests:mojo_version_whose_closure_is_not_its_graphs_is_refused",
+    "//rules/mojo/tests:mojo_version_holding_the_graph_of_another_is_refused",
     "//rules/mojo/tests:graph_with_a_unit_more_is_refused",
     "//rules/mojo/tests:graph_with_other_dependencies_is_refused",
-    "//rules/mojo/tests:graph_formats_1_to_5_are_accepted",
-    "//rules/mojo/tests:graph_format_6_is_refused",
+    "//rules/mojo/tests:graph_formats_1_to_6_are_accepted",
+    "//rules/mojo/tests:graph_format_7_is_refused",
     "//rules/mojo/tests:graph_format_that_is_no_number_is_refused",
     "//rules/mojo/tests:system_libs_are_read_by_name",
     "//rules/mojo/tests:system_lib_entry_without_a_size_is_refused",
@@ -157,6 +199,19 @@ group(name = "refusals", deps = [
     "//rules/mojo/tests:subdir_whose_unit_loads_another_library_is_refused",
     "//rules/mojo/tests:compile_slice_is_never_above_format_two",
     "//rules/mojo/tests:compile_slice_with_a_provided_native_says_format_four",
+    "//rules/mojo/tests:compile_slice_of_format_6_says_format_6",
+    "//rules/mojo/tests:import_name_is_the_name_after_the_namespace",
+    "//rules/mojo/tests:graph_of_format_6_with_mopms_import_names_is_accepted",
+    "//rules/mojo/tests:unit_of_format_6_without_import_is_refused",
+    "//rules/mojo/tests:import_other_than_the_packages_name_is_refused",
+    "//rules/mojo/tests:bare_package_name_in_format_6_is_refused",
+    "//rules/mojo/tests:import_in_a_graph_older_than_format_6_is_refused",
+    "//rules/mojo/tests:native_unit_not_named_for_its_package_is_refused",
+    "//rules/mojo/tests:member_of_a_rooted_graph_of_format_6_is_named_by_its_import",
+    "//rules/mojo/tests:slice_of_a_graph_of_format_6_keeps_the_import_names",
+    "//rules/mojo/tests:slice_of_a_graph_of_format_5_is_as_it_was",
+    "//rules/mojo/tests:archive_of_a_registry_package_of_format_6_is_named_by_its_import",
+    "//rules/mojo/tests:conda_name_of_a_full_name_spells_the_namespace_with_a_dot",
     "//rules/mojo/tests:graph_of_format_5_with_link_and_provided_is_accepted",
     "//rules/mojo/tests:graph_of_format_4_with_provided_and_no_link_is_accepted",
     "//rules/mojo/tests:graph_of_format_3_without_link_or_provided_is_accepted",
@@ -174,6 +229,20 @@ group(name = "refusals", deps = [
     "//rules/mojo/tests:unit_link_is_what_the_graph_says",
     "//rules/mojo/tests:provided_native_supplied_by_natives_is_accepted",
     "//rules/mojo/tests:provided_native_that_no_natives_entry_supplies_is_refused",
+    "//rules/mojo/tests:archives_alone_keep_one_value_for_every_subdir",
+    "//rules/mojo/tests:built_or_provided_native_is_accepted",
+    "//rules/mojo/tests:library_without_a_native_unit_keeps_its_name_in_every_subdir",
+    "//rules/mojo/tests:loaded_archive_is_refused",
+    "//rules/mojo/tests:loaded_archive_named_by_its_soname_alone_is_refused",
+    "//rules/mojo/tests:loaded_shared_library_is_accepted",
+    "//rules/mojo/tests:mode_other_than_load_is_refused",
+    "//rules/mojo/tests:native_unit_without_a_soname_is_renamed_nowhere",
+    "//rules/mojo/tests:packed_native_names_are_mopms",
+    "//rules/mojo/tests:provided_shared_native_supplied_by_natives_is_accepted",
+    "//rules/mojo/tests:provided_shared_native_without_an_entry_is_refused",
+    "//rules/mojo/tests:shared_native_built_from_sources_is_refused",
+    "//rules/mojo/tests:shared_native_is_its_dylib_on_macos",
+    "//rules/mojo/tests:shared_sonames_are_every_name_but_an_archive",
     "//rules/mojo/tests:toolchain_closure_the_graph_pins_is_held",
     "//rules/mojo/tests:toolchain_closure_of_a_single_pin_is_held",
     "//rules/mojo/tests:toolchain_closure_the_graph_pins_and_the_toolchain_lacks_is_refused",
@@ -184,11 +253,14 @@ group(name = "refusals", deps = [
     "//rules/native/tests:all",
     "//rules/node/tests:all",
     "//rules/coverage/tests:all",
+    "//rules/affected/tests:all",
+    "//rules/blackbox/tests:all",
 ])
 
 group(name = "matrix", deps = [
     ":refusals",
     ":crates",
+    ":gitcrates",
     ":rust_default",
     ":rust_oldest",
     ":zig_next",
@@ -245,6 +317,20 @@ group(name = "mojo", deps = [
     "//examples/mojo/member_native_macos/cshim:coverage",
     "//examples/mojo/member_native_macos/cshim:sync",
     "//examples/mojo/member_native_macos/cshim:sync_check",
+    "//examples/mojo/namespaced:ci",
+    "//examples/mojo/namespaced:coverage",
+    "//examples/mojo/namespaced:sync",
+    "//examples/mojo/namespaced:sync_check",
+    "//examples/mojo/namespaced/nsshim:ci",
+    "//examples/mojo/namespaced/nsshim:conda",
+    "//examples/mojo/namespaced/nsshim:conda_holds",
+    "//examples/mojo/namespaced/nsshim:coverage",
+    "//examples/mojo/namespaced/nsshim:sync",
+    "//examples/mojo/namespaced/nsshim:sync_check",
+    "//examples/mojo/nsreg:ci",
+    "//examples/mojo/nsreg:coverage",
+    "//examples/mojo/nsreg:sync",
+    "//examples/mojo/nsreg:sync_check",
     ":macos_mojo",
     "//examples/mojo/native_library_cuser:ci",
     "//examples/mojo/native_library_cuser:conda",
@@ -268,6 +354,12 @@ group(name = "mojo", deps = [
     "//examples/mojo/rooted/native:ci",
     "//examples/mojo/rooted/native:conda",
     "//examples/mojo/rooted/native:coverage",
+    "//examples/mojo/shared_native:ci",
+    "//examples/mojo/shared_native:conda",
+    "//examples/mojo/shared_native:conda_holds",
+    "//examples/mojo/shared_native:coverage",
+    "//examples/mojo/shared_native:sync",
+    "//examples/mojo/shared_native:sync_check",
     "//examples/mojo/installed:ci",
     "//examples/mojo/installed:coverage",
     "//examples/mojo/installed:coverage_floor",
@@ -322,6 +414,24 @@ group(name = "mojo", deps = [
     "//examples/mojo/sibfake/chain/c:coverage",
     "//examples/mojo/sibfake/chain/c:lib",
     "//examples/mojo/sibfake/chain/c:workspace",
+    # A package built for several Mojo versions (examples/mojo/versions): built here at the default, 1.0.0; its other versions are fixture data that the analysis
+    # holds (ci/mojo_versions.bzl, in ci/negative.bxl), and their `:table` is excluded (ci/all.bzl).
+    "//examples/mojo/versions/app:check",
+    "//examples/mojo/versions/app:ci",
+    "//examples/mojo/versions/app:conda",
+    "//examples/mojo/versions/app:coverage",
+    "//examples/mojo/versions/app:lib",
+    "//examples/mojo/versions/app:workspace",
+    "//examples/mojo/versions/util:check",
+    "//examples/mojo/versions/util:ci",
+    "//examples/mojo/versions/util:coverage",
+    "//examples/mojo/versions/util:lib",
+    "//examples/mojo/versions/util:workspace",
+    "//examples/mojo/versions/reg:check",
+    "//examples/mojo/versions/reg:ci",
+    "//examples/mojo/versions/reg:coverage",
+    "//examples/mojo/versions/reg:lib",
+    "//examples/mojo/versions/reg:workspace",
     "//examples/mojo/generated/lib:check",
     "//examples/mojo/generated/lib:conda",
     "//examples/mojo/generated/lib:conda_holds",
@@ -412,12 +522,16 @@ group(name = "mojo", deps = [
     "//examples/mojo/ws/util/base:coverage",
 ])
 
-# A workspace with crates.io dependencies, a build script and a native library (examples/crates, its own cell): lint and test it, and prove its
-# generated files are what `buildrules sync` writes now (on the farm, against a local copy of the registry: no network).
+# A workspace with crates.io dependencies, a build script and a native library (examples/crates, its own cell): format-check, lint, type-check and test it, and prove its
+# generated files are what `buildrules sync` writes now (on the farm, against the crates Cargo.lock pins, downloaded by hash: no network). Its members also hold the
+# proc-macros (macros), a protox and tonic-prost-build build script (protos), a commit stamp with a source outside the crate (stamped), a dev-dependency
+# on the package itself (selfdev), a build script reading the metadata of dependencies with `links` (linkuser, linked), and a `[[bin]]` under
+# tests/ with a test that runs `env!("CARGO")` (hook).
 group(name = "crates", deps = [
     "crates//:ci",
     "crates//:sync_check",
     "crates//:sync",
+    "crates//:sync_patch",
     "crates//:debug",
     "crates//:release",
     "crates//:lint",
@@ -425,6 +539,103 @@ group(name = "crates", deps = [
     "crates//crates/zdemo:debug",
     "crates//crates/zdemo:release",
     "crates//crates/zdemo:lib",
+    "crates//crates/macros:lib",
+    "crates//crates/macros:debug",
+    "crates//crates/macros:release",
+    "crates//crates/protos:lib",
+    "crates//crates/protos:debug",
+    "crates//crates/protos:release",
+    "crates//crates/stamped:lib",
+    "crates//crates/stamped:debug",
+    "crates//crates/stamped:release",
+    # A dev-dependency on the package itself that turns on a feature (selfdev: cargo lists the edge twice), and a build script that reads the metadata of
+    # two dependencies with `links`, a member's and a crates.io crate's (linkuser, linked).
+    "crates//crates/selfdev:lib",
+    "crates//crates/selfdev:debug",
+    "crates//crates/selfdev:release",
+    "crates//crates/linked:lib",
+    "crates//crates/linked:debug",
+    "crates//crates/linkuser:lib",
+    "crates//crates/linkuser:debug",
+    "crates//crates/linkuser:release",
+    # A `[[bin]]` whose path is under tests/, run by the package's integration test, and a test that runs the cargo `env!("CARGO")` names (hook).
+    "crates//crates/hook:lib",
+    "crates//crates/hook:bin",
+    "crates//crates/hook:debug",
+    "crates//crates/hook:release",
+    # The Postgres fixture (rules/postgres): every test of pgdemo runs with a private server; the row test writes a row and reads it back.
+    "crates//crates/pgdemo:test",
+    "crates//crates/pgdemo:lint",
+    "crates//crates/pgdemo:lib",
+    "crates//:fmt",
+    "crates//crates/zdemo:fmt",
+    # `:typecheck`, the pinned rustc to metadata only over the units `:lint` checks: a proc-macro user (macros), generated code from a build script's
+    # OUT_DIR (protos), a source outside the crate (stamped), and the library and integration test targets of every member.
+    "crates//:typecheck",
+    "crates//crates/zdemo:typecheck",
+    # Code intelligence: what rust-analyzer needs that only a build makes, each member's diagnostics for a check on save, and the pinned
+    # rust-analyzer resolving the workspace's proc-macros and generated modules from what `buildrules rust-project develop` writes.
+    "crates//:rust_analyzer_inputs",
+    "crates//:rust_analyzer_test",
+    "crates//:flycheck_test",
+    "crates//crates/zdemo:flycheck",
+    "crates//crates/macros:flycheck",
+    "crates//crates/protos:flycheck",
+    "crates//crates/stamped:flycheck",
+    "crates//crates/pgdemo:flycheck",
+    "crates//crates/selfdev:flycheck",
+    "crates//crates/linkuser:flycheck",
+    "crates//crates/linked:flycheck",
+    "crates//crates/covdemo:flycheck",
+    "crates//crates/hook:flycheck",
+    # `:coverage` (rules/rust/coverage.bzl), every member's tests built again with coverage counters and read with the pinned llvm-cov: a binary a test
+    # runs (covdemo), the Postgres fixture (pgdemo), a build script's generated code (protos), a source outside the crate (stamped), a dev-dependency
+    # on the package itself (selfdev), a C library linked into the tests (zdemo, linkuser). Each member's `:coverage_floor` holds it to 99% (protos has
+    # none: its own sources hold no function outside generated code, so its figure is 0/0, and its coverage is lines only, crates/protos/BUCK), but
+    # covdemo's, red on purpose (its tests do not run all its code), which ci/negative.bzl holds red (COVERAGE_REDS).
+    "crates//:coverage",
+    "crates//crates/hook:coverage_floor",
+    "crates//crates/linked:coverage_floor",
+    "crates//crates/linkuser:coverage_floor",
+    "crates//crates/macros:coverage_floor",
+    "crates//crates/pgdemo:coverage_floor",
+    "crates//crates/selfdev:coverage_floor",
+    "crates//crates/stamped:coverage_floor",
+    "crates//crates/zdemo:coverage_floor",
+    "crates//crates/covdemo:lib",
+    "crates//crates/covdemo:bin",
+    "crates//crates/covdemo:coverage[lcov]",
+])
+
+# A workspace whose dependency is a git repository pinned by commit (examples/gitcrates, its own cell): lint and test it, and prove its generated files are
+# what `buildrules sync` writes now (on the farm: the commit is GitHub's archive, downloaded by the recorded hash). Its two git packages
+# (a build script that reads a file of the repository, a proc-macro in a subdirectory) build from GitHub's archive of the commit.
+group(name = "gitcrates", deps = [
+    "gitcrates//:ci",
+    "gitcrates//:sync_check",
+    "gitcrates//:sync",
+    "gitcrates//:sync_patch",
+    "gitcrates//:stale_patch",
+    "gitcrates//:debug",
+    "gitcrates//:release",
+    "gitcrates//:lint",
+    "gitcrates//:test",
+    "gitcrates//crates/gdemo:debug",
+    "gitcrates//crates/gdemo:release",
+    "gitcrates//crates/gdemo:lib",
+    # the files of the packages, as `cargo_sync` would stage them (there is no farm sync here: a farm action cannot clone a git source)
+    "gitcrates//crates/gdemo:sources",
+    "gitcrates//third_party/buildrules:files",
+    "gitcrates//:fmt",
+    # what rust-analyzer needs, a git crate's sources (the archive of its commit) among them, and the member's diagnostics
+    "gitcrates//:rust_analyzer_inputs",
+    "gitcrates//crates/gdemo:flycheck",
+    "gitcrates//crates/gdemo:fmt",
+    "gitcrates//:typecheck",
+    "gitcrates//crates/gdemo:typecheck",
+    # the coverage of a member whose dependency is a git crate (built without counters, as every registry crate is), held to its floor
+    "gitcrates//:coverage",
+    "gitcrates//crates/gdemo:coverage_floor",
 ])
 
 # The public CI workflow (.github/workflows/ci.yml, docs/contract.md section 14): the pinned actionlint accepts it, and ci/workflow_check.zig
@@ -434,7 +645,20 @@ actionlint_check(
     name = "workflow_lint",
     exec_compatible_with = LINUX_X86_64,
     actionlint = "buildrules//rules/pins:actionlint_linux_amd64.tar.gz",
-    workflows = ["//:ci.yml", "//:release.yml", "//:beta.yml", "//:site.yml", "//:site-publish.yml", "//:advisories.yml", "//:lintian.yml", "//:publish-unpack.yml", "//:mopm-pin.yml", "//:apt-rotation.yml"],
+    workflows = [
+        "//:ci.yml",
+        "//:release.yml",
+        "//:beta.yml",
+        "//:blackbox.yml",
+        "//:site.yml",
+        "//:site-publish.yml",
+        "//:advisories.yml",
+        "//:lintian.yml",
+        "//:publish-unpack.yml",
+        "//:mopm-pin.yml",
+        "//:apt-rotation.yml",
+        "//:farm-macos.yml",
+    ],
 )
 
 zig_test(
@@ -563,6 +787,46 @@ zig_test(
     },
 )
 
+# The farm-macos workflow (.github/workflows/farm-macos.yml, RELEASING.md "macOS on the farm"): actionlint accepts it (above), and ci/farm_macos_check.zig holds it to a push to main
+# and a manual run and nothing else, a token that reads the contents with the id-token in the farm job alone, hosted linux runners, the pinned buck2 in local mode for the stage tool,
+# the farm joined at FARM_CONNECT_REF with the macOS worker set, the jobs under the exact conditions of the variables, and beta.yml's hosted leg switched by MACOS_ON_FARM. Each of
+# its rules is tested against an edited copy of the file that breaks it.
+zig_test(
+    name = "farm_macos_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "farm_macos_check.zig",
+    imports = ["workflow_check.zig", "release_check.zig"],
+    data = {
+        ".github/workflows/farm-macos.yml": "//:farm-macos.yml",
+        ".github/workflows/beta.yml": "//:beta.yml",
+        ".github/workflows/ci.yml": "//:ci.yml",
+        ".github/workflows/release.yml": "//:release.yml",
+        "tools/buck2": "//:buck2.pin",
+        # the tests of the two files this one imports run here too
+        "ci/BUCK": "BUCK",
+    },
+)
+
+# The blackbox workflow (.github/workflows/blackbox.yml, RELEASING.md "Black-box tests on a schedule and after a release"): actionlint accepts it (above), and
+# ci/blackbox_check.zig holds it to a daily schedule, a manual run and release.yml's call (with the release's number and artifact) and nothing else, a token that reads the
+# contents with the id-token in the farm job alone, hosted linux runners, the pinned buck2 in local mode for the stage tool, the farm joined at FARM_CONNECT_REF with the macOS
+# worker set, the jobs under the exact conditions of the variables, and `stage blackbox` run with the pins, or with the release's macOS command line as the candidate. Each of
+# its rules is tested against an edited copy of the file that breaks it.
+zig_test(
+    name = "blackbox_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "blackbox_check.zig",
+    imports = ["workflow_check.zig", "release_check.zig"],
+    data = {
+        ".github/workflows/blackbox.yml": "//:blackbox.yml",
+        ".github/workflows/ci.yml": "//:ci.yml",
+        ".github/workflows/release.yml": "//:release.yml",
+        "tools/buck2": "//:buck2.pin",
+        # the tests of the two files this one imports run here too
+        "ci/BUCK": "BUCK",
+    },
+)
+
 # The publish-unpack workflow (.github/workflows/publish-unpack.yml, tools/bootstrap/README.md): actionlint accepts it (above), and ci/publish_unpack_check.zig holds it to a manual
 # trigger and nothing else, the main-ref guard, a read-only token, the release bot's token minted by release.yml's own step and only when `apply` is true (and given to the last step
 # alone), the pinned buck2, local mode, and no forcing or clobbering. It reuses the rules of workflow_check.zig and the job parser of release_check.zig, and each of its rules is tested against an edited copy of the file that breaks it.
@@ -594,7 +858,9 @@ zig_test(
         ".github/workflows/advisories.yml": "//:advisories.yml",
         ".github/workflows/apt-rotation.yml": "//:apt-rotation.yml",
         ".github/workflows/beta.yml": "//:beta.yml",
+        ".github/workflows/blackbox.yml": "//:blackbox.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
+        ".github/workflows/farm-macos.yml": "//:farm-macos.yml",
         ".github/workflows/lintian.yml": "//:lintian.yml",
         ".github/workflows/mopm-pin.yml": "//:mopm-pin.yml",
         ".github/workflows/publish-unpack.yml": "//:publish-unpack.yml",
@@ -623,6 +889,7 @@ zig_test(
         "rules/coverage/pins.bzl": "//rules/coverage:pins.bzl",
         "rules/mopm/pins.bzl": "//rules/mopm:pins.bzl",
         "rules/mopm/hosts.bzl": "//rules/mopm:hosts.bzl",
+        "rules/postgres/pins.bzl": "//rules/postgres:pins.bzl",
         "tools/held/mirror-busybox.sh": "//tools/held:mirror-busybox.sh",
         # the tests of workflow_check.zig, which this file imports, run here too
         ".github/workflows/ci.yml": "//:ci.yml",
@@ -653,6 +920,8 @@ zig_exe(
 _PACKAGES = [
     "//:scrub_files",
     "//beta:scrub_files",
+    "//ci/affected_fixture/agg:scrub_files",
+    "//ci/affected_fixture:scrub_files",
     "//ci/cargo_run:scrub_files",
     "//ci/mojo_data:scrub_files",
     "//ci/mojo_syslibs:scrub_files",
@@ -662,7 +931,30 @@ _PACKAGES = [
     "//ci/faulty:scrub_files",
     "//ci:scrub_files",
     "//cli:scrub_files",
+    "//cli/blackbox:scrub_files",
     "//docs:scrub_files",
+    "//engine:scrub_files",
+    "//engine/actions:scrub_files",
+    "//engine/analysis:scrub_files",
+    "//engine/attrs:scrub_files",
+    "//engine/client:scrub_files",
+    "//engine/config:scrub_files",
+    "//engine/dynamic:scrub_files",
+    "//engine/fetch:scrub_files",
+    "//engine/graph_use:scrub_files",
+    "//engine/job:scrub_files",
+    "//engine/key:scrub_files",
+    "//engine/labels:scrub_files",
+    "//engine/query:scrub_files",
+    "//engine/rule:scrub_files",
+    "//engine/rules_toml:scrub_files",
+    "//engine/sandbox:scrub_files",
+    "//engine/select:scrub_files",
+    "//engine/store:scrub_files",
+    "//engine/test:scrub_files",
+    "//engine/toml:scrub_files",
+    "//engine/tree:scrub_files",
+    "//engine/tset:scrub_files",
     "//examples/cxx:scrub_files",
     "//examples/hello:scrub_files",
     "//examples/isa:scrub_files",
@@ -685,8 +977,12 @@ _PACKAGES = [
     "//rules/native:scrub_files",
     "//examples/mojo/member_native_macos/cshim:scrub_files",
     "//examples/mojo/member_native_macos:scrub_files",
+    "//examples/mojo/namespaced/nsshim:scrub_files",
+    "//examples/mojo/namespaced:scrub_files",
+    "//examples/mojo/nsreg:scrub_files",
     "//examples/mojo/rooted/data:scrub_files",
     "//examples/mojo/rooted/native:scrub_files",
+    "//examples/mojo/shared_native:scrub_files",
     "//examples/mojo/coverage_floors:scrub_files",
     "//examples/mojo/installed:scrub_files",
     "//examples/mojo/partial:scrub_files",
@@ -707,6 +1003,10 @@ _PACKAGES = [
     "//examples/mojo/sibfake/chain/a:scrub_files",
     "//examples/mojo/sibfake/chain/b:scrub_files",
     "//examples/mojo/sibfake/chain/c:scrub_files",
+    "//examples/mojo/versions:scrub_files",
+    "//examples/mojo/versions/app:scrub_files",
+    "//examples/mojo/versions/reg:scrub_files",
+    "//examples/mojo/versions/util:scrub_files",
     "//examples/mojo/generated/lib:scrub_files",
     "//examples/mojo/generated/user:scrub_files",
     "//examples/mojo/sibfake/diamond/bottom:scrub_files",
@@ -734,6 +1034,8 @@ _PACKAGES = [
     "//packaging/deb:scrub_files",
     "//platforms/exec:scrub_files",
     "//platforms:scrub_files",
+    "//rules/affected/tests:scrub_files",
+    "//rules/affected:scrub_files",
     "//rules/core/tests:scrub_files",
     "//rules/core:scrub_files",
     "//rules/coverage/branch:scrub_files",
@@ -751,15 +1053,22 @@ _PACKAGES = [
     "//rules/node/tests:scrub_files",
     "//rules/node:scrub_files",
     "//rules/pins:scrub_files",
+    "//rules/postgres:scrub_files",
     "//rules/probe:scrub_files",
     "//rules/rust/tests:scrub_files",
     "//rules/rust:scrub_files",
     "//rules/zig/tests:scrub_files",
     "//rules/toolbox:scrub_files",
+    "//rules/blackbox:scrub_files",
+    "//rules/blackbox/tests:scrub_files",
+    "//rules/blackbox/toy:scrub_files",
+    "//ci/blackbox_candidate:scrub_files",
     "//rules/zig:scrub_files",
     "//third_party/aws-lc:scrub_files",
     "//rules:scrub_files",
     "//site:scrub_files",
+    "//starlark/conformance:scrub_files",
+    "//starlark:scrub_files",
     "toolchains//:scrub_files",
     "//tools/bootstrap:scrub_files",
     "//tools/channels:scrub_files",
@@ -771,7 +1080,19 @@ _PACKAGES = [
     "//tools/scrub:scrub_files",
     "//tools/stage:scrub_files",
     "crates//:scrub_files",
+    "crates//crates/covdemo:scrub_files",
+    "crates//crates/hook:scrub_files",
+    "crates//crates/linked:scrub_files",
+    "crates//crates/linkuser:scrub_files",
+    "crates//crates/macros:scrub_files",
+    "crates//crates/protos:scrub_files",
+    "crates//crates/stamped:scrub_files",
+    "crates//crates/pgdemo:scrub_files",
+    "crates//crates/selfdev:scrub_files",
     "crates//crates/zdemo:scrub_files",
+    "crates//shared:scrub_files",
+    "gitcrates//:scrub_files",
+    "gitcrates//crates/gdemo:scrub_files",
     "rootcell//:scrub_files",
 ]
 
@@ -847,7 +1168,7 @@ zig_test(
     },
 )
 
-group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":site_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
+group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":site_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":farm_macos_check", ":blackbox_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
 
 # The coverage of every package with Zig unit tests (rules/coverage/README.md, "Zig coverage"), each held to its floor (`coverage_floor.txt` beside its
 # BUCK file) both ways: a fall fails, and so does a rise the floor has not been raised to. Building this builds the tests again under kcov and with block
@@ -855,6 +1176,28 @@ group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", "
 group(name = "floors", deps = [
     "//cli:coverage_floor",
     "//ci:coverage_floor",
+    "//ci:engine_coverage_floor",
+    "//engine/actions:coverage_floor",
+    "//engine/analysis:coverage_floor",
+    "//engine/attrs:coverage_floor",
+    "//engine/client:coverage_floor",
+    "//engine/config:coverage_floor",
+    "//engine/dynamic:coverage_floor",
+    "//engine/fetch:coverage_floor",
+    "//engine/graph_use:coverage_floor",
+    "//engine/job:coverage_floor",
+    "//engine/key:coverage_floor",
+    "//engine/labels:coverage_floor",
+    "//engine/query:coverage_floor",
+    "//engine/rule:coverage_floor",
+    "//engine/rules_toml:coverage_floor",
+    "//engine/sandbox:coverage_floor",
+    "//engine/select:coverage_floor",
+    "//engine/store:coverage_floor",
+    "//engine/test:coverage_floor",
+    "//engine/toml:coverage_floor",
+    "//engine/tree:coverage_floor",
+    "//engine/tset:coverage_floor",
     "//rules/check:coverage_floor",
     "//rules/check:install_root_coverage_floor",
     "//rules/coverage/branch:coverage_floor",
@@ -865,9 +1208,13 @@ group(name = "floors", deps = [
     "//rules/mojo:coverage_floor",
     "//rules/mojo:coverage_mojo_sync_floor",
     "//rules/node:coverage_floor",
+    "//rules/postgres:coverage_floor",
     "//rules/rust:coverage_floor",
     "//rules/rust:coverage_crate_patch_floor",
+    "//rules/rust:coverage_sync_patch_floor",
     "//rules/toolbox:coverage_floor",
+    "//rules/blackbox:coverage_floor",
+    "//starlark/conformance:coverage_floor",
     "//tools/bootstrap:coverage_floor",
     "//tools/channels:coverage_floor",
     "//tools/deploy:coverage_floor",
@@ -887,10 +1234,14 @@ group(name = "mojo_tables", deps = [
     "//examples/mojo/installed:table",
     "//examples/mojo/rooted/data:table",
     "//examples/mojo/rooted/native:table",
+    "//examples/mojo/shared_native:table",
     "//examples/mojo/member_native:table",
     "//examples/mojo/member_native/cshim:table",
     "//examples/mojo/member_native_macos:table",
     "//examples/mojo/member_native_macos/cshim:table",
+    "//examples/mojo/namespaced:table",
+    "//examples/mojo/namespaced/nsshim:table",
+    "//examples/mojo/nsreg:table",
     "//examples/mojo/native_library:table",
     "//examples/mojo/native_library_cuser:table",
     "//examples/mojo/native_library_deps:table",
@@ -928,6 +1279,7 @@ group(name = "mojo_tables", deps = [
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [
     ":matrix",
+    "//ci/affected_fixture:all",
     "//ci/mojo_gate:consumer_of_green",
     "//ci/cargo_run:env_test",
     "//ci/cargo_run:bin_test",
@@ -937,10 +1289,15 @@ group(name = "all", deps = [
     "//ci/mojo_syslibs:run_green_libless",
     "//ci/mojo_syslibs:run_green_via_lib",
     "//ci/faulty:c_check_of_its_stdout",
+    "//ci/faulty:host_run_of_a_passing_test",
     "//ci/faulty:native_good",
     "//ci/faulty:native_prefix_good",
     "//ci/faulty:native_prefix_namespace_good",
     "//ci/faulty:table_in_sync",
+    "//ci/faulty:fmt_of_a_well_formatted_file",
+    "//ci/faulty:typecheck_of_a_clippy_warning",
+    "//ci/faulty:coverage_of_a_proc_macro_test",
+    "//ci/faulty:typecheck_of_the_library_beside_a_type_error_in_its_tests",
     "//ci/faulty:archive_files_of_files_without_links",
     "//ci/faulty:archive_files_of_separate_files_without_links",
     "//ci/faulty:archive_abs_link.tar.gz",
@@ -958,6 +1315,10 @@ group(name = "all", deps = [
     ":mojo_tables",
     ":lock_hashes",
     ":floors",
+    ":docs_check",
+    ":engine_names_check",
+    "//engine:modules",
+    "//engine:tests",
     "//cli:buildrules",
     "//cli:buildrules_linux_x86_64",
     "//cli:buildrules_linux_aarch64",
@@ -973,6 +1334,9 @@ group(name = "all", deps = [
     "//site:typecheck",
     "//infra/site:test",
     "//infra/site:typecheck",
+    "//starlark/conformance:run_stub",
+    "//starlark/conformance:runner",
+    "//starlark/conformance:tests",
     "//tools/scrub:scrub",
     "//tools/bootstrap:unpack",
     "//tools/bootstrap:unpack_linux_x86_64",
@@ -981,6 +1345,8 @@ group(name = "all", deps = [
     "//tools/bootstrap:linux_x86_64_is_x86_64_linux_musl",
     "//tools/bootstrap:linux_aarch64_is_aarch64_linux_musl",
     "//tools/bootstrap:macos_aarch64_is_aarch64_macos",
+    # The macOS minimum of the pinned macOS program, read on linux (the targets that run it on a Mac are farm-macos.yml's, `macos-farm`).
+    "//tools/bootstrap:unpack_macos_minos",
     # The pinned release assets of `unpack` for each host, fetched and checked against their sha256 and size, and the alias that picks the one of the execution platform: it is what every unpacking action runs.
     "//rules/pins:bootstrap_unpack_linux_x86_64",
     "//rules/pins:bootstrap_unpack_linux_aarch64",
@@ -1013,8 +1379,34 @@ group(name = "all", deps = [
     "//rules/check:check_exe_test",
     "//rules/check:linux_aarch64_is_aarch64_linux_musl",
     "//rules/check:macos_arm64_is_aarch64_macos",
+    "//rules/postgres:pg_prefix",
+    "//rules/postgres:pg_run",
+    "//rules/postgres:pg_exe_test",
     "//rules/toolbox:toolbox",
     "//rules/toolbox:toolbox_exe_test",
+    "//rules/blackbox:blackbox_run",
+    "//rules/blackbox:blackbox_run_macos_aarch64",
+    "//rules/blackbox:blackbox_exe_test",
+    "//rules/blackbox:macos_aarch64_is_aarch64_macos",
+    "//rules/blackbox/tests:farm_probe",
+    "//rules/blackbox/tests:fuse",
+    "//rules/blackbox/tests:toy",
+    "//rules/blackbox/tests:toy_driver_in_package",
+    # The toy NFS server of the Mac test of loopback and a mount (//rules/blackbox/tests:nfs_macos), its protocol and the program, run on linux.
+    "//rules/blackbox/toy:toy_nfs_exe_test",
+    "//rules/blackbox/toy:toy_nfs_unit",
+    # What a Mac black-box test runs, built on linux (the tests themselves are incompatible here, ci/all.bzl): the Mac toy and its archives, and the driver
+    # of the release's test with the pinned release tarball it puts onto its root.
+    "//rules/blackbox/toy:toy_driver_macos_aarch64",
+    "//rules/blackbox/toy:toy_driver_macos_tar_gz",
+    "//rules/blackbox/toy:toy_fake_macos_tar_gz",
+    "//rules/blackbox/toy:toy_macos_aarch64",
+    "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
+    "//rules/blackbox/toy:toy_nfs_macos_tar_gz",
+    "//rules/blackbox/toy:toy_service_macos_tar_gz",
+    "//cli/blackbox:release_driver_macos_aarch64",
+    "//cli/blackbox:release_macos_arm64.package0",
+    "//ci/blackbox_candidate:released_package",
     "//rules/toolbox:linux_aarch64_is_aarch64_linux_musl",
     "//rules/toolbox:macos_arm64_is_aarch64_macos",
     "//rules/pins:macos_applets",
@@ -1054,6 +1446,14 @@ group(name = "all", deps = [
     "//examples/node:modules",
     "//examples/p4ws/crates/links_b:links_b-0.1.0_9f2ed89200",
     "//examples/p4ws/crates/probe_ok:probe_ok-0.1.0_35cff8487e",
+    # The mopm of the Mojo 1.1.0 and 1.2.0 toolchains (docs/pins.md "mopm 0.0.135"), which no example names yet: its tarball downloaded at the pinned
+    # sha256 and size and unpacked into its pinned `dir`.
+    "toolchains//:mopm_0_0_135",
+    # The mopm that repeats a request whose TLS handshake or TLS read fails (docs/pins.md "mopm 0.0.138"), which no example names yet: the same
+    # download and unpack at its own pinned sha256, size and `dir`.
+    "toolchains//:mopm_0_0_138",
+    # The mopm whose unit graph carries a member's provided shared native (docs/pins.md "mopm 0.0.151"), which examples/mojo/shared_native names.
+    "toolchains//:mopm_0_0_151",
 ])
 
 # Read by //ci/negative:negative_check, which holds the known defect's files to each other.
@@ -1103,6 +1503,43 @@ zig_test(
         "ci/shared_core.md": "shared_core.md",
         "ci/shared_core.sha256": "shared_core.sha256",
     },
+)
+
+# engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm
+# (engine/README.md): ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each.
+# Each rule is also tested against an inline text.
+zig_test(
+    name = "engine_names_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "engine_names_check.zig",
+    data = {"engine": "//engine:tree"},
+)
+
+# docs.toml, the documents of the repository, against the tree (a listed page is there, a Markdown file under a root is listed), and every code
+# block of engine/README.md run against it (ci/docs_check.zig). Each rule is also tested against edited text.
+zig_test(
+    name = "docs_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "docs_check.zig",
+    data = {
+        "docs.toml": "//:docs.toml",
+        "engine": "//engine:tree",
+    },
+)
+
+# The coverage of the two checks above, and its floor (engine_coverage_floor.txt). Zig 0.12, as the other checks here: lines only.
+zig_coverage(
+    name = "engine_coverage",
+    blocks = False,
+    floor = "engine_coverage_floor.txt",
+    test_targets = [
+        ":docs_check",
+        ":engine_names_check",
+    ],
+    expect = [
+        "ci/docs_check.zig",
+        "ci/engine_names_check.zig",
+    ],
 )
 
 # The `unpack_macos` job of beta.yml (the beta stage of the release) (tools/bootstrap): GitHub's macos-15 runner builds the program, runs its tests and unpacks the real darwin zig tarball; ci/unpack_macos_check.zig

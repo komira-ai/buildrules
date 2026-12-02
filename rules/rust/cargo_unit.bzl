@@ -1,7 +1,7 @@
 """`cargo_unit`: one cargo unit (a row of the generated table) as one Buck2 target, and `crate_src`.
 
 The table (`buildrules sync` writes it) holds one entry per distinct unit: package, target, mode, exec or target side, features,
-profile fields and the units it depends on. `sync` writes one `cargo_unit` call per registry entry (the member macros make theirs), named
+profile fields and the units it depends on. `sync` writes one `cargo_unit` call per registry or git entry (the member macros make theirs), named
 by the entry's content id. Two builds that share an entry share its target, and so share its action key: that is
 the per-crate cache. Nothing in a key names the workspace member being edited.
 
@@ -10,6 +10,21 @@ the per-crate cache. Nothing in a key names the workspace member being edited.
   mode "run-custom-build" run a build script (built by the unit it depends on) and capture its directives.
   mode "lint"             run clippy-driver (`--emit=metadata`) on the unit named by `unit_mode`/`crate_type`, with the member's
                           `[lints]` flags; the output is the metadata file, and a lint that fires under `-D warnings` fails the action.
+                          With `diag = True` it is the same run as a diagnostics run (rules/rust/rustc_diag.zig): the output is rustc's
+                          diagnostics as JSON lines, and an error in the code is a finding written there, not a failed action.
+  mode "typecheck"        run the pinned rustc (`--emit=metadata`) on the same unit, as `cargo check` does: no clippy, no clippy flags and no
+                          `-D warnings`. The output is the metadata file; a type or borrow error fails the action, a clippy
+                          warning does not (a rustc lint fails it only if the unit's `rustc_flags`, the member's `[lints.rust]`, deny it).
+
+Every compile (every mode but run-custom-build) is given `CARGO`, the pinned cargo of the unit's toolchain, made absolute by the launcher, as cargo
+names itself to every crate it compiles; the run of a test is given it too. The cargo directory is an input of both.
+
+`coverage = True` (modes build and test, a unit that runs on the target: not a build script or a proc-macro) compiles the unit with
+LLVM's coverage counters, `-C instrument-coverage -Z coverage-options=branch`, a member's `:coverage` (rules/rust/coverage.bzl);
+`coverage_branches = False` leaves out the branch counters (`-C instrument-coverage` alone).
+Branch counters are an unstable option of the pinned stable rustc, so a compile with them is given `RUSTC_BOOTSTRAP=1`; the unit's
+other flags, and every unit it depends on that is not instrumented, are those of the plain build. A test unit with it is run by
+`cov_run` (test_run.bzl), which keeps the profiles the run writes, instead of `test_run`.
 
 The build-script contract (decision.md 6.1) is implemented by `bs_runner.zig`; this file builds its command line:
   env       built from nothing: CARGO_MANIFEST_DIR, CARGO_MANIFEST_LINKS, CARGO_PKG_*, CARGO_FEATURE_*, CARGO_CFG_* (from
@@ -21,14 +36,16 @@ The build-script contract (decision.md 6.1) is implemented by `bs_runner.zig`; t
   refused   rustc-link-arg*, rustc-cdylib-link-arg and any other rustc-* key (the run fails), so nothing is dropped.
   links     `links` on the run unit sets CARGO_MANIFEST_LINKS; `link_deps` are the run units of dependencies that have it.
   stamp     `stamp_env` / `stamp_rustc_env`: a file's text fed to the script's environment, or into a rustc-env value.
-  inputs    a registry script: the unpacked crate. A first-party script: the whole package directory (generated `srcs`).
+  inputs    a registry script: the unpacked crate. A git script: the whole unpacked repository (`src_dir` is the package in it).
+            A first-party script: the whole package directory but BUCK, Cargo.toml and target/ (generated
+            `srcs`), compiled and run, and the package's `extra_srcs` (files a unit does not see by itself, which must be files of the tree).
   not yet   `rerun-if-*` narrowing of the input set.
 """
 
 load("//rules:isa.bzl", "required_isa", "rustc_isa_flags", "test_exec_compatible_with")
 load(":providers.bzl", "BuildScriptInfo", "RustCrateInfo", "RustToolchainInfo", "TestUnitInfo")
 load(":select.bzl", "toolchain_for")
-load(":test_run.bzl", "test_run")
+load(":test_run.bzl", "cov_run", "test_run")
 
 _TOOLCHAIN = "toolchains//:rust"
 _NONCE = read_config("buildrules", "unit_nonce", "")
@@ -40,12 +57,17 @@ def _file(dep):
 
 def _crate_src_impl(ctx):
     tc = ctx.attrs._toolchain[RustToolchainInfo]
-    tgz = ctx.actions.declare_output(ctx.attrs.pkg + "-" + ctx.attrs.version + ".crate", has_content_based_path = False)
+    base = ctx.attrs.pkg + "-" + ctx.attrs.version
+    tgz = ctx.actions.declare_output(base + (".tar.gz" if ctx.attrs.top else ".crate"), has_content_based_path = False)
     ctx.actions.download_file(tgz.as_output(), ctx.attrs.url, sha256 = ctx.attrs.sha256, size_bytes = ctx.attrs.size_bytes)
 
-    # The tarball's one top directory is `<name>-<version>`; an output declared with that name is
-    # the directory busybox tar extracts it into, under the output's parent.
-    out = ctx.actions.declare_output(ctx.attrs.pkg + "-" + ctx.attrs.version, dir = True)
+    # The tarball's one top directory is `<name>-<version>` for a `.crate`, and `top` (what sync read in it) for the GitHub
+    # archive of a git commit; an output declared with that name is the directory busybox tar extracts it into, under the
+    # output's parent.
+    top = ctx.attrs.top or base
+    if "/" in top or top.startswith("."):
+        fail("{}: top `{}` is not a plain directory name".format(ctx.label.raw_target(), top))
+    out = ctx.actions.declare_output(top, dir = True)
     ctx.actions.run(
         cmd_args(tc.busybox, "tar", "-xzf", tgz, "-C", cmd_args(out.as_output(), parent = 1)),
         category = "crate_unpack",
@@ -88,6 +110,8 @@ crate_src = rule(
         "pkg": attrs.string(),
         "sha256": attrs.string(),
         "size_bytes": attrs.int(),
+        # The archive's one top directory when it is not `<pkg>-<version>`: a GitHub archive of a commit (git_archives.tsv).
+        "top": attrs.option(attrs.string(), default = None),
         "url": attrs.string(),
         "version": attrs.string(),
         "_patch_tool": attrs.exec_dep(default = "buildrules//rules/rust:crate_patch"),
@@ -124,6 +148,9 @@ def _manifest_dir(ctx):
     """The package directory: the unpacked crate, or the member's own package directory (from the crate root source: the path from the project root,
     which is the package's path only when the package's cell is the root cell)."""
     if ctx.attrs.src:
+        if ctx.attrs.src_dir:
+            # A git package: its directory in the unpacked repository (the whole repository is the input, as in cargo's checkout).
+            return cmd_args(_file(ctx.attrs.src), "/", ctx.attrs.src_dir, delimiter = "")
         return _file(ctx.attrs.src)
     # The crate root is one of the sources: its path from the project root, less the root's own path in the package.
     for s in ctx.attrs.srcs:
@@ -186,6 +213,10 @@ def _flags(ctx, crate_type, test):
         f += ["-C", "codegen-units=" + a.codegen_units]
     if test:
         f.append("--test")
+    if a.coverage:
+        f += ["-C", "instrument-coverage"]
+        if a.coverage_branches:
+            f += ["-Z", "coverage-options=branch"]
     if a.cap_lints:
         f += ["--cap-lints", "allow"]
     for c in a.cfgs:
@@ -195,8 +226,13 @@ def _flags(ctx, crate_type, test):
     f += list(a.rustc_flags)
     return f
 
-def _rustc(ctx, crate_type, out, test = False, lint = False):
-    """Runs the pinned rustc on this unit. Returns (closure dict, run_dep or None)."""
+def _cargo(tc):
+    """The path of the toolchain's pinned cargo binary (`<cargo>/bin/cargo`); the cargo directory is an input of the action given it."""
+    return cmd_args(tc.cargo, "/bin/cargo", delimiter = "")
+
+def _rustc(ctx, crate_type, out, test = False, lint = False, typecheck = False, diag = False):
+    """Runs the pinned rustc on this unit (clippy-driver when `lint`; metadata only when `lint` or `typecheck`; a diagnostics run, `out` being the
+    diagnostics file, when `diag`). Returns (closure dict, run_dep or None)."""
     tc = ctx.attrs.toolchain[RustToolchainInfo]
     closure = {}
     externs = []
@@ -218,12 +254,18 @@ def _rustc(ctx, crate_type, out, test = False, lint = False):
             # with it records it and rustc must find its `.so` through -L (cargo's deps/ directory).
             closure.update(info.closure)
     cmd = cmd_args(tc.launcher, tc.sysroot, tc.zig, tc.cc_target, "--")
+    if diag:
+        # `out` is the diagnostics file, and rustc's own output goes to the action's scratch directory (rules/rust/rustc_diag.zig): the
+        # launcher's arguments are a lint's, without `-o`.
+        cmd = cmd_args(ctx.attrs._rustc_diag[RunInfo], out.as_output(), "--", cmd)
     if bs:
         # The launcher reads the script's rustc_args and rustc_env and sets OUT_DIR (see rustc_launch.zig).
         cmd.add("--br-run", bs.dir)
     cmd.add(_flags(ctx, crate_type, test))
-    if lint:
+    metadata_only = lint or typecheck
+    if metadata_only:
         cmd.add("--emit=metadata")
+    if lint:
         cmd.add(list(ctx.attrs.lint_flags))
         if ctx.attrs.deny_warnings:
             cmd.add("-D", "warnings")
@@ -232,15 +274,24 @@ def _rustc(ctx, crate_type, out, test = False, lint = False):
     cmd.add(externs)
     for lib in closure.values():
         cmd.add(cmd_args(lib, format = "-Ldependency={}", parent = 1))
-    natives = _natives(ctx) if crate_type == "bin" and not lint else []
+    natives = _natives(ctx) if crate_type == "bin" and not metadata_only else []
     for n in natives:
         # Linked after the rlibs (a static archive resolves what the rlibs before it left undefined).
         cmd.add(cmd_args(n, format = "-Clink-arg={}"))
-    cmd.add("-o", out.as_output(), _root(ctx))
-    cmd.add(cmd_args(hidden = [tc.version_ok, _inputs(ctx), closure.values(), natives] + ([bs.dir] if bs else []) + ([tc.clippy] if lint else []) + bin_exes.values()))
+    if not diag:
+        cmd.add("-o", out.as_output())
+    cmd.add(_root(ctx))
+    cmd.add(cmd_args(hidden = [tc.version_ok, tc.cargo, _inputs(ctx), closure.values(), natives] + ([bs.dir] if bs else []) + ([tc.clippy] if lint else []) + bin_exes.values()))
     env = _pkg_env(ctx)
     env["CARGO_MANIFEST_DIR"] = _manifest_dir(ctx)
+    # `env!("CARGO")`: the pinned cargo, as cargo names itself to every crate it compiles. The launcher makes it absolute (rustc_launch.zig). The
+    # cargo directory is an input of the compile: its path holds its content hash, so a path without the input cannot be named.
+    env["CARGO"] = _cargo(tc)
     env["BUILDRULES_NONCE"] = _NONCE
+    if ctx.attrs.coverage and ctx.attrs.coverage_branches:
+        # `-Z coverage-options=branch` on the pinned stable rustc: the launcher passes RUSTC_BOOTSTRAP to rustc only because it is named here.
+        env["RUSTC_BOOTSTRAP"] = "1"
+        env["BR_PASSTHROUGH"] = "RUSTC_BOOTSTRAP"
     if lint:
         env["BR_DRIVER"] = cmd_args(tc.clippy, "/bin/clippy-driver", delimiter = "")
         if ctx.attrs.conf_dir:
@@ -293,17 +344,24 @@ def _build_impl(ctx):
     else:
         out = ctx.actions.declare_output(ctx.label.name + "/lib" + name + ".rlib")
     closure, _bins = _rustc(ctx, crate_type, out)
+    bs = None
+    for dep in ctx.attrs.deps.values():
+        if BuildScriptInfo in dep:
+            bs = dep[BuildScriptInfo]
     return [
         DefaultInfo(default_output = out),
-        RustCrateInfo(crate_name = name, lib = out, closure = closure, is_proc_macro = (crate_type == "proc-macro"), natives = _natives(ctx)),
+        RustCrateInfo(crate_name = name, lib = out, closure = closure, is_proc_macro = (crate_type == "proc-macro"), natives = _natives(ctx), build_script = bs, src = _file(ctx.attrs.src) if ctx.attrs.src else None, extra_srcs = [x.short_path for x in ctx.attrs.extra_srcs]),
     ]
 
 # ---- mode test -------------------------------------------------------------------
 
 # The run, shared by the welded marker and `buck2 test`: the same pinned binary, the same environment, the working directory at the package. These
-# are the options of `check marker` and `check run` (rules/check) that start it: TMPDIR is the action's scratch directory; CARGO_MANIFEST_DIR (and
-# CARGO_TARGET_TMPDIR, made, for an integration test) is made absolute against the action's directory; the binary runs in CARGO_MANIFEST_DIR.
-_START = ["--tmpdir", "--abs", "CARGO_MANIFEST_DIR", "--cwd-env", "CARGO_MANIFEST_DIR"]
+# are the options of `check marker` and `check run` (rules/check) that start it: TMPDIR is a fresh link of the run's own in /tmp, to a fresh directory
+# in the action's scratch path, both removed after it, so a path below TMPDIR is as short as under cargo (a Unix socket path holds 107 bytes; the
+# scratch path is about 98 deep on the farm) while what the test writes there has the scratch path's room and can be run (the farm's /tmp is noexec);
+# CARGO_MANIFEST_DIR (and CARGO_TARGET_TMPDIR, made, for an integration test) is made absolute against the action's directory; the binary runs in
+# CARGO_MANIFEST_DIR; CARGO, the pinned cargo, is made absolute too.
+_START = ["--tmpdir-link-in", "/tmp", "--abs", "CARGO_MANIFEST_DIR", "--cwd-env", "CARGO_MANIFEST_DIR", "--abs", "CARGO"]
 _START_TARGET_TMPDIR = ["--abs", "CARGO_TARGET_TMPDIR", "--mkdir-env", "CARGO_TARGET_TMPDIR"]
 
 # The build action's marker is the test's own output (stdout, then stderr): it says how many tests passed. A failed run shows that output.
@@ -315,8 +373,11 @@ def _test_impl(ctx):
     name = ctx.attrs.crate_name
     exe = ctx.actions.declare_output(ctx.label.name + "_bin/" + name)
     _closure, bins = _rustc(ctx, "bin", exe, test = True)
+    tc = ctx.attrs.toolchain[RustToolchainInfo]
     env = _pkg_env(ctx)
     env["CARGO_MANIFEST_DIR"] = _manifest_dir(ctx)
+    # cargo runs a test with CARGO set too: the pinned cargo, an input of the run and made absolute (`_START`), as the compile's `env!("CARGO")` is.
+    env["CARGO"] = _cargo(tc)
     env["BUILDRULES_NONCE"] = _NONCE
     if ctx.attrs.target_kind == "test":
         env["CARGO_TARGET_TMPDIR"] = "cargo_target_tmp/" + ctx.attrs.crate_hash
@@ -324,7 +385,8 @@ def _test_impl(ctx):
         DefaultInfo(default_output = exe),
         TestUnitInfo(
             exe = exe,
-            hidden = _inputs(ctx) + list(ctx.attrs.run_data) + bins,
+            hidden = _inputs(ctx) + list(ctx.attrs.run_data) + bins + [tc.cargo],
+            bins = list(bins),
             env = env,
             start = _START + (_START_TARGET_TMPDIR if "CARGO_TARGET_TMPDIR" in env else []),
             marker = _MARKER,
@@ -395,19 +457,55 @@ def _run_impl(ctx):
     ctx.actions.run(cmd, category = "build_script", identifier = ctx.label.name, env = {"BUILDRULES_NONCE": _NONCE})
     return [
         DefaultInfo(default_output = out),
-        BuildScriptInfo(dir = out, links = a.links or "", manifest = _manifest_dir(ctx), files = _inputs(ctx)),
+        BuildScriptInfo(dir = out, links = a.links or "", manifest = _manifest_dir(ctx), files = _inputs(ctx), unit = ctx.label.name),
     ]
 
-# ---- mode lint -------------------------------------------------------------------
+# ---- modes lint and typecheck ----------------------------------------------------
 
-def _lint_impl(ctx):
-    out = ctx.actions.declare_output(ctx.label.name + "/" + ctx.attrs.crate_name + ".rmeta")
-    _rustc(ctx, ctx.attrs.crate_type, out, test = (ctx.attrs.unit_mode == "test"), lint = True)
+def _metadata_impl(ctx, lint):
+    """The metadata file of the unit `unit_mode`/`crate_type` name: clippy-driver's (`lint`) or the pinned rustc's (`typecheck`); for a lint with
+    `diag`, rustc's diagnostics instead (a diagnostics run)."""
+    ext = ".diagnostics.json" if ctx.attrs.diag else ".rmeta"
+    out = ctx.actions.declare_output(ctx.label.name + "/" + ctx.attrs.crate_name + ext)
+    _rustc(ctx, ctx.attrs.crate_type, out, test = (ctx.attrs.unit_mode == "test"), lint = lint, typecheck = not lint, diag = ctx.attrs.diag)
     return [DefaultInfo(default_output = out)]
 
+def _check_typecheck_attrs(ctx):
+    """A type check runs no clippy: clippy's flags, `-D warnings` and clippy.toml given to one would be dropped, so they are refused by name."""
+    given = [n for n, v in [("lint_flags", ctx.attrs.lint_flags), ("deny_warnings", ctx.attrs.deny_warnings), ("conf_dir", ctx.attrs.conf_dir)] if v]
+    if given:
+        fail("{}: {} configure clippy, which mode typecheck does not run; they are for mode lint".format(ctx.label.raw_target(), ", ".join(given)))
+
+def _check_extra_srcs(ctx):
+    """An extra source is read at its path in the tree (`#[path]`, `include_str!`, a build script's relative path), so it must be that file and
+    not a copy a rule made in buck-out, where the relative path finds nothing: the copy is refused here, naming the fix."""
+    for s in ctx.attrs.extra_srcs:
+        if not s.is_source:
+            fail(("{}: extra_srcs names {}, a copy made by a rule and not a file of the tree: a source or a build script reads it at its own path. " +
+                  "Export it with `export_file(name = ..., src = ..., mode = \"reference\")`").format(ctx.label.raw_target(), s.short_path))
+
+def _check_coverage(ctx):
+    """Coverage counters are for the code a test runs on the target: a unit of a mode that runs no test code, a build script and a proc-macro
+    (both run on the build host, inside the compile) are refused by name. The test target of a proc-macro crate is a test binary on the target,
+    as any other, and is instrumented."""
+    a = ctx.attrs
+    if not a.coverage:
+        return
+    if a.mode not in ("build", "test"):
+        fail("{}: coverage is for a unit in mode build or test, not mode {}".format(ctx.label.raw_target(), a.mode))
+    if (a.crate_type == "proc-macro" and a.mode == "build") or a.build_script_name or a.side != "target":
+        fail("{}: coverage is for a unit that runs on the target; a build script or a proc-macro runs on the build host".format(ctx.label.raw_target()))
+
 def _impl(ctx):
+    if ctx.attrs.postgres_url_env != None:
+        fail("{}: postgres_url_env is for a unit in mode test (the run of a test), not mode {}".format(ctx.label.raw_target(), ctx.attrs.mode))
+    _check_coverage(ctx)
+    _check_extra_srcs(ctx)
     if ctx.attrs.mode == "lint":
-        return _lint_impl(ctx)
+        return _metadata_impl(ctx, lint = True)
+    if ctx.attrs.mode == "typecheck":
+        _check_typecheck_attrs(ctx)
+        return _metadata_impl(ctx, lint = False)
     if ctx.attrs.mode == "build":
         return _build_impl(ctx)
     if ctx.attrs.mode == "test":
@@ -431,11 +529,17 @@ _cargo_unit = rule(
         "edition": attrs.string(),
         "crate_hash": attrs.string(),
         "conf_dir": attrs.option(attrs.source(), default = None),
-        # Files (or directories) of the source tree outside this package that `include_str!` and friends read: inputs only.
+        # Compile with coverage counters (see the module comment); modes build and test only.
+        "coverage": attrs.bool(default = False),
+        # With `coverage`: branch counters too (`-Z coverage-options=branch`); False is lines only (cargo.bzl `coverage_branches`).
+        "coverage_branches": attrs.bool(default = True),
+        # Files (or directories) of the source tree that `include_str!` and friends read, outside this package or outside the unit's `srcs`: inputs only.
         "extra_srcs": attrs.list(attrs.source(allow_directory = True), default = []),
         # Targets whose default output is a static archive a binary or test links (a buildrules C library replacing a build script).
         "native_deps": attrs.list(attrs.dep(), default = []),
         "deny_warnings": attrs.bool(default = False),
+        # mode "lint" only: a diagnostics run (see the module comment).
+        "diag": attrs.bool(default = False),
         "lint_flags": attrs.list(attrs.string(), default = []),
         "link_deps": attrs.list(attrs.dep(), default = []),
         "isa_flags": attrs.list(attrs.string(), default = []),
@@ -445,12 +549,16 @@ _cargo_unit = rule(
         "opt_level": attrs.string(),
         "overflow_checks": attrs.bool(),
         "panic": attrs.string(default = "unwind"),
+        # Set only on a unit that is not a test, which `_impl` refuses (the run of a test takes it, test_run.bzl).
+        "postgres_url_env": attrs.option(attrs.string(), default = None),
         "pkg": attrs.string(),
         "root": attrs.string(),
         "run_data": attrs.list(attrs.source(allow_directory = True), default = []),
         "rustc_flags": attrs.list(attrs.string(), default = []),
         "side": attrs.string(default = "target"),
         "src": attrs.option(attrs.dep(), default = None),
+        # The package's directory inside `src` ("" = its top): a git package of a repository that holds several.
+        "src_dir": attrs.string(default = ""),
         "srcs": attrs.list(attrs.source(), default = []),
         "stamp_env": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "stamp_rustc_env": attrs.dict(attrs.string(), attrs.dep(), default = {}),
@@ -461,6 +569,7 @@ _cargo_unit = rule(
         "triple": attrs.string(default = "x86_64-unknown-linux-gnu"),
         "version": attrs.string(),
         "toolchain": attrs.exec_dep(default = _TOOLCHAIN, providers = [RustToolchainInfo]),
+        "_rustc_diag": attrs.exec_dep(default = "buildrules//rules/rust:rustc_diag", providers = [RunInfo]),
     },
 )
 
@@ -472,23 +581,32 @@ def cargo_unit(name, rustc = None, **kwargs):
             A target platform with the `rust_version` constraint overrides it (select.bzl). The toolchain is an input of
             every action of the unit, so two versions never share a key.
 
+        postgres_url_env: (mode `test` only) the variable the test reads the URL of a private Postgres from; its run starts one for it
+            (test_run.bzl, rules/postgres/README.md). `cargo_package` passes it for every test of a package that declares
+            `postgres = { url-env = "NAME" }` in [*.metadata.buildrules].
+
     The target platform's ISA level (rules/isa.bzl) becomes rustc flags for units that run on the TARGET (`side = "target"`, not a
     proc-macro); build scripts and proc-macros run on the build host and never get them. A unit in mode `test` is two targets: `<name>__bin`
-    compiles the binary on the ISA-agnostic platform, and `<name>` (test_run.bzl) runs it on the platform of the target's level.
+    compiles the binary on the ISA-agnostic platform, and `<name>` (test_run.bzl) runs it on the platform of the target's level: `test_run`,
+    or `cov_run` for a unit with `coverage = True`.
     """
     if "toolchain" not in kwargs:
         kwargs["toolchain"] = toolchain_for(rustc)
     if kwargs.get("side", "target") == "target" and kwargs.get("crate_type") != "proc-macro" and "isa_flags" not in kwargs:
         kwargs["isa_flags"] = rustc_isa_flags()
+    postgres_url_env = kwargs.pop("postgres_url_env", None)
     if kwargs.get("mode") != "test":
-        _cargo_unit(name = name, **kwargs)
+        # Given to the unit itself, which refuses it while the graph is analysed (`_impl`): only the run of a test starts a server.
+        _cargo_unit(name = name, postgres_url_env = postgres_url_env, **kwargs)
         return
     _cargo_unit(name = name + "__bin", **kwargs)
-    test_run(
+    run = cov_run if kwargs.get("coverage") else test_run
+    run(
         name = name,
         unit = ":" + name + "__bin",
         required_isa = required_isa(),
         exec_compatible_with = test_exec_compatible_with(),
+        postgres_url_env = postgres_url_env,
         visibility = kwargs.get("visibility", []),
     )
 

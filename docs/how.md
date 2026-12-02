@@ -241,6 +241,7 @@ cheap step that needs no build.
 | `buildrules.lock.bzl`, `buildrules.bzl` | `sync` | yes | the generated table and its binding (Rust and npm, per directory) |
 | `third_party/buildrules/` | `sync` | yes | registry crates as units |
 | `toolchains/rust_pins.bzl`, `mopm_pins.bzl`, `mojo_pins.bzl` | `sync`, `mojo sync` | yes | generated pins |
+| `rust-project.json` | `rust-project develop` | **no** | rust-analyzer's view of the workspace, with this machine's paths |
 | `<pkg>/buildrules.mojo.lock.bzl`, `buildrules.mojo.bzl` | `mojo sync` | yes | a Mojo package's graph and binding |
 
 Generated files say "Do not edit" in their first line, and editing one is detected.
@@ -357,11 +358,16 @@ and the file.
 
 | key | meaning |
 |---|---|
-| `actions` | named chains of steps, e.g. `ci = ["lint", "test"]`; a name may not be a step name |
+| `actions` | named chains of steps, e.g. `ci = ["fmt", "lint", "test"]`; a name may not be a step name |
 | `lint.deny-warnings` | clippy `-D warnings` for `:lint` |
 | `default-action` | recorded in the table (no target derives from it yet) |
+| `postgres` | `{ url-env = "NAME" }`: every test of the package runs with a private Postgres, its URL in `NAME` |
 
-Steps are `lint`, `debug`, `test`, `release` and `coverage` (`coverage` refuses for Rust: not built).
+`postgres = { url-env = "NAME" }` starts, for each test run, a server of the pinned Postgres (17, from conda-forge) on a Unix socket in the
+action's `TMPDIR` (in `/tmp` when that path is too long for a socket), sets `NAME=postgresql://postgres@<socket directory, percent-encoded>:5432/postgres` for the test, and stops the server after it
+(docs/contract.md section 5; rules/postgres/README.md). A package's `postgres` replaces the workspace's.
+
+Steps are `fmt`, `lint`, `typecheck`, `debug`, `test`, `release` and `coverage` (for Rust, a member's line and branch figures under llvm-cov; a `coverage_floor.txt` beside the member's BUCK file gives it `:coverage_floor`, which holds them to it).
 `init` writes a virtual workspace with `resolver = "3"` and `[profile.dev] incremental = false`.
 Incremental builds cannot be hermetic, and `sync` refuses an incremental profile with this fix.
 Link-time optimization, a custom codegen backend, rpath and split-debuginfo profile fields are
@@ -442,11 +448,13 @@ buildrules init . --git <origin> --commit <commit>
 buildrules cargo new crates/hello
 buildrules sync
 buildrules check
-buck2 build //crates/hello:bin //crates/hello:test //crates/hello:lint
+buck2 build //crates/hello:bin //crates/hello:test //crates/hello:lint //crates/hello:fmt
 ```
 
 Per member the targets are `:lib`, `:bin` (if it has a binary), `:debug`, `:release`, `:test` (one
-`.passed` marker per Cargo test target), `:lint`, `:sources`, and one per action named in the policy.
+`.passed` marker per Cargo test target), `:lint`, `:typecheck` (the pinned rustc to metadata only, as `cargo check`: red on a
+type error, not on a clippy warning; no clippy), `:fmt` (the pinned `rustfmt --check` over the files `cargo fmt` reads, with
+the member's or the workspace's `rustfmt.toml`), `:flycheck` (the lint as diagnostics, for an editor), `:sources`, and one per action named in the policy.
 `buck2 build //crates/hello:ci` builds the `ci` action if you defined it.
 
 A member's BUCK file:
@@ -460,8 +468,105 @@ cargo_package(path = ".")
 An existing package that already builds with Cargo: `buildrules cargo adopt crates/existing` (no path
 means every member).
 
-Not supported: doctests (`cargo test` still runs them; `:test` does not), coverage, git or
-alternate-registry dependencies, a root `[package]`.
+Not supported: doctests (`cargo test` still runs them; `:test` and `:coverage` do not),
+alternate-registry dependencies, git dependencies not pinned by commit or not on github.com, a root `[package]`.
+
+#### After editing `Cargo.toml` or `Cargo.lock`
+
+The one command, run where the farm builds (nothing runs cargo on your machine):
+
+```sh
+buck2 build //:sync --out .
+```
+
+It writes into the repository every file the sync changed (`Cargo.lock` too, if cargo had to change it); commit them. `buck2 build
+//:sync_check` is red until the committed files are what a sync writes. The targets are a `cargo_sync` call in the root `BUCK`, once:
+
+```python
+load("@buildrules//rules/rust:sync.bzl", "cargo_sync")
+
+[
+    cargo_sync(
+        name = name,
+        check = check,
+        rustc = "1.95.0",  # the channel of rust-toolchain.toml
+        srcs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "BUCK", "buildrules.bzl", "buildrules.lock.bzl"] + glob(["toolchains/**"]),
+        deps = ["//crates/hello:sources", "//third_party/buildrules:files"],  # every member's :sources
+    )
+    for name, check in [("sync", False), ("sync_check", True)]
+]
+```
+
+The action has no network. Every crates.io package of `Cargo.lock` is downloaded by the sha256 `Cargo.lock` records and every git
+commit as GitHub's archive by the sha256 and size `third_party/buildrules/git_archives.tsv` records, and cargo reads those in place
+of crates.io and of a clone; a file whose bytes are not the pinned ones is refused, naming the package. So the sync resolves only the
+packages `Cargo.lock` already names: a change that keeps to them (features, a new member, a dependency on a package the lock has,
+dropping one) needs nothing else, while a crate or a git commit the lock does not name yet is refused by name, and `buildrules sync`
+on a machine with a network adds it once. A file the sync removed (the git record, after the last git dependency) is named in the
+build's output, to be deleted by hand: `--out` only adds and replaces.
+
+#### A stale table in a pull request
+
+Every workspace root also has `:sync_patch` (`cargo_workspace` declares it; nothing to add): the same sync on the farm, whose output says
+what the sync changed instead of being it.
+
+```sh
+buck2 build //:sync_patch --out DIR
+```
+
+`DIR/verdict.txt` is `none` (the generated files are what a sync writes now), `tables` (only the files `buildrules sync` generates are
+stale: Cargo.toml and Cargo.lock are as cargo resolves them, so the compile errors of a build that reads the table follow from it) or
+`lock` (cargo changed Cargo.lock as well), then one line per file. `DIR/offer/sync.patch` is the change as one patch `git apply` takes and
+`DIR/offer/files/` the files themselves; for `none`, `DIR/offer/` holds nothing. The table check of a build says the same in one line after the files it
+names: `STALE TABLE ONLY: ...`.
+
+A repository whose farm lane runs on GitHub Actions offers that patch when the farm build of a pull request fails, so a pull request that
+changed a Cargo.toml or Cargo.lock gets its regenerated tables without anyone running `buildrules sync`. Three steps after the build, in
+the same job (they use its connection to the farm), where `"$RUNNER_TEMP/bin/buck2"` is the job's buck2:
+
+```yaml
+      - name: Regenerate the generated files on the farm (when the build failed)
+        id: sync_patch
+        if: failure()
+        run: '"$RUNNER_TEMP/bin/buck2" build //:sync_patch --out "$RUNNER_TEMP/sync-patch"'
+      - name: Offer the patch (it is never pushed)
+        if: failure() && steps.sync_patch.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sync-patch
+          path: ${{ runner.temp }}/sync-patch/offer/
+          if-no-files-found: ignore
+      - name: Say what the patch is and how to apply it
+        if: failure() && steps.sync_patch.outcome != 'skipped'
+        run: '"$RUNNER_TEMP/bin/buck2" run buildrules//rules/rust:sync_patch -- summary --dir "$RUNNER_TEMP/sync-patch" --run "$GITHUB_RUN_ID" --repository "$GITHUB_REPOSITORY" --artifact sync-patch --to "$GITHUB_STEP_SUMMARY"'
+```
+
+The job stays red. Its summary gives the verdict and, for a stale table, the two commands that take the patch, run at the root of a
+checkout of the pull request's head; then commit the result and push:
+
+```sh
+gh run download <run> -R <owner>/<repo> -n sync-patch -D ../sync-patch-<run>
+git apply ../sync-patch-<run>/sync.patch
+```
+
+What the farm sync cannot do, it says in the log of the first step, and the summary says there is no patch: a crate or a git commit that
+Cargo.lock does not name yet (the pull request changed a Cargo.toml without the Cargo.lock cargo writes for it) needs `buildrules sync`
+where there is a network; a member the table does not list yet is not staged (its package cannot load until the table lists it), so cargo
+names it; and the sync runs the Rust of the table, so a change of `rust-toolchain.toml` is synced where `buildrules sync` runs.
+
+#### rust-analyzer
+
+```sh
+buildrules rust-project develop
+```
+
+This builds what rust-analyzer needs that only a build makes (registry sources, build-script output, proc-macros, the pinned
+standard library and rust-analyzer itself) where actions run, downloads it under `buck-out/buildrules/ra`, and writes
+`rust-project.json` at the root. Nothing runs a rustc or cargo of your machine. Point the editor's rust-analyzer at
+`buck-out/buildrules/ra/sysroot/bin/rust-analyzer`, the pinned one whose proc-macro server matches the compiler that built the proc-macros;
+it finds `rust-project.json` at the root. Its check on save is `buildrules rust-project check`, which builds the member's
+`:flycheck`. The file holds this machine's absolute paths: add it to `.gitignore`, and run `develop` again after `Cargo.lock`
+changes or `buck2 clean`. The command and the file: `docs/contract.md`, sections 2 and 8.
 
 ### 3.2 Node.js
 

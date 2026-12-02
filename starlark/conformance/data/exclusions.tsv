@@ -1,0 +1,37 @@
+# The lines starlark-rust leaves out of the scripts before it runs them: the `ignore_bad_lines` lists of starlark/src/tests/go.rs at the commit
+# PINS.tsv pins go.rs at, in its order. Columns: the script, a substring (a line of the script that holds it is dropped, wherever it is, before
+# the script is split into chunks), and upstream's reason, verbatim: the comment on the entry's line in go.rs or, for an entry without one, the
+# nearest comment above it in the same list. Two entries of function.star (`eq(str`, `called recursively`) match no line of the pinned script,
+# and builtin.star lists `(hf,` twice; both are kept as upstream has them. A line is never edited to make a chunk pass: it is listed here, with
+# its reason, instead (../README.md).
+# script	substring	reason
+builtin.star	[] not in {123: ""}	We disagree, see test_not_in_unhashable
+builtin.star	set(	Set, unsupported
+builtin.star	(myset)	Set, unsupported
+builtin.star	(myset,	Set, unsupported
+builtin.star	hasfields()	Has fields, unsupported
+builtin.star	(hf)	Has fields, unsupported
+builtin.star	(hf,	Has fields, unsupported
+builtin.star	(hf,	Has fields, unsupported
+builtin.star	hf.	Has fields, unsupported
+builtin.star	(setfield,	Has fields, unsupported
+builtin.star	True in range(3)	test_in_range
+builtin.star	"one" in range(10)	test_in_range
+builtin.star	dir({})[:3]	We added copy, which throws off the assert
+builtin.star	dir([])[:3]	We added copy, which throws off the assert
+builtin.star	range(0x7fffffff)	We do not support range to `i32::MAX` on 32 bit.
+dict.star	unknown binary op: dict \\+ dict	We support {} + {}
+dict.star	cannot insert into frozen hash table	We don't actually have freeze
+dict.star	cannot clear frozen hash table	We don't actually have freeze
+dict.star	asserts.eq(a, 1)	End of the test above
+dict.star	asserts.eq(x, {1: 2, 2: 4, 0: 2})	End of the test above
+dict.star	x9a	Starlark spec does not allow test list in index expression
+set.star	cannot insert into frozen hash table	We don't actually have freeze
+set.star	cannot clear frozen hash table	We don't actually have freeze
+set.star	discard: cannot delete from frozen hash table	We don't actually have freeze
+function.star	eq(str	We render function names differently
+function.star	frozen list	Our freeze does nothing
+function.star	called recursively	We allow recursion
+function.star	hf	We don't support hasfield
+misc.star	'<built-in function freeze>'	Different display of functions
+tuple.star	1000000 * 1000000	Some tests check that you can't create too large tuples, but that's not principled, so we allow it But it takes approximately forever, so doing it is a bad idea.

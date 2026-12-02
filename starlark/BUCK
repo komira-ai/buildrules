@@ -1,0 +1,4 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Conformance data for Starlark interpreters and the runner that holds one to it (README.md); both are the package conformance/.
+scrub_files()

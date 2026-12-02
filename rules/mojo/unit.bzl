@@ -6,11 +6,11 @@ graph declares (sources and natives by sha256, each dependency's `.mojoc`, the t
 
     --graph      the unit and its transitive dependencies, cut from the committed graph (the key of the action follows)
     --src        the unit's sources, at the paths the graph names
-    --deps       `<package>.mojoc` of every unit in the closure, flat: the outputs of the dependency targets
+    --deps       `<import>.mojoc` of every unit in the closure, flat: the outputs of the dependency targets (the import name: rules/mojo/names.bzl)
     --natives    the native libraries by soname (built by buildrules, checked by mopm against the graph's sha256)
     --toolchain  `mojo_compile` (mojo_launch.zig), the wrapper, the compiler closure, the zig, CLOSURE_SHA256, toolchain.cfg
 
-A unit's output directory is the action's single output. A library's `.mojoc` is `out/<package>.mojoc`; a test or binary is
+A unit's output directory is the action's single output. A library's `.mojoc` is `out/<import>.mojoc`; a test or binary is
 `out/<name>` with its native libraries in `out/lib/`.
 """
 
@@ -58,7 +58,7 @@ def _validated(ctx, info):
     return info
 
 def check_closure_ids(who, want, have, refuse = fail):
-    """Each library the dependency targets provide is the one the graph names. `want` and `have` are `{package: unit id}` (the graph's closure of the unit,
+    """Each library the dependency targets provide is the one the graph names. `want` and `have` are `{import name: unit id}` (the graph's closure of the unit,
     and what the `MojoLibInfo` of the targets say they were built as); a unit id is `<package>@<version>#mojo<Mojo version>/lib`, so a library built
     from another version of its package, or for another Mojo, is not the graph's. `refuse` is `fail` in a build; a test passes a recorder
     (rules/rust/refusal.bzl)."""
@@ -230,12 +230,13 @@ mojo_unit_rule = rule(
         "link": attrs.list(attrs.string(), default = []),
         # Arguments mojo_launch puts right after `build` (the ISA flags of a test or binary).
         "build_args": attrs.list(attrs.string(), default = []),
-        # package name -> unit id, for every unit this one imports (directly or not): the graph's closure, which the dependency targets must give.
+        # import name -> unit id, for every unit this one imports (directly or not): the graph's closure, which the dependency targets must give.
         "closure_ids": attrs.dict(attrs.string(), attrs.string(), default = {}),
         # The directory (of the repository) the graph's paths start at: the package's own, or "" when mopm was given --workspace-root.
         "graph_base": attrs.string(default = ""),
+        # The import name of the unit's package (rules/mojo/names.bzl): what its `.mojoc` and the key of its closure are named by.
         "package": attrs.string(),
-        # The file name of the product inside the output directory: `<package>.mojoc` or the executable's name.
+        # The file name of the product inside the output directory: `<import>.mojoc` or the executable's name.
         "product": attrs.string(),
         # Paths the graph names for this unit's sources (`srcs` are the files at those paths, in this BUCK file's package).
         "src_paths": attrs.list(attrs.string(), default = []),
@@ -592,12 +593,15 @@ def _pgo_impl(ctx):
         llvm.nm,
         hidden = [llvm.lld_dir, llvm.tools_dir, bc.dir],
     )
+    # A library the unit loads itself (`"mode": "load"`) is given to the run in `[libs]` and is not linked, as `mopm unit build` leaves it off the ordinary link.
+    loads = {s: True for s in ctx.attrs.native_loads}
     for soname in sonames:
-        cmd.add("--native", _file(ctx.attrs.natives[soname]))
+        if soname not in loads:
+            cmd.add("--native", _file(ctx.attrs.natives[soname]))
 
     # The archives the listed libraries bring through their deps, then the C++ runtime, end the line as they end the ordinary test link's (`link_extra_archives`,
     # `link_needs_cxx_runtime`).
-    linked = [ctx.attrs.natives[s] for s in sonames]
+    linked = [ctx.attrs.natives[s] for s in sonames if s not in loads]
     check_link_names(str(ctx.label), list(ctx.attrs.link))
     check_cxx_link(str(ctx.label), link_needs_cxx_runtime(linked), list(ctx.attrs.link))
     for a in link_extra_archives(linked):
@@ -611,8 +615,8 @@ def _pgo_impl(ctx):
         env = {"BUILDRULES_UNIT_NONCE": _NONCE},
     )
 
-    # The shared libraries the binary loads: an ordinary test finds them in `lib/` beside it (its run path); `[libs]` is that directory for the
-    # run of the instrumented binary (`cov_branch run --lib-dir`). A static archive is in the binary and is not loaded.
+    # The shared libraries the binary loads, linked or opened by the test itself: an ordinary test finds them in `lib/` beside it (its run path); `[libs]` is that
+    # directory for the run of the instrumented binary (`cov_branch run --lib-dir`). A static archive is in the binary and is not loaded.
     shared = {soname: _file(ctx.attrs.natives[soname]) for soname in sonames if not _is_static(soname)}
     sub = {"libs": [DefaultInfo(default_output = ctx.actions.copied_dir("libs", shared))]} if shared else {}
     return _validated(ctx, [DefaultInfo(default_output = out, sub_targets = sub)])
@@ -626,6 +630,8 @@ mojo_cov_pgo_rule = rule(
         "check": _CHECK_ATTR,
         # The unit's native libraries in the graph's order, the target of each, and what each needs (`needs` of the graph).
         "native_needs": attrs.dict(attrs.string(), attrs.list(attrs.string()), default = {}),
+        # The sonames of `native_sonames` the unit opens itself (`"mode": "load"` in the graph): in `[libs]`, not on the link line.
+        "native_loads": attrs.list(attrs.string(), default = []),
         "native_sonames": attrs.list(attrs.string(), default = []),
         "natives": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         # The `link` of the test's unit in mopm's graph, which ends the instrumented link as it ends the ordinary one.
@@ -646,7 +652,7 @@ def _branch_run_impl(ctx):
 
     # The tree the test runs in: the test source and the library's sources at the relative names the line tables use, and its staged data, as the kcov run's.
     # In the installed layout (`test_layout = "installed"`) the instrumented binary is run from `<root>/bin`, the sources are copied into `<root>` and the data into
-    # `<root>/share`, with a TMPDIR, TEST_TMPDIR and HOME of the run's own: the layout of the test run and of the kcov run (`cov_branch run --installed`).
+    # `<root>/share`: the layout of the test run and of the kcov run (`cov_branch run --installed`). Either layout gets a TMPDIR, TEST_TMPDIR and HOME of the run's own.
     share, installed, data_dir = _coverage_tree(ctx)
     profdata = ctx.actions.declare_output(ctx.label.name + ".profdata")
     cmd = cmd_args(
@@ -767,13 +773,19 @@ def _classify_impl(ctx):
         ctx.attrs.map,
         "--src",
         cmd_args(src, format = "{}/"),
-        # Where the standard library's sources are named: a String's last-reference test is its code inlined at the branch.
+        # Where the standard library's sources are named: a String's last-reference test is its code inlined at the branch. The two
+        # layouts are Mojo 1.0's (`oss/modular/mojo/stdlib/std/...`) and Mojo 1.1's (`Mojo/stdlib/std/...`) names for those sources, so
+        # one rule serves both toolchains.
         "--stdlib",
         "oss/modular/",
+        "--stdlib",
+        "Mojo/stdlib/",
         # The standard library, the closure's other packages, the test itself and the compile unit with no file are not measured. Any other
         # name fails the action, so a library compiled from a path of its own cannot read as measured with nothing in it.
         "--exclude",
         "oss/modular/",
+        "--exclude",
+        "Mojo/stdlib/",
     )
     for d in ctx.attrs.excludes:
         cmd.add("--exclude", d)

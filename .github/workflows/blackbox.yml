@@ -1,0 +1,119 @@
+# The black-box tests on the farm (rules/blackbox/README.md; RELEASING.md "Black-box tests on a schedule and after a release"): the targets labelled
+# `blackbox-scheduled`, run with `buck2 test` by `stage blackbox` (tools/stage/blackbox.zig) on the farm's Linux and macOS workers, every day and after each
+# release. This file is glue: it builds the stage tool, joins the farm, and the stage tool starts the tests there and reads their result (every test passed,
+# `local: 0`). No test runs on the runner.
+#
+# Every day, and when started by hand, the tests take the packages their pins name. After a release, release.yml calls this workflow with the version it
+# published and the artifact that holds the published files (`release-dist`); the macOS command line of that release is then the candidate
+# (`--candidate buildrules_cli_macos_arm64=...`), so the test downloads the bytes the release published, from the release, and checks them against the
+# sha256 and size of the verified file. It runs after the release is published and holds nothing back: a red run here un-releases nothing.
+#
+# It never runs on a pull request (a pull request runs on linux x86_64 alone, RELEASING.md "The tiers"). The farm is joined as farm-macos.yml joins it:
+# the farm-connect action is checked out of the repository FARM_CONNECT_REPO names at the full commit FARM_CONNECT_REF names, and the stage tool refuses a
+# checkout that is not that commit. While the farm or its macOS workers are not configured, the job `not_configured` says so and is green, and nothing is
+# tested. ci/blackbox_check.zig (`//ci:workflow`) holds this file to all of that.
+name: blackbox
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      number:
+        description: the version release.yml published (MAJOR.MINOR.PATCH); its macOS command line is the candidate
+        type: string
+        required: true
+      dist:
+        description: the artifact of the calling run that holds the published files
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The farm or its macOS workers are not configured. The conditions read the variables without putting their values in a step's environment, which GitHub prints in the log.
+  not_configured:
+    if: ${{ vars.FARM_ADDRESS == '' || vars.FARM_CONNECT_REF == '' || vars.FARM_DARWIN_ARM64_PROPERTIES == '' || vars.FARM_DARWIN_MACOS_HOSTS == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: the farm's macOS workers are not configured
+        run: echo "::notice title=blackbox::the repository variables FARM_ADDRESS, FARM_CONNECT_REF, FARM_DARWIN_ARM64_PROPERTIES and FARM_DARWIN_MACOS_HOSTS are not all set, so the black-box tests have no farm to run on. Skipped, and nothing was tested."
+
+  blackbox:
+    if: ${{ vars.FARM_ADDRESS != '' && vars.FARM_CONNECT_REF != '' && vars.FARM_DARWIN_ARM64_PROPERTIES != '' && vars.FARM_DARWIN_MACOS_HOSTS != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      # for farm-connect only: the token the farm's network trusts
+      id-token: write
+    env:
+      CONNECT_REF: ${{ vars.FARM_CONNECT_REF }}
+      NUMBER: ${{ inputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release pinned in tools/buck2 (the digest is the sha256 of the .zst); ci/blackbox_check.zig compares both.
+      # One command a step: download, check, decompress, make executable.
+      - name: Download buck2
+        run: curl --fail --silent --show-error --location --retry 3 --output buck2.zst https://github.com/facebook/buck2/releases/download/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst
+      - name: buck2 is the pinned release
+        run: test "$(sha256sum buck2.zst)" = "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89  buck2.zst"
+      - name: Decompress buck2
+        run: zstd --decompress --quiet buck2.zst -o buck2
+      - name: Make buck2 executable
+        run: chmod +x buck2
+
+      # The stage tool is built on the runner before the farm is joined: it is what writes the farm's configuration.
+      - name: The stage tool
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out "$RUNNER_TEMP/stage" //tools/stage:stage
+
+      - name: Stop the buck2 of the local build
+        run: ./buck2 kill
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.FARM_CONNECT_REPO }}
+          ref: ${{ vars.FARM_CONNECT_REF }}
+          path: farm-action
+          sparse-checkout: .github/actions/farm-connect
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: the action that joins the farm is at the commit the variable names
+        run: '"$RUNNER_TEMP/stage" action-ref --dir farm-action --ref "$CONNECT_REF"'
+
+      - name: connect to the farm (linux and macOS workers)
+        uses: ./farm-action/.github/actions/farm-connect
+        with:
+          ts-client-id: ${{ vars.TS_CLIENT_ID }}
+          ts-audience: ${{ vars.TS_AUDIENCE }}
+          farm-address: ${{ vars.FARM_ADDRESS }}
+          farm-instance: ${{ vars.FARM_INSTANCE }}
+          farm-properties: ${{ vars.FARM_LINUX_X86_64_PROPERTIES }}
+          darwin-properties: ${{ vars.FARM_DARWIN_ARM64_PROPERTIES }}
+          darwin-macos-hosts: ${{ vars.FARM_DARWIN_MACOS_HOSTS }}
+          tls: ${{ vars.FARM_TLS || 'false' }}
+
+      # Every day, and by hand: the tests take the packages their pins name.
+      - name: The blackbox-scheduled tests, run on the farm with their pins
+        if: ${{ inputs.number == '' }}
+        run: '"$RUNNER_TEMP/stage" blackbox --root "$GITHUB_WORKSPACE" --buck2 "$GITHUB_WORKSPACE/buck2" --farm-config "$HOME/.buckconfig.d/farm.buckconfig" --summary "$GITHUB_STEP_SUMMARY"'
+
+      # After a release: the files it published, from the calling run, and the macOS command line of the release as the candidate.
+      - name: The files the release published
+        if: ${{ inputs.number != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.dist }}
+          path: dist
+      - name: The blackbox-scheduled tests, run on the farm with the release's macOS command line
+        if: ${{ inputs.number != '' }}
+        run: '"$RUNNER_TEMP/stage" blackbox --root "$GITHUB_WORKSPACE" --buck2 "$GITHUB_WORKSPACE/buck2" --farm-config "$HOME/.buckconfig.d/farm.buckconfig" --summary "$GITHUB_STEP_SUMMARY" --candidate "buildrules_cli_macos_arm64=dist/buildrules-cli-$NUMBER-macos-arm64.tar.gz" --release-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$NUMBER"'

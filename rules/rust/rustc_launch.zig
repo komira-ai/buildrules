@@ -6,7 +6,7 @@
 //! remapped to `.`, `-C linker-features=-lld` (since 1.90 rustc links x86_64 linux with its
 //! own rust-lld unless told not to; older compilers do not know the option, so it is passed only when
 //! `<sysroot>/.rustc_version`, written by the sysroot action, names 1.90 or newer) and `-C linker=<scratch>/cc/cc`. The environment is
-//! rebuilt from nothing (plus `CARGO_*`, `OUT_DIR` and `BR_PASSTHROUGH` names, see `passThrough`): an empty PATH, and HOME, TMPDIR and the zig caches private to the
+//! rebuilt from nothing (plus `CARGO_*`, `CARGO` made absolute, `OUT_DIR`, `CLIPPY_CONF_DIR` and `BR_PASSTHROUGH` names, see `passThrough`): an empty PATH, and HOME, TMPDIR and the zig caches private to the
 //! action. Nothing is searched for on the worker.
 //!
 //! The linker is this same program under the name `cc` (a symlink in the action's scratch
@@ -15,6 +15,9 @@
 //! because zig's C runtime objects record the directory they were built in. Under the names `c++`, `ar` and
 //! `ranlib` it is the C++ driver, the archiver and the archive indexer of a build script's `cc` crate
 //! (`zig c++`, `zig ar`, `zig ranlib`), so a build script sees one pinned toolchain and no host cc.
+//! A static link (`-static`, `-static-pie`: what rustc passes for `-C target-feature=+crt-static`) for a glibc target is refused with
+//! status 2, naming the flag, also when rustc passed it in a response file (`@<path>`): zig cannot link glibc statically and would give a
+//! dynamically linked program (see `staticGlibcRefusal`).
 //! A compile step also gets `-ffile-prefix-map=<execution root>=.` (no worker path in an object) and
 //! `-fno-sanitize=undefined` (zig's default UBSan-trap instrumentation is not what a C library's authors tested).
 //!
@@ -50,10 +53,16 @@ fn privateEnv(a: std.mem.Allocator, dir: []const u8) !std.process.EnvMap {
 }
 
 /// The environment a crate sees at compile time comes from the action, not the worker: `CARGO_*` (package
-/// metadata for `env!`), `OUT_DIR` (build-script output) and every name listed in `BR_PASSTHROUGH` (colon
-/// separated; a build script's `rustc-env` directives). Nothing else crosses.
-fn passThrough(a: std.mem.Allocator, env: *std.process.EnvMap) !void {
+/// metadata for `env!`), `CARGO` (the pinned cargo, made absolute), `OUT_DIR` (build-script output), `CLIPPY_CONF_DIR`
+/// and every name listed in `BR_PASSTHROUGH` (colon separated; a build script's `rustc-env` directives). Nothing else crosses.
+fn passThrough(a: std.mem.Allocator, cwd: []const u8, env: *std.process.EnvMap) !void {
     var mine = try std.process.getEnvMap(a);
+    try passFrom(a, &mine, cwd, env);
+}
+
+/// `passThrough` from the variables `mine`. `CARGO` (the pinned cargo, cargo_unit.bzl) crosses too, made absolute against `cwd`, the
+/// execution root: cargo's own value is an absolute path, and a test that runs it does so from its package directory.
+pub fn passFrom(a: std.mem.Allocator, mine: *const std.process.EnvMap, cwd: []const u8, env: *std.process.EnvMap) !void {
     const extra = mine.get("BR_PASSTHROUGH") orelse "";
     var it = mine.iterator();
     while (it.next()) |kv| {
@@ -66,6 +75,8 @@ fn passThrough(a: std.mem.Allocator, env: *std.process.EnvMap) !void {
         }
         if (keep) try env.put(kv.key_ptr.*, kv.value_ptr.*);
     }
+    const cargo = mine.get("CARGO") orelse "";
+    if (cargo.len > 0) try env.put("CARGO", if (std.fs.path.isAbsolute(cargo)) cargo else try std.fs.path.join(a, &.{ cwd, cargo }));
 }
 
 fn shim(a: std.mem.Allocator, args: []const []const u8, tool: []const u8) noreturn {
@@ -83,9 +94,10 @@ fn shim(a: std.mem.Allocator, args: []const []const u8, tool: []const u8) noretu
         argv.append(a, tool) catch die("oom", .{});
     } else {
         // `cc` and `c++`: a compile (-c, -S, -E) gets the reproducibility flags, a link gets --strip-debug.
-        var compile = false;
-        for (args[1..]) |x| {
-            if (std.mem.eql(u8, x, "-c") or std.mem.eql(u8, x, "-S") or std.mem.eql(u8, x, "-E")) compile = true;
+        const compile = isCompile(args[1..]);
+        if (!compile) {
+            const link = withResponseFiles(a, std.fs.cwd(), args[1..]) catch die("oom", .{});
+            if (staticGlibcRefusal(a, target, link) catch die("oom", .{})) |m| die("{s}", .{m});
         }
         argv.appendSlice(a, &.{ tool, "-target", target }) catch die("oom", .{});
         if (compile) {
@@ -95,24 +107,74 @@ fn shim(a: std.mem.Allocator, args: []const []const u8, tool: []const u8) noretu
             argv.append(a, "-Wl,--strip-debug") catch die("oom", .{});
         }
     }
-    // The target is the one in cc.cfg (the zig spelling of the cargo triple, with the glibc floor). The `cc` crate
-    // names the cargo triple (`--target=x86_64-unknown-linux-gnu`) and zig cannot parse that spelling: drop it.
-    var skip_next = false;
-    for (args[1..]) |x| {
-        if (skip_next) {
-            skip_next = false;
-            continue;
-        }
-        if (std.mem.startsWith(u8, x, "--target=")) continue;
-        if (std.mem.eql(u8, x, "-target") or std.mem.eql(u8, x, "--target")) {
-            skip_next = true;
-            continue;
-        }
-        argv.append(a, x) catch die("oom", .{});
-    }
+    passArgs(a, args[1..], !(std.mem.eql(u8, tool, "ar") or std.mem.eql(u8, tool, "ranlib")), &argv) catch die("oom", .{});
     var env = privateEnv(a, cache) catch die("oom", .{});
     const e = std.process.execve(a, argv.items, &env);
     die("cannot run zig: {s}", .{@errorName(e)});
+}
+
+/// Whether a call of the C driver compiles (`-c`, `-S`, `-E`) rather than links.
+pub fn isCompile(args: []const []const u8) bool {
+    for (args) |x| {
+        if (std.mem.eql(u8, x, "-c") or std.mem.eql(u8, x, "-S") or std.mem.eql(u8, x, "-E")) return true;
+    }
+    return false;
+}
+
+/// `args` with the arguments of each response file (`@<path>`, read from `dir`) after it, one per line: rustc hands the linker its arguments
+/// in such a file when the command line is too long, and a static link in it is refused like one on the command line. The `@<path>` itself
+/// stays; a file that cannot be read adds nothing (zig reports it when it runs).
+pub fn withResponseFiles(a: std.mem.Allocator, dir: std.fs.Dir, args: []const []const u8) ![]const []const u8 {
+    var out = std.ArrayList([]const u8).empty;
+    for (args) |x| {
+        try out.append(a, x);
+        if (x.len < 2 or x[0] != '@') continue;
+        const text = dir.readFileAlloc(a, x[1..], 1 << 26) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            else => continue,
+        };
+        var it = std.mem.splitScalar(u8, text, '\n');
+        while (it.next()) |l| try out.append(a, l);
+    }
+    return out.items;
+}
+
+/// The refusal of a static link (`-static` or `-static-pie`, which rustc passes for `-C target-feature=+crt-static`) for a glibc target
+/// (`target` is the zig spelling, `x86_64-linux-gnu.2.34`), or null for any other link. `zig cc` cannot link glibc statically: given
+/// either flag it links a dynamically linked program and succeeds, so the link is refused, naming the flag, before zig runs. A target
+/// with another C library (`-musl`) links statically and is not refused; a compile (`args` holding `-c`, `-S` or `-E`) is the caller's to leave out.
+pub fn staticGlibcRefusal(a: std.mem.Allocator, target: []const u8, args: []const []const u8) !?[]const u8 {
+    if (std.mem.indexOf(u8, target, "-gnu") == null) return null;
+    for (args) |x| {
+        if (std.mem.eql(u8, x, "-static") or std.mem.eql(u8, x, "-static-pie")) {
+            return try std.fmt.allocPrint(a, "a static link ({s}, which rustc passes for -C target-feature=+crt-static) for the glibc target {s} is refused: " ++
+                "zig cc cannot link glibc statically, and the link would succeed with a dynamically linked program. Build without +crt-static.", .{ x, target });
+        }
+    }
+    return null;
+}
+
+/// The arguments a shim was called with, as zig takes them, appended to `out`. The target is the one in cc.cfg (the zig spelling of the cargo
+/// triple, with the glibc floor): the `cc` crate names the cargo triple (`--target=x86_64-unknown-linux-gnu`, `-target <triple>`) and zig cannot
+/// parse that spelling, so it is dropped. For the C driver (`driver`: `cc` and `c++`), gcc's `-u <symbol>` (rustc links a binary built with
+/// `-C instrument-coverage` with `-u __llvm_profile_runtime`) becomes `-Wl,-u,<symbol>`: `zig cc` does not know `-u` and would take the symbol
+/// for an input file.
+pub fn passArgs(a: std.mem.Allocator, args: []const []const u8, driver: bool, out: *std.ArrayList([]const u8)) !void {
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const x = args[i];
+        if (std.mem.startsWith(u8, x, "--target=")) continue;
+        if (std.mem.eql(u8, x, "-target") or std.mem.eql(u8, x, "--target")) {
+            i += 1;
+            continue;
+        }
+        if (driver and std.mem.eql(u8, x, "-u") and i + 1 < args.len) {
+            try out.append(a, try std.fmt.allocPrint(a, "-Wl,-u,{s}", .{args[i + 1]}));
+            i += 1;
+            continue;
+        }
+        try out.append(a, x);
+    }
 }
 
 /// The same program under the name `rustc` (a symlink beside `rustc.cfg`: sysroot, zig directory, cc target, one per
@@ -213,7 +275,7 @@ fn launchWith(a: std.mem.Allocator, sysroot_arg: []const u8, zig_arg: []const u8
 
     var env = try privateEnv(a, priv);
     if (driver.len > 0) try env.put("LD_LIBRARY_PATH", try std.fs.path.join(a, &.{ sysroot, "lib" }));
-    try passThrough(a, &env);
+    try passThrough(a, cwd, &env);
     var args_rest = rest;
     if (rest.len >= 2 and std.mem.eql(u8, rest[0], "--br-run")) {
         try applyBuildScript(a, cwd, rest[1], &argv, &env);
@@ -242,4 +304,66 @@ pub fn main() !void {
     if (std.mem.eql(u8, std.fs.path.basename(args[0]), "rustc")) std.process.exit(try rustcShim(a, args));
     const code = try launch(a, args);
     std.process.exit(code);
+}
+
+test "a shim drops the cargo triple and gives zig cc gcc's -u as a linker option" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const x = arena.allocator();
+    var cc = std.ArrayList([]const u8).empty;
+    try passArgs(x, &.{ "--target=x86_64-unknown-linux-gnu", "-o", "out", "-target", "x86_64-unknown-linux-gnu", "-u", "__llvm_profile_runtime", "a.o", "--target", "t", "-u" }, true, &cc);
+    try std.testing.expectEqual(@as(usize, 5), cc.items.len);
+    const want = [_][]const u8{ "-o", "out", "-Wl,-u,__llvm_profile_runtime", "a.o", "-u" };
+    for (want, cc.items) |w, g| try std.testing.expectEqualStrings(w, g);
+    // `ar` and `ranlib` are not the C driver: `-u` is theirs to read.
+    var ar = std.ArrayList([]const u8).empty;
+    try passArgs(x, &.{ "-u", "lib.a", "--target=t" }, false, &ar);
+    try std.testing.expectEqual(@as(usize, 2), ar.items.len);
+    try std.testing.expectEqualStrings("-u", ar.items[0]);
+    try std.testing.expectEqualStrings("lib.a", ar.items[1]);
+    // Every allocation that fails is an error, not a half-made command line.
+    var buf: [0]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    var none = std.ArrayList([]const u8).empty;
+    try std.testing.expectError(error.OutOfMemory, passArgs(fba.allocator(), &.{"a.o"}, true, &none));
+    try std.testing.expectError(error.OutOfMemory, passArgs(fba.allocator(), &.{ "-u", "s" }, true, &none));
+}
+
+test "the variables a compile sees: CARGO_*, OUT_DIR, CLIPPY_CONF_DIR, the BR_PASSTHROUGH names, and CARGO made absolute" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const x = arena.allocator();
+    const Case = struct { given: []const [2][]const u8, want: []const [2][]const u8 };
+    const cases = [_]Case{
+        // CARGO relative to the execution root is made absolute; HOME and BR_PASSTHROUGH itself do not cross (an empty name in the list matches nothing).
+        .{
+            .given = &.{ .{ "CARGO", "buck-out/cargo/bin/cargo" }, .{ "CARGO_PKG_NAME", "hook" }, .{ "OUT_DIR", "o" }, .{ "CLIPPY_CONF_DIR", "c" }, .{ "RUSTC_BOOTSTRAP", "1" }, .{ "BR_PASSTHROUGH", "::RUSTC_BOOTSTRAP" }, .{ "HOME", "elsewhere" } },
+            .want = &.{ .{ "CARGO", "/root/buck-out/cargo/bin/cargo" }, .{ "CARGO_PKG_NAME", "hook" }, .{ "OUT_DIR", "o" }, .{ "CLIPPY_CONF_DIR", "c" }, .{ "RUSTC_BOOTSTRAP", "1" } },
+        },
+        // An absolute CARGO is kept as it is; an empty or absent one is not set.
+        .{ .given = &.{.{ "CARGO", "/opt/cargo/bin/cargo" }}, .want = &.{.{ "CARGO", "/opt/cargo/bin/cargo" }} },
+        .{ .given = &.{.{ "CARGO", "" }}, .want = &.{} },
+        .{ .given = &.{}, .want = &.{} },
+    };
+    for (cases) |c| {
+        var mine = std.process.EnvMap.init(x);
+        for (c.given) |kv| try mine.put(kv[0], kv[1]);
+        var env = std.process.EnvMap.init(x);
+        try passFrom(x, &mine, "/root", &env);
+        try std.testing.expectEqual(c.want.len, env.count());
+        for (c.want) |kv| try std.testing.expectEqualStrings(kv[1], env.get(kv[0]) orelse "(not set)");
+    }
+
+    // Every allocation that fails is an error, not a half-made environment: a kept variable, an absolute CARGO, and the join that makes one absolute.
+    var buf: [0]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    for ([_][]const u8{ "OUT_DIR", "CARGO" }) |name| {
+        for ([_][]const u8{ "/abs", "rel" }) |value| {
+            var mine = std.process.EnvMap.init(x);
+            try mine.put(name, value);
+            var env = std.process.EnvMap.init(fba.allocator());
+            try std.testing.expectError(error.OutOfMemory, passFrom(fba.allocator(), &mine, "/root", &env));
+        }
+    }
 }

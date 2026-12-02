@@ -16,11 +16,17 @@ RustToolchainInfo = provider(fields = {
     "launcher": provider_field(typing.Any),
     # bs_runner: runs a build script (decision.md 6.1).
     "bs_runner": provider_field(typing.Any),
+    # Directory: bin/cargo, the pinned cargo of the same version. A unit is compiled with `CARGO` naming it, as cargo sets it for every crate it compiles,
+    # and a test runs with it (cargo_unit.bzl); no compile reads it.
+    "cargo": provider_field(typing.Any),
     # A file that exists only if the sysroot's `rustc --version` is the pinned line.
     "version_ok": provider_field(typing.Any),
     "version": provider_field(str),
     # Directory: bin/clippy-driver. It runs against `sysroot` (the launcher points LD_LIBRARY_PATH at its lib/).
     "clippy": provider_field(typing.Any),
+    # Directory: bin/rustfmt, or None when the version pins no rustfmt (a version of buildrules-pins.toml). It runs against `sysroot` too: `:fmt`
+    # (rules/rust/fmt.bzl) points LD_LIBRARY_PATH at its lib/.
+    "rustfmt": provider_field(typing.Any, default = None),
 })
 
 RustCrateInfo = provider(fields = {
@@ -33,6 +39,13 @@ RustCrateInfo = provider(fields = {
     # Native archives (`native_deps` of this crate and of everything it depends on, each once): a binary or a test links them
     # after its rlibs. A list of artifacts, never a tset (see the header).
     "natives": provider_field(list, default = []),
+    # The BuildScriptInfo of the build-script run this unit was compiled with (its OUT_DIR, rustc_args, rustc_env), or None. For a registry crate
+    # it is the only way to know the run exists: an override that drops a crate's build script drops the run's target with it.
+    "build_script": provider_field(typing.Any, default = None),
+    # A registry crate's unpacked (and patched) sources, its `crate_src` (whose target the generated package does not make visible), or None.
+    "src": provider_field(typing.Any, default = None),
+    # The paths (from the cell root) of the files its sources read that are not its `srcs` (`extra_srcs`: a `#[path]` module, an `include_str!`).
+    "extra_srcs": provider_field(list, default = []),
 })
 
 # A run of a build script: one directory holding OUT_DIR/, rustc_args (an argument file, one
@@ -45,6 +58,8 @@ BuildScriptInfo = provider(fields = {
     "manifest": provider_field(typing.Any, default = None),
     # The package files the run read (a dependent's DEP_* paths may point into them).
     "files": provider_field(list, default = []),
+    # The run's own target name (the unit id with `_` for `:`), which names its directory among the code-intelligence inputs.
+    "unit": provider_field(str, default = ""),
 })
 
 # A rust_test: the `.passed` marker its run writes. Only a passing run writes it.
@@ -67,6 +82,16 @@ TestUnitInfo = provider(fields = {
     # True when the unit is a `buck2 test` target as well (a `check run` of the same binary, no marker).
     "cli": provider_field(bool, default = False),
     "labels": provider_field(list, default = []),
+    # The package's binaries the test runs (CARGO_BIN_EXE_<name>): for a coverage run, the other instrumented programs whose profiles it writes.
+    "bins": provider_field(list, default = []),
+})
+
+# The run of an instrumented test (test_run.bzl `cov_run`): the directory of the `.profraw` files it and the programs it started wrote, and the
+# instrumented programs those profiles are of (the test binary first). A member's `:coverage` (coverage.bzl) reads them with llvm-cov.
+RustCovRunInfo = provider(fields = {
+    "profiles": provider_field(typing.Any),
+    "objects": provider_field(list),
+    "marker": provider_field(typing.Any),
 })
 
 # The ISA level the execution platform of a rule reports (rules/rust/exec_isa.bzl): "x86-64" when it has none.
