@@ -1,0 +1,5 @@
+fence 5 sh
+|echo one
+|echo two
+|
+|## Not a heading: still code

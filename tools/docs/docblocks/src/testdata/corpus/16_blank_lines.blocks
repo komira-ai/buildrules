@@ -1,0 +1,10 @@
+fence 3 sh
+|first
+|
+|  indented after a blank
+|
+|last
+fence 13 sh
+|one
+|
+|two

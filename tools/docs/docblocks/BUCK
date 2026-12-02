@@ -1,7 +1,8 @@
 # tools/docs/docblocks: the docs tool that reads the doc blocks of a package's sources (tools/docs/README.md). So far its skeleton: the flag
 # parser, the refusal report (src/report.zig: JSON of file, line, code and message, sorted, exit 1 when it holds a refusal) and the verbs
 # `manifest`, `links` and `run`, which exit 2 as not implemented, and `selftest-refuse`, which writes one fixed refusal for the tests; and
-# the reader of docs.toml (src/toml.zig) over the TOML parser of engine/toml, which no verb calls yet.
+# the fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig), and the reader of docs.toml (src/toml.zig) over
+# the TOML parser of engine/toml, neither of which a verb calls yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
@@ -10,6 +11,10 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = ["src/cli.zig", "src/report.zig"]
+
+# The fence reader: where the fences of a page are (fence.zig), what an info string says (info.zig), the blocks and refusals of a page
+# (page.zig).
+_READER = ["src/fence.zig", "src/info.zig", "src/page.zig"]
 
 _TOML = "//engine/toml:toml"
 
@@ -33,6 +38,35 @@ zig_test(
     zig = _ZIG,
 )
 
+# fence_in_list_and_quote_found, line_of_fence_is_page_line, fences_equal_cmark_gfm_code_blocks over the 20 pages of
+# src/testdata/corpus, and the table of pages that reaches every rule of fence.zig.
+zig_test(
+    name = "fence_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fence_test.zig",
+    imports = ["src/fence.zig"] + glob(["src/testdata/corpus/*"]),
+    zig = _ZIG,
+)
+
+# The info-string grammar: what parses, each refusal and its message, the near misses, the bounds of each value.
+zig_test(
+    name = "info_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/info_test.zig",
+    imports = ["src/info.zig"],
+    zig = _ZIG,
+)
+
+# A fixture per refusal code (src/testdata/refuse), output_stderr_fence_attached, empty_output_fence_means_no_output,
+# attrs_survive_raw_text, line_of_fence_is_page_line.
+zig_test(
+    name = "page_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/page_test.zig",
+    imports = _READER + ["src/report.zig"] + glob(["src/testdata/refuse/*"]),
+    zig = _ZIG,
+)
+
 # toml_every_code_has_a_fixture, the fixtures of testdata/toml/refused against their expect.json, tierstore's docs.toml against tree.txt
 # and in another order (toml_tables_in_another_order_same_tree), toml_deep_nesting_refused, toml_big_file_ok,
 # toml_every_prefix_terminates, the code of every class of the parser, dates wherever they stand, and every allocation failing.
@@ -52,7 +86,7 @@ zig_exe(
     src = "src/main.zig",
     imports = _SRCS,
     zig = _ZIG,
-    unit_tests = [":cli_unit", ":report_unit", ":toml_unit", "buildrules//rules/pins:zig_next_version"],
+    unit_tests = [":cli_unit", ":fence_unit", ":info_unit", ":page_unit", ":report_unit", ":toml_unit", "buildrules//rules/pins:zig_next_version"],
     visibility = ["PUBLIC"],
 )
 
@@ -70,8 +104,8 @@ zig_test(
 # The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
 # is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it.
 zig_coverage(
-    test_targets = [":cli_unit", ":report_unit", ":toml_unit"],
-    expect = ["tools/docs/docblocks/" + f for f in _SRCS + ["src/toml.zig"]],
+    test_targets = [":cli_unit", ":fence_unit", ":info_unit", ":page_unit", ":report_unit", ":toml_unit"],
+    expect = ["tools/docs/docblocks/" + f for f in _SRCS + _READER + ["src/toml.zig"]],
 )
 
 scrub_files()

@@ -1,0 +1,13 @@
+fence 3 sh no_run
+|cargo build
+fence 7 sh ignore (needs a network connection)
+|curl https://example.com
+fence 11 sh exit=2 group=setup
+|false
+fence 15 sh group=setup file=config/app.toml
+|key = 1
+fence 19 mojo module
+|def main():
+|    pass
+fence 24 sh
+|spaced

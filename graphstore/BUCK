@@ -8,6 +8,7 @@ load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _SRCS = [
+    "compact.zig",
     "head.zig",
     "http_store.zig",
     "keys.zig",
@@ -30,6 +31,8 @@ _BUCK2_SRCS = [
 # What the tests read besides the library: the shared test kits, the golden fixtures and the documents (their worked examples).
 _TEST_INPUTS = [
     "buck2_testkit.zig",
+    "compact_testkit.zig",
+    "docs/compaction.md",
     "docs/manifest-and-head.md",
     "docs/table-format.md",
     "graph_testkit.zig",
@@ -68,12 +71,27 @@ _GRAPH_TESTS = {
     "unknown_field_ignored_unknown_version_refused": "manifest_compat_test.zig",
 }
 
+# The compaction's (compact.zig, docs/compaction.md):
+_COMPACT_TESTS = {
+    "compaction_drops_shadowed_row_when_no_trunk_needs_it": "compact_drops_shadowed_test.zig",
+    "compaction_errors_propagate": "compact_failure_paths_test.zig",
+    "compaction_keeps_row_visible_to_retained_trunk": "compact_keeps_retained_test.zig",
+    "job_id_is_digest_of_input_list": "compact_job_id_test.zig",
+    "job_spec_has_id_argv_and_input_tables": "compact_job_spec_test.zig",
+    "leveled_levels_stay_non_overlapping": "compact_levels_test.zig",
+    "plan_triggers_by_count": "compact_plan_test.zig",
+    "read_during_merge_equals_read_after_cut": "compact_read_during_merge_test.zig",
+    "tombstone_survives_until_bottom_level": "compact_tombstone_test.zig",
+    "two_compactors_same_input_same_bytes": "compact_two_compactors_test.zig",
+}
+
 # The build graph tables' (producer, verifier, command):
 _BUCK2_TESTS = {
     "buck2_graph_errors_propagate": "buck2_graph_failures_test.zig",
     "delta_layered_equals_scratch": "delta_layered_test.zig",
     "deps_rdeps_owner_match_uquery": "verify_match_test.zig",
     "graph_command": "graph_cmd_test.zig",
+    "graph_compact_command": "graph_compact_cmd_test.zig",
     "graph_table_rows": "graph_rows_test.zig",
     "h64_collision_fails_the_write": "hash_collision_test.zig",
     "producer_is_deterministic": "producer_determinism_test.zig",
@@ -90,7 +108,7 @@ _BUCK2_TESTS = {
         imports = _SRCS + _BUCK2_SRCS + _TEST_INPUTS,
         zig = "buildrules//rules/pins:zig_next",
     )
-    for name, src in dict(_TESTS, **dict(_GRAPH_TESTS, **_BUCK2_TESTS)).items()
+    for name, src in dict(_TESTS, **dict(_GRAPH_TESTS, **dict(_COMPACT_TESTS, **_BUCK2_TESTS))).items()
 ]
 
 # Every test file in one program (all_test.zig says why): the coverage is measured on it.
@@ -98,7 +116,7 @@ zig_test(
     name = "all_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "all_test.zig",
-    imports = _SRCS + _BUCK2_SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values() + _BUCK2_TESTS.values(),
+    imports = _SRCS + _BUCK2_SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values() + _COMPACT_TESTS.values() + _BUCK2_TESTS.values(),
     zig = "buildrules//rules/pins:zig_next",
 )
 
@@ -118,12 +136,12 @@ zig_module(
     visibility = ["PUBLIC"],
 )
 
-# The graph library (it re-exports `table`, so a user of both has one copy of the format), welded to its tests.
+# The graph library (it re-exports `table`, so a user of both has one copy of the format) and its compaction, welded to their tests.
 zig_module(
     name = "graph",
     src = "graph.zig",
     imports = _SRCS,
-    unit_tests = [":" + name for name in _GRAPH_TESTS] + [":all_unit"],
+    unit_tests = [":" + name for name in _GRAPH_TESTS] + [":" + name for name in _COMPACT_TESTS] + [":all_unit"],
     visibility = ["PUBLIC"],
 )
 

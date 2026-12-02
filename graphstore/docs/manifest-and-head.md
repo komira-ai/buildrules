@@ -14,11 +14,13 @@ manifest lists. It never lists a bucket and calls no other service. The code is 
 
 | key | object | written by | changes |
 |---|---|---|---|
-| `graph/<space>/m/<sha256>` | the manifest whose bytes have that SHA-256 (64 lowercase hex digits) | the landing worker, once per trunk commit | never (create-only) |
+| `graph/<space>/m/<sha256>` | the manifest whose bytes have that SHA-256 (64 lowercase hex digits) | the landing worker, once per trunk commit; the compaction job | never (create-only) |
 | `graph/<space>/head` | the head pointer | the landing worker | forward, one trunk at a time |
 | the `key` of each table of a manifest (for example `cas/l/<sha256>`) | a `.tbl` file | the landing worker and the compaction job | never (create-only) |
+| `graph/<space>/compacted/<job id>` | the result of a compaction job ([compaction.md](compaction.md)) | the compaction job | never (create-only) |
 
-Every CLI reads; only the landing worker writes a manifest or the head. `<space>` is a name: 1 to 64 ASCII letters, digits, `-`, `_` and
+Every CLI reads; only the landing worker moves the head. A manifest is written by the landing worker, once per trunk commit, and by the
+compaction job, which writes a replacement manifest for the trunk it compacted ([compaction.md](compaction.md)). `<space>` is a name: 1 to 64 ASCII letters, digits, `-`, `_` and
 `.`, not starting with `.`. A key is at most 512 bytes of `/`-separated segments; a segment is not empty, does not start with `.`, and is made
 of ASCII letters, digits, `-`, `_` and `.`, so a key is never absolute, never has `..`, and needs no escaping in a URL.
 
