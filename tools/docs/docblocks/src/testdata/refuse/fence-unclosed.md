@@ -1,8 +1,8 @@
 # fence-unclosed
 
-> ```sh
+> ```shell
 > echo in a quote
 the quote ends here, and the fence with it
 
-```sh
+```shell
 echo to the end of the page

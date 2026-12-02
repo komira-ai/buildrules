@@ -1,17 +1,17 @@
 # fence-group-single
 
-```sh group=pair
+```shell group=pair
 one of two
 ```
 
-```sh group=alone
+```shell group=alone
 alone
 ```
 
-```sh group=pair
+```shell group=pair
 two of two
 ```
 
-```sh group=Pair
+```shell group=Pair
 another case is another group
 ```

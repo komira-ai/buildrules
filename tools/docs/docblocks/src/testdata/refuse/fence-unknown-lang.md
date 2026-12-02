@@ -4,15 +4,15 @@
 not in the table
 ```
 
-```Sh
+```Shell
 another case
 ```
 
-```.sh
+```.shell
 a dot
 ```
 
-```sh,no_run
+```shell,no_run
 a comma
 ```
 

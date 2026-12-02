@@ -1,29 +1,29 @@
 # fence-ignore-reason
 
-```sh ignore
+```shell ignore
 no reason
 ```
 
-```sh ignore (short)
+```shell ignore (short)
 too short
 ```
 
-```sh ignore (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)
+```shell ignore (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)
 too long
 ```
 
-```sh ignore(needs network)
+```shell ignore(needs network)
 no space
 ```
 
-```sh ignore (never closed
+```shell ignore (never closed
 open
 ```
 
-```sh ignore (a (nested) reason)
+```shell ignore (a (nested) reason)
 nested
 ```
 
-```sh ignore (needs a network)x
+```shell ignore (needs a network)x
 no space after
 ```

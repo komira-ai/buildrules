@@ -1,21 +1,21 @@
 # fence-file-path
 
-```sh file
+```shell file
 no value
 ```
 
-```sh file=
+```shell file=
 empty
 ```
 
-```sh file=/etc/app.toml
+```shell file=/etc/app.toml
 absolute
 ```
 
-```sh file=../app.toml
+```shell file=../app.toml
 leaves the directory
 ```
 
-```sh file=conf/../../app.toml
+```shell file=conf/../../app.toml
 leaves it on the way
 ```

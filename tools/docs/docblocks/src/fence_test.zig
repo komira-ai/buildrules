@@ -218,11 +218,11 @@ test "after names the block whose closing fence is the last line that is not bla
 test "the info string and the text are the page's bytes" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const page = "```sh  ignore (a reason here)\nx\n```\n";
+    const page = "```shell  ignore (a reason here)\nx\n```\n";
     const fs = try fence.find(arena.allocator(), page);
-    try t.expectEqualStrings("sh  ignore (a reason here)", fs[0].info);
+    try t.expectEqualStrings("shell  ignore (a reason here)", fs[0].info);
     try t.expectEqual(@intFromPtr(page.ptr) + 3, @intFromPtr(fs[0].info.ptr));
-    try t.expectEqual(@intFromPtr(page.ptr) + 30, @intFromPtr(fs[0].body[0].text.ptr));
+    try t.expectEqual(@intFromPtr(page.ptr) + 33, @intFromPtr(fs[0].body[0].text.ptr));
 }
 
 test "isSpace and strip are CommonMark's whitespace" {

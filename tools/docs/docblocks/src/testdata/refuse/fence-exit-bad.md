@@ -1,29 +1,29 @@
 # fence-exit-bad
 
-```sh exit
+```shell exit
 no value
 ```
 
-```sh exit=
+```shell exit=
 empty
 ```
 
-```sh exit=256
+```shell exit=256
 too big
 ```
 
-```sh exit=01
+```shell exit=01
 leading zero
 ```
 
-```sh exit=-1
+```shell exit=-1
 a sign
 ```
 
-```sh exit=1x
+```shell exit=1x
 not a number
 ```
 
-```sh exit=1000
+```shell exit=1000
 four digits
 ```

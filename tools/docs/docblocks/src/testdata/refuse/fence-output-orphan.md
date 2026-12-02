@@ -4,7 +4,7 @@
 first on the page
 ```
 
-```sh
+```shell
 echo a
 ```
 
@@ -30,7 +30,7 @@ checked only
 checked only
 ```
 
-```sh ignore (needs a network)
+```shell ignore (needs a network)
 curl example.com
 ```
 
@@ -38,7 +38,7 @@ curl example.com
 ignored
 ```
 
-```sh file=app.toml
+```shell file=app.toml
 key = 1
 ```
 
@@ -46,7 +46,7 @@ key = 1
 written
 ```
 
-```sh
+```shell
 echo twice
 ```
 

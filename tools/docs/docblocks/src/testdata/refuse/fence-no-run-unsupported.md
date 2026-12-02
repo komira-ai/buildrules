@@ -1,7 +1,7 @@
 # fence-no-run-unsupported
 
-```sh no_run
-sh cannot be checked without running
+```shell no_run
+shell cannot be checked without running
 ```
 
 ```mojo no_run

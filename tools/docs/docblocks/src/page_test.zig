@@ -7,9 +7,9 @@ const report = @import("report.zig");
 const info = @import("info.zig");
 const t = std.testing;
 
-/// The runner table of these tests: sh runs and cannot be checked without running, mojo runs and can, text and toml are only shown.
+/// The runner table of these tests: shell runs and cannot be checked without running, mojo runs and can, text and toml are only shown.
 const langs = [_]info.Lang{
-    .{ .name = "sh", .runs = true, .no_run = false },
+    .{ .name = "shell", .runs = true, .no_run = false },
     .{ .name = "mojo", .runs = true, .no_run = true },
     .{ .name = "text", .runs = false, .no_run = false },
     .{ .name = "toml", .runs = false, .no_run = false },
@@ -44,7 +44,7 @@ test "output_stderr_fence_attached" {
     // stderr fence for a second stdout, or left it unattached, fails here.
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const got = try readPage(arena.allocator(), "```sh\necho out; echo err >&2\n```\n\n```output stderr\nerr\n```\n```output\nout\n```\n");
+    const got = try readPage(arena.allocator(), "```shell\necho out; echo err >&2\n```\n\n```output stderr\nerr\n```\n```output\nout\n```\n");
     try t.expectEqual(@as(usize, 0), got.refusals.len);
     try t.expectEqual(@as(usize, 1), got.blocks.len);
     const b = got.blocks[0];
@@ -59,7 +59,7 @@ test "empty_output_fence_means_no_output" {
     // as a fence holding one empty line ("\n").
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const got = try readPage(arena.allocator(), "```sh\ntrue\n```\n```output\n```\n\n```sh\necho\n```\n```output\n\n```\n\n```sh\ntrue\n```\n");
+    const got = try readPage(arena.allocator(), "```shell\ntrue\n```\n```output\n```\n\n```shell\necho\n```\n```output\n\n```\n\n```shell\ntrue\n```\n");
     try t.expectEqual(@as(usize, 0), got.refusals.len);
     try t.expectEqual(@as(usize, 3), got.blocks.len);
     try t.expectEqualStrings("", got.blocks[0].stdout.?.text);
@@ -73,15 +73,15 @@ test "attrs_survive_raw_text" {
     // line, spaces, tabs and the reason of ignore included, never a rewritten or normalised copy.
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const text = "```sh  ignore (needs a network connection)\tgroup=net\ncurl example.com\n```\n\n" ++
+    const text = "```shell  ignore (needs a network connection)\tgroup=net\ncurl example.com\n```\n\n" ++
         "- ```mojo   module\t no_run   \n  def main(): pass\n  ```\n\n" ++
-        "> ```sh exit=3 group=net file=conf/app.toml\n> false\n> ```\n";
+        "> ```shell exit=3 group=net file=conf/app.toml\n> false\n> ```\n";
     const got = try readPage(arena.allocator(), text);
     try t.expectEqual(@as(usize, 0), got.refusals.len);
     const want = [_][]const u8{
-        "sh  ignore (needs a network connection)\tgroup=net",
+        "shell  ignore (needs a network connection)\tgroup=net",
         "mojo   module\t no_run",
-        "sh exit=3 group=net file=conf/app.toml",
+        "shell exit=3 group=net file=conf/app.toml",
     };
     try t.expectEqual(want.len, got.blocks.len);
     for (got.blocks, want) |b, w| {
@@ -101,7 +101,7 @@ test "line_of_fence_is_page_line" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const got = try readPage(a, "# t\r\n\r\n```sh\r\ntrue\r\n```\r\n\r> ```nope\r> x\r> ```\r\n- a\n\n  ```sh exit=1\n  false\n  ```\n```output\n```\n");
+    const got = try readPage(a, "# t\r\n\r\n```shell\r\ntrue\r\n```\r\n\r> ```nope\r> x\r> ```\r\n- a\n\n  ```shell exit=1\n  false\n  ```\n```output\n```\n");
     try t.expectEqual(@as(usize, 2), got.blocks.len);
     try t.expectEqual(@as(u32, 3), got.blocks[0].line);
     try t.expectEqual(@as(u32, 12), got.blocks[1].line);
@@ -115,7 +115,7 @@ test "line_of_fence_is_page_line" {
 test "blocks keep their language, attributes and text; a group of two is no refusal" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const got = try readPage(arena.allocator(), "```toml group=g file=a.toml\nk = 1\n```\n\n```sh group=g\ncat a.toml\n```\n```output\nk = 1\n```\n");
+    const got = try readPage(arena.allocator(), "```toml group=g file=a.toml\nk = 1\n```\n\n```shell group=g\ncat a.toml\n```\n```output\nk = 1\n```\n");
     try t.expectEqual(@as(usize, 0), got.refusals.len);
     try t.expectEqual(@as(usize, 2), got.blocks.len);
     try t.expectEqualStrings("toml", got.blocks[0].lang);
@@ -129,11 +129,11 @@ test "an output fence after a refused fence adds no refusal; an unclosed one sti
     defer arena.deinit();
     const a = arena.allocator();
     // A refused language, then its output; a refused output fence, then another.
-    const refused = try readPage(a, "```nope\nx\n```\n```output\nx\n```\n\n```sh\nx\n```\n```output bad\n```\n```output\nx\n```\n");
+    const refused = try readPage(a, "```nope\nx\n```\n```output\nx\n```\n\n```shell\nx\n```\n```output bad\n```\n```output\nx\n```\n");
     try t.expectEqualStrings("p.md:1:fence-unknown-lang: `nope` is not a language of the runner table\n" ++
         "p.md:11:fence-attr-bad: an output fence is ```output (what the block before it prints) or ```output stderr\n", try report.lines(a, refused.refusals));
     try t.expectEqual(@as(?page.Output, null), refused.blocks[0].stdout);
-    const open = try readPage(a, "```sh\necho y\n```\n```output\ny");
+    const open = try readPage(a, "```shell\necho y\n```\n```output\ny");
     try t.expectEqualStrings("p.md:4:fence-unclosed: the fence is never closed: it runs to the end of its container or the page\n", try report.lines(a, open.refusals));
     try t.expectEqualStrings("y\n", open.blocks[0].stdout.?.text);
 }
@@ -143,7 +143,7 @@ test "a group of one is not refused while another fence's info string is" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const got = try readPage(a, "```sh group=g\ntrue\n```\n\n```sh group=g exit=999\nfalse\n```\n");
+    const got = try readPage(a, "```shell group=g\ntrue\n```\n\n```shell group=g exit=999\nfalse\n```\n");
     try t.expectEqualStrings("p.md:5:fence-exit-bad: `exit=999`: write exit=N, N from 0 to 255 in decimal without a leading zero\n", try report.lines(a, got.refusals));
 }
 
@@ -172,5 +172,5 @@ fn failEach(text: []const u8) !void {
 
 test "every allocation that fails is returned as OutOfMemory" {
     inline for (codes) |code| try failEach(@embedFile("testdata/refuse/" ++ code ++ ".md"));
-    try failEach("```sh\necho\n```\n```output\nx\n```\n");
+    try failEach("```shell\necho\n```\n```output\nx\n```\n");
 }

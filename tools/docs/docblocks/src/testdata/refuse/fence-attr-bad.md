@@ -1,34 +1,34 @@
 # fence-attr-bad
 
-```sh verbose
+```shell verbose
 unknown
 ```
 
-```sh no-run
+```shell no-run
 a dash
 ```
 
-```sh noRun
+```shell noRun
 camel case
 ```
 
-```sh Module
+```shell Module
 another case
 ```
 
-```sh module module
+```shell module module
 twice
 ```
 
-```sh no_run=1
+```shell no_run=1
 a value
 ```
 
-```sh group=a/b
+```shell group=a/b
 a slash in a group
 ```
 
-```sh group
+```shell group
 no group name
 ```
 
