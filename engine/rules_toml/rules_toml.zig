@@ -48,7 +48,7 @@ pub const Refusal = struct {
     class: Class = .toml_syntax,
     /// The file the fault is in: the file `load` was handed, or the file of a config read (`Rules.readConfig`).
     file: []const u8 = "",
-    /// The line of the fault, from 1.
+    /// The line of the fault, from 1. For an item of an array, the line of the array's key (the tree holds no line for an item).
     line: u32 = 0,
     /// The key of the fault, dotted from the top of the file (`external_cells.zlib.commit`, `platform_detectors[1].platform`); empty for
     /// a fault of the TOML syntax.

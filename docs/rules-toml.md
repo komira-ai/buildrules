@@ -4,8 +4,11 @@
 and which configuration keys a build can read. It replaces the sections of `.buckconfig`.
 
 The engine reads the file with `engine/rules_toml` (`load.zig`). It refuses a file that has a fault. The error gives the file, the line
-and the key of the fault. This page gives the shape of each key, which `engine/rules_toml` checks. It also gives the meaning of each key.
-The modules of the engine that use a key follow that meaning.
+and the key of the fault. For a fault in an item of an array, the line is the line of the key of the array. For a fault in the TOML syntax,
+the error gives the file and the line only.
+
+This page gives the shape of each key. `engine/rules_toml` checks the shape. This page also gives the meaning of each key. The modules of
+the engine that use a key follow that meaning.
 
 The tests of `engine/rules_toml` read this page. Each `toml` block on this page must load with no error.
 
@@ -27,11 +30,11 @@ The file has these keys at the top level. All of them are optional. The engine r
 | `config` | table of tables | each configuration key: its type, its default and its documentation |
 | `platform_detectors` | array of tables | which platform a package gets, by its path |
 
-TOML puts all keys of the top level before the first table. Thus write `build_file_name`, `globals`, `ignore` and `execution_platforms`
-before `[cells]`.
+Put all keys of the top level before the first table. For example, write `build_file_name`, `globals`, `ignore` and
+`execution_platforms` before `[cells]`.
 
-A name of a cell, an external cell, a cell alias, a platform, a toolchain or a configuration key contains only the letters `A` to `Z` and
-`a` to `z`, the digits, `_` and `-`.
+A name contains only the letters `A` to `Z` and `a` to `z`, the digits, `_` and `-`. This rule applies to the names of cells, external
+cells, cell aliases, platforms, toolchains and configuration keys.
 
 A path is relative to the root of the repository. It uses `/` between its parts. It has no empty part, no `.` part and no `..` part. The
 root of the repository is `.`.
@@ -255,7 +258,7 @@ necessary:
 - `path`: a path. A detector matches each package at this path or below it. The path `.` matches all packages.
 - `platform`: a name in `[platforms]`.
 
-The engine uses the first detector that matches. Thus put the longest paths first.
+The engine uses the first detector that matches. Put the longest paths first.
 
 ```toml
 [platforms]
@@ -279,7 +282,7 @@ Some sections of `.buckconfig` have no equivalent in `RULES.toml`. The engine re
 |---|---|
 | `[buck2]` | It set options of the buck2 program. `RULES.toml` describes the build, not one program that runs it. |
 | `[http]` | It set the HTTP client of buck2. Each download of the engine is a pinned file, and the engine needs no settings to get it. |
-| `[buck2_re_client]` | It told buck2 where to send actions. The client that runs a build makes that choice. The repository does not. |
+| `[buck2_re_client]` | It told buck2 where to send actions. The client that runs a build makes that choice, not the repository. |
 
 Some other sections moved to a different key. The error gives the new key:
 
