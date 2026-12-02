@@ -3,7 +3,7 @@
 # (src/toml.zig) over the TOML parser of engine/toml, and the verb `manifest`, which holds docs.toml to its schema (src/schema.zig) and to
 # the pages on disk (src/manifest.zig, src/pages.zig, src/proto.zig). `links` and `run` exit 2 as not implemented; `selftest-refuse` writes
 # one fixed refusal for the tests. The fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig) is in place, and
-# no verb calls it yet.
+# no verb calls it yet; `manifest` reads the fences it needs with src/pages.zig, a lighter line reader of its own.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")

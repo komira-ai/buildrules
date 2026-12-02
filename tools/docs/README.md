@@ -88,7 +88,9 @@ Holds a `docs.toml` to its schema (`src/schema.zig`) and to the files the build 
    or is excluded.
 4. No page is listed twice.
 5. Each page that is not excluded has one H1, on line 1, no front matter, and no raw HTML but comments, `details`, `summary`, `br` and
-   `kbd` (`src/pages.zig`); each page of a section of `blocks = "run"` holds a block to run.
+   `kbd` (`src/pages.zig`); each page of a section of `blocks = "run"` holds a block to run. `manifest` does not use the fence reader
+   above: `src/pages.zig` reads fences line by line (fences up to three spaces in and indented code, none in list items or quotes), as
+   far as page-h1, page-raw-html and blocks-none need. The `fence-*` codes are not codes of `manifest`; no verb raises them yet.
 6. Bindings both ways: each `[[binding]]` is given as `--bind NAME=KIND`, each `--bind` is a `[[binding]]`, each runner names one.
 7. No page holds `summary` or `skill.use_when` whole, anywhere in its text (white space compared as one space): `docs.toml` is their one home.
 8. The report goes to `--report`. When it holds no refusal, the marker `FILE.sha256` beside it holds the sha256 of the inputs (`docs.toml`,
