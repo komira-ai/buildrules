@@ -1,0 +1,5 @@
+# `//starlark/conformance:coverage_floor` on the farm measured every line and every block of this change: 378/378 lines, 425/425 branches.
+# The branch floor leaves two blocks below that, not more: a GitHub-hosted runner has measured one block fewer than the farm for the same tree
+# in another package (rules/blackbox/coverage_floor.txt).
+lines 100.00
+branches 99.50
