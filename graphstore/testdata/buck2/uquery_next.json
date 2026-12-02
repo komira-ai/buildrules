@@ -1,0 +1,270 @@
+{
+  "buildrules//:VERSION": {
+    "buck.type": "export_file",
+    "buck.deps": [],
+    "buck.package": "buildrules//BUCK",
+    "buck.oncall": null,
+    "name": "VERSION",
+    "src": "buildrules///VERSION",
+    "mode": "reference",
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//graphstore:table": {
+    "buck.type": "zig_module",
+    "buck.deps": [
+      "buildrules//graphstore:key_order_refused"
+    ],
+    "buck.package": "buildrules//graphstore/BUCK",
+    "name": "table",
+    "src": "buildrules//graphstore/table.zig",
+    "imports": [
+      "buildrules//graphstore/keys.zig",
+      "buildrules//graphstore/merge.zig"
+    ],
+    "unit_tests": [
+      "buildrules//graphstore:key_order_refused"
+    ],
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//graphstore:key_order_refused": {
+    "buck.type": "zig_test",
+    "buck.deps": [
+      "buildrules//rules/pins:busybox",
+      "buildrules//rules/pins:zig_next",
+      "buildrules//tools:zig_launch"
+    ],
+    "buck.package": "buildrules//graphstore/BUCK",
+    "name": "key_order_refused",
+    "src": "buildrules//graphstore/key_order_test.zig",
+    "imports": [
+      "buildrules//graphstore/table.zig",
+      "buildrules//graphstore/keys.zig",
+      "buildrules//graphstore/merge.zig",
+      "buildrules//graphstore/testkit.zig",
+      "buildrules//graphstore/testdata"
+    ],
+    "exec_compatible_with": [
+      "buildrules//platforms:linux_x86_64"
+    ],
+    "busybox": "buildrules//rules/pins:busybox",
+    "zig": "buildrules//rules/pins:zig_next",
+    "_launcher": "buildrules//tools:zig_launch",
+    "data": [],
+    "optimize": "Debug",
+    "target": "x86_64-linux-musl",
+    "visibility": []
+  },
+  "buildrules//graphstore:graph": {
+    "buck.type": "zig_module",
+    "buck.deps": [
+      "buildrules//graphstore:key_order_refused"
+    ],
+    "buck.package": "buildrules//graphstore/BUCK",
+    "name": "graph",
+    "src": "buildrules//graphstore/graph.zig",
+    "imports": [
+      "buildrules//graphstore/object_store.zig",
+      "buildrules//graphstore/reader.zig",
+      "buildrules//graphstore/table.zig",
+      "buildrules//graphstore/keys.zig",
+      "buildrules//graphstore/merge.zig",
+      "buildrules//graphstore/head.zig"
+    ],
+    "unit_tests": [
+      "buildrules//graphstore:key_order_refused"
+    ],
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//rules/pins:zig_next": {
+    "buck.type": "zig_dist_v2",
+    "buck.deps": [
+      "buildrules//rules/pins:zig_archive"
+    ],
+    "buck.package": "buildrules//rules/pins/BUCK",
+    "name": "zig_next",
+    "archive": "buildrules//rules/pins:zig_archive",
+    "sha256": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "strip_prefix": "zig-x86_64-linux-0.15.2",
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//rules/pins:zig_archive": {
+    "buck.type": "http_archive",
+    "buck.deps": [],
+    "buck.package": "buildrules//rules/pins/BUCK",
+    "name": "zig_archive",
+    "urls": [
+      "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+    ],
+    "sha256": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//rules/pins:busybox": {
+    "buck.type": "http_file",
+    "buck.deps": [],
+    "buck.package": "buildrules//rules/pins/BUCK",
+    "name": "busybox",
+    "urls": [
+      "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox"
+    ],
+    "sha256": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+    "executable": true,
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//tools:zig_launch": {
+    "buck.type": "zig_exe",
+    "buck.deps": [
+      "buildrules//rules/pins:zig_next",
+      "toolchains//:cxx",
+      "prelude//toolchains:remote_test_execution"
+    ],
+    "buck.package": "buildrules//tools/BUCK",
+    "name": "zig_launch",
+    "src": "buildrules//tools/zig_launch.zig",
+    "target": "x86_64-linux-musl",
+    "strip": true,
+    "optimize": {
+      "__type": "selector",
+      "entries": {
+        "buildrules//platforms:linux_x86_64": "ReleaseSafe",
+        "DEFAULT": "Debug"
+      }
+    },
+    "imports": {
+      "__type": "selector",
+      "entries": {
+        "DEFAULT": [
+          "buildrules//tools/zig_launch_posix.zig"
+        ],
+        "buildrules//platforms:macos_arm64": [
+          "buildrules//tools/zig_launch_mac.zig"
+        ]
+      }
+    },
+    "zig": "buildrules//rules/pins:zig_next",
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//cli:buildrules": {
+    "buck.type": "zig_exe",
+    "buck.deps": [
+      "buildrules//cli:buildrules_version",
+      "buildrules//graphstore:graph",
+      "buildrules//rules/pins:zig_next",
+      "buildrules//tools:zig_launch"
+    ],
+    "buck.package": "buildrules//cli/BUCK",
+    "name": "buildrules",
+    "src": "buildrules//cli/src/main.zig",
+    "imports": [
+      "buildrules//cli/src/ctx.zig",
+      "buildrules//cli/src/main.zig"
+    ],
+    "deps": [
+      "buildrules//cli:buildrules_version",
+      "buildrules//graphstore:graph"
+    ],
+    "zig": "buildrules//rules/pins:zig_next",
+    "visibility": [
+      "PUBLIC",
+      "buildrules//cli/...",
+      "buildrules//site:"
+    ]
+  },
+  "buildrules//cli:buildrules_version": {
+    "buck.type": "zig_module",
+    "buck.deps": [
+      "buildrules//cli:version_zig"
+    ],
+    "buck.package": "buildrules//cli/BUCK",
+    "name": "buildrules_version",
+    "src": "buildrules//cli:version_zig",
+    "imports": [],
+    "deps": [],
+    "unit_tests": [],
+    "visibility": []
+  },
+  "buildrules//cli:version_zig": {
+    "buck.type": "cli_version",
+    "buck.deps": [
+      "buildrules//:VERSION"
+    ],
+    "buck.package": "buildrules//cli/BUCK",
+    "name": "version_zig",
+    "file": "buildrules//:VERSION",
+    "release": "",
+    "visibility": []
+  },
+  "buildrules//site:test": {
+    "buck.type": "jest_test",
+    "buck.deps": [
+      "buildrules//cli:buildrules"
+    ],
+    "buck.package": "buildrules//site/BUCK",
+    "name": "test",
+    "coverage": true,
+    "data": {
+      "README.md": "buildrules//site/README.md"
+    },
+    "static": {
+      "buildrules//site/static/a.css": "a.css"
+    },
+    "cmd": "$(location buildrules//site:test) buildrules//site",
+    "tests_pattern": [
+      "buildrules//site/..."
+    ],
+    "labels": [
+      "ci"
+    ],
+    "timeout": 600,
+    "env": {},
+    "visibility": [
+      "buildrules//ci:"
+    ]
+  },
+  "crates//crates/hook:hook": {
+    "buck.type": "rust_library",
+    "buck.deps": [
+      "buildrules//cli:buildrules"
+    ],
+    "buck.package": "crates//crates/hook/BUCK",
+    "name": "hook",
+    "srcs": [
+      "crates//crates/hook/src/lib.rs"
+    ],
+    "visibility": [
+      "PUBLIC"
+    ]
+  },
+  "buildrules//graphstore:from_buck2_test": {
+    "buck.type": "zig_test",
+    "buck.deps": [
+      "buildrules//rules/pins:busybox",
+      "buildrules//rules/pins:zig_next",
+      "buildrules//tools:zig_launch"
+    ],
+    "buck.package": "buildrules//graphstore/BUCK",
+    "name": "from_buck2_test",
+    "src": "buildrules//graphstore/from_buck2_test.zig",
+    "imports": [
+      "buildrules//graphstore/from_buck2.zig",
+      "buildrules//graphstore/table.zig"
+    ],
+    "busybox": "buildrules//rules/pins:busybox",
+    "zig": "buildrules//rules/pins:zig_next",
+    "_launcher": "buildrules//tools:zig_launch",
+    "visibility": []
+  }
+}

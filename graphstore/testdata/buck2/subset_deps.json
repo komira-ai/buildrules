@@ -1,0 +1,58 @@
+{
+  "buildrules//:VERSION": [
+    "buildrules//:VERSION"
+  ],
+  "buildrules//graphstore:table": [
+    "buildrules//graphstore:key_order_refused",
+    "buildrules//graphstore:table"
+  ],
+  "buildrules//graphstore:key_order_refused": [
+    "buildrules//graphstore:key_order_refused",
+    "buildrules//rules/pins:busybox",
+    "buildrules//rules/pins:zig_next",
+    "buildrules//tools:zig_launch"
+  ],
+  "buildrules//graphstore:graph": [
+    "buildrules//graphstore:graph",
+    "buildrules//graphstore:key_order_refused"
+  ],
+  "buildrules//rules/pins:zig_next": [
+    "buildrules//rules/pins:zig_archive",
+    "buildrules//rules/pins:zig_next"
+  ],
+  "buildrules//rules/pins:zig_archive": [
+    "buildrules//rules/pins:zig_archive"
+  ],
+  "buildrules//rules/pins:busybox": [
+    "buildrules//rules/pins:busybox"
+  ],
+  "buildrules//tools:zig_launch": [
+    "buildrules//rules/pins:zig_next",
+    "buildrules//tools:zig_launch",
+    "prelude//toolchains:remote_test_execution",
+    "toolchains//:cxx"
+  ],
+  "buildrules//cli:buildrules": [
+    "buildrules//cli:buildrules",
+    "buildrules//cli:buildrules_version",
+    "buildrules//graphstore:graph",
+    "buildrules//rules/pins:zig_next",
+    "buildrules//tools:zig_launch"
+  ],
+  "buildrules//cli:buildrules_version": [
+    "buildrules//cli:buildrules_version",
+    "buildrules//cli:version_zig"
+  ],
+  "buildrules//cli:version_zig": [
+    "buildrules//:VERSION",
+    "buildrules//cli:version_zig"
+  ],
+  "buildrules//cli:main.zig": [
+    "buildrules//cli:main.zig"
+  ],
+  "buildrules//site:test": [
+    "buildrules//cli:buildrules",
+    "buildrules//cli:main.zig",
+    "buildrules//site:test"
+  ]
+}

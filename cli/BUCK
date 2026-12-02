@@ -26,9 +26,14 @@ zig_module(
     src = ":version_zig",
 )
 
-# The modules every program of the CLI is built with: the version, and the committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig),
-# which `buildrules mojo sync` writes and the `:table` check of the rules compares.
-_DEPS = [":buildrules_version", "//rules/mojo:mojo_graph_norm"]
+# The modules every program of the CLI is built with: the version, the build graph tables and their `buildrules graph` command
+# (graphstore/README.md), and the committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes
+# and the `:table` check of the rules compares.
+_DEPS = [
+    ":buildrules_version",
+    "//graphstore:buck2_graph",
+    "//rules/mojo:mojo_graph_norm",
+]
 
 # The bytes of version.zig for a VERSION file (cli/version.bzl `version_stamp`), pinned as analysis tests (rules/rust/refusal.bzl): what the sed this replaced
 # accepted gives its exact bytes (a final newline or none, a lone matching line among others), and what it could not turn into a compiling program is refused.
@@ -78,6 +83,7 @@ _TESTS = [
     "ctx",
     "fetch",
     "git",
+    "graph",
     "growth",
     "init",
     "lockreaders",
