@@ -26,11 +26,12 @@ zig_module(
     src = ":version_zig",
 )
 
-# The modules every program of the CLI is built with: the version, and the committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig),
-# which `buildrules mojo sync` writes and the `:table` check of the rules compares.
+# The modules every program of the CLI is built with: the version, the build graph tables and their `buildrules graph` command
+# (graphstore/README.md), and the committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes
+# and the `:table` check of the rules compares.
 _DEPS = [
     ":buildrules_version",
-    "//graphstore:graph",
+    "//graphstore:buck2_graph",
     "//rules/mojo:mojo_graph_norm",
 ]
 
@@ -82,7 +83,7 @@ _TESTS = [
     "ctx",
     "fetch",
     "git",
-    "graph_cmd",
+    "graph",
     "growth",
     "init",
     "lockreaders",
@@ -227,13 +228,6 @@ export_file(
 export_file(
     name = "cargo_cmd.zig",
     src = "src/cargo_cmd.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "graph_cmd.zig",
-    src = "src/graph_cmd.zig",
     visibility = ["//site:"],
 )
 

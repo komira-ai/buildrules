@@ -41,42 +41,25 @@ function usageText(zig: string): string {
 
 describe('CLI page against the command line', () => {
   const cliText = pageText(page('/cli/'));
-  const sourceNames = [
-    'autopin',
-    'cargo_cmd',
-    'check',
-    'graph_cmd',
-    'init',
-    'mojo_cmd',
-    'npm_cmd',
-    'rust_project',
-    'sync',
+  // `buildrules graph` is the build graph tables' command, whose usage text is in graphstore/.
+  const sources = [
+    ...['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'rust_project'].map((n) => usageText(repoFile(`cli/src/${n}.zig`))),
+    usageText(repoFile('graphstore/graph_cmd.zig')),
   ];
-  const sources = sourceNames.map((n) => usageText(repoFile(`cli/src/${n}.zig`)));
-  const source = (n: string) => sources[sourceNames.indexOf(n)];
   const main = usageText(repoFile('cli/src/main.zig'));
 
   test('every command in the usage text has a section', () => {
     const commands = [...main.matchAll(/^ {2}([a-z][a-z-]*) {2,}\S/gm)].map((m) => m[1]);
-    expect(commands.sort()).toEqual([
-      'autopin',
-      'cargo',
-      'check',
-      'graph',
-      'init',
-      'mojo',
-      'npm',
-      'rust-project',
-      'sync',
-    ]);
+    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'graph', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
     const headings = page('/cli/').blocks.filter((b) => b.kind === 'h2').map((b) => slug((b as { text: string }).text));
     for (const c of commands) expect(headings.some((h) => h === c || h.startsWith(`${c}-`))).toBe(true);
   });
 
   test('every flag of every command is documented', () => {
-    // `--locked` and `--unit-graph` are mopm's flags, which the mojo usage text names; they are not flags of this program.
-    const mopmFlags = ['--locked', '--unit-graph'];
-    const flags = new Set(sources.flatMap((s) => [...s.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])).filter((f) => !mopmFlags.includes(f)));
+    // `--locked` and `--unit-graph` are mopm's flags, which the mojo usage text names; `--output-all-attributes` and `--json` are buck2's,
+    // which the graph usage text names. They are not flags of this program.
+    const otherFlags = ['--json', '--locked', '--output-all-attributes', '--unit-graph'];
+    const flags = new Set(sources.flatMap((s) => [...s.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])).filter((f) => !otherFlags.includes(f)));
     expect([...flags].sort()).toEqual(
       [
         '--accept-changed',
@@ -84,7 +67,9 @@ describe('CLI page against the command line', () => {
         '--at',
         '--author-email',
         '--author-name',
+        '--base',
         '--buck2',
+        '--buck2-config',
         '--cargo',
         '--cell',
         '--check',
@@ -106,9 +91,11 @@ describe('CLI page against the command line', () => {
         '--pins',
         '--plan',
         '--project',
+        '--repo',
         '--retain',
         '--rust-version',
         '--rustc',
+        '--sample',
         '--seed',
         '--set',
         '--sources',
@@ -117,6 +104,8 @@ describe('CLI page against the command line', () => {
         '--table',
         '--table-bytes',
         '--toolchains',
+        '--trunk',
+        '--uquery',
         '--vcs',
       ].sort(),
     );
@@ -132,12 +121,12 @@ describe('CLI page against the command line', () => {
   });
 
   test('defaults on the page are the defaults in the usage text', () => {
-    const initSrc = source('init');
+    const initSrc = sources[0];
     expect(initSrc).toMatch(/default 1\.95\.0/);
     expect(cliText).toContain('default `1.95.0`');
     expect(initSrc).toMatch(/default root/);
     expect(cliText).toContain('default `root`');
-    expect(source('sync')).toMatch(/default buck2/);
+    expect(sources[2]).toMatch(/default buck2/);
     expect(cliText).toContain('default `buck2`');
   });
 

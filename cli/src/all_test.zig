@@ -25,7 +25,7 @@ test {
     _ = @import("failclosed_test.zig");
     _ = @import("fetch_test.zig");
     _ = @import("git_test.zig");
-    _ = @import("graph_cmd_test.zig");
+    _ = @import("graph_test.zig");
     _ = @import("growth_test.zig");
     _ = @import("init_test.zig");
     _ = @import("lockreaders_test.zig");

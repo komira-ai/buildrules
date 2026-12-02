@@ -19,15 +19,25 @@ _SRCS = [
     "table.zig",
 ]
 
+# The build graph tables from Buck2's graph (docs/build-graph-tables.md): their layouts, the producer, the verifier and the command.
+_BUCK2_SRCS = [
+    "bulk.zig",
+    "from_buck2.zig",
+    "graph_cmd.zig",
+    "graph_tables.zig",
+    "verify.zig",
+]
+
 # What the tests read besides the library: the shared test kits, the golden fixtures and the documents (their worked examples).
 _TEST_INPUTS = [
+    "buck2_testkit.zig",
     "compact_testkit.zig",
     "docs/compaction.md",
     "docs/manifest-and-head.md",
     "docs/table-format.md",
     "graph_testkit.zig",
     "testkit.zig",
-] + glob(["testdata/*.tbl"])
+] + glob(["testdata/*.tbl"]) + glob(["testdata/buck2/*.json"])
 
 # One test target per scenario: name -> test file. Each file's header says what its tests prove. The table format's:
 _TESTS = {
@@ -75,15 +85,30 @@ _COMPACT_TESTS = {
     "two_compactors_same_input_same_bytes": "compact_two_compactors_test.zig",
 }
 
+# The build graph tables' (producer, verifier, command):
+_BUCK2_TESTS = {
+    "buck2_graph_errors_propagate": "buck2_graph_failures_test.zig",
+    "delta_layered_equals_scratch": "delta_layered_test.zig",
+    "deps_rdeps_owner_match_uquery": "verify_match_test.zig",
+    "graph_command": "graph_cmd_test.zig",
+    "graph_compact_command": "graph_compact_cmd_test.zig",
+    "graph_table_rows": "graph_rows_test.zig",
+    "h64_collision_fails_the_write": "hash_collision_test.zig",
+    "producer_is_deterministic": "producer_determinism_test.zig",
+    "removed_target_has_tombstone_and_reads_missing": "removed_target_test.zig",
+    "unknown_uquery_attribute_ignored": "unknown_attribute_test.zig",
+    "uquery_refusals": "uquery_refusals_test.zig",
+}
+
 [
     zig_test(
         name = name,
         exec_compatible_with = LINUX_X86_64,
         src = src,
-        imports = _SRCS + _TEST_INPUTS,
+        imports = _SRCS + _BUCK2_SRCS + _TEST_INPUTS,
         zig = "buildrules//rules/pins:zig_next",
     )
-    for name, src in dict(dict(_TESTS, **_GRAPH_TESTS), **_COMPACT_TESTS).items()
+    for name, src in dict(_TESTS, **dict(_GRAPH_TESTS, **dict(_COMPACT_TESTS, **_BUCK2_TESTS))).items()
 ]
 
 # Every test file in one program (all_test.zig says why): the coverage is measured on it.
@@ -91,15 +116,15 @@ zig_test(
     name = "all_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "all_test.zig",
-    imports = _SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values() + _COMPACT_TESTS.values(),
+    imports = _SRCS + _BUCK2_SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values() + _COMPACT_TESTS.values() + _BUCK2_TESTS.values(),
     zig = "buildrules//rules/pins:zig_next",
 )
 
 # The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to: the library's own sources, not the test kits.
-# graph.zig is not among them: it only re-exports the other files and holds no code.
+# graph.zig and buck2_graph.zig are not among them: they only re-export the other files and hold no code.
 zig_coverage(
     test_targets = [":all_unit"],
-    expect = ["graphstore/" + f for f in _SRCS],
+    expect = ["graphstore/" + f for f in _SRCS + _BUCK2_SRCS],
 )
 
 # The table library, welded to its tests: building it runs every scenario of the format.
@@ -118,6 +143,22 @@ zig_module(
     imports = _SRCS,
     unit_tests = [":" + name for name in _GRAPH_TESTS] + [":" + name for name in _COMPACT_TESTS] + [":all_unit"],
     visibility = ["PUBLIC"],
+)
+
+# The build graph tables from Buck2's graph and the `buildrules graph` command (it re-exports `graph`), welded to their tests.
+zig_module(
+    name = "buck2_graph",
+    src = "buck2_graph.zig",
+    imports = _SRCS + _BUCK2_SRCS + ["graph.zig"],
+    unit_tests = [":" + name for name in _BUCK2_TESTS] + [":all_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against the command's usage text.
+export_file(
+    name = "graph_cmd.zig",
+    src = "graph_cmd.zig",
+    visibility = ["//site:"],
 )
 
 scrub_files()

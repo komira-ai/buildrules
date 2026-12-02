@@ -516,8 +516,8 @@ describe('the AWS-LC example on the C/C++ page', () => {
 // ---- what the command-line examples run -------------------------------------------------------------------------
 
 describe('every `buildrules` command in a code block is a verb the program has, with flags it has', () => {
-  const usage = (n: string): string => {
-    const zig = repoFile(`cli/src/${n}.zig`);
+  const usage = (n: string, dir = 'cli/src'): string => {
+    const zig = repoFile(`${dir}/${n}.zig`);
     const start = zig.indexOf('pub const usage_text =');
     return zig.slice(start, zig.indexOf('\n;', start));
   };
@@ -526,11 +526,11 @@ describe('every `buildrules` command in a code block is a verb the program has, 
     cargo: usage('cargo_cmd'),
     sync: usage('sync'),
     check: usage('check'),
+    graph: usage('graph_cmd', 'graphstore'),
     npm: usage('npm_cmd'),
     mojo: usage('mojo_cmd'),
     autopin: usage('autopin'),
     'rust-project': usage('rust_project'),
-    graph: usage('graph_cmd'),
   };
   const lines: { line: string; verb: string; sub: string; flags: string[] }[] = [];
   for (const p of PAGES) {
@@ -541,34 +541,18 @@ describe('every `buildrules` command in a code block is a verb the program has, 
         if (!m) continue;
         const words = m[1].split(/\s+/);
         if (!/^[a-z][a-z-]*$/.test(words[0])) continue;
-        const sub = [
-          'autopin',
-          'cargo',
-          'graph',
-          'mojo',
-          'npm',
-          'rust-project',
-        ].includes(words[0]) && /^[a-z]+$/.test(words[1] ?? '') ? words[1] : '';
+        const sub = ['cargo', 'graph', 'npm', 'mojo', 'autopin', 'rust-project'].includes(words[0]) && /^[a-z]+$/.test(words[1] ?? '') ? words[1] : '';
         lines.push({ line: l.trim(), verb: words[0], sub, flags: [...l.matchAll(/\s(--[a-z][a-z0-9-]*)/g)].map((f) => f[1]) });
       }
     }
   }
 
   test('the pages show commands of every verb', () => {
-    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual([
-      'autopin',
-      'cargo',
-      'check',
-      'graph',
-      'init',
-      'mojo',
-      'npm',
-      'rust-project',
-      'sync',
-    ]);
+    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual(['autopin', 'cargo', 'check', 'graph', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
     expect(lines.some((l) => l.verb === 'npm' && l.sub === 'sync')).toBe(true);
     expect(lines.some((l) => l.verb === 'rust-project' && l.sub === 'develop')).toBe(true);
     expect(lines.some((l) => l.verb === 'mojo' && l.sub === 'check')).toBe(true);
+    expect(lines.some((l) => l.verb === 'graph' && l.sub === 'check')).toBe(true);
   });
 
   test.each([...new Set(lines.map((l) => l.line))])('%s', (line) => {

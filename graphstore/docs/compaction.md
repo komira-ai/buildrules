@@ -120,24 +120,25 @@ the bytes, and pins the job id and the replacement manifest's digest of a seeded
 ## The command
 
 ```
-buildrules graph compact --store DIR --space NAME --level L [--at DIGEST] [--table NAME] [--retain DIGEST ...]
+buildrules graph compact --store DIR --level L [--space NAME] [--at DIGEST] [--table NAME] [--retain DIGEST]...
                          [--l0-tables N] [--level-bytes N] [--level-ratio N] [--table-bytes N]
 ```
 
 | flag | meaning |
 |---|---|
 | `--store DIR` | the object store: a directory store at `DIR` |
-| `--space NAME` | the space |
+| `--space NAME` | the space; default `main` |
 | `--level L` | the level to compact |
 | `--at DIGEST` | the manifest to compact (64 hex digits); default: the manifest the head names |
 | `--table NAME` | the table name; default: the first name of the schema whose trigger is met |
-| `--retain DIGEST` | a manifest that must stay readable; repeat for each |
+| `--retain DIGEST` | a manifest that must stay readable; repeat for each, as many as needed |
 | `--l0-tables N` | the level-0 trigger, default 8 |
 | `--level-bytes N`, `--level-ratio N` | the trigger of level L: more than N × ratio^L bytes; defaults 67108864 (64 MiB) and 10 |
 | `--table-bytes N` | the size an output table is closed at, default 67108864 (64 MiB) |
 
-It prints one line of JSON, `{"job":"<hex>","manifest":"<hex>","reused":false}`, or `{"job":null}` when the trigger is not met. Exit codes:
-0 ok, 1 refused or failed, 2 usage.
+It is the third subcommand of `buildrules graph`, beside `from-buck2` and `check` ([build-graph-tables.md](build-graph-tables.md)), in
+`graph_cmd.zig`. It prints one line of JSON, `{"job":"<hex>","manifest":"<hex>","reused":false}`, or `{"job":null}` when the trigger is not
+met. Exit codes: 0 ok; 1 refused or failed, with the error's name (`buildrules: graph: NotFound`); 2 usage, naming the flag.
 
 ## Tests
 
@@ -153,3 +154,4 @@ It prints one line of JSON, `{"job":"<hex>","manifest":"<hex>","reused":false}`,
 | `:leveled_levels_stay_non_overlapping` | 500 seeded landings with compaction after each keep every level of 1 and up free of overlaps and every read equal to a model |
 | `:job_spec_has_id_argv_and_input_tables` | the job spec's id, command and input tables, as a value |
 | `:compaction_errors_propagate` | a store or allocation failure at each step reaches the caller with nothing leaked; the result object's refusals; the replacement manifest's rules |
+| `:graph_compact_command` | the command's JSON line for a compaction that runs, one reused and one with no trigger; `--at` and the head; each usage error and library failure by name; an allocation failure anywhere is exit 1 |
