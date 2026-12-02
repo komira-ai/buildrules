@@ -91,6 +91,7 @@ and then, from nothing, builds again.
 | `host_arm` | the aarch64 hosts: the buck2 of `tools/buck2` for linux-aarch64, the execution platform local mode resolves to, and every pinned download of `//rules/pins:host_downloads` (`docs/pins.md`, "Other hosts") | arm Linux |
 | `unpack_cross`, `unpack_macos` | the macOS program of `unpack`, cross-built on linux x86_64 and handed to a Mac that checks it against its pin and unpacks the real darwin zig tarball (`docs/pins.md`, "unpack"); not run while the repository variable `MACOS_ON_FARM` is `true` (see "macOS on the farm") | ubuntu x86_64, macOS (Apple silicon) |
 | `mojo_macos` | a Mac that runs Buck2 itself builds the tool tier of the Mojo rules and a Mojo package natively | macOS (Apple silicon) |
+| `graph` | this repository's own Buck2 graph at the candidate as the build graph tables, checked against Buck2's `deps`, `rdeps` and `owner` answers by `buildrules graph check` (`graphstore/docs/build-graph-tables.md`); the tables and Buck2's outputs are the artifact `graph-tables` | ubuntu x86_64 |
 | farm | the ubuntu legs again, built on the farm | only when the repository variables `FARM_ADDRESS` and `FARM_CONNECT_REF` are set |
 
 The runner legs run every action on the runner (`-c buildrules_re.mode=local`; nothing is built anywhere else), and each is built **twice, in two different
