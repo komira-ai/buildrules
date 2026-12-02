@@ -1330,6 +1330,7 @@ group(name = "all", deps = [
     "//cli:macos_arm64_is_aarch64_macos",
     "//cli:header_unit",
     "//cli:release_binaries",
+    "//graphstore:graph",
     "//graphstore:table",
     "//site:test",
     "//site:dist",

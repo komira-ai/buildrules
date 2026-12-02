@@ -18,7 +18,7 @@ Hermetic Buck2 rules, Apache-2.0. v0: Rust, Node, Zig, C/C++ and Mojo on linux-x
     rules/coverage    kcov v42 built from source and the coverage path tools, cov_run, cov_summary; branch/: the branch coverage of Mojo tests (cov_branch, the IR classifier, the LLVM pieces)
     rules/affected    the affected-target selector (README.md in it, docs/contract.md section 15): the files of a change -> the targets a pull request check builds; a consumer keeps a thin `affected.bxl`
     cli/              the `buildrules` command line (Zig): init, cargo new/init/adopt, sync, check, npm sync/check, mojo sync/check, rust-project develop/check. The unit-graph generator is part of it
-    graphstore/       the graph table library (Zig): the KGTBL001 table format (graphstore/docs/table-format.md), its writer, range-read reader and merge iterator
+    graphstore/       the graph table library (Zig): the KGTBL001 table format (graphstore/docs/table-format.md), its writer, range-read reader and merge iterator; the manifest, head pointer and reader of a graph in an object store (graphstore/docs/manifest-and-head.md)
     rules/platforms.bzl   the execution platforms: remote by default (properties come from .buckconfig.local), local on request (`-c buildrules_re.mode=local`, docs/contract.md section 14)
     toolchains/       the `toolchains` cell: rust_toolchains(), cxx_toolchains(), mopm_toolchains(), mojo_toolchains() (the last from mopm's graphs)
     platforms/        linux_x86_64, linux_aarch64 and macos_aarch64 (the other hosts: pins only, docs/pins.md), linux_x86_64_v1..v4 and linux_armv8_*, linux_x86_64_rust_<v>; platforms/exec (the execution platforms: agnostic + one per ISA level)
