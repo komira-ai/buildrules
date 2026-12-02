@@ -158,3 +158,5 @@ buildrules graph check --buck2 BUCK2 --cell CELL --out DIR [--repo DIR] [--space
 `DIR` is a directory store (`DirStore`); `--repo` is the checkout the digests are read from (default `.`); `--space` the graph's name
 (default `main`). `from-buck2` prints the manifest's digest, the trunk, the size of the graph and the rows and tombstones of each table
 written. Exit codes: 0 ok, 1 failed, 2 usage.
+
+The same command's `compact` merges one level of the tables into the next; it is described in [compaction.md](compaction.md#the-command).

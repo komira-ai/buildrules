@@ -33,7 +33,8 @@ pub const usage_text =
     \\          table (buildrules.lock.bzl) and glue (buildrules.bzl) of an npm_package; check is offline
     \\  check   offline: exit 1 unless the generated files still match cargo's files (and, for Mojo packages, mopm's files)
     \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (targets, edges, edges_rev, files)
-    \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers
+    \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers;
+    \\          `graph compact`: merge one level of a graph store's tables into the next (for the compaction job, not for people)
     \\  mojo    `mojo sync` / `mojo check`: mopm's unit graph of each Mojo package to buildrules.mojo.lock.bzl, and the offline gate
     \\  autopin  `autopin compute`: regenerate the pin tables of a Dependabot pull request from its package-lock.json (for CI, not for people)
     \\  rust-project  `rust-project develop`: build what rust-analyzer needs on the farm and write rust-project.json;
