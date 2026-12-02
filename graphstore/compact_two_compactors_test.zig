@@ -12,7 +12,7 @@ const t = std.testing;
 const cfg = C.Config{ .level = 0, .table_bytes = 1024 };
 
 /// The job id and replacement manifest of the seeded nine-landing space (compact_testkit.zig `Landed`, seed 0x5eed): pinned.
-const pinned_job = "743bf2ee157303fb31382d751e209510d1c9b85f9fc020955093079c7c027b6c";
+const pinned_job = "d6e46e64ed9399d3dac37a3cff1d1496f62eb3234081e628f987765cb4682609";
 const pinned_manifest = "aee15585afcac0f2ef6a5b74fe113d7b4b08b4dc061860524ddfa2df9c49230f";
 
 fn hex(d: mf.Digest) [64]u8 {

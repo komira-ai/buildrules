@@ -6,7 +6,8 @@ format, byte by byte, with a worked example and every difference from LevelDB: [
 
 The graph of a space in an object store is built on it: an immutable manifest per trunk that lists the tables a reader at that trunk reads,
 newest first, a head pointer that names the newest trunk, and a reader that answers point reads and scans from the store alone
-([docs/manifest-and-head.md](docs/manifest-and-head.md)).
+([docs/manifest-and-head.md](docs/manifest-and-head.md)). Leveled compaction merges the tables of one level into the next and writes a
+manifest for the same trunk that names them, deleting nothing ([docs/compaction.md](docs/compaction.md)).
 
 The modules are `//graphstore:table` (`table.zig`) and `//graphstore:graph` (`graph.zig`, which re-exports `table`); they depend on the Zig
 standard library only.
@@ -21,6 +22,7 @@ standard library only.
 | `manifest.zig` | the manifest: canonical JSON (`encode`, `decode`), its rules (`check`), its key `graph/<space>/m/<sha256>` (`put`, `read`, which refuses bytes that do not hash to the key) |
 | `head.zig` | the head pointer `graph/<space>/head`: `read`, `advance` (one trunk forward, compare-and-set), `HeadCache` (2 seconds unless set) |
 | `reader.zig` | `GraphReader`: `open` at the head, a cached head or a manifest digest; `get` and `scan` over a table name's layers, newest first, tombstones hiding older rows |
+| `compact.zig` | leveled compaction ([docs/compaction.md](docs/compaction.md)): `plan` (pure: the trigger and the tables that go in), `jobText` and `jobId`, `run` (the merge, output tables written create-only), `replacementTables`, the result object, `compact` (all of it for one manifest) and `jobSpec` (the job, as a value) |
 
 A reader reads through a callback, `read(offset, out)`, over a source of known size, so a file, a memory slice and an object-store range read
 all serve it. It allocates when a table is opened (the index block) and when an iterator loads a block larger than any before (its buffer),
@@ -85,3 +87,6 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:dir_store_operations` | the directory store's four operations, its key refusals, and its file system failures |
 | `:http_store_against_fake_front` | the HTTP store against an S3 front on loopback: signed requests, ranges, create-only puts, refusals by name |
 | `:graph_errors_propagate` | a write, allocation or store failure at each point reaches the caller as that error |
+
+The compaction's tests (building `//graphstore:graph` runs them too) are listed, with what each proves, in
+[docs/compaction.md](docs/compaction.md#tests).

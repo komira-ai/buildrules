@@ -8,6 +8,7 @@ const autopin = @import("autopin.zig");
 const cargo_cmd = @import("cargo_cmd.zig");
 const check = @import("check.zig");
 const ctxm = @import("ctx.zig");
+const graph_cmd = @import("graph_cmd.zig");
 const init = @import("init.zig");
 const npm_cmd = @import("npm_cmd.zig");
 const mojo_cmd = @import("mojo_cmd.zig");
@@ -35,11 +36,25 @@ pub const usage_text =
     \\  autopin  `autopin compute`: regenerate the pin tables of a Dependabot pull request from its package-lock.json (for CI, not for people)
     \\  rust-project  `rust-project develop`: build what rust-analyzer needs on the farm and write rust-project.json;
     \\          `rust-project check TARGET`: a member's diagnostics as JSON lines, rust-analyzer's check on save
+    \\  graph   `graph compact`: merge one level of a graph store's tables into the next (for the compaction job, not for people)
     \\
     \\`buildrules <command> --help` prints the flags. Exit codes: 0 ok, 1 failed or stale, 2 usage.
     \\The contract (files, schema, metadata, exit codes) is docs/contract.md in the buildrules repository.
     \\
 ;
+
+/// The usage text `buildrules <command> --help` prints, by command, sorted by command.
+const usages = [_]struct { []const u8, []const u8 }{
+    .{ "autopin", autopin.usage_text },
+    .{ "cargo", cargo_cmd.usage_text },
+    .{ "check", check.usage_text },
+    .{ "graph", graph_cmd.usage_text },
+    .{ "init", init.usage_text },
+    .{ "mojo", mojo_cmd.usage_text },
+    .{ "npm", npm_cmd.usage_text },
+    .{ "rust-project", rust_project.usage_text },
+    .{ "sync", sync.usage_text },
+};
 
 pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (argv.len == 0) return ctx.usage("{s}", .{usage_text});
@@ -54,10 +69,11 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
-        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else null;
-        if (text) |t| {
-            ctx.say("{s}", .{t});
-            return ctxm.exit_ok;
+        for (usages) |u| {
+            if (std.mem.eql(u8, cmd, u[0])) {
+                ctx.say("{s}", .{u[1]});
+                return ctxm.exit_ok;
+            }
         }
     }
     if (std.mem.eql(u8, cmd, "init")) return init.run(ctx, rest);
@@ -68,6 +84,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "mojo")) return mojo_cmd.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "autopin")) return autopin.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "rust-project")) return rust_project.run(ctx, rest);
+    if (std.mem.eql(u8, cmd, "graph")) return graph_cmd.run(ctx, rest);
     return ctx.usage("unknown command {s}\n{s}", .{ cmd, usage_text });
 }
 

@@ -63,8 +63,9 @@ _GRAPH_TESTS = {
 
 # The compaction's (compact.zig, docs/compaction.md):
 _COMPACT_TESTS = {
+    "compaction_drops_shadowed_row_when_no_trunk_needs_it": "compact_drops_shadowed_test.zig",
     "compaction_errors_propagate": "compact_failure_paths_test.zig",
-    "compaction_retention_and_shadowed_rows": "compact_retention_test.zig",
+    "compaction_keeps_row_visible_to_retained_trunk": "compact_keeps_retained_test.zig",
     "job_id_is_digest_of_input_list": "compact_job_id_test.zig",
     "job_spec_has_id_argv_and_input_tables": "compact_job_spec_test.zig",
     "leveled_levels_stay_non_overlapping": "compact_levels_test.zig",

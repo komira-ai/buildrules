@@ -166,12 +166,12 @@ fn isSource(t: mf.TableRef, i: usize, name: []const u8, level: u32, first: usize
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // Job identity
 
-/// The canonical text a job id is the SHA-256 of: the compactor version, the space, the target level, the output table size, then the input
+/// The canonical text a job id is the SHA-256 of: the compactor version, the space, the table name, the target level, the output table size, then the input
 /// tables' SHA-256s in manifest order and the SHA-256s of the tables below that decide which tombstones go, one per line.
 pub fn jobText(gpa: Allocator, m: *const mf.Manifest, space: []const u8, p: *const Plan, table_bytes: u64) Allocator.Error![]u8 {
     var aw: std.Io.Writer.Allocating = .init(gpa);
     defer aw.deinit();
-    try emit(&aw.writer, "kgcompact {d}\nspace {s}\nlevel {d}\ntable_bytes {d}\n", .{ compactor_version, space, p.target, table_bytes });
+    try emit(&aw.writer, "kgcompact {d}\nspace {s}\ntable {s}\nlevel {d}\ntable_bytes {d}\n", .{ compactor_version, space, p.name, p.target, table_bytes });
     for (p.inputs) |i| try emit(&aw.writer, "in {x}\n", .{m.tables[i].sha256[0..]});
     for (p.below) |i| try emit(&aw.writer, "below {x}\n", .{m.tables[i].sha256[0..]});
     return aw.toOwnedSlice();
@@ -261,17 +261,22 @@ const Splitter = struct {
             s.first.clearRetainingCapacity();
             try s.first.appendSlice(s.gpa, key);
         }
-        try s.w.add(key, value);
+        s.w.add(key, value) catch |e| return oom(e);
         s.last.clearRetainingCapacity();
         try s.last.appendSlice(s.gpa, key);
         s.held += key.len + value.len;
         if (s.held >= s.table_bytes) try s.cut();
     }
 
+    /// The table writer's sink is memory, so its only failure, `error.WriteFailed`, is a failed allocation: named as one.
+    fn oom(e: anyerror) anyerror {
+        return if (e == error.WriteFailed) error.OutOfMemory else e;
+    }
+
     /// Closes the table being written, if any: finishes it, writes it and records its manifest entry.
     fn cut(s: *Splitter) anyerror!void {
         if (s.aw == null) return;
-        try s.w.finish();
+        s.w.finish() catch |e| return oom(e);
         const bytes = s.aw.?.written();
         const d = os.tagOf(bytes);
         const key = try std.fmt.allocPrint(s.arena, "cas/l/{x}", .{d[0..]});

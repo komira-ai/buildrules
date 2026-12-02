@@ -41,12 +41,34 @@ function usageText(zig: string): string {
 
 describe('CLI page against the command line', () => {
   const cliText = pageText(page('/cli/'));
-  const sources = ['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'rust_project'].map((n) => usageText(repoFile(`cli/src/${n}.zig`)));
+  const sourceNames = [
+    'autopin',
+    'cargo_cmd',
+    'check',
+    'graph_cmd',
+    'init',
+    'mojo_cmd',
+    'npm_cmd',
+    'rust_project',
+    'sync',
+  ];
+  const sources = sourceNames.map((n) => usageText(repoFile(`cli/src/${n}.zig`)));
+  const source = (n: string) => sources[sourceNames.indexOf(n)];
   const main = usageText(repoFile('cli/src/main.zig'));
 
   test('every command in the usage text has a section', () => {
     const commands = [...main.matchAll(/^ {2}([a-z][a-z-]*) {2,}\S/gm)].map((m) => m[1]);
-    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
+    expect(commands.sort()).toEqual([
+      'autopin',
+      'cargo',
+      'check',
+      'graph',
+      'init',
+      'mojo',
+      'npm',
+      'rust-project',
+      'sync',
+    ]);
     const headings = page('/cli/').blocks.filter((b) => b.kind === 'h2').map((b) => slug((b as { text: string }).text));
     for (const c of commands) expect(headings.some((h) => h === c || h.startsWith(`${c}-`))).toBe(true);
   });
@@ -56,7 +78,47 @@ describe('CLI page against the command line', () => {
     const mopmFlags = ['--locked', '--unit-graph'];
     const flags = new Set(sources.flatMap((s) => [...s.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])).filter((f) => !mopmFlags.includes(f)));
     expect([...flags].sort()).toEqual(
-      ['--accept-changed', '--app-login', '--author-email', '--author-name', '--buck2', '--cargo', '--cell', '--check', '--commit', '--dir', '--event', '--git', '--github-output', '--inputs', '--lib', '--list-sources', '--mopm', '--out', '--path', '--pins', '--plan', '--project', '--rust-version', '--rustc', '--seed', '--set', '--sources', '--toolchains', '--vcs'].sort(),
+      [
+        '--accept-changed',
+        '--app-login',
+        '--at',
+        '--author-email',
+        '--author-name',
+        '--buck2',
+        '--cargo',
+        '--cell',
+        '--check',
+        '--commit',
+        '--dir',
+        '--event',
+        '--git',
+        '--github-output',
+        '--inputs',
+        '--l0-tables',
+        '--level',
+        '--level-bytes',
+        '--level-ratio',
+        '--lib',
+        '--list-sources',
+        '--mopm',
+        '--out',
+        '--path',
+        '--pins',
+        '--plan',
+        '--project',
+        '--retain',
+        '--rust-version',
+        '--rustc',
+        '--seed',
+        '--set',
+        '--sources',
+        '--space',
+        '--store',
+        '--table',
+        '--table-bytes',
+        '--toolchains',
+        '--vcs',
+      ].sort(),
     );
     for (const f of flags) expect({ flag: f, documented: cliText.includes(f) }).toEqual({ flag: f, documented: true });
   });
@@ -70,12 +132,12 @@ describe('CLI page against the command line', () => {
   });
 
   test('defaults on the page are the defaults in the usage text', () => {
-    const initSrc = sources[0];
+    const initSrc = source('init');
     expect(initSrc).toMatch(/default 1\.95\.0/);
     expect(cliText).toContain('default `1.95.0`');
     expect(initSrc).toMatch(/default root/);
     expect(cliText).toContain('default `root`');
-    expect(sources[2]).toMatch(/default buck2/);
+    expect(source('sync')).toMatch(/default buck2/);
     expect(cliText).toContain('default `buck2`');
   });
 
