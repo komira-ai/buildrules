@@ -3,10 +3,14 @@
 //! programs, the most blocks that ran in any one of them, so tests that each run some arms of one function count together only in one
 //! program. Each file is also a test target of its own (BUCK).
 test {
+    _ = @import("cli_test.zig");
     _ = @import("comments_test.zig");
+    _ = @import("converge_test.zig");
     _ = @import("descriptor_test.zig");
     _ = @import("encode_test.zig");
     _ = @import("pool_test.zig");
+    _ = @import("render_cases_test.zig");
+    _ = @import("render_md_test.zig");
     _ = @import("set_test.zig");
     _ = @import("wire_test.zig");
 }
