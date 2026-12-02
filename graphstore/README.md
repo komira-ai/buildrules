@@ -4,13 +4,23 @@ The graph table library: one Zig implementation of the KGTBL001 table format, wr
 map from byte keys to byte values in one `.tbl` file (data blocks, one index block, a 48-byte footer), after LevelDB's table layout. The
 format, byte by byte, with a worked example and every difference from LevelDB: [docs/table-format.md](docs/table-format.md).
 
-The module is `//graphstore:table` (`table.zig`); it depends on the Zig standard library only.
+The graph of a space in an object store is built on it: an immutable manifest per trunk that lists the tables a reader at that trunk reads,
+newest first, a head pointer that names the newest trunk, and a reader that answers point reads and scans from the store alone
+([docs/manifest-and-head.md](docs/manifest-and-head.md)).
+
+The modules are `//graphstore:table` (`table.zig`) and `//graphstore:graph` (`graph.zig`, which re-exports `table`); they depend on the Zig
+standard library only.
 
 | file | what |
 |---|---|
 | `table.zig` | the format constants and encodings; `TableWriter` (keys strictly ascending, `error.KeyOrder` otherwise; blocks go to a `std.Io.Writer` sink as they fill); `Table` (`open` = two range reads, `get` = at most one more) and `Iterator` (`seek`, `range [start, end)`, `next`); the range sources `MemorySource` and `FileSource` |
 | `merge.zig` | `MergeIterator`: N tables as one stream, newest table first; the newest entry of a key wins; a tombstone (the value `0xFF`) is returned as a tombstone |
 | `keys.zig` | key helpers: `h64` (first 8 bytes of SHA-256), `be16`, `be32`, `be64` |
+| `object_store.zig` | `ObjectStore`: `get`, `get_range`, `put_create_only`, `put_replace` (compare-and-set on the SHA-256 of the bytes read); `DirStore`, objects as files under a directory |
+| `http_store.zig` | `HttpStore`: an S3 front, path-style, SigV4-signed or anonymous; `get`, `get_range`, `put_create_only`; no `put_replace` |
+| `manifest.zig` | the manifest: canonical JSON (`encode`, `decode`), its rules (`check`), its key `graph/<space>/m/<sha256>` (`put`, `read`, which refuses bytes that do not hash to the key) |
+| `head.zig` | the head pointer `graph/<space>/head`: `read`, `advance` (one trunk forward, compare-and-set), `HeadCache` (2 seconds unless set) |
+| `reader.zig` | `GraphReader`: `open` at the head, a cached head or a manifest digest; `get` and `scan` over a table name's layers, newest first, tombstones hiding older rows |
 
 A reader reads through a callback, `read(offset, out)`, over a source of known size, so a file, a memory slice and an object-store range read
 all serve it. It allocates when a table is opened (the index block) and when an iterator loads a block larger than any before (its buffer),
@@ -33,9 +43,20 @@ defer t.deinit();
 const v = try t.get(&table.keys.be64(2)); // "\x00two"
 ```
 
+Reading the graph of a space:
+
+```zig
+const graph = @import("graph");
+
+var ds = graph.DirStore.init(gpa, dir);
+var r = try graph.GraphReader.open(gpa, ds.store(), "main", .head); // or .{ .manifest = digest }
+defer r.deinit();
+const v = try r.get("deps", &graph.table.keys.be64(7)); // null: no row, or a tombstone
+```
+
 ## Tests
 
-Each scenario is a test target of its own; building `//graphstore:table` runs them all. `:all_unit` is every file in one program, the one the
+Each scenario is a test target of its own; building `//graphstore:table` runs the format's, `//graphstore:graph` the graph's. `:all_unit` is every file in one program, the one the
 coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is measured on.
 
 | target | what it proves |
@@ -52,3 +73,15 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:malformed_tables_refused` | tables with matching CRCs but a wrong structure are refused by name (`ShortFile`, `BadHandle`, `BadBlock`) |
 | `:errors_propagate` | every read failure, allocation failure and short sink reaches the caller as that error, with nothing leaked |
 | `:range_sources` | `MemorySource` and `FileSource` serve ranges, refuse a range past the end, pass a read error through |
+| `:resolve_manifest_layers_newest_first` | at manifest N the newest delta's value wins; at N-1 a later delta is not seen; get and scan agree |
+| `:tombstone_hides_older_row` | a tombstone hides the older row from get and scan; a newer write shows it again |
+| `:manifest_digest_is_content` | one changed table entry is another key; a reader refuses bytes that do not hash to their key (`ManifestDigest`) |
+| `:unknown_field_ignored_unknown_version_refused` | unknown fields of the manifest and the head are ignored; another `v` is `UnknownVersion`, another kind `UnknownTableKind` |
+| `:malformed_manifests_refused` | each rule of the manifest, broken one at a time, is refused by name on read and on write |
+| `:manifest_doc_example` | the example manifest and head of docs/manifest-and-head.md decode and encode back to their bytes |
+| `:head_advances_only_forward` | the head moves one trunk at a time; of two racing writers one wins and the other stops with `HeadConflict` |
+| `:reader_makes_no_other_calls` | open, get and scan make exactly the store calls the document lists, and nothing else |
+| `:same_answer_from_cached_head_and_at_digest` | a cached head and its digest give the same answers; the cache lives its life and no longer |
+| `:dir_store_operations` | the directory store's four operations, its key refusals, and its file system failures |
+| `:http_store_against_fake_front` | the HTTP store against an S3 front on loopback: signed requests, ranges, create-only puts, refusals by name |
+| `:graph_errors_propagate` | a write, allocation or store failure at each point reaches the caller as that error |
