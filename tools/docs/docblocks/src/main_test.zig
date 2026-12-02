@@ -1,6 +1,11 @@
 //! //tools/docs/docblocks:docblocks_driver: the built program end to end, as the build runs it. The program is the environment variable
 //! DOCBLOCKS of the test action (`exec_tools` in the BUCK file); the report goes to the writable directory BUILDRULES_TEST_WORK, by an
 //! absolute path that must not reach the report.
+//!
+//! The two variables are how the build rule hands a test its inputs, not settings of the tool: `zig_test` (rules/zig/zig.bzl) runs the test
+//! binary with no arguments of its own and gives a built program only as `exec_tools` (an absolute path in the environment) and the
+//! writable directory only as BUILDRULES_TEST_WORK (set by the launcher, rules/zig/zig_launch.zig). docblocks itself reads no environment
+//! variable: every setting it takes is a flag.
 
 const std = @import("std");
 const t = std.testing;
