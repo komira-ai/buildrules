@@ -933,6 +933,28 @@ _PACKAGES = [
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
     "//docs:scrub_files",
+    "//engine:scrub_files",
+    "//engine/actions:scrub_files",
+    "//engine/analysis:scrub_files",
+    "//engine/attrs:scrub_files",
+    "//engine/client:scrub_files",
+    "//engine/config:scrub_files",
+    "//engine/dynamic:scrub_files",
+    "//engine/fetch:scrub_files",
+    "//engine/graph_use:scrub_files",
+    "//engine/job:scrub_files",
+    "//engine/key:scrub_files",
+    "//engine/labels:scrub_files",
+    "//engine/query:scrub_files",
+    "//engine/rule:scrub_files",
+    "//engine/rules_toml:scrub_files",
+    "//engine/sandbox:scrub_files",
+    "//engine/select:scrub_files",
+    "//engine/store:scrub_files",
+    "//engine/test:scrub_files",
+    "//engine/toml:scrub_files",
+    "//engine/tree:scrub_files",
+    "//engine/tset:scrub_files",
     "//examples/cxx:scrub_files",
     "//examples/hello:scrub_files",
     "//examples/isa:scrub_files",
@@ -1154,6 +1176,28 @@ group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", "
 group(name = "floors", deps = [
     "//cli:coverage_floor",
     "//ci:coverage_floor",
+    "//ci:engine_coverage_floor",
+    "//engine/actions:coverage_floor",
+    "//engine/analysis:coverage_floor",
+    "//engine/attrs:coverage_floor",
+    "//engine/client:coverage_floor",
+    "//engine/config:coverage_floor",
+    "//engine/dynamic:coverage_floor",
+    "//engine/fetch:coverage_floor",
+    "//engine/graph_use:coverage_floor",
+    "//engine/job:coverage_floor",
+    "//engine/key:coverage_floor",
+    "//engine/labels:coverage_floor",
+    "//engine/query:coverage_floor",
+    "//engine/rule:coverage_floor",
+    "//engine/rules_toml:coverage_floor",
+    "//engine/sandbox:coverage_floor",
+    "//engine/select:coverage_floor",
+    "//engine/store:coverage_floor",
+    "//engine/test:coverage_floor",
+    "//engine/toml:coverage_floor",
+    "//engine/tree:coverage_floor",
+    "//engine/tset:coverage_floor",
     "//rules/check:coverage_floor",
     "//rules/check:install_root_coverage_floor",
     "//rules/coverage/branch:coverage_floor",
@@ -1271,6 +1315,10 @@ group(name = "all", deps = [
     ":mojo_tables",
     ":lock_hashes",
     ":floors",
+    ":docs_check",
+    ":engine_names_check",
+    "//engine:modules",
+    "//engine:tests",
     "//cli:buildrules",
     "//cli:buildrules_linux_x86_64",
     "//cli:buildrules_linux_aarch64",
@@ -1455,6 +1503,43 @@ zig_test(
         "ci/shared_core.md": "shared_core.md",
         "ci/shared_core.sha256": "shared_core.sha256",
     },
+)
+
+# engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm
+# (engine/README.md): ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each.
+# Each rule is also tested against an inline text.
+zig_test(
+    name = "engine_names_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "engine_names_check.zig",
+    data = {"engine": "//engine:tree"},
+)
+
+# docs.toml, the documents of the repository, against the tree (a listed page is there, a Markdown file under a root is listed), and every code
+# block of engine/README.md run against it (ci/docs_check.zig). Each rule is also tested against edited text.
+zig_test(
+    name = "docs_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "docs_check.zig",
+    data = {
+        "docs.toml": "//:docs.toml",
+        "engine": "//engine:tree",
+    },
+)
+
+# The coverage of the two checks above, and its floor (engine_coverage_floor.txt). Zig 0.12, as the other checks here: lines only.
+zig_coverage(
+    name = "engine_coverage",
+    blocks = False,
+    floor = "engine_coverage_floor.txt",
+    test_targets = [
+        ":docs_check",
+        ":engine_names_check",
+    ],
+    expect = [
+        "ci/docs_check.zig",
+        "ci/engine_names_check.zig",
+    ],
 )
 
 # The `unpack_macos` job of beta.yml (the beta stage of the release) (tools/bootstrap): GitHub's macos-15 runner builds the program, runs its tests and unpacks the real darwin zig tarball; ci/unpack_macos_check.zig

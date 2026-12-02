@@ -1,0 +1,5 @@
+# The `rule` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
+# floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module()
