@@ -1,0 +1,40 @@
+"""`conformance_run`: the conformance runner (README.md) run on an interpreter, as a build action."""
+
+def _conformance_run_impl(ctx):
+    report = ctx.actions.declare_output(ctx.label.name + ".txt")
+    work = ctx.actions.declare_output(ctx.label.name + "_work", dir = True)
+
+    # The runner writes the report to `report` only when the ratchet holds (expected_pass.txt): a listed script that fails, a passing script
+    # that is not listed, or an error of the data fails the action. The chunks it gave the interpreter are left in `work`.
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._runner[RunInfo],
+            "--interp",
+            ctx.attrs.interp[RunInfo],
+            "--data",
+            ctx.attrs.data,
+            "--asserts",
+            ctx.attrs.asserts,
+            "--expected-pass",
+            ctx.attrs.expected_pass,
+            "--work",
+            work.as_output(),
+            "--out",
+            report.as_output(),
+        ),
+        category = "starlark_conformance",
+    )
+    return [DefaultInfo(default_output = report, other_outputs = [work])]
+
+conformance_run = rule(
+    impl = _conformance_run_impl,
+    doc = "Runs the vendored scripts against `interp` and holds the result to `expected_pass`; the report is the output.",
+    attrs = {
+        "asserts": attrs.source(),
+        "data": attrs.source(allow_directory = True),
+        "expected_pass": attrs.source(),
+        # The interpreter: a program run as `INTERP run --dialect D --module-dir DIR FILE` (README.md, "The interpreter contract").
+        "interp": attrs.exec_dep(providers = [RunInfo]),
+        "_runner": attrs.exec_dep(default = "buildrules//starlark/conformance:runner", providers = [RunInfo]),
+    },
+)

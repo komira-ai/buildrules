@@ -170,6 +170,8 @@ scrub_test(
     "//rules/zig:scrub_files",
     "//rules:scrub_files",
     "//site:scrub_files",
+    "//starlark/conformance:scrub_files",
+    "//starlark:scrub_files",
     "//third_party/aws-lc:scrub_files",
     "toolchains//:scrub_files",
     "//tools/channels:scrub_files",
