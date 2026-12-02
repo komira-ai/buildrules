@@ -3,6 +3,10 @@
 //! Each file is also a test target of its own (BUCK), one per scenario.
 test {
     _ = @import("block_crc_test.zig");
+    _ = @import("capi_abi_test.zig");
+    _ = @import("capi_errors_test.zig");
+    _ = @import("capi_handles_test.zig");
+    _ = @import("capi_scan_test.zig");
     _ = @import("dir_store_test.zig");
     _ = @import("doc_example_test.zig");
     _ = @import("failure_paths_test.zig");

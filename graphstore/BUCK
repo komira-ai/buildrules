@@ -1,10 +1,10 @@
 # The graph table library (README.md): the KGTBL001 table format (docs/table-format.md), its writer, its range-read reader and the merge of
 # several tables; and the graph of a space in an object store (docs/manifest-and-head.md): the store interface and its directory and HTTP
 # stores, the manifest of each trunk, the head pointer and the reader. Zig, built and tested as build actions on linux x86_64; other packages
-# import the module `table` or `graph`.
+# import the module `table` or `graph`, and programs in other languages load the shared library `libgraphstore` (docs/capi.md).
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
-load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_shared_library", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _SRCS = [
@@ -18,11 +18,20 @@ _SRCS = [
     "table.zig",
 ]
 
-# What the tests read besides the library: the shared test kits, the golden fixtures and the documents (their worked examples).
+# The C ABI over the graph reader (docs/capi.md): the root of the shared library and its handle table.
+_CAPI_SRCS = [
+    "capi.zig",
+    "handles.zig",
+]
+
+# What the tests read besides the library: the shared test kits, the golden fixtures, the C header and the documents (their worked examples).
 _TEST_INPUTS = [
+    "capi_testkit.zig",
+    "docs/capi.md",
     "docs/manifest-and-head.md",
     "docs/table-format.md",
     "graph_testkit.zig",
+    "graphstore.h",
     "testkit.zig",
 ] + glob(["testdata/*.tbl"])
 
@@ -58,15 +67,44 @@ _GRAPH_TESTS = {
     "unknown_field_ignored_unknown_version_refused": "manifest_compat_test.zig",
 }
 
+# The C ABI's, run in the test program (docs/capi.md):
+_CAPI_TESTS = {
+    "abi_version_symbol_changes_refused_by_reader": "capi_abi_test.zig",
+    "capi_errors_propagate": "capi_errors_test.zig",
+    "handle_use_after_close_returns_error_not_crash": "capi_handles_test.zig",
+    "scan_matches_zig_api_on_fixture": "capi_scan_test.zig",
+}
+
+# And those that compile a C program against graphstore.h and the built library, and run it: they need the library, so they are not among
+# its unit tests, and //ci:all names them.
+_CAPI_C_TESTS = {
+    "c_program_reads_golden_tables": "capi_c_program_test.zig",
+    "ownership_doc_example_runs": "capi_doc_example_test.zig",
+}
+
 [
     zig_test(
         name = name,
         exec_compatible_with = LINUX_X86_64,
         src = src,
-        imports = _SRCS + _TEST_INPUTS,
+        imports = _SRCS + _CAPI_SRCS + _TEST_INPUTS,
         zig = "buildrules//rules/pins:zig_next",
     )
-    for name, src in dict(_TESTS, **_GRAPH_TESTS).items()
+    for name, src in dict(_TESTS, **dict(_GRAPH_TESTS, **_CAPI_TESTS)).items()
+]
+
+[
+    zig_test(
+        name = name,
+        exec_compatible_with = LINUX_X86_64,
+        src = src,
+        imports = _SRCS + _CAPI_SRCS + _TEST_INPUTS + ["capi_c_kit.zig", "testdata/capi_reads_golden.c"],
+        env_tools = {"ZIG": "buildrules//rules/pins:zig_next"},
+        exec_tools = {"GRAPHSTORE_LIB": ":libgraphstore"},
+        zig = "buildrules//rules/pins:zig_next",
+        visibility = ["//ci:"],
+    )
+    for name, src in _CAPI_C_TESTS.items()
 ]
 
 # Every test file in one program (all_test.zig says why): the coverage is measured on it.
@@ -74,7 +112,7 @@ zig_test(
     name = "all_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "all_test.zig",
-    imports = _SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values(),
+    imports = _SRCS + _CAPI_SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values() + _CAPI_TESTS.values(),
     zig = "buildrules//rules/pins:zig_next",
 )
 
@@ -82,7 +120,7 @@ zig_test(
 # graph.zig is not among them: it only re-exports the other files and holds no code.
 zig_coverage(
     test_targets = [":all_unit"],
-    expect = ["graphstore/" + f for f in _SRCS],
+    expect = ["graphstore/" + f for f in _SRCS + _CAPI_SRCS],
 )
 
 # The table library, welded to its tests: building it runs every scenario of the format.
@@ -102,5 +140,24 @@ zig_module(
     unit_tests = [":" + name for name in _GRAPH_TESTS] + [":all_unit"],
     visibility = ["PUBLIC"],
 )
+
+# The C ABI as a shared library (docs/capi.md, declared by graphstore.h), welded to the C ABI's unit tests. Linux x86_64 with the glibc floor
+# of the repository's native libraries; macOS arm64 cross-built here, run on a Mac only.
+[
+    zig_shared_library(
+        name = name,
+        exec_compatible_with = LINUX_X86_64,
+        src = "capi.zig",
+        imports = _SRCS + ["handles.zig"],
+        soname = soname,
+        target = target,
+        unit_tests = [":" + n for n in _CAPI_TESTS] + [":all_unit"],
+        visibility = ["PUBLIC"],
+    )
+    for name, soname, target in [
+        ("libgraphstore", "libgraphstore.so", "x86_64-linux-gnu.2.34"),
+        ("libgraphstore_macos_arm64", "libgraphstore.dylib", "aarch64-macos"),
+    ]
+]
 
 scrub_files()

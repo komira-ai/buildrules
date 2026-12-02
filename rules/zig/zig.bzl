@@ -439,6 +439,54 @@ zig_bootstrap_exe_rule = rule(
     },
 )
 
+def _zig_shared_library_impl(ctx):
+    zig = ctx.attrs.zig[DefaultInfo].default_outputs[0]
+    check_target_triple(ctx.label, ctx.attrs.target)
+    # No script, no busybox: zig is run as the action's executable, its caches directories of the action's working directory (as
+    # zig_bootstrap_exe's).
+    env = {"ZIG_GLOBAL_CACHE_DIR": ".zig-cache/global", "ZIG_LOCAL_CACHE_DIR": ".zig-cache/local"}
+    out = ctx.actions.declare_output(ctx.attrs.soname)
+    # The name a program records for the library: the ELF soname, or the Mach-O install name (found through the program's rpath).
+    name_flag = ["-install_name", "@rpath/" + ctx.attrs.soname] if "-macos" in ctx.attrs.target else ["-fsoname=" + ctx.attrs.soname]
+    passed = [t[DefaultInfo].default_outputs[0] for t in ctx.attrs.unit_tests]
+    ctx.actions.run(
+        cmd_args(
+            cmd_args(zig, "/zig", delimiter = ""),
+            "build-lib",
+            "-dynamic",
+            "-lc",
+            "-O" + _zig_optimize(ctx),
+            "-target",
+            ctx.attrs.target,
+            "-fstrip",
+            name_flag,
+            ctx.attrs.src,
+            cmd_args(out.as_output(), format = "-femit-bin={}"),
+            hidden = ctx.attrs.imports + passed,
+        ),
+        env = env,
+        category = "zig_shared_library",
+    )
+    return [DefaultInfo(default_output = out)]
+
+# A shared library of a Zig source and the files it imports by a relative name: the functions `src` exports (`export fn`) are its symbols. It
+# links libc (for the allocator and threads of a library loaded into a C program), is stripped, and is named `soname` (the file, and the ELF
+# soname or the Mach-O install name `@rpath/<soname>`). Built behind `unit_tests`, like `zig_exe`. The tests of the library's C interface
+# that load it are not among them (they need it built); they are targets of their own.
+zig_shared_library_rule = rule(
+    impl = _zig_shared_library_impl,
+    attrs = {
+        "imports": attrs.list(attrs.source(), default = []),
+        "optimize": attrs.string(default = "ReleaseSafe"),
+        "soname": attrs.string(),
+        "src": attrs.source(),
+        # zig's -target: the glibc floor of the native libraries of the repository (rules/cxx `c_shared`), or `aarch64-macos`.
+        "target": attrs.string(default = "x86_64-linux-gnu.2.34"),
+        "unit_tests": attrs.list(attrs.dep(), default = []),
+        "zig": attrs.dep(default = "buildrules//rules/pins:zig_next"),
+    },
+)
+
 def _conda_libs_impl(ctx):
     tool = ctx.attrs.unpacker[DefaultInfo].default_outputs[0]
     out = ctx.actions.declare_output("libs", dir = True)
@@ -473,6 +521,7 @@ zig_bootstrap_exe = _on_tool_exec(zig_bootstrap_exe_rule, targeted = True)
 zig_exe = _on_tool_exec(zig_exe_rule, targeted = True)
 zig_test = _on_tool_exec(zig_test_rule, targeted = True)
 zig_module = zig_module_rule
+zig_shared_library = _on_tool_exec(zig_shared_library_rule)
 
 def _zig_exe_target_test_impl(ctx):
     got = ctx.attrs.exe[ZigExeInfo].target
