@@ -67,8 +67,8 @@ client
 | `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm |
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
-nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports. No module imports another yet: each change that
-fills one adds its `deps`.
+nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports. A change that fills a module adds the `deps` it
+imports.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
 `buildrules` command (`cli/`), which imports the library once a change wires a command to it; until then no command reaches the engine.
