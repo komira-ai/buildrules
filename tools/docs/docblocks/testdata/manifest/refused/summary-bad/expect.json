@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":4,"code":"summary-bad","message":"`summary` is not one sentence on one line: 1 to 200 characters, ending in `.`"}]}
