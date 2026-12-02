@@ -1,8 +1,7 @@
 # engine
 
 The build engine of buildrules, as a Zig library: it reads a repository's rules and BUCK files, analyses targets, runs their actions and
-stores their results. A build on this machine and a build on the farm use the same client; the farm is one configuration of it. The Starlark
-interpreter the engine evaluates BUCK and `.bzl` files with is `starlark/`, beside this directory.
+stores their results. A build on this machine and a build on the farm use the same client; the farm is one configuration of it.
 
 Every module is empty so far except for its name: each later change fills one. This page is the map they fill in.
 
@@ -67,8 +66,9 @@ client
 | `graph_use` | re-evaluating only the packages that edited files touch, over the stored graph of the trunk |
 | `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm |
 
-**Dependency direction.** A module imports only modules before it in the list above (`engine_module(deps = [...])` names them), and `client`
-imports them all. Nothing imports `client` but the binary.
+**Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
+nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports. No module imports another yet: each change that
+fills one adds its `deps`.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
 `buildrules` command (`cli/`), which imports the library once a change wires a command to it; until then no command reaches the engine.
