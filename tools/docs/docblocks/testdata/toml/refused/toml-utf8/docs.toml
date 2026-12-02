@@ -1,0 +1,3 @@
+# The byte 0xFF in a string: no UTF-8 sequence starts with it.
+schema = 1
+name = "tierÿstore"

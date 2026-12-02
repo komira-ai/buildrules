@@ -542,3 +542,42 @@ test "lines count CR LF line ends once each" {
     try t.expectEqual(@as(?u32, 4), root.get("t").?.table.lineOf("b"));
     try t.expectEqual(@as(?u32, 7), root.get("t").?.table.lineOf("c"));
 }
+
+test "every element of an array holds the line it starts on, and one appended by hand holds line 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try parseOk(a,
+        \\one = [1, 2]
+        \\many = [
+        \\  "x", # a comment
+        \\
+        \\  [
+        \\    3,
+        \\    { k = 4 },
+        \\  ],
+        \\  """
+        \\y""",
+        \\  5,
+        \\]
+        \\[[list]]
+        \\[[list]]
+        \\
+    );
+    const one = root.get("one").?.array;
+    try t.expectEqualSlices(u32, &.{ 1, 1 }, one.lines.items);
+    // An element is at the line it starts on: after a comment and an empty line, a nested array, a multi-line string.
+    const many = root.get("many").?.array;
+    try t.expectEqualSlices(u32, &.{ 3, 5, 9, 11 }, many.lines.items);
+    try t.expectEqualSlices(u32, &.{ 6, 7 }, many.items.items[1].array.lines.items);
+    // An element of an array of tables is at its header.
+    try t.expectEqualSlices(u32, &.{ 13, 14 }, root.get("list").?.array.lines.items);
+    // CR LF ends a line once.
+    const crlf = try parseOk(a, "a = [\r\n1,\r\n\r\n2]\r\n");
+    try t.expectEqualSlices(u32, &.{ 2, 4 }, crlf.get("a").?.array.lines.items);
+
+    var by_hand: toml.Array = .{};
+    try by_hand.append(a, .{ .integer = 1 });
+    try by_hand.appendAt(a, .{ .integer = 2 }, 9);
+    try t.expectEqualSlices(u32, &.{ 0, 9 }, by_hand.lines.items);
+}
