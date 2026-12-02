@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Every test file of protodoc in one program, for the coverage figure: coverage keeps, for a source position compiled into several test
+//! programs, the most blocks that ran in any one of them, so tests that each run some arms of one function count together only in one
+//! program. Each file is also a test target of its own (BUCK).
+test {
+    _ = @import("comments_test.zig");
+    _ = @import("descriptor_test.zig");
+    _ = @import("encode_test.zig");
+    _ = @import("pool_test.zig");
+    _ = @import("set_test.zig");
+    _ = @import("wire_test.zig");
+}
