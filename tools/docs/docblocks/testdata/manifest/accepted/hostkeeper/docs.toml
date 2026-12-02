@@ -1,0 +1,47 @@
+# The manifest of the docs of the hostkeeper repository, as a test fixture of docblocks.
+schema = 1
+name = "hostkeeper"
+summary = "A host agent and the operator command line that manages it."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/hello.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start here"
+pages = ["docs/hello.md", "docs/cli.md"]
+blocks = "run"
+note = "Say hello to an agent and drive it from the command line."
+
+[[section]]
+name = "Operate"
+pages = ["docs/admin.md", "docs/gateway.md", "docs/macos.md"]
+
+[[section]]
+name = "Deploy"
+pages = ["docs/deploy/verify-a-release.md"]
+
+[[section]]
+name = "Design"
+pages = ["docs/design/hostgroups.md"]
+
+[skill]
+name = "hostkeeper"
+use_when = "The task is to inspect or manage a host through its agent."
+text = "docs/skill.md"
+include = ["docs/cli.md", "api"]
+mcp = true
+
+[[binding]]
+name = "hostkeeper-cli"
+kind = "command"
+
+[api]
+protos = ["proto/hostkeeper/agent/v1/agent.proto"]
+cli = "hostkeeper-cli"
+
+[api.mcp]
+server_name = "hostkeeper-mcp"
+instructions = "docs/mcp-instructions.md"

@@ -1,12 +1,12 @@
 # tools/docs: the documentation tools
 
 Five Zig programs, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. Only docblocks exists so far, and only
-its skeleton; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+its `manifest` verb does its work; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
-| docblocks | Now: writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; reads `docs.toml` into a tree with the line of every key and value, or its refusals (no verb calls the reader yet). Planned: `manifest` (holds `docs.toml` to the pages on disk), `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal. Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
 | protodoc | Planned: writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package. | `tools/docs/protodoc/` (not added yet) |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
@@ -16,9 +16,8 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 
     buck2 build //tools/docs/docblocks:docblocks
 
-Only its skeleton exists so far: the flag parser, the refusal report (`src/report.zig`) and the verbs. `manifest`, `links` and `run` print
-that they are not implemented and exit 2. `selftest-refuse --report FILE` writes a report of one fixed refusal and exits 1; it exists for the
-tool's own tests.
+Its verbs: `manifest` (below); `links` and `run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`,
+which writes a report of one fixed refusal and exits 1 and exists for the tool's own tests.
 
 The report is one line of JSON and a newline:
 
@@ -26,7 +25,8 @@ The report is one line of JSON and a newline:
 
 The refusals are sorted by file, line, code and then message; a file is named relative to the repository (a refusal that names one by an
 absolute path, or holds text that is not UTF-8, is not written, and the verb exits 2). Nothing in it depends on the machine or the run: no time, no path prefix, no map order.
-Exit status: 0 with no refusal, 1 with one, 2 on bad usage or a report that cannot be written. Every setting is a flag; no environment variable
+Exit status: 0 with no refusal, 1 with one, 2 on bad usage, a file given that cannot be read, or a report or marker that cannot be
+written or removed (a run that exits 2 before its report writes and removes nothing). Every setting is a flag; no environment variable
 is read.
 
 ### Reading docs.toml
@@ -48,3 +48,121 @@ A parse failure is one refusal, its message the parser's column and text (``colu
 refused once for each date or time value in it, at the line the value starts on. Each code has a fixture in
 `docblocks/testdata/toml/refused/<code>/`: a `docs.toml` with one defect and the report it gives, `expect.json`, written by hand; a test
 fails when a code has no directory or a directory is no code.
+
+### docblocks manifest
+
+    docblocks manifest --docs docs.toml --page FILE... --bind NAME=KIND... --report FILE
+
+Holds a `docs.toml` to its schema (`src/schema.zig`) and to the files the build gives it, in this order (`src/manifest.zig`):
+
+1. Read `docs.toml` (the codes above stop the check there) and decode it: a key it does not have, a value of the wrong type, and a key a
+   table needs and lacks are `type`, at the key's line (or the table's).
+2. Every path it names is there: `home`, each root and each exclude holds a page, each page a section lists, `skill.text`, each of
+   `api.protos`, `api.mcp.instructions`.
+3. Every Markdown page under a root is listed by a section, is the skill text or the MCP instructions, is the repository's `README.md`,
+   or is excluded.
+4. No page is listed twice.
+5. Each page that is not excluded has one H1, on line 1, no front matter, and no raw HTML but comments, `details`, `summary`, `br` and
+   `kbd` (`src/pages.zig`); each page of a section of `blocks = "run"` holds a block to run.
+6. Bindings both ways: each `[[binding]]` is given as `--bind NAME=KIND`, each `--bind` is a `[[binding]]`, each runner names one.
+7. No page holds `summary` or `skill.use_when` whole, anywhere in its text (white space compared as one space): `docs.toml` is their one home.
+8. The report goes to `--report`. When it holds no refusal, the marker `FILE.sha256` beside it holds the sha256 of the inputs (`docs.toml`,
+   each page and proto by path and bytes, each binding, sorted by name) and a newline; when it holds one, the marker is removed.
+
+The pages on disk are the `--page` files: the build passes every Markdown file under the roots, excluded ones too, and the README and the
+skill text. `--page` and `--bind` take one value or more each and may be given again; `--docs` or a `--page` that is not a relative
+path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name given twice, and a file that cannot be read are exit 2. The keys of `docs.toml`:
+
+    schema = 1                         # required; this docblocks reads schema 1
+    name = "tierstore"                 # required; 1 to 64 of a-z, 0-9 and -, no - at either end or twice
+    summary = "One sentence."          # required; one line of 1 to 200 characters, ending in .
+    domain = "docs.example.org"        # a lower-case host name: no scheme, port or path
+    repo = "https://host/owner/name"   # no trailing / or .git
+    license = "Apache-2.0"             # required; SPDX ids joined by AND, OR or WITH
+    lang = "en"                        # required; a language tag: en, en-GB, fr, yue
+    home = "docs/index.md"             # required
+
+    [pages]
+    roots = ["docs"]                   # required; each holds a page
+    exclude = ["docs/design"]          # each holds a page
+
+    [[section]]
+    name = "Start"                     # required; one line, not Reference or Skills, no two alike (case ignored)
+    pages = ["docs/index.md"]          # at least one
+    blocks = "run"                     # or "text"
+    runner = { sh = "demo-cli" }       # language = a [[binding]]
+    note = "One line."                 # 1 to 160 characters
+
+    [skill]
+    name = "tierstore"                 # required, as name
+    use_when = "One line."             # required; 1 to 1024 characters
+    text = "docs/skill.md"             # required; at most 400 lines
+    include = ["docs/configure.md"]    # pages a section lists, cli, api
+    compatibility = "One line."        # 1 to 500 characters
+    mcp = false                        # true needs [api] with protos and cli
+
+    [[binding]]
+    name = "demo-cli"                  # required
+    kind = "command"                   # required
+
+    [code]
+    timeout_secs = 60                  # 1 to 3600
+    runner = { toml = "demo-config" }
+    skip = { mojo = "A reason of 8 to 160 characters." }
+
+    [examples]
+    roots = ["examples"]               # the example rule reports example-untested
+
+    [api]
+    protos = ["proto/demo.proto"]
+    cli = "demo-cli"                   # a [[binding]]
+    [api.mcp]
+    server_name = "demo"
+    instructions = "docs/mcp.md"       # at most 4096 bytes
+    [api.excluded]
+    "Demo/Internal" = "A reason of 8 to 160 characters."
+
+| code | refused |
+|---|---|
+| `schema-version` | `schema` missing or not 1 |
+| `name-bad` | `name` missing, or not 1 to 64 of a-z, 0-9 and `-` with no `-` at either end or twice |
+| `summary-bad` | `summary` missing, or not one line of 1 to 200 characters ending in `.` |
+| `summary-copy` | a page holding `summary` whole (white space compared as one space) |
+| `domain-bad` | `domain` not a lower-case host name |
+| `repo-bad` | `repo` not `https://<host>/<owner>/<name>` |
+| `license-bad` | `license` missing, or not SPDX ids joined by `AND`, `OR` or `WITH` |
+| `lang-bad` | `lang` missing, or not a language tag (two or three lower-case letters, then optionally `-` and two upper-case) |
+| `home-missing` | `home` missing, not a relative path, or not a page |
+| `root-missing` | no `[pages]` or no `roots`; a root that is not a relative path or holds no page |
+| `exclude-unused` | an exclude that is not a relative path or holds no page |
+| `section-twice` | each section whose name another section has too (case ignored) |
+| `section-reserved` | a section named `Reference` or `Skills` (case ignored): the tools write those sections |
+| `type` | an unknown key, a value of the wrong type, a key a table needs and lacks; a timeout, blocks or MCP server name out of range |
+| `section-empty` | a section with no page |
+| `page-missing` | a page of a section, or `api.mcp.instructions`, that is not a relative path or not a page |
+| `page-twice` | each listing of a page listed more than once |
+| `page-unlisted` | a page under a root that no section lists and is not the skill text, the MCP instructions, `README.md` or excluded |
+| `page-h1` | a page whose line 1 is not `# `, or with an H1 after it (also one underlined with `=`, refused once when on line 1) |
+| `page-front-matter` | a page that starts with `---` or `+++` |
+| `page-raw-html` | each HTML tag in a page outside code, but comments, `details`, `summary`, `br` and `kbd` |
+| `note-bad` | a section note that is not one line of 1 to 160 characters |
+| `blocks-none` | a page of a section of `blocks = "run"` with no fenced block of a language that runs (not `text`, `output`, `message` or `diagram`) |
+| `runner-unbound` | a runner naming no `[[binding]]` |
+| `skip-reason-bad` | a reason of `[code.skip]` or `[api.excluded]` that is not one line of 8 to 160 characters |
+| `skill-name-bad` | `skill.name` missing or not a name |
+| `skill-use-when-bad` | `skill.use_when` missing or not one line of 1 to 1024 characters |
+| `use-when-copy` | a page holding `skill.use_when` whole (white space compared as one space) |
+| `skill-text-missing` | `skill.text` missing, not a relative path, or not a page |
+| `skill-text-long` | a skill text of more than 400 lines |
+| `skill-include-bad` | an include named twice, the skill text itself, `cli` without `api.cli`, `api` without `api.protos`, or a page no section lists |
+| `skill-compat-bad` | `skill.compatibility` not one line of 1 to 500 characters |
+| `api-proto-missing` | a proto that is not a relative path or not a file of the tree |
+| `binding-missing` | a `[[binding]]` not given as `--bind` of its kind; `api.cli` naming no `[[binding]]` |
+| `binding-unused` | a `--bind` naming no `[[binding]]` |
+| `mcp-needs-api` | `skill.mcp = true` or `[api.mcp]` without `api.protos` and `api.cli` |
+| `mcp-instructions-long` | MCP instructions over 4096 bytes |
+| `excluded-unused` | an `[api.excluded]` key that no proto declares as `<Service>/<Method>` (`src/proto.zig` reads the `service` and `rpc` names); not judged while a proto is missing |
+
+Each code has a fixture in `docblocks/testdata/manifest/refused/<code>/`: a repository with one defect and the report it gives,
+`expect.json`, written by hand; a test fails when a code has no directory or a directory is no code. `docblocks/testdata/manifest/accepted/`
+holds the manifests of six repositories that must give no refusal.

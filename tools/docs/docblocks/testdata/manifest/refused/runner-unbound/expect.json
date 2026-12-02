@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":15,"code":"runner-unbound","message":"the runner of `sh` is `demo-cli`, which no [[binding]] declares"}]}
