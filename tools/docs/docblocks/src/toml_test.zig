@@ -22,7 +22,7 @@ fn fixture(a: Allocator, sub: []const u8) ![]u8 {
     return std.fs.cwd().readFileAlloc(a, try work(a, sub), 1 << 20);
 }
 
-fn expectDoc(got: docs.Read) !docs.Doc {
+fn expectDoc(got: docs.Read) !*const toml.Table {
     return switch (got) {
         .doc => |d| d,
         .refused => |r| {
@@ -112,18 +112,17 @@ test "toml_fixtures_refuse_as_expect_json: each fixture gives its expect.json, a
     }
 }
 
-/// The tree of `doc`, a line per value: `<path> = <value>`, then ` @<key line>:<value line>` for a key of a table or ` @<line>` for an
-/// element of an array when `with_lines`. A table or an array is written `table` or `array`, then its keys (in byte order) or elements
+/// The tree under `root`, a line per value: `<path> = <value>`, then ` @<line>` when `with_lines`: the line of the key, for a value of a
+/// table (`Table.lines`), or of the element, for an element of an array (`Array.lines`). A table or an array is written `table` or `array`, then its keys (in byte order) or elements
 /// below it. A string is written between double quotes as it is, a float with `{d}`, a date or time as its text.
-fn dump(a: Allocator, doc: docs.Doc, with_lines: bool) ![]const u8 {
-    var d: Dumper = .{ .a = a, .lines = doc.lines, .with_lines = with_lines };
-    try d.table("", doc.root);
+fn dump(a: Allocator, root: *const toml.Table, with_lines: bool) ![]const u8 {
+    var d: Dumper = .{ .a = a, .with_lines = with_lines };
+    try d.table("", root);
     return d.out.items;
 }
 
 const Dumper = struct {
     a: Allocator,
-    lines: *const toml.Lines,
     with_lines: bool,
     out: std.ArrayList(u8) = .empty,
 
@@ -138,8 +137,7 @@ const Dumper = struct {
         for (order) |i| {
             const key = tab.keys.items[i];
             const path = if (prefix.len == 0) key else try std.fmt.allocPrint(d.a, "{s}.{s}", .{ prefix, key });
-            const place = d.lines.entry(tab, i) orelse return error.NoLine;
-            try d.value(path, tab.values.items[i], try std.fmt.allocPrint(d.a, " @{d}:{d}", .{ place.key, place.value }));
+            try d.value(path, tab.values.items[i], try std.fmt.allocPrint(d.a, " @{d}", .{tab.lines.items[i]}));
         }
     }
 
@@ -158,8 +156,7 @@ const Dumper = struct {
         try d.out.append(d.a, '\n');
         switch (v) {
             .table => |tab| try d.table(path, tab),
-            .array => |arr| for (arr.items.items, 0..) |element, i| {
-                const line = d.lines.element(arr, i) orelse return error.NoLine;
+            .array => |arr| for (arr.items.items, arr.lines.items, 0..) |element, line, i| {
                 try d.value(try std.fmt.allocPrint(d.a, "{s}[{d}]", .{ path, i }), element, try std.fmt.allocPrint(d.a, " @{d}", .{line}));
             },
             else => {},
@@ -181,7 +178,7 @@ test "toml_tables_in_another_order_same_tree: tierstore's docs.toml with its tab
     const a = arena.allocator();
     const one = try expectDoc(try docs.read(a, "docs.toml", try fixture(a, "tierstore/docs.toml"), .{}));
     const two = try expectDoc(try docs.read(a, "docs.toml", try fixture(a, "tierstore/reordered.toml"), .{}));
-    try t.expect(one.root.eql(two.root));
+    try t.expect(one.eql(two));
     try t.expectEqualStrings(try dump(a, one, false), try dump(a, two, false));
     // The lines are each file's own.
     try t.expect(!std.mem.eql(u8, try dump(a, one, true), try dump(a, two, true)));
@@ -211,13 +208,13 @@ test "toml_big_file_ok: a docs.toml of 1 MiB parses, with the line of its last e
         try src.print(a, "[[section]]\nname = \"s{d}\"\npages = [\"docs/a{d}.md\", \"docs/b{d}.md\"]\n\n", .{ n, n, n });
     }
     const doc = try expectDoc(try docs.read(a, "docs.toml", src.items, .{}));
-    const sections = doc.root.get("section").?.array;
+    const sections = doc.get("section").?.array;
     try t.expectEqual(n, sections.items.items.len);
     // Section k starts on line 4k + 1; its pages on the line after its name.
     const header: u32 = @intCast(4 * (n - 1) + 1);
-    try t.expectEqual(@as(?u32, header), doc.lines.element(sections, n - 1));
+    try t.expectEqual(header, sections.lines.items[n - 1]);
     const last = sections.items.items[n - 1].table;
-    try t.expectEqual(toml.Place{ .key = header + 2, .value = header + 2 }, doc.lines.entry(last, 1).?);
+    try t.expectEqual(@as(?u32, header + 2), last.lineOf("pages"));
     // At the size limit it parses; a byte over it is refused, as is a byte over the default limit.
     _ = try expectDoc(try docs.read(a, "docs.toml", src.items, .{ .max_bytes = src.items.len }));
     try expectOne(src.items, .{ .max_bytes = src.items.len - 1 }, .@"toml-syntax", 1, "column 1: the document is longer than the size limit");
@@ -244,7 +241,7 @@ test "toml_every_prefix_terminates: 200 prefixes of tierstore's docs.toml each r
         switch (try docs.read(per.allocator(), "docs.toml", prefix, .{})) {
             .doc => |d| {
                 trees += 1;
-                for (d.root.keys.items, 0..) |_, k| try t.expect(d.lines.entry(d.root, k).?.value <= line_count);
+                for (d.lines.items) |line| try t.expect(line >= 1 and line <= line_count);
             },
             .refused => |r| {
                 refused += 1;

@@ -472,3 +472,112 @@ test "a failed allocation anywhere in a parse is reported as out of memory" {
     }
     try t.expect(failures > 20);
 }
+
+test "every key and every table holds the line it was defined on, and a key put by hand holds line 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try parseOk(a,
+        \\top = 1
+        \\
+        \\[a.b]
+        \\x = "one"
+        \\y = { z = 2, w = 0 }
+        \\w = [
+        \\    { v = 3 },
+        \\  ]
+        \\d.e = 4
+        \\
+        \\[[list]]
+        \\k = 5
+        \\[[list]]
+        \\k = 6
+        \\
+        \\[a]
+        \\later = 7
+        \\
+    );
+    try t.expectEqual(@as(u32, 0), root.line);
+    try t.expectEqual(@as(?u32, 1), root.lineOf("top"));
+    try t.expectEqual(@as(?u32, null), root.lineOf("missing"));
+    // `a` was first named by `[a.b]` on line 3; `[a]` on line 16 defines it and holds that line as the table's own.
+    try t.expectEqual(@as(?u32, 3), root.lineOf("a"));
+    const a_table = root.get("a").?.table;
+    try t.expectEqual(@as(u32, 16), a_table.line);
+    try t.expectEqual(@as(?u32, 17), a_table.lineOf("later"));
+    const b = a_table.get("b").?.table;
+    try t.expectEqual(@as(u32, 3), b.line);
+    try t.expectEqual(@as(?u32, 4), b.lineOf("x"));
+    try t.expectEqual(@as(?u32, 5), b.lineOf("y"));
+    const y = b.get("y").?.table;
+    try t.expectEqual(@as(u32, 5), y.line);
+    try t.expectEqual(@as(?u32, 5), y.lineOf("z"));
+    try t.expectEqual(@as(?u32, 5), y.lineOf("w"));
+    try t.expectEqual(@as(?u32, 6), b.lineOf("w"));
+    // An inline table inside an array holds the line of its brace, not of the array's key.
+    try t.expectEqual(@as(u32, 7), b.get("w").?.array.items.items[0].table.line);
+    try t.expectEqual(@as(?u32, 7), b.get("w").?.array.items.items[0].table.lineOf("v"));
+    try t.expectEqual(@as(?u32, 9), b.lineOf("d"));
+    try t.expectEqual(@as(u32, 9), b.get("d").?.table.line);
+    try t.expectEqual(@as(?u32, 9), b.get("d").?.table.lineOf("e"));
+    try t.expectEqual(@as(?u32, 11), root.lineOf("list"));
+    const list = root.get("list").?.array.items.items;
+    try t.expectEqual(@as(u32, 11), list[0].table.line);
+    try t.expectEqual(@as(?u32, 12), list[0].table.lineOf("k"));
+    try t.expectEqual(@as(u32, 13), list[1].table.line);
+    try t.expectEqual(@as(?u32, 14), list[1].table.lineOf("k"));
+
+    var by_hand: toml.Table = .{};
+    try t.expect(try by_hand.put(a, "k", .{ .integer = 1 }));
+    try t.expectEqual(@as(?u32, 0), by_hand.lineOf("k"));
+    try t.expectEqual(@as(u32, 0), by_hand.line);
+}
+
+test "lines count CR LF line ends once each" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const root = try parseOk(arena.allocator(), "a = 1\r\n\r\n[t]\r\nb = '''\r\nx\r\n'''\r\nc = 2\r\n");
+    try t.expectEqual(@as(?u32, 1), root.lineOf("a"));
+    try t.expectEqual(@as(u32, 3), root.get("t").?.table.line);
+    try t.expectEqual(@as(?u32, 4), root.get("t").?.table.lineOf("b"));
+    try t.expectEqual(@as(?u32, 7), root.get("t").?.table.lineOf("c"));
+}
+
+test "every element of an array holds the line it starts on, and one appended by hand holds line 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try parseOk(a,
+        \\one = [1, 2]
+        \\many = [
+        \\  "x", # a comment
+        \\
+        \\  [
+        \\    3,
+        \\    { k = 4 },
+        \\  ],
+        \\  """
+        \\y""",
+        \\  5,
+        \\]
+        \\[[list]]
+        \\[[list]]
+        \\
+    );
+    const one = root.get("one").?.array;
+    try t.expectEqualSlices(u32, &.{ 1, 1 }, one.lines.items);
+    // An element is at the line it starts on: after a comment and an empty line, a nested array, a multi-line string.
+    const many = root.get("many").?.array;
+    try t.expectEqualSlices(u32, &.{ 3, 5, 9, 11 }, many.lines.items);
+    try t.expectEqualSlices(u32, &.{ 6, 7 }, many.items.items[1].array.lines.items);
+    // An element of an array of tables is at its header.
+    try t.expectEqualSlices(u32, &.{ 13, 14 }, root.get("list").?.array.lines.items);
+    // CR LF ends a line once.
+    const crlf = try parseOk(a, "a = [\r\n1,\r\n\r\n2]\r\n");
+    try t.expectEqualSlices(u32, &.{ 2, 4 }, crlf.get("a").?.array.lines.items);
+
+    var by_hand: toml.Array = .{};
+    try by_hand.append(a, .{ .integer = 1 });
+    try by_hand.appendAt(a, .{ .integer = 2 }, 9);
+    try t.expectEqualSlices(u32, &.{ 0, 9 }, by_hand.lines.items);
+}

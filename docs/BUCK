@@ -32,4 +32,11 @@ export_file(
     visibility = ["//site:"],
 )
 
+# The schema of RULES.toml: the tests of engine/rules_toml load each `toml` block of it.
+export_file(
+    name = "rules-toml.md",
+    src = "rules-toml.md",
+    visibility = ["//engine/rules_toml:"],
+)
+
 scrub_files()

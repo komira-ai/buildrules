@@ -7,8 +7,6 @@
 //!
 //! Date-time values are kept as text with their kind (toml.zig, `Datetime`), after the text is checked: the fields are in range and the day
 //! exists in its month.
-//!
-//! `parseLines` parses as `parse` does and also records the line of every key and value of the tree (lines.zig, `Lines`).
 
 const std = @import("std");
 const tree = @import("toml.zig");
@@ -18,7 +16,6 @@ const Table = tree.Table;
 const Array = tree.Array;
 const Datetime = tree.Datetime;
 const Origin = tree.Origin;
-const Lines = @import("lines.zig").Lines;
 
 pub const Options = struct {
     /// How deep tables and arrays may nest. The root table is at depth 0; a table or an array is one deeper than the table or array that
@@ -97,25 +94,13 @@ pub const Error = error{ OutOfMemory, InvalidToml };
 /// Parses `src` into a tree allocated from `arena` and returns its root. `report` is reset, then holds the steps taken and, after
 /// `error.InvalidToml`, the failure. The tree does not refer to `src`.
 pub fn parse(arena: Allocator, src: []const u8, options: Options, report: *Report) Error!*Table {
-    return run(arena, src, options, report, null);
-}
-
-/// As `parse`, and `lines` is reset, then holds the line of every key and value of the tree it returns (lines.zig), allocated from
-/// `arena` too. After a failure its records are of no use.
-pub fn parseLines(arena: Allocator, src: []const u8, options: Options, report: *Report, lines: *Lines) Error!*Table {
-    lines.* = .{};
-    return run(arena, src, options, report, lines);
-}
-
-fn run(arena: Allocator, src: []const u8, options: Options, report: *Report, lines: ?*Lines) Error!*Table {
     report.* = .{};
     if (src.len > options.max_bytes) return failAt(report, src, .too_large, 0);
     if (firstInvalidUtf8(src)) |at| return failAt(report, src, .invalid_utf8, at);
     report.steps += src.len;
-    if (lines) |l| l.* = try Lines.index(arena, src);
     const root = try arena.create(Table);
     root.* = .{};
-    var p: Parser = .{ .a = arena, .src = src, .opts = options, .report = report, .root = root, .current = root, .lines = lines };
+    var p: Parser = .{ .a = arena, .src = src, .opts = options, .report = report, .root = root, .current = root };
     try p.document();
     return root;
 }
@@ -176,21 +161,21 @@ const Parser = struct {
     /// The table the key/value pairs of the current section go to: the root, or the table of the last header.
     current: *Table,
     depth: u32 = 0,
-    /// Where the line of each key and value goes (`parseLines`), or null.
-    lines: ?*Lines = null,
-
-    /// Records the line of the key `table` was just given, at `key_at`, and of its value, at `value_at`, when lines are recorded.
-    fn markKey(p: *Parser, table: *const Table, key_at: usize, value_at: usize) Allocator.Error!void {
-        if (p.lines) |l| try l.addKey(p.a, table, key_at, value_at);
-    }
-
-    /// Records the line of the element `arr` was just given, at `at`, when lines are recorded.
-    fn markElement(p: *Parser, arr: *const Array, at: usize) Allocator.Error!void {
-        if (p.lines) |l| try l.addElement(p.a, arr, at);
-    }
+    /// The line of the byte at `line_at` (`lineAt`), from 1.
+    line: u32 = 1,
+    line_at: usize = 0,
 
     fn fail(p: *Parser, class: Class, at: usize) error{InvalidToml} {
         return failAt(p.report, p.src, class, at);
+    }
+
+    /// The line of the byte at `at`, from 1. The parser asks for the lines of keys and tables in the order they appear, so each call counts
+    /// the newlines from the last one asked for: the whole document is counted once.
+    fn lineAt(p: *Parser, at: usize) u32 {
+        p.report.steps += at - p.line_at;
+        p.line += @intCast(std.mem.count(u8, p.src[p.line_at..at], "\n"));
+        p.line_at = at;
+        return p.line;
     }
 
     fn peekAt(p: *Parser, ahead: usize) ?u8 {
@@ -316,12 +301,12 @@ const Parser = struct {
         return p.a.dupe(u8, p.src[start..p.pos]);
     }
 
-    /// A new table under `name` in `parent`, the key at offset `at`.
-    fn newTable(p: *Parser, parent: *Table, name: []const u8, origin: Origin, at: usize) Allocator.Error!*Table {
+    /// A table named by the key part at `at`, added to `parent`.
+    fn newTable(p: *Parser, parent: *Table, part: KeyPart, origin: Origin) Allocator.Error!*Table {
+        const line = p.lineAt(part.at);
         const t = try p.a.create(Table);
-        t.* = .{ .origin = origin };
-        _ = try parent.put(p.a, name, .{ .table = t });
-        try p.markKey(parent, at, at);
+        t.* = .{ .origin = origin, .line = line };
+        _ = try parent.putAt(p.a, part.name, .{ .table = t }, line);
         return t;
     }
 
@@ -348,24 +333,22 @@ const Parser = struct {
         // Every table on the path is shallower, so this one check bounds them all.
         depth += if (of_tables) 2 else 1;
         try p.checkDepth(depth, last.at);
+        const line = p.lineAt(last.at);
         if (of_tables) {
             const elem = try p.a.create(Table);
-            elem.* = .{};
+            elem.* = .{ .line = line };
             if (t.get(last.name)) |existing| {
                 const arr = switch (existing) {
                     .array => |x| x,
                     else => return p.fail(.duplicate_key, last.at),
                 };
                 if (!arr.of_tables) return p.fail(.duplicate_key, last.at);
-                try arr.append(p.a, .{ .table = elem });
-                try p.markElement(arr, last.at);
+                try arr.appendAt(p.a, .{ .table = elem }, line);
             } else {
                 const arr = try p.a.create(Array);
                 arr.* = .{ .of_tables = true };
-                try arr.append(p.a, .{ .table = elem });
-                try p.markElement(arr, last.at);
-                _ = try t.put(p.a, last.name, .{ .array = arr });
-                try p.markKey(t, last.at, last.at);
+                try arr.appendAt(p.a, .{ .table = elem }, line);
+                _ = try t.putAt(p.a, last.name, .{ .array = arr }, line);
             }
             p.current = elem;
         } else if (t.get(last.name)) |existing| {
@@ -375,10 +358,10 @@ const Parser = struct {
             };
             if (child.origin != .implicit) return p.fail(.table_redefined, last.at);
             child.origin = .header;
-            if (p.lines) |l| l.define(t, last.name, last.at);
+            child.line = line;
             p.current = child;
         } else {
-            p.current = try p.newTable(t, last.name, .header, last.at);
+            p.current = try p.newTable(t, last, .header);
         }
         p.depth = depth;
     }
@@ -387,7 +370,7 @@ const Parser = struct {
     /// of tables it names.
     fn headerParent(p: *Parser, t: *Table, part: KeyPart, depth: *u32) Error!*Table {
         depth.* += 1;
-        const existing = t.get(part.name) orelse return p.newTable(t, part.name, .implicit, part.at);
+        const existing = t.get(part.name) orelse return p.newTable(t, part, .implicit);
         switch (existing) {
             .table => |child| {
                 if (child.origin == .inline_table) return p.fail(.table_redefined, part.at);
@@ -425,13 +408,12 @@ const Parser = struct {
                 if (child.origin != .dotted) return p.fail(.table_redefined, part.at);
                 t = child;
             } else {
-                t = try p.newTable(t, part.name, .dotted, part.at);
+                t = try p.newTable(t, part, .dotted);
             }
         }
-        const value_at = p.pos;
+        const line = p.lineAt(last.at);
         const v = try p.value(depth);
-        if (!try t.put(p.a, last.name, v)) return p.fail(.duplicate_key, last.at);
-        try p.markKey(t, last.at, value_at);
+        if (!try t.putAt(p.a, last.name, v, line)) return p.fail(.duplicate_key, last.at);
     }
 
     /// A value held by a table or array at `depth`.
@@ -464,9 +446,8 @@ const Parser = struct {
         while (true) {
             try p.skipBlank();
             if ((p.peek() orelse 0) == ']') break;
-            const at = p.pos;
-            try arr.append(p.a, try p.value(depth));
-            try p.markElement(arr, at);
+            const line = p.lineAt(p.pos);
+            try arr.appendAt(p.a, try p.value(depth), line);
             try p.skipBlank();
             const c = p.peek() orelse 0;
             if (c == ']') break;
@@ -481,7 +462,7 @@ const Parser = struct {
         try p.checkDepth(depth, p.pos);
         p.pos += 1;
         const t = try p.a.create(Table);
-        t.* = .{ .origin = .inline_table };
+        t.* = .{ .origin = .inline_table, .line = p.lineAt(p.pos) };
         p.skipWs();
         if ((p.peek() orelse 0) == '}') {
             p.pos += 1;

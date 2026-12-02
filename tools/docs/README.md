@@ -31,8 +31,8 @@ is read.
 
 ### Reading docs.toml
 
-`src/toml.zig` reads a `docs.toml` through the one TOML parser of this repository, `engine/toml` (`parseLines`, which also records the line
-of every key, value and array element). It is not a second parser: it adds the limits a `docs.toml` is held to (4 MiB, tables and arrays
+`src/toml.zig` reads a `docs.toml` through the one TOML parser of this repository, `engine/toml`, whose tree holds the line of every key,
+table and array element (`Table.lines`, `Table.line`, `Array.lines`). It is not a second parser: it adds the limits a `docs.toml` is held to (4 MiB, tables and arrays
 nested 16 deep), the codes below, and the one rule TOML does not have. What it returns is the tree and its lines, or refusals, each with the
 file, its line and a code:
 

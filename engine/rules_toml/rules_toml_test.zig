@@ -1,6 +1,7 @@
-const std = @import("std");
-const module = @import("rules_toml.zig");
+//! The tests of the `rules_toml` module, one file each: the loader on texts written for one rule each (load_test.zig), and the schema's
+//! examples in docs/rules-toml.md (docs_test.zig).
 
-test "rules_toml: the module answers to the name engine/modules.bzl lists it by" {
-    try std.testing.expectEqualStrings("rules_toml", module.name());
+test {
+    _ = @import("load_test.zig");
+    _ = @import("docs_test.zig");
 }

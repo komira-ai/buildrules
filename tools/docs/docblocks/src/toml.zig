@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! docs.toml read through the one TOML parser of this repository (engine/toml, the module `toml`): the tree and the line of every key and
-//! value (`Doc`), or the refusals of a file that is not a docs.toml TOML may be. The parser decides what TOML is; this file adds only the
+//! docs.toml read through the one TOML parser of this repository (engine/toml, the module `toml`): its tree, which holds the line of every
+//! key, table and array element (`Table.lines`, `Table.line`, `Array.lines`), or the refusals of a file that is not a docs.toml TOML may be. The parser decides what TOML is; this file adds only the
 //! limits a docs.toml is held to (`Limits`), the codes of a refusal (`Code`) and the one rule TOML does not have: a docs.toml holds no date
 //! or time.
 //!
 //! A parse that fails is one refusal: the parser's line, its column and fixed message, and the code of its class (`codeOf`). A tree that
-//! parses is refused once for each date or time value it holds, at the line the value starts on. Every refusal names the file as the caller
+//! parses is refused once for each date or time value it holds, at the line the value starts on (its key's line: a TOML value starts on the
+//! line of its key; or the line of its array element). Every refusal names the file as the caller
 //! gave it.
 
 const std = @import("std");
@@ -61,14 +62,9 @@ pub const Limits = struct {
     max_depth: u32 = 16,
 };
 
-/// A docs.toml that was not refused: its tree and the line of every key and value in it.
-pub const Doc = struct {
-    root: *const toml.Table,
-    lines: *const toml.Lines,
-};
-
 pub const Read = union(enum) {
-    doc: Doc,
+    /// The root of a docs.toml that was not refused.
+    doc: *const toml.Table,
     /// One refusal or more, in the order found (report.render sorts them).
     refused: []report.Refusal,
 };
@@ -77,16 +73,15 @@ pub const Read = union(enum) {
 /// everything it allocates, is in `arena`.
 pub fn read(arena: Allocator, file: []const u8, src: []const u8, limits: Limits) Allocator.Error!Read {
     var parsed: toml.Report = .{};
-    const lines = try arena.create(toml.Lines);
     const options: toml.Options = .{ .max_bytes = limits.max_bytes, .max_depth = limits.max_depth };
-    const root = toml.parseLines(arena, src, options, &parsed, lines) catch |e| switch (e) {
+    const root = toml.parse(arena, src, options, &parsed) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
         // The parser fills the failure of every InvalidToml.
         error.InvalidToml => return refuseFailure(arena, file, parsed.failure.?),
     };
     const n = datesIn(.{ .table = root });
-    if (n == 0) return .{ .doc = .{ .root = root, .lines = lines } };
-    var dates: Dates = .{ .arena = arena, .file = file, .lines = lines, .found = try .initCapacity(arena, n) };
+    if (n == 0) return .{ .doc = root };
+    var dates: Dates = .{ .arena = arena, .file = file, .found = try .initCapacity(arena, n) };
     try dates.table(root);
     return .{ .refused = dates.found.items };
 }
@@ -123,14 +118,10 @@ fn refuseFailure(arena: Allocator, file: []const u8, failure: toml.Failure) Allo
 const Dates = struct {
     arena: Allocator,
     file: []const u8,
-    lines: *const toml.Lines,
     found: std.ArrayList(report.Refusal),
 
     fn table(d: *Dates, t: *const toml.Table) Allocator.Error!void {
-        for (t.keys.items, t.values.items, 0..) |key, v, i| {
-            // parseLines records every key of every table it builds.
-            try d.value(key, v, d.lines.entry(t, i).?.value);
-        }
+        for (t.keys.items, t.values.items, t.lines.items) |key, v, line| try d.value(key, v, line);
     }
 
     /// Adds the refusal of a date or time value held by `key`, starting on `line`.
@@ -144,10 +135,7 @@ const Dates = struct {
         switch (v) {
             .datetime => try d.refuse(key, line),
             .table => |t| try d.table(t),
-            .array => |arr| for (arr.items.items, 0..) |element, i| {
-                // parseLines records every element of every array it builds.
-                try d.value(key, element, d.lines.element(arr, i).?);
-            },
+            .array => |arr| for (arr.items.items, arr.lines.items) |element, line_of| try d.value(key, element, line_of),
             .string, .integer, .float, .boolean => {},
         }
     }

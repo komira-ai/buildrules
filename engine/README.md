@@ -44,7 +44,7 @@ client
 
 | module | what it owns |
 |---|---|
-| `toml` | a TOML 1.0 parser and writer that round-trips every shape `RULES.toml` uses, and the line of every key and value it parsed |
+| `toml` | a TOML 1.0 parser and writer that round-trips every shape `RULES.toml` uses, and the line of every key, table and array element it parsed |
 | `rules_toml` | reading and validating `RULES.toml`: cells, pinned external cells, aliases, platforms, toolchains and declared config keys, each malformed shape refused with a named error |
 | `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
 | `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()` |
@@ -67,9 +67,9 @@ client
 | `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm |
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
-nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports. No module imports another yet: each change that
-fills one adds its `deps`. Outside engine/, one tool imports a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`,
-which names it in `engine_module(visibility = [...])`.
+nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports. A change that fills a module adds the `deps` it
+imports. Outside engine/, one tool imports a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, which names it in
+`engine_module(visibility = [...])`.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
 `buildrules` command (`cli/`), which imports the library once a change wires a command to it; until then no command reaches the engine.

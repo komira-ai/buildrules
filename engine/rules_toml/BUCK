@@ -2,4 +2,13 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = ["//engine/toml:toml"],
+    srcs = ["load.zig"],
+    test_srcs = [
+        "docs_test.zig",
+        "load_test.zig",
+    ],
+    # The schema; docs_test.zig loads each `toml` block of it.
+    data = {"rules-toml.md": "//docs:rules-toml.md"},
+)

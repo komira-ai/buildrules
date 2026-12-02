@@ -27,7 +27,6 @@ toml_test_corpus(
 engine_module(
     srcs = [
         "emit.zig",
-        "lines.zig",
         "parse.zig",
     ],
     test_srcs = [
@@ -35,7 +34,6 @@ engine_module(
         "corpus_test.zig",
         "emit_test.zig",
         "exclusions.tsv",
-        "lines_test.zig",
         "parse_test.zig",
     ],
     data = {
