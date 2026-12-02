@@ -1008,6 +1008,7 @@ _PACKAGES = [
     "//examples/unpinned/crates/app:scrub_files",
     "//examples/unpinned:scrub_files",
     "//examples/zig:scrub_files",
+    "//graphstore:scrub_files",
     "//infra/site:scrub_files",
     "//packaging/deb:scrub_files",
     "//platforms/exec:scrub_files",
@@ -1152,6 +1153,7 @@ group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", "
 group(name = "floors", deps = [
     "//cli:coverage_floor",
     "//ci:coverage_floor",
+    "//graphstore:coverage_floor",
     "//rules/check:coverage_floor",
     "//rules/check:install_root_coverage_floor",
     "//rules/coverage/branch:coverage_floor",
@@ -1277,6 +1279,7 @@ group(name = "all", deps = [
     "//cli:macos_arm64_is_aarch64_macos",
     "//cli:header_unit",
     "//cli:release_binaries",
+    "//graphstore:table",
     "//site:test",
     "//site:dist",
     "//site:preview",
