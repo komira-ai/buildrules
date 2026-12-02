@@ -3,15 +3,27 @@
 //! Each file is also a test target of its own (BUCK), one per scenario.
 test {
     _ = @import("block_crc_test.zig");
+    _ = @import("dir_store_test.zig");
     _ = @import("doc_example_test.zig");
     _ = @import("failure_paths_test.zig");
     _ = @import("fixture_roundtrip_test.zig");
+    _ = @import("graph_failure_paths_test.zig");
     _ = @import("h64_vectors_test.zig");
+    _ = @import("head_advance_test.zig");
+    _ = @import("head_cache_test.zig");
+    _ = @import("http_store_test.zig");
     _ = @import("key_order_test.zig");
     _ = @import("malformed_test.zig");
+    _ = @import("manifest_compat_test.zig");
+    _ = @import("manifest_digest_test.zig");
+    _ = @import("manifest_doc_example_test.zig");
+    _ = @import("manifest_refusals_test.zig");
     _ = @import("merge_test.zig");
     _ = @import("point_read_costs_test.zig");
+    _ = @import("reader_calls_test.zig");
+    _ = @import("reader_layers_test.zig");
     _ = @import("sizes_and_seeks_test.zig");
     _ = @import("sources_test.zig");
+    _ = @import("tombstone_test.zig");
     _ = @import("unreferenced_block_test.zig");
 }
