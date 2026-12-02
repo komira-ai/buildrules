@@ -6,7 +6,8 @@ format, byte by byte, with a worked example and every difference from LevelDB: [
 
 The graph of a space in an object store is built on it: an immutable manifest per trunk that lists the tables a reader at that trunk reads,
 newest first, a head pointer that names the newest trunk, and a reader that answers point reads and scans from the store alone
-([docs/manifest-and-head.md](docs/manifest-and-head.md)).
+([docs/manifest-and-head.md](docs/manifest-and-head.md)). Leveled compaction merges the tables of one level into the next and writes a
+manifest for the same trunk that names them, deleting nothing ([docs/compaction.md](docs/compaction.md)).
 
 A repository's build graph is kept in it as four tables, `targets`, `edges`, `edges_rev` and `files`, whose first producer reads Buck2's graph
 of one commit and whose verifier compares them with Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)).
@@ -25,10 +26,11 @@ depend on the Zig standard library only.
 | `manifest.zig` | the manifest: canonical JSON (`encode`, `decode`), its rules (`check`), its key `graph/<space>/m/<sha256>` (`put`, `read`, which refuses bytes that do not hash to the key) |
 | `head.zig` | the head pointer `graph/<space>/head`: `read`, `advance` (one trunk forward, compare-and-set), `HeadCache` (2 seconds unless set) |
 | `reader.zig` | `GraphReader`: `open` at the head, a cached head or a manifest digest; `get` and `scan` over a table name's layers, newest first, tombstones hiding older rows |
+| `compact.zig` | leveled compaction ([docs/compaction.md](docs/compaction.md)): `plan` (pure: the trigger and the tables that go in), `jobText` and `jobId`, `run` (the merge, output tables written create-only), `replacementTables`, the result object, `compact` (all of it for one manifest) and `jobSpec` (the job, as a value) |
 | `graph_tables.zig` | the build graph tables' keys and value bytes: `edgeKey`, `encodeTarget`/`decodeTarget`, `encodeEdge`/`decodeEdge`, `encodeFile`/`decodeFile`, the extension-to-language table, `dump` |
 | `from_buck2.zig` | the producer: `build` (a uquery output and a checkout to sorted rows; `HashCollision` on two names with one h64), `writeBase`, `writeDelta` (changed rows and tombstones on a base manifest) |
 | `verify.zig` | the verifier: Buck2's multi-query answers (`parseAnswers`) against deps, rdeps and owner read from the tables (`verify`), on a fixed `sample` |
-| `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam |
+| `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
 | `bulk.zig` | `Bulk`: an arena that hands every allocation to its child (so a test that fails the child's n-th allocation fails the code's n-th) |
 
 A reader reads through a callback, `read(offset, out)`, over a source of known size, so a file, a memory slice and an object-store range read
@@ -103,4 +105,8 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:uquery_refusals` | uquery output the producer cannot read is refused by name, with what it refused |
 | `:graph_table_rows` | the exact bytes of each row, the refusal of an unknown version or a cut row, labels, source paths and the state of a path in the checkout |
 | `:graph_command` | the command's output, usage errors and failures, a fake Buck2 for `check`, and the real runner against busybox |
+| `:graph_compact_command` | `graph compact`'s output for a compaction that runs, one reused and one with no trigger; the head as the default manifest; every usage error by name; a library failure by its name |
 | `:buck2_graph_errors_propagate` | an allocation, store or writer failure at each point of the producer and the verifier reaches the caller as that error |
+
+The compaction's tests (building `//graphstore:graph` runs them too) are listed, with what each proves, in
+[docs/compaction.md](docs/compaction.md#tests).
