@@ -57,7 +57,8 @@ pub const HttpStore = struct {
         const uri = std.Uri.parse(config.endpoint) catch return error.BadEndpoint;
         const plain = std.mem.eql(u8, uri.scheme, "http");
         if (!(plain or std.mem.eql(u8, uri.scheme, "https"))) return error.BadEndpoint;
-        if (uri.host == null or uri.host.?.isEmpty() or uri.user != null or uri.query != null or !uri.path.isEmpty()) return error.BadEndpoint;
+        const host = uri.host orelse return error.BadEndpoint;
+        if (host.isEmpty() or uri.user != null or uri.query != null or !uri.path.isEmpty()) return error.BadEndpoint;
         if (!mf.validName(config.bucket)) return error.BadEndpoint;
         if (config.credentials) |c| {
             if (!mf.validName(c.region) or c.access_key_id.len > max_credential_len or c.secret_access_key.len > max_credential_len)
@@ -84,19 +85,19 @@ pub const HttpStore = struct {
     fn get(ctx: *anyopaque, gpa: Allocator, key: []const u8) anyerror![]u8 {
         const h = fromCtx(ctx);
         var path_buf: [path_room]u8 = undefined;
-        var req = try h.start(.GET, try h.path(&path_buf, key), .{});
-        defer req.deinit();
-        var resp = try req.receiveHead(&.{});
-        switch (resp.head.status) {
+        var ex: Exchange = undefined;
+        try h.exchange(&ex, .GET, try h.path(&path_buf, key), .{});
+        defer ex.req.deinit();
+        switch (ex.head.status) {
             .ok => {},
             .not_found => return error.NotFound,
             else => return error.UnexpectedStatus,
         }
         // Read before the body: `reader` invalidates the head's strings. A connection that ends before the announced length is not a short
         // object: the body reader takes the end of the stream as the end of the body, so the length is compared here.
-        const announced = resp.head.content_length;
+        const announced = ex.head.content_length;
         var transfer: [64]u8 = undefined;
-        const body = resp.reader(&transfer).allocRemaining(gpa, .unlimited) catch |e|
+        const body = ex.body(&transfer).allocRemaining(gpa, .unlimited) catch |e|
             return if (e == error.OutOfMemory) e else error.TruncatedBody;
         // A chunked body has no length to compare: its reader fails on a cut itself.
         if (announced) |n| if (n != body.len) {
@@ -112,10 +113,10 @@ pub const HttpStore = struct {
         const p = try h.path(&path_buf, key);
         if (out.len == 0) return;
         var range_buf: [64]u8 = undefined;
-        var req = try h.start(.GET, p, .{ .range = rangeHeader(&range_buf, offset, out.len) });
-        defer req.deinit();
-        var resp = try req.receiveHead(&.{});
-        switch (resp.head.status) {
+        var ex: Exchange = undefined;
+        try h.exchange(&ex, .GET, p, .{ .range = rangeHeader(&range_buf, offset, out.len) });
+        defer ex.req.deinit();
+        switch (ex.head.status) {
             .partial_content => {},
             .ok => return error.RangeIgnored,
             .not_found => return error.NotFound,
@@ -123,18 +124,18 @@ pub const HttpStore = struct {
             else => return error.UnexpectedStatus,
         }
         // A range that runs past the end of the object is answered with the part that exists (a 206 with no length is not one of the range).
-        if (!std.meta.eql(resp.head.content_length, @as(?u64, out.len))) return error.ShortRead;
+        if (!std.meta.eql(ex.head.content_length, @as(?u64, out.len))) return error.ShortRead;
         var transfer: [64]u8 = undefined;
-        resp.reader(&transfer).readSliceAll(out) catch return error.TruncatedBody;
+        ex.body(&transfer).readSliceAll(out) catch return error.TruncatedBody;
     }
 
     fn putCreateOnly(ctx: *anyopaque, key: []const u8, bytes: []const u8) anyerror!void {
         const h = fromCtx(ctx);
         var path_buf: [path_room]u8 = undefined;
-        var req = try h.start(.PUT, try h.path(&path_buf, key), .{ .create_only = true, .body = bytes });
-        defer req.deinit();
-        const resp = try req.receiveHead(&.{});
-        switch (resp.head.status) {
+        var ex: Exchange = undefined;
+        try h.exchange(&ex, .PUT, try h.path(&path_buf, key), .{ .create_only = true, .body = bytes });
+        defer ex.req.deinit();
+        switch (ex.head.status) {
             .ok => {},
             .precondition_failed => return error.Exists,
             else => return error.UnexpectedStatus,
@@ -156,8 +157,21 @@ pub const HttpStore = struct {
 
     const Extra = struct { range: ?[]const u8 = null, create_only: bool = false, body: ?[]const u8 = null };
 
-    /// Sends the request (head and body) and returns it, ready for `receiveHead`.
-    fn start(h: *HttpStore, method: std.http.Method, p: []const u8, x: Extra) anyerror!std.http.Client.Request {
+    /// A request and the head of its answer. The caller owns `req` (`req.deinit()`) once `exchange` has returned without an error.
+    const Exchange = struct {
+        req: std.http.Client.Request,
+        head: std.http.Client.Response.Head,
+
+        /// The answer's body. The head's strings are no longer valid after this call.
+        fn body(ex: *Exchange, transfer: []u8) *std.Io.Reader {
+            var resp: std.http.Client.Response = .{ .request = &ex.req, .head = ex.head };
+            return resp.reader(transfer);
+        }
+    };
+
+    /// Sends the request (head and body) and receives the head of the answer, into `ex`: every operation goes through this one place, so a
+    /// connection that fails at any step fails here alike.
+    fn exchange(h: *HttpStore, ex: *Exchange, method: std.http.Method, p: []const u8, x: Extra) anyerror!void {
         var uri = h.uri;
         uri.path = .{ .percent_encoded = p };
         const body = x.body orelse "";
@@ -180,7 +194,7 @@ pub const HttpStore = struct {
             n += 2;
             auth = .{ .override = sig.authorization() };
         }
-        var req = try h.client.request(method, uri, .{
+        ex.req = try h.client.request(method, uri, .{
             .redirect_behavior = .unhandled,
             .keep_alive = false,
             .headers = .{
@@ -191,10 +205,10 @@ pub const HttpStore = struct {
             },
             .extra_headers = headers[0..n],
         });
-        errdefer req.deinit();
+        errdefer ex.req.deinit();
         // The client only reads the body (it is the buffer of the body writer, already full).
-        try (if (x.body != null) req.sendBodyComplete(@constCast(body)) else req.sendBodiless());
-        return req;
+        try (if (x.body != null) ex.req.sendBodyComplete(@constCast(body)) else ex.req.sendBodiless());
+        ex.head = (try ex.req.receiveHead(&.{})).head;
     }
 };
 

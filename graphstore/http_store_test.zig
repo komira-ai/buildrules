@@ -21,7 +21,7 @@ fn fixedNow(_: ?*anyopaque) i64 {
     return fixed_secs;
 }
 
-const Mode = union(enum) { normal, ignore_range, status: u16, truncate, hang_up, chunked, close_unread };
+const Mode = union(enum) { normal, ignore_range, status: u16, truncate, hang_up, chunked, chunked_cut, close_unread };
 
 const Seen = struct {
     method: []const u8 = "",
@@ -168,8 +168,14 @@ const Front = struct {
             },
             else => {},
         }
-        if (mode == .chunked) {
+        if (mode == .chunked or mode == .chunked_cut) {
             try w.print("HTTP/1.1 {d} X\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{x}\r\n", .{ status, body.len });
+            // Cut: the chunk announces the whole body, half of it is sent, and the connection closes.
+            if (mode == .chunked_cut) {
+                try w.writeAll(body[0 .. body.len / 2]);
+                try w.flush();
+                return;
+            }
             try w.writeAll(body);
             try w.writeAll("\r\n0\r\n\r\n");
             try w.flush();
@@ -312,7 +318,7 @@ test "http_store_against_fake_front: unexpected answers are refused by name" {
     if (st.put_create_only("k3", "x")) |_| return error.TestExpectedError else |_| {}
 }
 
-test "http_store_against_fake_front: a chunked body is read whole; an allocation failure for the body is OutOfMemory" {
+test "http_store_against_fake_front: a chunked body is read whole, a cut one is TruncatedBody; an allocation failure for the body is OutOfMemory" {
     const f = try Front.start();
     defer f.stop();
     var ep: [64]u8 = undefined;
@@ -323,6 +329,8 @@ test "http_store_against_fake_front: a chunked body is read whole; an allocation
     const got = try h.store().get(t.allocator, "k");
     defer t.allocator.free(got);
     try t.expectEqualStrings("0123456789", got);
+    f.setMode(.chunked_cut);
+    try t.expectError(error.TruncatedBody, h.store().get(t.allocator, "k"));
     f.setMode(.normal);
     var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
     try t.expectError(error.OutOfMemory, h.store().get(failing.allocator(), "k"));
@@ -378,7 +386,7 @@ test "http_store_against_fake_front: a front that is not there is the connection
 }
 
 test "http_store_against_fake_front: endpoints and credentials outside the rules are refused" {
-    for ([_][]const u8{ "ftp://h", "http://", "http://h/path", "http://u@h", "http://h?q=1", "h:80", "::" }) |e| {
+    for ([_][]const u8{ "ftp://h", "http://", "http://h/path", "http://u@h", "http://h?q=1", "h:80", "http:h", "http://:80", "::" }) |e| {
         try t.expectError(error.BadEndpoint, hs.HttpStore.init(t.allocator, .{ .endpoint = e, .bucket = "b" }));
     }
     try t.expectError(error.BadEndpoint, hs.HttpStore.init(t.allocator, .{ .endpoint = "http://h", .bucket = ".b" }));

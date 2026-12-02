@@ -86,11 +86,12 @@ const Graph = struct {
     }
 };
 
-/// Open at the head, a point read through both layers, a scan of both; the number of rows seen.
-fn readAll(gpa: Allocator, st: os.ObjectStore, at: R.At) !usize {
+/// Open at the head, a point read through both layers (unless `scan_only`), a scan of both; the number of rows seen. With `scan_only` the scan
+/// opens both tables itself, so a failure can come after it has started on the first.
+fn readAll(gpa: Allocator, st: os.ObjectStore, at: R.At, scan_only: bool) !usize {
     var r = try R.GraphReader.open(gpa, st, "main", at);
     defer r.deinit();
-    _ = try r.get("deps", "k1");
+    if (!scan_only) _ = try r.get("deps", "k1");
     var s = try r.scan("deps", "", null);
     defer s.deinit();
     var n: usize = 0;
@@ -98,38 +99,46 @@ fn readAll(gpa: Allocator, st: os.ObjectStore, at: R.At) !usize {
     return n;
 }
 
-fn readAllOom(gpa: Allocator, st: os.ObjectStore, at: R.At) !void {
-    try t.expectEqual(@as(usize, 2), try readAll(gpa, st, at));
+fn readAllOom(gpa: Allocator, st: os.ObjectStore, at: R.At, scan_only: bool) !void {
+    try t.expectEqual(@as(usize, 2), try readAll(gpa, st, at, scan_only));
 }
 
 test "graph_errors_propagate: an allocation failure anywhere in open, get or scan is OutOfMemory" {
     var g: Graph = undefined;
     try g.init();
     defer g.deinit();
-    try t.checkAllAllocationFailures(t.allocator, readAllOom, .{ g.ms.store(), @as(R.At, .head) });
-    try t.checkAllAllocationFailures(t.allocator, readAllOom, .{ g.ms.store(), R.At{ .manifest = g.digest } });
+    for ([_]bool{ false, true }) |scan_only| {
+        try t.checkAllAllocationFailures(t.allocator, readAllOom, .{ g.ms.store(), @as(R.At, .head), scan_only });
+        try t.checkAllAllocationFailures(t.allocator, readAllOom, .{ g.ms.store(), R.At{ .manifest = g.digest }, scan_only });
+    }
+}
+
+/// The number of store calls of `readAll` that, failed one at a time, fail it; each failure reaches the caller as the store's error.
+fn storeFailures(g: *Graph, scan_only: bool) !usize {
+    var failed: usize = 0;
+    var k: usize = 1;
+    while (true) : (k += 1) {
+        g.ms.calls = 0;
+        g.ms.fail_at = k;
+        if (readAll(t.allocator, g.ms.store(), .head, scan_only)) |n| {
+            try t.expectEqual(@as(usize, 2), n);
+            return failed;
+        } else |e| {
+            try t.expectEqual(error.InjectedStoreFailure, e);
+            failed += 1;
+        }
+    }
 }
 
 test "graph_errors_propagate: a store failure at each call of open, get and scan reaches the caller" {
     var g: Graph = undefined;
     try g.init();
     defer g.deinit();
-    var failed: usize = 0;
-    var k: usize = 1;
-    while (true) : (k += 1) {
-        g.ms.calls = 0;
-        g.ms.fail_at = k;
-        if (readAll(t.allocator, g.ms.store(), .head)) |n| {
-            try t.expectEqual(@as(usize, 2), n);
-            break;
-        } else |e| {
-            try t.expectEqual(error.InjectedStoreFailure, e);
-            failed += 1;
-        }
-    }
     // The head, the manifest, both tables' footer and index, the get's one block (k1 is below the delta's range), the scan's first block in
     // each, and the base's next two blocks as the scan goes on.
-    try t.expectEqual(@as(usize, 2 + 4 + 1 + 2 + 2), failed);
+    try t.expectEqual(@as(usize, 2 + 4 + 1 + 2 + 2), try storeFailures(&g, false));
+    // The same without the get: the scan opens the delta, then fails opening the base, and lets go of what it opened.
+    try t.expectEqual(@as(usize, 2 + 4 + 2 + 2), try storeFailures(&g, true));
 }
 
 fn advanceOom(gpa: Allocator) !void {
