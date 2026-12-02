@@ -119,10 +119,24 @@ globals = "rules/globals.bzl"
 
 ## ignore
 
-`ignore` is an array of paths. The engine does not read files below these paths.
+`ignore` is an array of paths and globs. The engine does not read files below these paths. A path in no package is not in a target
+pattern such as `//...`.
+
+- An entry with none of the characters `*`, `?`, `[` and `{` is a path. It ignores that path and all paths below it.
+- Another entry is a glob. It ignores each path that it matches, and all paths below that path. In a glob:
+  - `*` matches zero or more characters in one part of the path.
+  - `?` matches one character in one part of the path.
+  - `[ab]`, `[a-z]` and `[!a]` match one character of the class in one part of the path. A `]` just after `[` or `[!` is a member
+    of the class, and so is a `-` at the start or the end.
+  - `**` must be a full part of the path: `**/x` matches `x` in all directories, `x/**/y` matches `y` in `x` and in all directories
+    below `x`, and `x/**` matches all paths below `x`. Two `**` parts in a row match as one.
+  - `{a,b}` matches `a` or `b`. A group must not contain a `{`.
+  - `\` makes the next character plain: `\*` matches `*`, and `\{` matches `{`. A glob must not end with `\`.
+
+The engine refuses a glob that does not have this form.
 
 ```toml
-ignore = ["node_modules", "third_party/big"]
+ignore = ["node_modules", "third_party/big", "**/*.tmp", "gen/*/cache"]
 ```
 
 ## cells
@@ -148,6 +162,9 @@ The engine refuses an external cell that has no commit or no `sha256`. Without t
 
 An external cell must not have the name of a cell.
 
+The files of an external cell have the path `.external/<name>` in the repository. The engine uses this path in the paths and keys that it
+writes. The engine refuses a cell in `[cells]` at this path or below it.
+
 The commit and the `sha256` in the examples on this page are placeholders. They do not identify a real commit.
 
 ```toml
@@ -161,6 +178,9 @@ sha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 
 `[cell_aliases]` gives other names for cells. The value of an alias is the name of a cell, an external cell or another alias. An alias must
 not have the name of a cell or of an external cell. The engine refuses aliases that make a cycle, for example `a = "b"` and `b = "a"`.
+
+An alias of an alias must name a cell or an external cell directly. The engine refuses a longer chain, for example `a = "b"`, `b = "c"`
+and `c = "prelude"`. buck2 finds the value of an alias with one look-up in the names that it already knows.
 
 ```toml
 [cells]

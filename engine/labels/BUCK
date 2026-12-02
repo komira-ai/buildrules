@@ -2,4 +2,19 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = ["//engine/rules_toml:rules_toml"],
+    srcs = [
+        "cells.zig",
+        "glob.zig",
+        "label.zig",
+    ],
+    test_srcs = [
+        "cells_test.zig",
+        "glob_test.zig",
+        "label_test.zig",
+        # The hand-written table of labels roundtrip_test.zig reads.
+        "roundtrip.txt",
+        "roundtrip_test.zig",
+    ],
+)
