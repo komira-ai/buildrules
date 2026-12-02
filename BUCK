@@ -114,6 +114,13 @@ export_file(
     visibility = ["//ci:"],
 )
 
+# Read by the docs check (ci/BUCK, `docs_check`): the documents of the repository, held to the tree.
+export_file(
+    name = "docs.toml",
+    src = "docs.toml",
+    visibility = ["//ci:"],
+)
+
 export_file(
     name = "buck2.pin",
     src = "tools/buck2",
