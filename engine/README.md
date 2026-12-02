@@ -1,0 +1,99 @@
+# engine
+
+The build engine of buildrules, as a Zig library: it reads a repository's rules and BUCK files, analyses targets, runs their actions and
+stores their results. A build on this machine and a build on the farm use the same client; the farm is one configuration of it. The Starlark
+interpreter the engine evaluates BUCK and `.bzl` files with is `starlark/`, beside this directory.
+
+Every module is empty so far except for its name: each later change fills one. This page is the map they fill in.
+
+## Modules
+
+One module is one directory and one Buck2 package, `engine/<module>/`. Its BUCK file calls `engine_module()` (`defs.bzl`), which declares:
+
+| target | what |
+|---|---|
+| `:<module>` | the Zig module (root `<module>.zig`), imported by that name |
+| `:unit` | its tests (`<module>_test.zig`), run as a build action: the target exists only if every test passed |
+| `:tests` | the same result as a `buck2 test` target |
+| `:coverage`, `:coverage_floor` | its line and branch coverage, held to `coverage_floor.txt` (99.00 and 99.00 at least) |
+
+The modules, in dependency order (`modules.bzl` holds the same list):
+
+```modules
+toml
+rules_toml
+labels
+tree
+attrs
+rule
+select
+config
+analysis
+actions
+tset
+dynamic
+key
+store
+job
+sandbox
+fetch
+test
+query
+graph_use
+client
+```
+
+| module | what it owns |
+|---|---|
+| `toml` | a TOML 1.0 parser and writer that round-trips every shape `RULES.toml` uses |
+| `rules_toml` | reading and validating `RULES.toml`: cells, pinned external cells, aliases, platforms, toolchains and declared config keys, each malformed shape refused with a named error |
+| `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
+| `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()` |
+| `attrs` | the `attrs.*` value types and the coercion of a literal value to an attribute's type |
+| `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions |
+| `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
+| `config` | constraints, platforms, `config_setting` and execution platforms; configuring a target for a platform, resolving `select()` by the most specific match |
+| `analysis` | the analysis of one configured target from its dependencies' stored providers: its providers, action records and pending dynamic steps |
+| `actions` | `ctx.actions` (`run`, `write`, `copy`, `download`), which records actions |
+| `tset` | transitive sets: projections, reductions and traversal orders, stored as a deduplicated graph |
+| `dynamic` | `dynamic_output`, `dynamic_value` and `ArtifactValue`: a second analysis step once the outputs it needs exist |
+| `key` | the target key: a hash of a target's files, rule files, toolchains, config keys and dependency inputs, with a written encoding |
+| `store` | target result records, action records and blobs, read and written through an object store interface; a local directory is one store |
+| `job` | the job that builds one target: the stored result for its key if there is one, else analysis, its actions, and its result written |
+| `sandbox` | running one action process with only its declared inputs, read-only, a writable output directory, a clean environment and no network |
+| `fetch` | pinned downloads, checked against their pin before anything is stored |
+| `test` | running a target's test command as an action, and its result record |
+| `query` | the query language over a graph |
+| `graph_use` | re-evaluating only the packages that edited files touch, over the stored graph of the trunk |
+| `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm |
+
+**Dependency direction.** A module imports only modules before it in the list above (`engine_module(deps = [...])` names them), and `client`
+imports them all. Nothing imports `client` but the binary.
+
+**Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
+`buildrules` command (`cli/`), which imports the library once a change wires a command to it; until then no command reaches the engine.
+
+**The farm is named in two places only.** No code, BUCK file or document under `engine/` names a service of the farm or a word of the
+remote build protocol buck2 speaks, except in `engine/store/farm` (the store of the farm) and `engine/client/farm` (the runner that sends
+builds to it): a directory of that name, or the files `farm.zig` and `farm_*.zig` beside it. Everything else reaches the farm through the store and runner interfaces, so a build here and a build there are the same code.
+`//ci:engine_names_check` (`ci/engine_names_check.zig`, which holds the list of words) reads every file of `engine/` and fails with the file
+and the line of each word it finds outside those two directories.
+
+## Running a module's tests
+
+On the farm, for one module (`<module>` is a name from the list above):
+
+```sh
+./buck2 test buildrules//engine/<module>/...
+```
+
+`//engine:tests` holds every module's `:tests`, and `//ci:all`, the build of the pull request check, builds it with the floors of
+`//ci:floors`.
+
+## The documents
+
+`docs.toml`, at the root of the repository, lists the documents of this directory, this page included: `//ci:docs_check` fails when a
+listed file is missing or a Markdown file under `engine/` is not listed. It also runs every code block of this page against the tree: the
+module block must be `modules.bzl`'s list, line for line, each name the directory of a module; a command block's line, run once per module
+for `<module>`, must name a package of the tree that declares the module's targets. A block of any other kind is refused, since the test
+cannot run it.
