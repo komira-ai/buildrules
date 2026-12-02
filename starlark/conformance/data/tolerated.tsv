@@ -1,0 +1,11 @@
+# The chunks starlark-rust lets fail: the second argument of each `conformance_except` call in starlark/src/tests/go.rs at the commit PINS.tsv pins
+# go.rs at, in its order. Columns: the script, a substring, and upstream's reason, verbatim (the comment on the entry's line). As upstream does it,
+# the entries of a script are taken in order: an entry names the first chunk after the previous entry's chunk whose code (after exclusions.tsv)
+# holds its substring, and an entry that names no chunk is an error of the data. A tolerated chunk is run like any other: it counts as passed only
+# when it passes, and when it fails the report says `FAIL (tolerated)` and its script can still pass (../README.md, "Tolerated chunks").
+# script	substring	reason
+assign.star	hasfields()	Not sure what this is, but we don't support
+dict.star	Verify position of an "unhashable key"	FIXME: We should give a better error message
+dict.star	Verify position of a "duplicate key"	FIXME: Give a better line number
+dict.star	Verify position of an "unhashable key"	FIXME: we should do better
+misc.star	cyclic data structures	We overflow on some of these
