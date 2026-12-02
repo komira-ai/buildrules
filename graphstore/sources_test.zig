@@ -42,8 +42,8 @@ test "range_sources: FileSource reads a table from a file; a range past the end 
     const long = T.FileSource{ .file = f, .size = size + 10 };
     try t.expectError(error.ShortRead, T.Table.open(t.allocator, long.reader()));
 
-    // A directory's descriptor read as a file.
-    var d = try tmp.dir.openDir(".", .{});
+    // A directory's descriptor read as a file (opened to iterate, so it is a readable descriptor and not an O_PATH one).
+    var d = try tmp.dir.openDir(".", .{ .iterate = true });
     defer d.close();
     const dsrc = T.FileSource{ .file = .{ .handle = d.fd }, .size = 100 };
     var out: [4]u8 = undefined;
