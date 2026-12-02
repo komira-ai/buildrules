@@ -1,0 +1,5 @@
+fence-file-path.md:3:fence-file-path: `file`: write file=PATH, a relative path that does not leave the block's directory (no `..`)
+fence-file-path.md:7:fence-file-path: `file=`: write file=PATH, a relative path that does not leave the block's directory (no `..`)
+fence-file-path.md:11:fence-file-path: `file=/etc/app.toml`: write file=PATH, a relative path that does not leave the block's directory (no `..`)
+fence-file-path.md:15:fence-file-path: `file=../app.toml`: write file=PATH, a relative path that does not leave the block's directory (no `..`)
+fence-file-path.md:19:fence-file-path: `file=conf/../../app.toml`: write file=PATH, a relative path that does not leave the block's directory (no `..`)

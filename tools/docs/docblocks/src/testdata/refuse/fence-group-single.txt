@@ -1,0 +1,2 @@
+fence-group-single.md:7:fence-group-single: only this block has group=alone; blocks of one group share a directory, so a group of one is a misspelt name
+fence-group-single.md:15:fence-group-single: only this block has group=Pair; blocks of one group share a directory, so a group of one is a misspelt name

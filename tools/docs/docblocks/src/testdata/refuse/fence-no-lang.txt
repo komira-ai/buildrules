@@ -1,0 +1,5 @@
+fence-no-lang.md:3:fence-no-lang: a fence names its language: ```sh for a block that runs, ```text for one that is only shown
+fence-no-lang.md:7:fence-no-lang: `no_run` is not a language; a fence names its language first, then its attributes (```sh no_run)
+fence-no-lang.md:11:fence-no-lang: `exit=1` is not a language; a fence names its language first, then its attributes (```sh exit=1)
+fence-no-lang.md:15:fence-no-lang: `(why)` is not a language; a fence names its language first, then its attributes (```sh (why))
+fence-no-lang.md:19:fence-no-lang: `Module` is not a language; a fence names its language first, then its attributes (```sh Module)

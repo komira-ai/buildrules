@@ -1,0 +1,7 @@
+fence-exit-bad.md:3:fence-exit-bad: `exit`: write exit=N, N from 0 to 255 in decimal without a leading zero
+fence-exit-bad.md:7:fence-exit-bad: `exit=`: write exit=N, N from 0 to 255 in decimal without a leading zero
+fence-exit-bad.md:11:fence-exit-bad: `exit=256`: write exit=N, N from 0 to 255 in decimal without a leading zero
+fence-exit-bad.md:15:fence-exit-bad: `exit=01`: write exit=N, N from 0 to 255 in decimal without a leading zero
+fence-exit-bad.md:19:fence-exit-bad: `exit=-1`: write exit=N, N from 0 to 255 in decimal without a leading zero
+fence-exit-bad.md:23:fence-exit-bad: `exit=1x`: write exit=N, N from 0 to 255 in decimal without a leading zero
+fence-exit-bad.md:27:fence-exit-bad: `exit=1000`: write exit=N, N from 0 to 255 in decimal without a leading zero

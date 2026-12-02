@@ -1,0 +1,7 @@
+fence-ignore-reason.md:3:fence-ignore-reason: `ignore` needs a reason: ignore (why the block cannot run)
+fence-ignore-reason.md:7:fence-ignore-reason: `ignore (short)`: a reason is 8 to 160 characters; this one has 5
+fence-ignore-reason.md:11:fence-ignore-reason: `ignore (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)`: a reason is 8 to 160 characters; this one has 161
+fence-ignore-reason.md:15:fence-ignore-reason: `ignore(needs`: write `ignore (reason)`, with a space before the parenthesis
+fence-ignore-reason.md:19:fence-ignore-reason: the reason of ignore is never closed with `)`
+fence-ignore-reason.md:23:fence-ignore-reason: the reason of ignore holds no parenthesis
+fence-ignore-reason.md:27:fence-ignore-reason: write a space after the reason of ignore

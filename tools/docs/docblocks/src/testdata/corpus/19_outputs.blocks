@@ -1,0 +1,14 @@
+fence 3 sh
+|echo out; echo err >&2
+fence 7 output
+|out
+fence 11 output stderr
+|err
+fence 15 sh
+|true
+fence 19 output
+fence 22 sh
+|printf 'two\n\n'
+fence 25 output
+|two
+|
