@@ -343,11 +343,11 @@ const Parser = struct {
                     else => return p.fail(.duplicate_key, last.at),
                 };
                 if (!arr.of_tables) return p.fail(.duplicate_key, last.at);
-                try arr.append(p.a, .{ .table = elem });
+                try arr.appendAt(p.a, .{ .table = elem }, line);
             } else {
                 const arr = try p.a.create(Array);
                 arr.* = .{ .of_tables = true };
-                try arr.append(p.a, .{ .table = elem });
+                try arr.appendAt(p.a, .{ .table = elem }, line);
                 _ = try t.putAt(p.a, last.name, .{ .array = arr }, line);
             }
             p.current = elem;
@@ -446,7 +446,8 @@ const Parser = struct {
         while (true) {
             try p.skipBlank();
             if ((p.peek() orelse 0) == ']') break;
-            try arr.append(p.a, try p.value(depth));
+            const line = p.lineAt(p.pos);
+            try arr.appendAt(p.a, try p.value(depth), line);
             try p.skipBlank();
             const c = p.peek() orelse 0;
             if (c == ']') break;

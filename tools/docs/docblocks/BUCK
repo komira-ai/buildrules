@@ -1,6 +1,7 @@
 # tools/docs/docblocks: the docs tool that reads the doc blocks of a package's sources (tools/docs/README.md). So far its skeleton: the flag
 # parser, the refusal report (src/report.zig: JSON of file, line, code and message, sorted, exit 1 when it holds a refusal) and the verbs
-# `manifest`, `links` and `run`, which exit 2 as not implemented, and `selftest-refuse`, which writes one fixed refusal for the tests.
+# `manifest`, `links` and `run`, which exit 2 as not implemented, and `selftest-refuse`, which writes one fixed refusal for the tests; and
+# the reader of docs.toml (src/toml.zig) over the TOML parser of engine/toml, which no verb calls yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
@@ -9,6 +10,8 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = ["src/cli.zig", "src/report.zig"]
+
+_TOML = "//engine/toml:toml"
 
 # report_sorted_by_file_line_code, report_has_no_absolute_path, exit_one_on_refusal_zero_on_none, and the order of each key, the escaping
 # of strings and a failed allocation.
@@ -30,13 +33,26 @@ zig_test(
     zig = _ZIG,
 )
 
+# toml_every_code_has_a_fixture, the fixtures of testdata/toml/refused against their expect.json, tierstore's docs.toml against tree.txt
+# and in another order (toml_tables_in_another_order_same_tree), toml_deep_nesting_refused, toml_big_file_ok,
+# toml_every_prefix_terminates, the code of every class of the parser, dates wherever they stand, and every allocation failing.
+zig_test(
+    name = "toml_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/toml_test.zig",
+    imports = ["src/report.zig", "src/toml.zig"],
+    deps = [_TOML],
+    data = {"toml": "testdata/toml"},
+    zig = _ZIG,
+)
+
 zig_exe(
     name = "docblocks",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main.zig",
     imports = _SRCS,
     zig = _ZIG,
-    unit_tests = [":cli_unit", ":report_unit", "buildrules//rules/pins:zig_next_version"],
+    unit_tests = [":cli_unit", ":report_unit", ":toml_unit", "buildrules//rules/pins:zig_next_version"],
     visibility = ["PUBLIC"],
 )
 
@@ -54,8 +70,8 @@ zig_test(
 # The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
 # is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it.
 zig_coverage(
-    test_targets = [":cli_unit", ":report_unit"],
-    expect = ["tools/docs/docblocks/" + f for f in _SRCS],
+    test_targets = [":cli_unit", ":report_unit", ":toml_unit"],
+    expect = ["tools/docs/docblocks/" + f for f in _SRCS + ["src/toml.zig"]],
 )
 
 scrub_files()
