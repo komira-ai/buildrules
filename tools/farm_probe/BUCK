@@ -43,4 +43,40 @@ farm_probe_run(
     run = read_config("farm_probe", "run", ""),
 )
 
+# The rule itself (defs.bzl), with `stand_in.zig` in place of the probe so nothing is probed: `:rule_check` reads the declared output of each subject's
+# build action and holds the command line the rule built; ci/negative.bzl (TEST_COMMANDS) holds the command `buck2 test` runs for each. stand_in.zig is
+# a fixture of those checks (it writes back its arguments), not code of the package, and is not in the coverage `expect`.
+zig_exe(
+    name = "stand_in",
+    exec_compatible_with = LINUX_X86_64,
+    src = "stand_in.zig",
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+farm_probe_run(
+    name = "rule_check_subject",
+    exec_compatible_with = LINUX_X86_64,
+    probe = ":stand_in",
+    egress = "192.0.2.1:443",
+    run = "r1",
+)
+
+farm_probe_run(
+    name = "rule_check_bare",
+    exec_compatible_with = LINUX_X86_64,
+    probe = ":stand_in",
+)
+
+zig_test(
+    name = "rule_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "rule_check_test.zig",
+    data = {
+        "bare.txt": ":rule_check_bare",
+        "subject.txt": ":rule_check_subject",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
 scrub_files()

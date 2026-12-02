@@ -732,6 +732,17 @@ TEST_COMMANDS = [
         "\"--private-scratch\", \"--env\", \"PROBE_NEEDS=libsqlite3.so.0,libsqlite3.so,libz.so.1\", \"--lib-dir\", <build artifact lib bound to buildrules//ci/mojo_syslibs:libsqlite (",
         ">, \"--lib-dir\", <build artifact lib bound to buildrules//ci/mojo_syslibs:libzlib (",
     ], [], [], ["test", "mojo"], ["hidden=["]),
+    # The probe of tools/farm_probe (`farm_probe_run`), given the stand-in that writes back its arguments: `buck2 test` runs the program with `test` and the
+    # target's `--egress` and `--run`, in that order; a target without them gets `test` alone (the command ends there). tools/farm_probe:rule_check holds the
+    # build action's command.
+    ("//tools/farm_probe:rule_check_subject", [
+        "<build artifact stand_in bound to buildrules//tools/farm_probe:stand_in",
+        "))), \"test\", \"--egress\", \"192.0.2.1:443\", \"--run\", \"r1\")",
+    ], [], [], ["farm-probe"], []),
+    ("//tools/farm_probe:rule_check_bare", [
+        "<build artifact stand_in bound to buildrules//tools/farm_probe:stand_in",
+        "))), \"test\")",
+    ], [], [], ["farm-probe"], []),
 ]
 
 def test_command_problems(ctx):

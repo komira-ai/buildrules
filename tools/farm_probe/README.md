@@ -100,3 +100,8 @@ egress and user-namespace step failing in turn; short and failed writes of the r
 Each test that runs the whole report also checks that every file and directory the probe made was removed, every mount taken down and
 every descriptor closed.
 `main.zig`, one system call per method with no decision, is left out of the coverage `expect` (BUCK says why).
+
+The rule (`defs.bzl`) is tested with `stand_in.zig` in place of the probe: a program that probes nothing and writes back the command line it was run with.
+`rule_check` (`rule_check_test.zig`) reads the declared output of the build action of `:rule_check_subject` (given an `egress` and a `run`) and of
+`:rule_check_bare` (given neither), and holds the exact command each got. The command `buck2 test` runs for each is held by `//ci:completeness.bxl:check`
+(ci/negative.bzl, `TEST_COMMANDS`) through the targets' analysis, so no pull request runs the probe itself.

@@ -10,11 +10,11 @@ def _impl(ctx):
         extra += ["--run", ctx.attrs.run]
 
     # The build action: the report is its one output (and its stdout).
-    ctx.actions.run(cmd_args(probe, "build", "--out", out.as_output(), extra), category = "farm_probe")
+    ctx.actions.run(cmd_args(probe, "build", "--out", out.as_output(), *extra), category = "farm_probe")
     return [
         DefaultInfo(default_output = out),
         # The test action: the same program, run by buck2's test runner, which shows a passing test's stdout.
-        ExternalRunnerTestInfo(type = "custom", command = [cmd_args(probe, "test", extra)], labels = ["farm-probe"]),
+        ExternalRunnerTestInfo(type = "custom", command = [cmd_args(probe, "test", *extra)], labels = ["farm-probe"]),
     ]
 
 farm_probe_run = rule(
