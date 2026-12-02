@@ -1,0 +1,2 @@
+name	version	commit	url	sha256	size	license
+toml-test	2.2.0	ce08da1ddb075d1c7596d663c7fcba9a2ae02c5c	https://github.com/toml-lang/toml-test/archive/ce08da1ddb075d1c7596d663c7fcba9a2ae02c5c.tar.gz	0c911f284b19e80300e8905fd4bbb332729a41120b2da79ff206bf5c47809240	98641	MIT
