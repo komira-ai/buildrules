@@ -64,7 +64,7 @@ test "comments: find returns the first location of a path, by the whole path" {
     try t.expect(comments.find(&.{}, &.{}) == null);
 }
 
-test "comments: the package conventions text is the block before syntax, else before package" {
+test "comments: the package conventions text: a leading block of syntax, then of package, then the nearest detached block" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -78,6 +78,13 @@ test "comments: the package conventions text is the block before syntax, else be
         .{ .locations = &.{ .{ .path = &comments.syntax_path }, .{ .path = &comments.package_path, .leading = " Package.\n" } }, .want = "Package." },
         // A last detached block that is only blank lines is no text: on to `package`.
         .{ .locations = &.{ .{ .path = &comments.syntax_path, .detached = &.{" \n"} }, .{ .path = &comments.package_path, .detached = &.{" Package.\n"} } }, .want = "Package." },
+        // A licence header alone before `syntax`, and the block before `package`: the package's block, leading or detached.
+        .{ .locations = &.{ .{ .path = &comments.syntax_path, .detached = &.{" Licence.\n"} }, .{ .path = &comments.package_path, .leading = " Package.\n" } }, .want = "Package." },
+        .{ .locations = &.{ .{ .path = &comments.syntax_path, .detached = &.{" Licence.\n"} }, .{ .path = &comments.package_path, .detached = &.{" Package.\n"} } }, .want = "Package." },
+        // A leading block of `syntax` comes before one of `package`.
+        .{ .locations = &.{ .{ .path = &comments.syntax_path, .leading = " Syntax.\n" }, .{ .path = &comments.package_path, .leading = " Package.\n" } }, .want = "Syntax." },
+        // The licence header is the only block of the file: it is taken.
+        .{ .locations = &.{ .{ .path = &comments.syntax_path, .detached = &.{" Licence.\n"} }, .{ .path = &comments.package_path } }, .want = "Licence." },
         // No `syntax` location at all.
         .{ .locations = &.{.{ .path = &comments.package_path, .leading = " Package.\n" }}, .want = "Package." },
         // A comment of another element is not the conventions text.

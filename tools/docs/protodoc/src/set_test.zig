@@ -54,7 +54,9 @@
 //!       rpc ListUsers(ListUsersRequest) returns (stream User);
 //!     }
 //!
-//! Every message of the set also holds a field the decoder does not read (number 99, or a field's json_name), to be kept raw.
+//! Every message of greet.proto, the set itself, every field and the SourceCodeInfo of greet.proto also hold a field the decoder does not
+//! read (number 99, or a field's json_name), to be kept raw; admin.proto's messages, services and the file itself hold none, so an
+//! element without one is decoded too.
 
 const std = @import("std");
 const E = @import("encode_test.zig");

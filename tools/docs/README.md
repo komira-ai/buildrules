@@ -47,8 +47,9 @@ the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc ha
   that resolves to nothing and a name of the wrong kind are refused with a message that names the element and the field, for example
   `acme.v1.Greeter.Hi: input_type ".acme.v1.Missing" resolves to nothing`.
 - `src/comments.zig` gives an element's documentation: its leading comment, else its trailing one, never a detached one; one space after
-  `//` and the `\r` of a CRLF line taken off, the lines not rewrapped. The package conventions text is the block before `syntax`, else
-  before `package`. In a table cell a `|` is written `\|`.
+  `//` and the `\r` of a CRLF line taken off, the lines not rewrapped. The package conventions text is the block right above `syntax`, else
+  right above `package`, else the detached block nearest `package`, then `syntax` (so a lone licence header is taken only when nothing
+  else is there). In a table cell a `|` is written `\|`.
 
 The tests write their descriptor sets in code with a small encoder (`src/encode_test.zig`, `src/set_test.zig`); no binary fixture and no
 compiler output is checked in. The counts of the set in `src/set_test.zig` (2 files, 2 services, 5 methods, 12 fields, 3 enums) are written

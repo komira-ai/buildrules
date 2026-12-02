@@ -7,9 +7,10 @@
 //! `clean` takes off one space after it (only one, so indentation inside the comment is kept), a `\r` that ended a CRLF line, and the
 //! empty lines at the end. Lines are not rewrapped.
 //!
-//! The package conventions text of a file is the block before its `syntax` statement, or, when that has none, the block before its
-//! `package` statement: the leading comment of that statement, else the last of its detached comments (the one nearest the statement,
-//! so a licence header above it is not taken).
+//! The package conventions text of a file is the comment block before its `syntax` or `package` statement. A block right above the
+//! statement (its leading comment) comes first: `syntax`'s, then `package`'s. Only when neither has one is a detached block taken
+//! (one separated from the statement by a blank line): the last before `package`, then the last before `syntax`, the one nearest the
+//! statement each time. So a licence header at the top of the file is taken only when the file has no other block there.
 //!
 //! In a Markdown table cell (`tableCell`) a `|` is written `\|` and a line break is written as a space: a cell is one line.
 //!
@@ -44,16 +45,25 @@ pub fn doc(alloc: Allocator, loc: *const Location) Allocator.Error!?[]u8 {
 
 /// The package conventions text of the file whose source code info is `locations`, or null when it has none.
 pub fn conventions(alloc: Allocator, locations: []const Location) Allocator.Error!?[]u8 {
-    for ([_][]const i32{ &syntax_path, &package_path }) |path| {
-        const loc = find(locations, path) orelse continue;
-        const leading = try clean(alloc, loc.leading);
-        if (leading.len != 0) return leading;
-        if (loc.detached.len != 0) {
-            const last = try clean(alloc, loc.detached[loc.detached.len - 1]);
-            if (last.len != 0) return last;
-        }
+    const syntax = find(locations, &syntax_path);
+    const package = find(locations, &package_path);
+    const blocks = [_]?[]const u8{ leadingOf(syntax), leadingOf(package), lastDetached(package), lastDetached(syntax) };
+    for (blocks) |block| {
+        const text = try clean(alloc, block orelse continue);
+        if (text.len != 0) return text;
     }
     return null;
+}
+
+fn leadingOf(loc: ?*const Location) ?[]const u8 {
+    const l = loc orelse return null;
+    return l.leading;
+}
+
+fn lastDetached(loc: ?*const Location) ?[]const u8 {
+    const l = loc orelse return null;
+    if (l.detached.len == 0) return null;
+    return l.detached[l.detached.len - 1];
 }
 
 /// `raw`, a comment as protoc recorded it, as text: per line one leading space and a final `\r` removed, then the empty lines at the
