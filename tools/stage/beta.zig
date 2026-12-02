@@ -260,7 +260,7 @@ fn runRetrying(a: std.mem.Allocator, io: Io, o: Options, cwd: []const u8, argv: 
 /// `buck2 build` of the targets, with their outputs. Local mode passes the mode on the command; a farm run must report no local command.
 fn build(a: std.mem.Allocator, io: Io, o: Options, cwd: []const u8, targets: []const []const u8, cut_reruns: ?*usize) ![]const Output {
     var argv = std.ArrayList([]const u8).empty;
-    try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple" });
+    try argv.appendSlice(a, &.{ o.buck2, "build", "--console", "simple", "-v", "2" });
     if (o.exec == .local) try argv.appendSlice(a, &.{ "-c", "buildrules_re.mode=local" });
     const show_at = argv.items.len;
     try argv.append(a, "--show-output");
@@ -577,7 +577,7 @@ test "a local beta: copies the user's files, runs the steps, builds, runs the ou
     defer env.tmp.cleanup();
     var rules = [_]Fake.Rule{
         .{ .needle = "/bin/buildrules init . --git https://example.invalid/r --commit " ++ "c" ** 40 },
-        .{ .needle = "build --console simple -c buildrules_re.mode=local --show-output //app:bin", .out = okOut("root//app:bin " ++ out_path ++ "\n", local_stderr), .files = &.{.{ .path = out_path, .bytes = "ELF" }} },
+        .{ .needle = "build --console simple -v 2 -c buildrules_re.mode=local --show-output //app:bin", .out = okOut("root//app:bin " ++ out_path ++ "\n", local_stderr), .files = &.{.{ .path = out_path, .bytes = "ELF" }} },
         .{ .needle = "/buck-out/v2/art/root/app/bin", .out = okOut("Hello, world!\n", "") },
         .{ .needle = "/bin/buck2 kill" },
     };

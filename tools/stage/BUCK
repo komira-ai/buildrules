@@ -15,6 +15,7 @@ _SRCS = [
     "gamma.zig",
     "native.zig",
     "macos_farm.zig",
+    "blackbox.zig",
     "stage.zig",
 ]
 
@@ -49,6 +50,7 @@ zig_exe(
         "gamma.zig",
         "native.zig",
         "macos_farm.zig",
+        "blackbox.zig",
     ],
     busybox = "buildrules//rules/pins:busybox",
     zig = "buildrules//rules/pins:zig_next",
@@ -78,6 +80,7 @@ _NATIVE = {
             "gamma.zig",
             "native.zig",
             "macos_farm.zig",
+            "blackbox.zig",
         ],
         busybox = "buildrules//rules/pins:busybox",
         zig = "buildrules//rules/pins:zig_next",

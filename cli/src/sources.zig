@@ -16,11 +16,20 @@
 //!   - an archive is unpacked to cargo-home/git/checkouts/<owner>_<repository>/<commit>/, the form of cargo's own checkout,
 //!     which the generator and git_archive.zig read. Each package of it gets a directory of symbolic links to its files in
 //!     buck-out/buildrules/vendor/git/<owner>_<repository>_<commit>/, since a directory source holds one package per
-//!     directory, and beside them a link to the repository's root manifest, from which a member inherits workspace keys.
+//!     directory. A package's files are those of the manifest cargo takes for it, also when the repository holds the package's
+//!     manifest more than once (a test fixture that copies a crate): cargo_walk.zig.
+//!   - a package that inherits keys from a workspace elsewhere in the archive (a member of the repository's root workspace) gets,
+//!     in place of the link to its manifest, a copy of the manifest whose `package.workspace` is that workspace's directory in the
+//!     checkout (`pointWorkspace`). cargo takes inherited keys from the workspace `package.workspace` names; without it, it would
+//!     take them from the nearest directory above the package's whose [workspace] it has read already (`find_workspace_root_with_loader`
+//!     in src/cargo/core/workspace.rs of cargo 0.96.0), and above buck-out/ that is the workspace being synced, whose
+//!     [workspace.dependencies] are not the repository's. With the network the package is in cargo's checkout, below the
+//!     repository's own root manifest, which cargo's walk of the checkout reads first.
 //! A package Cargo.lock does not name cannot be resolved this way: cargo names it, and a sync with the network adds it.
 
 const std = @import("std");
 const cargo_lock = @import("cargo_lock.zig");
+const cargo_walk = @import("cargo_walk.zig");
 const contract = @import("contract.zig");
 const git_archive = @import("git_archive.zig");
 const git_source = @import("git_source.zig");
@@ -254,21 +263,21 @@ pub fn quoted(a: std.mem.Allocator, s: []const u8) error{OutOfMemory}![]const u8
     return std.fmt.allocPrint(a, "\"{s}\"", .{try std.mem.replaceOwned(u8, a, slashes, "\"", "\\\"")});
 }
 
-/// The directory of the package `e` in the archive ("" for its root): the one Cargo.toml whose [package] has `e`'s name (and its
-/// version, unless the version is inherited from the workspace).
-fn packageDir(a: std.mem.Allocator, d: *Diag, s: GitSrc, e: cargo_lock.Entry, ar: Archive) Error![]const u8 {
-    var found: ?[]const u8 = null;
-    for (ar.entries) |f| {
-        if (f.kind != .file or !std.mem.eql(u8, std.fs.path.basename(f.rel), "Cargo.toml")) continue;
-        const doc = toml.parse(a, f.data);
-        const n = val.asStr(toml.at(doc.value, &.{ "package", "name" })) orelse continue;
-        if (!std.mem.eql(u8, n, e.name)) continue;
-        if (val.asStr(toml.at(doc.value, &.{ "package", "version" }))) |v| if (!std.mem.eql(u8, v, e.version)) continue;
-        if (found) |other| return die(d, "{s} {s}: the archive of {s} at {s} has two Cargo.toml of the package ({s}, {s})", .{ e.name, e.version, s.git.repo, s.git.rev, other, f.rel });
-        found = f.rel;
-    }
-    const manifest = found orelse return die(d, "{s} {s}: no Cargo.toml in the archive of {s} at {s} is that package", .{ e.name, e.version, s.git.repo, s.git.rev });
-    return std.fs.path.dirname(manifest) orelse "";
+/// The directory of the package `e` in the archive ("" for its root): the manifest cargo takes for it (cargo_walk.zig). Refused
+/// by name when no manifest of the archive is the package, or when several are and buildrules cannot show that cargo reads the
+/// one its walk meets first.
+fn packageDir(a: std.mem.Allocator, d: *Diag, s: GitSrc, e: cargo_lock.Entry, co: *cargo_walk.Checkout) Error![]const u8 {
+    return switch (try co.pick(e.name, e.version)) {
+        .dir => |dir| dir,
+        .missing => die(d, "{s} {s}: no Cargo.toml in the archive of {s} at {s} is that package", .{ e.name, e.version, s.git.repo, s.git.rev }),
+        .unsure => |dirs| {
+            const manifests = try a.alloc([]const u8, dirs.len);
+            for (dirs, manifests) |dir, *m| m.* = if (dir.len == 0) "Cargo.toml" else try std.fmt.allocPrint(a, "{s}/Cargo.toml", .{dir});
+            return die(d, "{s} {s}: the archive of {s} at {s} has {d} Cargo.toml of the package ({s}). cargo takes the first one its walk of the checkout reads; the first it meets is {s}, and buildrules cannot show that cargo reads it: it inherits a key, the version or a dependency its workspace does not hold, or it has no src/lib.rs, src/main.rs, [lib] path or [[bin]] path in the archive (buildrules checks nothing else of a manifest). Give that manifest what it lacks, or remove the other copies from the repository", .{
+                e.name, e.version, s.git.repo, s.git.rev, dirs.len, try std.mem.join(a, ", ", manifests), manifests[0],
+            });
+        },
+    };
 }
 
 /// The names directly in the directory `sub` of the archive ("" for its root), directories implied by deeper entries included.
@@ -325,24 +334,31 @@ pub fn vendor(a: std.mem.Allocator, d: *Diag, sources_path: []const u8, root_pat
         const co_rel = try std.fmt.allocPrint(a, "{s}/{s}/{s}_{s}/{s}", .{ cargo_home_dir, checkouts_subdir, g.owner, g.name, g.rev });
         const co_abs = try std.fs.path.join(a, &.{ root_path, co_rel });
         const v_rel = try std.fmt.allocPrint(a, "{s}/{s}_{s}_{s}", .{ git_vendor_dir, g.owner, g.name, g.rev });
-        var root_link = false;
         try place(a, &ops, &.{.{ .kind = .clear, .path = co_rel }}, co_rel, ar, &.{.{ .kind = .dir, .path = v_rel }});
-        // per package: its directory, a link per entry of its directory, its checksum file, and maybe the root manifest's link
-        try ops.ensureUnusedCapacity(a, s.packages.items.len * (3 + ar.entries.len));
+        // per package: its directory, a link (or, for its manifest, a file) per entry of its directory, and its checksum file
+        try ops.ensureUnusedCapacity(a, s.packages.items.len * (2 + ar.entries.len));
+        var co = try cargo_walk.Checkout.init(a, ar.entries);
         for (s.packages.items) |e| {
-            const sub = try packageDir(a, d, s, e, ar);
+            const sub = try packageDir(a, d, s, e, &co);
             const pkg = try std.fmt.allocPrint(a, "{s}/{s}-{s}", .{ v_rel, e.name, e.version });
+            const manifest: ?[]const u8 = if (try co.workspaceOf(sub)) |ws|
+                try pointWorkspace(a, try co.manifestText(sub), try std.fs.path.join(a, &.{ co_abs, ws })) orelse
+                    return die(d, "{s} {s}: {s} in the archive of {s} at {s} takes inherited keys from the workspace of {s}. A sync without the network names that workspace's directory in a copy of the manifest, as its `package.workspace`, which buildrules writes only below a `[package]` header line (replacing a `workspace` key of that table only when it is on one line). Write the manifest's [package] table so, or run `buildrules sync` where there is a network", .{
+                        e.name, e.version, try manifestPath(a, sub), g.repo, g.rev, try manifestPath(a, ws),
+                    })
+            else
+                null;
             ops.appendAssumeCapacity(.{ .kind = .dir, .path = pkg });
             for (try children(a, ar, sub)) |c| {
                 if (std.mem.eql(u8, c, ".cargo-checksum.json")) continue;
-                ops.appendAssumeCapacity(.{ .kind = .link, .path = try std.fs.path.join(a, &.{ pkg, c }), .data = try std.fs.path.join(a, &.{ co_abs, sub, c }) });
+                const path = try std.fs.path.join(a, &.{ pkg, c });
+                if (manifest != null and std.mem.eql(u8, c, "Cargo.toml")) {
+                    ops.appendAssumeCapacity(.{ .kind = .file, .path = path, .data = manifest.? });
+                    continue;
+                }
+                ops.appendAssumeCapacity(.{ .kind = .link, .path = path, .data = try std.fs.path.join(a, &.{ co_abs, sub, c }) });
             }
             ops.appendAssumeCapacity(.{ .kind = .file, .path = try std.fs.path.join(a, &.{ pkg, ".cargo-checksum.json" }), .data = "{\"files\":{},\"package\":null}\n" });
-            // A member reads the workspace's keys from the nearest Cargo.toml above its own that has a [workspace].
-            if (sub.len != 0 and !root_link and hasFile(ar, "Cargo.toml")) {
-                ops.appendAssumeCapacity(.{ .kind = .link, .path = try std.fs.path.join(a, &.{ v_rel, "Cargo.toml" }), .data = try std.fs.path.join(a, &.{ co_abs, "Cargo.toml" }) });
-                root_link = true;
-            }
         }
         // judge() took only `git+https://...?rev=<commit>` sources, so the id has its `?`.
         const url = std.mem.sliceTo(g.id[git_source.prefix.len..], '?');
@@ -356,7 +372,65 @@ pub fn vendor(a: std.mem.Allocator, d: *Diag, sources_path: []const u8, root_pat
     try apply(root, ops.items);
 }
 
-fn hasFile(ar: Archive, rel: []const u8) bool {
-    for (ar.entries) |e| if (e.kind == .file and std.mem.eql(u8, e.rel, rel)) return true;
-    return false;
+/// The manifest of the archive's directory `dir` ("" for its root), as a path in the archive.
+fn manifestPath(a: std.mem.Allocator, dir: []const u8) error{OutOfMemory}![]const u8 {
+    return if (dir.len == 0) "Cargo.toml" else std.fmt.allocPrint(a, "{s}/Cargo.toml", .{dir});
+}
+
+/// The manifest `text` with `package.workspace = "<ws>"`: the line `workspace = "<ws>"` right below its `[package]` header line, and
+/// any `workspace` line of that table dropped. Null when the result is not, to buildrules' own TOML reader, the manifest with only
+/// that key set: no `[package]` header line, a `workspace` key that is not one line, or a manifest that does not parse.
+pub fn pointWorkspace(a: std.mem.Allocator, text: []const u8, ws: []const u8) error{OutOfMemory}!?[]const u8 {
+    const before = try parsedOrNull(a, text) orelse return null;
+    const key = try std.fmt.allocPrint(a, "workspace = {s}", .{try quoted(a, ws)});
+    var out = std.ArrayList(u8).empty;
+    var in_package = false;
+    var placed = false;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var first = true;
+    while (lines.next()) |line| {
+        const s = std.mem.trim(u8, line, " \t\r");
+        if (std.mem.startsWith(u8, s, "[")) in_package = !placed and isPackageHeader(s);
+        if (in_package and placed and isKeyLine(s, "workspace")) continue;
+        if (!first) try out.append(a, '\n');
+        first = false;
+        try out.appendSlice(a, line);
+        if (in_package and !placed) {
+            try out.print(a, "\n{s}", .{key});
+            placed = true;
+        }
+    }
+    if (!placed) return null;
+    const after = try parsedOrNull(a, out.items) orelse return null;
+    // what the manifest says with the one key set
+    var want = try before.object.clone();
+    const had = val.get(before, "package") orelse return null;
+    if (had != .object) return null;
+    var pkg = try had.object.clone();
+    try pkg.put("workspace", val.str(ws));
+    try want.put("package", .{ .object = pkg });
+    return if (val.eql(after, .{ .object = want })) out.items else null;
+}
+
+/// The document `text`, when buildrules' TOML reader reads it.
+fn parsedOrNull(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}!?val.Value {
+    const p = toml.parse(a, text);
+    if (std.mem.eql(u8, p.msg, "out of memory")) return error.OutOfMemory;
+    return if (p.msg.len == 0) p.value else null;
+}
+
+/// Whether the trimmed line `s` is the header `[package]` (spaces inside the brackets and a comment after them allowed).
+fn isPackageHeader(s: []const u8) bool {
+    if (std.mem.startsWith(u8, s, "[[")) return false;
+    const close = std.mem.indexOfScalar(u8, s, ']') orelse return false;
+    const rest = std.mem.trim(u8, s[close + 1 ..], " \t");
+    if (rest.len != 0 and rest[0] != '#') return false;
+    return std.mem.eql(u8, std.mem.trim(u8, s[1..close], " \t"), "package");
+}
+
+/// Whether the trimmed line `s` sets the bare key `name` (`name = ...`, `name=...`).
+fn isKeyLine(s: []const u8, name: []const u8) bool {
+    if (!std.mem.startsWith(u8, s, name)) return false;
+    const rest = std.mem.trimLeft(u8, s[name.len..], " \t");
+    return std.mem.startsWith(u8, rest, "=");
 }

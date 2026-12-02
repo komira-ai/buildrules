@@ -112,6 +112,14 @@ It repeats a request whose TLS handshake or TLS read fails, as it repeated one w
 rejected server certificate instead of `TlsInitializationFailed`. It also lets one package version carry a build per Mojo compiler (`mopm stage --artifacts <mojo>=<dir>`).
 Its unit graph format, `lock_version` and `plan.json` version are those of 0.0.135, so `rules/mojo` and `buildrules mojo sync` read it unchanged. No example names it yet.
 
+## mopm 0.0.151
+
+mopm 0.0.151 is the published release, https://github.com/komira-ai/mopm/releases/tag/v0.0.151, pinned for all three hosts beside 0.0.138 in the same two tables, with the sizes and digests of its assets
+as in the release's `SHA256SUMS` (downloaded and `sha256sum -c` checked; `mopm-pin / verify` checks each tarball's Sigstore bundle). A member's `[native.<id>] kind = "shared"`, `provided = true`
+is a native unit of its `plan --unit-graph` (`lib<id>.so` on Linux, `lib<id>.dylib` for osx-arm64), listed as `built` by the units that link it, with `"mode": "load"` when the package opens it
+itself; `mopm unit build` links a linked one and copies both kinds beside a test or program, and `mopm pack` takes one as `lib<id>.so` or `lib<id>.dylib`. The unit graph stays format 6
+(`mode` is a new optional key), so `rules/mojo` and `buildrules mojo sync` read the graphs of older releases unchanged. `examples/mojo/shared_native` names it in its `mopm-toolchain.toml`.
+
 ## Postgres 17.12 (the fixture of the Rust tests)
 
 `rules/postgres/pins.bzl` `POSTGRES_PACKAGES`: conda-forge's `postgresql 17.12` for linux-64 (`hfefc96f_0`) and every package of its run closure but one, one build per name, 27 packages and 41267099 bytes.
@@ -149,6 +157,12 @@ Left out: `libedit` (only krb5's `bin/ktutil` and `bin/kadmin` link it, read fro
 | tzcode | 2026f | hebe6cf0_0 | 71537 | 6e17f0f65ee110f1dbb4375021901daf3ef9d908e9c07a3e9fcbdb3d723a848a |
 | tzdata | 2026e | h5d301ff_0 | 119208 | 2b7ca858879f183ce2dcc65b300f48a0133d5430550f35b23d80d405a0788dbf |
 | zstd | 1.5.7 | hb78ec9c_7 | 601301 | 47d682b9f6d6ec9eb1a6e6c3e75ea6273e899e78fb7fc59f81d39745009fbc60 |
+
+## Starlark conformance data
+
+`starlark/conformance/data/PINS.tsv` pins the vendored evaluation scripts of starlark-rust (commit `e275d8a166e664018e99ac8a1adaa2e7b2c51794`),
+their README, the two licence notices and the harness `go.rs` they are read with, one row per file with its sha256 and size.
+`//starlark/conformance:pins_unit` recomputes them; `starlark/README.md` says how to re-pin.
 
 ## Mirrors
 

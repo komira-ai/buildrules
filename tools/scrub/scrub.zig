@@ -258,7 +258,9 @@ fn push(a: std.mem.Allocator, hits: *std.ArrayList(Hit), file: []const u8, ln: u
 
 /// The hits of one text. `file` names it in the report.
 pub fn scanText(a: std.mem.Allocator, file: []const u8, text: []const u8, hits: *std.ArrayList(Hit)) !void {
-    const is_license = std.mem.eql(u8, file, "LICENSE");
+    // A licence carries its own dates: the repository's LICENSE, and a third-party notice beside vendored files (`LICENSE-<name>`), in any directory.
+    const base = std.fs.path.basename(file);
+    const is_license = std.mem.eql(u8, base, "LICENSE") or std.mem.startsWith(u8, base, "LICENSE-");
     var it = std.mem.splitScalar(u8, text, '\n');
     var ln: usize = 0;
     while (it.next()) |line| {

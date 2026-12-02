@@ -1,0 +1,68 @@
+# The graph table library (README.md): the KGTBL001 table format (docs/table-format.md), its writer, its range-read reader and the merge of
+# several tables. Zig, built and tested as build actions on linux x86_64; other packages import the module `table`.
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_SRCS = [
+    "keys.zig",
+    "merge.zig",
+    "table.zig",
+]
+
+# What the tests read besides the library: the shared test kit, the golden fixtures and the format document (its worked example).
+_TEST_INPUTS = ["testkit.zig", "docs/table-format.md"] + glob(["testdata/*.tbl"])
+
+# One test target per scenario: name -> test file. Each file's header says what its tests prove.
+_TESTS = {
+    "T22_block_crc": "block_crc_test.zig",
+    "T22_sizes_and_seeks": "sizes_and_seeks_test.zig",
+    "errors_propagate": "failure_paths_test.zig",
+    "fixture_roundtrip": "fixture_roundtrip_test.zig",
+    "h64_vectors": "h64_vectors_test.zig",
+    "key_order_refused": "key_order_test.zig",
+    "malformed_tables_refused": "malformed_test.zig",
+    "merge_newest_wins_and_tombstone": "merge_test.zig",
+    "point_read_costs_two_reads": "point_read_costs_test.zig",
+    "range_sources": "sources_test.zig",
+    "reader_ignores_unreferenced_block": "unreferenced_block_test.zig",
+    "table_format_doc_example": "doc_example_test.zig",
+}
+
+[
+    zig_test(
+        name = name,
+        exec_compatible_with = LINUX_X86_64,
+        src = src,
+        imports = _SRCS + _TEST_INPUTS,
+        zig = "buildrules//rules/pins:zig_next",
+    )
+    for name, src in _TESTS.items()
+]
+
+# Every test file in one program (all_test.zig says why): the coverage is measured on it.
+zig_test(
+    name = "all_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "all_test.zig",
+    imports = _SRCS + _TEST_INPUTS + _TESTS.values(),
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to: the library's own sources, not the test kit.
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = ["graphstore/" + f for f in _SRCS],
+)
+
+# The library, welded to its tests: building it runs every scenario.
+zig_module(
+    name = "table",
+    src = "table.zig",
+    imports = ["keys.zig", "merge.zig"],
+    unit_tests = [":" + name for name in _TESTS] + [":all_unit"],
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

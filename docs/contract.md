@@ -41,6 +41,7 @@ files is red (section 8), never silently used.
 | `@buildrules//rules/rust:cargo_unit.bzl` **[p7]** | `cargo_unit`, `crate_src`: one compile / build-script / test / lint action each | the generated `third_party/buildrules/BUCK` |
 | `@buildrules//rules/rust:toolchain.bzl` | `rust_toolchains()` | the `toolchains` cell, one call |
 | `@buildrules//rules/rust:rust_analyzer.bzl` | `rust_analyzer_inputs` (the target of that name, below) | `cargo.bzl` (`cargo_workspace`) |
+| `@buildrules//rules/blackbox:defs.bzl` **[chosen]** | `blackbox_test`, `farm_probe_test`, `blackbox_package`, `test_executor` (section 16) | a service repository's BUCK files, by hand |
 
 `defs.bzl` re-exporting the two macros is the one change this contract makes to p7's tree; `cargo.bzl`
 keeps p7's names and signatures.
@@ -218,8 +219,19 @@ a missing file or other bytes are refused with the package's name, before cargo 
 config (`buck-out/buildrules/cargo-home/config.toml`: `net.offline`, and `[source]` replacement of crates.io and of each git
 source by a directory source) points cargo at them, so every id it prints is crates.io's or the git source's and the files
 written are the ones a sync with the network writes. A git package is a directory of symbolic links to its files in the
-checkout (a directory source holds one package per directory) beside a link to the repository's root `Cargo.toml`, from which a
-member inherits workspace keys; the generator follows the links to the checkout. Only the packages `Cargo.lock` names can be
+checkout (a directory source holds one package per directory); the generator follows the links to the checkout. A package that
+inherits keys from a workspace elsewhere in the archive (a member of the repository's own workspace: the nearest `[workspace]`
+above it that does not exclude it, or the one its `package.workspace` names) has, in place of the link to its `Cargo.toml`, a copy
+whose `package.workspace` is that workspace's directory in the checkout: below `buck-out/` cargo would otherwise take the keys from
+the workspace being synced, whose `[workspace]` it has read already. The copy has the line `workspace = "<directory>"` below the
+`[package]` header line, a one-line `workspace` key of that table dropped, and is checked to differ from the manifest in that key
+alone; a manifest it cannot be written for (no `[package]` header line, say) is refused by name. When the repository holds a package's manifest
+more than once (a test fixture that copies a crate), the package is the one cargo takes: the first manifest its walk of the
+checkout reads (cargo 0.96.0, `RecursivePathSource` in `src/cargo/sources/path.rs`: depth first, the names of a directory in
+byte order, a package's `path` dependencies as soon as it is met; `cli/src/cargo_walk.zig`). When `sync` cannot show that cargo
+reads the first one it meets (its workspace lacks a key, the version or a dependency it inherits, or the archive holds none of
+its `src/lib.rs`, `src/main.rs`, `[lib]` path or `[[bin]]` path; nothing else of a manifest is checked), the package is refused,
+naming every manifest of it. Only the packages `Cargo.lock` names can be
 resolved: a crate it does not name is refused by cargo, and a git commit without a line in the record by `sync`. A git package
 that only another platform uses has no line (no unit comes from it), so a workspace with one cannot be synced this way. A later `sync`
 without `--sources` removes the config. `sync --list-sources FILE` reads `Cargo.lock` and the record and writes the files
@@ -790,7 +802,14 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
 **`provided` and `link` (formats 4 and 5).** A static native can be `provided = true` in `mopm.toml` (mopm 0.0.101 and later): the archive is the product of a rule of the build, not compiled from sources, so its native unit
 has `"provided": true` and no `srcs` (a graph that has one is format 4). `mojo_package` takes the archive from `natives = {"<soname>": "<target>"}` (a `native_library`, or any target with `NativeArchiveInfo`): `:native_<id>` is an alias of it,
 its file is an input of every action that links it, so the action key of a unit moves with the archive's digest and so do those of the units of every package that links it through a member; a provided native no `natives` entry
-supplies is refused by name, because an archive that nothing supplies would be an empty one. `[native.<id>] link = ["c++"]` names the system libraries a consumer's final link adds, from the closed list `c++`, `dl`, `m`, `pthread` (none twice):
+supplies is refused by name, because an archive that nothing supplies would be an empty one. A provided native can also be a shared library (`kind = "shared"`, `mode = "link"` or `"load"`;
+mopm 0.0.151 and later): its native unit is `lib<id>.so` in the graphs of linux-64 and linux-aarch64 and `lib<id>.dylib` in the graph of osx-arm64, and every unit that links it lists it as
+`built`, with `"mode": "load"` when the package opens it itself. `natives = {"lib<id>.so": "<target>"}` supplies it by its linux-64 name, with any target whose output is the shared library
+of the target platform; a unit of osx-arm64 is given the same target as `lib<id>.dylib` (`native_sonames_by_subdir` in rules/mojo/defs.bzl), so its slice and its `--natives` agree. `mopm unit
+build` links a linked one and copies both kinds to `lib/` beside a test or a program, where its run path finds them; the instrumented link of branch coverage links the linked ones only and
+gives the run every shared one in `[libs]`. `:conda` packs it as `lib<id>.so` or `lib<id>.dylib` by the subdir (`packed_native_name` in rules/mojo/pack.bzl: a native whose file is not named
+`.a` is shared). A native unit that is shared and not provided is refused (`check_member_native_built`), and so is an entry's `mode` that is not `load` or that is on an archive
+(rules/mojo/link.bzl). A package without a shared provided native is configured as before: its units' `natives` are one value for every subdir. `[native.<id>] link = ["c++"]` names the system libraries a consumer's final link adds, from the closed list `c++`, `dl`, `m`, `pthread` (none twice):
 mopm gives each unit that links archives (`lib`, `test`, `bin`, `prebuilt`) a `link`, the names of its natives' lists in the order c++, dl, m, pthread, and a graph with any is format 5. **That field is the one source of the system
 libraries of a link**: the unit rule writes `link_tail=-l<name>` for each in `toolchain.cfg`, once, after every archive, the archives a `native_library` brings through its `deps` included (rules/native/link.bzl); the coverage link ends with the
 same names. `mopm unit build` is given a slice without `link` (it would add the libraries before the appended archives) and without `loads`, in format 2, or in format 4 when the slice holds a provided native unit. A link that holds an archive with C++ sources
@@ -1066,7 +1085,7 @@ in either BUCK file; `cshim:conda` packs the archive and `cshim:conda_holds` req
 same archive bytes. `examples/mojo/member_native_macos` is those two members again at mopm 0.0.73, whose lock has a graph for `osx-arm64`: built for macOS arm64 their tests run on the macOS worker with the shim's archive in the link, and `ci/native_macos.bzl` (a part of `ci/negative.bxl`) holds from the configured targets that the shim is compiled for `aarch64-macos` on macOS arm64 and for `x86_64-linux-gnu.2.34` on linux x86_64. The proofs and their `Commands:` lines are in the commit message of the branch `mojo`.
 
 Limits: linux x86-64 only (macOS arm64 builds Mojo units, and a member's static native library; no coverage, no other C or C++); one Mojo version (mopm pins one); the coverage is line coverage of what the compiler emitted code for (a function no test reaches emits none, so the percentage is an
-upper bound); a workspace member's native library is static (a `shared` one is refused by mopm); the archive's undefined-symbol check knows the C library only by `floor_symbols.txt`, so a call to a symbol
+upper bound); a workspace member's native library built from its sources is static (a shared one is `provided = true`, section 12.4); the archive's undefined-symbol check knows the C library only by `floor_symbols.txt`, so a call to a symbol
 that list lacks is refused until it is added there (`native_archive` takes `allow`, but a manifest has no field for it); `mopm unit test` and the supervisor, a published mopm release, and Arm are not covered.
 
 ### 12.10 `mojo_sync`: the sync as a build action
@@ -1123,7 +1142,7 @@ The directories are inputs of the run, so a change to a pin re-runs the tests th
 - **Assembly preprocessing.** `asm_split` names `.S` sources (by the beginning of the path: a directory ending in `/`, or one file ending in `.S`, so `arm` is refused and cannot also name `armv8/`) whose preprocessed text has its `;` turned into line breaks before it is assembled: a rule of its own (rules/native/asm_split.bzl) runs the toolchain's compiler with the library's flags and `-E`, the tool rules/cxx/asm_split.zig writes the text with every `;` a line break, and the library assembles the `.s` files it makes (it follows whatever C/C++ toolchain the repository has). Mach-O arm64 assembly reads `;` as a comment, so a macro of `;`-joined instructions (s2n-bignum's) otherwise keeps only its first instruction and the routine computes the wrong thing without any error. The step runs on every platform for the named sources, so a `;` that is not a statement separator in one (inside a `.ascii` string, or a `#` comment on x86) breaks the assemble, loudly; a `.S` that includes a header the library ships as its own `exported_headers` fails with file not found; a pattern that begins no source is refused. The fixture `examples/native/asm_split` returns 42 on both platforms with it and 7 on macOS without.
 - **Prefix hooks.** `prefix = {..., "extra_symbols": [...]}` renames names the library refers to and does not define (a weak hook a program defines, such as aws-lc's `OPENSSL_memory_*`), which the names derived from the archive's definitions cannot include. `examples/native/hooks` is answered by a provider that defines the prefixed hook. `cxx_namespaces` names C++ namespaces (identifiers that do not start with a digit, never `std`) whose mangled names the library may define without the prefix, which a header of macros cannot rename (`archive_check --cxx-namespace`).
 - **C++.** A library with a C++ source has `cxx_runtime` (stating `cxx_runtime = True` or `False` is checked against the sources). `archive_check --runtime c++` lets the C++ runtime's symbols stay undefined. The C++ runtime is linked because the unit's graph says so, not because of the provider: a test or binary that links such a library must have `c++` in the `link` of its unit (`[native.<id>] link = ["c++"]` of the member's `mopm.toml`), and gets `-lc++` once at the end of its link (zig's libc++ on Linux, the host's on macOS), also on the instrumented coverage link; without it, analysis is refused naming the fix (`check_cxx_link`, rules/native/link.bzl).
-- **`mojo_package`.** An entry of `natives` whose key is the soname of one of the package's own `[native.<id>]` is that target: `:native_<id>` is an alias of it and nothing is compiled from the manifest's sources. The manifest says `provided = true` for such a native (mopm 0.0.101 and later; an older mopm needed a source that was never compiled), and a provided native that no entry of `natives` supplies is refused. An entry of `natives` that no unit of the graph links and no `[native.<id>]` of the manifest builds is refused by name (`check_natives_used`). `validate = False` turns the archive check into an output of the target: it is for tests that count the failed action (ci/faulty), not for a library anyone links.
+- **`mojo_package`.** An entry of `natives` whose key is the soname of one of the package's own `[native.<id>]` is that target: `:native_<id>` is an alias of it and nothing is compiled from the manifest's sources. The manifest says `provided = true` for such a native (mopm 0.0.101 and later; an older mopm needed a source that was never compiled), and a provided native that no entry of `natives` supplies is refused. A provided shared library (section 12.4) is supplied the same way, keyed by its linux-64 name `lib<id>.so`, by a target whose output is the library. An entry of `natives` that no unit of the graph links and no `[native.<id>]` of the manifest builds is refused by name (`check_natives_used`). `validate = False` turns the archive check into an output of the target: it is for tests that count the failed action (ci/faulty), not for a library anyone links.
 
 The examples are `examples/native` (zlib from a pinned tarball, a C++ library, assembly chosen by the CPU, a chain of dependencies) and `examples/mojo/native_library`, whose tests call each through `natives` on linux x86_64 and macOS arm64; `ci/faulty` holds that a dependent which includes a header its dependency does not export fails to compile.
 
@@ -1246,7 +1265,8 @@ the lockfile's `os`/`cpu`/`libc` and nothing finer.
 
 `[buildrules_re] mode` (`-c buildrules_re.mode=...` or the root cell's `.buckconfig.local`) picks the executor of the execution platforms (`rules/platforms.bzl`).
 
-Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
+Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`, and the access properties of a Mac
+black-box test, `macos_loopback_properties` and `macos_mount_properties`, section 16) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
 
 | mode | meaning | refused when |
 |---|---|---|
@@ -1292,3 +1312,37 @@ Failures, in either format, as the message's prefix: `EMPTY: ` (no changed path)
 Platforms. The selector reads the unconfigured graph and the checkout only, so its answer does not depend on the host, the execution platform or `--target-platforms`: run it once and build its list on each platform. The list is a superset across platforms (incompatible targets and every `select()` branch are in the unconfigured graph): `buck2 build` fails on a named label that is incompatible with the target platform, and `--skip-incompatible-targets` skips it and names it in the log. A `-c` that changes which targets exist must reach the selector too. The aggregate's package is subtracted from the reverse-dependency universe, but Buck2 answers `rdeps` over the universe's dependency closure, so a target of `universe` that depends on the aggregate brings it back: keep such targets out of `universe`.
 
 The tests: `rules/affected/tests` (the refusals, and the table cases that fail the package's load while one answers otherwise; built by `//ci:refusals`) and `ci/affected.bzl` (the real graph of `ci/affected_fixture`, run by `ci/completeness.bxl`).
+
+## 16. Black-box tests **[chosen]**
+
+`rules/blackbox` puts packages onto a base image and runs a driver in it, as one `buck2 test` target that runs on the farm. `rules/blackbox/README.md` is
+its full contract; this section is its summary.
+
+Load path: `load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")`. `blackbox_test(name, image = None, packages = None, driver = None,
+devices = [], visibility = None, platform = "linux-x86_64", labels = [], access = [], driver_in_package = None)`; `packages` is required, and the
+driver is given once, as `driver` or as `driver_in_package`. `image` is by digest only, required on
+`linux-x86_64` and refused on `macos-arm64`. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
+"sha256", "size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all
+three or none; an empty one is refused), or a target label. `driver` is a binary target; `driver_in_package`, in its place, is the path of a
+program one of the packages ships (relative, as the package names it, with no empty, `.` or `..` part), so a driver built elsewhere, such as a Rust
+program a service's own macOS build makes, is pinned as a package beside the service. `devices` names the devices the job is asked for: `fuse`
+(`/dev/fuse`, asked for by the property `fuse-jobs=true`; Linux only). `access` names what a Mac job is asked for beyond its loopback TCP and UDP:
+`loopback` (Unix sockets below the job's directory) and `mount` (a mount strictly below the job's directory,
+such as an NFS export served on 127.0.0.1); macOS only, each by the platform properties of its `[buildrules_re]` key (`macos_loopback_properties`,
+`macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
+what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily and after each release). The refusals
+are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
+`devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no
+image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed), each naming the target.
+
+The run is `blackbox_run run` (rules/blackbox): it requires to be a farm job that received the test's image, checks every pinned package, unpacks each
+package's files over the job's root without dpkg, and runs the driver with that root as its one argument (a `driver_in_package` from the root,
+once it has checked, before anything is written, that a package ships that path). Its status is the test's: the driver's when
+it failed, 1 for anything else that failed, 2 for a wrong command line, 0 for a pass. A Mac test's run (`--macos-job`) runs no image: it requires
+macOS, an account that is not root and whose home holds no earlier black-box run, and unpacks each package, a release's tar archive, onto a fresh root
+it makes. What the service is, how it is started and pointed at its fakes, is the driver's.
+
+The test's `ExternalRunnerTestInfo.default_executor` is the workers' property set (every key, as Buck2 replaces the platform's executor with the
+test's) with `container-image` set to the image and the properties of each device; a Mac test's is the Mac workers' set (`[buildrules_re]
+macos_aarch64_properties`) with the properties of each of its `access`, and the test is incompatible while that key is not set. It runs on a farm and nowhere else; `buck2 build` of it
+runs nothing, so a check calls `buck2 test`.

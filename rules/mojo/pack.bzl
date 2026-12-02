@@ -7,7 +7,9 @@ only runs it on the `.mojoc` a `mojo_package` built. (Publishing, which uploads,
 
 A package that ships a static native library (`[native.<id>] kind = "static"` in its manifest) gives `natives = {"<id>": "<archive target>"}`:
 the archive is packed as `lib<id>.a` beside the `.mojoc`, and the package's `.mopm.json` names it. The consumer's `mopm lock` pins the archive's
-sha256; the consumer's `mojo_package` takes it out of the `.conda` (rules/mojo/tools/prebuilt_unpack.zig).
+sha256; the consumer's `mojo_package` takes it out of the `.conda` (rules/mojo/tools/prebuilt_unpack.zig). A provided shared library (`[native.<id>] kind = "shared"`,
+`provided = true`) is given the same way, by any target whose output is the shared library: it is packed as `lib<id>.so` for a Linux subdir and `lib<id>.dylib` for
+`osx-arm64`, the one name mopm takes for it (`packed_native_name`).
 
 A package that lists programs (`[targets] bins = [{ name = "run", path = "bins/run.mojo" }]`) gives `bins = {"bins/run.mojo": "bins/run.mojo"}`: `mopm pack` reads each
 program's source and ships it, so the file is staged below the manifest's directory at the path the manifest writes. `mojo_package` fills it from the unit graph.
@@ -93,6 +95,16 @@ def pack_workspace(dir, manifest, members = {}, bins = {}, refuse = fail):
         return None
     return workspace_tree(dir, manifest, members, bins, refuse)
 
+def packed_native_name(native_id, subdir, soname = None, file_name = None):
+    """The file name `mopm pack --native` is given for the native `native_id` of the subdir `subdir`. An archive is named by the soname its target says (`soname`, from
+    `NativeArchiveInfo`), else `lib<id>.a`. A file whose name does not end in `.a` (`file_name`, the target's output) is a shared library, and mopm takes one only as
+    `lib<id>.so` (linux-64, linux-aarch64) or `lib<id>.dylib` (osx-arm64)."""
+    if soname:
+        return soname
+    if file_name != None and not file_name.endswith(".a"):
+        return "lib{}.{}".format(native_id, "dylib" if subdir.startswith("osx-") else "so")
+    return "lib{}.a".format(native_id)
+
 def conda_name(package):
     """The conda package name `mopm pack` gives the package `package`: `mojo-<namespace>.<name>` for a full name `<namespace>/<name>` (mopm's spec/channel.md,
     "Package naming"), `mojo-<name>` for a name before namespaces."""
@@ -124,10 +136,11 @@ def _impl(ctx):
     # `link` of the member's library unit is the graph's statement of it. Refused here, where the archive that ships is known, and not in a consumer's link.
     check_cxx_link(str(ctx.label), any([(a.get(NativeArchiveInfo) != None and a[NativeArchiveInfo].cxx) for a in ctx.attrs.natives.values()]), ctx.attrs.link)
     for native_id, archive in ctx.attrs.natives.items():
-        # The package's `[native.<id>] kind = "static"`: the archive is `lib<id>.a` in the `.conda` (mopm names the library by the file's name, which must
-        # be the soname of the unit: a `native_archive` says its own).
+        # The package's `[native.<id>]`: an archive is `lib<id>.a` in the `.conda` (mopm names the library by the file's name, which must be the soname of the unit: a
+        # `native_archive` says its own), a provided shared library `lib<id>.so` or `lib<id>.dylib` by the subdir (`packed_native_name`).
         info = archive.get(NativeArchiveInfo)
-        named = ctx.actions.copy_file("natives/" + (info.soname if info else "lib{}.a".format(native_id)), archive[DefaultInfo].default_outputs[0])
+        file = archive[DefaultInfo].default_outputs[0]
+        named = ctx.actions.copy_file("natives/" + packed_native_name(native_id, subdir, info.soname if info else None, file.basename), file)
         cmd.add("--native", cmd_args("{}={}:".format(native_id, subdir), named, delimiter = ""))
     ctx.actions.run(cmd, category = "mopm_pack", identifier = conda_name(ctx.attrs.package))
     conda = out.project("{}/{}-{}-mojo{}_0.conda".format(subdir, conda_name(ctx.attrs.package), ctx.attrs.version, ctx.attrs.mojo))
@@ -147,7 +160,8 @@ _mojo_conda = rule(
         # the file at that path below the manifest's directory; each is staged there, in the workspace `members` is staged in (a package with a program has one
         # even with no members).
         "bins": attrs.dict(attrs.string(), attrs.source(), default = {}),
-        # `[native.<id>]` of the manifest -> the static archive (a `cxx_library[static-pic]`) packed as `lib<id>.a` (mopm pack --native).
+        # `[native.<id>]` of the manifest -> the static archive (a `cxx_library[static-pic]`) packed as `lib<id>.a`, or the provided shared library packed as `lib<id>.so` /
+        # `lib<id>.dylib` (mopm pack --native).
         "natives": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         # The `link` of the member's library unit in mopm's graph: the system libraries a consumer's final link adds (`[native.<id>] link = [...]` of the manifest).
         "link": attrs.list(attrs.string(), default = []),
@@ -190,7 +204,8 @@ _mojo_conda_holds = rule(
     impl = _holds_impl,
     attrs = {
         "conda": attrs.dep(),
-        # `{"lib<id>.a": <the archive target>}`: the `.conda` must hold `lib/<soname>` with exactly the bytes of that target's file.
+        # `{"lib<id>.a": <the archive target>}`: the `.conda` must hold `lib/<soname>` with exactly the bytes of that target's file. A shared library is a member of `holds`
+        # (`{"lib/lib<id>.so": <its target>}`).
         "natives": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         # `{"<member of the package's payload>": <file>}`: the `.conda` must hold that member with exactly the file's bytes (the source of a program of `[targets] bins`,
         # which `mopm pack` ships at `lib/mojo/<import>.bins/<program name>.mojo`, named by the program, not by its path).

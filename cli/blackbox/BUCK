@@ -1,0 +1,35 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+# The release's command line as a black-box test on a farm's Mac (rules/blackbox/README.md, "A Mac job"): the macOS arm64 tarball a release published,
+# downloaded by its pin, unpacked onto a fresh root as an account no earlier black-box run used, and its first commands run by the driver
+# (release_driver.zig). `buck2 test` runs it on the farm; `.github/workflows/blackbox.yml` runs it daily (the pin) and after each release (the release's
+# own tarball, by the candidate keys `-c blackbox.buildrules_cli_macos_arm64_url/_sha256/_size`). Incompatible while no Mac workers are configured.
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe")
+
+# The driver is a fixture of the test, as the toy's driver is (rules/blackbox/toy): it runs only as a farm Mac job, where it has no coverage run, so this
+# package has no coverage target. What it asserts are the command line's own messages, which cli/src's unit tests hold.
+zig_exe(
+    name = "release_driver_macos_aarch64",
+    src = "release_driver.zig",
+    target = "aarch64-macos",
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+blackbox_test(
+    name = "release_macos_arm64",
+    platform = "macos-arm64",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/buildrules/releases/download/v0.0.88/buildrules-cli-0.0.88-macos-arm64.tar.gz",
+            "sha256": "dff89c141290122680c97e08a9c310d073527713175c4e6d03b308f84f0f2aa6",
+            "size": 1105686,
+            "candidate": "buildrules_cli_macos_arm64",
+        },
+    ],
+    driver = ":release_driver_macos_aarch64",
+    labels = ["blackbox-scheduled"],
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

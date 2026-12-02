@@ -331,14 +331,48 @@ pub const Fn = struct {
     pub fn raisingFlag(self: *const Fn, cond: []const u8, dbg: u32, direct: bool) bool {
         const b = self.body(cond) orelse return false;
         if (isCall(b, "i1")) return direct and (self.dbgOf(cond) orelse return false) == dbg;
-        const r = after(b, "extractvalue ") orelse return false;
-        if (!std.mem.endsWith(u8, r, ", 0")) return false;
-        const sp = std.mem.lastIndexOfScalar(u8, r[0 .. r.len - 3], ' ') orelse return false;
+        const c = self.flagCall(cond) orelse return false;
+        return (self.dbgOf(c) orelse return false) == dbg;
+    }
+
+    /// The call whose `{ i1, ... }` result `v` is field 0 of
+    /// (`extractvalue { i1, ... } %c, 0`, `%c` a call returning that type),
+    /// or null.
+    fn flagCall(self: *const Fn, v: []const u8) ?[]const u8 {
+        const b = self.body(v) orelse return null;
+        const r = after(b, "extractvalue ") orelse return null;
+        if (!std.mem.endsWith(u8, r, ", 0")) return null;
+        const sp = std.mem.lastIndexOfScalar(u8, r[0 .. r.len - 3], ' ') orelse return null;
         const ty = r[0..sp];
         const c = r[sp + 1 .. r.len - 3];
-        if (!std.mem.startsWith(u8, ty, "{ i1, ")) return false;
-        const cb = self.body(c) orelse return false;
-        return isCall(cb, ty) and (self.dbgOf(c) orelse return false) == dbg;
+        if (!std.mem.startsWith(u8, ty, "{ i1, ")) return null;
+        const cb = self.body(c) orelse return null;
+        return if (isCall(cb, ty)) c else null;
+    }
+
+    /// Whether `cond`, tested by a select at `dbg`, is the error flag of a
+    /// raising call in the code of a callee inlined at `dbg` (README.md,
+    /// "A raising call's result kept"): field 0 of the `{ i1, ... }` a call
+    /// returns, the call's location inlined at `dbg` (directly or through
+    /// another inlined call), carried to the select through `phi i1`s that
+    /// each forward one value. Such a select keeps the result held before
+    /// the call when it raised and takes the call's value when it returned:
+    /// the call's error handling, no decision of the source.
+    pub fn carriedFlag(self: *const Fn, cond: []const u8, dbg: u32, ctx: anytype) bool {
+        var v = cond;
+        for (0..16) |_| {
+            const b = self.body(v) orelse return false;
+            if (after(b, "phi i1 [ ")) |r| {
+                if (std.mem.indexOf(u8, r, "], ") != null) return false; // more than one incoming
+                const x = operand(r);
+                if (x.len == 0 or x[0] != '%') return false;
+                v = x;
+                continue;
+            }
+            const c = self.flagCall(v) orelse return false;
+            return ctx.inlinedAt(self.dbgOf(c) orelse return false, dbg);
+        }
+        return false;
     }
 
     /// Whether `v` is field 0 of the `{ i1, ... }` a call returns, both at

@@ -22,6 +22,10 @@
   # With macos_aarch64_properties: the host identities of those workers, separated by spaces (what `mojo_compile host-identity` prints on each). A macOS compile
   # runs on a listed host only, and the list is part of its action key.
   # darwin_macos_hosts = <identity> <identity>
+  # Optional, for a Mac black-box test's `access` (rules/blackbox/README.md, "Loopback and a mount on a Mac"): the platform properties (key=value, comma
+  # separated) with which your farm gives a Mac job Unix sockets below its directory, and a mount below it. A test that asks for one whose key is unset fails.
+  # macos_loopback_properties = <the property of your farm for Unix sockets of a Mac job>
+  # macos_mount_properties = <the property of your farm for a mount of a Mac job>
   # Optional, for macOS test runs: the directories (absolute, separated by ':' or spaces) where the macOS workers install the system libraries a package opens by its
   # bare name (dlopen("liblz4.dylib")); they are searched before dyld's defaults (/usr/local/lib:/usr/lib). Absent: dyld's own defaults only.
   # macos_library_dirs = <absolute directory> <absolute directory>

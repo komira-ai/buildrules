@@ -1,0 +1,29 @@
+# The build engine (README.md): one package per module, engine/<module>/, in the order of modules.bzl. This package holds what spans them.
+load("@buildrules//engine:defs.bzl", "engine_tree")
+load("@buildrules//engine:modules.bzl", "ENGINE_MODULES")
+load("@buildrules//rules:matrix.bzl", "group")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Every module's `buck2 test` target; //ci:all builds it, and so every module's tests.
+group(
+    name = "tests",
+    deps = ["//engine/" + m + ":tests" for m in ENGINE_MODULES],
+    visibility = ["//ci:"],
+)
+
+# Every module's Zig module (built behind its tests); //ci:all builds it. The library's root is //engine/client:client (README.md).
+group(
+    name = "modules",
+    deps = ["//engine/" + m + ":" + m for m in ENGINE_MODULES],
+    visibility = ["//ci:"],
+)
+
+# The files of engine/, every package's, at their paths below engine/: what //ci:engine_names_check and //ci:docs_check read. A package added
+# under engine/ adds its `:scrub_files` here.
+engine_tree(
+    name = "tree",
+    packages = [":scrub_files"] + ["//engine/" + m + ":scrub_files" for m in ENGINE_MODULES],
+    visibility = ["//ci:"],
+)
+
+scrub_files()

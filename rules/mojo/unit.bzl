@@ -593,12 +593,15 @@ def _pgo_impl(ctx):
         llvm.nm,
         hidden = [llvm.lld_dir, llvm.tools_dir, bc.dir],
     )
+    # A library the unit loads itself (`"mode": "load"`) is given to the run in `[libs]` and is not linked, as `mopm unit build` leaves it off the ordinary link.
+    loads = {s: True for s in ctx.attrs.native_loads}
     for soname in sonames:
-        cmd.add("--native", _file(ctx.attrs.natives[soname]))
+        if soname not in loads:
+            cmd.add("--native", _file(ctx.attrs.natives[soname]))
 
     # The archives the listed libraries bring through their deps, then the C++ runtime, end the line as they end the ordinary test link's (`link_extra_archives`,
     # `link_needs_cxx_runtime`).
-    linked = [ctx.attrs.natives[s] for s in sonames]
+    linked = [ctx.attrs.natives[s] for s in sonames if s not in loads]
     check_link_names(str(ctx.label), list(ctx.attrs.link))
     check_cxx_link(str(ctx.label), link_needs_cxx_runtime(linked), list(ctx.attrs.link))
     for a in link_extra_archives(linked):
@@ -612,8 +615,8 @@ def _pgo_impl(ctx):
         env = {"BUILDRULES_UNIT_NONCE": _NONCE},
     )
 
-    # The shared libraries the binary loads: an ordinary test finds them in `lib/` beside it (its run path); `[libs]` is that directory for the
-    # run of the instrumented binary (`cov_branch run --lib-dir`). A static archive is in the binary and is not loaded.
+    # The shared libraries the binary loads, linked or opened by the test itself: an ordinary test finds them in `lib/` beside it (its run path); `[libs]` is that
+    # directory for the run of the instrumented binary (`cov_branch run --lib-dir`). A static archive is in the binary and is not loaded.
     shared = {soname: _file(ctx.attrs.natives[soname]) for soname in sonames if not _is_static(soname)}
     sub = {"libs": [DefaultInfo(default_output = ctx.actions.copied_dir("libs", shared))]} if shared else {}
     return _validated(ctx, [DefaultInfo(default_output = out, sub_targets = sub)])
@@ -627,6 +630,8 @@ mojo_cov_pgo_rule = rule(
         "check": _CHECK_ATTR,
         # The unit's native libraries in the graph's order, the target of each, and what each needs (`needs` of the graph).
         "native_needs": attrs.dict(attrs.string(), attrs.list(attrs.string()), default = {}),
+        # The sonames of `native_sonames` the unit opens itself (`"mode": "load"` in the graph): in `[libs]`, not on the link line.
+        "native_loads": attrs.list(attrs.string(), default = []),
         "native_sonames": attrs.list(attrs.string(), default = []),
         "natives": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         # The `link` of the test's unit in mopm's graph, which ends the instrumented link as it ends the ordinary one.
