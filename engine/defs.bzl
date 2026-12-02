@@ -1,9 +1,12 @@
 """The packages of the build engine (engine/README.md).
 
-`engine_module(deps)` is what every engine/<module>/BUCK calls. For the module `m` (the package's directory name) it declares:
+`engine_module(deps, srcs, test_srcs, data)` is what every engine/<module>/BUCK calls. For the module `m` (the package's directory name) it
+declares:
 
-- `:m`, the Zig module (`zig_module`, root `m.zig`): what the modules after it import, by the name `m`. Its importers wait for its tests.
-- `:unit`, the module's tests (`zig_test` of `m_test.zig`, zig 0.15), a build action: the target exists only if every test passed.
+- `:m`, the Zig module (`zig_module`, root `m.zig`, which imports `srcs` beside it): what the modules after it import, by the name `m`. Its
+  importers wait for its tests.
+- `:unit`, the module's tests (`zig_test` of `m_test.zig`, which imports `test_srcs` beside it, zig 0.15), a build action: the target exists
+  only if every test passed. `data` ({destination: source or target}) is copied into the tests' directory, BUILDRULES_TEST_WORK.
 - `:tests`, the same result as a `buck2 test` target: `./buck2 test buildrules//engine/m/...` builds `:unit` and passes when it passed.
 - `:coverage` and `:coverage_floor` (rules/coverage/zig_cover.bzl): the module's line and branch coverage, held to `coverage_floor.txt`.
 - `:scrub_files` (tools/scrub/defs.bzl): the package's files, for the scrub, the no-shell lint and `//engine:tree`.
@@ -43,13 +46,16 @@ _tests = rule(
     },
 )
 
-def engine_module(deps = []):
-    """The targets of one engine module (see the file comment). `deps`: the modules it imports, labels of earlier modules only."""
+def engine_module(deps = [], srcs = [], test_srcs = [], data = {}):
+    """The targets of one engine module (see the file comment). `deps`: the modules it imports, labels of earlier modules only. `srcs`: the
+    module's files beside its root; `test_srcs`: the test files (and files they embed) beside `<module>_test.zig`; `data`: what the tests
+    read from BUILDRULES_TEST_WORK."""
     package = native.package_name()
     name = package.split("/")[-1]
     zig_module(
         name = name,
         src = name + ".zig",
+        imports = srcs,
         deps = deps,
         unit_tests = [":unit"],
         visibility = ["//engine/..."],
@@ -58,7 +64,8 @@ def engine_module(deps = []):
         name = "unit",
         exec_compatible_with = LINUX_X86_64,
         src = name + "_test.zig",
-        imports = [name + ".zig"],
+        imports = [name + ".zig"] + srcs + test_srcs,
+        data = data,
         deps = deps,
         zig = _ZIG,
     )

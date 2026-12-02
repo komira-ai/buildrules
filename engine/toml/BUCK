@@ -1,5 +1,43 @@
 # The `toml` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load(":corpus.bzl", "toml_test_corpus")
 
-engine_module()
+# The toml-test corpus the tests run, as upstream released it: the archive of one commit, pinned by its sha256 and size. PINS.tsv holds the
+# same pin, and corpus_test.zig checks the archive against it. The cases are not copied into this repository; the tests read them here.
+_SHA256 = "0c911f284b19e80300e8905fd4bbb332729a41120b2da79ff206bf5c47809240"
+
+_SIZE = 98641
+
+pinned_file(
+    name = "toml-test.tar.gz",
+    url = "https://github.com/toml-lang/toml-test/archive/ce08da1ddb075d1c7596d663c7fcba9a2ae02c5c.tar.gz",
+    sha256 = _SHA256,
+    size_bytes = _SIZE,
+)
+
+toml_test_corpus(
+    name = "toml-test",
+    archive = ":toml-test.tar.gz",
+    sha256 = _SHA256,
+    size_bytes = _SIZE,
+)
+
+engine_module(
+    srcs = [
+        "emit.zig",
+        "parse.zig",
+    ],
+    test_srcs = [
+        "PINS.tsv",
+        "corpus_test.zig",
+        "emit_test.zig",
+        "exclusions.tsv",
+        "parse_test.zig",
+    ],
+    data = {
+        "toml-test": ":toml-test",
+        "toml-test.tar.gz": ":toml-test.tar.gz",
+    },
+)
