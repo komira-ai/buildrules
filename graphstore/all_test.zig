@@ -3,6 +3,15 @@
 //! Each file is also a test target of its own (BUCK), one per scenario.
 test {
     _ = @import("block_crc_test.zig");
+    _ = @import("compact_failure_paths_test.zig");
+    _ = @import("compact_job_id_test.zig");
+    _ = @import("compact_job_spec_test.zig");
+    _ = @import("compact_levels_test.zig");
+    _ = @import("compact_plan_test.zig");
+    _ = @import("compact_read_during_merge_test.zig");
+    _ = @import("compact_retention_test.zig");
+    _ = @import("compact_tombstone_test.zig");
+    _ = @import("compact_two_compactors_test.zig");
     _ = @import("dir_store_test.zig");
     _ = @import("doc_example_test.zig");
     _ = @import("failure_paths_test.zig");
