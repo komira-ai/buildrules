@@ -7,7 +7,10 @@ them to `<target>/<tool>` beside `<target>/buildrules`, where `release package-d
 directory the build makes do not name the same tools.
 """
 
-DOCS_TOOLS = ["docblocks"]
+DOCS_TOOLS = [
+    "docblocks",
+    "protodoc",
+]
 
 # The release targets, as cli/BUCK's `_CROSS` and tools/release/binhdr.zig name them.
 _TARGETS = ["linux-x86_64", "linux-aarch64", "macos-arm64"]

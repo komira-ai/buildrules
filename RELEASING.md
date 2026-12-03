@@ -415,7 +415,7 @@ The programs under `tools/docs/<tool>/` that `tools/docs/README.md` lists as pro
   no suffix, so that a consumer downloads it as it is (`pinned_file(executable = True)`). `release package-docs` copies it from `//cli:release_binaries` (`<target>/<tool>`) after checking that the file has its target's header. A docs tool carries no version stamp, so
   the bytes of a release build equal those of any build of the same commit, and `verify` requires the second build to give the same bytes.
 - one pins file for all of them, `buildrules-docs-<version>.pins.toml`, in the schema of `rules/kpin/pins.zig`: a table per tool with `version` and `url` (the url spells `{version}` and `{platform}`), then one
-  `[<tool>.platform.<target>]` table per target with the `sha256` and `size` of that executable (tools in the order of the set, targets in name order). For this release's `docblocks` it reads:
+  `[<tool>.platform.<target>]` table per target with the `sha256` and `size` of that executable (tools in the order of the set, targets in name order). The tables of `docblocks`, for example, read:
 
 ```
 # The docs tools of buildrules <version>, each pinned by its sha256 and size for every release target. Copy the tables into your pins.toml.

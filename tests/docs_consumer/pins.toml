@@ -15,3 +15,19 @@ size = 324120
 [docblocks.platform.macos-arm64]
 sha256 = "6404e15d5e4c8974b537d75a60124f0f902729da0fc4400b415931eb7c2924f1"
 size = 337368
+
+[protodoc]
+version = "0.0.0"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-protodoc-{version}-{platform}"
+
+[protodoc.platform.linux-aarch64]
+sha256 = "04e85c4949cee37e370b19acf0dff83df62e701c4aeccf9d40483948379ee60e"
+size = 222528
+
+[protodoc.platform.linux-x86_64]
+sha256 = "7a18af7d8b26967588abaa5a2497e55fe0f794283cc16ede29e31e347378f2db"
+size = 257736
+
+[protodoc.platform.macos-arm64]
+sha256 = "854da253b8a3b458714a61ffdfc46830c6bdf9b26a957b09ffb154762781c941"
+size = 280120

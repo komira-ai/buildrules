@@ -9,7 +9,10 @@ const std = @import("std");
 const binhdr = @import("binhdr");
 
 /// The programs under `tools/docs/<tool>/` that a release ships, in the order their tables are written and their files are listed.
-pub const tools = [_][]const u8{"docblocks"};
+pub const tools = [_][]const u8{
+    "docblocks",
+    "protodoc",
+};
 
 /// What every docs asset's name starts with.
 pub const prefix = "buildrules-docs-";
