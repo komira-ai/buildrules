@@ -28,9 +28,9 @@
 //! sees the machine's host name.
 
 const std = @import("std");
-const linux = std.os.linux;
 const Allocator = std.mem.Allocator;
 const sys = @import("os.zig");
+const linux = sys.linux;
 const spec_mod = @import("spec.zig");
 const outputs = @import("outputs.zig");
 
@@ -239,7 +239,7 @@ pub fn keptFlags(st_flags: i64) u32 {
 }
 
 const Setup = struct {
-    os: Os,
+    sys_os: Os,
     step: Step = .parent_death_signal,
     index: u16 = 0,
     rc: usize = 0,
@@ -261,9 +261,9 @@ const Setup = struct {
     }
 
     fn writeFile(s: *Setup, step: Step, path: [*:0]const u8, bytes: []const u8) error{Failed}!void {
-        const fd: i32 = @intCast(try s.check(step, 0, sys.openat(s.os, sys.AT_FDCWD, path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0)));
-        defer _ = sys.close(s.os, fd);
-        const n = try s.check(step, 0, sys.write(s.os, fd, bytes));
+        const fd: i32 = @intCast(try s.check(step, 0, sys.openat(s.sys_os, sys.AT_FDCWD, path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0)));
+        defer _ = sys.close(s.sys_os, fd);
+        const n = try s.check(step, 0, sys.write(s.sys_os, fd, bytes));
         if (n != bytes.len) _ = try s.check(step, 0, sys.errRc(.IO));
     }
 
@@ -273,33 +273,33 @@ const Setup = struct {
             if (path[i] != '/') continue;
             path[i] = 0;
             defer path[i] = '/';
-            _ = try s.check(step, index, existing(sys.mkdirat(s.os, sys.AT_FDCWD, path.ptr, 0o755)));
+            _ = try s.check(step, index, existing(sys.mkdirat(s.sys_os, sys.AT_FDCWD, path.ptr, 0o755)));
         }
         if (dir) {
-            _ = try s.check(step, index, existing(sys.mkdirat(s.os, sys.AT_FDCWD, path.ptr, 0o755)));
+            _ = try s.check(step, index, existing(sys.mkdirat(s.sys_os, sys.AT_FDCWD, path.ptr, 0o755)));
         } else {
-            _ = try s.check(step, index, sys.mknodat(s.os, sys.AT_FDCWD, path.ptr, linux.S.IFREG | 0o444));
+            _ = try s.check(step, index, sys.mknodat(s.sys_os, sys.AT_FDCWD, path.ptr, linux.S.IFREG | 0o444));
         }
     }
 
     /// Binds `source` on `target`, then remounts it with `flags` and the flags the source's mount holds locked.
     fn bind(s: *Setup, steps: [3]Step, index: usize, source: [*:0]const u8, target: [*:0]const u8, flags: u32) error{Failed}!void {
-        _ = try s.check(steps[0], index, sys.mount(s.os, source, target, null, linux.MS.BIND, null));
+        _ = try s.check(steps[0], index, sys.mount(s.sys_os, source, target, null, linux.MS.BIND, null));
         var st: sys.Statfs = .{};
-        _ = try s.check(steps[1], index, sys.statfs(s.os, target, &st));
+        _ = try s.check(steps[1], index, sys.statfs(s.sys_os, target, &st));
         const remount = linux.MS.BIND | linux.MS.REMOUNT | linux.MS.NOSUID | linux.MS.NODEV | flags | keptFlags(st.flags);
-        _ = try s.check(steps[2], index, sys.mount(s.os, null, target, null, remount, null));
+        _ = try s.check(steps[2], index, sys.mount(s.sys_os, null, target, null, remount, null));
     }
 
     /// `fd` as the descriptor `to` of the command.
     fn stdio(s: *Setup, step: Step, fd: i32, to: i32) error{Failed}!void {
         // dup3 refuses a descriptor onto itself; one already in place only needs its close-on-exec flag cleared.
-        _ = try s.check(step, 0, if (fd == to) sys.keepOnExec(s.os, fd) else sys.dup3(s.os, fd, to));
+        _ = try s.check(step, 0, if (fd == to) sys.keepOnExec(s.sys_os, fd) else sys.dup3(s.sys_os, fd, to));
     }
 
     /// The init's part: the namespaces' maps and the file system, up to the working directory.
     fn filesystem(s: *Setup, plan: *const Plan) error{Failed}!void {
-        const os = s.os;
+        const os = s.sys_os;
         // The runner's death kills the init, and with it the namespace.
         _ = try s.check(.parent_death_signal, 0, sys.prctl(os, .SET_PDEATHSIG, linux.SIG.KILL));
         try s.writeFile(.setgroups, "/proc/self/setgroups", "deny");
@@ -331,7 +331,7 @@ const Setup = struct {
 
     /// The command's part, in its own process, up to the exec: descriptors, limits, signals.
     fn command(s: *Setup, plan: *const Plan, fds: Fds) error{Failed}!void {
-        const os = s.os;
+        const os = s.sys_os;
         try s.stdio(.stdin, fds.null_in, 0);
         try s.stdio(.stdout, fds.out_w, 1);
         try s.stdio(.stderr, fds.err_w, 2);
@@ -358,8 +358,8 @@ const Setup = struct {
 
     /// Writes the failure to the report pipe and exits.
     fn fail(s: *const Setup, report_w: i32) void {
-        _ = sys.write(s.os, report_w, &encodeFailure(s.step, s.index, sys.errno(s.rc)));
-        sys.exitGroup(s.os, setup_exit_code);
+        _ = sys.write(s.sys_os, report_w, &encodeFailure(s.step, s.index, sys.errno(s.rc)));
+        sys.exitGroup(s.sys_os, setup_exit_code);
     }
 };
 
@@ -387,7 +387,7 @@ pub fn encodeStatus(status: u32) [status_len]u8 {
 
 /// The init, PID 1 of the sandbox: the file system, then the command forked, then `reap`. Returns only on a fake os.
 fn init(os: Os, plan: *const Plan, fds: Fds) void {
-    var s = Setup{ .os = os };
+    var s = Setup{ .sys_os = os };
     s.filesystem(plan) catch return s.fail(fds.report_w);
     var args = sys.CloneArgs{ .exit_signal = linux.SIG.CHLD };
     const forked = s.check(.fork, 0, sys.clone3(os, &args)) catch return s.fail(fds.report_w);

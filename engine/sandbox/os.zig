@@ -7,7 +7,9 @@
 //! on the kernel and the unit tests that run it on the fake count the same blocks (rules/coverage/README.md: one block per instantiation).
 
 const std = @import("std");
-const linux = std.os.linux;
+/// The kernel's names (system call numbers, flags, structures), for the sandbox's other files: this file is the one of the sandbox that
+/// names the standard library's part that reaches the operating system (ci/engine_names_check.zig).
+pub const linux = std.os.linux;
 
 pub const Os = struct {
     ctx: *anyopaque,

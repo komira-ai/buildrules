@@ -8,8 +8,8 @@
 //! text climbs only through real directories (the walk enters no link) and then names entries of the tree, each judged the same way.
 
 const std = @import("std");
-const linux = std.os.linux;
 const sys = @import("os.zig");
+const linux = sys.linux;
 const spec = @import("spec.zig");
 const Os = sys.Os;
 
