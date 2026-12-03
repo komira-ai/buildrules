@@ -1,0 +1,19 @@
+# The golden files of the TSTR folder record and the TSTREE tree list (version 2): tierstore's stored-format fixtures, copied unchanged
+# (README.md says from where). engine/store's tests (vectors_test.zig) check the engine's reader and writer of the two formats against them,
+# and check each file against the sha256 tierstore's own test of it pins.
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+[
+    export_file(
+        name = f,
+        src = f,
+        visibility = ["//engine/store:"],
+    )
+    for f in [
+        "tree_list_v2.bin",
+        "tree_record_v1_child.bin",
+        "tree_record_v1_root.bin",
+    ]
+]
+
+scrub_files()
