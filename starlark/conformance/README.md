@@ -106,7 +106,8 @@ prints the report, which ends in `scripts 0/10 chunks 0/75`.
 
 ## Tests
 
-One test target per part; `:tests` is all of them, and `:all_unit` the one program the coverage (`:coverage_floor`) is measured on. The
+One test target per part; `:tests` is all of them, and `:all_unit` the one program of them the coverage (`:coverage_floor`) is measured on,
+with `:golden_unit`, the test of the package's second counter, the golden driver of the lexer goldens (`../README.md`, "The lexer goldens"). The
 fixture interpreters are `:stub_interp` (says `not implemented`, exits 1) and `:fake_interp` (ends each chunk as its table, keyed by chunk id,
 says).
 

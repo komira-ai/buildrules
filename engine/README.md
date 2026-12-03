@@ -57,7 +57,7 @@ client
 | `tset` | transitive sets: projections, reductions and traversal orders, stored as a deduplicated graph |
 | `dynamic` | `dynamic_output`, `dynamic_value` and `ArtifactValue`: a second analysis step once the outputs it needs exist |
 | `key` | the target key: a hash of a target's files, rule files, toolchains, config keys and dependency inputs, with a written encoding |
-| `store` | target result records, action records and blobs, read and written through an object store interface; a local directory is one store |
+| `store` | target result records, action records and blobs, read and written through an object store interface; a local directory is one store; and the input tree of a job (`input_tree.zig`): the version 2 tree list (`TSTREE`) of the paths a job reads, made from the folder records (`TSTR`) of a tree, reading only the records on those paths |
 | `job` | the job that builds one target: the stored result for its key if there is one, else analysis, its actions, and its result written |
 | `sandbox` | running one action process with only its declared inputs, read-only, a writable output directory, a clean environment and no network |
 | `fetch` | pinned downloads, checked against their pin before anything is stored |
@@ -67,8 +67,9 @@ client
 | `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm |
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
-nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports. A change that fills a module adds the `deps` it
-imports. Outside engine/, one tool imports a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, which names it in
+nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`
+it imports. One import comes from outside engine/: `store` reads through graphstore's object store interface (`//graphstore:graph`).
+Outside engine/, one tool imports a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, which names it in
 `engine_module(visibility = [...])`.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the

@@ -2,9 +2,10 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The conformance runner (README.md): starlark-rust's vendored evaluation scripts (data/) run against an interpreter, chunk by chunk, held to the
 # ratchet of expected_pass.txt. One static Zig executable, built by the pinned zig behind its unit tests; `:run_stub` runs it on the stub interpreter.
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//rules:matrix.bzl", "group")
 load(":defs.bzl", "conformance_run")
+load(":golden.bzl", "golden_run")
 
 # Zig 0.15 code (std.Io, ArrayList.empty): it builds with the pinned zig_next, as the command line and check do.
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -91,11 +92,72 @@ conformance_run(
     visibility = ["PUBLIC"],
 )
 
-# The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. main.zig is
-# compiled into no unit test (`:run_stub` runs it); the two fixture interpreters are run as processes by the tests, as the tests' own files are.
+# The second counter, the golden driver (README.md, "The lexer goldens"): starlark-rust's lexer goldens (data/syntax, vendored byte for byte
+# and pinned in data/PINS.tsv) checked against the lexer of //starlark/syntax, held to the ratchet of expected_goldens.txt.
+
+# The vendored goldens as one directory: the data of the lexer's tests.
+export_file(
+    name = "syntax_goldens",
+    src = "data/syntax",
+    visibility = ["//starlark/syntax:"],
+)
+
+# The driver as a module: the lexer's tests check their goldens with it.
+zig_module(
+    name = "golden",
+    src = "golden.zig",
+    deps = ["//starlark/syntax:starlark_syntax"],
+    visibility = ["//starlark/syntax:"],
+)
+
+zig_test(
+    name = "golden_unit",
+    src = "golden_test.zig",
+    deps = [":golden", "//starlark/syntax:starlark_syntax"],
+    data = {
+        "expected_goldens.txt": "expected_goldens.txt",
+        "syntax": ":syntax_goldens",
+    },
+    zig = _ZIG,
+)
+
+# The driver, built only when its tests and the lexer's (one program per scenario, and all of them in one) passed. golden_main.zig only
+# forwards to golden.run.
+zig_exe(
+    name = "golden_driver",
+    src = "golden_main.zig",
+    deps = [":golden"],
+    unit_tests = [
+        ":golden_unit",
+        _ZIG_VERSION,
+        "//starlark/syntax:all_unit",
+        "//starlark/syntax:diagnostic_unit",
+        "//starlark/syntax:dialect_unit",
+        "//starlark/syntax:failures_unit",
+        "//starlark/syntax:fstrings_unit",
+        "//starlark/syntax:indentation_unit",
+        "//starlark/syntax:numbers_unit",
+        "//starlark/syntax:operators_unit",
+        "//starlark/syntax:strings_unit",
+    ],
+    zig = _ZIG,
+)
+
+# The lexer on every vendored golden: `goldens N/M` and a line per file. The PR check builds it (//ci:all) and prints it
+# (`buck2 build //starlark/conformance:run_goldens --out -`).
+golden_run(
+    name = "run_goldens",
+    goldens = glob(["data/syntax/*.golden"]),
+    expected = "expected_goldens.txt",
+    visibility = ["//ci:"],
+)
+
+# The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage"), the runner's and the golden driver's, and
+# the floor it is held to. main.zig and golden_main.zig are compiled into no unit test (`:run_stub` and `:run_goldens` run them); the two
+# fixture interpreters are run as processes by the tests, as the tests' own files are.
 zig_coverage(
-    test_targets = [":all_unit"],
-    expect = ["starlark/conformance/" + f for f in _SRCS],
+    test_targets = [":all_unit", ":golden_unit"],
+    expect = ["starlark/conformance/" + f for f in _SRCS + ["golden.zig"]],
 )
 
 scrub_files()
