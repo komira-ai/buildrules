@@ -109,7 +109,7 @@ const cases = [_]Case{
     .{ .what = "extra files below folders of the tree no path goes through, made 0755", .paths = &.{ "lib", "tmp" }, .extras = &.{ cc, empty_h, doc }, .build = &withUnreadFolders },
 };
 
-test "vectors: the golden files hash to their pins; the writer and five input trees give the golden list; the records read and write back" {
+test "vectors: the golden files hash to their pins; the writer and five input trees give the golden list; the records read and write back through both writers" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -143,6 +143,8 @@ test "vectors: the golden files hash to their pins; the writer and five input tr
     try t.expectEqual(@as(usize, 1), child.children.len);
     try t.expectEqualDeep(tstr.Child{ .file = .{ .name = "a.txt", .mode = 0o644, .size = 3, .sha256 = tstr.digestOf("abc") } }, child.children[0]);
     try t.expectEqualSlices(u8, files[2], try kit.record(a, 0o1777, &.{kit.file("a.txt", 0o644, "abc")}));
+    var record_fault: tstr.Fault = .{};
+    try t.expectEqualSlices(u8, files[2], try tstr.encode(a, child, &record_fault));
 
     const root = try tstr.parse(a, files[1]);
     const root_kids = [_]kit.Kid{
@@ -158,6 +160,7 @@ test "vectors: the golden files hash to their pins; the writer and five input tr
     try t.expectEqual(@as(tstr.Mode, 0o4755), root.child("su").?.file.mode);
     try t.expectEqualStrings("bin", root.child("lib").?.symlink.target);
     try t.expectEqualSlices(u8, files[1], try kit.record(a, 0o755, &root_kids));
+    try t.expectEqualSlices(u8, files[1], try tstr.encode(a, root, &record_fault));
 
     // The two records as a tree in a store: a path through the root to the child's file reads both, and holds the child's mode.
     var m: kit.MemStore = .{ .a = a };
