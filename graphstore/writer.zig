@@ -117,6 +117,7 @@ pub fn readLayer(gpa: Allocator, a: Allocator, store: os.ObjectStore, d: mf.Dige
     defer it.deinit();
     const first = (try it.next()) orelse return error.EmptyTable;
     const first_key = try a.dupe(u8, first.key);
+    errdefer a.free(first_key);
     // The key of the last row read after the first; a view is valid only until the next call, so it is copied.
     var last: std.ArrayList(u8) = .empty;
     defer last.deinit(gpa);
@@ -130,11 +131,17 @@ pub fn readLayer(gpa: Allocator, a: Allocator, store: os.ObjectStore, d: mf.Dige
     return .{ .size = bytes.len, .first_key = first_key, .last_key = last_key };
 }
 
-/// A manifest being made: the trunk, the parent it starts from, the schema and the tables (newest first). Its strings live in its arena.
+/// A manifest being made: the trunk, the parent it starts from, the schema and the tables (newest first). The strings it copied are in
+/// `owned`, one allocation each; those it took from its parent stay in the parent as decoded.
 pub const ManifestBuilder = struct {
     gpa: Allocator,
-    arena: std.heap.ArenaAllocator,
+    /// Every string the builder copied, freed by `deinit`.
+    owned: std.ArrayList([]const u8) = .empty,
     space: []const u8,
+    /// The key of the space's head, made once from `space`.
+    head_key: []const u8,
+    /// The parent as read, which holds the strings of the tables and schema entries taken from it; none for a first manifest.
+    parent_decoded: ?mf.Decoded = null,
     trunk: u64,
     parent_trunk: ?u64,
     parent: ?mf.Digest,
@@ -143,18 +150,21 @@ pub const ManifestBuilder = struct {
 
     /// The first manifest of `space`: trunk `trunk`, no parent, no table. Its commit creates the head, and is `StaleParent` if one exists.
     pub fn first(gpa: Allocator, space: []const u8, trunk: u64) (Allocator.Error || os.StoreError)!ManifestBuilder {
-        if (!mf.validName(space)) return error.BadKey;
-        var arena = std.heap.ArenaAllocator.init(gpa);
-        errdefer arena.deinit();
-        const sp = try arena.allocator().dupe(u8, space);
-        return .{ .gpa = gpa, .arena = arena, .space = sp, .trunk = trunk, .parent_trunk = null, .parent = null };
+        // The head's key exists only for a valid name: `BadKey` otherwise.
+        var hkb: [mf.max_name_len + 16]u8 = undefined;
+        const hk = try hd.headKey(&hkb, space);
+        var b: ManifestBuilder = .{ .gpa = gpa, .space = "", .head_key = "", .trunk = trunk, .parent_trunk = null, .parent = null };
+        errdefer b.deinit();
+        b.space = try b.keep(space);
+        b.head_key = try b.keep(hk);
+        return b;
     }
 
     /// The manifest after `parent` (read from the store, one `get`): trunk parent + 1, the parent's schema and tables. Its commit moves the
     /// head only while the head still names `parent`.
     pub fn from(gpa: Allocator, store: os.ObjectStore, space: []const u8, parent: mf.Digest) anyerror!ManifestBuilder {
         var decoded = try mf.read(gpa, store, space, parent);
-        defer decoded.deinit();
+        errdefer decoded.deinit();
         const pm = &decoded.manifest;
         // A trunk at the top of the range has no next one.
         const trunk = std.math.add(u64, pm.trunk, 1) catch return error.BadManifest;
@@ -162,25 +172,27 @@ pub const ManifestBuilder = struct {
         errdefer b.deinit();
         b.parent_trunk = pm.trunk;
         b.parent = parent;
-        const a = b.arena.allocator();
-        try b.tables.ensureTotalCapacity(gpa, pm.tables.len);
-        for (pm.tables) |t| {
-            var c = t;
-            c.name = try a.dupe(u8, t.name);
-            c.key = try a.dupe(u8, t.key);
-            c.first_key = try a.dupe(u8, t.first_key);
-            c.last_key = try a.dupe(u8, t.last_key);
-            b.tables.appendAssumeCapacity(c);
-        }
-        try b.schema.ensureTotalCapacity(gpa, pm.schema.len);
-        for (pm.schema) |s| b.schema.appendAssumeCapacity(.{ .table = try a.dupe(u8, s.table), .version = s.version });
+        // The parent's tables and schema entries point into `decoded`, which the builder keeps until its deinit.
+        try b.tables.appendSlice(gpa, pm.tables);
+        try b.schema.appendSlice(gpa, pm.schema);
+        b.parent_decoded = decoded;
         return b;
     }
 
     pub fn deinit(b: *ManifestBuilder) void {
         b.tables.deinit(b.gpa);
         b.schema.deinit(b.gpa);
-        b.arena.deinit();
+        if (b.parent_decoded) |*p| p.deinit();
+        for (b.owned.items) |o| b.gpa.free(o);
+        b.owned.deinit(b.gpa);
+    }
+
+    /// A copy of `s` the builder owns until its deinit.
+    fn keep(b: *ManifestBuilder, s: []const u8) Allocator.Error![]const u8 {
+        try b.owned.ensureUnusedCapacity(b.gpa, 1);
+        const c = try b.gpa.dupe(u8, s);
+        b.owned.appendAssumeCapacity(c);
+        return c;
     }
 
     fn schemaIndex(b: *const ManifestBuilder, name: []const u8) ?usize {
@@ -198,7 +210,7 @@ pub const ManifestBuilder = struct {
             var at: usize = 0;
             while (at < b.schema.items.len and std.mem.lessThan(u8, b.schema.items[at].table, name)) at += 1;
             try b.schema.ensureUnusedCapacity(b.gpa, 1);
-            const copy = try b.arena.allocator().dupe(u8, name);
+            const copy = try b.keep(name);
             b.schema.insertAssumeCapacity(at, .{ .table = copy, .version = version });
         }
         var i: usize = 0;
@@ -218,18 +230,21 @@ pub const ManifestBuilder = struct {
         const si = b.schemaIndex(name) orelse return error.UnknownTable;
         if (kind == .base) for (b.tables.items) |t| if (std.mem.eql(u8, t.name, name)) return error.BadManifest;
         try b.tables.ensureUnusedCapacity(b.gpa, 1);
-        const a = b.arena.allocator();
-        const facts = try readLayer(b.gpa, a, store, d);
+        const facts = try readLayer(b.gpa, b.gpa, store, d);
+        defer b.gpa.free(facts.first_key);
+        defer b.gpa.free(facts.last_key);
+        const first_key = try b.keep(facts.first_key);
+        const last_key = try b.keep(facts.last_key);
         var kb: [layer_key_len]u8 = undefined;
-        const key = try a.dupe(u8, layerKey(&kb, d));
+        const key = try b.keep(layerKey(&kb, d));
         b.tables.insertAssumeCapacity(0, .{
             .name = b.schema.items[si].table,
             .level = level,
             .key = key,
             .sha256 = d,
             .size = facts.size,
-            .first_key = facts.first_key,
-            .last_key = facts.last_key,
+            .first_key = first_key,
+            .last_key = last_key,
             .kind = kind,
         });
     }
@@ -249,8 +264,6 @@ pub const ManifestBuilder = struct {
         defer b.gpa.free(bytes);
         const d = os.tagOf(bytes);
         const new = hd.Head{ .trunk = b.trunk, .manifest = d };
-        var hkb: [mf.max_name_len + 16]u8 = undefined;
-        const hkey = try hd.headKey(&hkb, b.space);
         var hb: [hd.max_head_len]u8 = undefined;
         const head_bytes = hd.encode(&hb, new);
 
@@ -258,17 +271,22 @@ pub const ManifestBuilder = struct {
         if (cur) |c| {
             if (isHead(c.head, new)) return d;
             if (b.parent == null or !std.mem.eql(u8, &c.head.manifest, &b.parent.?)) return error.StaleParent;
-        } else if (b.parent != null) return error.StaleParent;
-
-        var mkb: [mf.max_name_len + 80]u8 = undefined;
-        // The key is the hash of the bytes: a manifest already there is this one.
-        store.put_create_only(try mf.manifestKey(&mkb, b.space, d), bytes) catch |e| if (e != error.Exists) return e;
-        if (cur) |c| {
-            store.put_replace(hkey, head_bytes, c.tag) catch |e| return if (e == error.Conflict) settle(b.gpa, store, b.space, new, d) else e;
+            try b.putManifest(store, bytes, d);
+            // Over the bytes read: `Conflict` when another writer replaced them first.
+            store.put_replace(b.head_key, head_bytes, c.tag) catch |e| return if (e == error.Conflict) settle(b.gpa, store, b.space, new, d) else e;
         } else {
-            store.put_create_only(hkey, head_bytes) catch |e| return if (e == error.Exists) settle(b.gpa, store, b.space, new, d) else e;
+            if (b.parent != null) return error.StaleParent;
+            try b.putManifest(store, bytes, d);
+            // Where there was none: `Exists` when another writer made one first.
+            store.put_create_only(b.head_key, head_bytes) catch |e| return if (e == error.Exists) settle(b.gpa, store, b.space, new, d) else e;
         }
         return d;
+    }
+
+    /// Writes the manifest's bytes under its key, create-only. The key is the hash of the bytes, so a manifest already there is this one.
+    fn putManifest(b: *const ManifestBuilder, store: os.ObjectStore, bytes: []const u8, d: mf.Digest) anyerror!void {
+        var mkb: [mf.max_name_len + 80]u8 = undefined;
+        store.put_create_only(try mf.manifestKey(&mkb, b.space, d), bytes) catch |e| if (e != error.Exists) return e;
     }
 };
 
