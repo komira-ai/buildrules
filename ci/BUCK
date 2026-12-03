@@ -1369,6 +1369,7 @@ group(name = "all", deps = [
     "//infra/site:test",
     "//infra/site:typecheck",
     "//starlark/conformance:run_stub",
+    "//starlark/conformance:run_syntax",
     "//starlark/conformance:runner",
     "//starlark/conformance:tests",
     "//tools/scrub:scrub",

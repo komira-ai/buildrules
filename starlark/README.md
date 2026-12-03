@@ -1,12 +1,12 @@
 # starlark
 
-A Zig port of the Starlark interpreter Buck2 runs, built a layer at a time against starlark-rust's own tests. The first layer is the lexer.
+A Zig port of the Starlark interpreter Buck2 runs, built a layer at a time against starlark-rust's own tests. The first two layers are the lexer and the parser.
 
 | Package | What it is |
 |---|---|
-| `syntax/` | The lexer (`lexer.zig`), its tokens (`token.zig`), the token listing of upstream's goldens (`listing.zig`), the error renderer (`diagnostic.zig`) and the dialects (`dialect.zig`), as the module `starlark_syntax`. |
-| `conformance/` | Conformance data and its two counters: the runner of starlark-rust's evaluation scripts (`data/eval_go`, `conformance/README.md`), held to `expected_pass.txt`, and the golden driver (`golden.zig`) of its lexer goldens (`data/syntax`), held to `expected_goldens.txt`. Both are pinned in `data/PINS.tsv`. |
-| `cmd/` | The `starlark` program: `starlark lex --dialect D FILE`. |
+| `syntax/` | The lexer (`lexer.zig`), its tokens (`token.zig`), the token listing of upstream's goldens (`listing.zig`), the parser (`parser.zig`), its tree (`ast.zig`) and its checks (`validate.zig`), the error renderer (`diagnostic.zig`) and the dialects (`dialect.zig`), as the module `starlark_syntax`. |
+| `conformance/` | Conformance data and its counters: the runner of starlark-rust's evaluation scripts (`data/eval_go`, `conformance/README.md`), held to `expected_pass.txt`; the golden driver (`golden.zig`) of its lexer, grammar, def and f-string goldens (`data/syntax`, `data/grammar`, `data/def`, `data/fstring`), held to `expected_goldens.txt`; and the runner's `--mode syntax`, which parses its corpus of real-world files (`data/parse`). All are pinned in `data/PINS.tsv`. |
+| `cmd/` | The `starlark` program: `starlark lex --dialect D FILE` and `starlark parse --dialect D FILE`. |
 
 ## Conformance data
 
@@ -46,12 +46,17 @@ does not hold.
 
 ### Re-pinning
 
-1. Pick the new starlark-rust commit, and copy the ten scripts, their README, the LICENSE and the lexer goldens
-   (`starlark_syntax/src/lexer_tests/*.golden`, to `data/syntax/`) from it, byte for byte, over the files in `conformance/data/`.
-2. Replace each row of `conformance/data/PINS.tsv` with the new commit, the file's sha256 (`sha256sum`) and size in bytes, the `go.rs` row
-   (`-`) included.
+1. Pick the new starlark-rust commit, and copy the ten scripts, their README, the LICENSE, the lexer goldens
+   (`starlark_syntax/src/lexer_tests/*.golden`, to `data/syntax/`), the grammar goldens (`starlark_syntax/src/syntax/grammar_tests/*.golden`, to
+   `data/grammar/`), the def goldens (`starlark_syntax/src/syntax/def_tests/*.golden`, to `data/def/`), the f-string goldens
+   (`starlark/src/tests/fstring/golden/*.err.golden.md`, to `data/fstring/`) and the corpus with its README
+   (`starlark_syntax/testcases/parse/`, to `data/parse/`) from it, byte for byte, over the files in `conformance/data/`.
+2. Replace each row of `conformance/data/PINS.tsv` with the new commit, the file's sha256 (`sha256sum`) and size in bytes, the rows of files
+   pinned and not copied (`-`) included. Build `//starlark/conformance:scrub_files`: a corpus file it refuses is deleted again, pinned with `-`,
+   and given a row in `conformance/excluded_syntax.tsv` (the corpus is copied byte for byte or not at all).
 3. Read the new `starlark/src/tests/go.rs` and bring `exclusions.tsv` and `tolerated.tsv` to its lists, in its order, with its reasons.
-4. Build `//starlark/conformance:tests`, `//starlark/conformance:run_goldens` and the runs on the farm. A golden the lexer no longer passes
+4. Read the new `starlark/src/tests/fstring.rs` and bring `fstring_cases` (`conformance/golden.zig`) to its programs and dialects. Build
+   `//starlark/conformance:tests`, `//starlark/conformance:run_goldens`, `//starlark/conformance:run_syntax` and the runs on the farm. A golden the lexer no longer passes
    leaves `expected_goldens.txt` in the same pull request, with the reason. A change of the chunk counts, the expected errors or the tolerated chunks moves
    the tests that hold them (`:chunks_unit`, `:expect_unit`, `:exclusions_unit`, `:stub_unit`) in the same pull request, which says which
    scripts changed.
@@ -87,20 +92,72 @@ tokens, and the parser refuses it, as upstream's does ("Your Starlark dialect mu
 - errors with upstream's messages, rendered as starlark-rust renders a diagnostic (annotate-snippets' plain renderer): the file, line and column,
   the source lines and carets under the span.
 
-## The lexer goldens
+## The goldens
 
-`conformance/data/syntax` holds the lexer goldens of starlark-rust (`starlark_syntax/src/lexer_tests/*.golden`), copied byte for byte at the
-commit `data/PINS.tsv` pins. They are source data: never regenerated, never edited. A golden the lexer cannot pass yet is left out of
-`expected_goldens.txt`, never changed to pass. The f-string goldens of the parser are not among them.
+`conformance/data` holds four kinds of starlark-rust golden, copied byte for byte at the commit `data/PINS.tsv` pins: the lexer's (`syntax/`,
+from `starlark_syntax/src/lexer_tests`), the grammar's (`grammar/`, from `starlark_syntax/src/syntax/grammar_tests`), the parameters'
+(`def/`, from `starlark_syntax/src/syntax/def_tests`) and the f-strings' (`fstring/`, from `starlark/src/tests/fstring/golden`). They are
+source data: never regenerated, never edited. A golden the code cannot pass yet is left out of `expected_goldens.txt`, never changed to pass;
+a golden that is not the parser's to pass (`fstring/undeclared_variable`, a resolver error) is listed in `conformance/excluded_syntax.tsv`
+and not run.
 
-The golden driver splits a golden into its programs, lexes each, writes the golden again from the lexer's output (the token listing, or the
-rendered error) and compares the bytes; it prints a line diff on a difference. A program of a `Tokens:` section also has to lex to the
+The golden driver tells the kinds apart by their directory. A lexer golden is split into its programs; each is lexed, and the golden written
+again from the lexer's output (the token listing, or the rendered error). A grammar golden's programs are parsed in the dialect of their
+upstream test (all options on, but the one a gate test turns off) and each error rendered for a file named as the golden; a def golden's one
+program the same, for `test.star`; an f-string golden holds only the error, so its program and dialect are in `golden.zig`
+(`fstring_cases`, from upstream's `fstring.rs`), rendered for `assert.bzl`. The driver compares the bytes, and prints a line diff on a
+difference. A program of a `Tokens:` section also has to lex to the
 same tokens with `\r\n` newlines, as upstream's test checks; upstream's other check, token spans in order, is a unit test over every golden
 program (`golden_unit`). The report is one `PASS` or `FAIL` line per golden and `goldens N/M`;
 `buck2 build //starlark/conformance:run_goldens --out -` prints it, and the PR check prints it in its log. The build fails when the ratchet does
 not hold: a listed golden that fails, a passing golden that is not listed, or a listed name with no golden.
 
-## Tests of the lexer
+## The parser
+
+`syntax/parser.zig` ports starlark-rust's recursive-descent parser (`starlark_syntax/src/syntax/parser_rd.rs`, with the checks of
+`grammar_util.rs`, `call.rs`, `def.rs`, `type_expr.rs` and `validate.rs`, at the commit `data/PINS.tsv` pins); `ast.zig` is its tree and
+writes it as upstream's `Display` does. It reports one error, the one upstream reports: the first error that stops the parse, else the
+first error noted on the way, else the first error of the module's checks.
+
+### Grammar coverage
+
+- statements: expressions, assignments (to a name, a field, an index, a tuple or list of them), augmented assignments, type-annotated
+  assignments, `pass`, `break`, `continue`, `return`, `if` / `elif` / `else`, `for`, `def`, `load`, several small statements on a line
+  joined by `;`, and a suite on the line of its header;
+- `def` and `lambda` parameters: positional, with defaults, `*args`, `**kwargs`, a bare `*` (keyword-only) and `/` (positional-only), each
+  with an optional type, and upstream's checks of their order and names;
+- call arguments: positional, named, `*args` and `**kwargs`, with upstream's checks of their order and of a repeated name;
+- `load`: a module, plain and renamed symbols, and a trailing comma;
+- expressions: `or`, `and`, `not`, comparisons, `in` and `not in`, `|`, `^`, `&`, shifts, `+ -`, `* / // %` and the unary `- + ~`, each at
+  upstream's binding power; a chained comparison refused; conditional expressions; lambdas; tuples (a trailing comma refused where upstream
+  refuses it), lists, dicts, list and dict comprehensions with any `for` and `if` clauses; calls, fields, indexes (one or two), slices; the
+  literals, `...` and f-strings (with `!r` and `!s`);
+- type expressions: a path, a path indexed by types, a union, a tuple or list of types, `...`, refused by kind otherwise;
+- the dialect gates: `def`, `lambda`, `load`, keyword-only and positional-only parameters, types (`disable` refuses an annotation and `...`),
+  top-level `if` and `for`, f-strings.
+
+### Deliberate differences from upstream
+
+- The lexer runs to the end of the source, or its first error, before the parse; upstream lexes as it parses. The parser reads the same
+  tokens, and an error of the lexer is reported where the parser reaches it, as upstream reports it.
+- There is no binary `**` operator, as there is none upstream: `1 + 2 * 3 ** -2 // 4` is refused at the `**` (`display_unit`).
+- The corpus is parsed in the `bzl` dialect, Buck2's for `.bzl` files; upstream parses it with every option on. Every copied file parses in
+  both.
+- Some of the corpus files are pinned and not copied: the repository's scrub check refuses a byte of each (a date, an address, a home
+  path), and a vendored file is copied byte for byte or not at all. `conformance/excluded_syntax.tsv` names them and why; the corpus counter
+  counts the files copied.
+- Only the parser's errors are run: the evaluator's f-string golden (`undeclared_variable`) is not, and `enable_load_reexport` is read by
+  no code here (it is the resolver's).
+- Comments are dropped; upstream keeps their spans for its lint suppressions, which this port does not have.
+
+### The corpus
+
+`conformance/data/parse` holds starlark-rust's corpus of real-world Starlark (`starlark_syntax/testcases/parse`), the files its
+`testcases.rs` parses. `starlark_conformance --mode syntax` gives each to an interpreter as `PROGRAM parse --dialect bzl FILE` and reports
+one line per file and `parse N/M`; `buck2 build //starlark/conformance:run_syntax --out -` prints it for `//starlark/cmd:starlark`, and the PR
+check prints it in its log. The build fails unless every file parses.
+
+## Tests of the lexer and the parser
 
 The runner's tests are in `conformance/README.md`. One test program per scenario, each asserting exact bytes:
 
@@ -114,8 +171,17 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/syntax:dialect_unit` | the dialect values and names, and f-strings lexed in every dialect |
 | `//starlark/syntax:failures_unit` | every golden program, and every token and error text, with each allocation failing and in a writer too short for it |
 | `//starlark/syntax:diagnostic_unit` | the error renderer: one line, empty spans, several lines, `\r\n`, tabs and wide characters, long lines |
-| `//starlark/conformance:golden_unit` | the driver: every golden passes, a golden edited by one character fails, the diff and the ratchet |
-| `//starlark/cmd:cli_unit` | the `starlark lex` command |
+| `//starlark/syntax:corpus_unit` | every corpus file parses in `bzl`; each with its first `(`, `[`, `{` or `=` made a `)` fails at that byte |
+| `//starlark/syntax:def_goldens_unit` | each def golden (`def f(a=1, b)`, `*` as the last parameter, ...), and the parameter lists upstream accepts |
+| `//starlark/syntax:display_unit` | the tree as upstream displays it: upstream's grammar tests, the precedence of every operator, spans, escapes |
+| `//starlark/syntax:fstring_goldens_unit` | each f-string golden the parser runs |
+| `//starlark/syntax:gates_unit` | the dialect gates: the `lambda`, `ellipsis`, `top_level_def`, `top_level_statements` and four def goldens, and each gate's other side |
+| `//starlark/syntax:grammar_goldens_unit` | each grammar golden but the gates |
+| `//starlark/syntax:parse_failures_unit` | short programs that hold every construct, with each allocation failing and in a writer too short for them; every prefix of a program |
+| `//starlark/syntax:types_unit` | type expressions: each form accepted, each refused form with upstream's message, annotations in each dialect |
+| `//starlark/conformance:golden_unit` | the driver: every golden of each kind passes, a golden edited by one character fails, malformed goldens, the diff and the ratchet |
+| `//starlark/conformance:syntax_unit` | `--mode syntax`: the report, a file that does not parse, the command line, data that is wrong, and `excluded_syntax.tsv` against the pins |
+| `//starlark/cmd:cli_unit` | the `starlark lex` and `starlark parse` commands |
 
-`//starlark/syntax:all_unit` runs the lexer's tests as one program, for the coverage figure. Each package's `coverage_floor.txt` holds its
+`//starlark/syntax:all_unit` runs the lexer's and the parser's tests as one program, for the coverage figure. Each package's `coverage_floor.txt` holds its
 coverage.
