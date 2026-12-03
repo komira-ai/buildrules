@@ -5,7 +5,10 @@ const std = @import("std");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 const store = @import("store");
+const tree_mod = @import("tree");
+const DirTree = tree_mod.DirTree;
 const capture = @import("capture.zig");
+const digest_cache = @import("digest_cache.zig");
 const kit = @import("kit_test.zig");
 
 const tstr = store.tstr;
@@ -16,10 +19,46 @@ fn scratch() t.TmpDir {
     return t.tmpDir(.{ .iterate = true });
 }
 
+/// `capture.capture` of the directory `dir`, read through a `DirTree`.
+fn captureDir(a: Allocator, gpa: Allocator, objects: @import("graph").ObjectStore, dir: std.fs.Dir, options: capture.Options, refusal: *capture.Refusal) capture.Error!capture.Capture {
+    var tree = DirTree.init(dir);
+    return capture.capture(a, gpa, objects, &tree, options, refusal);
+}
+
+/// The clock time a cache is parsed at: after `kit.long_ago` and after the times of the files a test writes now.
+const now: i128 = 4_000_000_000 * std.time.ns_per_s;
+
+/// The digest cache of a caller: its bytes between captures, kept as a caller keeps them in a file.
+const CacheFile = struct {
+    bytes: []const u8 = "",
+
+    /// The cache of the bytes kept, for the directory at the absolute path `root_path`.
+    fn load(cf: *const CacheFile, a: Allocator, root_path: []const u8) !digest_cache.DigestCache {
+        return digest_cache.DigestCache.parse(a, cf.bytes, try std.mem.concat(a, u8, &.{ root_path, "/" }), now);
+    }
+
+    /// Keeps the bytes of `c`.
+    fn keep(cf: *CacheFile, a: Allocator, c: *const digest_cache.DigestCache) !void {
+        const bytes = try c.encode(t.allocator);
+        defer t.allocator.free(bytes);
+        cf.bytes = try a.dupe(u8, bytes);
+    }
+
+    /// Captures `dir`, at the absolute path `root_path`, into `m` with `options` and the cache, and keeps the cache.
+    fn captured(cf: *CacheFile, a: Allocator, m: *kit.MemStore, dir: std.fs.Dir, root_path: []const u8, options: capture.Options) !capture.Capture {
+        var c = try cf.load(a, root_path);
+        var with = options;
+        with.cache = &c;
+        const got = try run(a, m, dir, with);
+        try cf.keep(a, &c);
+        return got;
+    }
+};
+
 /// Captures `dir` into `m` with `options`, the bytes of files in the testing allocator.
 fn run(a: Allocator, m: *kit.MemStore, dir: std.fs.Dir, options: capture.Options) !capture.Capture {
     var refusal: capture.Refusal = .{};
-    return capture.capture(a, t.allocator, m.store(), dir, options, &refusal);
+    return captureDir(a, t.allocator, m.store(), dir, options, &refusal);
 }
 
 /// The record `digest` as `m` holds it.
@@ -136,8 +175,7 @@ test "capture: two checkouts at different paths, with different times, give one 
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var cache_dir = scratch();
-    defer cache_dir.cleanup();
+    var cf: CacheFile = .{};
     var roots: [2]Digest = undefined;
     for (&roots, 0..) |*root, i| {
         var tmp = scratch();
@@ -146,7 +184,7 @@ test "capture: two checkouts at different paths, with different times, give one 
         if (i == 1) for (plain) |f| try kit.setMtime(tmp.dir, f.path, kit.long_ago);
         const path = try tmp.dir.realpathAlloc(a, ".");
         var m: kit.MemStore = .{ .a = a };
-        root.* = (try run(a, &m, tmp.dir, .{ .cache = .{ .dir = cache_dir.dir, .root_path = path } })).root;
+        root.* = (try cf.captured(a, &m, tmp.dir, path, .{})).root;
     }
     try t.expectEqual(roots[0], roots[1]);
 }
@@ -193,7 +231,7 @@ test "capture: what RULES.toml's ignore and the .gitignore files name does not e
     for (left_out) |f| for (m.puts.items) |k| try t.expect(!std.mem.eql(u8, k, try kit.blobKey(a, f.bytes)));
 }
 
-/// A hook that does one thing to the tree when a file is read: appends to a file, or deletes an entry.
+/// A hook that does one thing to the tree when a file is read: appends to a file, sets its time, or deletes an entry.
 const Meddler = struct {
     dir: std.fs.Dir,
     /// The path whose read sets it off.
@@ -234,7 +272,7 @@ const Meddler = struct {
 fn refused(a: Allocator, dir: std.fs.Dir, x: *Meddler, want: capture.Error) !capture.Refusal {
     var m: kit.MemStore = .{ .a = a };
     var refusal: capture.Refusal = .{};
-    try t.expectError(want, capture.capture(a, t.allocator, m.store(), dir, .{ .hook = x.hook() }, &refusal));
+    try t.expectError(want, captureDir(a, t.allocator, m.store(), dir, .{ .hook = x.hook() }, &refusal));
     try t.expect(x.done);
     try t.expectEqual(@as(?anyerror, null), x.err);
     return refusal;
@@ -271,15 +309,17 @@ test "capture: a file modified while it is read, or after it was listed, is refu
     }
 }
 
-test "capture: an entry gone after it was listed is refused by its path and the error of the read" {
+test "capture: an entry gone after it was listed, or a file gone once it was read, is refused by its path and what the tree answered" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const Case = struct { make: enum { file, dir, link }, action: @FieldType(Meddler, "action") };
+    const Case = struct { make: enum { file, dir, link }, when: []const u8 = "a", action: @FieldType(Meddler, "action") };
     const cases = [_]Case{
         .{ .make = .file, .action = .{ .delete_file = "b" } },
         .{ .make = .dir, .action = .{ .delete_dir = "b" } },
         .{ .make = .link, .action = .{ .delete_file = "b" } },
+        // Read, then gone before it is checked.
+        .{ .make = .file, .when = "b", .action = .{ .delete_file = "b" } },
     };
     for (cases) |c| {
         var tmp = scratch();
@@ -290,10 +330,36 @@ test "capture: an entry gone after it was listed is refused by its path and the 
             .dir => try tmp.dir.makeDir("b"),
             .link => try tmp.dir.symLink("a", "b", .{}),
         }
-        var x: Meddler = .{ .dir = tmp.dir, .when = "a", .action = c.action };
+        var x: Meddler = .{ .dir = tmp.dir, .when = c.when, .action = c.action };
         const r = try refused(a, tmp.dir, &x, error.ReadFailed);
         try t.expectEqualStrings("b", r.path);
-        try t.expectEqual(@as(anyerror, error.FileNotFound), r.cause);
+        try t.expectEqual(tree_mod.Class.not_found, r.failure.class);
+        try t.expectEqualStrings("b", r.failure.input);
+        try t.expectEqualStrings("`b` does not exist in the tree", r.failure.message);
+    }
+}
+
+test "capture: a read refused while the walk's allocations fail in turn fails with OutOfMemory, and with all of them it is refused" {
+    var index: usize = 0;
+    while (true) : (index += 1) {
+        var tmp = scratch();
+        defer tmp.cleanup();
+        try kit.write(tmp.dir, "a", "read first", 0o644);
+        try kit.write(tmp.dir, "b", "gone", 0o644);
+        var backing = std.heap.ArenaAllocator.init(t.allocator);
+        defer backing.deinit();
+        var failing = t.FailingAllocator.init(backing.allocator(), .{ .fail_index = index });
+        var x: Meddler = .{ .dir = tmp.dir, .when = "a", .action = .{ .delete_file = "b" } };
+        var m: kit.MemStore = .{ .a = backing.allocator() };
+        var refusal: capture.Refusal = .{};
+        _ = captureDir(failing.allocator(), t.allocator, m.store(), tmp.dir, .{ .hook = x.hook() }, &refusal) catch |e| {
+            if (e == error.OutOfMemory) continue;
+            try t.expectEqual(@as(capture.Error, error.ReadFailed), e);
+            try t.expect(!failing.has_induced_failure);
+            try t.expectEqualStrings("`b` does not exist in the tree", refusal.failure.message);
+            break;
+        };
+        return error.TestUnexpectedResult;
     }
 }
 
@@ -365,24 +431,22 @@ test "capture: the digest cache spares reading unchanged files, and a file it ca
     const a = arena.allocator();
     var tmp = scratch();
     defer tmp.cleanup();
-    var cache_dir = scratch();
-    defer cache_dir.cleanup();
+    var cf: CacheFile = .{};
     try oldTree(tmp.dir);
-    const options: capture.Options = .{ .cache = .{ .dir = cache_dir.dir, .root_path = try tmp.dir.realpathAlloc(a, ".") } };
+    const path = try tmp.dir.realpathAlloc(a, ".");
     var m: kit.MemStore = .{ .a = a };
-    const first = try run(a, &m, tmp.dir, options);
-    try t.expectEqual(@as(?anyerror, null), first.cache_error);
+    const first = try cf.captured(a, &m, tmp.dir, path, .{});
     try t.expectEqual(@as(u64, 5), first.stats.hashed);
     try t.expectEqual(@as(u64, 0), first.stats.cached);
 
-    const second = try run(a, &m, tmp.dir, options);
+    const second = try cf.captured(a, &m, tmp.dir, path, .{});
     try t.expectEqual(first.root, second.root);
     try t.expectEqual(@as(u64, 0), second.stats.hashed);
     try t.expectEqual(@as(u64, 5), second.stats.cached);
 
     // A store that lacks the bytes of a cached digest gets them from the files, read again.
     var empty: kit.MemStore = .{ .a = a };
-    const third = try run(a, &empty, tmp.dir, options);
+    const third = try cf.captured(a, &empty, tmp.dir, path, .{});
     try t.expectEqual(first.root, third.root);
     try t.expectEqual(@as(u64, 0), third.stats.cached);
     try t.expectEqual(@as(u64, 5), third.stats.hashed);
@@ -392,7 +456,7 @@ test "capture: the digest cache spares reading unchanged files, and a file it ca
     try kit.write(tmp.dir, "z.txt", "zed again\n", 0o644);
     try kit.setMtime(tmp.dir, "z.txt", kit.long_ago);
     try kit.setMtime(tmp.dir, "a/b.txt", std.math.maxInt(i64));
-    const fourth = try run(a, &m, tmp.dir, options);
+    const fourth = try cf.captured(a, &m, tmp.dir, path, .{});
     try t.expectEqual(@as(u64, 2), fourth.stats.hashed);
     try t.expectEqual(@as(u64, 3), fourth.stats.cached);
 }
@@ -403,39 +467,21 @@ test "capture: a cached digest whose bytes the store lacks is not trusted: the f
     const a = arena.allocator();
     var tmp = scratch();
     defer tmp.cleanup();
-    var cache_dir = scratch();
-    defer cache_dir.cleanup();
+    var cf: CacheFile = .{};
     try oldTree(tmp.dir);
-    const options: capture.Options = .{ .cache = .{ .dir = cache_dir.dir, .root_path = try tmp.dir.realpathAlloc(a, ".") } };
+    const path = try tmp.dir.realpathAlloc(a, ".");
     var m: kit.MemStore = .{ .a = a };
-    _ = try run(a, &m, tmp.dir, options);
+    _ = try cf.captured(a, &m, tmp.dir, path, .{});
     // The same size, inode and time, other bytes: the cache cannot tell them from the old ones.
     const f = try tmp.dir.openFile("a/b.txt", .{ .mode = .read_write });
     try f.writeAll("BEE\n");
     f.close();
     try kit.setMtime(tmp.dir, "a/b.txt", kit.long_ago);
     var empty: kit.MemStore = .{ .a = a };
-    const got = try run(a, &empty, tmp.dir, options);
+    const got = try cf.captured(a, &empty, tmp.dir, path, .{});
     var plain_store: kit.MemStore = .{ .a = a };
     try t.expectEqual((try run(a, &plain_store, tmp.dir, .{})).root, got.root);
     try t.expectEqualStrings("BEE\n", empty.objects.get(try kit.blobKey(a, "BEE\n")).?);
-}
-
-test "capture: a cache that cannot be written leaves the capture whole and says why" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = scratch();
-    defer tmp.cleanup();
-    try writeAll(tmp.dir, &plain, false);
-    try tmp.dir.makeDir("cache");
-    var cache_dir = try tmp.dir.openDir("cache", .{});
-    defer cache_dir.close();
-    try tmp.dir.deleteDir("cache");
-    var m: kit.MemStore = .{ .a = a };
-    const c = try run(a, &m, tmp.dir, .{ .ignore = &.{"cache"}, .cache = .{ .dir = cache_dir, .root_path = "/checkout" } });
-    try t.expectEqual(@as(?anyerror, error.FileNotFound), c.cache_error);
-    try t.expectEqual(@as(u64, 5), c.stats.hashed);
 }
 
 test "capture: an ignore entry that is not a glob of the schema's form is refused by the entry and why" {
@@ -446,7 +492,7 @@ test "capture: an ignore entry that is not a glob of the schema's form is refuse
     defer tmp.cleanup();
     var m: kit.MemStore = .{ .a = a };
     var refusal: capture.Refusal = .{};
-    try t.expectError(error.BadIgnoreEntry, capture.capture(a, t.allocator, m.store(), tmp.dir, .{ .ignore = &.{ "ok", "bad[" } }, &refusal));
+    try t.expectError(error.BadIgnoreEntry, captureDir(a, t.allocator, m.store(), tmp.dir, .{ .ignore = &.{ "ok", "bad[" } }, &refusal));
     try t.expectEqualStrings("bad[", refusal.path);
     try t.expectEqual(@as(anyerror, error.UnclosedClass), refusal.cause);
 }
@@ -462,7 +508,7 @@ test "capture: a name or a link target that is not UTF-8 is refused by its path"
         try kit.write(tmp.dir, "d/bad\xff", "name", 0o644);
         var m: kit.MemStore = .{ .a = a };
         var refusal: capture.Refusal = .{};
-        try t.expectError(error.Unrecordable, capture.capture(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
+        try t.expectError(error.Unrecordable, captureDir(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
         try t.expectEqualStrings("d/bad\xff", refusal.path);
         try t.expectEqual(@as(anyerror, error.NotUtf8), refusal.cause);
     }
@@ -472,7 +518,7 @@ test "capture: a name or a link target that is not UTF-8 is refused by its path"
         try tmp.dir.symLink("\xc3", "link", .{});
         var m: kit.MemStore = .{ .a = a };
         var refusal: capture.Refusal = .{};
-        try t.expectError(error.Unrecordable, capture.capture(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
+        try t.expectError(error.Unrecordable, captureDir(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
         try t.expectEqualStrings("link", refusal.path);
     }
 }
@@ -487,14 +533,14 @@ test "capture: a store that fails a question or a write is refused by the key, a
     {
         var m: kit.MemStore = .{ .a = a, .fail_ask = error.ConnectionResetByPeer };
         var refusal: capture.Refusal = .{};
-        try t.expectError(error.StoreFailed, capture.capture(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
+        try t.expectError(error.StoreFailed, captureDir(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
         try t.expectEqualStrings(m.asks.items[0], refusal.key);
         try t.expectEqual(@as(anyerror, error.ConnectionResetByPeer), refusal.cause);
     }
     {
         var m: kit.MemStore = .{ .a = a, .fail_put = error.AccessDenied };
         var refusal: capture.Refusal = .{};
-        try t.expectError(error.StoreFailed, capture.capture(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
+        try t.expectError(error.StoreFailed, captureDir(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
         try t.expectEqualStrings("cas/l/", refusal.key[0..6]);
         try t.expectEqual(@as(anyerror, error.AccessDenied), refusal.cause);
     }
@@ -505,20 +551,19 @@ test "capture: a store that fails a question or a write is refused by the key, a
         try kit.write(bare.dir, "d/empty", "", 0o644);
         var m: kit.MemStore = .{ .a = a, .fail_put = error.AccessDenied };
         var refusal: capture.Refusal = .{};
-        try t.expectError(error.StoreFailed, capture.capture(a, t.allocator, m.store(), bare.dir, .{}, &refusal));
+        try t.expectError(error.StoreFailed, captureDir(a, t.allocator, m.store(), bare.dir, .{}, &refusal));
         try t.expectEqualStrings("trees/", refusal.key[0..6]);
     }
     {
         // A digest from the cache is asked about too.
-        var cache_dir = scratch();
-        defer cache_dir.cleanup();
+        var cf: CacheFile = .{};
         for (plain) |f| try kit.setMtime(tmp.dir, f.path, kit.long_ago);
-        const options: capture.Options = .{ .cache = .{ .dir = cache_dir.dir, .root_path = "/checkout" } };
         var warm: kit.MemStore = .{ .a = a };
-        _ = try run(a, &warm, tmp.dir, options);
+        _ = try cf.captured(a, &warm, tmp.dir, "/checkout", .{});
         warm.fail_ask = error.ConnectionResetByPeer;
+        var c = try cf.load(a, "/checkout");
         var refusal: capture.Refusal = .{};
-        try t.expectError(error.StoreFailed, capture.capture(a, t.allocator, warm.store(), tmp.dir, options, &refusal));
+        try t.expectError(error.StoreFailed, captureDir(a, t.allocator, warm.store(), tmp.dir, .{ .cache = &c }, &refusal));
         try t.expectEqualStrings(try kit.blobKey(a, "bee\n"), refusal.key);
     }
     var plain_store: kit.MemStore = .{ .a = a };
@@ -533,7 +578,6 @@ test "capture: a store that fails a question or a write is refused by the key, a
 /// allocation sweeps: `which` says which of the walk's allocator and the allocator of the files' bytes is the failing one.
 const Sweep = struct {
     dir: std.fs.Dir,
-    cache: std.fs.Dir,
     which: enum { arena, gpa },
 
     fn go(s: Sweep, alloc: Allocator) !void {
@@ -543,10 +587,13 @@ const Sweep = struct {
         const gpa = if (s.which == .gpa) alloc else t.allocator;
         var m: kit.MemStore = .{ .a = backing.allocator() };
         var refusal: capture.Refusal = .{};
-        const options: capture.Options = .{ .ignore = &.{"*.tmp"}, .cache = .{ .dir = s.cache, .root_path = "/sweep" } };
+        var bytes: []const u8 = "";
         for (0..2) |_| {
-            const c = try capture.capture(a, gpa, m.store(), s.dir, options, &refusal);
-            if (c.cache_error) |e| return e;
+            var cache = try digest_cache.DigestCache.parse(a, bytes, "/sweep/", now);
+            _ = try captureDir(a, gpa, m.store(), s.dir, .{ .ignore = &.{"*.tmp"}, .cache = &cache }, &refusal);
+            const encoded = try cache.encode(gpa);
+            defer gpa.free(encoded);
+            bytes = try a.dupe(u8, encoded);
         }
     }
 };
@@ -554,18 +601,15 @@ const Sweep = struct {
 test "capture: every allocation that fails, of the walk or of a file's bytes, fails the capture with OutOfMemory and leaks nothing" {
     var tmp = scratch();
     defer tmp.cleanup();
-    var cache_dir = scratch();
-    defer cache_dir.cleanup();
     try writeAll(tmp.dir, &plain, false);
     try kit.write(tmp.dir, ".gitignore", "*.log\n", 0o644);
     try kit.write(tmp.dir, "x.log", "left out", 0o644);
     try t.expectEqual(std.os.linux.E.SUCCESS, std.os.linux.E.init(std.os.linux.mknodat(tmp.dir.fd, "pipe", std.os.linux.S.IFIFO | 0o644, 0)));
     for (plain) |f| try kit.setMtime(tmp.dir, f.path, kit.long_ago);
     for ([_]@FieldType(Sweep, "which"){ .arena, .gpa }) |which| {
-        const s: Sweep = .{ .dir = tmp.dir, .cache = cache_dir.dir, .which = which };
+        const s: Sweep = .{ .dir = tmp.dir, .which = which };
         var index: usize = 0;
         while (true) : (index += 1) {
-            try cache_dir.dir.deleteTree(@import("digest_cache.zig").file_name);
             // The walk's allocator is an arena's, so nothing it allocates is freed; the bytes' allocator is checked for leaks.
             var backing = std.heap.ArenaAllocator.init(t.allocator);
             defer backing.deinit();

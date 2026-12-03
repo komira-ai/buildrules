@@ -47,7 +47,7 @@ client
 | `toml` | a TOML 1.0 parser and writer that round-trips every shape `RULES.toml` uses, and the line of every key, table and array element it parsed |
 | `rules_toml` | reading and validating `RULES.toml`: cells, pinned external cells, aliases, platforms, toolchains and declared config keys, each malformed shape refused with a named error |
 | `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
-| `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()` |
+| `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target |
 | `attrs` | the `attrs.*` value types and the coercion of a literal value to an attribute's type |
 | `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions |
 | `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
@@ -64,7 +64,7 @@ client
 | `test` | running a target's test command as an action, and its result record |
 | `query` | the query language over a graph |
 | `graph_use` | re-evaluating only the packages that edited files touch, over the stored graph of the trunk |
-| `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm; and the capture of a working tree (`capture.zig`): its files, links and directories stored as file blobs and folder records, only what the store lacks, named by the digest of the root's record (the tree T a build reads), leaving out what RULES.toml's `ignore` and the tree's `.gitignore` files name (`ignore.zig`), with a cache of the digests of the files it read (`digest_cache.zig`) |
+| `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm; and the capture of a working tree (`capture.zig`): its files, links and directories stored as file blobs and folder records, only what the store lacks, named by the digest of the root's record (the tree T a build reads), reading the directory through `tree` and leaving out what RULES.toml's `ignore` and the tree's `.gitignore` files name (`ignore.zig`), with a cache of the digests of the files it read, as bytes its caller keeps (`digest_cache.zig`) |
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
 nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`

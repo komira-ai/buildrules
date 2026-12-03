@@ -3,9 +3,10 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # The folder records a capture writes, and the object store interface it writes them through.
+    # The folder records a capture writes, the tree it reads the directory through, and the object store interface it writes through.
     deps = [
         "//engine/store:store",
+        "//engine/tree:tree",
         "//graphstore:graph",
     ],
     srcs = [
