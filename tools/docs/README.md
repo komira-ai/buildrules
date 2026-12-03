@@ -1,14 +1,14 @@
 # tools/docs: the documentation tools
 
 Five Zig programs, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are docblocks, of whose
-verbs `manifest` does its work, and protodoc's reading half (a library, no program yet); the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+verbs `manifest` does its work, and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
-| protodoc | Now: the library that reads a FileDescriptorSet: decodes it, indexes every full name, resolves every type name and gives the comments of each element. Planned: the program that writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package. | `tools/docs/protodoc/` |
+| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
 
@@ -196,11 +196,16 @@ holds the manifests of six repositories that must give no refusal.
 
 ## protodoc
 
-    buck2 build //tools/docs/protodoc:protodoc
+    buck2 build //tools/docs/protodoc:protodoc_cli
 
-So far the library that reads a descriptor set, the Zig module `protodoc` (its root is `src/pool.zig`); no program uses it yet. The set is
-the `FileDescriptorSet` a Rust proto crate's descriptor dump writes, which the `proto_descriptors` rule
-(`rules/docs/README.md`) runs and keeps; protodoc has no `.proto` parser.
+    protodoc check --descriptors FILE [--out DIR] [--service pkg.Service]... [--require-comments]
+                   [--allow-undocumented FILE] [--max-page-lines 1200] [--cli-style hk|call|none]
+    protodoc pages --descriptors FILE --out DIR [the flags of check]
+    protodoc catalog
+
+The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
+root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes,
+which the `proto_descriptors` rule (`rules/docs/README.md`) runs and keeps; protodoc has no `.proto` parser.
 
 - `src/wire.zig` reads the protobuf wire format with every bound checked: a varint of more than 10 bytes, a length or fixed value past the
   end of its message, a field number of 0 or above 2^29 - 1, a group wire type, and a message nested more than 32 deep are refused, each
@@ -212,12 +217,113 @@ the `FileDescriptorSet` a Rust proto crate's descriptor dump writes, which the `
   the extendee of every extension and the input and output of every method. A name defined twice, a name without its leading dot, a name
   that resolves to nothing and a name of the wrong kind are refused with a message that names the element and the field, for example
   `acme.v1.Greeter.Hi: input_type ".acme.v1.Missing" resolves to nothing`.
+- `src/schema.zig` writes the JSON Schema of a message, for a request or a reply, by protobuf's canonical proto3 JSON mapping (below).
 - `src/comments.zig` gives an element's documentation: its leading comment, else its trailing one, never a detached one; one space after
   `//` and the `\r` of a CRLF line taken off, the lines not rewrapped. The package conventions text is the block right above `syntax`, else
   right above `package`, else the detached block nearest `package`, then `syntax` (so a lone licence header is taken only when nothing
   else is there). In a table cell a `|` is written `\|`.
 
+`src/render_md.zig` writes the pages, at these paths under `--out`, for the services `--service` names (every service of the set when
+none is):
+
+| page | what it holds |
+|---|---|
+| `<Service>/<Method>.md` | the method's name; one line with its full name, access, CLI path and gateway route; its comment; a table of the request's fields and one of the response's |
+| `<Service>.md` | the service's full name and package, its comment, a table of its methods with their access and comment |
+| `<package>.md` | the conventions text of each file of the package; its services; a section for each message and enum of the package a method page reaches, with its table (`_no_package.md` for a file with no package) |
+
+The header line of `hostkeeper.operator.v1.Releases/Converge`:
+
+    `hostkeeper.operator.v1.Releases/Converge` · access: read-only · CLI: `hk releases converge` · gateway: `POST /hostkeeper.operator.v1.Releases/Converge`
+
+The access is the method option 50300 (1 read-only, 2 write, 3 hidden; anything else, or none, unclassified). `--cli-style hk` writes the
+path `hk <service> <method>` in kebab case, `call` writes `js call <package>.<Service>/<Method>`, and `none` leaves the CLI out. A table of
+fields has the columns field, JSON name, type, number and comment. The JSON name is canonical proto3 JSON's (the descriptor's json_name, else
+the name in lower camel case), and the type says where the JSON value is not the type's plain reading: a 64-bit integer is a decimal string,
+bytes are base64, an enum is its value's name. A message or enum type is a link to its section on its package page; a type from another
+package is written by its full name. An element with no comment shows `_No comment in the proto._`. The JSON forms protobuf gives the
+well-known types (a `google.protobuf.Timestamp` is an RFC 3339 string, a `Duration` `"1.5s"`) and the `"NaN"` of a float are not written
+yet: such a field shows its link or type alone. Services and types are in the order of
+their files' names, then of declaration; nothing depends on the machine or the run.
+
+Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two pages for one path (two services of one name), two headings of a
+page with one anchor (`A.B` and `AB`, or a type named `Types`), a service, method or package name that is not a protobuf identifier (a page
+path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
+not list, and each name that file lists that is not such an element (the list only shrinks). `check` writes nothing; `pages` writes nothing
+when anything is refused. Exit 2: bad usage, a file that cannot be read or written, and `catalog`. A page that cannot be written ends the
+run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own, fresh for each run.
+
+The golden page `src/testdata/releases_converge.md` is written by hand from the reference design's example, and the page of hostkeeper's
+`Releases.Converge`, from a set written in code as a compiler describes the real `operator.proto` (`src/converge_test.zig`), must equal it
+byte for byte.
+
 The tests write their descriptor sets in code with a small encoder (`src/encode_test.zig`, `src/set_test.zig`); no binary fixture and no
 compiler output is checked in. The counts of the set in `src/set_test.zig` (2 files, 2 services, 5 methods, 12 fields, 3 enums) are written
 by hand and compared with the decoded pool. Nothing in the output depends on the machine or the run: no time, no path, and the index is a
 hash map used only for lookups, never walked.
+
+### JSON Schema of a message
+
+`schema.messageSchema(alloc, pool, message, direction, options)` gives one JSON Schema document (a `std.json.Value`) for a message: what
+a request (`.input`) must hold, or what a reply (`.output`) may hold, written as protobuf's canonical proto3 JSON. The dialect is
+`https://json-schema.org/draft/2020-12/schema`. `schema.methodSchemas` gives the two documents of a method, or why it has none;
+`schema.toJson` writes a document with two spaces to a level.
+
+A document is `$schema`, the keys of the message's own schema, then `$defs`: every other message a `$ref` reaches, sorted by full name, each
+written once. A message is `{"$ref": "#/$defs/<full name>"}`, or `{"$ref": "#"}` for the message the document is about, so a recursive
+message ends the walk instead of repeating it. A message's own schema is `"type": "object"`, its `properties` (each field under its
+`json_name`, or the lowerCamelCase protobuf computes from the field name when the descriptor has none, in declaration order), the `not` of
+its oneofs, and, for a request only, `"additionalProperties": false`. A reply's schema never closes an object, so a field a newer server
+adds still matches.
+
+| proto | JSON Schema |
+|---|---|
+| `double`, `float` | `{"anyOf": [{"type": "number"}, {"enum": ["NaN", "Infinity", "-Infinity"]}]}` |
+| `int32`, `sint32`, `sfixed32` | `{"type": "integer", "minimum": -2147483648, "maximum": 2147483647}` |
+| `uint32`, `fixed32` | `{"type": "integer", "minimum": 0, "maximum": 4294967295}` |
+| `int64`, `sint64`, `sfixed64` | `{"type": "string", "pattern": "^-?[0-9]{1,19}$"}`: a 64-bit integer is a string of digits |
+| `uint64`, `fixed64` | `{"type": "string", "pattern": "^[0-9]{1,20}$"}` |
+| `bool` | `{"type": "boolean"}` |
+| `string` | `{"type": "string"}` |
+| `bytes` | `{"type": "string", "contentEncoding": "base64", "pattern": "^[A-Za-z0-9+/_-]*={0,2}$"}` (standard or URL-safe, padded or not) |
+| an enum | `{"type": "string", "enum": [...]}`: its value names in order, without a name ending in `_UNSPECIFIED` |
+| `google.protobuf.NullValue` | `{"type": "null"}` |
+| a message | `{"$ref": "#/$defs/<full name>"}`, or `{"$ref": "#"}` for the document's own message |
+| `repeated T` | `{"type": "array", "items": <T>}` |
+| `map<K, V>` | `{"type": "object", "propertyNames": <K>, "additionalProperties": <V>}`; a string key has no `propertyNames` |
+| map key `bool` | `{"enum": ["true", "false"]}` |
+| map key `int32`, `sint32`, `sfixed32` | `{"pattern": "^-?[0-9]{1,10}$"}` |
+| map key `uint32`, `fixed32` | `{"pattern": "^[0-9]{1,10}$"}` |
+| map key `int64`, `sint64`, `sfixed64` | `{"pattern": "^-?[0-9]{1,19}$"}` |
+| map key `uint64`, `fixed64` | `{"pattern": "^[0-9]{1,20}$"}` |
+| `oneof` | each member an optional property, and one `"not": {"anyOf": [{"required": [a, b]}, ...]}` over every pair of members of each oneof; a proto3 `optional` field adds no pair |
+| `google.protobuf.Timestamp` | `{"type": "string", "format": "date-time", "pattern": ...}`: RFC 3339 with `Z` or an offset and 0 to 9 fraction digits |
+| `google.protobuf.Duration` | `{"type": "string", "pattern": "^-?[0-9]{1,12}(\\.[0-9]{1,9})?s$"}` |
+| the wrappers (`DoubleValue`, `FloatValue`, `Int64Value`, `UInt64Value`, `Int32Value`, `UInt32Value`, `BoolValue`, `StringValue`, `BytesValue`) | the row of the scalar each wraps |
+| `google.protobuf.FieldMask` | `{"type": "string"}` |
+| `google.protobuf.Struct` | `{"type": "object"}` |
+| `google.protobuf.Value` | `{}` |
+| `google.protobuf.ListValue` | `{"type": "array"}` |
+| `google.protobuf.Any` | `{"type": "object", "properties": {"@type": {"type": "string"}}, "required": ["@type"]}` |
+| `google.protobuf.Empty` | an ordinary message: an object with no properties |
+| a field with the secret option | left out: no property, no pair, its type not reached |
+
+Timestamp, Duration, the wrappers, FieldMask, Struct, Value, ListValue and Any are written in place, never in `$defs`; Empty is an
+ordinary message and is. A map's entry message is never in `$defs`. A map, `Struct` and `Any` are never
+closed: their property names are data.
+
+The secret option is a bool extension of `FieldOptions` whose number the caller gives (`options.secret_option`; hostkeeper's
+`(hostkeeper.secret)` is 50000). A field set to true is left out of every schema, and `methodSchemas` excludes a method whose input or
+output reaches one with the reason `secret_field` and the field's full name: a tool must neither take a secret as an argument nor hand one to
+a model. A method whose input or output is a well-known type whose JSON is not an object (`Timestamp`, a wrapper, `Value`) is excluded with
+`not_an_object`. Refused with an error, never guessed at: a field type number protobuf does not define, a map entry without its key or value
+field or with a key type a map cannot have, two fields of a message with one JSON name, and a json_name, oneof_index, map_entry or secret
+option of the wrong wire type.
+
+The tests build one fixture set in code (`src/fixture_test.zig`, whose header holds the `.proto` it stands for): a message `Rows` with one
+field for each row above, recursive messages, two oneofs and a proto3 `optional`, and a service of methods with and without secrets. The
+schemas of `Rows`, `Tree` and `Choice` are compared with golden files written by hand (`src/testdata/schema`), and every schema of the
+fixture is validated against the pinned meta-schema of `https://json-schema.org/draft/2020-12/schema` (`src/testdata/metaschema`, the eight
+documents as that address serves them, each held to its sha256 by a test; `LICENSE-json-schema-spec` beside them is their licence) by the
+validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
+and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.

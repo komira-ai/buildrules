@@ -11,8 +11,8 @@ The rules of the documentation tools (`tools/docs/README.md`). So far one: `prot
         dump = ":dump_descriptors",
     )
 
-The target is `descriptors.binpb`: the one `FileDescriptorSet` of a repository's protobuf API, as the repository's own code holds it. The
-reference pages and the MCP catalog (planned in `tools/docs`) are to be made from it, so the API the reference describes is the API the code was built with: the same
+The target is `descriptors.binpb`: the one `FileDescriptorSet` of a repository's protobuf API, as the repository's own code holds it. `protodoc pages`
+(`tools/docs/README.md`) makes the reference pages from it, and the planned MCP catalog is to be made from it too, so the API the reference describes is the API the code was built with: the same
 bytes, not a second compile of the `.proto` files by another compiler with other flags.
 
 `dump` is a program the repository builds (a Rust binary in the proto crate, say): a target whose one default output is the executable,

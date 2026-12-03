@@ -6,7 +6,7 @@
 
 The action is `proto_descriptors_run` (proto_descriptors_run.zig): it runs `<dump> --out descriptors.binpb` with an empty environment in an
 empty directory, and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default output is
-the file in it, so a rule that is to read the set (the planned protodoc program and protomcp) takes `:descriptors` as it takes any file.
+the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes `:descriptors` as it takes any file.
 """
 
 load("@buildrules//rules/core:platform.bzl", "TOOL_EXEC")
