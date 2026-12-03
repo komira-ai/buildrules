@@ -350,6 +350,10 @@ test "unmarked_method_is_write_gated" {
         try t.expect(!hints.get("idempotentHint").?.bool);
     }
     try t.expectEqual(catalog.Idempotency.unknown, catalog.idempotencyOf(&(try descriptor.decodeSet(a, set)).files[2].services[0].methods[0]).?);
+    // A method with neither option is never a tool, read or write: it is refused until a person classifies it.
+    const bare = try ops(a, &.{.{ .name = "Bare", .comment = read_doc }});
+    try t.expectEqualStrings("protodoc: acme.v1.Ops.Bare: no access class: set (buildrules.mcp.access) to ACCESS_READ, ACCESS_WRITE or " ++
+        "ACCESS_HIDDEN, or list Ops/Bare in [api.excluded]\n", try refused(a, bare, o));
 }
 
 test "streams, secret fields and messages that are not objects are hidden or excluded, never tools" {

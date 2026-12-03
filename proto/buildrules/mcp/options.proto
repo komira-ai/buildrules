@@ -19,7 +19,7 @@ enum Access {
   ACCESS_READ = 1;
   // Changes state: a tool served only when the server is started with writes allowed.
   ACCESS_WRITE = 2;
-  // Never a tool: a stream, a call held open, a method that acts on the whole fleet with no hook, a method with a secret field.
+  // Never a tool: a stream, a call held open, a method that acts on every host at once with no hook, a method with a secret field.
   ACCESS_HIDDEN = 3;
 }
 

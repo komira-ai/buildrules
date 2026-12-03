@@ -7,7 +7,7 @@ const std = @import("std");
 const t = std.testing;
 
 /// The sha256 of options.proto, in lower-case hex.
-pub const options_sha256 = "4a1bcd39d9d7fec5000fc21cfe16dfb690226f7890f80f40835891039500d117";
+pub const options_sha256 = "084d7ea26cf47a0107b481971c0493dadcc1904888b0311ee6fa0c1685732530";
 
 /// The sha256 of `bytes`, in lower-case hex.
 fn hex(bytes: []const u8) [64]u8 {

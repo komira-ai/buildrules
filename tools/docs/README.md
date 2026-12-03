@@ -270,7 +270,7 @@ hash map used only for lookups, never walked.
 `ACCESS_HIDDEN` 3. A repository whose protos use it copies the file byte for byte to the same path and holds the copy to its sha256 with a
 test of its own, as `//proto/buildrules/mcp:options_hash` holds this one:
 
-    4a1bcd39d9d7fec5000fc21cfe16dfb690226f7890f80f40835891039500d117  proto/buildrules/mcp/options.proto
+    084d7ea26cf47a0107b481971c0493dadcc1904888b0311ee6fa0c1685732530  proto/buildrules/mcp/options.proto
 
 `protodoc catalog` (`src/catalog.zig`) writes the MCP tool catalog of the services `--service` names (every service of the set when none
 is) to `--out`, making its directory when there is none, and prints `protodoc: wrote FILE, tools: N`. The catalog is one JSON document, two
@@ -319,7 +319,7 @@ one line each, `protodoc: <element>: <why>`, sorted, and nothing written:
 - a stream, a method whose request or reply reaches a field marked secret (`--secret-option`, the number of the bool extension of
   `FieldOptions` that marks one; hostkeeper's `(hostkeeper.secret)` is 50000) and one whose request or reply is not a JSON object (a
   `google.protobuf.Timestamp`, a wrapper): each is `ACCESS_HIDDEN` or excluded, and the line names the reason (`secret_field`,
-  `not_an_object`). A call held open and a method that acts on the whole fleet with no hook are classified `ACCESS_HIDDEN` by the
+  `not_an_object`). A call held open and a method that acts on every host at once with no hook are classified `ACCESS_HIDDEN` by the
   repository that declares them: no descriptor says so;
 - a method with no comment, a comment over 4,096 characters (Unicode code points) or not UTF-8, and a comment that names a secret field (its
   name or JSON name as a whole word, case ignored), holds a private key, or an address: a URL (`://`), an IPv4 address, `localhost`;
