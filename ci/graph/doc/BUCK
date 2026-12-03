@@ -1,0 +1,27 @@
+load("@buildrules//rules/zig:zig.bzl", "zig_module")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Three libraries of one source (lib.zig) that differ only in the documentation JSON they name: a.json, b.json (one byte other) and none. The documentation is an
+# input of the graph key, so the keys of the three differ in their `doc` line, and in nothing else that is not their `key` line; ci/graph:graph_key_follows_doc_json
+# holds that, and ci/graph.bzl holds the BXL fallback's outputs for them equal to the sub-target's.
+[
+    zig_module(
+        name = "lib_" + which,
+        src = "lib.zig",
+        graph_doc_json = doc,
+        visibility = ["//ci/graph/..."],
+    )
+    for which, doc in [("a", "a.json"), ("b", "b.json"), ("none", None)]
+]
+
+# The two documents, for the test to hash.
+[
+    export_file(
+        name = doc,
+        src = doc,
+        visibility = ["//ci/graph:"],
+    )
+    for doc in ["a.json", "b.json"]
+]
+
+scrub_files()

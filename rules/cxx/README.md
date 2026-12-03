@@ -32,6 +32,8 @@ what `archive_check --symbols` lists out of that archive instead of from `elfsym
 archive is `archive_check --prefix` (rules/cxx/archive): every defined symbol starts with the prefix, at least `--min-prefixed` do, and none of the `--original` names is left undefined.
 `ci/faulty` holds the two defects it refuses (a symbol named by an assembler label, which a header of macros cannot rename, and a call by such a label).
 
+`native_archive` and `c_shared` have a `[graph]` sub-target, the index of their C and C++ files (`native_archive` indexes `graph_srcs`, which `native_static` fills from `srcs` and `hdrs`, and follows the `public.syms` of its `needs`): [rules/graph/README.md](../graph/README.md).
+
 Example: `third_party/aws-lc` (aws-lc 1.39.0, libcrypto only, linux x86_64): `crypto[static-pic]`, prefix
 `buildrules_awslc_`, gated by `crypto_symbols`, `selfcheck_runs` (known-answer tests through the public API) and
 `selfcheck_floor`.

@@ -1,0 +1,93 @@
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The Starlark lexer and parser (README.md, "The lexer", "The parser"): ports of starlark-rust's, held to its vendored goldens and corpus
+# (//starlark/conformance:syntax_goldens, :grammar_goldens, :def_goldens, :fstring_goldens, :parse_corpus).
+# Zig 0.15 code (std.Io, ArrayList.empty): built by the pinned zig_next.
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "ast.zig",
+    "diagnostic.zig",
+    "dialect.zig",
+    "lexer.zig",
+    "listing.zig",
+    "parser.zig",
+    "token.zig",
+    "validate.zig",
+]
+
+# The module the golden driver and the `starlark` command import as `starlark_syntax`. Its tests import the golden driver, which imports this
+# module, so the module names no unit_tests; the programs built from it (//starlark/cmd:starlark, //starlark/conformance:golden_driver) wait for
+# them instead.
+zig_module(
+    name = "starlark_syntax",
+    src = "syntax.zig",
+    imports = _SRCS,
+    visibility = ["PUBLIC"],
+)
+
+# One test program per scenario (README.md, "Tests"), each given the vendored goldens and corpus at the directories of its work directory
+# named in _DATA.
+_TESTS = [
+    "corpus",
+    "def_goldens",
+    "diagnostic",
+    "dialect",
+    "display",
+    "failures",
+    "fstring_goldens",
+    "fstrings",
+    "gates",
+    "grammar_goldens",
+    "indentation",
+    "numbers",
+    "operators",
+    "parse_failures",
+    "strings",
+    "types",
+]
+
+_DEPS = [":starlark_syntax", "//starlark/conformance:golden"]
+
+_DATA = {
+    "def": "//starlark/conformance:def_goldens",
+    "fstring": "//starlark/conformance:fstring_goldens",
+    "grammar": "//starlark/conformance:grammar_goldens",
+    "parse": "//starlark/conformance:parse_corpus",
+    "syntax": "//starlark/conformance:syntax_goldens",
+}
+
+[
+    zig_test(
+        name = name + "_unit",
+        src = name + "_test.zig",
+        imports = ["testkit.zig"],
+        deps = _DEPS,
+        data = _DATA,
+        zig = _ZIG,
+        visibility = ["PUBLIC"],
+    )
+    for name in _TESTS
+]
+
+# All of the above in one program: the coverage of the package is measured on it (see all_test.zig for why one program).
+zig_test(
+    name = "all_unit",
+    src = "all_test.zig",
+    imports = ["testkit.zig"] + [name + "_test.zig" for name in _TESTS],
+    deps = _DEPS,
+    data = _DATA,
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The coverage of the lexer's and the parser's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. syntax.zig only re-exports the
+# files and holds no code; the tests and their kit are not counted.
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = ["starlark/syntax/" + f for f in _SRCS],
+)
+
+scrub_files()

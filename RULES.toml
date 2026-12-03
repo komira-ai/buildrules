@@ -1,0 +1,13 @@
+# The cells of this repository, as the build engine reads them (engine/, docs/rules-toml.md). It holds what the engine reads today: the root
+# cell, and Buck2's prelude as an external cell, carried unchanged, pinned by commit and tree digest (docs/prelude-pin.md). buck2 reads .buckconfig.
+
+[cells]
+buildrules = "."
+
+# Buck2's own prelude: the directory `prelude/` of facebook/buck2 at the commit of the buck2 release tools/buck2 pins (`buck2 --version`
+# prints it). `sha256` is the digest of that directory's tree (docs/rules-toml.md, "The digest of an external cell's tree").
+[external_cells.prelude]
+git = "https://github.com/facebook/buck2.git"
+commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
+sha256 = "43f050d388ea0dd33ab162c974bba72a94d49f1e19fa0b4ec3cc4f455f99d0f7"
+subdir = "prelude"

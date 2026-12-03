@@ -62,6 +62,7 @@ fn expectAll(cases: []const Case) !void {
 const abs: Op = .{ .pattern = .absolute };
 const build: Op = .{ .pattern = .limited_relative };
 const cli: Op = .{ .pattern = .relative };
+const query: Op = .{ .pattern = .relative_strict };
 
 const unexpected = "unexpected_format: " ++ g.msg.unexpected_format;
 const absolute = "absolute_required: " ++ g.msg.absolute_required;
@@ -101,6 +102,16 @@ const pattern_cases = [_]Case{
     .{ .op = cli, .input = "//package/path/:target", .want = "//package/path:target" },
     .{ .op = cli, .input = "/:foo", .want = ":foo" },
     .{ .op = cli, .input = "/", .want = "package_is_empty: " ++ g.msg.package_is_empty },
+    // A literal of a query (Buck2's parse_not_relaxed with AllowRelative): relative forms, but no name taken from a path and no trailing `/`.
+    .{ .op = query, .input = "foo:target", .want = "foo:target" },
+    .{ .op = query, .input = "foo/...", .want = "foo/..." },
+    .{ .op = query, .input = "...", .want = "..." },
+    .{ .op = query, .input = ":target", .want = ":target" },
+    .{ .op = query, .input = "//package/path:target", .want = "//package/path:target" },
+    .{ .op = query, .input = "path", .want = unexpected },
+    .{ .op = query, .input = "//package/path", .want = unexpected },
+    .{ .op = query, .input = "foo/bar/:bar", .want = trailing },
+    .{ .op = query, .input = "$(exe my macro)", .want = "possible_macro_usage: " ++ g.msg.possible_macro_usage },
     // Buck2: test_parsed_opt_absolute.
     .{ .op = build, .input = "//other:target", .want = "//other:target" },
     .{ .op = build, .input = ":target", .want = ":target" },

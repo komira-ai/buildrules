@@ -1,5 +1,10 @@
-//! The `client` module of the build engine; engine/README.md says what it owns. Its code comes with the change that builds it. Until then it
-//! holds its name only, so that its tests and its coverage measure a line and a branch from the start.
+//! The `client` module of the build engine; engine/README.md says what it owns. So far it holds the capture of a working tree
+//! (`capture`): the tree of a directory stored as folder records and file blobs, named by the digest of its root record, the tree T a build
+//! reads; with what it leaves out (`ignore`, RULES.toml's `ignore` and the tree's `.gitignore` files) and the cache of the digests of files
+//! it read (`digest_cache`).
+pub const capture = @import("capture.zig");
+pub const ignore = @import("ignore.zig");
+pub const digest_cache = @import("digest_cache.zig");
 
 /// The module's name, as engine/modules.bzl and engine/README.md list it.
 pub fn name() []const u8 {
