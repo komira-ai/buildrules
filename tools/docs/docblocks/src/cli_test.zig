@@ -5,11 +5,33 @@ const std = @import("std");
 const cli = @import("cli.zig");
 const report = @import("report.zig");
 const manifest = @import("manifest.zig");
+const sandbox = @import("sandbox.zig");
 const t = std.testing;
 
+/// What `run` is given of the machine in these tests: a working directory's path, and a spawn that starts nothing. It keeps the last
+/// spec it was given and answers with `result`.
+const Host = struct {
+    cwd: []const u8 = "/nowhere",
+    result: sandbox.Result = .{ .class = .ran, .exit = 0 },
+    argv: []const []const u8 = &.{},
+    dir: []const u8 = "",
+    path: []const u8 = "",
+    timeout_secs: u32 = 0,
+    spawns: usize = 0,
+
+    pub fn spawn(h: *Host, alloc: std.mem.Allocator, spec: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
+        h.argv = try alloc.dupe([]const u8, spec.argv);
+        h.dir = spec.dir;
+        h.path = spec.path;
+        h.timeout_secs = spec.timeout_secs;
+        h.spawns += 1;
+        return h.result;
+    }
+};
+
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+    "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]\n" ++
     "       docblocks links\n" ++
-    "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n";
 
 const selftest_report = "{\"refusals\":[{\"file\":\"tools/docs/docblocks/selftest.md\",\"line\":1,\"code\":\"selftest\"," ++
@@ -23,7 +45,8 @@ const selftest: []const []const u8 = &.{"selftest-refuse"};
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
     const a = arena.allocator();
     const argv = try std.mem.concat(a, []const u8, &.{ prog, args });
-    return cli.run(a, dir, argv);
+    var host: Host = .{};
+    return cli.run(a, dir, argv, &host);
 }
 
 fn read(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, path: []const u8) ![]u8 {
@@ -61,14 +84,14 @@ test "flags: a missing value, a flag given twice, a required flag left out or em
     try refused(&.{ "selftest-refuse", "--report=" }, "--report is required");
 }
 
-test "verbs: none, an unknown one, and the two not implemented yet" {
+test "verbs: none, an unknown one, and the one not implemented yet" {
     try refused(&.{}, "no verb");
     try refused(&.{"publish"}, "unknown verb publish");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    for ([_][]const u8{ "links", "run" }) |verb| {
+    for ([_][]const u8{"links"}) |verb| {
         const got = try run(&arena, tmp.dir, &.{verb});
         try t.expectEqual(@as(u8, 2), got.code);
         try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "docblocks: {s} is not implemented\n", .{verb}), got.stdout);
@@ -131,7 +154,8 @@ fn everyAllocationFails(args: []const []const u8) !void {
         defer arena.deinit();
         const argv = try std.mem.concat(arena.allocator(), []const u8, &.{ prog, args });
         var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-        if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
+        var host: Host = .{};
+        if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |_| {
             return;
         } else |e| {
             try t.expectEqual(error.OutOfMemory, e);
@@ -305,12 +329,216 @@ test "manifest: every allocation that fails is returned as OutOfMemory, clean an
             defer arena.deinit();
             const argv = try std.mem.concat(arena.allocator(), []const u8, &.{ prog, manifest_args });
             var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (cli.run(failing.allocator(), tmp.dir, argv)) |got| {
+            var host: Host = .{};
+            if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
                 try t.expectEqual(code, got.code);
                 break;
             } else |e| {
                 try t.expectEqual(error.OutOfMemory, e);
             }
         }
+    }
+}
+
+const run_docs =
+    \\schema = 1
+    \\name = "demo"
+    \\summary = "A demo."
+    \\license = "MIT"
+    \\lang = "en"
+    \\home = "docs/index.md"
+    \\
+    \\[pages]
+    \\roots = ["docs"]
+    \\
+    \\[[section]]
+    \\name = "Start"
+    \\pages = ["docs/index.md", "docs/more.md"]
+    \\blocks = "run"
+    \\
+    \\[[section]]
+    \\name = "More"
+    \\pages = ["docs/text.md"]
+    \\
+    \\[code]
+    \\timeout_secs = 5
+    \\
+;
+
+const run_page = "# Demo\n\n```fixture\nout hi\n```\n\n```output\nhi\n```\n\n```text\nshown\n```\n";
+
+const run_report = "{\"page\":\"docs/index.md\",\"counts\":{\"blocks\":2,\"failed\":0,\"ran\":1,\"hang\":0,\"output-too-big\":0,\"signal\":0," ++
+    "\"oom\":0,\"refused\":0,\"ignored\":0,\"written\":0,\"shown\":1,\"refusals\":0},\"rows\":[{\"line\":3,\"lang\":\"fixture\"," ++
+    "\"class\":\"ran\",\"exit\":0},{\"line\":11,\"lang\":\"text\",\"class\":\"shown\"}],\"refusals\":[]}\n";
+
+/// A tree for `run`: docs.toml, the page docs/index.md and the text-only page docs/text.md.
+fn runTree(tmp: *std.testing.TmpDir, docs: []const u8) !void {
+    try tmp.dir.makePath("docs");
+    try tmp.dir.writeFile(.{ .sub_path = "docs.toml", .data = docs });
+    try tmp.dir.writeFile(.{ .sub_path = "docs/index.md", .data = run_page });
+    try tmp.dir.writeFile(.{ .sub_path = "docs/text.md", .data = "# Text\n\n```text\nonly shown\n```\n" });
+}
+
+/// `docblocks run` in `tmp` with `host`, whose cwd is set to the tree's path.
+fn runIn(arena: *std.heap.ArenaAllocator, tmp: *std.testing.TmpDir, host: *Host, args: []const []const u8) !cli.Outcome {
+    const a = arena.allocator();
+    host.cwd = try tmp.dir.realpathAlloc(a, ".");
+    const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{"run"}, args });
+    return cli.run(a, tmp.dir, argv, host);
+}
+
+test "run: the page's blocks with the runner of --runner, the timeout of docs.toml, a work directory under the working directory, and the report" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, run_docs);
+    var host: Host = .{ .result = .{ .class = .ran, .exit = 0, .stdout = "hi\n" } };
+    const got = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "out/w", "--report", "r.json", "--runner", "fixture=tools/fx" });
+    try t.expectEqual(@as(u8, 0), got.code);
+    try t.expectEqualStrings("", got.stdout);
+    try t.expectEqualStrings(run_report, try read(&arena, tmp.dir, "r.json"));
+    const a = arena.allocator();
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "tools/fx" }), host.argv[0]);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "out/w/text/3.fixture" }), host.argv[1]);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "out/w/dirs/b3" }), host.dir);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "out/w/bin" }), host.path);
+    try t.expectEqual(@as(u32, 5), host.timeout_secs);
+}
+
+test "run: a row that failed is printed and exits 1; an absolute --work and --runner are taken as they are; no timeout is 60" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, run_docs[0 .. std.mem.indexOf(u8, run_docs, "[code]").?]);
+    const work = try std.fs.path.join(arena.allocator(), &.{ try tmp.dir.realpathAlloc(arena.allocator(), "."), "abs" });
+    var host: Host = .{ .result = .{ .class = .ran, .exit = 0, .stdout = "ho\n" } };
+    const failed = try runIn(&arena, &tmp, &host, &.{ "--docs=docs.toml", "--page=docs/index.md", "--work", work, "--report=r.json", "--runner=fixture=/bin/fx" });
+    try t.expectEqual(@as(u8, 1), failed.code);
+    try t.expectEqualStrings("docs/index.md:3: output differs\ndocs/index.md:8: the first line that differs\n-hi\n+ho\n" ++
+        "the whole output, 3 bytes:\nho\n", failed.stdout);
+    try t.expectEqualStrings("/bin/fx", host.argv[0]);
+    try t.expectEqual(@as(u32, 60), host.timeout_secs);
+    try t.expectEqualStrings(try std.fs.path.join(arena.allocator(), &.{ work, "dirs/b3" }), host.dir);
+}
+
+test "run: a page of a section of blocks = \"run\" that runs no block is blocks-none; a page of no such section is not" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, run_docs);
+    try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "# More\n\n```text\nx\n```\n" });
+    var host: Host = .{};
+    const none = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/more.md", "--work", "w1", "--report", "r.json" });
+    try t.expectEqual(@as(u8, 1), none.code);
+    try t.expect(std.mem.startsWith(u8, none.stdout, "docs/more.md:1:blocks-none: the page is in a section of `blocks = \"run\"`"));
+    const text = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/text.md", "--work", "w2", "--report", "r.json" });
+    try t.expectEqual(@as(u8, 0), text.code);
+    try t.expectEqual(@as(usize, 0), host.spawns);
+}
+
+test "run: a docs.toml TOML refuses, or its schema does, is the report's refusals, and nothing runs" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, "schema = \n");
+    var host: Host = .{};
+    const args: []const []const u8 = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "w", "--report", "r.json", "--runner", "fixture=fx" };
+    const syntax = try runIn(&arena, &tmp, &host, args);
+    try t.expectEqual(@as(u8, 1), syntax.code);
+    try t.expect(std.mem.startsWith(u8, syntax.stdout, "docs.toml:1:toml-syntax: "));
+    try tmp.dir.writeFile(.{ .sub_path = "docs.toml", .data = "schema = 2\n" });
+    const decoded = try runIn(&arena, &tmp, &host, args);
+    try t.expectEqual(@as(u8, 1), decoded.code);
+    try t.expect(std.mem.indexOf(u8, decoded.stdout, "docs.toml:1:schema-version: ") != null);
+    try t.expectEqual(@as(usize, 0), host.spawns);
+    try t.expect(std.mem.startsWith(u8, try read(&arena, tmp.dir, "r.json"), "{\"page\":\"docs/index.md\",\"counts\":{\"blocks\":0,"));
+}
+
+test "run: exit 2 for a file it cannot read, a work directory it cannot make or that holds what it makes, a report it cannot write" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, run_docs);
+    try tmp.dir.writeFile(.{ .sub_path = "afile", .data = "" });
+    try tmp.dir.makePath("used/bin");
+    var host: Host = .{};
+    const cases = [_]struct { args: []const []const u8, out: []const u8 }{
+        .{ .args = &.{ "--docs", "missing.toml", "--page", "docs/index.md", "--work", "w", "--report", "r.json" }, .out = "docblocks: cannot read --docs missing.toml: FileNotFound\n" },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/none.md", "--work", "w", "--report", "r.json" }, .out = "docblocks: cannot read --page docs/none.md: FileNotFound\n" },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "afile/w", "--report", "r.json" }, .out = "docblocks: cannot make --work afile/w: " },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "used", "--report", "r.json", "--runner", "fixture=fx" }, .out = "docblocks: cannot make bin in the work directory: PathAlreadyExists\n" },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "w3", "--report", "missing/r.json" }, .out = "docblocks: cannot write missing/r.json: FileNotFound\n" },
+    };
+    for (cases) |c| {
+        const got = try runIn(&arena, &tmp, &host, c.args);
+        try t.expectEqual(@as(u8, 2), got.code);
+        // The error of a path that holds a file is the file system's to name; the rest of each message is this tool's.
+        if (std.mem.endsWith(u8, c.out, ": ")) try t.expect(std.mem.startsWith(u8, got.stdout, c.out)) else try t.expectEqualStrings(c.out, got.stdout);
+    }
+    try absent(tmp.dir, "r.json");
+}
+
+test "run: a report that would hold text that is not UTF-8 is not written, exit 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, run_docs);
+    try tmp.dir.writeFile(.{ .sub_path = "docs/\xff.md", .data = "# X\n" });
+    var host: Host = .{};
+    const got = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/\xff.md", "--work", "w", "--report", "r.json" });
+    try t.expectEqual(@as(u8, 2), got.code);
+    try t.expectEqualStrings("docblocks: the report cannot be written: InvalidUtf8\n", got.stdout);
+    try absent(tmp.dir, "r.json");
+}
+
+test "run: the flags and their refusals" {
+    const base: []const []const u8 = &.{ "run", "--docs", "d.toml", "--page", "p.md", "--work", "w", "--report", "r.json" };
+    try refused(&.{ "run", "d.toml" }, "unknown flag d.toml");
+    try refused(&.{ "run", "--docs" }, "--docs needs a value");
+    try refused(&.{ "run", "--docs", "a", "b" }, "--docs takes one value, not empty");
+    try refused(&.{ "run", "--docs=" }, "--docs takes one value, not empty");
+    try refused(&.{ "run", "--docs", "a", "--docs", "b" }, "--docs given twice");
+    try refused(&.{ "run", "--other", "x" }, "unknown flag --other");
+    try refused(&.{ "run", "--docs", "d.toml", "--page", "p.md", "--work", "w" }, "--report is required");
+    try refused(&.{ "run", "--docs", "/d.toml", "--page", "p.md", "--work", "w", "--report", "r.json" }, "--docs /d.toml is not a relative path of the tree");
+    try refused(&.{ "run", "--docs", "d.toml", "--page", "/p.md", "--work", "w", "--report", "r.json" }, "--page /p.md is not a relative path of the tree");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const with = struct {
+        fn f(al: std.mem.Allocator, b: []const []const u8, more: []const []const u8) ![]const []const u8 {
+            return std.mem.concat(al, []const u8, &.{ b, more });
+        }
+    }.f;
+    try refused(try with(a, base, &.{ "--runner", "=x" }), "--runner =x is not LANG=PROGRAM");
+    try refused(try with(a, base, &.{ "--runner", "x=" }), "--runner x= is not LANG=PROGRAM");
+    try refused(try with(a, base, &.{ "--runner", "x" }), "--runner x is not LANG=PROGRAM");
+    try refused(try with(a, base, &.{ "--runner", "text=/bin/x" }), "--runner text=/bin/x: `text` is only shown");
+    try refused(try with(a, base, &.{ "--runner", "a=x", "b=y", "--runner=a=z" }), "--runner a given twice");
+}
+
+test "run: every allocation that fails is returned as OutOfMemory" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, run_docs);
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const work = try std.fmt.allocPrint(a, "w{d}", .{n});
+        const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{ "run", "--docs", "docs.toml", "--page", "docs/index.md", "--work", work, "--report", "r.json", "--runner", "fixture=fx", "b=y" } });
+        var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = .{ .class = .ran, .exit = 0, .stdout = "hi\n" } };
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = n });
+        if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
+            try t.expectEqual(@as(u8, 0), got.code);
+            break;
+        } else |e| try t.expectEqual(error.OutOfMemory, e);
     }
 }

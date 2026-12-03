@@ -1,12 +1,12 @@
 # tools/docs: the documentation tools
 
 Five Zig programs, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are docblocks, of whose
-verbs `manifest` does its work, and protodoc's reading half (a library, no program yet); the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+verbs `manifest` and `run` do their work, and protodoc's reading half (a library, no program yet); the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block. Planned: the language runners of `run`, and `links` (checks every relative link and anchor), which exits 2 as not implemented today. | `tools/docs/docblocks/` |
 | docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
 | protodoc | Now: the library that reads a FileDescriptorSet: decodes it, indexes every full name, resolves every type name and gives the comments of each element. Planned: the program that writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
@@ -16,10 +16,10 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 
     buck2 build //tools/docs/docblocks:docblocks
 
-Its verbs: `manifest` (below); `links` and `run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`,
+Its verbs: `manifest` and `run` (below); `links`, which prints that it is not implemented and exits 2; and `selftest-refuse --report FILE`,
 which writes a report of one fixed refusal and exits 1 and exists for the tool's own tests.
 
-The fence reader `run` is to use is in place, though no verb calls it yet. `src/fence.zig` finds the fenced code blocks of a page as a
+`run` reads a page with the fence reader. `src/fence.zig` finds the fenced code blocks of a page as a
 CommonMark reader does, in list items and quotes too, each with the page line of its opening fence. `src/info.zig` reads an info string:
 
     info = lang *( SP attr )
@@ -42,7 +42,8 @@ fence with its file and line:
 | `fence-unclosed` | is never closed |
 | `fence-unknown-lang` | names a language the runner table does not have |
 
-A near miss (`mojo-module`, `noRun`, `Sh`) is refused with what it was probably meant to be.
+A near miss (`mojo-module`, `noRun`, `Sh`) is refused with what it was probably meant to be. The `fence-*` codes are the refusals of
+`run`.
 
 The report is one line of JSON and a newline:
 
@@ -90,7 +91,7 @@ Holds a `docs.toml` to its schema (`src/schema.zig`) and to the files the build 
 5. Each page that is not excluded has one H1, on line 1, no front matter, and no raw HTML but comments, `details`, `summary`, `br` and
    `kbd` (`src/pages.zig`); each page of a section of `blocks = "run"` holds a block to run. `manifest` does not use the fence reader
    above: `src/pages.zig` reads fences line by line (fences up to three spaces in and indented code, none in list items or quotes), as
-   far as page-h1, page-raw-html and blocks-none need. The `fence-*` codes are not codes of `manifest`; no verb raises them yet.
+   far as page-h1, page-raw-html and blocks-none need. The `fence-*` codes are not codes of `manifest`; `run` raises them.
 6. Bindings both ways: each `[[binding]]` is given as `--bind NAME=KIND`, each `--bind` is a `[[binding]]`, each runner names one.
 7. No page holds `summary` or `skill.use_when` whole, anywhere in its text (white space compared as one space): `docs.toml` is their one home.
 8. The report goes to `--report`. When it holds no refusal, the marker `FILE.sha256` beside it holds the sha256 of the inputs (`docs.toml`,
@@ -193,6 +194,80 @@ path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name giv
 Each code has a fixture in `docblocks/testdata/manifest/refused/<code>/`: a repository with one defect and the report it gives,
 `expect.json`, written by hand; a test fails when a code has no directory or a directory is no code. `docblocks/testdata/manifest/accepted/`
 holds the manifests of six repositories that must give no refusal.
+
+### docblocks run
+
+    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]
+
+Runs the code blocks of one page and holds what they print to the page (`src/run.zig`). Its steps:
+
+1. Read `docs.toml` (a refusal of it is the report's refusals, and nothing runs): the time limit of a run is `[code] timeout_secs` (60
+   when it says none), and the page must run a block when a section of `blocks = "run"` lists it.
+2. Read the page with the fence reader against the runner table. A page with a `fence-*` refusal runs nothing; its report is those
+   refusals.
+3. For each block, in page order: `ignore (reason)` is the row `ignored` with its reason; a language that is only shown is `shown`;
+   `file=PATH` writes the text to PATH in the block's directory and does not run it (the language's check runs on the file when it has
+   one, else the row is `written`); `no_run` runs the check on the text; any other block runs.
+4. A block that runs passes when it exits with its `exit=N` (0 without one) and each stream with an output fence printed exactly the
+   fence's bytes; a check passes when it exits 0.
+5. A page of a `blocks = "run"` section of which no block ran is refused with `blocks-none` at line 1.
+6. The report goes to `--report`; each row that failed is printed as `README.md:27: output differs` and the diff.
+
+**Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run), `text/<line>.<lang>` (the text of each block that runs
+or is checked) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share
+`dirs/g-NAME/` and run in it in page order, so one can write a file the next reads. `bin`, `text` and `dirs` must not be there yet.
+
+**The runner contract** (`src/sandbox.zig`). A runner is a program given the path of the block's text. It runs with the block's
+directory as its working directory and HOME, an environment of exactly `PATH`, `HOME`, `LC_ALL=C` and `NO_COLOR=1`, standard input
+from `/dev/null`, and in a process group that is killed whole when it ends. It runs in a user, mount and network namespace of its own:
+every mount it can see is read-only but its directory, so it writes nowhere else, and there is no network. Its limits are
+`timeout_secs` and 1 MiB of stdout and stderr together; a process it started that still holds its output open keeps the block
+running, so the block is a hang when that lasts past `timeout_secs`. Its uid and gid are the caller's mapped to themselves (a caller's 0
+is 65534), so the exec drops the namespace's capabilities and it cannot undo the mounts. What happened is its class:
+
+| class | what happened |
+|---|---|
+| `ran` | it exited, with its status |
+| `hang` | it ran past `timeout_secs` and was killed; a hang is its own class, never exit 124 |
+| `output-too-big` | it printed more than 1 MiB and was killed |
+| `signal` | a signal other than SIGKILL ended it |
+| `oom` | a SIGKILL `docblocks` did not send ended it: the kernel's out-of-memory killer sends one |
+| `refused` | it never started: the sandbox could not be made, or the runner could not be executed |
+
+Three more classes are for a block that does not run: `ignored`, `written` and `shown`.
+
+**The output compare** (`src/compare.zig`). An output fence holds the bytes: each of its lines and one `\n` after it, so an empty fence
+means no output. No trim, no case fold, no ellipsis. A difference names the page line of the first fence line that differs:
+
+    README.md:27: output differs
+    README.md:31: the first line that differs
+    -hello
+    +hellp
+    the whole output, 12 bytes:
+    hello
+    hellp
+
+**The runner table.** It is the interface of the language runners (`run.Runner`): for each language, the program that runs a block and
+the one that checks it without running it, each given the path of the text as its last argument. Today it holds `text`, `message` and
+`diagram`, which are only shown, and a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked
+without running. The language runners (sh, python, and the others) come later, each with its own flags.
+
+**The report** (`src/results.zig`) is one line of JSON and a newline:
+
+    {"page":"README.md","counts":{"blocks":1,"failed":0,"ran":1,...,"refusals":0},
+     "rows":[{"line":27,"lang":"sh","class":"ran","exit":0}],"refusals":[]}
+
+`counts` holds `blocks`, `failed`, each class and `refusals`, every key always. A row holds `line`, `lang` and `class`, then only what it
+has, in this order: `exit`, `signal`, `no_run` (true), `file`, `reason` (an `ignore` reason, or what refused it) and `diff` (what failed).
+A row fails exactly when it has a `diff`. Exit status: 0 when no row failed and there is no refusal, 1 when one did or there is one, 2
+on bad usage, a file it cannot read, a work directory it cannot make or that holds what it makes, or a report it cannot write.
+
+**Tests.** `sandbox_unit` drives the contract through a fake kernel: the child's every step in order and each one failing, the mounts,
+the environment, and each class. `run_unit` drives a page through a fake spawner, `compare_unit` and `results_unit` the compare and the
+report. `run_integration` (`src/os_test.zig`) runs real blocks with the kernel and a hand-written fixture runner
+(`testdata/fixture_runner.zig`), among them `class_for_each_of_six_results`, `hang_is_not_exit_124`,
+`environment_is_exactly_the_contract` and `run_cannot_write_outside_dir`, and holds the report of `testdata/run/page.md` to the
+hand-written `testdata/run/expect.json` byte for byte.
 
 ## protodoc
 

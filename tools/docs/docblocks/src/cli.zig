@@ -7,9 +7,18 @@
 //!         --page and --bind may each be given any number of times, and each takes one value or more (up to the next `--` flag); a page,
 //!         or the name of a binding, given twice is bad usage. --docs and each --page are relative paths of the tree. A run that exits 2
 //!         before the report is written (bad usage, a file it cannot read) writes and removes nothing.
+//!     docblocks run --docs <docs.toml> --page <file> --work <dir> --report <file> [--runner <lang>=<program>...]
+//!         Runs the blocks of one page (run.zig) in fresh directories under <dir> (made when missing; the bin, text and dirs it makes
+//!         must not be there yet), writes
+//!         the report (results.zig) to --report and prints the rows that failed and the refusals. The time limit of each run is
+//!         `[code] timeout_secs` of docs.toml (60 when it says none), and the page must run a block (`blocks-none`) when a section of
+//!         `blocks = "run"` lists it. A refusal of docs.toml is the report's refusals, and nothing runs. The runner table holds `text`,
+//!         `message` and `diagram`, which are only shown, and a language for each --runner: its blocks run as `<program> <file of the
+//!         block's text>` in the block's directory, and cannot be checked without running (`no_run`). The language runners come with
+//!         their own flags; --runner is the bare form of one. --docs and --page are relative paths of the tree; a --runner language
+//!         given twice, or one of the three that are only shown, is bad usage.
 //!     docblocks links
-//!     docblocks run
-//!         Not implemented yet: each prints so and exits 2.
+//!         Not implemented yet: prints so and exits 2.
 //!     docblocks selftest-refuse --report <file>
 //!         Writes to --report the report (report.zig) of one fixed refusal, `selftest_refusal`, prints it as
 //!         `<file>:<line>:<code>: <message>` and exits 1: the report path end to end, for the tests of the tool.
@@ -17,8 +26,9 @@
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once (but --page and --bind of
 //! manifest), and any other is refused.
 //! Everything goes to stdout.
-//! Exit status: 0 when the report holds no refusal; 1 when it holds one; 2 on bad usage, a verb not implemented yet, a file given that
-//! cannot be read, or a report or marker that cannot be written or removed.
+//! Exit status: 0 when the report holds no refusal (and, for run, no row that failed); 1 when it holds one; 2 on bad usage, a verb not
+//! implemented yet, a file given that cannot be read, a work directory that cannot be made or already holds bin, text or dirs, or a report or marker that
+//! cannot be written or removed.
 //!
 //! `flags` is ported from the argument parser of the README examples tool of the project this repository grew out of
 //! (tools/build/readme_examples/cli.zig there, Apache-2.0, as this file is): the same grammar, with its allocations returned as
@@ -29,14 +39,17 @@ const std = @import("std");
 const report = @import("report.zig");
 const manifest = @import("manifest.zig");
 const schema = @import("schema.zig");
+const toml = @import("toml.zig");
+const runner = @import("run.zig");
+const results = @import("results.zig");
 const Allocator = std.mem.Allocator;
 
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
 const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+    "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]\n" ++
     "       docblocks links\n" ++
-    "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
@@ -119,12 +132,15 @@ fn notImplemented(alloc: Allocator, verb: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "docblocks: {s} is not implemented\n", .{verb}) };
 }
 
-/// What the tool does with `argv`, paths read and written relative to `dir`.
-pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+/// What the tool does with `argv`, paths read and written relative to `dir`. `host` is what `run` needs of the machine: `host.cwd`,
+/// the absolute path of `dir`, and `host.spawn`, which runs one program (run.zig; main.zig gives os.zig's `Host`, which runs it under the
+/// runner contract with the kernel).
+pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: anytype) Allocator.Error!Outcome {
     if (argv.len < 2) return usage(alloc, "no verb");
     const verb = argv[1];
     if (std.mem.eql(u8, verb, "manifest")) return manifestVerb(alloc, dir, argv);
-    if (std.mem.eql(u8, verb, "links") or std.mem.eql(u8, verb, "run")) return notImplemented(alloc, verb);
+    if (std.mem.eql(u8, verb, "run")) return runVerb(alloc, dir, argv, host);
+    if (std.mem.eql(u8, verb, "links")) return notImplemented(alloc, verb);
     if (std.mem.eql(u8, verb, "selftest-refuse")) return selftestRefuse(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }
@@ -235,4 +251,146 @@ fn manifestVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) All
         };
     }
     return got;
+}
+
+/// The languages of the runner table that are only shown.
+pub const shown = [_][]const u8{ "text", "message", "diagram" };
+
+/// The time limit of a run when docs.toml gives none.
+pub const default_timeout_secs: u32 = 60;
+
+const RunArgs = struct {
+    docs: []const u8,
+    page: []const u8,
+    work: []const u8,
+    report: []const u8,
+    /// The --runner flags as given: `<lang>=<program>`, sorted by language.
+    runners: []const [2][]const u8,
+};
+
+const RunFlags = union(enum) { args: RunArgs, refused: Outcome };
+
+fn runRefused(alloc: Allocator, why: Allocator.Error![]u8) Allocator.Error!RunFlags {
+    return .{ .refused = try usage(alloc, try why) };
+}
+
+fn langBefore(_: void, a: [2][]const u8, b: [2][]const u8) bool {
+    return std.mem.lessThan(u8, a[0], b[0]);
+}
+
+/// The flags of `run`: --docs, --page, --work and --report once each, --runner any number of times with one value or more.
+fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags {
+    const once = [_][]const u8{ "--docs", "--page", "--work", "--report" };
+    var got: [once.len]?[]const u8 = .{null} ** once.len;
+    var runners: std.ArrayList([2][]const u8) = .empty;
+    var i: usize = 2;
+    while (i < argv.len) {
+        const a = argv[i];
+        i += 1;
+        if (!std.mem.startsWith(u8, a, "--")) return runRefused(alloc, std.fmt.allocPrint(alloc, "unknown flag {s}", .{a}));
+        var name = a;
+        var values: std.ArrayList([]const u8) = .empty;
+        if (std.mem.indexOfScalar(u8, a, '=')) |eq| {
+            name = a[0..eq];
+            try values.append(alloc, a[eq + 1 ..]);
+        } else {
+            while (i < argv.len and !std.mem.startsWith(u8, argv[i], "--")) : (i += 1) try values.append(alloc, argv[i]);
+        }
+        if (values.items.len == 0) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} needs a value", .{name}));
+        if (std.mem.eql(u8, name, "--runner")) {
+            for (values.items) |v| {
+                const eq = std.mem.indexOfScalar(u8, v, '=') orelse v.len;
+                if (eq == 0 or eq + 1 >= v.len) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s} is not LANG=PROGRAM", .{v}));
+                const lang = v[0..eq];
+                for (shown) |l| {
+                    if (std.mem.eql(u8, l, lang)) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s}: `{s}` is only shown", .{ v, lang }));
+                }
+                try runners.append(alloc, .{ lang, v[eq + 1 ..] });
+            }
+            continue;
+        }
+        const k = for (once, 0..) |o, k| {
+            if (std.mem.eql(u8, o, name)) break k;
+        } else return runRefused(alloc, std.fmt.allocPrint(alloc, "unknown flag {s}", .{name}));
+        if (got[k] != null) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} given twice", .{name}));
+        if (values.items.len != 1 or values.items[0].len == 0) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} takes one value, not empty", .{name}));
+        got[k] = values.items[0];
+    }
+    for (once, got) |o, v| {
+        if (v == null) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} is required", .{o}));
+    }
+    for (once[0..2], got[0..2]) |o, v| {
+        if (!schema.pathOk(v.?)) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} {s} is not a relative path of the tree", .{ o, v.? }));
+    }
+    std.mem.sort([2][]const u8, runners.items, {}, langBefore);
+    for (runners.items[@min(1, runners.items.len)..], 1..) |r, k| {
+        if (std.mem.eql(u8, r[0], runners.items[k - 1][0])) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s} given twice", .{r[0]}));
+    }
+    return .{ .args = .{ .docs = got[0].?, .page = got[1].?, .work = got[2].?, .report = got[3].?, .runners = runners.items } };
+}
+
+fn exit2(alloc: Allocator, comptime fmt: []const u8, args: anytype) Allocator.Error!Outcome {
+    return .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "docblocks: " ++ fmt ++ "\n", args) };
+}
+
+/// Writes the report of `r` to `path` (relative to `dir`) and returns the outcome: the lines of what failed, and exit 1 when there is
+/// one, else 0; exit 2 and no report when it cannot be rendered or written.
+fn writeResults(alloc: Allocator, dir: std.fs.Dir, path: []const u8, r: results.Report) Allocator.Error!Outcome {
+    const bytes = results.render(alloc, r) catch |e| switch (e) {
+        error.OutOfMemory => |oom| return oom,
+        // The page and docs.toml are relative paths (runFlags), so it is text that is not UTF-8 that comes here, as a name or a refusal.
+        error.AbsolutePath, error.InvalidUtf8 => |bad| return exit2(alloc, "the report cannot be written: {s}", .{@errorName(bad)}),
+    };
+    dir.writeFile(.{ .sub_path = path, .data = bytes }) catch |e| return exit2(alloc, "cannot write {s}: {s}", .{ path, @errorName(e) });
+    return .{ .code = results.exitCode(r), .stdout = try results.lines(alloc, r) };
+}
+
+fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: anytype) Allocator.Error!Outcome {
+    const args = switch (try runFlags(alloc, argv)) {
+        .args => |x| x,
+        .refused => |o| return o,
+    };
+    const src = dir.readFileAlloc(alloc, args.docs, manifest.max_file) catch |e| switch (e) {
+        error.OutOfMemory => |oom| return oom,
+        else => return exit2(alloc, "cannot read --docs {s}: {s}", .{ args.docs, @errorName(e) }),
+    };
+    const text = dir.readFileAlloc(alloc, args.page, manifest.max_file) catch |e| switch (e) {
+        error.OutOfMemory => |oom| return oom,
+        else => return exit2(alloc, "cannot read --page {s}: {s}", .{ args.page, @errorName(e) }),
+    };
+    var f: schema.Found = .{ .arena = alloc };
+    const m = switch (try toml.read(alloc, args.docs, src, .{})) {
+        .refused => |r| {
+            try f.list.appendSlice(alloc, r);
+            return writeResults(alloc, dir, args.report, .{ .page = args.page, .rows = &.{}, .refusals = f.list.items });
+        },
+        .doc => |root| try schema.decode(&f, args.docs, root),
+    };
+    if (f.list.items.len > 0) return writeResults(alloc, dir, args.report, .{ .page = args.page, .rows = &.{}, .refusals = f.list.items });
+    var require = false;
+    for (m.sections) |sec| {
+        for (sec.pages) |pg| require = require or (sec.run and std.mem.eql(u8, pg.text, args.page));
+    }
+    var work = dir.makeOpenPath(args.work, .{}) catch |e| return exit2(alloc, "cannot make --work {s}: {s}", .{ args.work, @errorName(e) });
+    defer work.close();
+    const work_path = if (std.fs.path.isAbsolute(args.work)) args.work else try std.fs.path.join(alloc, &.{ host.cwd, args.work });
+    var table: std.ArrayList(runner.Runner) = .empty;
+    for (shown) |l| try table.append(alloc, .{ .lang = l });
+    for (args.runners) |r| {
+        const program = if (std.fs.path.isAbsolute(r[1])) r[1] else try std.fs.path.join(alloc, &.{ host.cwd, r[1] });
+        try table.append(alloc, .{ .lang = r[0], .run = try alloc.dupe([]const u8, &.{program}) });
+    }
+    const outcome = try runner.run(alloc, host, .{
+        .page = args.page,
+        .text = text,
+        .table = table.items,
+        .timeout_secs = m.timeout_secs orelse default_timeout_secs,
+        .require = require,
+        .work = work,
+        .work_path = work_path,
+    });
+    return switch (outcome) {
+        .report => |r| writeResults(alloc, dir, args.report, r),
+        .unwritable => |why| exit2(alloc, "{s}", .{why}),
+    };
 }
