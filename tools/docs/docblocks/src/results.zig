@@ -157,9 +157,7 @@ pub fn lines(alloc: Allocator, r: Report) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     for (r.rows) |x| {
         const d = x.diff orelse continue;
-        try out.print(alloc, "{s}:{d}: {s}", .{ r.page, x.line, d });
-        if (!std.mem.endsWith(u8, d, "\n")) try out.append(alloc, '\n');
+        try out.print(alloc, "{s}:{d}: {s}{s}", .{ r.page, x.line, d, if (std.mem.endsWith(u8, d, "\n")) "" else "\n" });
     }
-    try out.appendSlice(alloc, try report.lines(alloc, r.refusals));
-    return out.items;
+    return std.mem.concat(alloc, u8, &.{ out.items, try report.lines(alloc, r.refusals) });
 }

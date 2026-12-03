@@ -77,3 +77,16 @@ test "every allocation failing is OutOfMemory, never a wrong answer" {
         } else |e| try t.expectEqual(error.OutOfMemory, e);
     }
 }
+
+test "printable keeps UTF-8 text, writes each other byte \\xNN, and makes its text in one allocation" {
+    const got = try compare.printable(t.allocator, "é\x80a\xff\xe2\x82");
+    defer t.allocator.free(got);
+    try t.expectEqualStrings("é\\x80a\\xff\\xe2\\x82", got);
+    const empty = try compare.printable(t.allocator, "");
+    try t.expectEqualStrings("", empty);
+    try t.expectError(error.OutOfMemory, compare.printable(t.failing_allocator, "x"));
+}
+
+test "an output of no line with a newline, against a fence of many, differs at its first line" {
+    try expectDiff("a\nb\n", "z", "README.md:31: the first line that differs\n-a\n+z (no newline at the end)\nthe whole output, 1 bytes:\nz\n");
+}

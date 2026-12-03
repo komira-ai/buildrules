@@ -156,24 +156,26 @@ fn rowOf(p: *Page, b: page.Block, got: sandbox.Result, check: bool) Allocator.Er
             return row;
         },
     }
-    var parts: std.ArrayList(u8) = .empty;
+    // The parts of the diff, each made whole and joined once: the exit status, then each output fence that differs.
+    var parts = [3][]const u8{ "", "", "" };
     const want: u8 = if (check) 0 else b.attrs.exit orelse 0;
     const compare_stderr = !check and b.stderr != null;
     if (got.exit.? != want) {
-        try parts.print(a, "exit {d}, expected {d}\n", .{ got.exit.?, want });
-        if (!compare_stderr and got.stderr.len > 0) {
-            try parts.print(a, "stderr:\n{s}", .{try compare.printable(a, got.stderr)});
-            if (got.stderr[got.stderr.len - 1] != '\n') try parts.append(a, '\n');
-        }
+        const stderr: []const u8 = if (!compare_stderr and got.stderr.len > 0) try std.fmt.allocPrint(a, "stderr:\n{s}{s}", .{
+            try compare.printable(a, got.stderr),
+            if (got.stderr[got.stderr.len - 1] != '\n') "\n" else "",
+        }) else "";
+        parts[0] = try std.fmt.allocPrint(a, "exit {d}, expected {d}\n{s}", .{ got.exit.?, want, stderr });
     }
     if (!check) {
         const fences = [_]struct { ?page.Output, []const u8, []const u8 }{ .{ b.stdout, got.stdout, "output" }, .{ b.stderr, got.stderr, "output stderr" } };
-        for (fences) |f| {
+        for (fences, parts[1..]) |f, *part| {
             const fence = f[0] orelse continue;
-            if (try compare.diff(a, p.in.page, fence.line, fence.text, f[1])) |d| try parts.print(a, "{s} differs\n{s}", .{ f[2], d });
+            if (try compare.diff(a, p.in.page, fence.line, fence.text, f[1])) |d| part.* = try std.fmt.allocPrint(a, "{s} differs\n{s}", .{ f[2], d });
         }
     }
-    if (parts.items.len > 0) row.diff = parts.items;
+    const joined = try std.mem.concat(a, u8, &parts);
+    if (joined.len > 0) row.diff = joined;
     return row;
 }
 

@@ -375,16 +375,16 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: an
     var work = dir.makeOpenPath(args.work, .{}) catch |e| return exit2(std.fmt.allocPrint(alloc, "docblocks: cannot make --work {s}: {s}\n", .{ args.work, @errorName(e) }));
     defer work.close();
     const work_path = if (std.fs.path.isAbsolute(args.work)) args.work else try std.fs.path.join(alloc, &.{ host.cwd, args.work });
-    var table: std.ArrayList(runner.Runner) = .empty;
-    for (shown) |l| try table.append(alloc, .{ .lang = l });
-    for (args.runners) |r| {
+    const table = try alloc.alloc(runner.Runner, shown.len + args.runners.len);
+    for (shown, table[0..shown.len]) |l, *row| row.* = .{ .lang = l };
+    for (args.runners, table[shown.len..]) |r, *row| {
         const program = if (std.fs.path.isAbsolute(r[1])) r[1] else try std.fs.path.join(alloc, &.{ host.cwd, r[1] });
-        try table.append(alloc, .{ .lang = r[0], .run = try alloc.dupe([]const u8, &.{program}) });
+        row.* = .{ .lang = r[0], .run = try alloc.dupe([]const u8, &.{program}) };
     }
     const outcome = try runner.run(alloc, host.spawner(), .{
         .page = args.page,
         .text = text,
-        .table = table.items,
+        .table = table,
         .timeout_secs = m.timeout_secs orelse default_timeout_secs,
         .require = require,
         .work = work,
