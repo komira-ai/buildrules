@@ -18,6 +18,7 @@ load("//rules:isa.bzl", "isa_satisfies")
 load("//rules:platforms.bzl", "darwin_hosts_here", "darwin_local_hosts_refusal")
 load("//rules/coverage/branch:llvm_branch.bzl", "CovBranchInfo", "RAW_PROFILE_VERSION")
 load("//rules/cxx:providers.bzl", "NativeArchiveInfo", "NativeLibraryInfo")
+load("//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
 load("//rules/native:link.bzl", "LINK_ARCHIVE_DIR", "check_cxx_link", "check_link_names", "extra_link_archives", "link_archive_name", "link_cfg")
 load("//rules/rust:providers.bzl", "ExecIsaInfo")
 load(":providers.bzl", "MojoExeInfo", "MojoLibInfo", "MojoNativeArchiveInfo", "MojoSystemLibsInfo", "MojoTestRunInfo", "MojoToolchainInfo")
@@ -202,8 +203,12 @@ def _unit_impl(ctx):
         mojoc = out.project(ctx.attrs.product)
         closure[ctx.attrs.package] = mojoc
         ids[ctx.attrs.package] = ctx.attrs.unit_id
+
+        # The `[graph]` of the library indexes its `.mojo` sources and follows the `public.syms` of the targets it imports. It does not wait for the tests: `:lib` (the gated
+        # library) hands it on as its own.
+        srcs = [s for s in ctx.attrs.srcs if s.short_path.endswith(".mojo")]
         return _validated(ctx, [
-            DefaultInfo(default_output = mojoc),
+            DefaultInfo(default_output = mojoc, sub_targets = graph_sub_targets(ctx, "mojo", srcs, ctx.attrs.deps)),
             MojoLibInfo(id = ctx.attrs.unit_id, mojoc = mojoc, closure = closure, ids = ids),
             MojoNativeArchiveInfo(sonames = list(ctx.attrs.native_sonames), archives = natives),
         ])
@@ -214,7 +219,7 @@ def _unit_impl(ctx):
 
 mojo_unit_rule = rule(
     impl = _unit_impl,
-    attrs = {
+    attrs = dict({
         "check": _CHECK_ATTR,
         # Direct dependencies (MojoLibInfo): the targets of the units this one imports.
         "deps": attrs.list(attrs.dep(providers = [MojoLibInfo]), default = []),
@@ -251,7 +256,7 @@ mojo_unit_rule = rule(
         "local_execution": attrs.bool(default = _LOCAL_EXECUTION),
         # Another zig directory for the link (a coverage build's cov_link keeps debug info and relocates paths).
         "zig_override": attrs.option(attrs.exec_dep(), default = None),
-    },
+    }, **GRAPH_ATTRS),
 )
 
 def _prebuilt_impl(ctx):
@@ -274,20 +279,23 @@ def _prebuilt_impl(ctx):
         ids.update(d[MojoLibInfo].ids)
     closure[ctx.attrs.package] = out
     ids[ctx.attrs.package] = ctx.attrs.unit_id
+
+    # A registry package has no source to index: its `[graph]` has no files and follows the `public.syms` of the packages it imports.
+    sub_targets.update(graph_sub_targets(ctx, "mojo", [], ctx.attrs.deps))
     return [DefaultInfo(default_output = out, sub_targets = sub_targets), MojoLibInfo(id = ctx.attrs.unit_id, mojoc = out, closure = closure, ids = ids)]
 
 # A registry dependency: the `.mojoc` inside the sha256-pinned `.conda` the graph names, never compiled, and the static native libraries
 # the lock pins for the package (`natives`: soname -> sha256, in the graph's order), which come out of the same file.
 mojo_prebuilt_rule = rule(
     impl = _prebuilt_impl,
-    attrs = {
+    attrs = dict({
         "archive": attrs.dep(),
         "deps": attrs.list(attrs.dep(providers = [MojoLibInfo]), default = []),
         "natives": attrs.dict(attrs.string(), attrs.string(), default = {}),
         "package": attrs.string(),
         "unit_id": attrs.string(),
         "unpacker": attrs.exec_dep(default = "buildrules//rules/mojo:prebuilt_unpack"),
-    },
+    }, **GRAPH_ATTRS),
 )
 
 # The binary needs the compiler's runtime libraries (libKGENCompilerRTShared.so) next to its own: the closure's lib/ is on
@@ -411,7 +419,8 @@ def _gated_lib_impl(ctx):
     closure[ctx.attrs.package] = out
     natives = ctx.attrs.lib.get(MojoNativeArchiveInfo) or MojoNativeArchiveInfo(sonames = [], archives = {})
     return _validated(ctx, [
-        DefaultInfo(default_output = out),
+        # The `[graph]` is the compiled library's own: the index of the sources does not wait for the tests.
+        DefaultInfo(default_output = out, sub_targets = {"graph": [ctx.attrs.lib[DefaultInfo].sub_targets["graph"][DefaultInfo]]}),
         MojoLibInfo(id = lib.id, mojoc = out, closure = closure, ids = lib.ids),
         # The libraries are not behind the tests: they are inputs of the library's own compile and of its tests, which `out` waits for.
         MojoNativeArchiveInfo(sonames = natives.sonames, archives = natives.archives),
