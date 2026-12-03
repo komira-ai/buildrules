@@ -282,8 +282,10 @@ test "a failed allocation in put leaves the table as it was" {
         } else |e| {
             try t.expectEqual(error.OutOfMemory, e);
             try t.expectEqual(@as(usize, 0), table.count());
+            try t.expectEqual(@as(usize, 0), table.lines.items.len);
             try t.expect(table.get("k") == null);
         }
     }
-    try t.expect(i == 3);
+    // Four allocations, each failed in turn: the index, the keys, the values and the lines.
+    try t.expect(i == 4);
 }

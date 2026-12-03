@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":5,"code":"domain-bad","message":"`domain` is `https://docs.example.org`; a domain is a lower-case host name such as `docs.example.org`, with no scheme, port or path"}]}

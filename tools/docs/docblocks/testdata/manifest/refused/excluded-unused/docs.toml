@@ -1,0 +1,20 @@
+# api.excluded names a method no proto declares.
+schema = 1
+name = "demo"
+summary = "A demo tool that shows one thing."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start"
+pages = ["docs/index.md"]
+
+[api]
+protos = ["proto/demo.proto"]
+
+[api.excluded]
+"Demo/Gone" = "Removed from the service a while ago."

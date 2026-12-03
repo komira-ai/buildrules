@@ -1,0 +1,39 @@
+# The manifest of the docs of the jobscheduler repository, as a test fixture of docblocks.
+schema = 1
+name = "jobscheduler"
+summary = "A job and compute scheduler with capacity providers, placement and sizing."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/design.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start"
+pages = ["docs/design.md", "docs/layering.md"]
+
+[[section]]
+name = "Configure"
+pages = ["docs/job-surface.md", "docs/http-gateway.md"]
+note = "How jobs are described and how the gateway is reached."
+
+[[section]]
+name = "Operate"
+blocks = "run"
+runner = { sh = "jsctl" }
+pages = ["docs/runbooks/cordon-a-node.md", "docs/runbooks/host-jobs.md"]
+
+[[section]]
+name = "Project"
+pages = ["docs/release.md", "docs/simulation.md"]
+
+[skill]
+name = "jobscheduler"
+use_when = "Use when submitting jobs, cordoning nodes or reading scheduler runbooks."
+text = "docs/skill.md"
+include = ["docs/job-surface.md"]
+
+[[binding]]
+name = "jsctl"
+kind = "command"

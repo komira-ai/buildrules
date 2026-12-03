@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs/extra.md","line":1,"code":"page-unlisted","message":"the page is under the root `docs` and no section of docs.toml lists it: list it, exclude it, or make it the skill text"}]}

@@ -1,0 +1,63 @@
+{
+  "VERSION": [
+    "buildrules//:VERSION"
+  ],
+  "cli/src/ctx.zig": [
+    "buildrules//cli:buildrules"
+  ],
+  "cli/src/main.zig": [
+    "buildrules//cli:buildrules",
+    "buildrules//cli:main.zig"
+  ],
+  "graphstore/gone.zig": [
+    "buildrules//graphstore:graph"
+  ],
+  "graphstore/graph.zig": [
+    "buildrules//graphstore:graph"
+  ],
+  "graphstore/key_order_test.zig": [
+    "buildrules//graphstore:key_order_refused"
+  ],
+  "graphstore/keys.zig": [
+    "buildrules//graphstore:graph",
+    "buildrules//graphstore:key_order_refused",
+    "buildrules//graphstore:table"
+  ],
+  "graphstore/merge.zig": [
+    "buildrules//graphstore:graph",
+    "buildrules//graphstore:key_order_refused",
+    "buildrules//graphstore:table"
+  ],
+  "graphstore/object_store.zig": [
+    "buildrules//graphstore:graph"
+  ],
+  "graphstore/reader.zig": [
+    "buildrules//graphstore:graph"
+  ],
+  "graphstore/table.zig": [
+    "buildrules//graphstore:graph",
+    "buildrules//graphstore:key_order_refused",
+    "buildrules//graphstore:table"
+  ],
+  "graphstore/testdata": [
+    "buildrules//graphstore:key_order_refused"
+  ],
+  "graphstore/testkit.zig": [
+    "buildrules//graphstore:key_order_refused"
+  ],
+  "site/README.md": [
+    "buildrules//site:test"
+  ],
+  "site/static/a.css": [
+    "buildrules//site:test"
+  ],
+  "tools/zig_launch.zig": [
+    "buildrules//tools:zig_launch"
+  ],
+  "tools/zig_launch_mac.zig": [
+    "buildrules//tools:zig_launch"
+  ],
+  "tools/zig_launch_posix.zig": [
+    "buildrules//tools:zig_launch"
+  ]
+}

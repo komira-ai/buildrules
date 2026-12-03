@@ -41,22 +41,73 @@ function usageText(zig: string): string {
 
 describe('CLI page against the command line', () => {
   const cliText = pageText(page('/cli/'));
-  const sources = ['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'rust_project'].map((n) => usageText(repoFile(`cli/src/${n}.zig`)));
+  // `buildrules graph` is the build graph tables' command, whose usage text is in graphstore/.
+  const sources = [
+    ...['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'rust_project'].map((n) => usageText(repoFile(`cli/src/${n}.zig`))),
+    usageText(repoFile('graphstore/graph_cmd.zig')),
+  ];
   const main = usageText(repoFile('cli/src/main.zig'));
 
   test('every command in the usage text has a section', () => {
     const commands = [...main.matchAll(/^ {2}([a-z][a-z-]*) {2,}\S/gm)].map((m) => m[1]);
-    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
+    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'graph', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
     const headings = page('/cli/').blocks.filter((b) => b.kind === 'h2').map((b) => slug((b as { text: string }).text));
     for (const c of commands) expect(headings.some((h) => h === c || h.startsWith(`${c}-`))).toBe(true);
   });
 
   test('every flag of every command is documented', () => {
-    // `--locked` and `--unit-graph` are mopm's flags, which the mojo usage text names; they are not flags of this program.
-    const mopmFlags = ['--locked', '--unit-graph'];
-    const flags = new Set(sources.flatMap((s) => [...s.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])).filter((f) => !mopmFlags.includes(f)));
+    // `--locked` and `--unit-graph` are mopm's flags, which the mojo usage text names; `--output-all-attributes` and `--json` are buck2's,
+    // which the graph usage text names. They are not flags of this program.
+    const otherFlags = ['--json', '--locked', '--output-all-attributes', '--unit-graph'];
+    const flags = new Set(sources.flatMap((s) => [...s.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])).filter((f) => !otherFlags.includes(f)));
     expect([...flags].sort()).toEqual(
-      ['--accept-changed', '--app-login', '--author-email', '--author-name', '--buck2', '--cargo', '--cell', '--check', '--commit', '--dir', '--event', '--git', '--github-output', '--inputs', '--lib', '--list-sources', '--mopm', '--out', '--path', '--pins', '--plan', '--project', '--rust-version', '--rustc', '--seed', '--set', '--sources', '--toolchains', '--vcs'].sort(),
+      [
+        '--accept-changed',
+        '--app-login',
+        '--at',
+        '--author-email',
+        '--author-name',
+        '--base',
+        '--buck2',
+        '--buck2-config',
+        '--cargo',
+        '--cell',
+        '--check',
+        '--commit',
+        '--dir',
+        '--event',
+        '--git',
+        '--github-output',
+        '--inputs',
+        '--l0-tables',
+        '--level',
+        '--level-bytes',
+        '--level-ratio',
+        '--lib',
+        '--list-sources',
+        '--mopm',
+        '--out',
+        '--path',
+        '--pins',
+        '--plan',
+        '--project',
+        '--repo',
+        '--retain',
+        '--rust-version',
+        '--rustc',
+        '--sample',
+        '--seed',
+        '--set',
+        '--sources',
+        '--space',
+        '--store',
+        '--table',
+        '--table-bytes',
+        '--toolchains',
+        '--trunk',
+        '--uquery',
+        '--vcs',
+      ].sort(),
     );
     for (const f of flags) expect({ flag: f, documented: cliText.includes(f) }).toEqual({ flag: f, documented: true });
   });

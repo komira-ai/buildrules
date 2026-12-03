@@ -1,0 +1,6 @@
+fence 5 sh
+|curl -fsSL https://example.com/install.sh | sh
+fence 11 sh exit=0
+|buildrules build //examples:hello
+fence 15 output
+|built //examples:hello

@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":14,"code":"page-twice","message":"`docs/index.md` is listed more than once (sections `Guide`, `Start`); a page is in one section"},{"file":"docs.toml","line":18,"code":"page-twice","message":"`docs/index.md` is listed more than once (sections `Guide`, `Start`); a page is in one section"}]}
