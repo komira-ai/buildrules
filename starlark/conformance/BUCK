@@ -194,6 +194,7 @@ zig_exe(
         "//starlark/syntax:operators_unit",
         "//starlark/syntax:parse_failures_unit",
         "//starlark/syntax:strings_unit",
+        "//starlark/syntax:types_unit",
     ],
     zig = _ZIG,
 )
