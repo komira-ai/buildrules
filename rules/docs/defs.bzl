@@ -27,7 +27,8 @@ def _doc_examples_impl(ctx):
     files = sorted([_repo_path(where, ctx.label.package, s) for s in ctx.attrs.srcs])
 
     # The run: the program and its arguments in the action's working directory, where each src is at its path; with a scratch directory of its
-    # own (TMPDIR and HOME). `passed` is written only when it exits 0.
+    # own (TMPDIR and HOME). `passed` is written only when it exits 0; when it fails, what it wrote (stdout, then stderr) is written to the
+    # action's stdout (`--capture`), so the failure says why.
     passed = ctx.actions.declare_output(ctx.label.name + ".passed")
     ctx.actions.run(
         cmd_args(
@@ -36,6 +37,7 @@ def _doc_examples_impl(ctx):
             "--out",
             passed.as_output(),
             "--private-scratch",
+            "--capture",
             "--",
             ctx.attrs.run[RunInfo],
             ctx.attrs.args,

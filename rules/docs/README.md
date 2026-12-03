@@ -26,7 +26,7 @@ doc_examples(
   with. At least one.
 - `run`: an ordinary test program, any executable target: exit 0 is a pass, anything else a failure. `check marker` (rules/check) starts
   it with `args`, in the action's working directory, where each src is at its repository path, and with a scratch directory of its own
-  (`TMPDIR` and `HOME`).
+  (`TMPDIR` and `HOME`). Its output is held back and, when it fails, written to the action's output, so the failure says why.
 - `args`: the arguments of the program, such as the examples by their repository paths. Nothing is added to them.
 
 Two actions: the run (`doc_examples_run`), which writes `<name>.passed` only when the program exits 0, and then the marker
