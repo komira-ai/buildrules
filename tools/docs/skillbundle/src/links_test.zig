@@ -74,7 +74,7 @@ test "place_takes_references_examples_and_the_index_only" {
         .{ "", "skip" },
         .{ "#usage", "skip" },
         .{ "https://example.org/x", "skip" },
-        .{ "mailto:a@example.org", "skip" },
+        .{ "mailto:x", "skip" },
         .{ "git+ssh.x-y:z", "skip" },
         .{ "?q", "skip" },
         .{ "references/a.md", "target: references/a.md" },
