@@ -55,6 +55,7 @@ test "flags: a missing value, a flag given twice, a required flag left out or em
     try refused(&.{ "render", "--docs" }, "--docs needs a value");
     try refused(&.{ "render", "--docs", "docs.toml", "--docs", "docs.toml" }, "--docs given twice");
     try refused(&.{ "render", "--docs", "docs.toml", "--page", "docs/a.md" }, "--out is required");
+    try refused(&.{ "render", "--docs", "docs.toml", "--out", "a.html" }, "--page is required");
     try refused(&.{ "render", "--docs=", "--page", "docs/a.md", "--out", "a.html" }, "--docs is required");
 }
 
@@ -121,6 +122,12 @@ test "every allocation that fails is returned as OutOfMemory" {
         &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "a.html" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/b.md", "--out", "a.html" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--page", "../a.md", "--out", "a.html" },
+        &.{ "docsite", "render", "--docs", "none/docs.toml", "--page", "docs/a.md", "--out", "a.html" },
+        &.{ "docsite", "render", "--docs", "none.toml", "--page", "docs/a.md", "--out", "a.html" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "none/a.html" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/a.md" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--out", "a.html" },
+        &.{ "docsite", "render", "--docs=", "--page", "docs/a.md", "--out", "a.html" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--bogus", "x" },
         &.{ "docsite", "render", "--docs" },
         &.{ "docsite", "render", "--docs", "a", "--docs", "b" },
