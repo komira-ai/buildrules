@@ -1,9 +1,12 @@
 //! producer_is_deterministic: the producer writes the same bytes for the same inputs. Two runs of a base and a delta on it write the same
-//! objects under the same keys, and an input whose targets, attributes and lists come in another order writes the same tables. Red if a table
-//! or the manifest depends on time, on a hash map's order or on the order of the uquery output.
+//! objects under the same keys; an input whose targets and attributes (the members of every JSON object) come in another order writes the
+//! same tables; an input whose lists come in another order writes the same `targets`, `edges`, `edges_rev` and `files` (sets) and other node
+//! rows in `attrs` (a list's order is part of an attribute's value). Red if a table or the manifest depends on time, on a hash map's order or
+//! on the order of the members of the uquery output's objects.
 const std = @import("std");
 const mf = @import("manifest.zig");
 const fb = @import("from_buck2.zig");
+const gt = @import("graph_tables.zig");
 const G = @import("graph_testkit.zig");
 const B = @import("buck2_testkit.zig");
 const t = std.testing;
@@ -32,18 +35,18 @@ test "producer_is_deterministic: two runs of a base and a delta write the same o
     defer t.allocator.free(l1);
     try t.expectEqualStrings(l0, l1);
     // For each of the two trunks a manifest and one table per name, and the head.
-    try t.expectEqual(@as(usize, 2 + 1 + 4 + 4), stores[0].objects.count());
+    try t.expectEqual(@as(usize, 2 + 1 + 5 + 5), stores[0].objects.count());
 }
 
-/// `v` with the order of every object's members and every list's items reversed, at every depth.
-fn reversed(a: std.mem.Allocator, v: std.json.Value) !std.json.Value {
+/// `v` with the order of every object's members reversed, and with `lists` every list's items too, at every depth.
+fn reversed(a: std.mem.Allocator, v: std.json.Value, lists: bool) !std.json.Value {
     switch (v) {
         .object => |o| {
             var m = std.json.ObjectMap.init(a);
             var i = o.count();
             while (i > 0) {
                 i -= 1;
-                try m.put(o.keys()[i], try reversed(a, o.values()[i]));
+                try m.put(o.keys()[i], try reversed(a, o.values()[i], lists));
             }
             return .{ .object = m };
         },
@@ -52,7 +55,7 @@ fn reversed(a: std.mem.Allocator, v: std.json.Value) !std.json.Value {
             var i = arr.items.len;
             while (i > 0) {
                 i -= 1;
-                try out.append(try reversed(a, arr.items[i]));
+                try out.append(try reversed(a, arr.items[if (lists) i else arr.items.len - 1 - i], lists));
             }
             return .{ .array = out };
         },
@@ -60,12 +63,12 @@ fn reversed(a: std.mem.Allocator, v: std.json.Value) !std.json.Value {
     }
 }
 
-test "producer_is_deterministic: the order of the uquery output does not change a byte" {
+test "producer_is_deterministic: the order of the members of the uquery output's objects does not change a byte" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, B.subset, .{});
-    const other = try std.json.Stringify.valueAlloc(a, try reversed(a, parsed), .{});
+    const other = try std.json.Stringify.valueAlloc(a, try reversed(a, parsed, false), .{});
     try t.expect(!std.mem.eql(u8, other, B.subset));
 
     var x = try B.Tmp.init(1);
@@ -79,4 +82,40 @@ test "producer_is_deterministic: the order of the uquery output does not change 
         d.* = (try fb.writeBase(t.allocator, s.store(), B.space, 1, &g)).digest;
     }
     try t.expectEqualSlices(u8, &digests[0], &digests[1]);
+}
+
+test "producer_is_deterministic: the order of a list changes the `attrs` table alone, whose node rows keep it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, B.subset, .{});
+    const other = try std.json.Stringify.valueAlloc(a, try reversed(a, parsed, true), .{});
+
+    var x = try B.Tmp.init(1);
+    defer x.deinit();
+    var g0 = try B.build(t.allocator, B.subset, x.repo);
+    defer g0.deinit();
+    var g1 = try B.build(t.allocator, other, x.repo);
+    defer g1.deinit();
+    // The other four tables hold sets (each list sorted), so the order of the uquery output's lists changes none of their bytes.
+    for ([_]gt.Id{ .edges, .edges_rev, .files, .targets }) |id| {
+        const r0 = g0.of(id);
+        const r1 = g1.of(id);
+        try t.expectEqual(r0.len, r1.len);
+        for (r0, r1) |p, q| {
+            try t.expectEqualSlices(u8, p.key, q.key);
+            try t.expectEqualSlices(u8, p.value, q.value);
+        }
+    }
+    // A node row keeps a target's dependencies and its attributes' lists in their order: the reversed ones are other rows.
+    const n0 = g0.of(.attrs);
+    const n1 = g1.of(.attrs);
+    try t.expectEqual(n0.len, n1.len);
+    var differ: usize = 0;
+    for (n0, n1) |p, q| {
+        try t.expectEqualSlices(u8, p.key, q.key);
+        if (!std.mem.eql(u8, p.value, q.value)) differ += 1;
+    }
+    // Every target of the input with a list of two or more items not read the same backwards.
+    try t.expectEqual(@as(usize, 6), differ);
 }

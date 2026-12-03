@@ -9,7 +9,7 @@ newest first, a head pointer that names the newest trunk, and a reader that answ
 ([docs/manifest-and-head.md](docs/manifest-and-head.md)). Leveled compaction merges the tables of one level into the next and writes a
 manifest for the same trunk that names them, deleting nothing ([docs/compaction.md](docs/compaction.md)).
 
-A repository's build graph is kept in it as four tables, `targets`, `edges`, `edges_rev` and `files`, whose first producer reads Buck2's graph
+A repository's build graph is kept in it as five tables, `attrs`, `targets`, `edges`, `edges_rev` and `files`, whose first producer reads Buck2's graph
 of one commit and whose verifier compares them with Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)).
 
 The modules are `//graphstore:table` (`table.zig`), `//graphstore:graph` (`graph.zig`, which re-exports `table`) and
@@ -30,6 +30,7 @@ A program in another language, such as Mojo, reads and writes a graph through th
 | `reader.zig` | `GraphReader`: `open` at the head, a cached head or a manifest digest; `get` and `scan` over a table name's layers, newest first, tombstones hiding older rows |
 | `compact.zig` | leveled compaction ([docs/compaction.md](docs/compaction.md)): `plan` (pure: the trigger and the tables that go in), `jobText` and `jobId`, `run` (the merge, output tables written create-only), `replacementTables`, the result object, `compact` (all of it for one manifest) and `jobSpec` (the job, as a value) |
 | `graph_tables.zig` | the build graph tables' keys and value bytes: `edgeKey`, `encodeTarget`/`decodeTarget`, `encodeEdge`/`decodeEdge`, `encodeFile`/`decodeFile`, the extension-to-language table, `dump` |
+| `attrs_table.zig` | the `attrs` table's rows: `key`, `encodeNode`/`decodeNode` (a target's build file, dependencies, tests, inputs, oncall, tree modifiers and attributes) and `encodePackage`/`decodePackage` (a package's target names), the tagged `Value` tree, `max_depth` |
 | `from_buck2.zig` | the producer: `build` (a uquery output and a checkout to sorted rows; `HashCollision` on two names with one h64), `writeBase`, `writeDelta` (changed rows and tombstones on a base manifest) |
 | `verify.zig` | the verifier: Buck2's multi-query answers (`parseAnswers`) against deps, rdeps and owner read from the tables (`verify`), on a fixed `sample` |
 | `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
@@ -106,11 +107,13 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:producer_is_deterministic` | the same uquery output and checkout give the same tables and manifest bytes, whatever the order of the JSON object |
 | `:deps_rdeps_owner_match_uquery` | deps, rdeps and owner read from the tables equal Buck2's answers for the pinned input, at a base and through a delta; a missing reverse edge, a swapped edge and a wrong owner are each found |
 | `:delta_layered_equals_scratch` | a base plus a delta reads as a base built from scratch at the later trunk; a delta with no change writes no table; from and to the empty graph |
-| `:removed_target_has_tombstone_and_reads_missing` | a target gone at the later trunk has tombstones in all four tables and reads as missing there, and as present at the base |
+| `:removed_target_has_tombstone_and_reads_missing` | a target gone at the later trunk has tombstones in all five tables and reads as missing there, and as present at the base |
 | `:unknown_uquery_attribute_ignored` | attributes that hold no source path of the target change no byte of the tables; a new one that does adds the path |
 | `:h64_collision_fails_the_write` | two labels, or two paths, with one h64 fail with `HashCollision`, naming both |
 | `:uquery_refusals` | uquery output the producer cannot read is refused by name, with what it refused |
 | `:graph_table_rows` | the exact bytes of each row, the refusal of an unknown version or a cut row, labels, source paths and the state of a path in the checkout |
+| `:attrs_table_rows` | the exact bytes of a node row and a package row, every tag of a value, zigzag integers; every cut, tag, flag, count, version and depth refusal by name; an allocation failure at each allocation of a decode |
+| `:attrs_from_uquery` | the `attrs` rows built from uquery JSON: selects, concatenations and select failures, objects that only look like them, numbers, labels of `tests`, oncall, tree modifiers, build file, dependencies in order, inputs, package rows |
 | `:graph_command` | the command's output, usage errors and failures, a fake Buck2 for `check`, and the real runner against busybox |
 | `:graph_compact_command` | `graph compact`'s output for a compaction that runs, one reused and one with no trigger; the head as the default manifest; every usage error by name; a library failure by its name |
 | `:buck2_graph_errors_propagate` | an allocation, store or writer failure at each point of the producer and the verifier reaches the caller as that error |

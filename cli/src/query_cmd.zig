@@ -1,0 +1,107 @@
+//! The query commands `deps`, `rdeps`, `owners`, `targets` and `uquery` (the engine's `query` module, engine/query/command.zig): this file
+//! opens the object store the graph is read from, and hands it to the command. The store is named by `--store DIR` (a directory store,
+//! opened under the context's directory) or by `--endpoint URL --bucket NAME` (an S3 front, over HTTP); exactly one of the two is given.
+//! Requests to the front are signed when `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are both set (with `AWS_REGION` when it is set),
+//! and go anonymous otherwise. Every other argument is the command's own.
+
+const std = @import("std");
+const bg = @import("buck2_graph");
+const command = @import("query").command;
+const Allocator = std.mem.Allocator;
+
+pub const exit_fail = command.exit_fail;
+pub const exit_usage = command.exit_usage;
+
+pub const Io = struct {
+    gpa: Allocator,
+    /// The directory a relative `--store` is under, and the root of the repository the command reads relative paths from.
+    dir: std.fs.Dir,
+    out: *std.Io.Writer,
+    err: *std.Io.Writer,
+};
+
+/// Looks up an environment variable: null when it is not set.
+pub const Env = *const fn (name: []const u8) ?[]const u8;
+
+/// The environment of this process.
+pub fn processEnv(name: []const u8) ?[]const u8 {
+    return std.posix.getenv(name);
+}
+
+/// Runs command `verb` (one of `command.verbs`) with its arguments, the store flags among them, in this process's environment.
+pub fn run(io: Io, verb: []const u8, argv: []const []const u8) u8 {
+    return runWith(io, processEnv, verb, argv);
+}
+
+fn say(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) void {
+    io.err.print("buildrules: {s}: ", .{verb}) catch {};
+    io.err.print(fmt ++ "\n", args) catch {};
+}
+
+fn fail(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) u8 {
+    say(io, verb, fmt, args);
+    return exit_fail;
+}
+
+fn usage(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) u8 {
+    say(io, verb, fmt, args);
+    io.err.writeAll(command.usage_text) catch {};
+    return exit_usage;
+}
+
+/// The store flags of an argument list, and the arguments that are the command's.
+const Split = struct {
+    rest: std.ArrayList([]const u8) = .empty,
+    store: ?[]const u8 = null,
+    endpoint: ?[]const u8 = null,
+    bucket: ?[]const u8 = null,
+};
+
+/// `run` with the environment `env`.
+pub fn runWith(io: Io, env: Env, verb: []const u8, argv: []const []const u8) u8 {
+    const root = io.dir.realpathAlloc(io.gpa, ".") catch |e| return fail(io, verb, "cannot resolve the root of the repository: {s}", .{@errorName(e)});
+    defer io.gpa.free(root);
+    var split: Split = .{};
+    defer split.rest.deinit(io.gpa);
+    const slots = [_]struct { []const u8, *?[]const u8 }{
+        .{ "--store", &split.store },
+        .{ "--endpoint", &split.endpoint },
+        .{ "--bucket", &split.bucket },
+    };
+    var i: usize = 0;
+    args: while (i < argv.len) : (i += 1) {
+        for (slots) |s| {
+            if (!std.mem.eql(u8, argv[i], s[0])) continue;
+            if (i + 1 == argv.len) return usage(io, verb, "{s} needs a value", .{s[0]});
+            if (s[1].* != null) return usage(io, verb, "{s} given twice", .{s[0]});
+            i += 1;
+            s[1].* = argv[i];
+            continue :args;
+        }
+        split.rest.append(io.gpa, argv[i]) catch return fail(io, verb, "out of memory", .{});
+    }
+
+    if (split.store != null and (split.endpoint != null or split.bucket != null))
+        return usage(io, verb, "--store and --endpoint name two stores: give one", .{});
+    if (split.store) |path| {
+        var dir = io.dir.openDir(path, .{}) catch |e| return fail(io, verb, "cannot open the store {s}: {s}", .{ path, @errorName(e) });
+        defer dir.close();
+        var ds = bg.graph.DirStore.init(io.gpa, dir);
+        return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = ds.store(), .project_root = root }, verb, split.rest.items);
+    }
+    const endpoint = split.endpoint orelse return usage(io, verb, "give the store: --store DIR, or --endpoint URL --bucket NAME", .{});
+    const bucket = split.bucket orelse return usage(io, verb, "--endpoint needs --bucket", .{});
+    var http = bg.graph.HttpStore.init(io.gpa, .{ .endpoint = endpoint, .bucket = bucket, .credentials = credentials(env) }) catch |e|
+        return fail(io, verb, "cannot use the store {s}: {s}", .{ endpoint, @errorName(e) });
+    defer http.deinit();
+    return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = http.store(), .project_root = root }, verb, split.rest.items);
+}
+
+/// The credentials of the environment: null unless both the key id and the secret are set.
+fn credentials(env: Env) ?bg.graph.http_store.Credentials {
+    const id = env("AWS_ACCESS_KEY_ID") orelse return null;
+    const secret = env("AWS_SECRET_ACCESS_KEY") orelse return null;
+    var c: bg.graph.http_store.Credentials = .{ .access_key_id = id, .secret_access_key = secret };
+    if (env("AWS_REGION")) |region| c.region = region;
+    return c;
+}

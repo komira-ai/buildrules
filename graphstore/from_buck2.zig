@@ -1,9 +1,15 @@
 //! The first producer of the build graph tables (docs/build-graph-tables.md): Buck2's graph of one commit, read from the output of
-//! `buck2 uquery '//...' --output-all-attributes --json`, written as the four tables of graph_tables.zig, a manifest and the head.
+//! `buck2 uquery '//...' --output-all-attributes --json`, written as the five tables of graph_tables.zig, a manifest and the head.
 //!
-//! `build` turns the uquery output into the rows of the four tables, sorted by key: one `targets` row per target of the graph's cell, one
-//! `edges` and one `edges_rev` row per entry of a target's `buck.deps`, and one `files` row per source file a target names (its digest read
-//! from the checkout). It refuses two different labels or paths with one h64 (`error.HashCollision`): a key names one thing.
+//! `build` turns the uquery output into the rows of the five tables, sorted by key: one `targets` row per target of the graph's cell, one
+//! `edges` and one `edges_rev` row per entry of a target's `buck.deps`, one `files` row per source file a target names (its digest read
+//! from the checkout), and in `attrs` one node row per target and one package row per package (attrs_table.zig). It refuses two different
+//! labels, paths or packages with one h64 (`error.HashCollision`): a key names one thing.
+//!
+//! What a node row holds that the uquery output does not order or does not give: the rule's attributes are sorted by name and the keys of a
+//! dict or a select by their bytes (a JSON object's members have no order); a package's targets are sorted by name; the kinds of the
+//! dependencies are not known (Buck2's output names `buck.deps` alone), so the row has none; a number that is not an integer (no Buck2
+//! attribute holds one) is kept as its text; with no `buck.package` string the build file is `BUCK`. A list keeps its order.
 //!
 //! `writeBase` writes the rows as one base set (a table per name) for trunk N; `writeDelta` reads the graph of a base manifest and writes only
 //! the rows that changed, with a tombstone for each row that is gone, as a delta on it for a later trunk. Both write the manifest and move the
@@ -18,6 +24,7 @@ const mf = @import("manifest.zig");
 const hd = @import("head.zig");
 const R = @import("reader.zig");
 const gt = @import("graph_tables.zig");
+const at = @import("attrs_table.zig");
 const Bulk = @import("bulk.zig").Bulk;
 
 pub const Options = struct {
@@ -31,7 +38,8 @@ pub const Options = struct {
 /// What the producer refuses, by name. `BadUquery`: the input is not JSON, not an object of targets, or a target's attributes are not an
 /// object or its `buck.deps` holds something other than strings. `BadLabel`: a label without `//` or `:`. `MissingAttribute`: a target with no
 /// `buck.type` string or no `buck.deps` list. `HashCollision`: two labels, or two paths, with one h64. `TrunkOrder`: a delta whose trunk is not
-/// the one after its base's (the head moves one trunk at a time). `BaseSchema`: a base manifest that does not list the four tables at version 1.
+/// the one after its base's (the head moves one trunk at a time). `BaseSchema`: a base manifest that does not list `targets`, `edges`,
+/// `edges_rev` and `files` at version 1, or lists `attrs` at another version (a base written before `attrs` was added does not list it).
 pub const Error = error{ BadUquery, BadLabel, MissingAttribute, HashCollision, TrunkOrder, BaseSchema };
 
 /// What a refusal names (a label, an attribute, the two names of a collision), for the message.
@@ -116,6 +124,119 @@ fn sortUnique(items: [][]const u8) [][]const u8 {
     return items[0..n];
 }
 
+/// The value of an attribute as Buck2's JSON gives it (`CoercedAttr::to_json`, engine/query output.zig): `null`, a boolean, an integer, a
+/// string, a list, an object (a dict, its keys sorted), or the objects Buck2 writes for a select (`{"__type":"selector","entries":{...}}`,
+/// `DEFAULT` its default), a concatenation (`{"__type":"concat","items":[...]}`) and a failed or incompatible select
+/// (`{"__type":"select_fail","message":...}`). A number that is not an integer is kept as its text.
+fn valueOf(a: Allocator, v: std.json.Value) Allocator.Error!at.Value {
+    return switch (v) {
+        .null => .none,
+        .bool => |b| .{ .bool = b },
+        .integer => |n| .{ .int = n },
+        .float => |f| .{ .string = try std.fmt.allocPrint(a, "{d}", .{f}) },
+        .number_string, .string => |s| .{ .string = s },
+        .array => |arr| .{ .list = try valuesOf(a, arr.items) },
+        .object => |o| try special(a, o) orelse .{ .dict = try dictOf(a, o) },
+    };
+}
+
+fn valuesOf(a: Allocator, items: []const std.json.Value) Allocator.Error![]const at.Value {
+    const out = try a.alloc(at.Value, items.len);
+    for (items, out) |x, *y| y.* = try valueOf(a, x);
+    return out;
+}
+
+/// The keys of `o`, sorted.
+fn sortedKeys(a: Allocator, o: std.json.ObjectMap) Allocator.Error![][]const u8 {
+    const ks = try a.dupe([]const u8, o.keys());
+    std.mem.sort([]const u8, ks, {}, lessStr);
+    return ks;
+}
+
+fn dictOf(a: Allocator, o: std.json.ObjectMap) Allocator.Error![]const at.Entry {
+    const ks = try sortedKeys(a, o);
+    const out = try a.alloc(at.Entry, ks.len);
+    for (ks, out) |k, *e| e.* = .{ .key = .{ .string = k }, .value = try valueOf(a, o.get(k).?) };
+    return out;
+}
+
+/// The select, concatenation or select failure `o` is, or null when it is none of them (a dict).
+fn special(a: Allocator, o: std.json.ObjectMap) Allocator.Error!?at.Value {
+    const ty = o.get("__type") orelse return null;
+    if (ty != .string or o.count() != 2) return null;
+    if (std.mem.eql(u8, ty.string, "selector")) {
+        const entries = o.get("entries") orelse return null;
+        if (entries != .object) return null;
+        var conds: std.ArrayList(at.Condition) = .empty;
+        var default: ?*const at.Value = null;
+        for (try sortedKeys(a, entries.object)) |k| {
+            const x = try valueOf(a, entries.object.get(k).?);
+            if (std.mem.eql(u8, k, "DEFAULT")) {
+                const d = try a.create(at.Value);
+                d.* = x;
+                default = d;
+            } else try conds.append(a, .{ .key = k, .value = x });
+        }
+        return .{ .select = .{ .entries = conds.items, .default = default } };
+    }
+    if (std.mem.eql(u8, ty.string, "concat")) {
+        const items = o.get("items") orelse return null;
+        if (items != .array) return null;
+        return .{ .concat = try valuesOf(a, items.array.items) };
+    }
+    const fail = std.mem.eql(u8, ty.string, "select_fail");
+    if (!fail and !std.mem.eql(u8, ty.string, "select_incompatible")) return null;
+    const m = o.get("message") orelse return null;
+    if (m != .string) return null;
+    return if (fail) .{ .select_fail = m.string } else .{ .select_incompatible = m.string };
+}
+
+/// The labels among the strings of the list `v` (none when `v` is not a list).
+fn labelsOf(a: Allocator, v: ?std.json.Value) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const list = v orelse return out.items;
+    if (list != .array) return out.items;
+    for (list.array.items) |x| {
+        if (x == .string and parseLabel(x.string) != null) try out.append(a, x.string);
+    }
+    return out.items;
+}
+
+/// The name of the build file `buck.package` names (`cell//dir/BUCK`), or `BUCK` when there is no such string.
+fn buildfileOf(v: ?std.json.Value) []const u8 {
+    const p = v orelse return "BUCK";
+    if (p != .string) return "BUCK";
+    const i = std.mem.lastIndexOfScalar(u8, p.string, '/') orelse return "BUCK";
+    return p.string[i + 1 ..];
+}
+
+/// The node row of the target `label` (`l` its parts) with attributes `o`, dependencies `deps` in their order and source files `srcs`
+/// (paths from the repository root, which is the root of its cell).
+fn nodeOf(a: Allocator, label: []const u8, l: Label, o: std.json.ObjectMap, deps: []const []const u8, srcs: []const []const u8) Allocator.Error!at.Node {
+    const inputs = try a.alloc([]const u8, srcs.len);
+    for (srcs, inputs) |p, *i| i.* = try std.mem.concat(a, u8, &.{ l.cell, "//", p });
+    const oncall = o.get("buck.oncall") orelse .null;
+    const modifiers = o.get("buck.tree_modifiers") orelse .null;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (o.keys()) |k| {
+        if (!std.mem.startsWith(u8, k, "buck.")) try names.append(a, k);
+    }
+    std.mem.sort([]const u8, names.items, {}, lessStr);
+    const attrs = try a.alloc(at.Attr, names.items.len);
+    for (names.items, attrs) |k, *x| x.* = .{ .name = k, .value = try valueOf(a, o.get(k).?) };
+    return .{
+        .label = label,
+        .buildfile = buildfileOf(o.get("buck.package")),
+        .deps = deps,
+        .configuration_deps = try labelsOf(a, o.get("buck.configuration_deps")),
+        .tests = try labelsOf(a, o.get("tests")),
+        .inputs = inputs,
+        .oncall = if (oncall == .string) oncall.string else null,
+        .tree_modifiers = if (modifiers == .null) null else try valueOf(a, modifiers),
+        .attrs = attrs,
+    };
+}
+
 /// The h64 of every name seen, so two names with one h64 are found.
 const Names = struct {
     map: std.AutoHashMapUnmanaged(gt.H64, []const u8) = .empty,
@@ -134,7 +255,7 @@ const Names = struct {
     }
 };
 
-/// The rows of the four tables, sorted by key, in the arena.
+/// The rows of the five tables, sorted by key, in the arena.
 pub const Graph = struct {
     arena: Bulk,
     rows: [names_len][]table.Entry,
@@ -185,6 +306,9 @@ pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, 
     }
 
     var targets: std.ArrayList(gt.Target) = .empty;
+    var nodes: std.ArrayList(at.Node) = .empty;
+    // `cell//package` -> the names of its targets, in the order met (sorted below).
+    var packages: std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)) = .empty;
     // Path -> the targets that name it, in the order met (sorted below).
     var owners: std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)) = .empty;
     for (root.object.keys(), root.object.values()) |label, attrs| {
@@ -223,8 +347,14 @@ pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, 
         for (attrs.object.keys(), attrs.object.values()) |name, v| {
             if (!skipAttribute(name)) try collectSources(a, &srcs, l, v);
         }
+        const ordered = try a.dupe([]const u8, deps);
         const t = gt.Target{ .label = label, .kind = kind.string, .deps = sortUnique(deps), .srcs = sortUnique(srcs.items) };
         try targets.append(a, t);
+        try nodes.append(a, try nodeOf(a, label, l, attrs.object, ordered, t.srcs));
+        const pkg = label[0 .. label.len - l.name.len - 1];
+        const in = try packages.getOrPut(a, pkg);
+        if (!in.found_existing) in.value_ptr.* = .empty;
+        try in.value_ptr.append(a, l.name);
         for (t.srcs) |p| {
             const gop = try owners.getOrPut(a, p);
             if (!gop.found_existing) gop.value_ptr.* = .empty;
@@ -234,14 +364,22 @@ pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, 
 
     var rows: [Graph.names_len]std.ArrayList(table.Entry) = @splat(.empty);
     var labels: Names = .{};
-    for (targets.items) |t| {
+    for (targets.items, nodes.items) |t, n| {
         const h = try labels.add(a, opts.hash, t.label, "labels", problem);
         try rows[@intFromEnum(gt.Id.targets)].append(a, .{ .key = try a.dupe(u8, &h), .value = try gt.encodeTarget(a, t) });
+        try rows[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.node_row, h)), .value = try at.encodeNode(a, n) });
         for (t.deps) |d| {
             const dh = try labels.add(a, opts.hash, d, "labels", problem);
             try rows[@intFromEnum(gt.Id.edges)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, h, dh)), .value = try gt.encodeEdge(a, d) });
             try rows[@intFromEnum(gt.Id.edges_rev)].append(a, .{ .key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, dh, h)), .value = try gt.encodeEdge(a, t.label) });
         }
+    }
+    var dirs: Names = .{};
+    for (packages.keys(), packages.values()) |pkg, *names| {
+        const h = try dirs.add(a, opts.hash, pkg, "packages", problem);
+        const sep = std.mem.indexOf(u8, pkg, "//").?;
+        const p = at.Package{ .cell = pkg[0..sep], .path = pkg[sep + 2 ..], .names = sortUnique(names.items) };
+        try rows[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.package_row, h)), .value = try at.encodePackage(a, p) });
     }
     var paths: Names = .{};
     for (owners.keys(), owners.values()) |p, *by| {
@@ -301,7 +439,7 @@ fn putTable(gpa: Allocator, a: Allocator, store: os.ObjectStore, name: []const u
 pub const base_level: u32 = 1;
 pub const delta_level: u32 = 0;
 
-/// Writes the four tables of `g` as one base set for `trunk` (a table that would be empty is not written), the manifest (no parent), and moves
+/// Writes the five tables of `g` as one base set for `trunk` (a table that would be empty is not written), the manifest (no parent), and moves
 /// the head of `space` to it (head.zig `advance`).
 pub fn writeBase(gpa: Allocator, store: os.ObjectStore, space: []const u8, trunk: u64, g: *const Graph) anyerror!Written {
     var arena = Bulk.init(gpa);
@@ -378,13 +516,17 @@ pub fn writeDelta(gpa: Allocator, store: os.ObjectStore, space: []const u8, trun
     defer r.deinit();
     const bm = r.manifest();
     for (gt.schema) |s| {
-        if (mf.schemaVersion(bm, s.table) != s.version) return error.BaseSchema;
+        const v = mf.schemaVersion(bm, s.table);
+        if (v == null and std.mem.eql(u8, s.table, gt.optional)) continue;
+        if (v != s.version) return error.BaseSchema;
     }
     if (trunk != bm.trunk + 1) return error.TrunkOrder;
     var refs: std.ArrayList(mf.TableRef) = .empty;
     var out = Written{ .digest = undefined, .counts = @splat(.{}) };
     for (gt.names, g.rows, &out.counts) |name, rows, *c| {
-        const changed = try diff(a, try readAll(a, &r, name), rows, c);
+        // A base written before `attrs` was added has no rows of it: every row is new.
+        const old: []const table.Entry = if (mf.schemaVersion(bm, name) == null) &.{} else try readAll(a, &r, name);
+        const changed = try diff(a, old, rows, c);
         if (changed.len == 0) continue;
         try refs.append(a, try putTable(gpa, a, store, name, .delta, delta_level, changed));
     }

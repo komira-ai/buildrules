@@ -27,11 +27,12 @@ zig_module(
 )
 
 # The modules every program of the CLI is built with: the version, the build graph tables and their `buildrules graph` command
-# (graphstore/README.md), and the committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes
-# and the `:table` check of the rules compares.
+# (graphstore/README.md), the query commands over those tables (the engine's `query` module: deps, rdeps, owners, targets, uquery), and the
+# committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes and the `:table` check of the rules compares.
 _DEPS = [
     ":buildrules_version",
     "//graphstore:buck2_graph",
+    "//engine/query:query",
     "//rules/mojo:mojo_graph_norm",
 ]
 
@@ -97,6 +98,7 @@ _TESTS = [
     "mopm_pins",
     "pins_toml",
     "npm_cmd",
+    "query_cmd",
     "rust_project",
     "sources",
     "sync_check",
