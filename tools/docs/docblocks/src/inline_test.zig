@@ -393,4 +393,6 @@ test "every allocation that fails is returned as OutOfMemory" {
     try everyAllocationFails(inl.percentDecode, "a%zz%20b", "a%zz b");
     try everyAllocationFails(inl.shown, "a\xffb\xc3", "a\u{FFFD}b\u{FFFD}");
     try everyAllocationFails(inl.shown, "\xc3\xa9\xff", "\xc3\xa9\u{FFFD}");
+    // An invalid first byte: the replacement character is the first thing written, so its append is the one that allocates.
+    try everyAllocationFails(inl.shown, "\xffa", "\u{FFFD}a");
 }

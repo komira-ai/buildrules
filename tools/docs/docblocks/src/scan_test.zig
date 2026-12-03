@@ -316,13 +316,14 @@ test "a page that reaches every allocation reads the same whole" {
 }
 
 /// Reads `page` with the n-th allocation failing, for every n until the read succeeds: each failure is returned as OutOfMemory, and the
-/// read that succeeds gives `want`.
+/// read that succeeds gives `want`. No allocation may grow in place (`resize_fail_index = 0`: the arena would extend its last allocation
+/// without a new one), so each time a list grows it allocates, and that allocation is one the loop fails.
 fn everyAllocationFails(page: []const u8, want: []const u8) !void {
     var n: usize = 0;
     while (true) : (n += 1) {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = 0 });
         if (scan.read(failing.allocator(), page)) |p| {
             try t.expectEqualStrings(want, try render(arena.allocator(), p));
             return;
@@ -341,4 +342,7 @@ test "every allocation that fails is returned as OutOfMemory" {
     try everyAllocationFails("x\n***\n", "");
     try everyAllocationFails("x\n- y\n", "");
     try everyAllocationFails("- y\n", "");
+    // A paragraph long enough that its list of lines grows past its first capacity, and a bare link that is the page's first link.
+    try everyAllocationFails("a\nb\nc\nd\ne\nf\ng\nh\ni\n", "");
+    try everyAllocationFails("https://example.com/x\n", "l 1 bare https://example.com/x\n");
 }
