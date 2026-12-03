@@ -1,0 +1,22 @@
+# The upstream parser test data this repository does not run, one row each: the file (its path under data/; - for a file pinned in
+# data/PINS.tsv but not copied), the upstream line that uses it (repository path:line at the pinned commit), and why. Nothing is left out
+# silently: //starlark/conformance:syntax_unit fails when a corpus file pinned with - has no row here, or a row names no such file.
+# The corpus files below are not copied because the repository's scrub check (tools/scrub) refuses a byte of them (the rule in brackets);
+# copying them byte for byte or not at all are the only choices, and editing them is not one.
+# file	upstream	reason
+-	starlark_syntax/src/syntax/testcases.rs:61	parse/cc.star: not copied; scrub [date before the cutoff] (an image digest's comment)
+-	starlark_syntax/src/syntax/testcases.rs:65	parse/cm.star: not copied; scrub [date before the cutoff] (a library version)
+-	starlark_syntax/src/syntax/testcases.rs:69	parse/config.star: not copied; scrub [email address] (a list of people's addresses)
+-	starlark_syntax/src/syntax/testcases.rs:72	parse/csharp.star: not copied; scrub [IPv4 address, date before the cutoff] (a version and a commit id in URLs)
+-	starlark_syntax/src/syntax/testcases.rs:102	parse/go.star: not copied; scrub [date before the cutoff] (an image digest's comment)
+-	starlark_syntax/src/syntax/testcases.rs:124	parse/jenkins_node.star: not copied; scrub [home path] (a default argument)
+-	starlark_syntax/src/syntax/testcases.rs:126	parse/jetty.star: not copied; scrub [date before the cutoff] (an image digest's comment)
+-	starlark_syntax/src/syntax/testcases.rs:127	parse/jgit.star: not copied; scrub [home path] (a comment)
+-	starlark_syntax/src/syntax/testcases.rs:157	parse/plugins.star: not copied; scrub [IPv4 address] (version strings of four numbers)
+-	starlark_syntax/src/syntax/testcases.rs:168	parse/python.star: not copied; scrub [date before the cutoff] (an image digest's comment)
+-	starlark_syntax/src/syntax/testcases.rs:169	parse/redirects.star: not copied; scrub [date before the cutoff] (blog post paths)
+-	starlark_syntax/src/syntax/testcases.rs:171	parse/repositories.star: not copied; scrub [date before the cutoff] (a comment)
+-	starlark_syntax/src/syntax/testcases.rs:196	parse/vars.star: not copied; scrub [email address] (mailing list addresses)
+-	starlark_syntax/src/syntax/testcases.rs:197	parse/version.star: not copied; scrub [date before the cutoff] (a version)
+-	starlark_syntax/src/syntax/testcases.rs:203	parse/workspace.star: not copied; scrub [date before the cutoff] (artifact versions)
+fstring/undeclared_variable.err.golden.md	starlark/src/tests/fstring.rs:354	a resolver error (`Variable ... not found`), not a parse error: the evaluator's golden, not run by the golden driver

@@ -8,7 +8,8 @@
 //!             symlink: target_len uvarint  target
 //!
 //! with the children strictly sorted by name, bytewise, and every varint in its shortest form, so one directory has one encoding. `parse`
-//! reads one record and refuses whatever is not that canonical form. A parsed record borrows its names and targets from the bytes.
+//! reads one record and refuses whatever is not that canonical form. A parsed record borrows its names and targets from the bytes. `encode`
+//! writes a record in that form and refuses a record it cannot write so, so the bytes it writes are bytes `parse` reads back.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -129,6 +130,92 @@ pub fn parse(arena: Allocator, bytes: []const u8) (ParseError || Allocator.Error
     }
     return .{ .mode = mode, .children = children.items };
 }
+
+/// Why a record cannot be written in the canonical form: `UnsupportedName`, `NotUtf8` (a name or a target) and `Unsorted`, as `parse`
+/// names them. `Fault.at` is the index of the child refused.
+pub const EncodeError = error{ UnsupportedName, NotUtf8, Unsorted };
+
+/// The child an `EncodeError` refused.
+pub const Fault = struct { at: usize = 0 };
+
+/// The canonical bytes of `r`, allocated from `a`. A child whose name is not a valid name or not UTF-8, a link whose target is not UTF-8,
+/// and a child whose name does not sort after the name before it are refused, with `fault.at` the index of the first such child.
+pub fn encode(a: Allocator, r: Record, fault: *Fault) (EncodeError || Allocator.Error)![]u8 {
+    for (r.children, 0..) |c, i| {
+        fault.at = i;
+        if (!std.unicode.utf8ValidateSlice(c.name())) return error.NotUtf8;
+        if (!isValidName(c.name())) return error.UnsupportedName;
+        if (c == .symlink and !std.unicode.utf8ValidateSlice(c.symlink.target)) return error.NotUtf8;
+        if (i > 0 and std.mem.order(u8, r.children[i - 1].name(), c.name()) != .lt) return error.Unsorted;
+    }
+    var len: usize = 4 + 1 + 2 + uvarintLen(r.children.len);
+    for (r.children) |c| {
+        len += 1 + uvarintLen(c.name().len) + c.name().len;
+        len += switch (c) {
+            .file => |f| 2 + uvarintLen(f.size) + 32,
+            .dir => 32,
+            .symlink => |l| uvarintLen(l.target.len) + l.target.len,
+        };
+    }
+    var w: Writer = .{ .out = try a.alloc(u8, len) };
+    w.put("TSTR\x01");
+    w.mode(r.mode);
+    w.uvarint(r.children.len);
+    for (r.children) |c| switch (c) {
+        .file => |f| {
+            w.text(1, f.name);
+            w.mode(f.mode);
+            w.uvarint(f.size);
+            w.put(&f.sha256);
+        },
+        .dir => |d| {
+            w.text(2, d.name);
+            w.put(&d.digest);
+        },
+        .symlink => |l| {
+            w.text(3, l.name);
+            w.uvarint(l.target.len);
+            w.put(l.target);
+        },
+    };
+    return w.out;
+}
+
+/// The bytes of `value` in its shortest varint form.
+fn uvarintLen(value: u64) usize {
+    return @max(1, (64 - @as(usize, @clz(value)) + 6) / 7);
+}
+
+/// A record being written into bytes of its exact length.
+const Writer = struct {
+    out: []u8,
+    at: usize = 0,
+
+    fn put(w: *Writer, bytes: []const u8) void {
+        @memcpy(w.out[w.at..][0..bytes.len], bytes);
+        w.at += bytes.len;
+    }
+
+    fn mode(w: *Writer, m: Mode) void {
+        var b: [2]u8 = undefined;
+        std.mem.writeInt(u16, &b, m, .big);
+        w.put(&b);
+    }
+
+    /// `value` in its shortest varint form.
+    fn uvarint(w: *Writer, value: u64) void {
+        var v = value;
+        while (v >= 0x80) : (v >>= 7) w.put(&.{@as(u8, @truncate(v)) | 0x80});
+        w.put(&.{@as(u8, @truncate(v))});
+    }
+
+    /// A child's kind, then its name with its length.
+    fn text(w: *Writer, kind: u8, name: []const u8) void {
+        w.put(&.{kind});
+        w.uvarint(name.len);
+        w.put(name);
+    }
+};
 
 /// The unread rest of a record.
 const Reader = struct {

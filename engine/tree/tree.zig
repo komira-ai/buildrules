@@ -4,7 +4,7 @@
 //!
 //! - this file: `Tree` (read, list, stat, digest), what its calls answer (`Entry`, `Stat`, `Digest`), how a call fails (`Failure`,
 //!   `Class`, `Error`), and the digests a recording keeps of a listing and of a stat (`listingDigest`, `statDigest`).
-//! - dir_tree.zig: `DirTree`, a directory of this machine (the tests and the local runner).
+//! - dir_tree.zig: `DirTree`, a directory of this machine (the tests, the local runner and the capture of a working tree).
 //! - mem_tree.zig: `MemTree`, a map of paths to files, directories and symlinks (the tests).
 //! - recording.zig: `Recording`, a tree that keeps every path read, listed or stat-ed through it and the digest it saw.
 //! - glob.zig: `glob()` with Buck2's patterns over the files of one package.

@@ -1,0 +1,20 @@
+"""The `[graph]` of libraries made from outside their rules, by BXL (rules/graph/fallback.bzl): the way a rule that cannot be changed would get one, and what the
+sub-target is measured against (rules/graph/README.md, "The BXL fallback").
+
+`buck2 bxl //rules/graph:fallback.bxl:index -- --target //p:lib ...` prints, per library, the paths of its `public.syms` and its `graph.key`.
+"""
+
+load("@buildrules//rules/graph:fallback.bzl", "FALLBACK_TOOLS", "fallback_index", "fallback_tools")
+
+def _impl(ctx):
+    bxl_actions = ctx.bxl_actions(exec_deps = FALLBACK_TOOLS)
+    tools = fallback_tools(bxl_actions)
+    for label, syms, key in fallback_index(ctx, bxl_actions.actions, tools, ctx.cli_args.target):
+        ctx.output.print(str(label.raw_target()), ctx.output.ensure(syms).abs_path(), ctx.output.ensure(key).abs_path())
+
+index = bxl_main(
+    impl = _impl,
+    cli_args = {
+        "target": cli_args.list(cli_args.string(), doc = "A library to index; repeat the flag for more."),
+    },
+)
