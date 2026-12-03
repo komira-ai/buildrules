@@ -442,9 +442,8 @@ zig_bootstrap_exe_rule = rule(
 def _zig_shared_library_impl(ctx):
     zig = ctx.attrs.zig[DefaultInfo].default_outputs[0]
     check_target_triple(ctx.label, ctx.attrs.target)
-    # No script, no busybox: zig is run as the action's executable, its caches directories of the action's working directory (as
-    # zig_bootstrap_exe's).
-    env = {"ZIG_GLOBAL_CACHE_DIR": ".zig-cache/global", "ZIG_LOCAL_CACHE_DIR": ".zig-cache/local"}
+    # No script, no busybox: zig is run as the action's executable, its caches directories of the action's working directory, named by
+    # flags (no environment).
     out = ctx.actions.declare_output(ctx.attrs.soname)
     # The name a program records for the library: the ELF soname, or the Mach-O install name (found through the program's rpath).
     name_flag = ["-install_name", "@rpath/" + ctx.attrs.soname] if "-macos" in ctx.attrs.target else ["-fsoname=" + ctx.attrs.soname]
@@ -453,6 +452,10 @@ def _zig_shared_library_impl(ctx):
         cmd_args(
             cmd_args(zig, "/zig", delimiter = ""),
             "build-lib",
+            "--global-cache-dir",
+            ".zig-cache/global",
+            "--cache-dir",
+            ".zig-cache/local",
             "-dynamic",
             "-lc",
             "-O" + _zig_optimize(ctx),
@@ -464,7 +467,6 @@ def _zig_shared_library_impl(ctx):
             cmd_args(out.as_output(), format = "-femit-bin={}"),
             hidden = ctx.attrs.imports + passed,
         ),
-        env = env,
         category = "zig_shared_library",
     )
     return [DefaultInfo(default_output = out)]

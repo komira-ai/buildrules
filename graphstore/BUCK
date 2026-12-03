@@ -200,7 +200,7 @@ export_file(
 )
 
 # The C ABI as a shared library (docs/capi.md, declared by graphstore.h), welded to the C ABI's unit tests. Linux x86_64 with the glibc floor
-# of the repository's native libraries; macOS arm64 cross-built here, run on a Mac only.
+# of the repository's native libraries; macOS arm64 cross-built after the merge by the beta stage (ci/all.bzl says why no pull request builds it).
 [
     zig_shared_library(
         name = name,

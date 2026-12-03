@@ -11,7 +11,7 @@ first, tombstones hiding older rows. It reads; it writes nothing.
 | `capi.zig` | the exported functions, over `GraphReader`, `DirStore` and `HttpStore` |
 | `handles.zig` | the handle table |
 | `//graphstore:libgraphstore` | the shared library, linux x86_64 (glibc 2.34 floor), soname `libgraphstore.so` |
-| `//graphstore:libgraphstore_macos_arm64` | the same for macOS arm64, `libgraphstore.dylib` (install name `@rpath/libgraphstore.dylib`) |
+| `//graphstore:libgraphstore_macos_arm64` | the same for macOS arm64, `libgraphstore.dylib` (install name `@rpath/libgraphstore.dylib`); cross-built after the merge by the beta stage, not by a pull request |
 
 The library links libc and allocates with libc's allocator. Building it runs the unit tests of `capi.zig` first.
 

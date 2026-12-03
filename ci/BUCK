@@ -1339,7 +1339,6 @@ group(name = "all", deps = [
     "//graphstore:c_program_reads_golden_tables",
     "//graphstore:graph",
     "//graphstore:libgraphstore",
-    "//graphstore:libgraphstore_macos_arm64",
     "//graphstore:ownership_doc_example_runs",
     "//graphstore:table",
     "//site:test",
