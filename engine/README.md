@@ -81,6 +81,12 @@ builds to it): a directory of that name, or the files `farm.zig` and `farm_*.zig
 `//ci:engine_names_check` (`ci/engine_names_check.zig`, which holds the list of words) reads every file of `engine/` and fails with the file
 and the line of each word it finds outside those two directories.
 
+**Files are read through `tree`.** The engine reads a file of a repository only through a `Tree` (`engine/tree`): a directory, a tree in
+memory, or a recording of what was read, listed and stat-ed, which is the file part of what a stored result depends on. No Zig file under
+`engine/` names the parts of the standard library that reach the operating system's files (a member `fs`, `posix` or `os` of `std`, or
+`std.c`), except `engine/tree/dir_tree.zig`, the tree that is a directory, and the tests, which read their data from disk.
+`//ci:engine_names_check` names the file and the line of each.
+
 ## Running a module's tests
 
 On the farm, for one module (`<module>` is a name from the list above):

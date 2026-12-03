@@ -1529,9 +1529,10 @@ zig_test(
     },
 )
 
-# engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm
-# (engine/README.md): ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each.
-# Each rule is also tested against an inline text.
+# engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm, and no Zig
+# file of engine/ but its tests and engine/tree/dir_tree.zig names the parts of the standard library that reach files (engine/README.md):
+# ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. Each rule is
+# also tested against an inline text.
 zig_test(
     name = "engine_names_check",
     exec_compatible_with = LINUX_X86_64,
