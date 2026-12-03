@@ -3,7 +3,8 @@ public CI).
 
 Three things are held, each by reading what the build graph says and building nothing:
 
-  1. every target of a library rule (`LIBRARY_KINDS`, rules/graph/checks.bzl) in the closure of //ci:all and //ci:mojo analyses and has a `graph` sub-target;
+  1. every target of a library rule (`LIBRARY_KINDS`, rules/graph/checks.bzl) in the closure of //ci:all and //ci:mojo has a `graph` sub-target in each
+     configuration that analyses, and analyses in at least one (a Mojo library configured for a platform without an executor refuses in analysis by design);
   2. the action of each is one `graph_index` action whose command is only known flags, each with its value (`check_graph_command`); a rule that hands on the graph of another target
      (`FORWARDING`) has none of its own;
   3. each kind of library rule has one real example (`GRAPH_RULE_EXAMPLES`) with the sub-target, so a rule added to `LIBRARY_KINDS` without a library to show for it is red.
@@ -66,14 +67,14 @@ def _sub_target_names(ctx, node):
     return sorted(got.unwrap().providers()[DefaultInfo].sub_targets.keys()), None
 
 def _check_library(ctx, node, problems):
-    """The library `node`: it analyses, has `[graph]`, and runs one `graph_index` action with a command of known flags only (none when it hands on another's)."""
+    """The library `node`: it has `[graph]` and runs one `graph_index` action with a command of known flags only (none when it hands on another's). Returns why the node
+    does not analyse, or None when it does (and was checked)."""
     label = _name(node)
     kind = _kind(node)
     refuse = lambda why: problems.append(why)
     names, why = _sub_target_names(ctx, node)
     if names == None:
-        problems.append("{}: the {} library does not analyse, so its [graph] cannot be read: {}".format(label, kind, why))
-        return
+        return why
     check_library_graph(label, kind, names, refuse)
     actions = _graph_actions(ctx, node)
     want = 0 if kind in FORWARDING else 1
@@ -82,19 +83,34 @@ def _check_library(ctx, node, problems):
         return
     for action in actions:
         check_graph_command(label, _cmd_tokens(action), refuse)
+    return None
+
+def _check_configurations(ctx, nodes, problems):
+    """The configurations of one library: each that analyses is checked. A configuration may not analyse by design (a Mojo library configured for a platform this
+    machine has no executor for refuses in analysis); the library is a problem only when none of its configurations analyses, as its rule is the same in each."""
+    failures = []
+    for node in nodes:
+        why = _check_library(ctx, node, problems)
+        if why != None:
+            failures.append(why)
+    if len(failures) == len(nodes):
+        problems.append("{}: the {} library does not analyse in any configuration, so its [graph] cannot be read: {}".format(_name(nodes[0]), _kind(nodes[0]), failures[0]))
 
 def graph_problems(ctx):
     """Every way a library rule has no `[graph]`, or makes it by a command that does not name its inputs, or has no example: a list of strings, empty when all hold."""
     problems = []
     kinds = LIBRARY_KINDS.keys()
     found = {}
+    by_label = {}
     pattern = "kind('^({})$', {})".format("|".join(kinds), SCOPE)
     for node in ctx.cquery().eval(pattern):
         kind = _kind(node)
         if kind not in LIBRARY_KINDS or not is_library(kind, _attrs_the_kind_reads(node, kind)):
             continue
         found[kind] = found.get(kind, 0) + 1
-        _check_library(ctx, node, problems)
+        by_label.setdefault(_name(node), []).append(node)
+    for label in sorted(by_label.keys()):
+        _check_configurations(ctx, by_label[label], problems)
     for kind in kinds:
         if kind not in found:
             problems.append("no target of the library rule {} is in the closure of //ci:all and //ci:mojo: a rule of LIBRARY_KINDS with no library cannot be held to have a [graph]".format(kind))
@@ -111,7 +127,7 @@ def graph_problems(ctx):
         if _kind(node) != kind:
             problems.append("{}: the example of {} is a target of the rule {}".format(label, kind, _kind(node)))
             continue
-        _check_library(ctx, node, problems)
+        _check_configurations(ctx, [node], problems)
     for kind in kinds:
         if kind not in examples:
             problems.append("GRAPH_RULE_EXAMPLES (ci/graph.bzl) has no example of the library rule {}: name a real target of it".format(kind))
