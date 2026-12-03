@@ -21,7 +21,7 @@ here holds `fence.find` to those lists. A second test of the same name, in docsi
 `fence.find` to cmark-gfm itself (//third_party/cmark-gfm), the code blocks of the tree the site renders, over these pages and docsite's
 own fixture pages.
 
-Until then the pages were also read with markdown-it, which follows CommonMark 0.31. It finds the same blocks on every page but one: on
+The pages were also read with markdown-it, which follows CommonMark 0.31. It finds the same blocks on every page but one: on
 `20_tabs.md` it keeps the tab after a `>` as a tab, where cmark-gfm expands it to spaces (`  quoted tab`); the file follows cmark-gfm.
 
 ## What the pages cover

@@ -27,7 +27,9 @@ fn expectRender(page: []const u8, options: c_int, want: []const u8) !void {
 test "OPT_UNSAFE passes raw HTML through, and OPT_FOOTNOTES reads footnotes" {
     try expectRender("<!-- c -->\n", 0, "<!-- raw HTML omitted -->\n");
     try expectRender("<!-- c -->\n", cmark.OPT_UNSAFE, "<!-- c -->\n");
-    try expectRender("a[^1]\n\n[^1]: b\n", 0, "<p>a[^1]</p>\n");
+    // Without the option a footnote reference is text, and a definition is a link reference definition of the label `^1`.
+    try expectRender("a[^1]\n", 0, "<p>a[^1]</p>\n");
+    try expectRender("a[^1]\n\n[^1]: b\n", 0, "<p>a<a href=\"b\">^1</a></p>\n");
     try expectRender("a[^1]\n\n[^1]: b\n", cmark.OPT_FOOTNOTES, "<p>a<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" " ++
         "data-footnote-ref>1</a></sup></p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-1\">\n<p>b " ++
         "<a href=\"#fnref-1\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" " ++
@@ -38,7 +40,7 @@ test "the node types, events and fence accessors are the library's" {
     // One node of each type docsite tells apart, in the order a walk enters them.
     const parser = cmark.cmark_parser_new(cmark.OPT_UNSAFE);
     defer cmark.cmark_parser_free(parser);
-    const page = "# t\n\n<div></div>\n\n`c` ![i](j)\n\n~~~ sh x\nbody\n~~~\n\n    indented\n";
+    const page = "# t\n\n<div></div>\n\n`c` ![i](j)\n\n~~~ text x\nbody\n~~~\n\n    indented\n";
     cmark.cmark_parser_feed(parser, page.ptr, page.len);
     const doc = cmark.cmark_parser_finish(parser);
     defer cmark.cmark_node_free(doc);
@@ -71,7 +73,7 @@ test "the node types, events and fence accessors are the library's" {
         try t.expectEqual(@as(c_int, 3), length);
         try t.expectEqual(@as(u8, '~'), char);
         try t.expectEqual(@as(c_int, 7), cmark.cmark_node_get_start_line(node));
-        try t.expectEqualStrings("sh x", std.mem.span(cmark.cmark_node_get_fence_info(node)));
+        try t.expectEqualStrings("text x", std.mem.span(cmark.cmark_node_get_fence_info(node)));
         try t.expectEqualStrings("body\n", std.mem.span(cmark.cmark_node_get_literal(node)));
     }
     try t.expectEqual(@as(usize, 1), fences);

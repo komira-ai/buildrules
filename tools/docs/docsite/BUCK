@@ -24,7 +24,7 @@ zig_module(
     c_libs = ["//third_party/cmark-gfm:cmark-gfm"],
 )
 
-# the_library_linked_is_cmark_gfm_0_29_0_gfm_14, the options, node types, events and fence accessors as the library acts on them, and a
+# The library linked is the pinned cmark-gfm 0.29.0.gfm.14; the options, node types, events and fence accessors as the library acts on them, and a
 # raw HTML block made by hand.
 zig_test(
     name = "cmark_unit",

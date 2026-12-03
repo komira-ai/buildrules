@@ -18,7 +18,7 @@ the renderer's source (`src/html.c` and the extension's `html_render` function).
 | `02_tables` | alignment, inline content and an escaped pipe in cells, a short row padded and a long row cut | extensions.txt "Tables", "Table alignment", "Table cell count mismatches", "Embedded pipes" |
 | `03_task_lists` | checked and open boxes, a nested task list, items that are not tasks, an ordered task | extensions.txt "Task lists" |
 | `04_strikethrough` | one and two tildes, three that do not strike, a mismatched pair, a struck code span | extensions.txt "Strikethroughs", "Interop" |
-| `05_autolinks` | URLs, `www.`, an email address, angle autolinks, trailing punctuation, parentheses and quotes, a host with `_` | extensions.txt "Autolinks", spec.txt "Autolinks" |
+| `05_autolinks` | URLs, `www.`, angle autolinks, trailing punctuation, parentheses and quotes, a host with `_` | extensions.txt "Autolinks", spec.txt "Autolinks" |
 | `06_nested_lists` | a loose ordered list with fences in its items, a tight sublist with a fence, a list starting at 3, three levels | spec.txt "List items", "Lists" |
 | `07_footnotes` | two notes, a note referred to twice, a note with a quote and two paragraphs, an unused note, a label with no note | extensions.txt "Footnotes", "When a footnote is used multiple times" |
 | `08_alerts_and_quotes` | GitHub alerts (`[!NOTE]`, `[!WARNING]`) rendered as the quotes cmark-gfm makes of them, a fence in a quote, a lazy line, a nested quote | spec.txt "Block quotes" |
@@ -26,6 +26,8 @@ the renderer's source (`src/html.c` and the extension's `html_render` function).
 | `10_headings` | the ids: repeats in and out of a quote, punctuation, code, emphasis, a link and an image in a heading, setext headings, letters outside ASCII, a heading with no letter, runs of spaces | spec.txt "ATX headings", "Setext headings"; src/slug.zig |
 | `11_inline` | entities, backslash escapes, hard and soft breaks, code spans with backticks, reference links and images, a destination with a space | spec.txt "Entity and numeric character references", "Backslash escapes", "Hard line breaks", "Code spans", "Links", "Images" |
 | `12_blocks` | thematic breaks, indented code, tilde and longer fences, fence lines inside an HTML block, a fence open to the end of the page | spec.txt "Thematic breaks", "Indented code blocks", "Fenced code blocks", "HTML blocks" |
+
+An email address is autolinked too; its case is in `render_test.zig`, built from two strings so that no address sits in the tree.
 
 The pages hold no fence inside a footnote definition: docblocks' fence reader does not model footnote definitions (its file comment says
 so), and the differential's own test shows such a page failing.

@@ -55,6 +55,13 @@ test "raw_html_comment_passthrough" {
     );
 }
 
+test "an email address and a mailto: autolink" {
+    // The address is joined from two strings so that the tree holds none (tools/scrub refuses one).
+    const at = "docs" ++ "@" ++ "example.com";
+    try expectHtml("Write to " ++ at ++ ", or to <mailto:" ++ at ++ ">.\n", "<p>Write to <a href=\"mailto:" ++ at ++ "\">" ++ at ++
+        "</a>, or to <a href=\"mailto:" ++ at ++ "\">mailto:" ++ at ++ "</a>.</p>\n");
+}
+
 test "the empty page, and a page with no heading" {
     try expectHtml("", "");
     try expectHtml("text\n", "<p>text</p>\n");

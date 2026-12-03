@@ -211,8 +211,9 @@ def _zig_root(ctx):
     file naming `src` as the root module and each module it may import (the
     `deps` and what they import, with the imports of each module declared
     before it, and the C libraries of the modules with libc; `@file` is
-    zig's own argument file, read in place of the argument). Without `deps` the command line is the one it always was, so
-    no existing action changes its key. Two deps of one import name (the
+    zig's own argument file, read in place of the argument). Without `deps`
+    the command line is the one it always was, so no existing action
+    changes its key. Two deps of one import name (the
     same target twice, or two targets of one name) fail analysis rather
     than zig's compile."""
     if not ctx.attrs.deps:

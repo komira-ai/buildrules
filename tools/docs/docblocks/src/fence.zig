@@ -2,8 +2,8 @@
 //! The fenced code blocks of a Markdown page, found where CommonMark finds them. Pure: no I/O.
 //!
 //! The site renders a page with cmark-gfm, so a block is code on the site exactly when this reader finds it: a block that runs and is
-//! not shown, or is shown and does not run, is the defect the docs tools guard (fence_test.zig holds this reader to cmark-gfm's
-//! reading of a corpus of pages). What a fence's info string means is info.zig's; page.zig puts the two together.
+//! not shown, or is shown and does not run, is the defect the docs tools guard (fence_test.zig holds this reader to hand-written lists of
+//! what cmark-gfm finds on a corpus of pages, and docsite's fences_cmark_test.zig to cmark-gfm itself). What a fence's info string means is info.zig's; page.zig puts the two together.
 //!
 //! Ported from the fence reader of the README examples tool of the project this repository grew out of (tools/build/markdown/
 //! markdown.zig and tools/build/readme_examples/examples.zig there, Apache-2.0, as this file is): the same lines and the same fences,

@@ -1,4 +1,5 @@
-//! fence.zig: where the fences of a page are, their lines, info strings and text, held to CommonMark as cmark-gfm reads it.
+//! fence.zig: where the fences of a page are, their lines, info strings and text, held to hand-written lists of what cmark-gfm finds
+//! (cmark-gfm itself is the differential of tools/docs/docsite/src/fences_cmark_test.zig).
 //!
 //! An expectation is written in the corpus format (testdata/corpus/README.md): `fence <line> <info>` per block (`fence <line>` when
 //! the info string is empty), then each line of its text after `|`.
@@ -28,7 +29,7 @@ fn expectFences(page: []const u8, want: []const u8) !void {
 
 const Case = struct { page: []const u8, want: []const u8 };
 
-// Each page is checked against what CommonMark (cmark-gfm) makes of it; the comment says why.
+// Each page's expectation is what CommonMark (cmark-gfm) makes of it, written by hand; the comment says why.
 const cases = [_]Case{
     // Fences and info strings.
     .{ .page = "```sh\nx\n```\n", .want = "fence 1 sh\n|x\n" },
