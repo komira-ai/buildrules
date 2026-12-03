@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":20,"code":"excluded-unused","message":"`api.excluded` names `Demo/Gone`, which no proto of `api.protos` declares as `<Service>/<Method>`"}]}

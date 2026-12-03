@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":19,"code":"skill-text-long","message":"`skill.text` `docs/skill.md` has 401 lines; a skill's text has at most 400"}]}

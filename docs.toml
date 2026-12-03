@@ -1,0 +1,13 @@
+# The documents of this repository: one manifest for the repository. //ci:docs_check (ci/docs_check.zig) holds it to the tree: every page a
+# section lists exists, no page is listed twice, and every Markdown file under a root of [pages] is listed in a section.
+
+[pages]
+roots = [
+    "engine",
+]
+
+[[section]]
+name = "Engine"
+pages = [
+    "engine/README.md",
+]

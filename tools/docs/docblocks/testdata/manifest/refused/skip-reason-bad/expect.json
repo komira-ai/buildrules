@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":17,"code":"skip-reason-bad","message":"the reason of `code.skip` `sh` is not one line of 8 to 160 characters"}]}

@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":3,"code":"name-bad","message":"`name` is `Demo`; a name is 1 to 64 of a-z, 0-9 and `-`, with no `-` at either end or two in a row"}]}

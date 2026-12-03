@@ -1,0 +1,11 @@
+fence 5 toml
+|[package]
+|name = "hello"
+fence 12 sh
+|buildrules build //:hello
+fence 16 output
+|ok
+fence 21 sh
+|./hello
+fence 25 sh
+|echo marker

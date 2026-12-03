@@ -5,8 +5,56 @@ A Zig port of the Starlark interpreter Buck2 runs, built a layer at a time again
 | Package | What it is |
 |---|---|
 | `syntax/` | The lexer (`lexer.zig`), its tokens (`token.zig`), the token listing of upstream's goldens (`listing.zig`), the error renderer (`diagnostic.zig`) and the dialects (`dialect.zig`), as the module `starlark_syntax`. |
-| `conformance/` | The vendored lexer goldens (`data/syntax`, pinned in `data/PINS.tsv`) and the golden driver (`golden.zig`), held to the ratchet `expected_goldens.txt`. |
+| `conformance/` | Conformance data and its two counters: the runner of starlark-rust's evaluation scripts (`data/eval_go`, `conformance/README.md`), held to `expected_pass.txt`, and the golden driver (`golden.zig`) of its lexer goldens (`data/syntax`), held to `expected_goldens.txt`. Both are pinned in `data/PINS.tsv`. |
 | `cmd/` | The `starlark` program: `starlark lex --dialect D FILE`. |
+
+## Conformance data
+
+`conformance/data/eval_go/` is a byte-for-byte copy of starlark-rust's `starlark/testcases/eval/go/`: ten evaluation scripts from starlark-go
+(`assign`, `bool`, `builtin`, `control`, `dict`, `float`, `function`, `misc`, `set`, `tuple`), split into 75 chunks, and the README beside them.
+Nothing in it is edited or generated here. starlark-rust's own harness for them, `starlark/src/tests/go.rs`, is not copied: its lists are
+`conformance/data/exclusions.tsv` and `conformance/data/tolerated.tsv`, and the file itself is pinned by its sha256.
+
+### The pin
+
+| upstream | commit |
+|---|---|
+| github.com/facebook/starlark-rust | `e275d8a166e664018e99ac8a1adaa2e7b2c51794` |
+| github.com/google/starlark-go (its `LICENSE` only) | `e81fc95f7bd5bb1495fe69f27c1a99fcc77caa48` |
+
+`conformance/data/PINS.tsv` has one row per file: the local file, its upstream repository and path, the commit, its sha256 and its size.
+`//starlark/conformance:pins_unit` recomputes each sha256 and size and fails on a difference, or on a file of `data/` with no row; the runner
+checks every script against its row before it runs anything.
+
+### Licence notices
+
+The scripts are starlark-go's, as starlark-rust carries them. starlark-rust is under the Apache License 2.0, in
+`conformance/data/LICENSE-starlark-rust`; starlark-go is under a BSD 3-clause licence, whose notice is `conformance/data/LICENSE-starlark-go`.
+`conformance/asserts.star` is written here, under Apache-2.0 (its SPDX header).
+
+### Running an interpreter
+
+An interpreter that keeps the contract of `conformance/README.md` ("The interpreter contract") is run with one target beside `:run_stub` in
+`conformance/BUCK`, naming its binary (any target with `RunInfo`):
+
+```
+conformance_run(name = "run_<interp>", interp = "<target of the interpreter>", data = "data", asserts = "asserts.star", expected_pass = "expected_pass.txt")
+```
+
+and `./buck2 build //starlark/conformance:run_<interp> --out -` prints its report. The target fails when the ratchet (`expected_pass.txt`)
+does not hold.
+
+### Re-pinning
+
+1. Pick the new starlark-rust commit, and copy the ten scripts, their README, the LICENSE and the lexer goldens
+   (`starlark_syntax/src/lexer_tests/*.golden`, to `data/syntax/`) from it, byte for byte, over the files in `conformance/data/`.
+2. Replace each row of `conformance/data/PINS.tsv` with the new commit, the file's sha256 (`sha256sum`) and size in bytes, the `go.rs` row
+   (`-`) included.
+3. Read the new `starlark/src/tests/go.rs` and bring `exclusions.tsv` and `tolerated.tsv` to its lists, in its order, with its reasons.
+4. Build `//starlark/conformance:tests`, `//starlark/conformance:run_goldens` and the runs on the farm. A golden the lexer no longer passes
+   leaves `expected_goldens.txt` in the same pull request, with the reason. A change of the chunk counts, the expected errors or the tolerated chunks moves
+   the tests that hold them (`:chunks_unit`, `:expect_unit`, `:exclusions_unit`, `:stub_unit`) in the same pull request, which says which
+   scripts changed.
 
 ## The dialects
 
@@ -52,9 +100,9 @@ program (`golden_unit`). The report is one `PASS` or `FAIL` line per golden and 
 `buck2 build //starlark/conformance:run_goldens --out -` prints it, and the PR check prints it in its log. The build fails when the ratchet does
 not hold: a listed golden that fails, a passing golden that is not listed, or a listed name with no golden.
 
-## Tests
+## Tests of the lexer
 
-One test program per scenario, each asserting exact bytes:
+The runner's tests are in `conformance/README.md`. One test program per scenario, each asserting exact bytes:
 
 | Target | What it holds |
 |---|---|
@@ -66,7 +114,7 @@ One test program per scenario, each asserting exact bytes:
 | `//starlark/syntax:dialect_unit` | the dialect values and names, and f-strings lexed in every dialect |
 | `//starlark/syntax:failures_unit` | every golden program, and every token and error text, with each allocation failing and in a writer too short for it |
 | `//starlark/syntax:diagnostic_unit` | the error renderer: one line, empty spans, several lines, `\r\n`, tabs and wide characters, long lines |
-| `//starlark/conformance:golden_unit` | the driver: every golden passes, a golden edited by one character fails, the diff and the ratchet, the pins |
+| `//starlark/conformance:golden_unit` | the driver: every golden passes, a golden edited by one character fails, the diff and the ratchet |
 | `//starlark/cmd:cli_unit` | the `starlark lex` command |
 
 `//starlark/syntax:all_unit` runs the lexer's tests as one program, for the coverage figure. Each package's `coverage_floor.txt` holds its

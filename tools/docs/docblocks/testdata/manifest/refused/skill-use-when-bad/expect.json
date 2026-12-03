@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":18,"code":"skill-use-when-bad","message":"`skill.use_when` is not one line of 1 to 1024 characters"}]}

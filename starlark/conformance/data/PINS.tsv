@@ -1,7 +1,21 @@
-# The vendored upstream files, one row each: the file (its path under this directory), its upstream repository and path, the commit it was
-# read at, its sha256 and its size in bytes. The goldens under syntax/ are copied byte for byte and never regenerated or edited; the pin test
-# (//starlark/conformance:golden_unit) recomputes the sha256 and size of every row and fails on a mismatch, or on a golden that has no row.
+# The vendored upstream files, one row each: the file (its path under this directory; - for a file pinned but not copied), its upstream
+# repository and path, the commit it was read at, its sha256 and its size in bytes. The pin test (//starlark/conformance:pins_unit) recomputes
+# every sha256 and size and fails on a mismatch, or on a file of this directory that is neither a row nor one of its three tables. The runner
+# checks each script against its row before it runs it. How to re-pin: ../../README.md, "Re-pinning".
+# file	upstream	commit	sha256	size
+LICENSE-starlark-go	google/starlark-go:LICENSE	e81fc95f7bd5bb1495fe69f27c1a99fcc77caa48	6a39e0d3cee7249e7a0d5a16237969f25944335f4b8b36bf1358f55f57cde7d8	1507
 LICENSE-starlark-rust	facebook/starlark-rust:LICENSE	e275d8a166e664018e99ac8a1adaa2e7b2c51794	50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a	11324
+eval_go/README.md	facebook/starlark-rust:starlark/testcases/eval/go/README.md	e275d8a166e664018e99ac8a1adaa2e7b2c51794	d59d1e09f21eb66bda120d2dcf259729930c67c4131ae71e4d90e2c6bb64e185	362
+eval_go/assign.star	facebook/starlark-rust:starlark/testcases/eval/go/assign.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	ef4b57bb2184c4367e60ead2648abd7f7517ff84d1685628c131412e7db6259c	7442
+eval_go/bool.star	facebook/starlark-rust:starlark/testcases/eval/go/bool.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	d3b769e96feaab02ccf74be2dcc38ba32ebb68f59d52c4e282dd5f85ba57bdbd	2094
+eval_go/builtin.star	facebook/starlark-rust:starlark/testcases/eval/go/builtin.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	c2557eb6f46d14b22ea8de0a64f7ba76c6ac8c34bc4a94ffce6a6f1f5b6c2ee4	8460
+eval_go/control.star	facebook/starlark-rust:starlark/testcases/eval/go/control.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	8f56b4371120c683e7579c26ad2b9e7b5c884189aca4edde3693bcd79a61a324	1286
+eval_go/dict.star	facebook/starlark-rust:starlark/testcases/eval/go/dict.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	c9e9028c0d64e2f9f75cc6e11c35f26ffb6ddbb72ea72194960f4ecf0fca8359	6726
+eval_go/float.star	facebook/starlark-rust:starlark/testcases/eval/go/float.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	7e98bfef2226b577e2798d6f5b4feacc94a56dbae6876d1fb787d1bd6583acf4	17013
+eval_go/function.star	facebook/starlark-rust:starlark/testcases/eval/go/function.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	ef3a69f5fea7ef01a20a4738b6426a851293d2e148d3a12f8813da03543366b0	5544
+eval_go/misc.star	facebook/starlark-rust:starlark/testcases/eval/go/misc.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	f383122b2407307b737b164a55fb23ceb8cf9d593339e8f2245ca743b49aea47	4491
+eval_go/set.star	facebook/starlark-rust:starlark/testcases/eval/go/set.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	8712c6ca140c5d064e199abad8342f9e11817c6c3d0d51e74fb0822ac8f70a6a	6717
+eval_go/tuple.star	facebook/starlark-rust:starlark/testcases/eval/go/tuple.star	e275d8a166e664018e99ac8a1adaa2e7b2c51794	b642aaf5a4a11a9f7aa64a051b11d60e72bbe49a233f9077d590d2f76f880581	1771
 syntax/comment.golden	facebook/starlark-rust:starlark_syntax/src/lexer_tests/comment.golden	e275d8a166e664018e99ac8a1adaa2e7b2c51794	50aeb423f372fe53256cf2f4f4b1ff228023d45b77aac2b38910bfa76ecca4a2	887
 syntax/dedent.golden	facebook/starlark-rust:starlark_syntax/src/lexer_tests/dedent.golden	e275d8a166e664018e99ac8a1adaa2e7b2c51794	f1c94b92a18f2ff80cb48031e7536928e8aab86ac979e9508c5c6f7486b44a82	928
 syntax/error_messages.fail.golden	facebook/starlark-rust:starlark_syntax/src/lexer_tests/error_messages.fail.golden	e275d8a166e664018e99ac8a1adaa2e7b2c51794	11d26d5b289a4241b6106fb160dbf6a0a1bd6d87b2a214c38b70fb59851e2748	952
@@ -24,3 +38,4 @@ syntax/string_escape.fail.golden	facebook/starlark-rust:starlark_syntax/src/lexe
 syntax/string_escape.golden	facebook/starlark-rust:starlark_syntax/src/lexer_tests/string_escape.golden	e275d8a166e664018e99ac8a1adaa2e7b2c51794	f9ee436bfa710f2f5d510c60f2407626809ae8f4cce09e2783e1b93648bd91f0	481
 syntax/string_lit.fail.golden	facebook/starlark-rust:starlark_syntax/src/lexer_tests/string_lit.fail.golden	e275d8a166e664018e99ac8a1adaa2e7b2c51794	6a07f50f3e00d649cd062436a77b5769afce5499b55f8266a4aaf83e69b589ab	777
 syntax/symbols.golden	facebook/starlark-rust:starlark_syntax/src/lexer_tests/symbols.golden	e275d8a166e664018e99ac8a1adaa2e7b2c51794	321b41115032f4ca1a72c42fea12ff2fdb738c3038f0ad6e43012c0fbdaa9f1f	1032
+-	facebook/starlark-rust:starlark/src/tests/go.rs	e275d8a166e664018e99ac8a1adaa2e7b2c51794	baa09e440b80212770c90450f04bede9b6fb19d111464a804a9b71a8dd7408c9	5554

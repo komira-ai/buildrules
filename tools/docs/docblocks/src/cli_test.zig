@@ -1,0 +1,316 @@
+//! cli.zig: the verbs, the flag grammar and its refusals, the report a verb writes, the marker of manifest, and an allocation that fails
+//! on every path.
+
+const std = @import("std");
+const cli = @import("cli.zig");
+const report = @import("report.zig");
+const manifest = @import("manifest.zig");
+const t = std.testing;
+
+const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+    "       docblocks links\n" ++
+    "       docblocks run\n" ++
+    "       docblocks selftest-refuse --report FILE\n";
+
+const selftest_report = "{\"refusals\":[{\"file\":\"tools/docs/docblocks/selftest.md\",\"line\":1,\"code\":\"selftest\"," ++
+    "\"message\":\"the refusal selftest-refuse writes\"}]}\n";
+const selftest_line = "tools/docs/docblocks/selftest.md:1:selftest: the refusal selftest-refuse writes\n";
+
+const prog: []const []const u8 = &.{"docblocks"};
+const selftest: []const []const u8 = &.{"selftest-refuse"};
+
+/// `docblocks <args>` in `dir`; the outcome's bytes live in `arena`.
+fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
+    const a = arena.allocator();
+    const argv = try std.mem.concat(a, []const u8, &.{ prog, args });
+    return cli.run(a, dir, argv);
+}
+
+fn read(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, path: []const u8) ![]u8 {
+    return dir.readFileAlloc(arena.allocator(), path, 1 << 16);
+}
+
+fn absent(dir: std.fs.Dir, path: []const u8) !void {
+    try t.expectError(error.FileNotFound, dir.access(path, .{}));
+}
+
+/// `args` refused with exit 2, the reason `why` and the usage after it, and no report written.
+fn refused(args: []const []const u8, why: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const got = try run(&arena, tmp.dir, args);
+    try t.expectEqual(@as(u8, 2), got.code);
+    try t.expectEqualStrings(try std.mem.concat(arena.allocator(), u8, &.{ "docblocks: ", why, "\n", usage_text }), got.stdout);
+    try absent(tmp.dir, "r.json");
+}
+
+test "flags_unknown_refused_exit_2" {
+    // An unknown flag is refused, not skipped: with it ignored, this run would write the report and exit 1.
+    try refused(&.{ "selftest-refuse", "--report", "r.json", "--bogus", "x" }, "unknown flag --bogus");
+    try refused(&.{ "selftest-refuse", "--bogus=x", "--report=r.json" }, "unknown flag --bogus");
+    // A name without the two dashes is no flag of the verb either.
+    try refused(&.{ "selftest-refuse", "report", "r.json" }, "unknown flag report");
+}
+
+test "flags: a missing value, a flag given twice, a required flag left out or empty" {
+    try refused(&.{ "selftest-refuse", "--report" }, "--report needs a value");
+    try refused(&.{ "selftest-refuse", "--report", "r.json", "--report", "s.json" }, "--report given twice");
+    try refused(&.{"selftest-refuse"}, "--report is required");
+    try refused(&.{ "selftest-refuse", "--report=" }, "--report is required");
+}
+
+test "verbs: none, an unknown one, and the two not implemented yet" {
+    try refused(&.{}, "no verb");
+    try refused(&.{"publish"}, "unknown verb publish");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const u8{ "links", "run" }) |verb| {
+        const got = try run(&arena, tmp.dir, &.{verb});
+        try t.expectEqual(@as(u8, 2), got.code);
+        try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "docblocks: {s} is not implemented\n", .{verb}), got.stdout);
+    }
+}
+
+test "selftest-refuse writes the exact report bytes and exits 1, with either flag spelling" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const []const u8{ &.{ "--report", "r.json" }, &.{"--report=r.json"} }) |flag| {
+        tmp.dir.deleteFile("r.json") catch {};
+        const got = try run(&arena, tmp.dir, try std.mem.concat(arena.allocator(), []const u8, &.{ selftest, flag }));
+        try t.expectEqual(@as(u8, 1), got.code);
+        try t.expectEqualStrings(selftest_line, got.stdout);
+        try t.expectEqualStrings(selftest_report, try read(&arena, tmp.dir, "r.json"));
+    }
+}
+
+test "writeReport: no refusal is exit 0 and an empty report; an absolute path, text that is not UTF-8 or an unwritable file is exit 2 and no report" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var none = [_]report.Refusal{};
+    const empty = try cli.writeReport(a, tmp.dir, "r.json", &none);
+    try t.expectEqual(@as(u8, 0), empty.code);
+    try t.expectEqualStrings("", empty.stdout);
+    try t.expectEqualStrings("{\"refusals\":[]}\n", try read(&arena, tmp.dir, "r.json"));
+
+    var abs = [_]report.Refusal{.{ .file = "/abs/repo/docs/a.md", .line = 1, .code = "c", .message = "m" }};
+    const leaked = try cli.writeReport(a, tmp.dir, "abs.json", &abs);
+    try t.expectEqual(@as(u8, 2), leaked.code);
+    try t.expectEqualStrings("docblocks: a refusal names its file by an absolute path; a report names files relative to the repository\n", leaked.stdout);
+    try absent(tmp.dir, "abs.json");
+
+    var bad = [_]report.Refusal{.{ .file = "docs/a.md", .line = 1, .code = "c", .message = "\xff" }};
+    const not_utf8 = try cli.writeReport(a, tmp.dir, "bad.json", &bad);
+    try t.expectEqual(@as(u8, 2), not_utf8.code);
+    try t.expectEqualStrings("docblocks: a refusal holds text that is not UTF-8; a report is JSON, which is UTF-8\n", not_utf8.stdout);
+    try absent(tmp.dir, "bad.json");
+
+    var one = [_]report.Refusal{cli.selftest_refusal};
+    const unwritable = try cli.writeReport(a, tmp.dir, "missing/r.json", &one);
+    try t.expectEqual(@as(u8, 2), unwritable.code);
+    try t.expectEqualStrings("docblocks: cannot write missing/r.json: FileNotFound\n", unwritable.stdout);
+}
+
+/// Runs `args` with the n-th allocation failing, for every n until the run succeeds: each failure is returned as
+/// `error.OutOfMemory`, never a crash or a different outcome.
+fn everyAllocationFails(args: []const []const u8) !void {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const argv = try std.mem.concat(arena.allocator(), []const u8, &.{ prog, args });
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+        if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
+            return;
+        } else |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+        }
+    }
+}
+
+test "every allocation that fails is returned as OutOfMemory" {
+    try everyAllocationFails(&.{});
+    try everyAllocationFails(&.{"links"});
+    try everyAllocationFails(&.{"publish"});
+    try everyAllocationFails(&.{"manifest"});
+    try everyAllocationFails(&.{ "manifest", "--docs", "missing.toml", "--report", "r.json" });
+    try everyAllocationFails(&.{ "manifest", "--docs=d", "--report", "r.json", "--page", "a.md", "a.md" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "d", "--report", "r.json", "--bind", "a=b", "a=c" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "d", "--report", "r.json", "--bind", "a=x", "--bind=a=y" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "/d", "--report", "r.json" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "d", "--report", "r.json", "--bind", "a" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "d", "--report", "r.json", "--page", "/a.md" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "d", "--docs", "e" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "d", "e" });
+    try everyAllocationFails(&.{ "manifest", "--docs" });
+    try everyAllocationFails(&.{ "manifest", "--report", "r.json" });
+    try everyAllocationFails(&.{ "manifest", "--docs", "d", "--other", "x" });
+    try everyAllocationFails(&.{ "manifest", "d" });
+    try everyAllocationFails(&.{ "selftest-refuse", "--report", "r.json" });
+    try everyAllocationFails(&.{ "selftest-refuse", "--report" });
+    try everyAllocationFails(&.{ "selftest-refuse", "--bogus", "x" });
+    try everyAllocationFails(&.{ "selftest-refuse", "--report", "r.json", "--report", "s.json" });
+    try everyAllocationFails(&.{"selftest-refuse"});
+    try everyAllocationFails(&.{ "selftest-refuse", "--report", "missing/r.json" });
+}
+
+test "manifest: the flags and their refusals" {
+    try refused(&.{"manifest"}, "--docs is required");
+    try refused(&.{ "manifest", "--docs", "docs.toml" }, "--report is required");
+    try refused(&.{ "manifest", "docs.toml" }, "unknown flag docs.toml");
+    try refused(&.{ "manifest", "--docs" }, "--docs needs a value");
+    try refused(&.{ "manifest", "--docs", "a", "b", "--report", "r.json" }, "--docs takes one value, not empty");
+    try refused(&.{ "manifest", "--docs=", "--report", "r.json" }, "--docs takes one value, not empty");
+    try refused(&.{ "manifest", "--docs", "a", "--docs", "b", "--report", "r.json" }, "--docs given twice");
+    try refused(&.{ "manifest", "--report", "r.json", "--report=r.json", "--docs", "a" }, "--report given twice");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--page", "docs/a.md", "/abs.md" }, "--page /abs.md is not a relative path of the tree");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--page=" }, "--page  is not a relative path of the tree");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--page", "a.md", "--page", "b.md", "a.md" }, "--page a.md given twice");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--bind", "x" }, "--bind x is not NAME=KIND");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--bind", "=k" }, "--bind =k is not NAME=KIND");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--bind", "n=" }, "--bind n= is not NAME=KIND");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--bind", "a=x", "--bind=a=y" }, "--bind a given twice");
+    try refused(&.{ "manifest", "--docs", "/a.toml", "--report", "r.json" }, "--docs /a.toml is not a relative path of the tree");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--pages", "a.md" }, "unknown flag --pages");
+}
+
+const clean_toml =
+    \\schema = 1
+    \\name = "demo"
+    \\summary = "A demo tool that shows one thing."
+    \\license = "Apache-2.0"
+    \\lang = "en"
+    \\home = "docs/index.md"
+    \\
+    \\[pages]
+    \\roots = ["docs"]
+    \\
+    \\[[section]]
+    \\name = "Start"
+    \\pages = ["docs/index.md", "docs/more.md"]
+    \\
+    \\[[binding]]
+    \\name = "demo-cli"
+    \\kind = "command"
+    \\
+;
+
+/// A temporary directory holding a clean repository: docs.toml and its two pages.
+fn cleanRepo() !std.testing.TmpDir {
+    var tmp = t.tmpDir(.{});
+    errdefer tmp.cleanup();
+    try tmp.dir.makePath("docs");
+    try tmp.dir.writeFile(.{ .sub_path = "docs.toml", .data = clean_toml });
+    try tmp.dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n" });
+    try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "# More\n" });
+    return tmp;
+}
+
+const manifest_args: []const []const u8 = &.{ "manifest", "--docs", "docs.toml", "--report", "r.json", "--page", "docs/more.md", "docs/index.md", "--bind", "demo-cli=command" };
+
+test "marker_only_when_clean: the marker holds the digest of the inputs after a clean run, and is gone after a refused one" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try cleanRepo();
+    defer tmp.cleanup();
+    const clean = try run(&arena, tmp.dir, manifest_args);
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try t.expectEqualStrings("", clean.stdout);
+    try t.expectEqualStrings("{\"refusals\":[]}\n", try read(&arena, tmp.dir, "r.json"));
+    // The digest of the same inputs, the pages in either order (the flags sort them).
+    const want = switch (try manifest.run(a, tmp.dir, .{
+        .docs = "docs.toml",
+        .pages = &.{ "docs/index.md", "docs/more.md" },
+        .binds = &.{.{ .name = "demo-cli", .kind = "command" }},
+    })) {
+        .checked => |c| c.digest,
+        .unreadable => return error.Unreadable,
+    };
+    const hex = std.fmt.bytesToHex(want, .lower);
+    const marker = try std.mem.concat(a, u8, &.{ &hex, "\n" });
+    try t.expectEqualStrings(marker, try read(&arena, tmp.dir, "r.json.sha256"));
+
+    try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "More, with no H1.\n" });
+    const refused_run = try run(&arena, tmp.dir, manifest_args);
+    try t.expectEqual(@as(u8, 1), refused_run.code);
+    try t.expectEqualStrings("docs/more.md:1:page-h1: line 1 is not an H1 (`# ` and the title); a page starts with its one H1\n", refused_run.stdout);
+    try t.expectEqualStrings("{\"refusals\":[{\"file\":\"docs/more.md\",\"line\":1,\"code\":\"page-h1\",\"message\":\"line 1 is not an H1 " ++
+        "(`# ` and the title); a page starts with its one H1\"}]}\n", try read(&arena, tmp.dir, "r.json"));
+    try absent(tmp.dir, "r.json.sha256");
+
+    // Refused again with no marker there to remove, then clean again: the marker is back, with the same digest.
+    try t.expectEqual(@as(u8, 1), (try run(&arena, tmp.dir, manifest_args)).code);
+    try absent(tmp.dir, "r.json.sha256");
+    try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "# More\n" });
+    try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, manifest_args)).code);
+    try t.expectEqualStrings(marker, try read(&arena, tmp.dir, "r.json.sha256"));
+}
+
+test "manifest: a file that cannot be read, a marker that cannot be written or removed, a report that cannot be written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = try cleanRepo();
+    defer tmp.cleanup();
+
+    const no_docs = try run(&arena, tmp.dir, &.{ "manifest", "--docs", "missing.toml", "--report", "r.json" });
+    try t.expectEqual(@as(u8, 2), no_docs.code);
+    try t.expectEqualStrings("docblocks: cannot read --docs missing.toml: FileNotFound\n", no_docs.stdout);
+    try absent(tmp.dir, "r.json");
+
+    try tmp.dir.makeDir("r.json.sha256");
+    const no_marker = try run(&arena, tmp.dir, manifest_args);
+    try t.expectEqual(@as(u8, 2), no_marker.code);
+    try t.expectEqualStrings("docblocks: cannot write r.json.sha256: IsDir\n", no_marker.stdout);
+
+    try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "No H1.\n" });
+    const no_removal = try run(&arena, tmp.dir, manifest_args);
+    try t.expectEqual(@as(u8, 2), no_removal.code);
+    try t.expectEqualStrings("docblocks: cannot remove r.json.sha256: IsDir\n", no_removal.stdout);
+
+    const no_report = try run(&arena, tmp.dir, &.{ "manifest", "--docs", "docs.toml", "--report", "missing/r.json", "--page", "docs/index.md" });
+    try t.expectEqual(@as(u8, 2), no_report.code);
+    try t.expectEqualStrings("docblocks: cannot write missing/r.json: FileNotFound\n", no_report.stdout);
+}
+
+test "manifest: every allocation that fails is returned as OutOfMemory, clean and refused, with the marker writable and not" {
+    var tmp = try cleanRepo();
+    defer tmp.cleanup();
+    // Round 0 is clean (exit 0), round 1 refused (exit 1); in rounds 2 (clean) and 3 (refused) the marker is a directory, which can be
+    // neither written nor removed (exit 2).
+    const codes = [_]u8{ 0, 1, 2, 2 };
+    for (codes, 0..) |code, round| {
+        switch (round) {
+            1, 3 => try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "No H1.\n" }),
+            2 => {
+                try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "# More\n" });
+                try tmp.dir.makeDir("r.json.sha256");
+            },
+            else => {},
+        }
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            const argv = try std.mem.concat(arena.allocator(), []const u8, &.{ prog, manifest_args });
+            var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (cli.run(failing.allocator(), tmp.dir, argv)) |got| {
+                try t.expectEqual(code, got.code);
+                break;
+            } else |e| {
+                try t.expectEqual(error.OutOfMemory, e);
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! The golden driver (golden.zig): every vendored golden passes it, a golden edited by one character fails it, the checks upstream's
 //! `lex_tokens` makes fail when they should, the diff and the report are the exact text documented, the ratchet of expected_goldens.txt
-//! holds both ways, and the vendored files are the bytes PINS.tsv pins. The test's data (BUCK) is the goldens at `syntax/`, PINS.tsv,
-//! the vendored licence and expected_goldens.txt, in BUILDRULES_TEST_WORK.
+//! holds both ways. The test's data (BUCK) is the goldens at `syntax/` and expected_goldens.txt, in BUILDRULES_TEST_WORK. That the
+//! goldens are the bytes data/PINS.tsv pins is `pins_unit`'s test, with the rest of the data directory.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -560,41 +560,4 @@ test "a report that cannot be written is an error, exit 1" {
         var err = std.Io.Writer.fixed(err_buf[0..0]);
         try std.testing.expectEqual(@as(u8, 1), golden.run(a, v, &out, &err));
     }
-}
-
-test "the vendored files are the bytes PINS.tsv pins, and every golden has a row" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var rows: usize = 0;
-    var pinned: std.ArrayList([]const u8) = .empty;
-    var it = std.mem.splitScalar(u8, try readWork(a, "PINS.tsv"), '\n');
-    while (it.next()) |line| {
-        if (line.len == 0 or line[0] == '#') continue;
-        var cols = std.mem.splitScalar(u8, line, '\t');
-        const file = cols.next().?;
-        _ = cols.next().?;
-        _ = cols.next().?;
-        const sha = cols.next().?;
-        const size = try std.fmt.parseInt(usize, cols.next().?, 10);
-        try std.testing.expectEqual(@as(?[]const u8, null), cols.next());
-        const bytes = try readWork(a, file);
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-        std.testing.expectEqualStrings(sha, &std.fmt.bytesToHex(digest, .lower)) catch |e| {
-            std.debug.print("{s} is not the pinned bytes\n", .{file});
-            return e;
-        };
-        try std.testing.expectEqual(size, bytes.len);
-        try pinned.append(a, file);
-        rows += 1;
-    }
-    for (try goldenNames(a)) |name| {
-        const path = try std.fs.path.join(a, &.{ "syntax", name });
-        var found = false;
-        for (pinned.items) |p| found = found or std.mem.eql(u8, p, path);
-        if (!found) std.debug.print("{s} has no row in PINS.tsv\n", .{path});
-        try std.testing.expect(found);
-    }
-    try std.testing.expect(rows > 0);
 }

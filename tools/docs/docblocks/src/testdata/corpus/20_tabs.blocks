@@ -1,0 +1,6 @@
+fence 3 sh
+|echo tab
+fence 13 sh
+|  quoted tab
+fence 19 sh
+|in the item: a tab is four columns

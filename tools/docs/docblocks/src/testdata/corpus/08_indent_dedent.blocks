@@ -1,0 +1,8 @@
+fence 3 sh
+|one space
+| two spaces
+|no space
+fence 9 sh
+|three
+|one
+|   six
