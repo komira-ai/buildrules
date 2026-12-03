@@ -282,10 +282,11 @@ test "query_commands: an allocation that fails before the command starts is a fa
 test "query_commands: the program lists the commands, prints the command's usage for each, and a command without a store is a usage error" {
     const h = try kit.Harness.create();
     defer h.destroy();
-    const top = h.run(&.{"--help"});
+    // The next run writes over the harness's buffers, so the program's usage is copied first.
+    const top = try h.a().dupe(u8, h.run(&.{"--help"}).out);
     for ([_][]const u8{ "deps", "rdeps", "owners", "targets", "uquery" }) |verb| {
         const line = try std.fmt.allocPrint(h.a(), "\n  {s} ", .{verb});
-        try t.expect(kit.contains(top.out, line));
+        try t.expect(kit.contains(top, line));
         const help = h.run(&.{ verb, "--help" });
         try t.expectEqual(@as(u8, 0), help.code);
         try t.expectEqualStrings(command.usage_text ++ "\n", help.out);
@@ -304,4 +305,26 @@ test "query_commands: the program runs a query on the graph of a directory store
     try t.expectEqual(@as(u8, 0), main.run(&h.ctx, &.{ "targets", "--store", "o", "--cell", "buildrules", "//..." }));
     try t.expectEqualStrings("", h.err.written());
     try t.expect(kit.contains(h.out.written(), "a:a"));
+}
+
+test "query_commands: an error stream that refuses writes does not change the exit code of a failure or a usage error" {
+    const h = try withGraph();
+    defer h.destroy();
+    const prefix = "buildrules: targets: ";
+    // 0: the very first write fails; 25: the prefix fits and the message does not; 200: the message fits and the usage text does not.
+    for ([_]usize{ 0, 25, 200 }) |size| {
+        var buf: [200]u8 = undefined;
+        var w = std.Io.Writer.fixed(buf[0..size]);
+        var c = io(h);
+        c.err = &w;
+        try t.expectEqual(@as(u8, 2), query_cmd.runWith(c, envNone, "targets", &.{"--store"}));
+        try t.expectEqual(@as(u8, 1), query_cmd.runWith(c, envNone, "targets", &.{ "--store", "missing" }));
+        try t.expectEqualStrings("", h.out.written());
+    }
+    var whole: [200]u8 = undefined;
+    var fw = std.Io.Writer.fixed(&whole);
+    var wc = io(h);
+    wc.err = &fw;
+    try t.expectEqual(@as(u8, 2), query_cmd.runWith(wc, envNone, "targets", &.{"--store"}));
+    try t.expect(std.mem.startsWith(u8, fw.buffered(), prefix ++ "--store needs a value\n"));
 }

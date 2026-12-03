@@ -260,3 +260,64 @@ test "attrs_from_uquery: a package row per package with its names sorted, and no
     try t.expectEqual(@as(?[]const u8, null), b.row(&at.key(at.node_row, keys.h64("other//p:x"))));
     try t.expectEqual(@as(?[]const u8, null), b.row(&at.key(at.package_row, keys.h64("other//p"))));
 }
+
+/// Every shape the node rows read, in targets of two packages: a select with `DEFAULT` and other conditions, a concatenation, both select
+/// failures, a dict, lists, a number that is not an integer, a number too big for an integer, tests, configuration dependencies, an oncall, tree
+/// modifiers, a build file, dependencies and source files.
+const every_shape =
+    \\{"buildrules//p:a":{"buck.type":"x","buck.deps":["buildrules//p:b","other//x:y"],"buck.package":"buildrules//p/BUCK",
+    \\"buck.oncall":"team","buck.tree_modifiers":{"m":["x",1.5]},"buck.configuration_deps":["buildrules//c:z"],
+    \\"tests":["buildrules//p:b"],"srcs":["buildrules//p/a.zig"],"data":{"buildrules//p/b.zig":"b"},
+    \\"sel":{"__type":"selector","entries":{"ovr//b":"2","DEFAULT":"d","ovr//a":["x",null,true]}},
+    \\"cat":{"__type":"concat","items":["a",{"__type":"selector","entries":{"DEFAULT":null}}]},
+    \\"fail":{"__type":"select_fail","message":"nope"},"inc":{"__type":"select_incompatible","message":"no"},
+    \\"plain":{"b":1,"a":{"d":false}},"fl":-0.25,"big":123456789012345678901234567890,"int":7},
+    \\"buildrules//p:b":{"buck.type":"y","buck.deps":[]},
+    \\"buildrules//q:c":{"buck.type":"z","buck.deps":["buildrules//p:a"],"buck.oncall":null,"buck.tree_modifiers":null}}
+;
+
+const BuildIn = struct { repo: std.fs.Dir, json: []const u8 };
+
+fn buildOom(gpa: std.mem.Allocator, in: BuildIn) anyerror!void {
+    var g = try fb.build(gpa, in.json, in.repo, .{ .cell = B.cell }, null);
+    g.deinit();
+}
+
+test "attrs_from_uquery: an allocation that fails anywhere in building the node and package rows is OutOfMemory" {
+    var x = try B.Tmp.init(1);
+    defer x.deinit();
+    try B.sweepOom(BuildIn{ .repo = x.repo, .json = every_shape }, buildOom);
+}
+
+test "attrs_from_uquery: every shape builds, with its package rows" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b = try Built.init(every_shape);
+    defer b.deinit();
+    try t.expectEqual(@as(usize, 5), b.g.of(.attrs).len);
+    const n = try b.node(a, "buildrules//p:a");
+    try t.expectEqualStrings("BUCK", n.buildfile);
+    try t.expectEqualStrings("team", n.oncall.?);
+    try expectStrings(&.{ "buildrules//p:b", "other//x:y" }, n.deps);
+    try expectStrings(&.{"buildrules//c:z"}, n.configuration_deps);
+    try expectStrings(&.{"buildrules//p:b"}, n.tests);
+    try expectStrings(&.{ "buildrules//p/a.zig", "buildrules//p/b.zig" }, n.inputs);
+    try t.expectEqualDeep(at.Value{ .string = "-0.25" }, try attr(n, "fl"));
+    try t.expectEqualDeep(at.Value{ .string = "123456789012345678901234567890" }, try attr(n, "big"));
+    try expectStrings(&.{ "a", "b" }, (try b.package(a, "buildrules//p")).names);
+    try expectStrings(&.{"c"}, (try b.package(a, "buildrules//q")).names);
+}
+
+fn collidePackages(bytes: []const u8) @import("graph_tables.zig").H64 {
+    if (std.mem.eql(u8, bytes, "buildrules//p") or std.mem.eql(u8, bytes, "buildrules//q")) return @splat(0x42);
+    return keys.h64(bytes);
+}
+
+test "attrs_from_uquery: two packages with one h64 stop the producer with HashCollision, naming both" {
+    var x = try B.Tmp.init(1);
+    defer x.deinit();
+    var p = fb.Problem{};
+    try t.expectError(error.HashCollision, fb.build(t.allocator, every_shape, x.repo, .{ .cell = B.cell, .hash = collidePackages }, &p));
+    try t.expectEqualStrings("the packages buildrules//p and buildrules//q have one h64, 4242424242424242", p.text());
+}

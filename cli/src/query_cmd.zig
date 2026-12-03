@@ -33,19 +33,28 @@ pub fn run(io: Io, verb: []const u8, argv: []const []const u8) u8 {
     return runWith(io, processEnv, verb, argv);
 }
 
-fn say(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) void {
-    io.err.print("buildrules: {s}: ", .{verb}) catch {};
-    io.err.print(fmt ++ "\n", args) catch {};
+/// Writes `parts` to `w` one after the other, and stops at the first that cannot be written: a message that cannot reach the error
+/// stream is dropped, and the exit code still says what happened.
+fn writeParts(w: *std.Io.Writer, parts: []const []const u8) void {
+    for (parts) |part| w.writeAll(part) catch return;
 }
 
-fn fail(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) u8 {
-    say(io, verb, fmt, args);
+/// Writes `buildrules: VERB: ` and the message `parts` on one line to the error stream (in parts, not a format, so that this is one
+/// function and not one per message).
+fn say(io: Io, verb: []const u8, parts: []const []const u8) void {
+    writeParts(io.err, &.{ "buildrules: ", verb, ": " });
+    writeParts(io.err, parts);
+    writeParts(io.err, &.{"\n"});
+}
+
+fn fail(io: Io, verb: []const u8, parts: []const []const u8) u8 {
+    say(io, verb, parts);
     return exit_fail;
 }
 
-fn usage(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) u8 {
-    say(io, verb, fmt, args);
-    io.err.writeAll(command.usage_text) catch {};
+fn usage(io: Io, verb: []const u8, parts: []const []const u8) u8 {
+    say(io, verb, parts);
+    writeParts(io.err, &.{command.usage_text});
     return exit_usage;
 }
 
@@ -59,7 +68,7 @@ const Split = struct {
 
 /// `run` with the environment `env`.
 pub fn runWith(io: Io, env: Env, verb: []const u8, argv: []const []const u8) u8 {
-    const root = io.dir.realpathAlloc(io.gpa, ".") catch |e| return fail(io, verb, "cannot resolve the root of the repository: {s}", .{@errorName(e)});
+    const root = io.dir.realpathAlloc(io.gpa, ".") catch |e| return fail(io, verb, &.{ "cannot resolve the root of the repository: ", @errorName(e) });
     defer io.gpa.free(root);
     var split: Split = .{};
     defer split.rest.deinit(io.gpa);
@@ -72,27 +81,27 @@ pub fn runWith(io: Io, env: Env, verb: []const u8, argv: []const []const u8) u8 
     args: while (i < argv.len) : (i += 1) {
         for (slots) |s| {
             if (!std.mem.eql(u8, argv[i], s[0])) continue;
-            if (i + 1 == argv.len) return usage(io, verb, "{s} needs a value", .{s[0]});
-            if (s[1].* != null) return usage(io, verb, "{s} given twice", .{s[0]});
+            if (i + 1 == argv.len) return usage(io, verb, &.{ s[0], " needs a value" });
+            if (s[1].* != null) return usage(io, verb, &.{ s[0], " given twice" });
             i += 1;
             s[1].* = argv[i];
             continue :args;
         }
-        split.rest.append(io.gpa, argv[i]) catch return fail(io, verb, "out of memory", .{});
+        split.rest.append(io.gpa, argv[i]) catch return fail(io, verb, &.{"out of memory"});
     }
 
     if (split.store != null and (split.endpoint != null or split.bucket != null))
-        return usage(io, verb, "--store and --endpoint name two stores: give one", .{});
+        return usage(io, verb, &.{"--store and --endpoint name two stores: give one"});
     if (split.store) |path| {
-        var dir = io.dir.openDir(path, .{}) catch |e| return fail(io, verb, "cannot open the store {s}: {s}", .{ path, @errorName(e) });
+        var dir = io.dir.openDir(path, .{}) catch |e| return fail(io, verb, &.{ "cannot open the store ", path, ": ", @errorName(e) });
         defer dir.close();
         var ds = bg.graph.DirStore.init(io.gpa, dir);
         return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = ds.store(), .project_root = root }, verb, split.rest.items);
     }
-    const endpoint = split.endpoint orelse return usage(io, verb, "give the store: --store DIR, or --endpoint URL --bucket NAME", .{});
-    const bucket = split.bucket orelse return usage(io, verb, "--endpoint needs --bucket", .{});
+    const endpoint = split.endpoint orelse return usage(io, verb, &.{"give the store: --store DIR, or --endpoint URL --bucket NAME"});
+    const bucket = split.bucket orelse return usage(io, verb, &.{"--endpoint needs --bucket"});
     var http = bg.graph.HttpStore.init(io.gpa, .{ .endpoint = endpoint, .bucket = bucket, .credentials = credentials(env) }) catch |e|
-        return fail(io, verb, "cannot use the store {s}: {s}", .{ endpoint, @errorName(e) });
+        return fail(io, verb, &.{ "cannot use the store ", endpoint, ": ", @errorName(e) });
     defer http.deinit();
     return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = http.store(), .project_root = root }, verb, split.rest.items);
 }

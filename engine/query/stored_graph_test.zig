@@ -11,6 +11,11 @@
 //!   `toolchain_deps()` by name and answers the other dependency functions.
 //! - stored_bad_rows_fail_by_table: a row that does not decode, names another target, or holds what is not a label or a file fails the
 //!   query with class `graph`, naming the table and the row.
+//! - stored_open_refusals (allocation): a refusal's message that cannot be allocated is `OutOfMemory`, and the refusal is the same once it can.
+//! - stored_deps_view: `deps` answers the dependencies of a node row in order, and a target the graph lacks fails by name.
+//! - stored_bad_rows_fail_by_table (lists): a name that is not a label in any list of a node row, or the row's own label, fails naming it.
+//! - stored_failures_propagate (scans): a store read failing as a scan crosses into a later data block is a graph failure naming the table.
+//! - stored_failures_propagate (more queries): the same sweeps of reads and of allocations over the queries the first ones do not run.
 //! - stored_failures_propagate: a store read that fails at each point is a `graph` failure naming the table, and an allocation that fails
 //!   at each point, of the query's allocator or of the reader's, is `OutOfMemory`, with nothing leaked.
 
@@ -481,4 +486,352 @@ fn runSweep(gpa: Allocator, a: Allocator, f: *Fixture) !void {
     }
     // A node with every shape of value.
     _ = try answerOver(a, s.view(), "//app:bin + //odd:odd", formats[1]);
+}
+
+fn lessSchema(_: void, x: gs.manifest.SchemaEntry, y: gs.manifest.SchemaEntry) bool {
+    return std.mem.lessThan(u8, x.table, y.table);
+}
+
+/// `open` of `at_` in `store` is refused with `want` and `message`, however its message's allocation fails: with the allocator of the
+/// message failing at each point the answer is `OutOfMemory`, and once the message is allocated the refusal is the same.
+fn refusalUnderOom(store: gs.ObjectStore, at_: query.stored_graph.At, want: anyerror, message: []const u8) !void {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var inner: std.heap.ArenaAllocator = .init(t.allocator);
+        defer inner.deinit();
+        var failing = std.testing.FailingAllocator.init(inner.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
+        var why: []const u8 = "";
+        var s = query.Stored.open(t.allocator, failing.allocator(), store, K.space, at_, &fx.resolver, &why) catch |err| {
+            if (err == error.OutOfMemory) continue;
+            try t.expectEqual(want, err);
+            try t.expectEqualStrings(message, why);
+            break;
+        };
+        s.deinit();
+        return error.RefusalExpected;
+    }
+    try t.expect(i > 0);
+}
+
+test "stored_open_refusals: a refusal's message that cannot be allocated is OutOfMemory, and the refusal is the same once it can" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init();
+    var schema: std.ArrayList(gs.manifest.SchemaEntry) = .empty;
+    for (gt.schema) |e| {
+        if (!std.mem.eql(u8, e.table, "attrs")) try schema.append(a, e);
+    }
+    const missing = try withSchema(&f, schema.items);
+    try schema.append(a, .{ .table = "attrs", .version = 2 });
+    std.mem.sort(gs.manifest.SchemaEntry, schema.items, {}, lessSchema);
+    const v2 = try withSchema(&f, schema.items);
+    try refusalUnderOom(f.ms.store(), .{ .manifest = missing }, error.MissingTable, "the graph of main at trunk 1 has no table `attrs`");
+    try refusalUnderOom(f.ms.store(), .{ .manifest = v2 }, error.TableVersion, "the graph of main at trunk 1 has table `attrs` at version 2, which this reader does not read");
+
+    var empty: K.MemStore = .{ .frozen = true };
+    defer empty.deinit();
+    try refusalUnderOom(empty.store(), .head, error.NoHead, "main has no head: no graph was written to it");
+    try refusalUnderOom(empty.store(), .{ .trunk = 1 }, error.NoHead, "main has no head: no graph was written to it");
+
+    var ms: K.MemStore = .{};
+    defer ms.deinit();
+    const d1 = try K.write(ms.store(), &fx.packages, &fx.resolver, 1, null);
+    _ = try K.write(ms.store(), &packages2, &fx.resolver, 2, d1);
+    ms.frozen = true;
+    try refusalUnderOom(ms.store(), .{ .trunk = 3 }, error.NoTrunk, "no manifest of main is at trunk 3 (the head is at trunk 2, and its parents end above or skip it)");
+
+    // A read that fails as the walk from the head down to trunk 1 goes on, whichever read it is, is the store's error as it is.
+    var why: []const u8 = "";
+    var k: usize = 1;
+    while (true) : (k += 1) {
+        ms.reads = 0;
+        ms.fail_at = k;
+        var walked = query.Stored.open(t.allocator, a, ms.store(), K.space, .{ .trunk = 1 }, &fx.resolver, &why) catch |err| {
+            try t.expectEqual(error.InjectedStoreFailure, err);
+            continue;
+        };
+        walked.deinit();
+        break;
+    }
+    try t.expect(k > 3);
+}
+
+test "stored_deps_view: deps answers the dependencies of a node row in its order, and a target the graph lacks fails by name" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init();
+    var s = try f.open(a, .head);
+    defer s.deinit();
+    var failure: query.Failure = .{};
+    const got = try s.view().deps(a, fx.label("app", "bin"), &failure);
+    try t.expectEqual(@as(usize, 2), got.len);
+    try t.expect(got[0].eql(fx.label("lib", "a")));
+    try t.expect(got[1].eql(fx.label("lib", "b")));
+    try t.expectEqual(@as(usize, 0), (try s.view().deps(a, fx.label("lib", "c"), &failure)).len);
+    try t.expectError(error.QueryFailed, s.view().deps(a, fx.label("app", "nothere"), &failure));
+    try t.expectEqual(query.Class.missing, failure.class);
+    try t.expectEqualStrings("Unknown target `nothere` from package `root//app`.", failure.chain[0]);
+}
+
+test "stored_bad_rows_fail_by_table: a name that is not a label in any list of a node row fails naming it" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try K.rows(a, &fx.packages, &fx.resolver, .kept);
+    const bad: []const []const u8 = &.{"nolabel"};
+    const nodes = [_]at.Node{
+        .{ .label = "root//lib:a", .buildfile = "BUCK", .configuration_deps = bad },
+        .{ .label = "root//lib:a", .buildfile = "BUCK", .tests = bad },
+        .{ .label = "root//lib:a", .buildfile = "BUCK", .kinds = .{ .target = bad } },
+        .{ .label = "root//lib:a", .buildfile = "BUCK", .kinds = .{ .exec = bad } },
+        .{ .label = "root//lib:a", .buildfile = "BUCK", .kinds = .{ .toolchain = bad } },
+    };
+    for (nodes) |n| {
+        var ms: K.MemStore = .{};
+        defer ms.deinit();
+        const changed = try withRow(a, g, .attrs, try nodeKey(a, "root//lib:a"), try at.encodeNode(a, n));
+        const d = (try fb.writeBase(t.allocator, ms.store(), K.space, 1, &changed)).digest;
+        ms.frozen = true;
+        var why: []const u8 = "";
+        var s = try query.Stored.open(t.allocator, a, ms.store(), K.space, .{ .manifest = d }, &fx.resolver, &why);
+        defer s.deinit();
+        var failure: query.Failure = .{};
+        try t.expectError(error.QueryFailed, s.view().node(a, fx.label("lib", "a"), &failure));
+        try t.expectEqual(query.Class.graph, failure.class);
+        try t.expectEqualStrings("`nolabel` in the graph is not a label", failure.chain[0]);
+    }
+}
+
+test "stored_bad_rows_fail_by_table: the row of a target with no name, which is its own label, fails as not a label" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try K.rows(a, &fx.packages, &fx.resolver, .kept);
+    const text = "root//lib:";
+    const h = h64(text);
+    const with_node = try withRow(a, g, .attrs, try nodeKey(a, text), try at.encodeNode(a, .{ .label = text, .buildfile = "BUCK" }));
+    const changed = try withRow(a, with_node, .targets, &h, try gt.encodeTarget(a, .{ .label = text, .kind = "genrule", .deps = &.{}, .srcs = &.{} }));
+    var ms: K.MemStore = .{};
+    defer ms.deinit();
+    const d = (try fb.writeBase(t.allocator, ms.store(), K.space, 1, &changed)).digest;
+    ms.frozen = true;
+    var why: []const u8 = "";
+    var s = try query.Stored.open(t.allocator, a, ms.store(), K.space, .{ .manifest = d }, &fx.resolver, &why);
+    defer s.deinit();
+    var failure: query.Failure = .{};
+    try t.expectError(error.QueryFailed, s.view().node(a, .{ .cell = "root", .package = "lib", .name = "" }, &failure));
+    try t.expectEqual(query.Class.graph, failure.class);
+    try t.expectEqualStrings("`root//lib:` in the graph is not a label", failure.chain[0]);
+}
+
+/// A name of 40000 bytes (all `tag`): three rows that hold one are more than the 64 KiB a data block of a table is closed at.
+fn bigName(a: Allocator, tag: u8) ![]u8 {
+    const name = try a.alloc(u8, 40_000);
+    @memset(name, tag);
+    return name;
+}
+
+/// The fixture's tables with three more dependents of `//lib:c` in `edges_rev` and three more packages (`big/x`, `big/y`, `big/z`) in
+/// `attrs`, each row holding a name of 40000 bytes: a scan of either range reads more than one data block.
+fn bigGraph(a: Allocator) !fb.Graph {
+    var g = try K.rows(a, &fx.packages, &fx.resolver, .kept);
+    const hub = h64("root//lib:c");
+    for ("xyz") |tag| {
+        const name = try bigName(a, tag);
+        const dep = try std.fmt.allocPrint(a, "root//big:{s}", .{name});
+        const key = try a.dupe(u8, &gt.edgeKey(gt.edge_dep, hub, h64(dep)));
+        g = try withRow(a, g, .edges_rev, key, try gt.encodeEdge(a, dep));
+        const dir = try std.fmt.allocPrint(a, "root//big/{c}", .{tag});
+        const names = [_][]const u8{name};
+        const row = try at.encodePackage(a, .{ .cell = "root", .path = dir["root//".len..], .names = &names });
+        g = try withRow(a, g, .attrs, try packageKey(a, dir), row);
+    }
+    return g;
+}
+
+const ScanKind = enum { rdeps, recursive };
+
+fn scanCall(view: query.GraphView, a: Allocator, which: ScanKind, f: *query.Failure) query.Error![]const labels.Label {
+    return switch (which) {
+        .rdeps => view.rdeps(a, fx.label("lib", "c"), f),
+        .recursive => view.byPattern(a, .{ .recursive = .{ .cell = "root", .path = "big" } }, f),
+    };
+}
+
+/// The scan `which` over the store, failing its k-th read for each k in turn: a failure of `open` is the store's, one of the scan is a
+/// `graph` failure saying `message`; the first k that fails nothing answers `rows` labels.
+fn scanFailsAtEveryRead(a: Allocator, ms: *K.MemStore, digest: gs.Digest, which: ScanKind, message: []const u8, rows: usize) !void {
+    var k: usize = 1;
+    while (true) : (k += 1) {
+        ms.reads = 0;
+        ms.fail_at = k;
+        var why: []const u8 = "";
+        var s = query.Stored.open(t.allocator, a, ms.store(), K.space, .{ .manifest = digest }, &fx.resolver, &why) catch |err| {
+            try t.expectEqual(error.InjectedStoreFailure, err);
+            continue;
+        };
+        defer s.deinit();
+        var f: query.Failure = .{};
+        const got = scanCall(s.view(), a, which, &f) catch |err| {
+            try t.expectEqual(error.QueryFailed, err);
+            try t.expectEqual(query.Class.graph, f.class);
+            try t.expectEqualStrings(message, f.chain[0]);
+            continue;
+        };
+        try t.expectEqual(rows, got.len);
+        break;
+    }
+    // The manifest, the table's footer and index, and a data block, at least, were each read before the scan answered.
+    try t.expect(k > 4);
+}
+
+test "stored_failures_propagate: a store read failing as a scan crosses into a later data block is a graph failure naming the table" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try bigGraph(a);
+    var ms: K.MemStore = .{};
+    defer ms.deinit();
+    const d = (try fb.writeBase(t.allocator, ms.store(), K.space, 1, &g)).digest;
+    ms.frozen = true;
+    // The three dependents the fixture holds and the three big ones; the three big packages.
+    try scanFailsAtEveryRead(a, &ms, d, .rdeps, "cannot read table `edges_rev` of the graph: InjectedStoreFailure", 6);
+    try scanFailsAtEveryRead(a, &ms, d, .recursive, "cannot read table `attrs` of the graph: InjectedStoreFailure", 3);
+}
+
+/// Queries the first sweeps do not run: a target and a package that exist, the dependencies of a target, and the owner of a file of
+/// another cell (whose path in the repository is built by the resolver).
+const sweep_more = [_][]const u8{ "//app:bin", "//app:", "deps(//app:bin)", "owner(other//pkg/in.txt)", "owner(lib/b.c)" };
+
+test "stored_failures_propagate: a store read failing at each point of the other queries is a graph failure naming the table" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init();
+    var k: usize = 1;
+    while (true) : (k += 1) {
+        f.ms.reads = 0;
+        f.ms.fail_at = k;
+        var s = f.open(a, .head) catch |err| {
+            try t.expectEqual(error.InjectedStoreFailure, err);
+            continue;
+        };
+        defer s.deinit();
+        var failed = false;
+        for (sweep_more) |q| {
+            const got = try answerOver(a, s.view(), q, .{});
+            if (std.mem.indexOf(u8, got, "InjectedStoreFailure") == null) continue;
+            try t.expect(std.mem.startsWith(u8, got, "error graph\n"));
+            try t.expect(std.mem.indexOf(u8, got, "cannot read table `") != null);
+            failed = true;
+        }
+        if (f.ms.reads < k) break;
+        try t.expect(failed);
+    }
+    try t.expect(k > 3);
+}
+
+fn runSweepMore(gpa: Allocator, a: Allocator, f: *Fixture) !void {
+    var why: []const u8 = "";
+    var s = try query.Stored.open(gpa, a, f.ms.store(), K.space, .{ .trunk = 1 }, &fx.resolver, &why);
+    defer s.deinit();
+    for (sweep_more) |q| {
+        for (formats[0..2]) |out| _ = try answerOver(a, s.view(), q, out);
+    }
+}
+
+test "stored_failures_propagate: an allocation failing at each point of the other queries is OutOfMemory" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init();
+    for ([_]bool{ false, true }) |reader| {
+        var i: usize = 0;
+        while (true) : (i += 1) {
+            var inner: std.heap.ArenaAllocator = .init(t.allocator);
+            defer inner.deinit();
+            var failing = std.testing.FailingAllocator.init(if (reader) t.allocator else inner.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
+            const gpa = if (reader) failing.allocator() else t.allocator;
+            const a = if (reader) inner.allocator() else failing.allocator();
+            if (runSweepMore(gpa, a, &f)) |_| break else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+        try t.expect(i > 3);
+    }
+}
+
+const deep_attrs = [_]graph.Attr{
+    .{ .name = "table", .value = .{ .dict = &.{.{ .key = .{ .list = &.{.{ .string = "k" }} }, .value = .{ .list = &.{.{ .int = 1 }} } }} } },
+};
+const deep_nodes = [_]Node{
+    .{ .label = .{ .cell = "root", .package = "deep", .name = "n" }, .rule_type = "genrule", .buildfile = "BUCK", .attrs = &deep_attrs },
+};
+const deep_packages = [_]query.memory.Package{.{ .dir = .{ .cell = "root", .path = "deep" }, .nodes = &deep_nodes }};
+
+test "stored_failures_propagate: a dict whose key and value are lists is read back whole, and an allocation failing at each point of it is OutOfMemory" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ms: K.MemStore = .{};
+    defer ms.deinit();
+    _ = try K.write(ms.store(), &deep_packages, &fx.resolver, 1, null);
+    ms.frozen = true;
+    var why: []const u8 = "";
+    var s = try query.Stored.open(t.allocator, a, ms.store(), K.space, .head, &fx.resolver, &why);
+    defer s.deinit();
+    const label = deep_nodes[0].label;
+    var failure: query.Failure = .{};
+    const n = try s.view().node(a, label, &failure);
+    try t.expectEqual(@as(usize, 1), n.attrs.len);
+    try t.expectEqualStrings("table", n.attrs[0].name);
+    const entries = n.attrs[0].value.dict;
+    try t.expectEqual(@as(usize, 1), entries.len);
+    try t.expectEqualStrings("k", entries[0].key.list[0].string);
+    try t.expect(entries[0].value.list[0].int == 1);
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var inner: std.heap.ArenaAllocator = .init(t.allocator);
+        defer inner.deinit();
+        var failing = std.testing.FailingAllocator.init(inner.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
+        _ = s.view().node(failing.allocator(), label, &failure) catch |err| {
+            try t.expectEqual(error.OutOfMemory, err);
+            continue;
+        };
+        break;
+    }
+    try t.expect(i > 5);
+}
+
+test "stored_dep_kinds_unknown: a refusal's message that cannot be allocated is OutOfMemory, and the refusal is the same once it can" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ms: K.MemStore = .{};
+    defer ms.deinit();
+    const g = try K.rows(a, &fx.packages, &fx.resolver, .unknown);
+    const d = (try fb.writeBase(t.allocator, ms.store(), K.space, 1, &g)).digest;
+    ms.frozen = true;
+    var why: []const u8 = "";
+    var s = try query.Stored.open(t.allocator, a, ms.store(), K.space, .{ .manifest = d }, &fx.resolver, &why);
+    defer s.deinit();
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var inner: std.heap.ArenaAllocator = .init(t.allocator);
+        defer inner.deinit();
+        var failing = std.testing.FailingAllocator.init(inner.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
+        const got = answerOver(failing.allocator(), s.view(), "deps(//lib:a, 1, target_deps())", .{}) catch |err| {
+            try t.expectEqual(error.OutOfMemory, err);
+            continue;
+        };
+        try t.expect(std.mem.startsWith(u8, got, "error unsupported\n"));
+        try t.expect(std.mem.indexOf(u8, got, "query function target_deps needs the kinds of the dependencies of root//lib:a, which this graph does not hold") != null);
+        break;
+    }
+    try t.expect(i > 3);
 }

@@ -85,23 +85,32 @@ pub fn run(io: Io, verb: []const u8, argv: []const []const u8) u8 {
     var arena: std.heap.ArenaAllocator = .init(io.gpa);
     defer arena.deinit();
     return runIn(io, arena.allocator(), verb, argv) catch |err| switch (err) {
-        error.OutOfMemory => fail(io, verb, "out of memory", .{}),
+        error.OutOfMemory => fail(io, verb, &.{"out of memory"}),
     };
 }
 
-fn say(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) void {
-    io.err.print("buildrules: {s}: ", .{verb}) catch {};
-    io.err.print(fmt ++ "\n", args) catch {};
+/// Writes `parts` to `w` one after the other, and stops at the first that cannot be written: a message that cannot reach the error
+/// stream is dropped, and the exit code still says what happened.
+fn writeParts(w: *std.Io.Writer, parts: []const []const u8) void {
+    for (parts) |part| w.writeAll(part) catch return;
 }
 
-fn fail(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) u8 {
-    say(io, verb, fmt, args);
+/// Writes `buildrules: VERB: ` and the message `parts` on one line to the error stream. The message is given in parts, not as a format,
+/// so that this is one function and not one per message.
+fn say(io: Io, verb: []const u8, parts: []const []const u8) void {
+    writeParts(io.err, &.{ "buildrules: ", verb, ": " });
+    writeParts(io.err, parts);
+    writeParts(io.err, &.{"\n"});
+}
+
+fn fail(io: Io, verb: []const u8, parts: []const []const u8) u8 {
+    say(io, verb, parts);
     return exit_fail;
 }
 
-fn usage(io: Io, verb: []const u8, comptime fmt: []const u8, args: anytype) u8 {
-    say(io, verb, fmt, args);
-    io.err.writeAll(usage_text) catch {};
+fn usage(io: Io, verb: []const u8, parts: []const []const u8) u8 {
+    say(io, verb, parts);
+    writeParts(io.err, &.{usage_text});
     return exit_usage;
 }
 
@@ -141,32 +150,36 @@ fn parse(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8, f: *F
         }
         for (slots) |s| {
             if (!std.mem.eql(u8, arg, s[0])) continue;
-            if (i + 1 == argv.len) return usage(io, verb, "{s} needs a value", .{arg});
+            if (i + 1 == argv.len) return usage(io, verb, &.{ arg, " needs a value" });
             i += 1;
             switch (s[1]) {
                 .one => |p| {
-                    if (p.* != null) return usage(io, verb, "{s} given twice", .{arg});
+                    if (p.* != null) return usage(io, verb, &.{ arg, " given twice" });
                     p.* = argv[i];
                 },
                 .many => |l| try l.append(a, argv[i]),
             }
             continue :args;
         }
-        return usage(io, verb, "unknown flag {s}", .{arg});
+        return usage(io, verb, &.{ "unknown flag ", arg });
     }
     if (space) |s| f.space = s;
-    if (f.cell == null) return usage(io, verb, "--cell is required", .{});
-    if (f.trunk != null and f.at != null) return usage(io, verb, "--trunk and --at name two trunks: give one", .{});
+    if (f.cell == null) return usage(io, verb, &.{"--cell is required"});
+    if (f.trunk != null and f.at != null) return usage(io, verb, &.{"--trunk and --at name two trunks: give one"});
     const takes_depth = std.mem.eql(u8, verb, "deps") or std.mem.eql(u8, verb, "rdeps");
-    if (f.depth != null and !takes_depth) return usage(io, verb, "--depth is a flag of deps and rdeps", .{});
-    if (f.universe != null and !std.mem.eql(u8, verb, "rdeps")) return usage(io, verb, "--universe is a flag of rdeps", .{});
+    if (f.depth != null and !takes_depth) return usage(io, verb, &.{"--depth is a flag of deps and rdeps"});
+    if (f.universe != null and !std.mem.eql(u8, verb, "rdeps")) return usage(io, verb, &.{"--universe is a flag of rdeps"});
     if (f.depth) |d| {
-        if (!isInteger(d)) return usage(io, verb, "--depth {s} is not a number of edges", .{d});
+        if (!isInteger(d)) return usage(io, verb, &.{ "--depth ", d, " is not a number of edges" });
     }
     const many = std.mem.eql(u8, verb, "owners") or std.mem.eql(u8, verb, "targets");
     const n = f.positional.items.len;
-    if (many and n == 0) return usage(io, verb, "no {s} given", .{if (std.mem.eql(u8, verb, "owners")) "path" else "pattern"});
-    if (!many and n != 1) return usage(io, verb, "takes one {s}, given {d}", .{ if (std.mem.eql(u8, verb, "uquery")) "expression" else "target", n });
+    if (many and n == 0) return usage(io, verb, &.{ "no ", if (std.mem.eql(u8, verb, "owners")) "path" else "pattern", " given" });
+    if (!many and n != 1) {
+        var digits: [20]u8 = undefined;
+        const given = digits[0..std.fmt.printInt(&digits, n, 10, .lower, .{})];
+        return usage(io, verb, &.{ "takes one ", if (std.mem.eql(u8, verb, "uquery")) "expression" else "target", ", given ", given });
+    }
     return null;
 }
 
@@ -192,14 +205,14 @@ fn queryOf(io: Io, a: Allocator, verb: []const u8, f: *const Flags) Allocator.Er
     var words: std.ArrayList([]const u8) = .empty;
     for (args) |x| {
         const w = try quoted(a, if (std.mem.eql(u8, verb, "deps") or std.mem.eql(u8, verb, "rdeps")) withoutSub(x) else x) orelse
-            return .{ .code = usage(io, verb, "{s} holds both kinds of quote", .{x}) };
+            return .{ .code = usage(io, verb, &.{ x, " holds both kinds of quote" }) };
         try words.append(a, w);
     }
     const joined = try std.mem.join(a, " ", words.items);
     const depth: []const u8 = if (f.depth) |d| try std.mem.concat(a, u8, &.{ ", ", d }) else "";
     if (std.mem.eql(u8, verb, "deps")) return .{ .text = try std.mem.concat(a, u8, &.{ "deps(", joined, depth, ")" }) };
     if (std.mem.eql(u8, verb, "rdeps")) {
-        const universe = try quoted(a, f.universe orelse "//...") orelse return .{ .code = usage(io, verb, "{s} holds both kinds of quote", .{f.universe.?}) };
+        const universe = try quoted(a, f.universe orelse "//...") orelse return .{ .code = usage(io, verb, &.{ f.universe.?, " holds both kinds of quote" }) };
         return .{ .text = try std.mem.concat(a, u8, &.{ "rdeps(", universe, ", ", joined, depth, ")" }) };
     }
     if (std.mem.eql(u8, verb, "owners")) return .{ .text = try std.mem.concat(a, u8, &.{ "owner(fileset(", joined, "))" }) };
@@ -210,9 +223,9 @@ fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) Alloc
     var f: Flags = .{};
     if (try parse(io, a, verb, argv, &f)) |code| return code;
     const at: stored.At = if (f.trunk) |s|
-        .{ .trunk = std.fmt.parseInt(u64, s, 10) catch return usage(io, verb, "--trunk {s} is not a trunk number", .{s}) }
+        .{ .trunk = std.fmt.parseInt(u64, s, 10) catch return usage(io, verb, &.{ "--trunk ", s, " is not a trunk number" }) }
     else if (f.at) |s|
-        .{ .manifest = digestOf(s) orelse return usage(io, verb, "--at {s} is not a digest (64 hexadecimal digits)", .{s}) }
+        .{ .manifest = digestOf(s) orelse return usage(io, verb, &.{ "--at ", s, " is not a digest (64 hexadecimal digits)" }) }
     else
         .head;
     const text = switch (try queryOf(io, a, verb, &f)) {
@@ -227,8 +240,8 @@ fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) Alloc
     var why: []const u8 = "";
     var view = stored.Stored.open(io.gpa, a, io.store, f.space, at, &resolver, &why) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.NoHead, error.NoTrunk, error.MissingTable, error.TableVersion => return fail(io, verb, "{s}", .{why}),
-        else => return fail(io, verb, "cannot read the graph of {s}: {s}", .{ f.space, @errorName(err) }),
+        error.NoHead, error.NoTrunk, error.MissingTable, error.TableVersion => return fail(io, verb, &.{why}),
+        else => return fail(io, verb, &.{ "cannot read the graph of ", f.space, ": ", @errorName(err) }),
     };
     defer view.deinit();
 
@@ -242,16 +255,16 @@ fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) Alloc
     output.write(a, io.out, result, out, &resolver, &failure) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.QueryFailed => return failed(io, verb, failure),
-        error.WriteFailed => return fail(io, verb, "cannot write the answer", .{}),
+        error.WriteFailed => return fail(io, verb, &.{"cannot write the answer"}),
     };
-    io.out.flush() catch return fail(io, verb, "cannot write the answer", .{});
+    io.out.flush() catch return fail(io, verb, &.{"cannot write the answer"});
     return exit_ok;
 }
 
 /// The failure of a query: its chain, the outermost context first, on lines of their own.
 fn failed(io: Io, verb: []const u8, failure: graph.Failure) u8 {
-    io.err.print("buildrules: {s}: {s} error\n", .{ verb, @tagName(failure.class) }) catch {};
-    for (failure.chain) |m| io.err.print("{s}\n", .{m}) catch {};
+    writeParts(io.err, &.{ "buildrules: ", verb, ": ", @tagName(failure.class), " error\n" });
+    for (failure.chain) |m| writeParts(io.err, &.{ m, "\n" });
     return exit_fail;
 }
 

@@ -221,12 +221,9 @@ fn appendNames(a: Allocator, out: *std.ArrayList(Label), p: at.Package) Allocato
     for (p.names) |name| try out.append(a, .{ .cell = p.cell, .package = p.path, .name = name });
 }
 
+/// The packages under one directory are of one cell, so their directories order them.
 fn byDir(_: void, x: at.Package, y: at.Package) bool {
-    return switch (std.mem.order(u8, x.cell, y.cell)) {
-        .lt => true,
-        .gt => false,
-        .eq => std.mem.lessThan(u8, x.path, y.path),
-    };
+    return std.mem.lessThan(u8, x.path, y.path);
 }
 
 fn missingPackage(a: Allocator, dir: CellPath, failure: *Failure) Error {

@@ -1,5 +1,5 @@
 //! command.zig: each command's answer on the graph of fixture_test.zig stored in an object store in memory (stored_kit_test.zig), in lines and
-//! as JSON, the usage errors, the refusals to open the graph, the failures of a query, of the store and of the writer, and the commands run
+//! as JSON, the usage errors, the refusals to open the graph, the failures of a query, of the store and of the writers, and the commands run
 //! with each allocation failing in turn. The store is frozen once the graph is in it, so a command that wrote would panic.
 
 const std = @import("std");
@@ -392,6 +392,25 @@ test "command_output: a writer that fails, when it is written to or when it is f
     defer f.deinit();
     try t.expectEqualStrings(want, f.err.written());
     try t.expectEqual(command.exit_fail, f.code);
+}
+
+/// Runs `verb` with an stderr that fails every write: the command still exits `code` and writes nothing to stdout.
+fn expectExitWithDeadStderr(ms: *kit.MemStore, verb: []const u8, argv: []const []const u8, code: u8) !void {
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var dead: std.Io.Writer = .failing;
+    const got = command.run(.{ .gpa = t.allocator, .out = &out.writer, .err = &dead, .store = ms.store() }, verb, argv);
+    try t.expectEqual(code, got);
+    try t.expectEqualStrings("", out.written());
+}
+
+test "command_stderr: a stderr that cannot be written to does not change the exit code of a usage error, a failure or a failed query" {
+    var ms: kit.MemStore = .{};
+    defer ms.deinit();
+    _ = try populate(&ms, &fx.packages);
+    try expectExitWithDeadStderr(&ms, "deps", &.{"//lib:c"}, command.exit_usage);
+    try expectExitWithDeadStderr(&ms, "deps", &.{ "//lib:a", "--cell", "root", "--space", "nowhere" }, command.exit_fail);
+    try expectExitWithDeadStderr(&ms, "uquery", &.{ "deps(//odd:odd)", "--cell", "root" }, command.exit_fail);
 }
 
 /// Runs `verb` with each allocation of the command failing in turn: each failed run prints 'out of memory' and exits 1 (the testing
