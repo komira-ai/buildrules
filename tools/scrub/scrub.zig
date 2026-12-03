@@ -7,8 +7,9 @@
 //!   - the vocabulary of a private control plane, and the name of the project this one grew out of (case-insensitive), except in the
 //!     two public repository paths this repository and its mopm releases live at.
 //!
-//! The only allowances are facts that are not ours and not dates: the Rust edition "2024" (the name of a language edition) and the
-//! address of a third-party package author inside npm's own metadata in a lock file. They are reported as `allowed`, with the reason, and
+//! The only allowances are facts that are not ours and not dates: the Rust edition "2024" (the name of a language edition), the name of
+//! a JSON Schema draft inside its address (a date hit that starts right after "json-schema.org/draft/", on a line where every date hit
+//! does), and the address of a third-party package author inside npm's own metadata in a lock file. They are reported as `allowed`, with the reason, and
 //! never silently: the report ends with the count of each reason. A release date of a pinned artifact is a hit: pins use versioned URLs.
 //!
 //! usage: scrub <out> [--require <name>]... (<name> <file>)...
@@ -83,10 +84,18 @@ pub const why_npm = "an author's address inside the metadata of a third-party np
 pub const why_maintainer = "the no-reply maintainer address of the .deb packages";
 const maintainer_address = "buildrules@" ++ "users.noreply." ++ "github.com";
 
-/// Why a date on `line` is not a date, or null. Only the Rust edition ("2024" is the name of a language edition).
-pub fn upstreamReason(line: []const u8) ?[]const u8 {
+pub const why_json_schema_draft = "the name of a JSON Schema draft";
+const draft_prefix = "json-schema.org/draft/";
+
+/// Why the dates on `line` (`hits`: the offsets `dateHits` found, at least one) are not dates, or null. Two cases: the Rust edition ("2024"
+/// is the name of a language edition), and a JSON Schema draft, whose name is part of its address: every hit starts right after
+/// "json-schema.org/draft/", so a line that also holds a real date elsewhere stays a hit.
+pub fn upstreamReason(line: []const u8, hits: []const usize) ?[]const u8 {
     if (std.ascii.indexOfIgnoreCase(line, "edition") != null) return why_edition;
-    return null;
+    for (hits) |at| {
+        if (at < draft_prefix.len or !std.mem.eql(u8, line[at - draft_prefix.len .. at], draft_prefix)) return null;
+    }
+    return why_json_schema_draft;
 }
 
 fn pre(y: u32, m: u32) bool {
@@ -339,7 +348,7 @@ pub fn scanText(a: std.mem.Allocator, file: []const u8, text: []const u8, hits: 
         if (!is_license) {
             var ds = std.ArrayList(usize).empty;
             try dateHits(a, line, &ds);
-            if (ds.items.len != 0) try push(a, hits, file, ln, "date before 2026-09-01", upstreamReason(line), line);
+            if (ds.items.len != 0) try push(a, hits, file, ln, "date before 2026-09-01", upstreamReason(line, ds.items), line);
         }
     }
 }
@@ -404,7 +413,7 @@ pub fn main() !u8 {
     }
     var out = std.ArrayList(u8).empty;
     var bad: usize = 0;
-    const reasons = [_][]const u8{ why_edition, why_npm, why_maintainer };
+    const reasons = [_][]const u8{ why_edition, why_json_schema_draft, why_npm, why_maintainer };
     var counts = [_]usize{0} ** reasons.len;
     for (hits.items) |h| {
         if (h.allowed) |why| {

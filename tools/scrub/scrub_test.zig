@@ -59,6 +59,26 @@ test "scrub: a Rust edition is reported as allowed, with the reason; the date of
     for (hits) |h| try t.expectEqual(@as(usize, 1), try bad(a, h));
 }
 
+test "scrub: the name of a JSON Schema draft inside its address is allowed, with its reason; any other date on the line, or the bare name, is a hit" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const draft = "20" ++ "20-12";
+    const uri = "\"$schema\": \"https://json-schema.org/draft/" ++ draft ++ "/schema\",";
+    const hs = try hitsOf(a, "schema.json", uri);
+    try t.expect(hs.len == 1 and hs[0].allowed != null);
+    try t.expectEqualStrings(S.why_json_schema_draft, hs[0].allowed.?);
+    // the address twice on one line is still only that name
+    try t.expectEqual(@as(usize, 0), try bad(a, "json-schema.org/draft/" ++ draft ++ " json-schema.org/draft/" ++ draft));
+    // a real earlier date on the same line, before or after the address, is a hit
+    try t.expectEqual(@as(usize, 1), try bad(a, uri ++ " released " ++ y25 ++ "-02-20"));
+    try t.expectEqual(@as(usize, 1), try bad(a, "released " ++ y25 ++ "-02-20 " ++ uri));
+    // the name without the address in front of it, at the start of a line or after other text
+    try t.expectEqual(@as(usize, 1), try bad(a, draft));
+    try t.expectEqual(@as(usize, 1), try bad(a, "the draft " ++ draft ++ " of the spec"));
+    try t.expectEqual(@as(usize, 1), try bad(a, "example.org/draft/" ++ draft ++ "/schema"));
+}
+
 test "scrub: LICENSE is not scanned for dates (its own text carries one); it is scanned for everything else" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
