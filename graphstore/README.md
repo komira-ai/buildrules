@@ -15,6 +15,8 @@ of one commit and whose verifier compares them with Buck2's own answers ([docs/b
 The modules are `//graphstore:table` (`table.zig`), `//graphstore:graph` (`graph.zig`, which re-exports `table`) and
 `//graphstore:buck2_graph` (`buck2_graph.zig`, the build graph tables and the `buildrules graph` command, which re-exports `graph`); they
 depend on the Zig standard library only.
+A program in another language, such as Mojo, reads a graph through the C ABI of the reader: `graphstore.h` and the shared library
+`//graphstore:libgraphstore` (`capi.zig`, `handles.zig`; [docs/capi.md](docs/capi.md) gives each function's ownership rule).
 
 | file | what |
 |---|---|
@@ -32,6 +34,8 @@ depend on the Zig standard library only.
 | `verify.zig` | the verifier: Buck2's multi-query answers (`parseAnswers`) against deps, rdeps and owner read from the tables (`verify`), on a fixed `sample` |
 | `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
 | `bulk.zig` | `Bulk`: an arena that hands every allocation to its child (so a test that fails the child's n-th allocation fails the code's n-th) |
+| `capi.zig` | the C ABI (`graphstore.h`): store opens, `gs_open_head`, `gs_open_at_digest`, `gs_get`, `gs_scan`, `gs_scan_next`, `gs_close`; codes with fixed numbers; views owned by handles |
+| `handles.zig` | the handle table of the C ABI: a handle names a slot, its generation and the kind of object, so a closed handle is refused and never followed |
 
 A reader reads through a callback, `read(offset, out)`, over a source of known size, so a file, a memory slice and an object-store range read
 all serve it. It allocates when a table is opened (the index block) and when an iterator loads a block larger than any before (its buffer),
@@ -110,3 +114,15 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 
 The compaction's tests (building `//graphstore:graph` runs them too) are listed, with what each proves, in
 [docs/compaction.md](docs/compaction.md#tests).
+
+The C ABI's (`//graphstore:libgraphstore` is built behind the first four; the last two compile a C program against `graphstore.h` and the
+built library with `zig cc` and run it, so they are targets of their own that //ci:all builds):
+
+| target | what it proves |
+|---|---|
+| `:abi_version_symbol_changes_refused_by_reader` | a caller of another ABI version is refused by both store opens before anything else; `graphstore.h` has the library's version, every code's number and one declaration per exported function (and the check reports each kind of drift) |
+| `:capi_errors_propagate` | every failure reaches the caller as its code with `gs_last_error` naming it: bad arguments, store, manifest and format refusals, HTTP refusals, a full handle table, an allocation failure at every point, with nothing leaked |
+| `:handle_use_after_close_returns_error_not_crash` | closed, never-given, zero and wrong-kind handles are refused by every function; a reused slot refuses its old handle; parents with open children are not closed |
+| `:scan_matches_zig_api_on_fixture` | scans and gets through the C ABI return what `GraphReader` returns over the golden fixtures, at the head and at the older manifest, over every kind of range |
+| `:c_program_reads_golden_tables` | a C program reads every row of every golden fixture table through `libgraphstore.so` and gets codes, not crashes, for closed handles |
+| `:ownership_doc_example_runs` | the C example of docs/capi.md compiles with every warning an error and prints what the document says |
