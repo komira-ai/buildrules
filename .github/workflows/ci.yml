@@ -97,6 +97,11 @@ jobs:
           ./buck2 build --console simple -c buildrules_re.mode=local \
             //ci:all
 
+      # The report of the Starlark lexer on starlark-rust's lexer goldens (starlark/README.md), built by the step above: one line per
+      # golden and `goldens N/M`, printed into the log.
+      - name: The lexer goldens
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_goldens
+
       # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
       # request proves this here; the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl
       # program with dozens of distribution packages under it, which this workflow does not fetch by digest, so a gate on it would move with the runner's archive.
