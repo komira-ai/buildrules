@@ -1,0 +1,74 @@
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The graph of a library (rules/graph/README.md) at the level of the rules: what a library's `[graph]` sub-target holds, read from the real outputs of real targets.
+# These are build actions like every test here; //ci:all builds them, and ci/graph.bzl (run by //ci:completeness.bxl:check) holds that every library rule of
+# the repository has the sub-target.
+
+# The indexer of the T21 fixtures (ci/graph/t21): it lists public functions under one fixed package name, so that two libraries with the same public functions have
+# equal `public.syms`, which the default indexer's symbol ids (they name the library's package and its source's path) never do for two libraries.
+zig_exe(
+    name = "fixture_indexer",
+    src = "fixture_indexer.zig",
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci/graph/..."],
+)
+
+# A library indexed by the default indexer, for graph_subtarget_each_rule.
+zig_module(
+    name = "real_module",
+    src = "real.zig",
+    visibility = ["//ci/graph/..."],
+)
+
+# T21: the key of a library follows the `public.syms` of its dependencies and nothing else of them. Three dependencies named `dep` (ci/graph/t21/a, b, c) and a library
+# of one source over each (ci/graph/t21): the keys of the two over dependencies of equal public symbols are equal, the third differs in its dep line and its key line.
+zig_test(
+    name = "graph_key_follows_dep_public_syms",
+    exec_compatible_with = LINUX_X86_64,
+    src = "graph_key_test.zig",
+    imports = ["kit.zig"],
+    data = {
+        "a.key": "//ci/graph/t21/a:dep[graph][key]",
+        "a.syms": "//ci/graph/t21/a:dep[graph][public.syms]",
+        "b.key": "//ci/graph/t21/b:dep[graph][key]",
+        "b.syms": "//ci/graph/t21/b:dep[graph][public.syms]",
+        "c.syms": "//ci/graph/t21/c:dep[graph][public.syms]",
+        "user_a.key": "//ci/graph/t21:user_a[graph][key]",
+        "user_b.key": "//ci/graph/t21:user_b[graph][key]",
+        "user_c.key": "//ci/graph/t21:user_c[graph][key]",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
+# T20 at the build level: one library of each kind that carries a graph, its `[graph]` read (ci/graph.bzl holds the kinds, and that every library in //ci:all has the
+# sub-target). A Zig module, a Rust library, a crate unit of the `crates` cell and two C libraries (a native_library keeps the graph of its archive).
+zig_test(
+    name = "graph_subtarget_each_rule",
+    exec_compatible_with = LINUX_X86_64,
+    src = "graph_each_rule_test.zig",
+    imports = ["kit.zig"],
+    data = {
+        "cargo_unit/files": "crates//crates/linked:linked-0.1.0_c0433ab04e[graph]",
+        "cargo_unit/graph.key": "crates//crates/linked:linked-0.1.0_c0433ab04e[graph][key]",
+        "cargo_unit/public.syms": "crates//crates/linked:linked-0.1.0_c0433ab04e[graph][public.syms]",
+        "native_library/files": "//examples/native/deps:mid[graph]",
+        "native_library/graph.key": "//examples/native/deps:mid[graph][key]",
+        "native_library/public.syms": "//examples/native/deps:mid[graph][public.syms]",
+        "native_library_without_a_header/files": "//examples/native/deps:top[graph]",
+        "native_library_without_a_header/graph.key": "//examples/native/deps:top[graph][key]",
+        "native_library_without_a_header/public.syms": "//examples/native/deps:top[graph][public.syms]",
+        "rust_library/files": "//examples/hello:hello_lib[graph]",
+        "rust_library/graph.key": "//examples/hello:hello_lib[graph][key]",
+        "rust_library/public.syms": "//examples/hello:hello_lib[graph][public.syms]",
+        "zig_module/files": ":real_module[graph]",
+        "zig_module/graph.key": ":real_module[graph][key]",
+        "zig_module/public.syms": ":real_module[graph][public.syms]",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
+scrub_files()
