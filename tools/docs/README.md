@@ -78,8 +78,10 @@ fails when a code has no directory or a directory is no code.
 
     buck2 build //tools/docs/protodoc:protodoc_cli
 
-    protodoc check|pages|catalog --descriptors FILE --out DIR [--service pkg.Service]... [--require-comments]
-                                 [--allow-undocumented FILE] [--max-page-lines 1200] [--cli-style hk|call|none]
+    protodoc check --descriptors FILE [--out DIR] [--service pkg.Service]... [--require-comments]
+                   [--allow-undocumented FILE] [--max-page-lines 1200] [--cli-style hk|call|none]
+    protodoc pages --descriptors FILE --out DIR [the flags of check]
+    protodoc catalog
 
 The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
 root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc has no `.proto` parser.
@@ -117,13 +119,17 @@ path `hk <service> <method>` in kebab case, `call` writes `js call <package>.<Se
 fields has the columns field, JSON name, type, number and comment. The JSON name is canonical proto3 JSON's (the descriptor's json_name, else
 the name in lower camel case), and the type says where the JSON value is not the type's plain reading: a 64-bit integer is a decimal string,
 bytes are base64, an enum is its value's name. A message or enum type is a link to its section on its package page; a type from another
-package is written by its full name. An element with no comment shows `_No comment in the proto._`. Services and types are in the order of
+package is written by its full name. An element with no comment shows `_No comment in the proto._`. The JSON forms protobuf gives the
+well-known types (a `google.protobuf.Timestamp` is an RFC 3339 string, a `Duration` `"1.5s"`) and the `"NaN"` of a float are not written
+yet: such a field shows its link or type alone. Services and types are in the order of
 their files' names, then of declaration; nothing depends on the machine or the run.
 
 Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two pages for one path (two services of one name), two headings of a
-page with one anchor, and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
+page with one anchor (`A.B` and `AB`, or a type named `Types`), a service, method or package name that is not a protobuf identifier (a page
+path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
 not list, and each name that file lists that is not such an element (the list only shrinks). `check` writes nothing; `pages` writes nothing
-when anything is refused. Exit 2: bad usage, a file that cannot be read or written, and `catalog`.
+when anything is refused. Exit 2: bad usage, a file that cannot be read or written, and `catalog`. A page that cannot be written ends the
+run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own, fresh for each run.
 
 The golden page `src/testdata/releases_converge.md` is written by hand from the reference design's example, and the page of hostkeeper's
 `Releases.Converge`, from a set written in code as a compiler describes the real `operator.proto` (`src/converge_test.zig`), must equal it

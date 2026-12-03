@@ -20,7 +20,8 @@
 //!
 //! Everything goes to stdout. Exit status: 0 when nothing is refused; 1 when the set, a page or a comment is refused (each refusal a
 //! line, sorted); 2 on bad usage, a file that cannot be read or written, or a verb not implemented yet. Nothing is written when anything
-//! is refused.
+//! is refused. A page that cannot be written ends the run with the pages before it written; `pages` deletes nothing, so `--out` is to be a
+//! directory of its own, fresh for each run (a build action's output is).
 
 const std = @import("std");
 const pool = @import("pool.zig");

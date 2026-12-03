@@ -31,7 +31,14 @@
 //! Refused, with a `Diagnostic` naming the page:
 //! - a page of more than `Options.max_page_lines` lines (`error.PageTooLong`);
 //! - two pages for one path (`error.DuplicatePath`): two services of one name in different packages, or a service named as a package;
-//! - two headings of one page with the same anchor (`error.DuplicateAnchor`): `A.B` and `AB` are both `#ab`.
+//! - two headings of one page with the same anchor (`error.DuplicateAnchor`): `A.B` and `AB` are both `#ab`, and a type named
+//!   `Conventions`, `Services` or `Types` has the anchor of the package page's heading of that name;
+//! - a service, method or package name that is not a protobuf identifier (letters, digits and `_`, not starting with a digit; a package
+//!   is such names joined by `.`), as a page path is made of them: `../x` would name a file outside the output directory
+//!   (`error.BadName`).
+//!
+//! Not covered: the JSON forms protobuf gives the well-known types (a `google.protobuf.Timestamp` is an RFC 3339 string, a `Duration`
+//! `"1.5s"`, a wrapper its bare value) and the `"NaN"` and `"Infinity"` of a float; such a field is shown as its link or type alone.
 //!
 //! Everything is allocated from `alloc` and never freed one by one: give it an arena.
 
@@ -72,7 +79,7 @@ pub const Rendered = struct {
     undocumented: []const []const u8,
 };
 
-pub const Error = Allocator.Error || error{ PageTooLong, DuplicatePath, DuplicateAnchor };
+pub const Error = Allocator.Error || error{ PageTooLong, DuplicatePath, DuplicateAnchor, BadName };
 
 /// The pages of the services `selected` marks (one flag for each of `p.services`); on a refusal, `diag.message` says what was refused.
 pub fn render(alloc: Allocator, p: *const Pool, selected: []const bool, opts: Options, diag: *pool.Diagnostic) Error!Rendered {
@@ -230,6 +237,22 @@ fn oneofName(m: *const descriptor.Message, index: u64) ?[]const u8 {
         return name;
     }
     return null;
+}
+
+/// Whether `name` is letters, digits and `_` not starting with a digit; with `dotted`, such words joined by `.`, or empty.
+fn isName(name: []const u8, dotted: bool) bool {
+    if (name.len == 0) return dotted;
+    var start = true;
+    for (name) |c| {
+        if (dotted and c == '.' and !start) {
+            start = true;
+            continue;
+        }
+        const ok = std.ascii.isAlphabetic(c) or c == '_' or (!start and std.ascii.isDigit(c));
+        if (!ok) return false;
+        start = false;
+    }
+    return !start;
 }
 
 fn isMapEntry(m: *const descriptor.Message) bool {
@@ -413,6 +436,12 @@ const Renderer = struct {
         return .{ .pages = self.pages.items, .undocumented = self.undocumented.items };
     }
 
+    /// Refuses `name` (the `what` of `owner`) unless it is a protobuf identifier, or (`dotted`) identifiers joined by `.`, or empty.
+    fn checkName(self: *Renderer, owner: []const u8, what: []const u8, name: []const u8, dotted: bool) Error!void {
+        if (isName(name, dotted)) return;
+        return self.fail(error.BadName, &.{ owner, ": ", what, " name \"", name, "\" is not a protobuf identifier, and a page path is made of it" });
+    }
+
     fn fail(self: *Renderer, err: Error, parts: []const []const u8) Error {
         self.diag.message = try std.mem.concat(self.alloc, u8, parts);
         return err;
@@ -538,7 +567,9 @@ const Renderer = struct {
         w.text(&.{ "| field | JSON name | type | no. | comment |\n", "|---|---|---|---|---|\n" });
         const first = self.field_start[i];
         for (fields, 0..) |*f, k| {
-            const json = rawBytes(f.desc.unknown, 10) orelse try jsonName(self.alloc, f.desc.name);
+            // An empty json_name is no json_name.
+            const given = rawBytes(f.desc.unknown, 10) orelse "";
+            const json = if (given.len != 0) given else try jsonName(self.alloc, f.desc.name);
             const number = try std.fmt.allocPrint(self.alloc, "{d}", .{f.desc.number});
             const text = try self.comment(f.full_name, f.at, &self.seen_fields[first + k], true);
             w.text(&.{ "| `", f.desc.name, "` | `", json, "` | ", try self.typeCell(f, i, ctx), " | ", number, " | ", text, " |\n" });
@@ -569,6 +600,9 @@ const Renderer = struct {
         const svc = p.services[s];
         const name = svc.desc.name;
         const pkg = self.pkgOf(svc.at.file);
+        try self.checkName(svc.full_name, "service", name, false);
+        try self.checkName(svc.full_name, "package", pkg, true);
+        for (svc.desc.methods) |m| try self.checkName(svc.full_name, "method", m.name, false);
         const pkg_page = try packagePath(self.alloc, pkg);
         var w: Writer = .{ .alloc = self.alloc, .path = try std.mem.concat(self.alloc, u8, &.{ name, ".md" }) };
         w.heading("#", name);
@@ -619,6 +653,7 @@ const Renderer = struct {
     /// The conventions page of package `pkg`: the conventions text of each of its files, its selected services, and its reached types.
     fn writePackagePage(self: *Renderer, pkg: []const u8, services: []const u32) Error!void {
         const p = self.p;
+        try self.checkName(pkg, "package", pkg, true);
         var w: Writer = .{ .alloc = self.alloc, .path = try packagePath(self.alloc, pkg) };
         w.heading("#", if (pkg.len == 0) "(no package)" else pkg);
         w.heading("##", "Conventions");

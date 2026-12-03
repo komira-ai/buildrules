@@ -85,6 +85,7 @@ fn types(a: Allocator) ![]u8 {
         try f(a, "sf32", 20, opt, 15, "", &.{}),
         try f(a, "s32", 21, opt, 17, "", &.{}),
         try f(a, "levels", 22, rep, S.enum_type, ".acme.v1.Level", &.{}),
+        try f(a, "empty_json", 23, opt, S.string_type, "", &.{try E.str(a, 10, "")}),
         try entry(a, "CountsEntry", &.{ try f(a, "key", 1, opt, S.string_type, "", &.{}), try f(a, "value", 2, opt, 3, "", &.{}) }),
         try entry(a, "MoodsEntry", &.{ try f(a, "key", 1, opt, S.int32_type, "", &.{}), try f(a, "value", 2, opt, S.enum_type, ".acme.v1.Mood", &.{}) }),
         try entry(a, "BadEntry", &.{try f(a, "key", 1, opt, S.string_type, "", &.{})}),
@@ -150,6 +151,8 @@ test "render: the type column, case by case" {
         "| `s32` | `s32` | sint32 | 21 |",
         // A repeated enum is a repeated link, not a map.
         "| `levels` | `levels` | repeated [Level](../acme.v1.md#level) (JSON: the value's name as a string) | 22 |",
+        // An empty json_name is no json_name.
+        "| `empty_json` | `emptyJson` | string | 23 |",
     };
     for (rows) |row| {
         const line = try std.mem.concat(a, u8, &.{ "\n", row, " _No comment in the proto._ |\n" });
@@ -288,6 +291,34 @@ test "render: only the services selected have pages, and none selected is no pag
     try t.expectEqual(@as(usize, 0), none.undocumented.len);
 }
 
+test "render: a service, method or package name that is not an identifier is refused: it would make a path outside --out" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: pool.Diagnostic = .{};
+    const cases = [_]struct { pkg: []const u8, svc: []const u8, method: []const u8, message: []const u8 }{
+        .{ .pkg = "p", .svc = "../x", .method = "Do", .message = "p.../x: service name \"../x\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .pkg = "p", .svc = "1x", .method = "Do", .message = "p.1x: service name \"1x\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .pkg = "p", .svc = "", .method = "Do", .message = "p.: service name \"\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .pkg = "p", .svc = "Svc", .method = "a/b", .message = "p.Svc: method name \"a/b\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .pkg = "a/b", .svc = "Svc", .method = "Do", .message = "a/b.Svc: package name \"a/b\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .pkg = "a..b", .svc = "Svc", .method = "Do", .message = "a..b.Svc: package name \"a..b\" is not a protobuf identifier, and a page path is made of it" },
+    };
+    for (cases) |c| {
+        const in = try std.mem.concat(a, u8, &.{ ".", c.pkg, ".M" });
+        const bytes = try R.file(a, "p.proto", c.pkg, &.{ try R.message(a, "M", &.{}), try R.service(a, c.svc, &.{try R.rpc(a, c.method, in, in, &.{})}) });
+        try t.expectError(error.BadName, R.renderSet(a, bytes, .{}, &diag));
+        try t.expectEqualStrings(c.message, diag.message);
+    }
+    // A package that only holds a type a page reaches is checked too; `a.b_2.C9` is a good package name.
+    const typed = try E.cat(a, &.{
+        try R.file(a, "q.proto", "q.", &.{try R.message(a, "T", &.{})}),
+        try R.file(a, "p.proto", "a.b_2.C9", &.{ try R.message(a, "M", &.{try R.field(a, "t", 1, opt, S.message_type, ".q..T", &.{})}), try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".a.b_2.C9.M", ".a.b_2.C9.M", &.{})}) }),
+    });
+    try t.expectError(error.BadName, R.renderSet(a, typed, .{}, &diag));
+    try t.expectEqualStrings("q.: package name \"q.\" is not a protobuf identifier, and a page path is made of it", diag.message);
+}
+
 fn renderAll(alloc: Allocator, bytes: []const u8) !void {
     var diag: pool.Diagnostic = .{};
     _ = try R.renderSet(alloc, bytes, .{}, &diag);
@@ -296,7 +327,7 @@ fn renderAll(alloc: Allocator, bytes: []const u8) !void {
 fn refuseAll(alloc: Allocator, bytes: []const u8, opts: render_md.Options) !void {
     var diag: pool.Diagnostic = .{};
     if (R.renderSet(alloc, bytes, opts, &diag)) |_| return error.NotRefused else |e| switch (e) {
-        error.PageTooLong, error.DuplicatePath, error.DuplicateAnchor => {},
+        error.PageTooLong, error.DuplicatePath, error.DuplicateAnchor, error.BadName => {},
         else => return e,
     }
 }
@@ -317,6 +348,10 @@ test "render: each allocation failing returns error.OutOfMemory, while rendering
     try E.everyAllocationFails(refuseAll, .{ try E.cat(a, &.{
         try R.file(a, "a.proto", "a", &.{try R.service(a, "Api", &.{})}),
         try R.file(a, "b.proto", "b", &.{try R.service(a, "Api", &.{})}),
+    }), render_md.Options{} });
+    try E.everyAllocationFails(refuseAll, .{ try R.file(a, "p.proto", "p", &.{
+        try R.message(a, "M", &.{}),
+        try R.service(a, "../x", &.{try R.rpc(a, "Do", ".p.M", ".p.M", &.{})}),
     }), render_md.Options{} });
     try E.everyAllocationFails(refuseAll, .{ try R.file(a, "p.proto", "p", &.{
         try R.message(a, "A", &.{try R.nested(a, "B", &.{})}),
