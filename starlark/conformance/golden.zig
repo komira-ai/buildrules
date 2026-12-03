@@ -93,8 +93,8 @@ const Block = struct {
     next: usize,
 };
 
-/// The block at `body[at..]`: its program, which section follows it, and where the next block starts (after the blank lines that
-/// end an `Error:` section).
+/// The block at `body[at..]`: its program, which section follows it, and where the next block starts (after the blank line that
+/// ends a `Tokens:` section, or the two that end an `Error:` section).
 fn nextBlock(body: []const u8, at: usize, index: usize, d: *Writer) (Writer.Error || error{Malformed})!Block {
     const rest = body[at..];
     if (!std.mem.startsWith(u8, rest, "Program:\n")) {
@@ -109,7 +109,9 @@ fn nextBlock(body: []const u8, at: usize, index: usize, d: *Writer) (Writer.Erro
         return error.Malformed;
     };
     const marker = if (is_tokens) "\n\nTokens:\n".len else "\n\nError:\n".len;
-    const next = if (std.mem.indexOfPos(u8, rest, end + marker, "\n\n\nProgram:\n")) |n| at + n + 3 else body.len;
+    // A listing ends in one newline and has no blank line; a rendered error is followed by two blank lines.
+    const gap = if (is_tokens) "\n\n" else "\n\n\n";
+    const next = if (std.mem.indexOfPos(u8, rest, end + marker, if (is_tokens) "\n\nProgram:\n" else "\n\n\nProgram:\n")) |n| at + n + gap.len else body.len;
     return .{ .program = rest["Program:\n".len..end], .kind = if (is_tokens) .tokens else .failure, .next = next };
 }
 
@@ -249,7 +251,7 @@ fn runOrFail(arena: Allocator, argv: []const []const u8, out: *Writer, err: *Wri
         try err.print("golden: no golden file given\n{s}", .{usage});
         return 2;
     }
-    const listed_text = readFile(arena, listed_path, err) orelse return 1;
+    const listed_text = try readFile(arena, listed_path, err) orelse return 1;
     var listed: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, listed_text, '\n');
     while (it.next()) |line| {
@@ -264,7 +266,7 @@ fn runOrFail(arena: Allocator, argv: []const []const u8, out: *Writer, err: *Wri
     for (files.items) |path| {
         const name = std.fs.path.basename(path);
         try names.append(arena, name);
-        const text = readFile(arena, path, err) orelse return 1;
+        const text = try readFile(arena, path, err) orelse return 1;
         const outcome = try check(arena, text);
         const is_listed = contains(listed.items, name);
         if (outcome.pass) {
@@ -293,10 +295,14 @@ fn runOrFail(arena: Allocator, argv: []const []const u8, out: *Writer, err: *Wri
     return if (problems.items.len == 0) 0 else 1;
 }
 
-fn readFile(arena: Allocator, path: []const u8, err: *Writer) ?[]const u8 {
-    return std.fs.cwd().readFileAlloc(arena, path, 1 << 24) catch |e| {
-        err.print("golden: cannot read {s}: {s}\n", .{ path, @errorName(e) }) catch {};
-        return null;
+/// The file's bytes, or null after saying on `err` why it cannot be read; running out of memory is returned.
+fn readFile(arena: Allocator, path: []const u8, err: *Writer) Allocator.Error!?[]const u8 {
+    return std.fs.cwd().readFileAlloc(arena, path, 1 << 24) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            err.print("golden: cannot read {s}: {s}\n", .{ path, @errorName(e) }) catch {};
+            return null;
+        },
     };
 }
 

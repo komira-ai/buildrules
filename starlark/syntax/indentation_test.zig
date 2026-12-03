@@ -111,6 +111,36 @@ test "a tab after the indentation is an error where it starts" {
     try expectFailure("a\tb", .invalid_tab, 1, 1);
 }
 
+test "the indentation and tab errors are rendered with upstream's messages at their spans" {
+    // The span runs from the newline to the code: the last character it holds is the space before `b`.
+    try kit.expectLexed("if x:\n    a\n  b",
+        \\error: Parse error: incorrect indentation
+        \\ --> x:2:6
+        \\  |
+        \\2 |       a
+        \\  |  ______^
+        \\3 | |   b
+        \\  | |__^
+        \\
+    );
+    try kit.expectLexed("a\tb",
+        \\error: Parse error: tabs are not allowed
+        \\ --> x:1:2
+        \\  |
+        \\1 | a    b
+        \\  |  ^
+        \\
+    );
+    try kit.expectLexed("\tx",
+        \\error: Parse error: tabs are not allowed
+        \\ --> x:1:1
+        \\  |
+        \\1 |     x
+        \\  | ^
+        \\
+    );
+}
+
 test "a comment line at the start, before code and at the end is a comment token, with a final carriage return left out" {
     try kit.expectLexed("# a\r\nx\n  # b\n# c",
         \\comment ' a'    # # a

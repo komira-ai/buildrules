@@ -69,7 +69,11 @@ pub fn render(gpa: Allocator, w: *Writer, filename: []const u8, src: []const u8,
         rows.puts(row, 7, piece);
     }
     const location = try std.fmt.allocPrint(gpa, "--> {s}:{d}:{d}", .{ filename, lines[lo.line].idx, lo.char + 1 });
-    rows.put(try rows.add(n + location.len), n, location);
+    // The file name is any text: its characters, each one cell (a byte that starts none is U+FFFD).
+    const location_row = try rows.add(n + location.len);
+    var location_chars = Chars{ .s = location };
+    var col = n;
+    while (location_chars.next()) |c| : (col += 1) rows.putc(location_row, col, c);
     rows.putc(try rows.add(n + 2), n + 1, '|');
 
     for (lines, 0..) |line, i| {
@@ -288,11 +292,6 @@ const Rows = struct {
 
     fn putc(r: *Rows, row: usize, col: usize, c: u21) void {
         r.puts(row, col, &.{c});
-    }
-
-    /// `text` (ASCII) at `col`.
-    fn put(r: *Rows, row: usize, col: usize, text: []const u8) void {
-        for (text, col..) |c, i| r.putc(row, i, c);
     }
 
     /// Cells `a..b` of `row` (`a < b`) replaced with `...`, when the row reaches `b`.

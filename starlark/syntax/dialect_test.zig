@@ -1,8 +1,8 @@
 //! The dialects: the values Buck2 gives each (facebook/buck2 app/buck2_interpreter/src/file_type.rs at commit
 //! 1eceadf9783cbcce2b2e08f6a5e878e3f0cc30a1, starlark-rust's `Dialect::Standard` for the fields it leaves), the names `--dialect`
-//! takes, and that lexing does not depend on the dialect: with `enable_f_strings` off an f-string is still lexed to f-string tokens,
-//! so the parser can refuse it with upstream's message ("Your Starlark dialect must enable f-strings to use them") over the whole
-//! f-string, as starlark-rust does.
+//! takes, and that the lexer takes no dialect: with `enable_f_strings` off an f-string is still lexed to f-string tokens, as in
+//! starlark-rust, whose parser then refuses it ("Your Starlark dialect must enable f-strings to use them"). There is no parser here
+//! yet; `cli_unit` asserts the same output for each `--dialect`.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -59,7 +59,7 @@ test "--dialect takes standard, bzl and buck, and no other name" {
     try std.testing.expectEqual(@as(?Dialect, null), Dialect.byName(""));
 }
 
-test "with f-strings off, the lexer's f-string path is still taken: the parser refuses the f-string" {
+test "with f-strings off, an f-string is still lexed to f-string tokens" {
     try std.testing.expect(!Dialect.standard.enable_f_strings);
     // The lexer takes no dialect, as upstream's ignores the one it is given: the same tokens in every dialect.
     try kit.expectLexed("f'{foo}'",

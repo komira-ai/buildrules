@@ -144,3 +144,11 @@ test "a byte that starts no UTF-8 character shows as U+FFFD" {
         .{ .src = "a\xffb\xe6\x97$", .begin = 5, .end = 6, .want = "error: msg\n --> x:1:6\n  |\n1 | a\u{fffd}b\u{fffd}\u{fffd}$\n  |      ^" },
     });
 }
+
+test "a file name of any characters is written as those characters" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var out: std.Io.Writer.Allocating = .init(arena.allocator());
+    try syntax.diagnostic.render(arena.allocator(), &out.writer, "d\u{e9}j\u{e0}/\u{4e2d}.bzl\xff", "$", 0, 1, "msg");
+    try std.testing.expectEqualStrings("error: msg\n --> d\u{e9}j\u{e0}/\u{4e2d}.bzl\u{fffd}:1:1\n  |\n1 | $\n  | ^", out.written());
+}

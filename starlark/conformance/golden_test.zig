@@ -151,6 +151,24 @@ test "a golden made from the lexer's own listing passes, with several Error bloc
     try std.testing.expect(outcome.pass);
 }
 
+test "a Tokens block followed by more blocks passes, and a block after it is checked" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const listed = try tokensGolden(a, "x\n");
+    const err_block = "\nProgram:\n$\n\nError:\nerror: Parse error: invalid input `$`\n --> x:1:1\n  |\n1 | $\n  | ^\n";
+    // A listing's last line, the final newline's, is `new line  # ` with nothing after the `#` but a space; only the file's last line
+    // is trimmed.
+    const middle = try std.mem.concat(a, u8, &.{ listed[0 .. listed.len - 1], " \n" });
+    const mixed = try std.mem.concat(a, u8, &.{ middle, err_block, "\n\n", listed[golden.header.len..] });
+    const outcome = try golden.check(a, mixed);
+    if (!outcome.pass) std.debug.print("{s}", .{outcome.detail});
+    try std.testing.expect(outcome.pass);
+    // The second block's error rendered wrong: the comparison of the whole file fails.
+    const wrong = try std.mem.replaceOwned(u8, a, mixed, "`$`", "`?`");
+    try std.testing.expect(!(try golden.check(a, wrong)).pass);
+}
+
 test "a program whose tokens change with \\r\\n newlines fails, as upstream's lex_tokens does" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -493,8 +511,7 @@ test "out of memory anywhere in the command is reported, exit 1" {
                 const code = golden.run(failing.allocator(), argv, &out.writer, &err.writer);
                 if (!failing.has_induced_failure) break;
                 try std.testing.expectEqual(@as(u8, 1), code);
-                const said = err.written();
-                try std.testing.expect(std.mem.endsWith(u8, said, "golden: out of memory\n") or std.mem.indexOf(u8, said, ": OutOfMemory\n") != null);
+                try std.testing.expectEqualStrings("golden: out of memory\n", err.written());
             }
         }
     }
@@ -541,7 +558,7 @@ test "a report that cannot be written is an error, exit 1" {
     for ([_][]const []const u8{ &.{}, &.{"--expected"}, &.{ "--expected", "x", "--bad" }, &.{ "--expected", "x" }, &unlisted, &unreadable }) |v| {
         var out = std.Io.Writer.fixed(&buf);
         var err = std.Io.Writer.fixed(err_buf[0..0]);
-        try std.testing.expect(golden.run(a, v, &out, &err) != 0);
+        try std.testing.expectEqual(@as(u8, 1), golden.run(a, v, &out, &err));
     }
 }
 

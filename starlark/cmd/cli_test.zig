@@ -142,8 +142,7 @@ test "out of memory anywhere is reported, exit 1" {
             const code = cli.run(failing.allocator(), &.{ "lex", "--dialect", "bzl", path }, &out.writer, &err.writer);
             if (!failing.has_induced_failure) break;
             try std.testing.expectEqual(@as(u8, 1), code);
-            const said = err.written();
-            try std.testing.expect(std.mem.eql(u8, said, "starlark: out of memory\n") or std.mem.endsWith(u8, said, ": OutOfMemory\n"));
+            try std.testing.expectEqualStrings("starlark: out of memory\n", err.written());
         }
     }
 }
@@ -167,6 +166,7 @@ test "output that cannot be written is an error, exit 1" {
         var out = std.Io.Writer.fixed(buf[0..n]);
         var err = std.Io.Writer.fixed(&err_buf);
         try std.testing.expectEqual(@as(u8, 1), cli.run(a, &.{"--help"}, &out, &err));
+        try std.testing.expectEqualStrings("starlark: cannot write the output\n", err.buffered());
     }
     // Errors with no room on stderr to say them.
     const latin1 = try file(a, "short_latin1.bzl", "'\xe9'");
@@ -179,7 +179,8 @@ test "output that cannot be written is an error, exit 1" {
     for (cases) |argv| {
         var out = std.Io.Writer.fixed(&buf);
         var err = std.Io.Writer.fixed(err_buf[0..0]);
-        try std.testing.expect(cli.run(a, argv, &out, &err) != 0);
+        try std.testing.expectEqual(@as(u8, 1), cli.run(a, argv, &out, &err));
+        try std.testing.expectEqualStrings("", out.buffered());
     }
     const error_len = run(a, &.{ "lex", "--dialect", "bzl", bad }).err.len;
     for (0..error_len) |n| {

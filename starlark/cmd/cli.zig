@@ -57,9 +57,12 @@ fn runOrFail(arena: Allocator, argv: []const []const u8, out: *Writer, err: *Wri
     const name = dialect_name orelse return usageError(err, "--dialect is required");
     if (syntax.dialect.Dialect.byName(name) == null) return usageError(err, "--dialect is standard, bzl or buck");
     const path = file orelse return usageError(err, "no FILE");
-    const src = std.fs.cwd().readFileAlloc(arena, path, 1 << 30) catch |e| {
-        try err.print("starlark: cannot read {s}: {s}\n", .{ path, @errorName(e) });
-        return 1;
+    const src = std.fs.cwd().readFileAlloc(arena, path, 1 << 30) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            try err.print("starlark: cannot read {s}: {s}\n", .{ path, @errorName(e) });
+            return 1;
+        },
     };
     if (!std.unicode.utf8ValidateSlice(src)) {
         try err.print("starlark: {s} is not UTF-8\n", .{path});
