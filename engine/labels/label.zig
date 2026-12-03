@@ -4,8 +4,8 @@
 //!
 //! A pattern is read in this order, Buck2's: the configuration suffix (configured labels only), the cell alias (up to the first `//`), a
 //! `?modifier` (refused), the target (after the first `:`; its `[sub]` names, then its name), else a trailing `/...` or `...`, else a
-//! path whose last part names the target (`Mode.relative` only); then the package (a trailing `/`), whether a relative form is accepted
-//! where it is read, and last the package path.
+//! path whose last part names the target (`Mode.relative` only); then the package (a trailing `/`, dropped in `Mode.relative` only),
+//! whether a relative form is accepted where it is read, and last the package path.
 
 const std = @import("std");
 const labels = @import("labels.zig");
@@ -27,6 +27,9 @@ pub const Mode = enum {
     /// Buck2's `parse_relaxed`, the command line: also a path relative to the package it is read in (`foo:bar`, `foo/...`, `...`), and
     /// a path with no `:`, whose last part names the target (`foo/bar` is `foo/bar:bar`); one trailing `/` of a package is dropped.
     relative,
+    /// Buck2's `parse_not_relaxed` with `AllowRelative`, a literal of a query: a path relative to the package it is read in (`foo:bar`,
+    /// `foo/...`, `...`), but no target named by the last part of a path and no trailing `/` of a package, as in `limited_relative`.
+    relative_strict,
 };
 
 pub const Target = struct {
@@ -152,7 +155,8 @@ const Parser = struct {
 
         w.modifiers = modifiers != null;
         const adjacent = w.package.len == 0 and w.kind == .target;
-        if (w.cell == null and ((p.mode != .relative and !adjacent) or p.mode == .absolute))
+        const relative = p.mode == .relative or p.mode == .relative_strict;
+        if (w.cell == null and ((!relative and !adjacent) or p.mode == .absolute))
             return p.refuse(.absolute_required, &.{msg.absolute_required});
         return w;
     }

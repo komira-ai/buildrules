@@ -2,4 +2,24 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = ["//engine/labels:labels"],
+    srcs = [
+        "eval.zig",
+        "functions.zig",
+        "graph.zig",
+        "memory.zig",
+        "output.zig",
+        "regex.zig",
+        "syntax.zig",
+        "traverse.zig",
+    ],
+    test_srcs = [
+        "eval_test.zig",
+        # The graph and helpers the other test files read.
+        "fixture_test.zig",
+        "output_test.zig",
+        "regex_test.zig",
+        "syntax_test.zig",
+    ],
+)

@@ -122,3 +122,66 @@ test "tstr: a parse that runs out of memory says so" {
     var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
     try t.expectError(error.OutOfMemory, tstr.parse(failing.allocator(), bytes));
 }
+
+test "tstr: encode writes the bytes of the record writer for every kind of child, and they read back to the record" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const children = [_]tstr.Child{
+        .{ .file = .{ .name = "a.txt", .mode = 0o4755, .size = 300, .sha256 = kit.fill(1) } },
+        .{ .dir = .{ .name = "bin", .digest = kit.fill(7) } },
+        .{ .symlink = .{ .name = "lib", .target = "bin/" ++ "x" ** 200 } },
+    };
+    var fault: tstr.Fault = .{};
+    const bytes = try tstr.encode(a, .{ .mode = 0o1777, .children = &children }, &fault);
+    try t.expectEqualSlices(u8, try kit.record(a, 0o1777, &.{
+        .{ .file = .{ .name = "a.txt", .mode = 0o4755, .size = 300, .sha256 = kit.fill(1) } },
+        kit.dir("bin", kit.fill(7)),
+        kit.link("lib", "bin/" ++ "x" ** 200),
+    }), bytes);
+    const back = try tstr.parse(a, bytes);
+    try t.expectEqual(@as(tstr.Mode, 0o1777), back.mode);
+    try t.expectEqualDeep(@as([]const tstr.Child, &children), back.children);
+    try t.expectEqualSlices(u8, try kit.record(a, 0o700, &.{}), try tstr.encode(a, .{ .mode = 0o700, .children = &.{} }, &fault));
+}
+
+test "tstr: encode refuses a bad name, a name or target that is not UTF-8, and children out of order, naming the child" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ok: tstr.Child = .{ .dir = .{ .name = "a", .digest = kit.fill(1) } };
+    const Case = struct { kids: []const tstr.Child, err: tstr.EncodeError, at: usize };
+    const cases = [_]Case{
+        .{ .kids = &.{ ok, .{ .dir = .{ .name = "..", .digest = kit.fill(1) } } }, .err = error.UnsupportedName, .at = 1 },
+        .{ .kids = &.{.{ .dir = .{ .name = "", .digest = kit.fill(1) } }}, .err = error.UnsupportedName, .at = 0 },
+        .{ .kids = &.{.{ .file = .{ .name = "x/y", .mode = 0o644, .size = 0, .sha256 = kit.fill(0) } }}, .err = error.UnsupportedName, .at = 0 },
+        .{ .kids = &.{ ok, .{ .symlink = .{ .name = "b\xff", .target = "a" } } }, .err = error.NotUtf8, .at = 1 },
+        .{ .kids = &.{ ok, .{ .symlink = .{ .name = "b", .target = "\xc3" } } }, .err = error.NotUtf8, .at = 1 },
+        .{ .kids = &.{ ok, ok }, .err = error.Unsorted, .at = 1 },
+        .{ .kids = &.{ .{ .dir = .{ .name = "b", .digest = kit.fill(1) } }, ok }, .err = error.Unsorted, .at = 1 },
+    };
+    for (cases) |c| {
+        var fault: tstr.Fault = .{};
+        try t.expectError(c.err, tstr.encode(a, .{ .mode = 0o755, .children = c.kids }, &fault));
+        try t.expectEqual(c.at, fault.at);
+    }
+}
+
+test "tstr: encode gives up with OutOfMemory at each allocation and frees what it made" {
+    const children = [_]tstr.Child{
+        .{ .file = .{ .name = "a", .mode = 0o644, .size = 1, .sha256 = kit.fill(1) } },
+        .{ .symlink = .{ .name = "b", .target = "a" ** 300 } },
+    };
+    var index: usize = 0;
+    while (true) : (index += 1) {
+        var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = index });
+        var fault: tstr.Fault = .{};
+        const bytes = tstr.encode(failing.allocator(), .{ .mode = 0o755, .children = &children }, &fault) catch |e| {
+            try t.expect(e == error.OutOfMemory);
+            continue;
+        };
+        t.allocator.free(bytes);
+        try t.expect(!failing.has_induced_failure);
+        break;
+    }
+}
