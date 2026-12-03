@@ -824,6 +824,56 @@ test "readDocs reads the docs files of a directory by name, and not the bundles,
     for (got[1..], 0..) |b, i| try t.expect(std.mem.lessThan(u8, got[i].name, b.name));
 }
 
+test "verify through the command line: a correct release with its docs files exits 0, and a rebuilt docs file that differs or is missing exits 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tar = @import("tar.zig");
+    const tar_bytes = try tar.build(a, &cmds.sample_tar_entries);
+    const r = try cmds.releaseOf(a, tar_bytes, "v0.0.1", "0.0.1");
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("dist");
+    try tmp.dir.makePath("rebuilt");
+    try tmp.dir.makePath("cli");
+    var dist_dir = try tmp.dir.openDir("dist", .{});
+    defer dist_dir.close();
+    var rebuilt_dir = try tmp.dir.openDir("rebuilt", .{});
+    defer rebuilt_dir.close();
+    try dist_dir.writeFile(.{ .sub_path = r.b.name, .data = r.b.archive });
+    try dist_dir.writeFile(.{ .sub_path = cmds.sums_name, .data = r.sums });
+    for ([_][]const cmds.Blob{ r.tarballs, r.debs, r.docs }) |blobs| {
+        for (blobs) |b| {
+            try dist_dir.writeFile(.{ .sub_path = b.name, .data = b.bytes });
+            try rebuilt_dir.writeFile(.{ .sub_path = b.name, .data = b.bytes });
+        }
+    }
+    try tmp.dir.writeFile(.{ .sub_path = "cli/buildrules", .data = cmds.cli_program });
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    const dist = try std.fmt.allocPrint(a, "{s}/dist", .{root});
+    const rebuilt = try std.fmt.allocPrint(a, "{s}/rebuilt", .{root});
+    const cli = try std.fmt.allocPrint(a, "{s}/cli/buildrules", .{root});
+    const flags = [_][]const u8{ "--root", "/w", "--repo", "o/n", "--tag", "v0.0.1", "--sha", cmds.sha_a, "--dist", dist, "--workflow", ".github/workflows/release.yml", "--cli", cli, "--rebuilt", rebuilt };
+    const rules = cmds.verifyRules(tar_bytes, cmds.tree_ok, cmds.ok(""), "tag\n", cmds.peeled_a);
+    for ([_][]const u8{ "true", "false" }) |dry| {
+        var fake = cmds.Fake{ .a = a, .rules = &rules };
+        try t.expectEqual(@as(u8, 0), try run(a, fake.io(), "verify", try withDry(a, &flags, dry)));
+        // the program was run once, as the command line named it
+        try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "{s} --version", .{cli})));
+        // attestations are asked for only on a real run, once for each of the files of the release
+        try t.expectEqual(if (std.mem.eql(u8, dry, "true")) @as(usize, 0) else 7 + docs.file_count, fake.count("gh attestation verify "));
+    }
+    // one rebuilt docs executable with other bytes (still a correct header): exit 1
+    const changed = "buildrules-docs-docblocks-0.0.1-linux-aarch64";
+    try rebuilt_dir.writeFile(.{ .sub_path = changed, .data = try cmds.exeOf(a, "linux-aarch64", "another build") });
+    var fake = cmds.Fake{ .a = a, .rules = &rules };
+    try t.expectEqual(@as(u8, 1), try run(a, fake.io(), "verify", try withDry(a, &flags, "true")));
+    // and a docs file the second build does not hold is a finding too
+    try rebuilt_dir.deleteFile(changed);
+    var fake2 = cmds.Fake{ .a = a, .rules = &rules };
+    try t.expectEqual(@as(u8, 1), try run(a, fake2.io(), "verify", try withDry(a, &flags, "true")));
+}
+
 test "publish takes the docs files of --dist into the release it creates, and the notes name them and the pins file" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

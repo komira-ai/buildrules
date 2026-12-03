@@ -938,12 +938,14 @@ pub fn publish(a: std.mem.Allocator, io: Io, o: PublishOpts) !PublishResult {
 const t = std.testing;
 const debs_sample = @import("debs_test.zig");
 
-const sha_a = "a" ** 40;
+pub const sha_a = "a" ** 40;
 const sha_b = "b" ** 40;
 const sha_c = "c" ** 40;
 
+// The `pub` declarations of the test helpers below are for the tests of release.zig.
+
 /// A fake `Io`: the first rule whose needle occurs in the command line answers; a command no rule answers fails the test.
-const Fake = struct {
+pub const Fake = struct {
     a: std.mem.Allocator,
     rules: []const Rule,
     calls: std.ArrayList([]const u8) = .empty,
@@ -952,7 +954,7 @@ const Fake = struct {
     flaky_n: usize = 0,
     flaky_out: Out = .{ .code = 0, .stdout = "", .stderr = "" },
 
-    const Rule = struct { needle: []const u8, out: Out = .{ .code = 0, .stdout = "", .stderr = "" } };
+    pub const Rule = struct { needle: []const u8, out: Out = .{ .code = 0, .stdout = "", .stderr = "" } };
 
     fn run(ctx: *anyopaque, a: std.mem.Allocator, argv: []const []const u8) anyerror!Out {
         const self: *Fake = @ptrCast(@alignCast(ctx));
@@ -974,11 +976,11 @@ const Fake = struct {
         try self.files.append(self.a, try std.fmt.allocPrint(self.a, "{s}\n{s}", .{ path, bytes }));
     }
 
-    fn io(self: *Fake) Io {
+    pub fn io(self: *Fake) Io {
         return .{ .ctx = self, .run_fn = run, .write_fn = write };
     }
 
-    fn count(self: *const Fake, needle: []const u8) usize {
+    pub fn count(self: *const Fake, needle: []const u8) usize {
         var n: usize = 0;
         for (self.calls.items) |c| {
             if (std.mem.indexOf(u8, c, needle) != null) n += 1;
@@ -987,7 +989,7 @@ const Fake = struct {
     }
 };
 
-fn ok(stdout: []const u8) Out {
+pub fn ok(stdout: []const u8) Out {
     return .{ .code = 0, .stdout = stdout, .stderr = "" };
 }
 
@@ -1515,7 +1517,7 @@ test "plan --dry: the next version for any commit, read-only, whatever the freez
     try t.expectEqualStrings("", first.previous);
 }
 
-const sample_tar_entries = [_]tar.Entry{
+pub const sample_tar_entries = [_]tar.Entry{
     .{ .name = "buildrules-0.0.1/", .kind = .dir, .data = "" },
     .{ .name = "buildrules-0.0.1/BUCK", .kind = .file, .data = "load(\"x\")\n" },
     .{ .name = "buildrules-0.0.1/rules/zig.bzl", .kind = .file, .data = "def f(): pass\n" },
@@ -1559,7 +1561,7 @@ test "the archive command takes only a release tag" {
 }
 
 const cli_path = "cli/buildrules";
-const cli_program = "the linux-x86_64 program";
+pub const cli_program = "the linux-x86_64 program";
 
 /// The three command-line tarballs of release `number`: each holds `buildrules-cli-<number>-<target>/{buildrules,LICENSE}`, the program being `cli_program`
 /// for linux-x86_64 and the target's own name for the others.
@@ -1589,7 +1591,7 @@ fn cliDebs(a: std.mem.Allocator, number: []const u8) ![]Blob {
 }
 
 /// A correct executable of `target` (the file header binhdr.zig requires of it) ending in `tail`.
-fn exeOf(a: std.mem.Allocator, target: []const u8, tail: []const u8) ![]u8 {
+pub fn exeOf(a: std.mem.Allocator, target: []const u8, tail: []const u8) ![]u8 {
     if (std.mem.eql(u8, target, "macos-arm64")) {
         var m = [_]u8{0} ** 64;
         @memcpy(m[0..4], "\xcf\xfa\xed\xfe");
@@ -1637,9 +1639,9 @@ fn sumsOf(a: std.mem.Allocator, archive_blob: Blob, tarballs: []const Blob, pack
 }
 
 /// A release's files: the source archive (built through a fake git), the three tarballs, the two .debs, the docs files and the SHA256SUMS of those.
-const Release = struct { b: Built, tarballs: []Blob, debs: []Blob, docs: []Blob, sums: []const u8 };
+pub const Release = struct { b: Built, tarballs: []Blob, debs: []Blob, docs: []Blob, sums: []const u8 };
 
-fn releaseOf(a: std.mem.Allocator, tar_bytes: []const u8, tag: []const u8, number: []const u8) !Release {
+pub fn releaseOf(a: std.mem.Allocator, tar_bytes: []const u8, tag: []const u8, number: []const u8) !Release {
     const rules = [_]Fake.Rule{.{ .needle = " archive ", .out = ok(tar_bytes) }};
     var fake = Fake{ .a = a, .rules = &rules };
     const b = try archive(a, fake.io(), "/w", tag, sha_a);
@@ -1650,7 +1652,7 @@ fn releaseOf(a: std.mem.Allocator, tar_bytes: []const u8, tag: []const u8, numbe
 }
 
 /// What `git`, `gh` and `cosign` answer to verify: `cosign` answers `cosign_says`.
-fn verifyRules(tar_bytes: []const u8, tree: []const u8, attest: Out, kind: []const u8, peeled: []const u8) [7]Fake.Rule {
+pub fn verifyRules(tar_bytes: []const u8, tree: []const u8, attest: Out, kind: []const u8, peeled: []const u8) [7]Fake.Rule {
     return verifyRulesCli(tar_bytes, tree, attest, kind, peeled, ok("buildrules 0.0.1\n"));
 }
 
@@ -1681,8 +1683,8 @@ fn expectClean(f: assets.Findings) !void {
     try t.expectEqual(@as(usize, 0), f.items.len);
 }
 
-const tree_ok = "BUCK\x00rules/zig.bzl\x00";
-const peeled_a = sha_a ++ "\n";
+pub const tree_ok = "BUCK\x00rules/zig.bzl\x00";
+pub const peeled_a = sha_a ++ "\n";
 
 /// The options of a correct verify of `r`: the second build is the first.
 fn opts(r: Release) VerifyOpts {

@@ -329,7 +329,7 @@ A second push run for a commit that already has its tag (a duplicate trigger, or
   every entry with time 0 and the tool's own gzip. `buildrules --version` prints `buildrules <version>`. The macOS program is for Apple silicon (arm64); there is no program for an Intel Mac. It is not code-signed or notarised.
 - `buildrules_<version>_amd64.deb` and `buildrules_<version>_arm64.deb`: the Debian package of the command line for the two Linux targets (`/usr/bin/buildrules`, the copyright file, a changelog and the lintian
   overrides, from the metadata in `packaging/deb`), made from the same binaries as the tarballs and checked against them. The `.deb` of a pre-release would be named with `~`; the versions of the scheme have none.
-- `buildrules-docs-<tool>-<version>-<target>` for each docs tool and each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`: the tool as a bare static executable, no archive and no suffix (see "The docs tools"). Today the one tool is `docblocks`, so three files.
+- `buildrules-docs-<tool>-<version>-<target>` for each docs tool and each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`: the tool as a bare static executable, no archive and no suffix (see "The docs tools"): one file per release target for each tool of the set, `docs.tools` in `tools/release/docs.zig`.
 - `buildrules-docs-<version>.pins.toml`: the pins of those executables, in the schema of `rules/kpin` (see "The docs tools").
 - `SHA256SUMS`: one line per file, the sha256 of the archive, of the three tarballs, of the two `.deb`s and of the docs files in name order (`sha256sum --check` reads it).
 - `<file>.sigstore.json` for each of those files: a keyless cosign signature (Sigstore) made by the `attest` job, whose identity is this workflow on `refs/heads/main`.
@@ -408,8 +408,8 @@ same fact in git's terms.
 
 ## The docs tools
 
-The programs under `tools/docs/<tool>/` (today `docblocks`; `tools/docs/README.md` lists the rest) are part of every release. The set is `docs.tools` in `tools/release/docs.zig`, and the test
-`release_set_lists_every_docs_tool` is red when a tool that `tools/docs/README.md` lists as added is missing from it or from `//cli:release_binaries`. A release holds, for each tool of the set:
+The programs under `tools/docs/<tool>/` that `tools/docs/README.md` lists as programs are part of every release. The set is `docs.tools` in `tools/release/docs.zig`, and the test
+`release_set_lists_every_docs_tool` is red when a tool that `tools/docs/README.md` lists as a program (its row names its directory, not "(not added yet)" or "(no program yet)") is missing from it or from `//cli:release_binaries`, or either holds a tool that is not one. A release holds, for each tool of the set:
 
 - `buildrules-docs-<tool>-<version>-<target>` for each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`, e.g. `buildrules-docs-docblocks-0.0.94-linux-aarch64`: the tool as a bare static executable, with no archive and
   no suffix, so that a consumer downloads it as it is (`pinned_file(executable = True)`). `release package-docs` copies it from `//cli:release_binaries` (`<target>/<tool>`) after checking that the file has its target's header. A docs tool carries no version stamp, so
