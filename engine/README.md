@@ -45,9 +45,9 @@ client
 | module | what it owns |
 |---|---|
 | `toml` | a TOML 1.0 parser and writer that round-trips every shape `RULES.toml` uses, and the line of every key, table and array element it parsed |
-| `rules_toml` | reading and validating `RULES.toml`: cells, pinned external cells, aliases, platforms, toolchains and declared config keys, each malformed shape refused with a named error |
+| `rules_toml` | reading and validating `RULES.toml`: cells, pinned external cells, aliases, platforms, toolchains and declared config keys, each malformed shape refused with a named error; the digest of an external cell's tree, and the refusal of a tree that is not the one its `sha256` pins |
 | `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
-| `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target |
+| `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target; the tree of an external cell, which answers no call until its tree is the pinned one; the loader, which reads the file a `load()` names from the tree of its cell |
 | `attrs` | the `attrs.*` value types and the coercion of a literal value to an attribute's type |
 | `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions |
 | `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
