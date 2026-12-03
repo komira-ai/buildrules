@@ -51,9 +51,9 @@ test "pins: every file of the data directory is pinned, and each pinned file has
         };
         checked += 1;
     }
-    // The 10 scripts, their README and the two licences; go.rs is pinned, not copied.
-    try t.expectEqual(@as(usize, 13), checked);
-    try t.expectEqual(@as(usize, 16), files.len);
+    // Every row but go.rs's (pinned, not copied) is a file checked, and the data directory holds those files and the three tables.
+    try t.expectEqual(ps.len - 1, checked);
+    try t.expectEqual(checked + 3, files.len);
     try t.expectEqualStrings("facebook/starlark-rust:starlark/src/tests/go.rs", (try pinOf(ps, "-")).upstream);
 }
 
