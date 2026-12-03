@@ -153,3 +153,20 @@ fn memCalls(_: void, a: Allocator) !void {
 test "tree: every allocation of MemTree's calls and of a refused path's message may fail, and fails the call with OutOfMemory" {
     try kit.everyAllocationFails({}, memCalls);
 }
+
+fn swallows(_: void, a: Allocator) !void {
+    const x = a.alloc(u8, 1) catch return;
+    _ = x;
+    _ = try a.alloc(u8, 1);
+}
+
+fn failsAtFirst(_: void, a: Allocator) !void {
+    _ = try a.alloc(u8, 1);
+    return error.OutOfMemory;
+}
+
+test "tree: the allocation-failure sweep fails a run that swallows an OutOfMemory, and one that fails with no allocation failed" {
+    try t.expectError(error.SwallowedOutOfMemory, kit.everyAllocationFails({}, swallows));
+    // OutOfMemory with no allocation failed is not the answer to a failed allocation.
+    try t.expectError(error.OutOfMemory, kit.everyAllocationFails({}, failsAtFirst));
+}

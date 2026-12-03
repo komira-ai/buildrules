@@ -47,8 +47,12 @@ pub fn hex(a: Allocator, bytes: []const u8) Allocator.Error![]const u8 {
     return out;
 }
 
-/// Runs `run(ctx, a)` with the allocation number 0, 1, 2, ... of `a` failing, until a run makes no failing allocation. A run that
-/// fails with OutOfMemory is the expected answer to the failed allocation; any other error of a run fails the test.
+/// A run that succeeded although one of its allocations failed: it swallowed the OutOfMemory.
+pub const SwallowedOutOfMemory = error{SwallowedOutOfMemory};
+
+/// Runs `run(ctx, a)` with the allocation number 0, 1, 2, ... of `a` failing, until a run makes no failing allocation. A run whose
+/// allocation failed must fail with OutOfMemory: a run that succeeds anyway fails the test with `SwallowedOutOfMemory`, and any other
+/// error of a run is returned.
 pub fn everyAllocationFails(ctx: anytype, comptime run: fn (@TypeOf(ctx), Allocator) anyerror!void) !void {
     var i: usize = 0;
     while (true) : (i += 1) {
@@ -56,9 +60,13 @@ pub fn everyAllocationFails(ctx: anytype, comptime run: fn (@TypeOf(ctx), Alloca
         defer arena.deinit();
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
         run(ctx, failing.allocator()) catch |e| {
-            if (e == error.OutOfMemory) continue;
+            if (e == error.OutOfMemory and failing.has_induced_failure) continue;
             return e;
         };
-        if (!failing.has_induced_failure) return;
+        if (failing.has_induced_failure) {
+            std.debug.print("allocation {d} failed and the run succeeded anyway\n", .{i});
+            return error.SwallowedOutOfMemory;
+        }
+        return;
     }
 }
