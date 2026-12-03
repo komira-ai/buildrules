@@ -71,6 +71,28 @@ Three rules. Each attribute is there because the engine needs it; nothing is the
 
 node is the engine's pinned node toolchain, not an attribute. A script runs without a shell (section 4).
 
+package.json has no key of these rules. The BUCK file names each target and the script it runs. The repository's
+packages have these targets:
+
+| package | targets |
+|---|---|
+| `examples/node` | `:modules` (it has no scripts) |
+| `infra/site` | `:modules`; `:typecheck`, an `npm_test` of the `typecheck` script; `:test`, an `npm_test` of `test` |
+| `beta/node/web`, `beta/mixed/web` | `:modules`; `:test`, an `npm_test` of `test`; `:dist`, an `npm_build` of `build` with `out = "dist"` |
+
+### The settings
+
+Two keys in a new `[npm]` section of `RULES.toml`, the repository's engine settings (docs/rules-toml.md):
+
+```toml
+[npm]
+registry = "https://registry.npmjs.org"   # the default; set it to use a mirror
+max_download_bytes = 268435456           # 256 MiB, the default
+```
+
+`registry` is where every package is downloaded from (section 8). `max_download_bytes` caps a download whose pin
+has no size (section 6). No other setting exists. Both have defaults, so a repository that sets neither works.
+
 ### What the engine reads
 
 At load time, when the engine evaluates a BUCK file that calls `npm_modules`, it reads `package-lock.json` and
@@ -87,10 +109,11 @@ From package.json, and from the package.json of each workspace member, it takes 
 
 ### The pin of a package
 
-A package's pin is its `integrity`, as npm wrote it: a SHA-512 SRI string, or a SHA-1 one for very old entries. A
-pin is three things: the hash kind, the hash, and the size. The lockfile has no size, so an npm pin has none
+A package's pin is its `integrity`, as npm wrote it: a SHA-512, SHA-384 or SHA-256 SRI string. A SHA-1 integrity
+is refused (section 3). A pin is three things: the hash kind, the hash, and the size. The lockfile has no size, so an npm pin has none
 (section 6). A download is an ordinary action keyed by its pin. Its action record points at the file, stored by its
-SHA-256 like every other file of the store. The URL is not part of the key. No pin index exists, here or in the
+SHA-256 like every other file of the store. The URL is not part of the key: every package comes from the one
+configured registry, by name and version. No pin index exists, here or in the
 store.
 
 ## 2. What is deleted
@@ -150,29 +173,26 @@ entry. All refusals of one file are reported together.
 | path key `node_modules/a`, `node_modules/a/node_modules/b`, ... | installed at that path, relative to the directory of the lockfile. The layout is npm's because the paths are npm's |
 | `name` | the package name; when absent, the text after the last `node_modules/` of the path. An alias (`"name": "b"` at `node_modules/a`) installs `b`'s files at `node_modules/a` |
 | `version` | required for a package that is downloaded: `has no version` |
-| `resolved`, an https URL | supported: the download URL. Its host must be on the allow-list (section 8). A `#<hex>` fragment, which some old lockfiles add, is dropped from the URL and is not a pin |
-| `resolved`, an http URL | refused: `resolved is http; only https is downloaded` |
-| `resolved` absent, `integrity` present | refused: `has an integrity and no resolved (npm's omit-lockfile-registry-resolved); run npm install with that setting off`. The URL is not guessed from a registry name |
-| `integrity`, `sha512-...` | supported: the pin |
-| `integrity`, `sha1-...` | supported: the pin, of kind SHA-1 (section 6) |
-| `integrity`, several hashes separated by spaces | supported: the strongest is the pin (SHA-512 over SHA-1), as npm's own reader does. The others are not checked. Two different hashes of the same algorithm are refused: `integrity has two sha512 hashes` |
-| `integrity`, `sha256-...` or `sha384-...` | refused, although npm accepts them: `integrity <text> is not sha512-<base64> or sha1-<base64>` (section 11) |
-| `integrity`, malformed | refused with the same message |
-| `integrity` absent, `resolved` an https URL | refused: `has no integrity; nothing pins its bytes` |
+| `resolved`, a URL in the registry layout (`.../<name>/-/<base>-<version>.tgz`, `<base>` the name without its scope) | supported: a registry package. Only the layout is read: the engine downloads `<registry>/<name>/-/<base>-<version>.tgz` from the configured registry, whatever the host, scheme or `#` fragment of `resolved` |
+| `resolved` absent, `integrity` present (npm's `omit-lockfile-registry-resolved`) | supported: a registry package, downloaded by name and version like any other |
+| `integrity`, `sha512-...`, `sha384-...` or `sha256-...` | supported: the pin |
+| `integrity`, several hashes separated by spaces | supported: the strongest of SHA-512, SHA-384 and SHA-256 is the pin, as npm's own reader picks the strongest. The others are not checked. Two different hashes of the same algorithm are refused: `integrity has two sha512 hashes` |
+| `integrity`, `sha1-...` only | refused: `<name>@<version>: integrity is sha1, which is not a pin these rules accept; delete the entry from package-lock.json and run npm install to record the registry's sha512` |
+| `integrity`, another algorithm or malformed | refused: `integrity <text> is not sha512-, sha384- or sha256-<base64>` |
+| `integrity` absent | refused: `has no integrity; nothing pins its bytes` |
 | `inBundle: true` | supported: no download. The files come from the parent's tarball. The assembly checks that the parent's tarball holds `<path>/package.json` |
 | `link: true`, `resolved` a path inside the lockfile's directory (a workspace member) | supported: a relative symlink at the path, as npm makes it (section 4) |
 | `link: true`, `resolved` a path outside the lockfile's directory | refused: `links to <resolved>, outside the directory of package-lock.json; make it a workspace member or publish it` |
 | an entry with no `node_modules/` in its path and no `resolved` (a workspace member's own entry) | read for its dependency maps; its files are the member's source files |
-| `resolved` `file:<path>.tgz` (a tarball in the repository), with `integrity` | supported: the file is a source of the package, checked against its integrity like a download |
-| `resolved` `file:` outside the lockfile's directory | refused: `resolved <resolved> is outside the directory of package-lock.json` |
-| `resolved` `git+ssh:`, `git+https:`, `github:` (a git dependency) | refused: `is a git dependency (<resolved>); git sources have no integrity and npm builds them with their prepare script. Publish it to a registry, or pack it and depend on the .tgz with file:` |
-| `resolved` https on another host than the registry (a tarball URL) | supported, like a registry tarball, when the host is on the allow-list |
+| `resolved` a URL not in the registry layout (a tarball on another server) | refused: `<resolved> is not a package of the npm registry; only registry packages are downloaded. Publish it to the registry` |
+| `resolved` `file:...` (a tarball or a directory) | refused: `resolved <resolved> is a file: source; only registry packages and workspace members are read. Publish it, or make it a workspace member` |
+| `resolved` `git+ssh:`, `git+https:`, `github:` (a git dependency) | refused: `is a git dependency (<resolved>); only registry packages are downloaded. Publish it to the registry` |
 | `optional` | read for the platform choice (section 4) |
 | `dev`, `devOptional`, `peer` | not read: the tree holds every entry `npm ci` installs by default, which includes them |
 | `dependencies`, `optionalDependencies`, `peerDependencies` of an entry | read to find what is reachable only through an excluded optional entry (section 4) |
 | `os`, `cpu`, `libc` | read for the platform choice (section 4) |
 | `hasInstallScript: true` | read for the script choice (section 5) |
-| `hasShrinkwrap: true` (the package ships its own npm-shrinkwrap.json) | refused at first: `has its own npm-shrinkwrap.json; its packages may not all be in package-lock.json`. Step 1 checks with a real lockfile whether npm lists them; if it does, the entry is read like any other (section 11) |
+| `hasShrinkwrap: true` (the package ships its own npm-shrinkwrap.json) | read like any other entry. npm 7 to 11 load a dependency's shrinkwrap into the tree under that package while they build it (`loadVirtual({ root: node })` in arborist's `build-ideal-tree.js`), so its packages are written to package-lock.json at their paths. npm 12 no longer reads a dependency's shrinkwrap and resolves its dependencies like any others. Either way the lockfile lists every package |
 | `bin` | the `.bin` links of the assembly. The files a `bin` names are made 0755, as npm does |
 | the same `name@version` at several paths | one download and one unpack; the unpacked files are placed at each path |
 | the same `name@version` with two different integrities | refused: `<name>@<version> has two integrities (<a> at <path a>, <b> at <path b>)` |
@@ -296,6 +316,7 @@ npm_modules(
   directory in the tree. A script that needs the network fails there.
 - `node-gyp` (a `binding.gyp`, or a script that calls `node-gyp`) is refused even with `"run"`: `<name> builds
   native code with node-gyp; that needs a pinned C toolchain and node headers, which these rules do not have`.
+  Those belong to the C rules, not to this design.
 - A choice for a package the lockfile does not have, or does not mark, fails: `install_scripts names <name>, which
   has no install script in package-lock.json`. Stale choices do not pile up.
 
@@ -314,30 +335,33 @@ Why:
 
 A download action has a pin and a URL:
 
-- the pin: the kind (`sha512` or `sha1`), the hash, and the size when the source has one. An npm pin has no
-  size, because the lockfile has none.
-- the URL: `resolved`. It is not in the key.
+- the pin: the kind (`sha512`, `sha384` or `sha256`), the hash, and the size when the source has one. An npm pin
+  has no size, because the lockfile has none.
+- the URL: `<registry>/<name>/-/<base>-<version>.tgz`, from the `registry` setting. It is not in the key.
 
 The key is the hash of the kind, the hash and the size (or its absence). The action fetches the URL, hashes the
-bytes with the pin's kind and with SHA-256 in the same pass, and stores nothing unless the pin's hash matches.
+bytes with the pin's kind and with SHA-256 in the same pass (one hash, when the pin is a SHA-256), and stores
+nothing unless the pin's hash matches. A pin with no size stops at `max_download_bytes`: `<name>@<version>: the
+registry sent more than <n> bytes (max_download_bytes); nothing was stored`.
 Then it writes the file at `cas/l/<sha256>`, the store's address for files, and the action record `ac/<key>`,
 which names that SHA-256 and the size it saw. A second build with the same pin finds the record and fetches
 nothing.
 
 So:
 
-- the store stays SHA-256 everywhere. Only the key of the download names a SHA-512 or SHA-1;
+- the store stays SHA-256 everywhere. Only the key of the download names a SHA-512 or SHA-384;
 - no tool computes a SHA-256 before the build, and no list of them exists;
 - a registry that serves other bytes for a locked version fails the download: `<name>@<version>: the bytes at
   <url> have sha512 <got>; package-lock.json says <want>. Nothing was stored`;
-- a changed URL (a mirror, a registry move) with the same integrity does not fetch again.
+- a change of `registry` (a mirror) does not fetch again what the store holds.
 
-A SHA-1 pin is a weak pin: SHA-1 collisions can be made. It is accepted because npm accepts it, and a lockfile
-that old should still build. Section 11 asks whether it should be refused instead. No lockfile in the repository
-has one.
+The default cap is 256 MiB. The largest tarball in the repository's lockfiles is about 36 MiB (`infra/site`), so the
+cap is about seven times that. The cap is there to stop a server that never stops sending, not to judge packages: a
+download streams to disk, so the cap bounds the bytes fetched and stored, not memory. A repository that needs a
+larger package raises it.
 
 The download action, its record and the `fetch` module are built separately (section 10, step 0). Step 4 adds the
-two pin kinds and the pin with no size to them.
+pin kinds and the pin with no size to them, and the cap.
 
 ## 7. The checks the engine makes
 
@@ -347,27 +371,32 @@ Two checks, each needed by the engine on its own:
    match it is a tree the user did not ask for, and `npm ci` refuses to install it. The engine checks this at load
    time, so every build checks it. The lockfile's root entry (`packages[""]`) records the four dependency maps that
    npm saw. Each must equal package.json's map of the same name. The same holds for each workspace member's entry
-   and its package.json. And each direct dependency must have an entry where Node finds it
-   (`node_modules/<name>`). This is stricter than npm ci, which only asks that each locked version satisfies its
-   range: a range edited in package.json and not in the lockfile fails here even when the locked version still
-   satisfies it. Other package.json keys that change npm's tree (`overrides`, `bundleDependencies`) are not
-   compared (section 11). The message names the first difference and the fix: `package.json and package-lock.json
-   disagree: package.json has "devDependencies" {"jest": "^30.0.0"}, the lockfile has "^29.7.0"; run npm install
-   and commit package-lock.json`.
+   and its package.json. `bundleDependencies`, which npm also records in the root entry, must be equal too. And
+   each direct dependency must have an entry where Node finds it (`node_modules/<name>`). No semver reader is
+   needed: a range edited in package.json and not in the lockfile fails here even when the locked version still
+   satisfies it, which is stricter than npm ci and asks only for `npm install`. The message names the first
+   difference and the fix: `package.json and package-lock.json disagree: package.json has "devDependencies"
+   {"jest": "^30.0.0"}, the lockfile has "^29.7.0"; run npm install and commit package-lock.json`.
+
+   npm does not record `overrides` in the lockfile, so they cannot be compared with it. They are checked against
+   the entries instead. An override of a name to an exact version (`"overrides": {"semver": "7.6.3"}`) requires
+   every entry of that name to have that version: `overrides sets semver to 7.6.3, and node_modules/x/node_modules/
+   semver is 7.5.0; run npm install`. Any other shape (a range, a nested override, `$name`, an `npm:` alias) is
+   refused by name, since checking it needs a semver reader: `overrides["<key>"] is not an exact version; these
+   rules check only exact-version overrides`. No package of the repository has `overrides`.
 2. **The bytes are the locked bytes.** The pin check of each download (section 6), on every fetch.
 
 ## 8. Registry access
 
-- **The allow-list.** A download goes only to a host on an allow-list kept with the engine's fetch settings. The
-  npm registry (`registry.npmjs.org`) is on it. A lockfile entry on another host fails at load: `resolved host
-  <host> is not on the download allow-list`. Every `resolved` URL in the repository's lockfiles is on
-  `registry.npmjs.org`.
-- **A private registry.** None is used. A private registry with no auth is a host added to the list. Its entries
-  need nothing else, since the pin is the integrity, whoever serves the bytes.
-- **Auth.** None is needed, and none is designed. The engine reads no `.npmrc` and sends no token. A registry that
-  needs one is an open question (section 11), because the token would have to reach the fetch action on the farm
-  and must not reach its key or its record.
-- **Mirrors.** The URL is not in the key, so a mirror can serve the same pin.
+- **One registry.** Every package is downloaded from the `registry` setting (section 1), by name and version, in
+  the layout npm uses. The host of each `resolved` URL is ignored. Entries that are not registry packages are
+  refused (section 3).
+- **Mirrors.** A mirror is the `registry` setting set to the mirror. The pin is the integrity, so a mirror cannot
+  change the bytes, and the store keeps what it already holds.
+- **What a job can reach.** The farm's network rules stay the only control of where a download job may connect.
+  The engine keeps no host allow-list of its own.
+- **No private registry and no auth.** The engine reads no `.npmrc` and sends no token. A package that only a
+  private registry serves is not supported.
 
 ## 9. What others did
 
@@ -405,16 +434,21 @@ by its pin. Until these exist, the steps below that run in the engine wait for t
    and returns the entries, or every refusal of section 3 with its message. It is pure: bytes in, values out.
    Tests that fail first: one fixture per row of the tables of section 3 (version 1 refused; v2 read the same as
    v3; each source kind; an alias; the same version at two paths; two integrities for one version; a
-   multi-hash integrity picks SHA-512; an npm-shrinkwrap.json beside the lockfile), and every lockfile of the
+   multi-hash integrity picks the strongest; SHA-1 refused; SHA-256 and SHA-384 read; the registry URL made from
+   an alias's real name; `resolved` absent; a tarball URL, a `file:` source and a git source refused; an
+   npm-shrinkwrap.json beside the lockfile), and every lockfile of the
    repository (`examples/node`, `infra/site`, `beta/node/web`, `beta/mixed/web`) read with no refusal.
 2. **The agreement check.** In the same module: package.json against the root entry and the members' entries.
-   Tests: equal maps pass; a changed range, a dependency missing from the lockfile, an extra one, and a member that
-   disagrees each fail with their message.
+   Tests: equal maps pass; a changed range, a dependency missing from the lockfile, an extra one, a changed
+   `bundleDependencies`, and a member that disagrees each fail with their message; an exact-version override that
+   an entry breaks fails; a range override is refused.
 3. **The platform choice.** In the same module: the entries a platform chooses. Tests: the three platforms, `!`
    lists, a list with both kinds, `libc` ignored on darwin, a required entry excluded, an excluded optional entry
    with a plain dependency of its own (both go), an unknown platform.
-4. **SRI pins in `fetch`.** Parse an SRI string into a pin; hash the stream with the pin's kind and SHA-256 at
-   once. Tests: wrong bytes store nothing; SHA-1 and SHA-512 vectors; a pin with no size.
+4. **SRI pins in `fetch`, and the `[npm]` settings.** Parse an SRI string into a pin; hash the stream with the
+   pin's kind and SHA-256 at once; read `[npm]` in `engine/rules_toml`. Tests: wrong bytes store nothing; SHA-256,
+   SHA-384 and SHA-512 vectors; a pin with no size stops at the cap and stores nothing; the defaults when `[npm]`
+   is absent; an unknown key of `[npm]` and a `registry` that is not an https URL refused.
 5. **`npm_lock()` at load time.** The native function in `rule`, reading through the `Tree`. Tests: the read is in
    the recording; a refusal fails the load with the entry's message; an edit of the lockfile marks the package
    for evaluation again.
@@ -446,12 +480,9 @@ by its pin. Until these exist, the steps below that run in the engine wait for t
 
 ## 11. Open questions
 
-1. Should a SHA-1 integrity be refused instead of accepted as a weak pin?
-2. Should `sha256-` and `sha384-` integrities, which npm accepts, become pin kinds too?
-3. Should a download whose pin has no size have a byte cap?
-4. Must each locked version also satisfy its range (a semver reader in Zig), or is equality of the maps enough?
-5. Should the agreement check also compare `overrides` and `bundleDependencies`?
-6. Does the download allow-list live in the engine's fetch settings in this repository, or in the farm's?
-7. How does a private registry's token reach the fetch action without entering its key or its record?
-8. Does npm list a package's shrinkwrapped packages in package-lock.json, so `hasShrinkwrap` can be read like any entry?
-9. Are pinned node headers and a C toolchain for node-gyp a follow-up of this design, or of the C rules?
+None. The questions of earlier drafts are answered in the sections above: SHA-1 is refused and SHA-256, SHA-384
+and SHA-512 are pins (section 3); a download with no size has a configurable cap (section 6); no check compares an
+integrity with an earlier lockfile; the dependency maps are compared by equality, with `bundleDependencies` and
+`overrides` (section 7); one registry setting replaces an allow-list, with no private registry and no auth
+(section 8); package.json has no key of these rules (section 1); shrinkwrapped packages are in the lockfile
+(section 3); node headers and a C toolchain for node-gyp belong to the C rules (section 5).
