@@ -1,5 +1,6 @@
-//! The digest cache: what is saved loads back, an entry is trusted only for its own stamp and only when older than the file, the entries
-//! of other roots are kept, a file that is not a cache is an empty one, and a save that fails leaves no temporary file.
+//! The digest cache: what is saved loads back, an entry is trusted only for its own stamp and only for a file modified at least the margin
+//! before its digest was taken, the entries of other roots are kept, a file that is not a cache is an empty one, and a save that fails
+//! leaves no temporary file.
 const std = @import("std");
 const t = std.testing;
 const dc = @import("digest_cache.zig");
@@ -20,7 +21,7 @@ fn listing(a: std.mem.Allocator, dir: std.fs.Dir) ![]const []const u8 {
     return out.items;
 }
 
-test "digest cache: what is saved loads back, trusted only for the same stamp and a time before the cache's" {
+test "digest cache: what is saved loads back, trusted only for the same stamp and a time at least the margin before the digest was taken" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -40,8 +41,27 @@ test "digest cache: what is saved loads back, trusted only for the same stamp an
     try t.expectEqual(@as(?dc.Digest, null), back.lookup("/root/a", .{ .size = 3, .mtime = stamp.mtime + 1, .inode = stamp.inode }));
     try t.expectEqual(@as(?dc.Digest, null), back.lookup("/root/a", .{ .size = 3, .mtime = stamp.mtime, .inode = 43 }));
     try t.expectEqual(@as(?dc.Digest, null), back.lookup("/root/b", stamp));
-    // Modified at or after the time the cache was written: not trusted.
+    // Modified after the digest was taken, or less than the margin before it: not trusted.
     try t.expectEqual(@as(?dc.Digest, null), back.lookup("/root/new", .{ .size = 1, .mtime = std.math.maxInt(i64), .inode = 7 }));
+}
+
+test "digest cache: an entry is trusted for a file modified the margin before its digest was taken, and not a nanosecond later" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var c = try dc.DigestCache.load(a, tmp.dir, "/r/");
+    // The digests taken at a time the test sets, so the boundary does not depend on the clock.
+    c.started = 1_000 * std.time.ns_per_s;
+    const edge: dc.Stamp = .{ .size = 1, .mtime = c.started - dc.margin, .inode = 1 };
+    const late: dc.Stamp = .{ .size = 1, .mtime = c.started - dc.margin + 1, .inode = 2 };
+    try c.remember(a, "/r/edge", edge, kit.sha("e"));
+    try c.remember(a, "/r/late", late, kit.sha("l"));
+    try c.save(t.allocator, tmp.dir);
+    const back = try dc.DigestCache.load(a, tmp.dir, "/r/");
+    try t.expectEqual(@as(?dc.Digest, kit.sha("e")), back.lookup("/r/edge", edge));
+    try t.expectEqual(@as(?dc.Digest, null), back.lookup("/r/late", late));
 }
 
 test "digest cache: a save keeps the entries of other roots and replaces those of its own" {
@@ -78,13 +98,13 @@ test "digest cache: a missing file, a directory, another file and a cut entry ar
     try c.remember(a, "/r/f", stamp, kit.sha("f"));
     try c.save(t.allocator, good.dir);
     const bytes = try good.dir.readFileAlloc(a, dc.file_name, 1 << 20);
-    try t.expectEqual(@as(usize, 5 + 4 + "/r/f".len + 64), bytes.len);
+    try t.expectEqual(@as(usize, 5 + 4 + "/r/f".len + 80), bytes.len);
 
     const Case = struct { what: []const u8, bytes: ?[]const u8 };
     const cases = [_]Case{
         .{ .what = "no file", .bytes = null },
         .{ .what = "a directory", .bytes = null },
-        .{ .what = "another magic", .bytes = try std.mem.concat(a, u8, &.{ "BRDC\x02", bytes[5..] }) },
+        .{ .what = "another magic", .bytes = try std.mem.concat(a, u8, &.{ "BRDC\x01", bytes[5..] }) },
         .{ .what = "a cut length", .bytes = bytes[0..7] },
         .{ .what = "a cut entry", .bytes = bytes[0 .. bytes.len - 1] },
     };

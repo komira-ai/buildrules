@@ -68,7 +68,7 @@ client
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
 nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`
-it imports. One import comes from outside engine/: `store` reads through graphstore's object store interface (`//graphstore:graph`).
+it imports. One import comes from outside engine/: graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through.
 Outside engine/, one tool imports a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, which names it in
 `engine_module(visibility = [...])`.
 
