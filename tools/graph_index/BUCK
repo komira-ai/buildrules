@@ -1,7 +1,7 @@
 # graph_index (README.md): the driver every language rule runs to make the [graph] sub-target of a library (the key of what was indexed, the
 # per-file indexes in KGFI form, and the public.syms its dependents read), and `syntactic`, the indexer it runs when the rule names none.
 # Static Zig executables built by the pinned zig behind their unit tests, one build per host so an `exec_dep` works on every execution platform.
-load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "by_os_cpu")
+load("@buildrules//rules/core:platform.bzl", "by_os_cpu")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
@@ -56,7 +56,6 @@ _TESTS = {
 [
     zig_test(
         name = name,
-        exec_compatible_with = LINUX_X86_64,
         src = src,
         imports = _SRCS + _SUPPORT,
         env_tools = {"TOOLBOX": _TOOLBOX} if name == "spawn_runs_a_program" else {},
@@ -68,7 +67,6 @@ _TESTS = {
 # Every test file in one program (all_test.zig says why): the coverage is measured on it.
 zig_test(
     name = "all_unit",
-    exec_compatible_with = LINUX_X86_64,
     src = "all_test.zig",
     imports = _SRCS + _SUPPORT + _TESTS.values(),
     env_tools = {"TOOLBOX": _TOOLBOX},
