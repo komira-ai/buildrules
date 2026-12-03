@@ -97,18 +97,38 @@ test "syntax: the tree of a query, the span of each expression and the words of 
 }
 
 test "syntax: each allocation failing in turn gives error.OutOfMemory, then the same tree or failure" {
-    for ([_][]const u8{ "deps(set(a b c), 1, kind(x, y)) + (c - d) ^ fileset(e f g)", "f(a, " }) |q| {
+    const Case = struct { q: []const u8, parses: bool };
+    for ([_]Case{
+        .{ .q = "deps(set(a b c), 1, kind(x, y)) + (c - d) ^ fileset(e f g)", .parses = true },
+        .{ .q = "f(a, ", .parses = false },
+    }) |c| {
+        // The outcome with no allocation failing: the tree, or the failure.
+        var ref_arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer ref_arena.deinit();
+        var ref_failure: graph.Failure = .{};
+        const ref = syntax.parse(ref_arena.allocator(), c.q, &ref_failure);
+        if (c.parses) _ = try ref else try t.expectError(error.QueryFailed, ref);
         var i: usize = 0;
         while (true) : (i += 1) {
             var arena: std.heap.ArenaAllocator = .init(t.allocator);
             defer arena.deinit();
             var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
             var f: graph.Failure = .{};
-            _ = syntax.parse(failing.allocator(), q, &f) catch |err| switch (err) {
+            if (syntax.parse(failing.allocator(), c.q, &f)) |tree| {
+                try t.expect(c.parses);
+                try t.expectEqualDeep(try ref, tree);
+            } else |err| switch (err) {
                 error.OutOfMemory => continue,
-                error.QueryFailed => {},
-            };
+                error.QueryFailed => {
+                    try t.expect(!c.parses);
+                    try t.expectEqual(ref_failure.class, f.class);
+                    try t.expectEqual(ref_failure.span, f.span);
+                    try t.expectEqualDeep(ref_failure.chain, f.chain);
+                },
+            }
             break;
         }
+        // Every allocation the parse makes was failed once on the way.
+        try t.expect(i > 0);
     }
 }

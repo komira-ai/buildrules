@@ -44,10 +44,6 @@ pub const TargetSet = struct {
         for (other.nodes()) |n| try self.add(a, n);
     }
 
-    pub fn has(self: TargetSet, a: Allocator, label: Label) Allocator.Error!bool {
-        return self.map.contains(try label.text(a));
-    }
-
     pub fn nodes(self: TargetSet) []const *const Node {
         return self.map.values();
     }
