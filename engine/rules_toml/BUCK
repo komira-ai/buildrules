@@ -1,14 +1,48 @@
 # The `rules_toml` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load(":archive.bzl", "unpacked_archive")
+
+# The source of Buck2 at the commit RULES.toml pins for the external cell `prelude` (docs/prelude-pin.md): GitHub's archive of the commit,
+# pinned by its sha256 and size, its URL mapped by `buildrules.url_map` as every pin's is. Its `prelude/` is not copied into this repository:
+# the tests read the archive unpacked (upstream_test.zig here, and engine/tree's).
+_SHA256 = "bf42d1a1e416f7a01afa039a861ba77d616073f41572f248f69cf779ccad544b"
+
+_SIZE = 22939650
+
+pinned_file(
+    name = "buck2.tar.gz",
+    url = "https://github.com/facebook/buck2/archive/6507dd157a6f81a810c48583edf1758dd0c337c5.tar.gz",
+    sha256 = _SHA256,
+    size_bytes = _SIZE,
+)
+
+unpacked_archive(
+    name = "buck2",
+    archive = ":buck2.tar.gz",
+    sha256 = _SHA256,
+    size_bytes = _SIZE,
+    visibility = ["//engine/tree:"],
+)
 
 engine_module(
     deps = ["//engine/toml:toml"],
-    srcs = ["load.zig"],
+    srcs = [
+        "load.zig",
+        "tree_digest.zig",
+    ],
     test_srcs = [
         "docs_test.zig",
         "load_test.zig",
+        "tree_digest_test.zig",
+        "upstream_test.zig",
     ],
-    # The schema; docs_test.zig loads each `toml` block of it.
-    data = {"rules-toml.md": "//docs:rules-toml.md"},
+    data = {
+        # The schema; docs_test.zig loads each `toml` block of it.
+        "rules-toml.md": "//docs:rules-toml.md",
+        # This repository's RULES.toml and the archive of the commit its external cell `prelude` pins, unpacked; upstream_test.zig reads both.
+        "RULES.toml": "//:RULES.toml",
+        "buck2": ":buck2",
+    },
 )

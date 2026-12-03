@@ -1,7 +1,7 @@
 //! abi_version_symbol_changes_refused_by_reader: a caller built against another ABI version is refused by both store opens
 //! (`GS_E_ABI_VERSION`, no handle made) before anything else is read, and the library reports its own version; graphstore.h agrees with the
-//! library: the same `GRAPHSTORE_ABI_VERSION`, a `#define` of the same number for every code and no other, and a declaration for every
-//! exported `gs_` function and no other (the header check is shown to report a renumbered code, a missing and an extra declaration). The
+//! library: the same `GRAPHSTORE_ABI_VERSION`, a `#define` of the same number for every code, the digest length and the layer kinds and no
+//! other, and a declaration for every exported `gs_` function and no other (the header check is shown to report a renumbered code, a missing and an extra declaration). The
 //! exported functions answer as the `Api` they wrap. Red if the header or the library moves without the other, or an old caller gets past
 //! the version check.
 const std = @import("std");
@@ -88,6 +88,13 @@ fn codeName(buf: []u8, c: capi.Code) []const u8 {
     return buf[0 .. prefix.len + tag.len];
 }
 
+/// The header's `GS_` constants that are not codes, and their values in the library.
+const constants = [_]struct { []const u8, i64 }{
+    .{ "GS_DIGEST_LEN", 32 },
+    .{ "GS_LAYER_BASE", capi.layer_base },
+    .{ "GS_LAYER_DELTA", capi.layer_delta },
+};
+
 /// What differs between `text` (a header) and the library, one line each, in `out`.
 fn problems(gpa: std.mem.Allocator, text: []const u8, out: *std.ArrayList(u8)) !void {
     if (define(text, "GRAPHSTORE_ABI_VERSION") != capi.abi_version) try out.print(gpa, "GRAPHSTORE_ABI_VERSION is not {d}\n", .{capi.abi_version});
@@ -97,19 +104,24 @@ fn problems(gpa: std.mem.Allocator, text: []const u8, out: *std.ArrayList(u8)) !
         const name = codeName(&buf, c);
         if (define(text, name) != @intFromEnum(c)) try out.print(gpa, "{s} is not {d}\n", .{ name, @intFromEnum(c) });
     }
-    // ...and every other GS_ #define is GS_DIGEST_LEN.
+    // ...and every other GS_ #define is one of the library's constants, with its value.
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |l| {
         var words = std.mem.tokenizeAny(u8, l, " \t");
         if (!std.mem.eql(u8, words.next() orelse continue, "#define")) continue;
         const name = words.next() orelse continue;
-        if (!std.mem.startsWith(u8, name, "GS_") or std.mem.eql(u8, name, "GS_DIGEST_LEN")) continue;
-        const known = for (std.enums.values(capi.Code)) |c| {
+        if (!std.mem.startsWith(u8, name, "GS_")) continue;
+        const constant = for (constants) |k| {
+            if (std.mem.eql(u8, k[0], name)) break true;
+        } else false;
+        const known = constant or for (std.enums.values(capi.Code)) |c| {
             if (std.mem.eql(u8, codeName(&buf, c), name)) break true;
         } else false;
         if (!known) try out.print(gpa, "{s} is no code of the library\n", .{name});
     }
-    if (define(text, "GS_DIGEST_LEN") != 32) try out.print(gpa, "GS_DIGEST_LEN is not 32\n", .{});
+    for (constants) |k| {
+        if (define(text, k[0]) != k[1]) try out.print(gpa, "{s} is not {d}\n", .{ k[0], k[1] });
+    }
 
     var names: std.ArrayList([]const u8) = .empty;
     defer {
@@ -147,6 +159,7 @@ test "abi_version_symbol_changes_refused_by_reader: the header check reports a m
     const edits = [_][2][]const u8{
         .{ "#define GRAPHSTORE_ABI_VERSION 1\n", "#define GRAPHSTORE_ABI_VERSION 2\n" },
         .{ "#define GS_E_BLOCK_CRC 42\n", "#define GS_E_BLOCK_CRC 47\n" },
+        .{ "#define GS_LAYER_DELTA 2\n", "#define GS_LAYER_DELTA 3\n" },
         .{ "#define GS_E_OTHER 99\n", "#define GS_E_OTHER 99\n#define GS_E_NEW 98\n" },
         .{ "int32_t gs_reader_digest(", "int32_t gs_reader_digest_v2(" },
         .{ "int32_t gs_close(uint64_t handle);", "int32_t gs_close(uint64_t handle);\nint32_t gs_reopen(uint64_t handle); /* gs_comment(x) */" },
@@ -162,6 +175,7 @@ test "abi_version_symbol_changes_refused_by_reader: the header check reports a m
         \\GRAPHSTORE_ABI_VERSION is not 1
         \\GS_E_BLOCK_CRC is not 42
         \\GS_E_NEW is no code of the library
+        \\GS_LAYER_DELTA is not 2
         \\gs_reader_digest is declared 0 times
         \\gs_reader_digest_v2 is not exported by the library
         \\gs_reopen is not exported by the library
@@ -206,4 +220,43 @@ test "abi_version_symbol_changes_refused_by_reader: the exported functions answe
     try C.expectCode(.in_use, capi.gs_close(store));
     for ([_]u64{ rows, head, old, store }) |h| try C.expectCode(.ok, capi.gs_close(h));
     try C.expectCode(.invalid_handle, capi.gs_close(store));
+}
+
+test "abi_version_symbol_changes_refused_by_reader: the exported writing functions answer as the Api they wrap" {
+    var s = try C.Scratch.init();
+    defer s.deinit();
+    var store: u64 = 0;
+    try C.expectCode(.ok, capi.gs_store_open_dir(capi.abi_version, s.path.ptr, s.path.len, &store));
+    var b: u64 = 0;
+    try C.expectCode(.ok, capi.gs_table_begin(store, &b));
+    try C.expectCode(.ok, capi.gs_table_put(b, "key00040", 8, "\x00new", 4));
+    try C.expectCode(.key_order, capi.gs_table_put(b, "key00039", 8, "\x00new", 4));
+    var layer: [32]u8 = undefined;
+    try C.expectCode(.ok, capi.gs_table_finish(b, &layer));
+
+    var first: u64 = 0;
+    try C.expectCode(.ok, capi.gs_manifest_begin(store, C.space.ptr, C.space.len, 1, &first));
+    var d: [32]u8 = undefined;
+    try C.expectCode(.stale_parent, capi.gs_manifest_commit(first, &d));
+    try C.expectCode(.ok, capi.gs_close(first));
+
+    var m: u64 = 0;
+    try C.expectCode(.ok, capi.gs_manifest_begin_from(store, C.space.ptr, C.space.len, &s.graph.trunk2, &m));
+    try C.expectCode(.ok, capi.gs_manifest_set_table(m, "added", 5, 1));
+    try C.expectCode(.ok, capi.gs_manifest_push_layer(m, "added", 5, &layer, 1, capi.layer_base));
+    try C.expectCode(.ok, capi.gs_manifest_push_layer(m, "multi", 5, &layer, 0, capi.layer_delta));
+    try C.expectCode(.ok, capi.gs_manifest_commit(m, &d));
+
+    var reader: u64 = 0;
+    try C.expectCode(.ok, capi.gs_open_head(store, C.space.ptr, C.space.len, &reader));
+    var head: [32]u8 = undefined;
+    try C.expectCode(.ok, capi.gs_reader_digest(reader, &head));
+    try t.expectEqualSlices(u8, &d, &head);
+    var v: ?[*]const u8 = null;
+    var n: usize = 0;
+    try C.expectCode(.ok, capi.gs_get(reader, "added", 5, "key00040", 8, &v, &n));
+    try t.expectEqualSlices(u8, "\x00new", v.?[0..n]);
+    try C.expectCode(.ok, capi.gs_get(reader, "multi", 5, "key00040", 8, &v, &n));
+    try t.expectEqualSlices(u8, "\x00new", v.?[0..n]);
+    for ([_]u64{ reader, store }) |h| try C.expectCode(.ok, capi.gs_close(h));
 }

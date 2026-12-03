@@ -1,5 +1,5 @@
 //! Shared helpers of the C ABI tests: the graph of space `main` built from the golden fixture tables (testdata/*.tbl) in a store, the rows a
-//! reader of it must answer, and calls of `capi.Api` with Zig slices.
+//! reader of it must answer, calls of `capi.Api` with Zig slices (reading and writing), and a snapshot of a directory store's files.
 //!
 //! The graph: trunk 1 lists the bases `multi` (tbl_multi_block.tbl, 300 rows), `t1`, `t16` and `t17` (tbl_1, tbl_16, tbl_17); trunk 2 adds a
 //! delta of `multi` over them that deletes key00010 (a tombstone), writes key00020 again and adds key00150a. The head names trunk 2.
@@ -162,3 +162,124 @@ pub fn line(out: *std.ArrayList(u8), key: []const u8, value: []const u8) !void {
 pub fn close(api: *capi.Api, h: u64) !void {
     try expectCode(.ok, api.close(h));
 }
+
+// Writing: the builders' calls with Zig slices, and a snapshot of a directory store to show a call left it unchanged.
+
+pub fn tableBegin(api: *capi.Api, store: u64) !u64 {
+    var h: u64 = 0;
+    try expectCode(.ok, api.tableBegin(store, &h));
+    return h;
+}
+
+/// `gs_table_put`: its code.
+pub fn put(api: *capi.Api, builder: u64, key: []const u8, value: []const u8) i32 {
+    return api.tablePut(builder, key.ptr, key.len, value.ptr, value.len);
+}
+
+/// Puts every row, expecting each to be taken.
+pub fn putAll(api: *capi.Api, builder: u64, rows: []const T.Entry) !void {
+    for (rows) |r| try expectCode(.ok, put(api, builder, r.key, r.value));
+}
+
+/// `gs_table_finish`, expecting `GS_OK`: the layer's digest.
+pub fn finish(api: *capi.Api, builder: u64) !mf.Digest {
+    var d: mf.Digest = undefined;
+    try expectCode(.ok, api.tableFinish(builder, &d));
+    return d;
+}
+
+/// A table builder with `rows` put and finished: the layer's digest.
+pub fn writeLayer(api: *capi.Api, store: u64, rows: []const T.Entry) !mf.Digest {
+    const b = try tableBegin(api, store);
+    try putAll(api, b, rows);
+    return finish(api, b);
+}
+
+/// `gs_manifest_begin` of the first manifest of `space`.
+pub fn manifestFirst(api: *capi.Api, store: u64, sp: []const u8, trunk: u64) !u64 {
+    var h: u64 = 0;
+    try expectCode(.ok, api.manifestBegin(store, sp.ptr, sp.len, trunk, &h));
+    return h;
+}
+
+/// `gs_manifest_begin_from` the manifest `parent` of `space`.
+pub fn manifestFrom(api: *capi.Api, store: u64, sp: []const u8, parent: mf.Digest) !u64 {
+    var h: u64 = 0;
+    try expectCode(.ok, api.manifestBeginFrom(store, sp.ptr, sp.len, &parent, &h));
+    return h;
+}
+
+pub fn setTable(api: *capi.Api, builder: u64, name: []const u8, version: u32) !void {
+    try expectCode(.ok, api.manifestSetTable(builder, name.ptr, name.len, version));
+}
+
+/// `gs_manifest_push_layer`: its code.
+pub fn push(api: *capi.Api, builder: u64, name: []const u8, d: mf.Digest, level: u32, kind: u32) i32 {
+    return api.manifestPushLayer(builder, name.ptr, name.len, &d, level, kind);
+}
+
+/// `gs_manifest_commit`: its code, and the digest in `d` on `GS_OK`.
+pub fn commit(api: *capi.Api, builder: u64, d: *mf.Digest) i32 {
+    return api.manifestCommit(builder, d);
+}
+
+/// The head of `space` in the directory store at `dir`.
+pub fn headOf(dir: std.fs.Dir, sp: []const u8) !hd.Head {
+    var ds = os.DirStore.init(t.allocator, dir);
+    return (try hd.read(t.allocator, ds.store(), sp)).head;
+}
+
+/// Every file under a directory (hidden ones too), by path, with its bytes: what a store holds.
+pub const Snapshot = struct {
+    files: std.ArrayList(File) = .empty,
+
+    pub const File = struct { path: []u8, bytes: []u8 };
+
+    pub fn take(dir: std.fs.Dir) !Snapshot {
+        var s = Snapshot{};
+        errdefer s.deinit();
+        var d = try dir.openDir(".", .{ .iterate = true });
+        defer d.close();
+        var walker = try d.walk(t.allocator);
+        defer walker.deinit();
+        while (try walker.next()) |e| {
+            if (e.kind != .file) continue;
+            const path = try t.allocator.dupe(u8, e.path);
+            errdefer t.allocator.free(path);
+            const bytes = try d.readFileAlloc(t.allocator, e.path, std.math.maxInt(usize));
+            errdefer t.allocator.free(bytes);
+            try s.files.append(t.allocator, .{ .path = path, .bytes = bytes });
+        }
+        std.mem.sort(File, s.files.items, {}, lessPath);
+        return s;
+    }
+
+    fn lessPath(_: void, a: File, b: File) bool {
+        return std.mem.lessThan(u8, a.path, b.path);
+    }
+
+    pub fn deinit(s: *Snapshot) void {
+        for (s.files.items) |f| {
+            t.allocator.free(f.path);
+            t.allocator.free(f.bytes);
+        }
+        s.files.deinit(t.allocator);
+    }
+
+    /// Expects `later` to hold the same files with the same bytes.
+    pub fn expectSame(s: *const Snapshot, later: *const Snapshot) !void {
+        for (later.files.items) |f| {
+            const was = for (s.files.items) |g| {
+                if (std.mem.eql(u8, g.path, f.path)) break g;
+            } else {
+                std.debug.print("new file in the store: {s}\n", .{f.path});
+                return error.TestStoreChanged;
+            };
+            if (!std.mem.eql(u8, was.bytes, f.bytes)) {
+                std.debug.print("file changed in the store: {s}\n", .{f.path});
+                return error.TestStoreChanged;
+            }
+        }
+        try t.expectEqual(s.files.items.len, later.files.items.len);
+    }
+};

@@ -1,7 +1,7 @@
 //! The handle table of the C ABI (capi.zig, docs/capi.md "Handles"): what a C caller holds instead of a pointer. A handle is a 64-bit number
 //! that names a slot of the table, the generation of that slot and the kind of object in it:
 //!
-//!     bits 56..63  kind (1 store, 2 reader, 3 scan)
+//!     bits 56..63  kind (1 store, 2 reader, 3 scan, 4 table builder, 5 manifest builder)
 //!     bits 24..55  generation of the slot (from 1)
 //!     bits  0..23  slot index
 //!
@@ -12,7 +12,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-pub const Kind = enum(u8) { store = 1, reader = 2, scan = 3 };
+pub const Kind = enum(u8) { store = 1, reader = 2, scan = 3, table_builder = 4, manifest_builder = 5 };
 
 /// `InvalidHandle`: no open object of the kind asked for has this handle (never opened, closed, or another kind).
 pub const LookupError = error{InvalidHandle};
