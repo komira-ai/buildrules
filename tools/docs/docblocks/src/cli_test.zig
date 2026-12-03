@@ -534,7 +534,14 @@ test "run: the flags and their refusals" {
     try refused(try with(a, base, &.{ "--runner", "a=x", "b=y", "--runner=a=z" }), "--runner a given twice");
 }
 
-test "run: every allocation that fails is returned as OutOfMemory, on each outcome of the verb" {
+/// One outcome of `run` under an allocation-failure sweep: `args` (WORK a fresh work directory for each try), the runner's result
+/// (ran with `stdout`, or refused with `refused`), and the exit code once nothing fails.
+const SweepCase = struct { args: []const []const u8, stdout: []const u8 = "hi\n", refused: ?[]const u8 = null, code: u8 };
+
+/// Runs `c` with the n-th allocation failing, for n = 0, 1, 2, ..., until nothing fails: each failure is OutOfMemory, and the run that
+/// does not fail exits `c.code`. One test per outcome: a block counter of the coverage build is one byte, and one test that ran a block
+/// a multiple of 256 times would read it as not run (rules/coverage/tools/zig_cov_runner.zig).
+fn sweepRun(c: SweepCase) !void {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try runTree(&tmp, run_docs);
@@ -542,34 +549,56 @@ test "run: every allocation that fails is returned as OutOfMemory, on each outco
     try tmp.dir.writeFile(.{ .sub_path = "v2.toml", .data = "schema = 2\n" });
     try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "# More\n\n```text\nx\n```\n" });
     try tmp.dir.makePath("used/bin");
-    // WORK is a fresh work directory for each run.
-    const cases = [_]struct { args: []const []const u8, stdout: []const u8 = "hi\n", refused: ?[]const u8 = null, code: u8 }{
-        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx", "b=y" }, .code = 0 },
-        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx" }, .stdout = "ho\n", .code = 1 },
-        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/more.md", "--work", "WORK", "--report", "r.json" }, .code = 1 },
-        .{ .args = &.{ "--docs", "bad.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 1 },
-        .{ .args = &.{ "--docs", "v2.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 1 },
-        .{ .args = &.{"--docs=docs.toml"}, .code = 2 },
-        .{ .args = &.{ "--docs", "missing.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 2 },
-        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "used", "--report", "r.json", "--runner", "fixture=fx" }, .code = 2 },
-        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx" }, .refused = "exec: \xff", .code = 2 },
-    };
-    for (cases, 0..) |c, k| {
-        var n: usize = 0;
-        while (true) : (n += 1) {
-            var arena = std.heap.ArenaAllocator.init(t.allocator);
-            defer arena.deinit();
-            const a = arena.allocator();
-            const work = try std.fmt.allocPrint(a, "w{d}-{d}", .{ k, n });
-            const args = try a.alloc([]const u8, c.args.len);
-            for (c.args, args) |x, *y| y.* = if (std.mem.eql(u8, x, "WORK")) work else x;
-            const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{"run"}, args });
-            var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = if (c.refused) |why| .{ .class = .refused, .refused = why } else .{ .class = .ran, .exit = 0, .stdout = c.stdout } };
-            var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = n });
-            if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
-                try t.expectEqual(c.code, got.code);
-                break;
-            } else |e| try t.expectEqual(error.OutOfMemory, e);
-        }
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const work = try std.fmt.allocPrint(a, "w{d}", .{n});
+        const args = try a.alloc([]const u8, c.args.len);
+        for (c.args, args) |x, *y| y.* = if (std.mem.eql(u8, x, "WORK")) work else x;
+        const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{"run"}, args });
+        var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = if (c.refused) |why| .{ .class = .refused, .refused = why } else .{ .class = .ran, .exit = 0, .stdout = c.stdout } };
+        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = n });
+        if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
+            try t.expectEqual(c.code, got.code);
+            return;
+        } else |e| try t.expectEqual(error.OutOfMemory, e);
     }
+}
+
+test "run: every allocation that fails is OutOfMemory: a page that passes, with two runners" {
+    try sweepRun(.{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx", "b=y" }, .code = 0 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a block whose output differs" {
+    try sweepRun(.{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx" }, .stdout = "ho\n", .code = 1 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a page of a run section with no block that runs" {
+    try sweepRun(.{ .args = &.{ "--docs", "docs.toml", "--page", "docs/more.md", "--work", "WORK", "--report", "r.json" }, .code = 1 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a docs.toml that does not parse" {
+    try sweepRun(.{ .args = &.{ "--docs", "bad.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 1 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a docs.toml the schema refuses" {
+    try sweepRun(.{ .args = &.{ "--docs", "v2.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 1 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a flag that is missing" {
+    try sweepRun(.{ .args = &.{"--docs=docs.toml"}, .code = 2 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a docs.toml that cannot be read" {
+    try sweepRun(.{ .args = &.{ "--docs", "missing.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 2 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a work directory already used" {
+    try sweepRun(.{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "used", "--report", "r.json", "--runner", "fixture=fx" }, .code = 2 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a report that would hold text that is not UTF-8" {
+    try sweepRun(.{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx" }, .refused = "exec: \xff", .code = 2 });
 }
