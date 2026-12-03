@@ -377,7 +377,7 @@ test "a buck2 that is not the pinned release, a build outside local mode, an end
     defer ar.deinit();
     const a = ar.allocator();
     const r = try real(a);
-    try expectDefect(a, r, "1268fce33fb6", "0268fce33fb6", "sha256 pinned");
+    try expectDefect(a, r, "51d209f834c3", "41d209f834c3", "sha256 pinned");
     try expectDefect(a, r, "build --console simple -c buildrules_re.mode=local --out", "build --console simple --out", "does not pass `-c buildrules_re.mode=local`");
     try expectDefect(a, r, "      - name: Stop the buck2 of the local build\n        run: ./buck2 kill\n", "      - name: Stop the buck2 of the local build\n        run: ./buck2 build //tools/bootstrap:darwin_integration\n", "does not pass `-c buildrules_re.mode=local`");
     try expectDefect(a, r, "        run: ./buck2 build --console simple -c buildrules_re.mode=local --out \"$RUNNER_TEMP/stage\" //tools/stage:stage\n", "        run: \"$RUNNER_TEMP/stage\" version --buildrules x\n", "no `./buck2 build` command found");
