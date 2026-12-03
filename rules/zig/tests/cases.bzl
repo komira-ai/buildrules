@@ -9,4 +9,4 @@ def every_mode(who, refuse = fail):
 
 def mod(name, label, below = []):
     """A `ZigModuleInfo` as the closure sees it: `below` are the (name, label) of the modules it reaches."""
-    return struct(name = name, label = label, root = name + ".zig", inputs = [], deps = [], closure = [mod(n, l) for n, l in below])
+    return struct(name = name, label = label, root = name + ".zig", inputs = [], deps = [], links = [], closure = [mod(n, l) for n, l in below])

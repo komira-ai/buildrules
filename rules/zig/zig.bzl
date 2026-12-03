@@ -28,7 +28,7 @@ ZigExeInfo = provider(fields = {
     "unit_tests": provider_field(list),
 })
 load("@buildrules//rules/core:test_runtime.bzl", "RUNNER_ENV", "data_map")
-load(":checks.bzl", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
+load(":checks.bzl", "check_c_lib_target", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
 load("@buildrules//rules/core:platform.bzl", "TOOL_EXEC", "TOOL_TARGET")
 load("@buildrules//rules/core:unpack.bzl", "UNPACK", "unpack_cmd")
 load("@buildrules//rules/core:rerun.bzl", "RERUN_ATTRS", "rerun_env", "rerun_info")
@@ -132,9 +132,24 @@ ZigModuleInfo = provider(fields = {
     # The target's label, as a string (what two modules of one name are told
     # apart by).
     "label": provider_field(str),
+    # The C libraries the module calls (`c_libs`): the ZigCLibInfo of each,
+    # linked into every executable and test that imports the module.
+    "links": provider_field(list),
     # Every module this one reaches through `deps`, direct ones first, each
-    # once: structs of name, label, root, inputs and deps (import names).
+    # once: structs of name, label, root, inputs, deps (import names) and
+    # links.
     "closure": provider_field(list),
+})
+
+# A static C library built by the pinned zig (`zig_c_library`), for a
+# `zig_module` to link.
+ZigCLibInfo = provider(fields = {
+    # The static archive.
+    "archive": provider_field(typing.Any),
+    # The target's label, as a string (what a refusal names).
+    "label": provider_field(str),
+    # zig's -target triple the archive was compiled for.
+    "target": provider_field(str),
 })
 
 def _zig_module_impl(ctx):
@@ -152,6 +167,7 @@ def _zig_module_impl(ctx):
             inputs = ctx.attrs.imports + passed,
             deps = names,
             label = where,
+            links = [lib[ZigCLibInfo] for lib in ctx.attrs.c_libs],
             closure = zig_closure(where, mods),
         ),
     ]
@@ -159,6 +175,9 @@ def _zig_module_impl(ctx):
 zig_module_rule = rule(
     impl = _zig_module_impl,
     attrs = {
+        # `zig_c_library` targets whose functions `src` declares `extern`:
+        # each is linked, with libc, into what imports the module.
+        "c_libs": attrs.list(attrs.dep(providers = [ZigCLibInfo]), default = []),
         # `zig_module` targets `src` imports by name.
         "deps": attrs.list(attrs.dep(providers = [ZigModuleInfo]), default = []),
         # Files `src` imports by a relative name (beside it).
@@ -191,8 +210,8 @@ def _zig_root(ctx):
     """What the compile is given as its root: `src`; with `deps`, an argument
     file naming `src` as the root module and each module it may import (the
     `deps` and what they import, with the imports of each module declared
-    before it; `@file` is zig's own argument file, read in place of the
-    argument). Without `deps` the command line is the one it always was, so
+    before it, and the C libraries of the modules with libc; `@file` is
+    zig's own argument file, read in place of the argument). Without `deps` the command line is the one it always was, so
     no existing action changes its key. Two deps of one import name (the
     same target twice, or two targets of one name) fail analysis rather
     than zig's compile."""
@@ -206,8 +225,19 @@ def _zig_root(ctx):
     for e in closure:
         args += [cmd_args("--dep", n) for n in e.deps]
         args.append(cmd_args(e.root, format = "-M" + e.name + "={}"))
+    # The C libraries of the modules, each once, and the libc they call
+    # (zig's own, for the target): link inputs of the whole compile, wherever
+    # the argument file names them.
+    archives = {}
+    for e in closure:
+        for lib in e.links:
+            check_c_lib_target(ctx.label.raw_target(), lib.label, lib.target, ctx.attrs.target)
+            archives[lib.label] = lib.archive
+    if archives:
+        args.append("-lc")
+        args += [archives[k] for k in sorted(archives.keys())]
     argfile, _ = ctx.actions.write(ctx.label.name + ".zig_modules", cmd_args(args), allow_args = True)
-    return cmd_args(argfile, format = "@{}", hidden = [ctx.attrs.src] + [e.root for e in closure] + [i for e in closure for i in e.inputs])
+    return cmd_args(argfile, format = "@{}", hidden = [ctx.attrs.src] + [e.root for e in closure] + [i for e in closure for i in e.inputs] + archives.values())
 
 def _zig_optimize(ctx):
     check_optimize(ctx.label.raw_target(), ctx.attrs.optimize)
@@ -439,6 +469,62 @@ zig_bootstrap_exe_rule = rule(
     },
 )
 
+def _zig_c_library_impl(ctx):
+    zig = ctx.attrs.zig[DefaultInfo].default_outputs[0]
+    check_target_triple(ctx.label, ctx.attrs.target)
+    out = ctx.actions.declare_output("lib" + ctx.label.name + ".a")
+    # No script: zig is run as the action's executable, its caches in the
+    # action's working directory (as zig_bootstrap_exe's). -lc gives the C
+    # sources zig's libc headers for the target; nothing of libc goes into
+    # the archive. -fstrip keeps the action's directory out of the objects.
+    env = {"ZIG_GLOBAL_CACHE_DIR": ".zig-cache/global", "ZIG_LOCAL_CACHE_DIR": ".zig-cache/local"}
+    cmd = cmd_args(
+        cmd_args(zig, "/zig", delimiter = ""),
+        "build-lib",
+        "-static",
+        "-O" + _zig_optimize(ctx),
+        "-target",
+        ctx.attrs.target,
+        "-fstrip",
+        "-lc",
+        "--name",
+        ctx.label.name,
+        [cmd_args(d, format = "-I{}") for d in ctx.attrs.include_dirs],
+        "-cflags",
+        ctx.attrs.cflags,
+        "--",
+        ctx.attrs.srcs,
+        cmd_args(out.as_output(), format = "-femit-bin={}"),
+    )
+    ctx.actions.run(cmd, env = env, category = "zig_c_library")
+    return [
+        DefaultInfo(default_output = out),
+        ZigCLibInfo(archive = out, label = str(ctx.label.raw_target()), target = ctx.attrs.target),
+    ]
+
+# A static C library compiled by the pinned zig (`zig build-lib -static`),
+# with no other C toolchain: the C sources of a `zig_module`'s `c_libs`. Its
+# `target` must be the one of every zig_exe and zig_test that links it (they
+# refuse another).
+zig_c_library_rule = rule(
+    impl = _zig_c_library_impl,
+    attrs = {
+        # Flags of every C compile, after zig's own (warnings off by default:
+        # the sources are upstream code, built as upstream builds them).
+        "cflags": attrs.list(attrs.string(), default = ["-w"]),
+        # Directories the sources include from (-I), in this order.
+        "include_dirs": attrs.list(attrs.source(allow_directory = True), default = []),
+        # zig's -O for the C sources. ReleaseSafe and Debug would compile
+        # them with zig's undefined-behaviour checks, whose runtime a static
+        # archive does not carry.
+        "optimize": attrs.string(default = "ReleaseFast"),
+        # The C sources, compiled in this order.
+        "srcs": attrs.list(attrs.source()),
+        "target": attrs.string(default = _DEFAULT_TARGET),
+        "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
+    },
+)
+
 def _conda_libs_impl(ctx):
     tool = ctx.attrs.unpacker[DefaultInfo].default_outputs[0]
     out = ctx.actions.declare_output("libs", dir = True)
@@ -473,6 +559,7 @@ zig_bootstrap_exe = _on_tool_exec(zig_bootstrap_exe_rule, targeted = True)
 zig_exe = _on_tool_exec(zig_exe_rule, targeted = True)
 zig_test = _on_tool_exec(zig_test_rule, targeted = True)
 zig_module = zig_module_rule
+zig_c_library = _on_tool_exec(zig_c_library_rule, targeted = True)
 
 def _zig_exe_target_test_impl(ctx):
     got = ctx.attrs.exe[ZigExeInfo].target
