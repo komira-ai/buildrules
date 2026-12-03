@@ -1,6 +1,8 @@
-//! The C ABI of the graph reader (docs/capi.md; the declarations are graphstore.h): a program in another language, such as Mojo, opens a
-//! store, opens a reader at the head or at a manifest digest, and makes point reads and range scans over the layered tables through this
-//! library, so there is one implementation of the format. Built as the shared library `//graphstore:libgraphstore`.
+//! The C ABI of the graph reader and writer (docs/capi.md; the declarations are graphstore.h): a program in another language, such as Mojo,
+//! opens a store, opens a reader at the head or at a manifest digest, and makes point reads and range scans over the layered tables; and it
+//! builds tables from rows in key order, writes each as a layer, and commits a manifest that lists them with a compare-and-set on the head
+//! (writer.zig). All through this library, so there is one implementation of the format. Built as the shared library
+//! `//graphstore:libgraphstore`.
 //!
 //! What crosses the boundary:
 //! - Objects are named by handles (handles.zig), 64-bit numbers, never by pointers: a closed or wrong handle is `GS_E_INVALID_HANDLE`.
@@ -10,6 +12,9 @@
 //!   it needs later. A pointer may be NULL only with length 0.
 //! - Bytes the library returns (a value, a key) are views into memory the handle owns, valid until the next call on that handle or its
 //!   close (each function's rule is in docs/capi.md). No allocation is handed to the caller, and the caller frees nothing but handles.
+//! - A builder's handle is closed by its last step: `gs_table_finish` and `gs_manifest_commit` close it when they return `GS_OK`. A builder
+//!   closed before that step writes nothing; a refused call leaves the builder and the head as they were, and writes
+//!   nothing but, for a commit that fails after writing its manifest, that manifest object.
 //! - Both store opens first compare the caller's `GRAPHSTORE_ABI_VERSION` with the library's (`abi_version`): another is refused with
 //!   `GS_E_ABI_VERSION` before anything else is read. Every other object is opened from a store.
 const std = @import("std");
@@ -20,6 +25,7 @@ const hs = @import("http_store.zig");
 const mf = @import("manifest.zig");
 const rd = @import("reader.zig");
 const hn = @import("handles.zig");
+const wr = @import("writer.zig");
 
 /// The version of the ABI: of the signatures, the code numbers and the ownership rules. It changes only when one of those changes in a way
 /// an existing caller would misread; adding a function or a code does not change it. graphstore.h's `GRAPHSTORE_ABI_VERSION` is the same.
@@ -51,6 +57,8 @@ pub const Code = enum(i32) {
     bad_key = 21,
     /// A range read past the end of an object (`ShortRead`).
     short_read = 22,
+    /// An operation the store does not do (`Unsupported`): an HTTP store does not replace a head.
+    unsupported = 23,
 
     /// A table name the manifest's schema does not list (`UnknownTable`).
     unknown_table = 30,
@@ -79,6 +87,14 @@ pub const Code = enum(i32) {
     unexpected_status = 53,
     truncated_body = 54,
 
+    /// The writer's refusals (writer.zig): a key below the one put before it (`KeyOrder`), the same key again (`DuplicateKey`), a table with
+    /// no row (`EmptyTable`), a parent the head no longer names (`StaleParent`), a layer whose bytes do not hash to its digest (`LayerDigest`).
+    key_order = 60,
+    duplicate_key = 61,
+    empty_table = 62,
+    stale_parent = 63,
+    layer_digest = 64,
+
     /// Any other error (a file system or network error): `gs_last_error()` names it.
     other = 99,
 };
@@ -95,6 +111,7 @@ pub fn codeOf(e: anyerror) Code {
         error.NotFound => .not_found,
         error.BadKey => .bad_key,
         error.ShortRead => .short_read,
+        error.Unsupported => .unsupported,
         error.UnknownTable => .unknown_table,
         error.ManifestDigest => .manifest_digest,
         error.UnknownVersion => .unknown_version,
@@ -111,9 +128,18 @@ pub fn codeOf(e: anyerror) Code {
         error.RangeIgnored => .range_ignored,
         error.UnexpectedStatus => .unexpected_status,
         error.TruncatedBody => .truncated_body,
+        error.KeyOrder => .key_order,
+        error.DuplicateKey => .duplicate_key,
+        error.EmptyTable => .empty_table,
+        error.StaleParent => .stale_parent,
+        error.LayerDigest => .layer_digest,
         else => .other,
     };
 }
+
+/// The kinds of layer `gs_manifest_push_layer` takes (graphstore.h `GS_LAYER_BASE`, `GS_LAYER_DELTA`).
+pub const layer_base: u32 = 1;
+pub const layer_delta: u32 = 2;
 
 /// The name of the error behind the last failing call of this thread ("" before any): a string of the library, valid while it is loaded.
 threadlocal var last_error: [:0]const u8 = "";
@@ -156,8 +182,8 @@ fn checkAbi(caller: u32) error{AbiVersion}!void {
 const Store = struct {
     impl: union(enum) { dir: os.DirStore, http: hs.HttpStore },
     strings: []u8 = &.{},
-    /// Open readers over this store: while there is one, the store is not closed.
-    readers: usize = 0,
+    /// Open readers and builders over this store: while there is one, the store is not closed.
+    children: usize = 0,
 
     fn objectStore(s: *Store) os.ObjectStore {
         return switch (s.impl) {
@@ -188,6 +214,16 @@ const Scan = struct {
     reader: *Reader,
     /// The copy of the scan's end key (the table iterators compare against it until the scan is closed); null with no end.
     end: ?[]u8,
+};
+
+const TableBuilder = struct {
+    rows: wr.TableBuilder,
+    store: *Store,
+};
+
+const ManifestBuilder = struct {
+    m: wr.ManifestBuilder,
+    store: *Store,
 };
 
 /// The library's state: its allocator and its handles. The exported functions use one per process (`global`); a test makes its own.
@@ -275,7 +311,7 @@ pub const Api = struct {
         errdefer a.gpa.destroy(r);
         r.* = .{ .graph = graph, .store = s };
         o.* = try a.handles.add(a.gpa, .reader, r);
-        s.readers += 1;
+        s.children += 1;
         return .ok;
     }
 
@@ -363,7 +399,7 @@ pub const Api = struct {
         switch (e.kind) {
             .store => {
                 const s: *Store = @ptrCast(@alignCast(e.ptr));
-                if (s.readers != 0) return error.InUse;
+                if (s.children != 0) return error.InUse;
                 a.handles.remove(handle);
                 s.destroy(a.gpa);
             },
@@ -371,7 +407,7 @@ pub const Api = struct {
                 const r: *Reader = @ptrCast(@alignCast(e.ptr));
                 if (r.scans != 0) return error.InUse;
                 a.handles.remove(handle);
-                r.store.readers -= 1;
+                r.store.children -= 1;
                 r.graph.deinit();
                 a.gpa.destroy(r);
             },
@@ -383,8 +419,135 @@ pub const Api = struct {
                 if (s.end) |x| a.gpa.free(x);
                 a.gpa.destroy(s);
             },
+            .table_builder => a.dropTable(handle, @ptrCast(@alignCast(e.ptr))),
+            .manifest_builder => a.dropManifest(handle, @ptrCast(@alignCast(e.ptr))),
         }
         return .ok;
+    }
+
+    // Writing (writer.zig). A builder is a child of its store, as a reader is.
+
+    pub fn tableBegin(a: *Api, store: u64, builder: ?*u64) i32 {
+        return status(a.beginTable(store, builder));
+    }
+
+    fn beginTable(a: *Api, store: u64, builder: ?*u64) anyerror!Code {
+        const o = try out(u64, builder);
+        const s = try a.handleOf(store, Store, .store);
+        const b = try a.gpa.create(TableBuilder);
+        errdefer a.gpa.destroy(b);
+        b.* = .{ .rows = wr.TableBuilder.init(a.gpa), .store = s };
+        o.* = try a.handles.add(a.gpa, .table_builder, b);
+        s.children += 1;
+        return .ok;
+    }
+
+    pub fn tablePut(a: *Api, builder: u64, key: ?[*]const u8, key_len: usize, value: ?[*]const u8, value_len: usize) i32 {
+        return status(a.putRow(builder, key, key_len, value, value_len));
+    }
+
+    fn putRow(a: *Api, builder: u64, key: ?[*]const u8, key_len: usize, value: ?[*]const u8, value_len: usize) anyerror!Code {
+        const k = try bytes(key, key_len);
+        const v = try bytes(value, value_len);
+        const b = try a.handleOf(builder, TableBuilder, .table_builder);
+        try b.rows.put(k, v);
+        return .ok;
+    }
+
+    pub fn tableFinish(a: *Api, builder: u64, digest: ?*[32]u8) i32 {
+        return status(a.finishTable(builder, digest));
+    }
+
+    fn finishTable(a: *Api, builder: u64, digest: ?*[32]u8) anyerror!Code {
+        const o = try out([32]u8, digest);
+        const b = try a.handleOf(builder, TableBuilder, .table_builder);
+        o.* = try b.rows.finish(b.store.objectStore());
+        a.dropTable(builder, b);
+        return .ok;
+    }
+
+    /// Closes a table builder whose handle `lookup` has just found open.
+    fn dropTable(a: *Api, handle: u64, b: *TableBuilder) void {
+        a.handles.remove(handle);
+        b.store.children -= 1;
+        b.rows.deinit();
+        a.gpa.destroy(b);
+    }
+
+    pub fn manifestBegin(a: *Api, store: u64, space: ?[*]const u8, space_len: usize, trunk: u64, builder: ?*u64) i32 {
+        return status(a.beginManifest(store, space, space_len, .{ .trunk = trunk }, builder));
+    }
+
+    pub fn manifestBeginFrom(a: *Api, store: u64, space: ?[*]const u8, space_len: usize, parent: ?*const [32]u8, builder: ?*u64) i32 {
+        const p = parent orelse return status(error.BadArgument);
+        return status(a.beginManifest(store, space, space_len, .{ .parent = p.* }, builder));
+    }
+
+    const Start = union(enum) { trunk: u64, parent: mf.Digest };
+
+    fn beginManifest(a: *Api, store: u64, space: ?[*]const u8, space_len: usize, start: Start, builder: ?*u64) anyerror!Code {
+        const o = try out(u64, builder);
+        const sp = try bytes(space, space_len);
+        const s = try a.handleOf(store, Store, .store);
+        var m = switch (start) {
+            .trunk => |n| try wr.ManifestBuilder.first(a.gpa, sp, n),
+            .parent => |d| try wr.ManifestBuilder.from(a.gpa, s.objectStore(), sp, d),
+        };
+        errdefer m.deinit();
+        const b = try a.gpa.create(ManifestBuilder);
+        errdefer a.gpa.destroy(b);
+        b.* = .{ .m = m, .store = s };
+        o.* = try a.handles.add(a.gpa, .manifest_builder, b);
+        s.children += 1;
+        return .ok;
+    }
+
+    pub fn manifestSetTable(a: *Api, builder: u64, name: ?[*]const u8, name_len: usize, version: u32) i32 {
+        return status(a.setTable(builder, name, name_len, version));
+    }
+
+    fn setTable(a: *Api, builder: u64, name: ?[*]const u8, name_len: usize, version: u32) anyerror!Code {
+        const n = try bytes(name, name_len);
+        const b = try a.handleOf(builder, ManifestBuilder, .manifest_builder);
+        try b.m.setTable(n, version);
+        return .ok;
+    }
+
+    pub fn manifestPushLayer(a: *Api, builder: u64, name: ?[*]const u8, name_len: usize, digest: ?*const [32]u8, level: u32, kind: u32) i32 {
+        return status(a.pushLayer(builder, name, name_len, digest, level, kind));
+    }
+
+    fn pushLayer(a: *Api, builder: u64, name: ?[*]const u8, name_len: usize, digest: ?*const [32]u8, level: u32, kind: u32) anyerror!Code {
+        const n = try bytes(name, name_len);
+        const d = digest orelse return error.BadArgument;
+        const k: mf.TableKind = switch (kind) {
+            layer_base => .base,
+            layer_delta => .delta,
+            else => return error.BadArgument,
+        };
+        const b = try a.handleOf(builder, ManifestBuilder, .manifest_builder);
+        try b.m.pushLayer(b.store.objectStore(), n, d.*, level, k);
+        return .ok;
+    }
+
+    pub fn manifestCommit(a: *Api, builder: u64, digest: ?*[32]u8) i32 {
+        return status(a.commit(builder, digest));
+    }
+
+    fn commit(a: *Api, builder: u64, digest: ?*[32]u8) anyerror!Code {
+        const o = try out([32]u8, digest);
+        const b = try a.handleOf(builder, ManifestBuilder, .manifest_builder);
+        o.* = try b.m.commit(b.store.objectStore());
+        a.dropManifest(builder, b);
+        return .ok;
+    }
+
+    /// Closes a manifest builder whose handle `lookup` has just found open.
+    fn dropManifest(a: *Api, handle: u64, b: *ManifestBuilder) void {
+        a.handles.remove(handle);
+        b.store.children -= 1;
+        b.m.deinit();
+        a.gpa.destroy(b);
     }
 };
 
@@ -452,6 +615,38 @@ pub export fn gs_scan(reader: u64, table: ?[*]const u8, table_len: usize, start:
 
 pub export fn gs_scan_next(rows: u64, key: ?*?[*]const u8, key_len: ?*usize, value: ?*?[*]const u8, value_len: ?*usize) i32 {
     return global.scanNext(rows, key, key_len, value, value_len);
+}
+
+pub export fn gs_table_begin(store: u64, builder: ?*u64) i32 {
+    return global.tableBegin(store, builder);
+}
+
+pub export fn gs_table_put(builder: u64, key: ?[*]const u8, key_len: usize, value: ?[*]const u8, value_len: usize) i32 {
+    return global.tablePut(builder, key, key_len, value, value_len);
+}
+
+pub export fn gs_table_finish(builder: u64, digest: ?*[32]u8) i32 {
+    return global.tableFinish(builder, digest);
+}
+
+pub export fn gs_manifest_begin(store: u64, space: ?[*]const u8, space_len: usize, trunk: u64, builder: ?*u64) i32 {
+    return global.manifestBegin(store, space, space_len, trunk, builder);
+}
+
+pub export fn gs_manifest_begin_from(store: u64, space: ?[*]const u8, space_len: usize, parent: ?*const [32]u8, builder: ?*u64) i32 {
+    return global.manifestBeginFrom(store, space, space_len, parent, builder);
+}
+
+pub export fn gs_manifest_set_table(builder: u64, name: ?[*]const u8, name_len: usize, version: u32) i32 {
+    return global.manifestSetTable(builder, name, name_len, version);
+}
+
+pub export fn gs_manifest_push_layer(builder: u64, name: ?[*]const u8, name_len: usize, digest: ?*const [32]u8, level: u32, kind: u32) i32 {
+    return global.manifestPushLayer(builder, name, name_len, digest, level, kind);
+}
+
+pub export fn gs_manifest_commit(builder: u64, digest: ?*[32]u8) i32 {
+    return global.manifestCommit(builder, digest);
 }
 
 pub export fn gs_close(handle: u64) i32 {
