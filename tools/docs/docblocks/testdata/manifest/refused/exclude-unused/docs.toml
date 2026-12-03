@@ -1,0 +1,15 @@
+# The exclude `docs/drafts` holds no page.
+schema = 1
+name = "demo"
+summary = "A demo tool that shows one thing."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+exclude = ["docs/drafts"]
+
+[[section]]
+name = "Start"
+pages = ["docs/index.md"]

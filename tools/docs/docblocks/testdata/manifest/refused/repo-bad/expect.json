@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":5,"code":"repo-bad","message":"`repo` is `https://github.com/example/demo.git`; a repository is `https://<host>/<owner>/<name>`, with no trailing `/` or `.git`"}]}

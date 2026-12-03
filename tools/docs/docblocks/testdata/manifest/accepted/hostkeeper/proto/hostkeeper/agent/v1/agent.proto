@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package hostkeeper.agent.v1;
+
+service Agent {
+  rpc Hello(HelloRequest) returns (HelloResponse);
+  rpc Status(StatusRequest) returns (StatusResponse);
+}
+
+message HelloRequest {}
+
+message HelloResponse {
+  string agent_version = 1;
+}
+
+message StatusRequest {}
+
+message StatusResponse {
+  string state = 1;
+}

@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":20,"code":"skill-compat-bad","message":"`skill.compatibility` is not one line of 1 to 500 characters"}]}
