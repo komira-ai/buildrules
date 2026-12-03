@@ -81,7 +81,7 @@ const Fake = struct {
     }
 
     fn name(f: *Fake, fd: i32) []const u8 {
-        if (fd >= 20 and fd - 20 < f.paths.items.len) return f.paths.items[@intCast(fd - 20)];
+        if (fd >= 20 and @as(usize, @intCast(fd - 20)) < f.paths.items.len) return f.paths.items[@intCast(fd - 20)];
         return std.fmt.allocPrint(f.a(), "{d}", .{fd}) catch @panic("out of memory");
     }
 

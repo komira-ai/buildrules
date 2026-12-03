@@ -69,7 +69,7 @@ fn key(s: *Sink, first: bool, name: []const u8) void {
     s.put("\":");
 }
 
-fn row(s: *Sink, r: Row) void {
+fn writeRow(s: *Sink, r: Row) void {
     s.put("{\"line\":");
     report.number(s, r.line);
     s.put(",\"lang\":");
@@ -118,7 +118,7 @@ fn json(s: *Sink, r: Report) void {
     s.put("},\"rows\":[");
     for (r.rows, 0..) |x, i| {
         if (i != 0) s.put(",");
-        row(s, x);
+        writeRow(s, x);
     }
     s.put("],\"refusals\":[");
     for (r.refusals, 0..) |x, i| {

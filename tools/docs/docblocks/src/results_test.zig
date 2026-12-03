@@ -7,12 +7,12 @@ const report = @import("report.zig");
 const t = std.testing;
 
 const rows = [_]results.Row{
-    .{ .line = 3, .lang = "sh", .class = .ran, .exit = 0 },
-    .{ .line = 9, .lang = "sh", .class = .ran, .exit = 1, .diff = "exit 1, expected 0" },
-    .{ .line = 14, .lang = "sh", .class = .signal, .signal = 15, .diff = "killed by signal 15\n" },
-    .{ .line = 20, .lang = "sh", .class = .ran, .exit = 0, .no_run = true },
+    .{ .line = 3, .lang = "py", .class = .ran, .exit = 0 },
+    .{ .line = 9, .lang = "py", .class = .ran, .exit = 1, .diff = "exit 1, expected 0" },
+    .{ .line = 14, .lang = "py", .class = .signal, .signal = 15, .diff = "killed by signal 15\n" },
+    .{ .line = 20, .lang = "py", .class = .ran, .exit = 0, .no_run = true },
     .{ .line = 25, .lang = "toml", .class = .written, .file = "a/b.toml" },
-    .{ .line = 30, .lang = "sh", .class = .ignored, .reason = "needs a \"cloud\" account" },
+    .{ .line = 30, .lang = "py", .class = .ignored, .reason = "needs a \"cloud\" account" },
     .{ .line = 35, .lang = "text", .class = .shown },
 };
 
@@ -27,12 +27,12 @@ test "the report of a page: counts, every kind of row and the refusals, byte for
     const r: results.Report = .{ .page = "docs/p.md", .rows = &rows, .refusals = &refusals };
     try t.expectEqualStrings("{\"page\":\"docs/p.md\",\"counts\":{\"blocks\":7,\"failed\":2,\"ran\":3,\"hang\":0,\"output-too-big\":0," ++
         "\"signal\":1,\"oom\":0,\"refused\":0,\"ignored\":1,\"written\":1,\"shown\":1,\"refusals\":2},\"rows\":[" ++
-        "{\"line\":3,\"lang\":\"sh\",\"class\":\"ran\",\"exit\":0}," ++
-        "{\"line\":9,\"lang\":\"sh\",\"class\":\"ran\",\"exit\":1,\"diff\":\"exit 1, expected 0\"}," ++
-        "{\"line\":14,\"lang\":\"sh\",\"class\":\"signal\",\"signal\":15,\"diff\":\"killed by signal 15\\n\"}," ++
-        "{\"line\":20,\"lang\":\"sh\",\"class\":\"ran\",\"exit\":0,\"no_run\":true}," ++
+        "{\"line\":3,\"lang\":\"py\",\"class\":\"ran\",\"exit\":0}," ++
+        "{\"line\":9,\"lang\":\"py\",\"class\":\"ran\",\"exit\":1,\"diff\":\"exit 1, expected 0\"}," ++
+        "{\"line\":14,\"lang\":\"py\",\"class\":\"signal\",\"signal\":15,\"diff\":\"killed by signal 15\\n\"}," ++
+        "{\"line\":20,\"lang\":\"py\",\"class\":\"ran\",\"exit\":0,\"no_run\":true}," ++
         "{\"line\":25,\"lang\":\"toml\",\"class\":\"written\",\"file\":\"a/b.toml\"}," ++
-        "{\"line\":30,\"lang\":\"sh\",\"class\":\"ignored\",\"reason\":\"needs a \\\"cloud\\\" account\"}," ++
+        "{\"line\":30,\"lang\":\"py\",\"class\":\"ignored\",\"reason\":\"needs a \\\"cloud\\\" account\"}," ++
         "{\"line\":35,\"lang\":\"text\",\"class\":\"shown\"}]," ++
         "\"refusals\":[{\"file\":\"docs/p.md\",\"line\":1,\"code\":\"blocks-none\",\"message\":\"first\"}," ++
         "{\"file\":\"docs/p.md\",\"line\":9,\"code\":\"z\",\"message\":\"second\"}]}\n", try results.render(a, r));
@@ -62,7 +62,7 @@ test "a report that would name a file by an absolute path, or hold text that is 
     try t.expectError(error.AbsolutePath, results.render(a, .{ .page = "/x/README.md", .rows = &.{}, .refusals = &.{} }));
     try t.expectError(error.InvalidUtf8, results.render(a, .{ .page = "a\xff.md", .rows = &.{}, .refusals = &.{} }));
     try t.expectError(error.InvalidUtf8, results.render(a, .{ .page = "a.md", .rows = &.{.{ .line = 1, .lang = "s\xff", .class = .shown }}, .refusals = &.{} }));
-    try t.expectError(error.InvalidUtf8, results.render(a, .{ .page = "a.md", .rows = &.{.{ .line = 1, .lang = "sh", .class = .ran, .diff = "\xc3" }}, .refusals = &.{} }));
+    try t.expectError(error.InvalidUtf8, results.render(a, .{ .page = "a.md", .rows = &.{.{ .line = 1, .lang = "py", .class = .ran, .diff = "\xc3" }}, .refusals = &.{} }));
     var abs = [_]report.Refusal{.{ .file = "/etc/a.md", .line = 1, .code = "c", .message = "m" }};
     try t.expectError(error.AbsolutePath, results.render(a, .{ .page = "a.md", .rows = &.{}, .refusals = &abs }));
     var bad = [_]report.Refusal{.{ .file = "a.md", .line = 1, .code = "c", .message = "\xff" }};
