@@ -4,7 +4,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//rules:matrix.bzl", "group")
-load(":defs.bzl", "conformance_run")
+load(":defs.bzl", "conformance_run", "syntax_run")
 load(":golden.bzl", "golden_run")
 
 # Zig 0.15 code (std.Io, ArrayList.empty): it builds with the pinned zig_next, as the command line and check do.
@@ -38,9 +38,20 @@ zig_exe(
 )
 
 # One test target per part (README.md, "Tests"). Each is given the package's own files at their paths (`data`: the vendored data, asserts.star,
-# expected_pass.txt) and the two fixture interpreters (`exec_tools`).
-_TESTS = ["asserts", "chunks", "errors", "exclusions", "expect", "fake", "pins", "ratchet", "stub"]
-_DATA = ["data", "asserts.star", "expected_pass.txt"]
+# excluded_syntax.tsv, expected_pass.txt) and the two fixture interpreters (`exec_tools`).
+_TESTS = [
+    "asserts",
+    "chunks",
+    "errors",
+    "exclusions",
+    "expect",
+    "fake",
+    "pins",
+    "ratchet",
+    "stub",
+    "syntax",
+]
+_DATA = ["data", "asserts.star", "excluded_syntax.tsv", "expected_pass.txt"]
 _TOOLS = {"FAKE_INTERP": ":fake_interp", "STUB_INTERP": ":stub_interp"}
 
 [
@@ -92,10 +103,44 @@ conformance_run(
     visibility = ["PUBLIC"],
 )
 
-# The second counter, the golden driver (README.md, "The lexer goldens"): starlark-rust's lexer goldens (data/syntax, vendored byte for byte
-# and pinned in data/PINS.tsv) checked against the lexer of //starlark/syntax, held to the ratchet of expected_goldens.txt.
+# The runner's `--mode syntax` on the `starlark` program: every vendored corpus file parsed in the bzl dialect, `parse N/M`. The PR check
+# builds it (//ci:all) and prints it (`buck2 build //starlark/conformance:run_syntax --out -`).
+syntax_run(
+    name = "run_syntax",
+    interp = "//starlark/cmd:starlark",
+    data = "data",
+    visibility = ["//ci:"],
+)
 
-# The vendored goldens as one directory: the data of the lexer's tests.
+# The second counter, the golden driver (README.md, "The goldens"): starlark-rust's lexer, grammar, def and f-string goldens (data/syntax,
+# data/grammar, data/def, data/fstring, vendored byte for byte and pinned in data/PINS.tsv) checked against the lexer and the parser of
+# //starlark/syntax, held to the ratchet of expected_goldens.txt. Its targets follow, to :run_goldens.
+
+# Each directory of vendored goldens, and the corpus, as one directory: the data of the lexer's and the parser's tests.
+export_file(
+    name = "def_goldens",
+    src = "data/def",
+    visibility = ["//starlark/syntax:"],
+)
+
+export_file(
+    name = "fstring_goldens",
+    src = "data/fstring",
+    visibility = ["//starlark/syntax:"],
+)
+
+export_file(
+    name = "grammar_goldens",
+    src = "data/grammar",
+    visibility = ["//starlark/syntax:"],
+)
+
+export_file(
+    name = "parse_corpus",
+    src = "data/parse",
+    visibility = ["//starlark/cmd:", "//starlark/syntax:"],
+)
+
 export_file(
     name = "syntax_goldens",
     src = "data/syntax",
@@ -115,7 +160,10 @@ zig_test(
     src = "golden_test.zig",
     deps = [":golden", "//starlark/syntax:starlark_syntax"],
     data = {
+        "def": ":def_goldens",
         "expected_goldens.txt": "expected_goldens.txt",
+        "fstring": ":fstring_goldens",
+        "grammar": ":grammar_goldens",
         "syntax": ":syntax_goldens",
     },
     zig = _ZIG,
@@ -131,23 +179,34 @@ zig_exe(
         ":golden_unit",
         _ZIG_VERSION,
         "//starlark/syntax:all_unit",
+        "//starlark/syntax:corpus_unit",
+        "//starlark/syntax:def_goldens_unit",
         "//starlark/syntax:diagnostic_unit",
         "//starlark/syntax:dialect_unit",
+        "//starlark/syntax:display_unit",
         "//starlark/syntax:failures_unit",
+        "//starlark/syntax:fstring_goldens_unit",
         "//starlark/syntax:fstrings_unit",
+        "//starlark/syntax:gates_unit",
+        "//starlark/syntax:grammar_goldens_unit",
         "//starlark/syntax:indentation_unit",
         "//starlark/syntax:numbers_unit",
         "//starlark/syntax:operators_unit",
+        "//starlark/syntax:parse_failures_unit",
         "//starlark/syntax:strings_unit",
     ],
     zig = _ZIG,
 )
 
-# The lexer on every vendored golden: `goldens N/M` and a line per file. The PR check builds it (//ci:all) and prints it
+# The lexer and the parser on every vendored golden they run: `goldens N/M` and a line per file. The PR check builds it (//ci:all) and prints it
 # (`buck2 build //starlark/conformance:run_goldens --out -`).
 golden_run(
     name = "run_goldens",
-    goldens = glob(["data/syntax/*.golden"]),
+    goldens = glob(
+        ["data/def/*.golden", "data/fstring/*.err.golden.md", "data/grammar/*.golden", "data/syntax/*.golden"],
+        # A resolver error, not the parser's (excluded_syntax.tsv).
+        exclude = ["data/fstring/undeclared_variable.err.golden.md"],
+    ),
     expected = "expected_goldens.txt",
     visibility = ["//ci:"],
 )
