@@ -2,7 +2,8 @@
 (rules/rust/refusal.bzl) and the CI check (ci/graph.bzl) can pass what it read from the build graph.
 
 `LIBRARY_KINDS` says which rules make libraries, and how a target of such a rule is told to be one; `check_library_graph` is the rule that a library has a `[graph]`;
-`check_graph_command` is the rule that the command of the `graph_index` action names every input by a flag.
+`check_graph_command` is the rule that every word of the command of the `graph_index` action is a known flag or the value of one. It reads the words of the command;
+an input added beside them (a hidden input of `cmd_args`) is not a word, and the driver's own check of what the indexer read is what holds the indexer to its declared inputs.
 """
 
 # The rules that make a library, by the name of the rule (the last part of a target's rule type, without the file: `zig_module`), each with what a target of it must be

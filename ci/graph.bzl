@@ -4,7 +4,7 @@ public CI).
 Three things are held, each by reading what the build graph says and building nothing:
 
   1. every target of a library rule (`LIBRARY_KINDS`, rules/graph/checks.bzl) in the closure of //ci:all and //ci:mojo analyses and has a `graph` sub-target;
-  2. the action of each is one `graph_index` action whose command names every input by a flag (`check_graph_command`); a rule that hands on the graph of another target
+  2. the action of each is one `graph_index` action whose command is only known flags, each with its value (`check_graph_command`); a rule that hands on the graph of another target
      (`FORWARDING`) has none of its own;
   3. each kind of library rule has one real example (`GRAPH_RULE_EXAMPLES`) with the sub-target, so a rule added to `LIBRARY_KINDS` without a library to show for it is red.
 
@@ -66,7 +66,7 @@ def _sub_target_names(ctx, node):
     return sorted(got.unwrap().providers()[DefaultInfo].sub_targets.keys()), None
 
 def _check_library(ctx, node, problems):
-    """The library `node`: it analyses, has `[graph]`, and runs one `graph_index` action with a command that names every input (none when it hands on another's)."""
+    """The library `node`: it analyses, has `[graph]`, and runs one `graph_index` action with a command of known flags only (none when it hands on another's)."""
     label = _name(node)
     kind = _kind(node)
     refuse = lambda why: problems.append(why)
