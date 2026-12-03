@@ -2,4 +2,21 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = ["//engine/labels:labels"],
+    srcs = [
+        "dir_tree.zig",
+        "glob.zig",
+        "mem_tree.zig",
+        "recording.zig",
+    ],
+    test_srcs = [
+        # Buck2's glob cases, transcribed by hand; cases_test.zig reads them.
+        "cases.tsv",
+        "cases_test.zig",
+        "dir_tree_test.zig",
+        "glob_test.zig",
+        "kit_test.zig",
+        "recording_test.zig",
+    ],
+)
