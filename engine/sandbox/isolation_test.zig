@@ -1,7 +1,12 @@
-//! The isolation tests: linux.zig on the kernel, run where the module's tests run (a build action on the farm's linux x86_64 nodes). Each
-//! runs `escape` (fixture/escape.zig, copied to BUILDRULES_TEST_WORK by the BUCK file's `data`) inside the sandbox, has it try one thing
-//! an action must not be able to do, and holds what it printed to what the sandbox must give. Each test works in a directory of its own
-//! below BUILDRULES_TEST_WORK.
+//! The isolation tests: linux.zig on the kernel, run where the module's tests run (a build action on the farm's linux x86_64 nodes, or
+//! the public CI's runner). Each runs `escape` (fixture/escape.zig, copied to BUILDRULES_TEST_WORK by the BUCK file's `data`) inside the
+//! sandbox, has it try one thing an action must not be able to do, and holds what it printed to what the sandbox must give. Each test
+//! works in a directory of its own below BUILDRULES_TEST_WORK.
+//!
+//! They need what the sandbox needs from the host: an unprivileged process may make a user namespace and write its maps there. A farm
+//! job may. A host that refuses it (an Ubuntu host whose AppArmor restricts unprivileged user namespaces, as the public CI's runner
+//! does: the write is EACCES) cannot run the sandbox at all, so there each test is skipped, saying why. `userNamespaces` asks the
+//! host in a child of its own and without the sandbox's code, so a fault of the sandbox still fails the tests where the host allows it.
 //!
 //! What they do not show: these are the escapes a test can make. They lower the risk that an action reads or writes what it did not
 //! declare; they do not prove there is no other way out (a kernel bug, a device the runner's /dev gives).
@@ -14,6 +19,23 @@ const sys = @import("os.zig");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
+/// Whether this host lets an unprivileged process make a user namespace and write "deny" to its setgroups, the first thing the
+/// sandbox's init does. Asked in a forked child, which makes the namespace and exits; the test process is left as it was.
+fn userNamespaces() bool {
+    const pid = linux.fork();
+    if (pid == 0) {
+        if (sys.failed(linux.unshare(linux.CLONE.NEWUSER))) linux.exit_group(1);
+        const fd = linux.open("/proc/self/setgroups", .{ .ACCMODE = .WRONLY }, 0);
+        if (sys.failed(fd)) linux.exit_group(2);
+        if (linux.write(@intCast(fd), "deny", 4) != 4) linux.exit_group(3);
+        linux.exit_group(0);
+    }
+    if (sys.failed(pid)) return false;
+    var status: u32 = 0;
+    _ = linux.waitpid(@intCast(pid), &status, 0);
+    return linux.W.IFEXITED(status) and linux.W.EXITSTATUS(status) == 0;
+}
+
 const Case = struct {
     arena: std.heap.ArenaAllocator,
     /// The test's own directory, absolute.
@@ -22,6 +44,11 @@ const Case = struct {
     escape: []const u8,
 
     fn init(name: []const u8) !Case {
+        if (!userNamespaces()) {
+            std.debug.print("skipped: this host does not let an unprivileged process write the maps of a user namespace it makes, which " ++
+                "the sandbox needs (a farm job may) ", .{});
+            return error.SkipZigTest;
+        }
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         errdefer arena.deinit();
         const a = arena.allocator();
