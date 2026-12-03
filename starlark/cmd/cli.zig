@@ -149,7 +149,8 @@ fn flagOf(command: Command, arg: []const u8) ?Flag {
     return null;
 }
 
-/// The modules of `--module-dir`: `load("NAME")` reads DIR/NAME. Public for its tests (run_test.zig).
+/// The modules of `--module-dir`: `load("NAME")` reads DIR/NAME. A file that cannot be read, for any reason but memory, is reported as
+/// no such module: the minimal loader names no other cause. Public for its tests (run_test.zig).
 pub const DirLoader = struct {
     dir: []const u8,
 

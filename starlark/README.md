@@ -242,7 +242,7 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/syntax:corpus_unit` | every corpus file parses in `bzl`; each with its first `(`, `[`, `{` or `=` made a `)` fails at that byte |
 | `//starlark/syntax:def_goldens_unit` | each def golden (`def f(a=1, b)`, `*` as the last parameter, ...), and the parameter lists upstream accepts |
 | `//starlark/syntax:display_unit` | the tree as upstream displays it: upstream's grammar tests, the precedence of every operator, spans, escapes |
-| `//starlark/syntax:fstring_goldens_unit` | each f-string golden the parser runs |
+| `//starlark/syntax:fstring_goldens_unit` | each f-string golden: the parser's errors, and the resolver's for `undeclared_variable` |
 | `//starlark/syntax:gates_unit` | the dialect gates: the `lambda`, `ellipsis`, `top_level_def`, `top_level_statements` and four def goldens, and each gate's other side |
 | `//starlark/syntax:grammar_goldens_unit` | each grammar golden but the gates |
 | `//starlark/syntax:parse_failures_unit` | short programs that hold every construct, with each allocation failing and in a writer too short for them; every prefix of a program |
