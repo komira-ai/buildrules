@@ -1,0 +1,12 @@
+load("@buildrules//rules/zig:zig.bzl", "zig_module")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# A dependency of the T21 fixtures (ci/graph/t21/BUCK), indexed by the fixture indexer (ci/graph/fixture_indexer.zig).
+zig_module(
+    name = "dep",
+    src = "dep.zig",
+    graph_indexer = "//ci/graph:fixture_indexer",
+    visibility = ["//ci/graph/..."],
+)
+
+scrub_files()
