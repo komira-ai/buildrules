@@ -9,7 +9,8 @@ The `[graph]` sub-target of every library rule: what the knowledge graph needs t
 |---|---|
 | `graph.bzl` | `GRAPH_ATTRS` (the attributes of a rule that has a `[graph]`), `graph_sub_targets` (the action and the sub-target, called by each rule's implementation) and `dep_public_syms` (the `public.syms` of a dependency's `[graph]`, or None) |
 | `checks.bzl` | `LIBRARY_KINDS` (which rules make libraries), `check_library_graph` (a library has a `[graph]`) and `check_graph_command` (every word of the action's command is a known flag or its value), as functions that take `refuse = fail` |
-| `fallback.bxl` | the same outputs made by BXL from the configured graph, without the rules: what the sub-target is measured against (below) |
+| `fallback.bxl` | the command of the fallback: the same outputs made by BXL from the configured graph, without the rules, what the sub-target is measured against (below) |
+| `fallback.bzl` | the fallback's code, `fallback_index`, which ci/graph.bzl also runs to hold its outputs equal to the sub-target's |
 | `tests/BUCK` | the refusal tests of `checks.bzl`, `//rules/graph/tests:all` |
 
 ## What a `[graph]` holds
@@ -52,7 +53,9 @@ without a `[graph]` is refused by the CI check, ci/graph.bzl) and to this table.
 ## The BXL fallback
 
 `fallback.bxl` makes the same outputs from outside the rules, the way a rule that cannot be changed would get them: it reads each library's sources and dependencies from the
-configured build graph and runs the same driver, with the default indexer, in actions of its own. It reads Zig modules, `rust_library` and native archives.
+configured build graph and runs the same driver, with the default indexer, in actions of its own. It reads Zig modules, `rust_library` and native archives; the
+documentation JSON is the file a library's `graph_doc_json` names, and a dependency on a `native_library` is read as its archive, whose `[graph]` the rule forwards. The
+code is `fallback.bzl`; `fallback.bxl` is its command.
 
     buck2 bxl //rules/graph:fallback.bxl:index -- --target //graphstore:table --target //examples/hello:hello_lib
 
@@ -90,5 +93,9 @@ What the runs show:
   provider, does not.
 - The two runs of the same work in a new daemon differ by 179 s for the fallback (282.8 against 461.6), more than any difference between the paths: wall time on a cold
   farm is not a measure of either path. With the tools built, the two are within 4 s of each other.
+
+The two are held to agree by CI: ci/graph.bzl (`fallback_same`, run by `//ci:completeness.bxl:check`) runs the fallback on a few libraries (one of each rule it reads,
+`//examples/native/deps:top_archive` over a `native_library`, and the two of ci/graph/doc that name a documentation JSON and none) and builds a `check same` of each
+of its files against the sub-target's, so a byte that differs fails the command and is named.
 
 The sub-target is the one CI holds every library to (ci/graph.bzl): it sees generated sources, and it is cached per library with the rest of the build.

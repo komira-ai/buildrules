@@ -9,10 +9,14 @@ Three things are held, each by reading what the build graph says and building no
      (`FORWARDING`) has none of its own;
   3. each kind of library rule has one real example (`GRAPH_RULE_EXAMPLES`) with the sub-target, so a rule added to `LIBRARY_KINDS` without a library to show for it is red.
 
+And one thing by building: the BXL fallback (rules/graph/fallback.bzl, the code of `fallback.bxl:index`) gives the libraries of `FALLBACK_EXAMPLES` the same `public.syms`
+and `graph.key` bytes as their sub-target (`fallback_same`: one `check same` action per file, which the command builds and which fails on the first byte that differs).
+
 A target the query cannot analyse is a problem that names it: it is never left out of the check.
 """
 
 load("@buildrules//rules/graph:checks.bzl", "LIBRARY_KINDS", "check_graph_command", "check_library_graph", "is_library")
+load("@buildrules//rules/graph:fallback.bzl", "FALLBACK_TOOLS", "fallback_index", "fallback_tools")
 
 GRAPH_CATEGORY = "graph_index"
 
@@ -134,3 +138,40 @@ def graph_problems(ctx):
 
     # An example is also a library of the closure, so a defect of it is found twice.
     return sorted({p: True for p in problems}.keys())
+
+# The libraries the BXL fallback is held to agree with the sub-target on: one of each rule it reads, one over a forwarding dependency (top_archive needs the
+# archive of the native_library `mid`), and the two of ci/graph/doc that name a documentation JSON and none.
+FALLBACK_EXAMPLES = [
+    "//ci/graph/doc:lib_a",
+    "//ci/graph/doc:lib_none",
+    "//examples/hello:hello_lib",
+    "//examples/native/deps:top_archive",
+    "//graphstore:table",
+]
+
+_CHECK = "buildrules//rules/check:check"
+
+def fallback_same(ctx):
+    """(problems, artifacts): the `check same` of the fallback's `public.syms` and `graph.key` of each of `FALLBACK_EXAMPLES` against its sub-target's, for the
+    command to build (`ctx.output.ensure`); a problem when an example is not one library."""
+    bxl_actions = ctx.bxl_actions(exec_deps = FALLBACK_TOOLS + [_CHECK])
+    actions = bxl_actions.actions
+    check = {str(label.raw_target()): dep for label, dep in bxl_actions.exec_deps.items()}[_CHECK][RunInfo]
+    problems = []
+    same = []
+    got = fallback_index(ctx, actions, fallback_tools(bxl_actions), FALLBACK_EXAMPLES)
+    if len(got) != len(FALLBACK_EXAMPLES):
+        return ["the fallback examples {} are {} configured targets, not one each".format(FALLBACK_EXAMPLES, len(got))], []
+    for label, syms, key in got:
+        graph = ctx.analysis(label).providers()[DefaultInfo].sub_targets["graph"][DefaultInfo].sub_targets
+        name = str(label.raw_target()).replace("//", "/").replace(":", "/")
+        for sub, mine in [("public.syms", syms), ("key", key)]:
+            theirs = graph[sub][DefaultInfo].default_outputs[0]
+            out = actions.declare_output("same/" + name + "/" + sub)
+            actions.run(
+                cmd_args(check, "same", "--note", "the fallback's {} of {} and its [graph][{}]".format(sub, label.raw_target(), sub), "--out", out.as_output(), mine, theirs),
+                category = "graph_fallback_same",
+                identifier = name + "/" + sub,
+            )
+            same.append(out)
+    return problems, same

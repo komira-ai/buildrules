@@ -1,77 +1,16 @@
-"""The `[graph]` of libraries made from outside their rules, by BXL: the way a rule that cannot be changed would get one, and what the sub-target is measured against
-(rules/graph/README.md, "The BXL fallback").
+"""The `[graph]` of libraries made from outside their rules, by BXL (rules/graph/fallback.bzl): the way a rule that cannot be changed would get one, and what the
+sub-target is measured against (rules/graph/README.md, "The BXL fallback").
 
-`buck2 bxl //rules/graph:fallback.bxl:index -- --target //p:lib ...` reads each library's sources and dependencies from the configured build graph and runs the same
-`graph_index` driver over them, with the default indexer, in actions of its own. A dependency that is a library of a rule it knows is indexed first and its
-`public.syms` is read, as the sub-target reads the one of its direct dependencies. It prints, per library, the paths of its `public.syms` and its `graph.key`.
-
-It reads the graph, not the rules: a source is any file in the repository a target names that has the language's extension (a generated source is not one: the
-configured graph names only files of the repository), and a library of a rule it does not know is no input.
+`buck2 bxl //rules/graph:fallback.bxl:index -- --target //p:lib ...` prints, per library, the paths of its `public.syms` and its `graph.key`.
 """
 
-# The rules it can read a library of, each with the indexer's language and the extensions of its sources.
-_RULES = {
-    "_rust_library": ("rust", [".rs"]),
-    "native_archive": ("c", [".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"]),
-    "zig_module": ("zig", [".zig"]),
-}
-
-_DRIVER = "buildrules//tools/graph_index:graph_index"
-_INDEXER = "buildrules//tools/graph_index:syntactic"
-
-def _rule(node):
-    return node.rule_type.split(":")[-1]
-
-def _source_name(node, artifact):
-    """The repository path of a source, as the sub-target names it."""
-    package = node.label.raw_target().package
-    path = artifact.short_path
-    if package and not path.startswith(package + "/"):
-        return package + "/" + path
-    return path
-
-def _index(ctx, actions, tools, node, done):
-    """Declare the `graph_index` action of `node`, after the ones of its library dependencies; its `(public.syms, graph.key)` artifacts."""
-    label = str(node.label.raw_target())
-    if label in done:
-        return done[label]
-    language, extensions = _RULES[_rule(node)]
-    dep_syms = []
-    for dep in ctx.cquery().deps(node, 1):
-        if dep.label != node.label and _rule(dep) in _RULES:
-            dep_syms.append(_index(ctx, actions, tools, dep, done)[0])
-    named = {}
-    for artifact in node.sources():
-        if any([artifact.short_path.endswith(e) for e in extensions]):
-            named[_source_name(node, artifact)] = artifact
-    name = label.replace("//", "/").replace(":", "/")
-    files = actions.declare_output("fallback/" + name + "/files", dir = True)
-    syms = actions.declare_output("fallback/" + name + "/public.syms")
-    key = actions.declare_output("fallback/" + name + "/graph.key")
-    cmd = cmd_args(tools[0], "--language", language, "--package", label, "--indexer", tools[1])
-    for n in sorted(named.keys()):
-        cmd.add("--src", cmd_args(n, named[n], delimiter = "="))
-    for s in dep_syms:
-        cmd.add("--dep-syms", s)
-    cmd.add("--files-out", files.as_output(), "--syms-out", syms.as_output(), "--key-out", key.as_output())
-    actions.run(cmd, category = "graph_index_fallback", identifier = name)
-    done[label] = (syms, key)
-    return done[label]
+load("@buildrules//rules/graph:fallback.bzl", "FALLBACK_TOOLS", "fallback_index", "fallback_tools")
 
 def _impl(ctx):
-    bxl_actions = ctx.bxl_actions(exec_deps = [_DRIVER, _INDEXER])
-    actions = bxl_actions.actions
-    deps = {str(label.raw_target()): dep for label, dep in bxl_actions.exec_deps.items()}
-    tools = (deps[_DRIVER][RunInfo], deps[_INDEXER][DefaultInfo].default_outputs[0])
-    done = {}
-    out = []
-    for target in ctx.cli_args.target:
-        for node in ctx.cquery().eval(target):
-            if _rule(node) not in _RULES:
-                fail("{}: a target of the rule {}, which the fallback cannot read a library of (it reads {})".format(target, _rule(node), sorted(_RULES.keys())))
-            out.append((str(node.label.raw_target()), _index(ctx, actions, tools, node, done)))
-    for label, (syms, key) in out:
-        ctx.output.print(label, ctx.output.ensure(syms).abs_path(), ctx.output.ensure(key).abs_path())
+    bxl_actions = ctx.bxl_actions(exec_deps = FALLBACK_TOOLS)
+    tools = fallback_tools(bxl_actions)
+    for label, syms, key in fallback_index(ctx, bxl_actions.actions, tools, ctx.cli_args.target):
+        ctx.output.print(str(label.raw_target()), ctx.output.ensure(syms).abs_path(), ctx.output.ensure(key).abs_path())
 
 index = bxl_main(
     impl = _impl,

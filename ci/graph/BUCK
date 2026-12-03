@@ -43,6 +43,26 @@ zig_test(
     visibility = ["//ci:"],
 )
 
+# The documentation JSON a library names (`graph_doc_json`) is an input of its graph key: three libraries of one source that name a.json, b.json and none
+# (ci/graph/doc). The `doc` line of each key is the digest of its document's bytes (or `doc none`), and the keys differ in that line and the key line only.
+zig_test(
+    name = "graph_key_follows_doc_json",
+    exec_compatible_with = LINUX_X86_64,
+    src = "graph_doc_test.zig",
+    imports = ["kit.zig"],
+    data = {
+        "a.json": "//ci/graph/doc:a.json",
+        "b.json": "//ci/graph/doc:b.json",
+        "lib_a.key": "//ci/graph/doc:lib_a[graph][key]",
+        "lib_a.syms": "//ci/graph/doc:lib_a[graph][public.syms]",
+        "lib_b.key": "//ci/graph/doc:lib_b[graph][key]",
+        "lib_b.syms": "//ci/graph/doc:lib_b[graph][public.syms]",
+        "lib_none.key": "//ci/graph/doc:lib_none[graph][key]",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
 # T20 at the build level: one library of each kind that carries a graph, its `[graph]` read (ci/graph.bzl holds the kinds, and that every library in //ci:all has the
 # sub-target). A Zig module, a Rust library, a crate unit of the `crates` cell and two C libraries (a native_library keeps the graph of its archive).
 zig_test(

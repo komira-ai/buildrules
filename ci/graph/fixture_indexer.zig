@@ -1,7 +1,7 @@
 //! The indexer of the T21 fixtures (ci/graph/t21): it lists a source's public functions and nothing else, under one fixed package name, so two libraries
 //! that export the same functions have byte-equal `public.syms` whatever their bodies, packages and paths are. It is run as the graph driver runs an indexer
 //! (`--language L --package P --files-out DIR --syms-out FILE [--dep-syms F]... [--doc-json F] -- NAME=PATH...`): it reads each source (and prints `read PATH`),
-//! writes `DIR/NAME.kgfi` (the `KGFI` magic and version byte, then the source's size) and writes the sorted, unique public symbols to `FILE`.
+//! writes `DIR/NAME.kgfi` (the `KGFI` magic and version byte) and writes the sorted, unique public symbols to `FILE`.
 
 const std = @import("std");
 
