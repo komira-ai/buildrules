@@ -3,6 +3,7 @@
 //! programs, the most blocks that ran in any one of them, so tests that each run some arms of one function count together only in one
 //! program. Each file is also a test target of its own (BUCK).
 test {
+    _ = @import("catalog_test.zig");
     _ = @import("cli_test.zig");
     _ = @import("comments_test.zig");
     _ = @import("converge_test.zig");
