@@ -373,6 +373,8 @@ test "every allocation failing is OutOfMemory, for every kind of row" {
         .{ .page = "# P\n\n```shell group=g file=a\nx\n```\n\n```shell group=g file=a/b\ny\n```\n\n```shell group=g file=c/d\nz\n```\n\n" ++
             "```shell group=g file=c\nw\n```\n" },
         .{ .page = "# P\n\n```text\nt\n```\n", .require = true },
+        // A file= block whose check fails, so its row allocates its diff.
+        .{ .page = "# P\n\n```fixture file=f\nout\n```\n", .script = &.{.{ .class = .ran, .exit = 1, .stderr = "e" }} },
     };
     for (cases) |c| {
         var n: usize = 0;
