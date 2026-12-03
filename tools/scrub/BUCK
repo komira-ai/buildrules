@@ -168,6 +168,8 @@ scrub_test(
     "//rules/coverage:scrub_files",
     "//rules/cxx/tests:scrub_files",
     "//rules/cxx:scrub_files",
+    "//rules/docs/tests:scrub_files",
+    "//rules/docs:scrub_files",
     "//rules/native/tests:scrub_files",
     "//rules/native:scrub_files",
     "//rules/gate:scrub_files",
