@@ -1,6 +1,7 @@
 //! The golden driver (golden.zig): every vendored golden passes it, a golden edited by one character fails it, the checks upstream's
 //! `lex_tokens` makes fail when they should, the diff and the report are the exact text documented, the ratchet of expected_goldens.txt
-//! holds both ways. The test's data (BUCK) is the goldens at `syntax/` and expected_goldens.txt, in BUILDRULES_TEST_WORK. That the
+//! holds both ways. The test's data (BUCK) is the goldens at `syntax/`, `grammar/`, `def/` and `fstring/` and expected_goldens.txt, in
+//! BUILDRULES_TEST_WORK. The parser's goldens are told apart by their directory, and each is run in its upstream test's dialect. That the
 //! goldens are the bytes data/PINS.tsv pins is `pins_unit`'s test, with the rest of the data directory.
 
 const std = @import("std");
@@ -18,15 +19,27 @@ fn readWork(a: Allocator, name: []const u8) ![]const u8 {
     return std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ try work(a), name }), 1 << 24);
 }
 
-/// The names of the vendored goldens, sorted.
-fn goldenNames(a: Allocator) ![]const []const u8 {
-    var dir = try std.fs.cwd().openDir(try std.fs.path.join(a, &.{ try work(a), "syntax" }), .{ .iterate = true });
-    defer dir.close();
-    var names: std.ArrayList([]const u8) = .empty;
-    var it = dir.iterate();
-    while (try it.next()) |e| try names.append(a, try a.dupe(u8, e.name));
-    std.mem.sort([]const u8, names.items, {}, lessThan);
-    return names.items;
+/// The vendored goldens the driver runs, as paths in the work directory (`<dir>/<name>`), sorted by directory and name: every file of
+/// `def/`, `fstring/`, `grammar/` and `syntax/` but the one excluded_syntax.tsv names (`fstring/undeclared_variable`, a resolver error).
+fn goldenPaths(a: Allocator) ![]const []const u8 {
+    var paths: std.ArrayList([]const u8) = .empty;
+    for ([_][]const u8{ "def", "fstring", "grammar", "syntax" }) |d| {
+        var dir = try std.fs.cwd().openDir(try std.fs.path.join(a, &.{ try work(a), d }), .{ .iterate = true });
+        defer dir.close();
+        var names: std.ArrayList([]const u8) = .empty;
+        var it = dir.iterate();
+        while (try it.next()) |e| {
+            if (!std.mem.eql(u8, e.name, "undeclared_variable.err.golden.md")) try names.append(a, try a.dupe(u8, e.name));
+        }
+        std.mem.sort([]const u8, names.items, {}, lessThan);
+        for (names.items) |n| try paths.append(a, try std.fs.path.join(a, &.{ d, n }));
+    }
+    return paths.items;
+}
+
+/// Checks the golden at `path` (a path in the work directory) as the driver checks a file it is given.
+fn checkPath(a: Allocator, path: []const u8) !golden.Outcome {
+    return golden.checkKind(a, golden.kindOf(path), golden.nameOf(path), try readWork(a, path));
 }
 
 fn lessThan(_: void, x: []const u8, y: []const u8) bool {
@@ -46,9 +59,9 @@ test "every vendored golden passes the driver" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for (try goldenNames(a)) |name| {
-        const outcome = try golden.check(a, try readWork(a, try std.fs.path.join(a, &.{ "syntax", name })));
-        if (!outcome.pass) std.debug.print("{s} FAIL\n{s}", .{ name, outcome.detail });
+    for (try goldenPaths(a)) |path| {
+        const outcome = try checkPath(a, path);
+        if (!outcome.pass) std.debug.print("{s} FAIL\n{s}", .{ path, outcome.detail });
         try std.testing.expect(outcome.pass);
     }
 }
@@ -57,12 +70,18 @@ test "a golden edited by one character, at any position, fails the driver" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_][]const u8{ "syntax/escape_newline.golden", "syntax/int_lit.fail.golden" }) |name| {
+    for ([_][]const u8{
+        "syntax/escape_newline.golden",
+        "syntax/int_lit.fail.golden",
+        "grammar/error_missing_else.golden",
+        "def/star_star.golden",
+        "fstring/invalid_conversion_missing.err.golden.md",
+    }) |name| {
         const text = try readWork(a, name);
         const edited = try a.dupe(u8, text);
         for (0..text.len) |i| {
             edited[i] = if (text[i] == 'x') 'y' else 'x';
-            const outcome = try golden.check(a, edited);
+            const outcome = try golden.checkKind(a, golden.kindOf(name), golden.nameOf(name), edited);
             if (outcome.pass) std.debug.print("{s} with byte {d} edited passes\n", .{ name, i });
             try std.testing.expect(!outcome.pass);
             try std.testing.expect(outcome.detail.len > 0);
@@ -188,8 +207,9 @@ test "the tokens of every golden program have spans in order, as upstream's lex_
     defer arena.deinit();
     const a = arena.allocator();
     var programs: usize = 0;
-    for (try goldenNames(a)) |name| {
-        var rest = try readWork(a, try std.fs.path.join(a, &.{ "syntax", name }));
+    for (try goldenPaths(a)) |path| {
+        if (golden.kindOf(path) != .lexer) continue;
+        var rest = try readWork(a, path);
         while (std.mem.indexOf(u8, rest, "Program:\n")) |pos| {
             rest = rest[pos + "Program:\n".len ..];
             const tokens_at = std.mem.indexOf(u8, rest, "\n\nTokens:\n") orelse rest.len;
@@ -397,19 +417,19 @@ test "the vendored goldens all pass and are all listed: goldens N/N, exit 0, and
     defer arena.deinit();
     const a = arena.allocator();
     const w = try work(a);
-    const names = try goldenNames(a);
+    const paths = try goldenPaths(a);
     var argv: std.ArrayList([]const u8) = .empty;
     const report = at(a, try scratch(a, "run_all", &.{}), "report.txt");
     try argv.appendSlice(a, &.{ "--expected", at(a, w, "expected_goldens.txt"), "--out", report });
     var want: std.Io.Writer.Allocating = .init(a);
-    for (names) |n| {
-        try argv.append(a, at(a, at(a, w, "syntax"), n));
-        try want.writer.print("{s} PASS\n", .{n});
+    for (paths) |path| {
+        try argv.append(a, at(a, w, path));
+        try want.writer.print("{s} PASS\n", .{std.fs.path.basename(path)});
     }
-    try want.writer.print("goldens {d}/{d}\n", .{ names.len, names.len });
+    try want.writer.print("goldens {d}/{d}\n", .{ paths.len, paths.len });
     const r = run(a, argv.items);
     try std.testing.expectEqualStrings(want.written(), r.out);
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "goldens {d}/{d}\n", .{ names.len, names.len }), r.err);
+    try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "goldens {d}/{d}\n", .{ paths.len, paths.len }), r.err);
     try std.testing.expectEqual(@as(u8, 0), r.code);
     try std.testing.expectEqualStrings(want.written(), try std.fs.cwd().readFileAlloc(a, report, 1 << 20));
 }
@@ -576,5 +596,133 @@ test "a report that cannot be written is an error, exit 1" {
         var out = std.Io.Writer.fixed(&buf);
         var err = std.Io.Writer.fixed(err_buf[0..0]);
         try std.testing.expectEqual(@as(u8, 1), golden.run(a, v, &out, &err));
+    }
+}
+
+test "a golden's kind is its directory's name, any other directory a lexer golden; its name drops .golden or .err.golden.md" {
+    try std.testing.expectEqual(golden.Kind.grammar, golden.kindOf("a/b/grammar/x.golden"));
+    try std.testing.expectEqual(golden.Kind.def, golden.kindOf("def/x.golden"));
+    try std.testing.expectEqual(golden.Kind.fstring, golden.kindOf("fstring/x.err.golden.md"));
+    try std.testing.expectEqual(golden.Kind.lexer, golden.kindOf("syntax/x.golden"));
+    try std.testing.expectEqual(golden.Kind.lexer, golden.kindOf("x.golden"));
+    try std.testing.expectEqual(golden.Kind.lexer, golden.kindOf("grammar"));
+    try std.testing.expectEqualStrings("lambda", golden.nameOf("grammar/lambda.golden"));
+    try std.testing.expectEqualStrings("escape", golden.nameOf("fstring/escape.err.golden.md"));
+    try std.testing.expectEqualStrings("int_lit.fail", golden.nameOf("int_lit.fail.golden"));
+    try std.testing.expectEqualStrings("notes.txt", golden.nameOf("a/notes.txt"));
+}
+
+test "each parser golden's dialect: all options, but for the gates its upstream test turns off" {
+    const Dialect = syntax.dialect.Dialect;
+    try std.testing.expectEqualDeep(Dialect.all_options, golden.grammarDialect("error_bad_def"));
+    var d = Dialect.all_options;
+    d.enable_types = .disable;
+    try std.testing.expectEqualDeep(d, golden.grammarDialect("ellipsis"));
+    d = Dialect.all_options;
+    d.enable_lambda = false;
+    try std.testing.expectEqualDeep(d, golden.grammarDialect("lambda"));
+    d = Dialect.all_options;
+    d.enable_def = false;
+    try std.testing.expectEqualDeep(d, golden.grammarDialect("top_level_def"));
+    d = Dialect.all_options;
+    d.enable_top_level_stmt = false;
+    try std.testing.expectEqualDeep(d, golden.grammarDialect("top_level_statements"));
+    try std.testing.expectEqualDeep(Dialect.standard, golden.defDialect("named_only_in_standard_dialect_def"));
+    try std.testing.expectEqualDeep(Dialect.all_options, golden.defDialect("star_star"));
+    for (golden.fstring_cases) |c| {
+        const want = if (std.mem.eql(u8, c.name, "not_enabled")) Dialect.standard else Dialect.all_options;
+        try std.testing.expectEqualDeep(want, c.dialect);
+    }
+}
+
+test "a def golden without its program and error line, and an f-string golden with no program, are malformed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const no_error = golden.header ++ "Program:\ndef f(): pass\n";
+    const no_program = golden.header ++ "Error: x\n";
+    for ([_][]const u8{ no_error, no_program }) |t| {
+        const outcome = try golden.checkKind(a, .def, "dup_name", t);
+        try std.testing.expect(!outcome.pass);
+        try std.testing.expectEqualStrings("  expected `Program:`, the program, and `Error: ` on the line of the error\n", outcome.detail);
+    }
+    const unknown = try golden.checkKind(a, .fstring, "nothing_here", golden.header ++ "error: x\n");
+    try std.testing.expect(!unknown.pass);
+    try std.testing.expectEqualStrings("  nothing_here: no program for this golden in fstring_cases\n", unknown.detail);
+    const headless = try golden.checkKind(a, .grammar, "lambda", "Program:\nx\n");
+    try std.testing.expect(!headless.pass);
+    try std.testing.expectEqualStrings("  the file does not start with the generated-file header of upstream's golden tests\n", headless.detail);
+}
+
+test "a parser golden whose program parses fails, the diff saying so" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const parses = golden.header ++ "Program:\nx = 1\n\nError:\nerror: something\n";
+    const outcome = try golden.checkKind(a, .grammar, "error_bad_def", parses);
+    try std.testing.expect(!outcome.pass);
+    try std.testing.expect(std.mem.indexOf(u8, outcome.detail, "(the program parses, with no error)") != null);
+    const def_parses = golden.header ++ "Program:\ndef f(): pass\n\nError: error: something\n";
+    const def_outcome = try golden.checkKind(a, .def, "dup_name", def_parses);
+    try std.testing.expect(!def_outcome.pass);
+    try std.testing.expect(std.mem.indexOf(u8, def_outcome.detail, "(the program parses, with no error)") != null);
+}
+
+/// Checking `text` as a golden of `kind` named `name`, with each of its allocations failing in turn, returns `error.OutOfMemory`.
+fn expectKindAllocationFailures(kind: golden.Kind, name: []const u8, text: []const u8) !void {
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var inner = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer inner.deinit();
+        var failing = std.testing.FailingAllocator.init(inner.allocator(), .{ .fail_index = fail_index });
+        if (golden.checkKind(failing.allocator(), kind, name, text)) |_| {
+            try std.testing.expect(!failing.has_induced_failure);
+            break;
+        } else |e| try std.testing.expectEqual(error.OutOfMemory, e);
+    }
+}
+
+test "every allocation failure while checking a grammar golden, passing, failing or malformed, is returned" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try readWork(a, "grammar/error_call_arguments.golden");
+    try expectKindAllocationFailures(.grammar, "error_call_arguments", text);
+    try expectKindAllocationFailures(.grammar, "error_call_arguments", try std.mem.replaceOwned(u8, a, text, "error:", "errors:"));
+    try expectKindAllocationFailures(.grammar, "lambda", "Program:\nx\n");
+    try expectKindAllocationFailures(.grammar, "lambda", golden.header ++ "Error:\n");
+}
+
+test "every allocation failure while checking a def golden, passing, failing or malformed, is returned" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try readWork(a, "def/dup_name.golden");
+    try expectKindAllocationFailures(.def, "dup_name", text);
+    try expectKindAllocationFailures(.def, "dup_name", try std.mem.replaceOwned(u8, a, text, "error:", "errors:"));
+    try expectKindAllocationFailures(.def, "dup_name", golden.header ++ "Program:\ndef f(): pass\n\nError: error: x\n");
+    try expectKindAllocationFailures(.def, "dup_name", golden.header ++ "Program:\ndef f(): pass\n");
+}
+
+test "every allocation failure while checking an f-string golden, passing, failing or with no program, is returned" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try readWork(a, "fstring/escape.err.golden.md");
+    try expectKindAllocationFailures(.fstring, "escape", text);
+    try expectKindAllocationFailures(.fstring, "escape", try std.mem.replaceOwned(u8, a, text, "error:", "errors:"));
+    try expectKindAllocationFailures(.fstring, "nothing_here", golden.header ++ "error: x\n");
+}
+
+test "every allocation failure while checking grammar goldens of each length is returned" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Programs of each length up to past where the texts in memory grow: each write of the check is, for some length, the one that grows.
+    for (0..160) |k| {
+        const pad = try a.alloc(u8, k);
+        @memset(pad, 'a');
+        const fails = try std.mem.concat(a, u8, &.{ golden.header, "Program:\nx", pad, " +\n\nError:\nerror: x\n\n\nProgram:\ny\n\nError:\nerror: y\n" });
+        try expectKindAllocationFailures(.grammar, "error_unexpected_eof", fails);
     }
 }

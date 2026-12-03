@@ -7,8 +7,9 @@
 //! (`..Dialect::Standard`). `enable_f_strings` is `buck2_core::is_open_source()` there, true in the open-source Buck2 this port follows.
 //! `enable_types` of `bzl` is `enable` (`parse_only` when Buck2 runs with Starlark types disabled, a mode this port does not have).
 //!
-//! The lexer reads no field: starlark-rust's lexer takes the dialect and ignores it (`_dialect` in `Lexer::new`), and the parser is what
-//! refuses a construct a dialect leaves out (an f-string with `enable_f_strings` false is lexed, then refused by the parser).
+//! The lexer reads no field: starlark-rust's lexer takes the dialect and ignores it (`_dialect` in `Lexer::new`), and the parser
+//! (parser.zig, validate.zig) is what refuses a construct a dialect leaves out (an f-string with `enable_f_strings` false is lexed, then
+//! refused by the parser). `enable_load_reexport` is read by neither: it is the resolver's.
 
 const std = @import("std");
 
@@ -69,6 +70,20 @@ pub const Dialect = struct {
         .enable_types = .disable,
         .enable_load_reexport = false,
         .enable_top_level_stmt = false,
+        .enable_f_strings = true,
+    };
+
+    /// starlark-rust's `Dialect::AllOptionsInternal`: every option on, types `enable`. Not a dialect of Buck2's: the dialect of
+    /// starlark-rust's grammar, def and f-string tests, so of their goldens here.
+    pub const all_options: Dialect = .{
+        .enable_def = true,
+        .enable_lambda = true,
+        .enable_load = true,
+        .enable_keyword_only_arguments = true,
+        .enable_positional_only_arguments = true,
+        .enable_types = .enable,
+        .enable_load_reexport = true,
+        .enable_top_level_stmt = true,
         .enable_f_strings = true,
     };
 

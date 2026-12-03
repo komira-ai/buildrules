@@ -17,7 +17,8 @@ builds, in the calling package:
     :zlib_unprefixed_cxx, :zlib_unprefixed, :zlib_prefix   only with `prefix`: the library as it is, and the renaming header made from its archive
     :zlib                                          the archive with `NativeLibraryInfo` (rules/cxx/providers.bzl)
 
-and the default output of `:zlib` is the one static archive `libzlib.a`.
+and the default output of `:zlib` is the one static archive `libzlib.a`. `:zlib[graph]` is the index of the library's C and C++ sources and headers (`srcs`, `hdrs` and
+`exported_headers`; assembly is left out) and its `public.syms`, which follows the `public.syms` of its `deps` and `exported_deps` (rules/graph/README.md).
 
 What each argument is, and what may differ per platform:
 
@@ -218,9 +219,19 @@ def native_library(
             **compat
         )
 
+    # What the `[graph]` of the archive indexes: the sources (an upstream file by its label in the tree) and the headers of the package, which are files or the files of a dict.
+    def graph_files(l):
+        return [source_label(s) for s in sorted(l)]
+
+    def graph_headers(l):
+        return sorted(l.values()) if type(l) == "dict" else sorted(l)
+
+    graph_srcs = _each(srcs, graph_files) + _each(hdrs, graph_headers) + _each(exported_headers, graph_headers)
+
     def archive(archive_name, lib, archive_soname, **more):
         native_archive(
             name = archive_name,
+            graph_srcs = graph_srcs,
             lib = ":" + lib + "[static-pic]",
             soname = archive_soname,
             sources = srcs,

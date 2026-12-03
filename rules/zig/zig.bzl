@@ -32,6 +32,7 @@ load(":checks.bzl", "check_exe_target", "check_exec_tool_name", "check_module_na
 load("@buildrules//rules/core:platform.bzl", "TOOL_EXEC", "TOOL_TARGET")
 load("@buildrules//rules/core:unpack.bzl", "UNPACK", "unpack_cmd")
 load("@buildrules//rules/core:rerun.bzl", "RERUN_ATTRS", "rerun_env", "rerun_info")
+load("@buildrules//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
 
 # What a `zig_test` runs, for the rule that runs the same test under coverage (rules/coverage/zig_cover.bzl): the same root, zig, target, data and tools.
 ZigTestInfo = provider(fields = {
@@ -116,7 +117,8 @@ zig_dist_rule = rule(
 # of its own (`-M<name>=<root>`). A module may import other modules by name:
 # its `deps` are `zig_module` targets, and a compile that imports it is given
 # the whole closure, each module with the imports of its own `deps` only (as
-# `zig build` wires `addImport`).
+# `zig build` wires `addImport`). `<module>[graph]` is the index of the module's own `.zig` files and its `public.syms`, which follows the `public.syms` of its `deps`
+# (rules/graph/README.md).
 ZigModuleInfo = provider(fields = {
     # The import name: the target's name.
     "name": provider_field(str),
@@ -144,8 +146,11 @@ def _zig_module_impl(ctx):
     names = [m.name for m in mods]
     check_unique_imports(ctx.label.raw_target(), names)
     where = str(ctx.label.raw_target())
+
+    # The `[graph]` indexes the module's own Zig files: its root and the files the root imports by a relative name.
+    srcs = [f for f in [ctx.attrs.src] + ctx.attrs.imports if f.short_path.endswith(".zig")]
     return [
-        DefaultInfo(default_output = ctx.attrs.src, other_outputs = passed),
+        DefaultInfo(default_output = ctx.attrs.src, other_outputs = passed, sub_targets = graph_sub_targets(ctx, "zig", srcs, ctx.attrs.deps)),
         ZigModuleInfo(
             name = ctx.label.name,
             root = ctx.attrs.src,
@@ -158,7 +163,7 @@ def _zig_module_impl(ctx):
 
 zig_module_rule = rule(
     impl = _zig_module_impl,
-    attrs = {
+    attrs = dict({
         # `zig_module` targets `src` imports by name.
         "deps": attrs.list(attrs.dep(providers = [ZigModuleInfo]), default = []),
         # Files `src` imports by a relative name (beside it).
@@ -166,7 +171,7 @@ zig_module_rule = rule(
         "src": attrs.source(),
         # `zig_test` targets of the module; every importer waits for them.
         "unit_tests": attrs.list(attrs.dep(), default = []),
-    },
+    }, **GRAPH_ATTRS),
 )
 
 def _package_of(label):
