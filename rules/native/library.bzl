@@ -3,6 +3,7 @@
 `native_archive` (rules/cxx/native.bzl) writes `lib<id>.a` out of the library's `cxx_library` and holds it to `archive_check`. This rule forwards every
 provider of that archive (so a `mojo_package` takes the target wherever it takes a `native_archive`: `NativeArchiveInfo`, the validation, the file) and adds
 `NativeLibraryInfo`: the archives of the link line in order, the exported include directories, and whether the C++ runtime is linked.
+The archive's `[graph]` (rules/graph/README.md) is among what it forwards, so `:<id>[graph]` is the index of the library's own C and C++ files.
 """
 
 load("//rules/cxx:providers.bzl", "NativeArchiveInfo", "NativeLibraryInfo")

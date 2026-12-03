@@ -1,0 +1,17 @@
+load("@buildrules//rules/zig:zig.bzl", "zig_module")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Three libraries of one source over three `dep`s of one name (a, b, c): a and b export the same public function with different bodies, c another function. What a
+# library's graph key holds of its dependencies is their `public.syms` (and nothing of their sources), so the keys of user_a and user_b are equal and user_c's
+# differs; ci/graph:graph_key_follows_dep_public_syms holds that.
+[
+    zig_module(
+        name = "user_" + which,
+        src = "user.zig",
+        deps = ["//ci/graph/t21/" + which + ":dep"],
+        visibility = ["//ci/graph/..."],
+    )
+    for which in ["a", "b", "c"]
+]
+
+scrub_files()

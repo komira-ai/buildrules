@@ -1,0 +1,67 @@
+# Buck2's glob cases, transcribed by hand: the tests of app/buck2_interpreter_for_build/src/interpreter/globspec.rs at facebook/buck2
+# commit 6507dd157a6f81a810c48583edf1758dd0c337c5, one row per assertion. tests/core/interpreter holds no glob() case at that commit; the
+# glob() cases are these. cases_test.zig runs each row; every test of the file is carried.
+#
+# Columns, tab-separated: the upstream test, the kind, the includes, the excludes, the subject, the expectation. A list is its items
+# separated by one space; `-` is the empty list (and the subject of an `error` row).
+#   match    the subject is one path; the expectation `yes` or `no`: whether glob() of a package holding it answers it.
+#   resolve  the subject is the files of a package; the expectation the files glob() answers, in order.
+#   error    the expectation is the class (tree.zig `Class`) of the failure: upstream asserts only that the pattern is refused.
+#   prefix   the expectation is the common prefix of the includes glob() uses from 100 files on (glob.zig `commonPrefix`), `-` when empty.
+test	kind	include	exclude	subject	expect
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	abcxyz	yes
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	abcsomething	yes
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	1/2/3.txt	yes
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	dir/other/more/some.java	yes
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	unglobbed	yes
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	xyz	no
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	abc/something	no
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	1/2.txt	no
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	1/2/3/4.txt	no
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	excluded/subdir/some.java	no
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	excluded/some.java	no
+test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	excluded/unglobbed	no
+test_glob_match_case_insensitive	match	src/**/*	src/excluded/**/*	src/foo	yes
+test_glob_match_case_insensitive	match	src/**/*	src/excluded/**/*	SRC/foo	yes
+test_glob_match_case_insensitive	match	src/**/*	src/excluded/**/*	src/EXCLUDED/bar	no
+test_resolve_glob	resolve	abc* **/*.java */*/*.txt	excluded/**/*	abcxyz abcsomething 1/2/3.txt dir/other/more/some.java xyz abc/something 1/2.txt 1/2/3/4.txt excluded/subdir/some.java excluded/some.java	1/2/3.txt abcsomething abcxyz dir/other/more/some.java
+test_resolve_glob_dot	resolve	.*	-	a .a b/c b/.c .d/e .d/.e	.a
+test_resolve_glob_dot	resolve	*	-	a .a b/c b/.c .d/e .d/.e	a
+test_resolve_glob_dot	resolve	.d/*	-	a .a b/c b/.c .d/e .d/.e	.d/e
+test_resolve_glob_dot	resolve	.d/.*	-	a .a b/c b/.c .d/e .d/.e	.d/.e
+test_resolve_glob_dot	resolve	*/.*	-	a .a b/c b/.c .d/e .d/.e	b/.c
+test_resolve_glob_dot	resolve	*/*	-	a .a b/c b/.c .d/e .d/.e	b/c
+test_resolve_glob_dot	resolve	.*/.*	-	a .a b/c b/.c .d/e .d/.e	.d/.e
+test_resolve_glob_dot	resolve	.*/*	-	a .a b/c b/.c .d/e .d/.e	.d/e
+test_resolve_glob_dot	resolve	**	-	a .a b/c b/.c .d/e .d/.e	a b/c
+test_resolve_glob_dot	resolve	**/.*	-	a .a b/c b/.c .d/e .d/.e	.a b/.c
+test_resolve_glob_square_brackets_bug	match	*/[bc]	-	a/b	yes
+test_resolve_glob_square_brackets_bug	match	a/[bc]	-	a/b	no
+test_invalid_patterns	error	a**	-	-	pattern
+test_invalid_patterns	error	-	a**	-	pattern
+test_invalid_patterns	error	**a	-	-	pattern
+test_invalid_patterns	error	-	**a	-	pattern
+test_invalid_patterns	error	.**	-	-	pattern
+test_invalid_patterns	error	-	.**	-	pattern
+test_leading_slash_in_pattern	error	/*	-	-	leading_slash
+test_leading_slash_in_pattern	error	/a	-	-	exact_not_forward
+test_dot_dot_in_pattern	error	..	-	-	exact_not_forward
+test_dot_dot_in_pattern	error	../*	-	-	dot_dot
+test_dot_dot_in_pattern	error	a/../*	-	-	dot_dot
+test_dot_dot_in_pattern	error	*/../b	-	-	dot_dot
+test_dot_in_pattern	error	.	-	-	exact_not_forward
+test_dot_in_pattern	error	./a	-	-	exact_not_forward
+test_dot_in_pattern	error	a/./b	-	-	exact_not_forward
+test_dot_in_pattern	error	a/.	-	-	exact_not_forward
+test_double_slash_in_pattern	error	//	-	-	exact_not_forward
+test_double_slash_in_pattern	error	a//**	-	-	double_slash
+test_double_slash_in_pattern	error	a/*//b	-	-	double_slash
+test_trailing_slash_in_pattern	error	a/	-	-	exact_not_forward
+test_trailing_slash_in_pattern	error	a/*/	-	-	trailing_slash
+test_glob_prefix	prefix	a/1 a/2	-	-	a/
+test_glob_prefix	prefix	a/1 b/1	-	-	-
+test_glob_prefix	prefix	a/**/*.h a/**/*.c	-	-	a/
+test_glob_prefix	prefix	a/in/*.h a/**/*.c	-	-	a/
+test_glob_prefix	prefix	a/foo a/?	-	-	a/
+test_glob_prefix	prefix	f/[ab]/* f/[abc]/*	-	-	f/
+test_glob_prefix	prefix	̆ ̇	-	-	-
