@@ -155,12 +155,8 @@ test "a Tokens block followed by more blocks passes, and a block after it is che
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const listed = try tokensGolden(a, "x\n");
-    const err_block = "\nProgram:\n$\n\nError:\nerror: Parse error: invalid input `$`\n --> x:1:1\n  |\n1 | $\n  | ^\n";
-    // A listing's last line, the final newline's, is `new line  # ` with nothing after the `#` but a space; only the file's last line
-    // is trimmed.
-    const middle = try std.mem.concat(a, u8, &.{ listed[0 .. listed.len - 1], " \n" });
-    const mixed = try std.mem.concat(a, u8, &.{ middle, err_block, "\n\n", listed[golden.header.len..] });
+    const mixed = try mixedGolden(a, "x");
+    try std.testing.expect(std.mem.indexOf(u8, mixed, "\n\nProgram:\nx $\n\nError:\nerror: Parse error: invalid input `$`\n") != null);
     const outcome = try golden.check(a, mixed);
     if (!outcome.pass) std.debug.print("{s}", .{outcome.detail});
     try std.testing.expect(outcome.pass);
@@ -321,6 +317,24 @@ fn errorGolden(a: Allocator, programs: []const []const u8) ![]const u8 {
     return std.mem.concat(a, u8, &.{ syntax.listing.trimEnd(out.written()), "\n" });
 }
 
+/// A golden of three blocks for the program `name` (which lexes): its `Tokens:` block, the `Error:` block of `name $`, and its `Tokens:`
+/// block again, as the driver writes a file of several blocks.
+fn mixedGolden(a: Allocator, name: []const u8) ![]const u8 {
+    const listed = try tokensGolden(a, name);
+    // A listing's last line, the final newline's, ends in `# ` before a later block; only the file's last line is trimmed.
+    const middle = try std.mem.concat(a, u8, &.{ listed[0 .. listed.len - 1], " \n" });
+    const errors = try errorGolden(a, &.{try std.mem.concat(a, u8, &.{ name, " $" })});
+    return std.mem.concat(a, u8, &.{ middle, "\n", errors[golden.header.len..], "\n\n", listed[golden.header.len..] });
+}
+
+/// `text` without the line that holds `needle`.
+fn dropLine(a: Allocator, text: []const u8, needle: []const u8) ![]const u8 {
+    const found = std.mem.indexOf(u8, text, needle).?;
+    const start = (std.mem.lastIndexOfScalar(u8, text[0..found], '\n') orelse 0) + 1;
+    const end = std.mem.indexOfScalarPos(u8, text, found, '\n').? + 1;
+    return std.mem.concat(a, u8, &.{ text[0..start], text[end..] });
+}
+
 test "every allocation failure while checking goldens of each length, passing or failing, is returned" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -337,6 +351,9 @@ test "every allocation failure while checking goldens of each length, passing or
             try errorGolden(a, &.{ try std.mem.concat(a, u8, &.{ name, " $" }), try std.mem.concat(a, u8, &.{ name, " ?" }) }),
             try tokensGolden(a, try std.mem.concat(a, u8, &.{ "r'''", pad, "\\\nb'''" })),
             try tokensGolden(a, try std.mem.concat(a, u8, &.{ "r'", pad, "\\\nb'" })),
+            try mixedGolden(a, name),
+            // A listing line the golden lacks: the diff has a `+` line alone.
+            try dropLine(a, try tokensGolden(a, try std.mem.concat(a, u8, &.{ name, " z" })), "identifier 'z'"),
         };
         for (texts) |t| {
             var fail_index: usize = 0;
