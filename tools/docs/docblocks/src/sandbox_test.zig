@@ -44,6 +44,8 @@ const Fake = struct {
     gid: u32 = 1001,
     /// What getcwd gives: the block directory as the kernel names it.
     cwd: []const u8 = "/w/b1",
+    /// The Landlock ABI the kernel has; 0 for none (EOPNOTSUPP), and the child takes the way of namespaces.
+    landlock: usize = 0,
 
     log: std.ArrayList([]const u8) = .empty,
     writes: std.ArrayList([]const u8) = .empty,
@@ -208,6 +210,25 @@ const Fake = struct {
         _ = envp;
         return f.call("execve {s}", .{std.mem.span(path)}) orelse 0;
     }
+    pub fn noNewPrivs(f: *Fake) usize {
+        return f.call("prctl no_new_privs", .{}) orelse 0;
+    }
+    pub fn seccomp(f: *Fake, prog: *const sandbox.Program) usize {
+        return f.call("seccomp {d}", .{prog.len}) orelse 0;
+    }
+    pub fn landlockAbi(f: *Fake) usize {
+        if (f.call("landlock abi", .{})) |rc| return rc;
+        return if (f.landlock == 0) errRc(.OPNOTSUPP) else f.landlock;
+    }
+    pub fn landlockRuleset(f: *Fake, fs: u64) usize {
+        return f.call("landlock ruleset {d}", .{fs}) orelse 30;
+    }
+    pub fn landlockAllow(f: *Fake, ruleset: i32, dir: i32, fs: u64) usize {
+        return f.call("landlock rule {d} {s} {d}", .{ ruleset, f.name(dir), fs }) orelse 0;
+    }
+    pub fn landlockRestrict(f: *Fake, ruleset: i32) usize {
+        return f.call("landlock restrict {d}", .{ruleset}) orelse 0;
+    }
     pub fn exit(f: *Fake, status: u8) void {
         _ = f.call("exit {d}", .{status});
     }
@@ -241,6 +262,7 @@ const child_steps = [_][]const u8{
     "setpgid",
     "chdir /w/b1",
     "getcwd",
+    "landlock abi",
     "unshare 1342308352",
     "open /proc/self/setgroups",
     "write /proc/self/setgroups",
@@ -355,6 +377,134 @@ test "the child reports each step that fails with its step and error, writes not
     }
 }
 
+/// The child's calls with Landlock ABI 3, from the start up to, not including, the exec.
+const confined_steps = [_][]const u8{
+    "setpgid",
+    "chdir /w/b1",
+    "getcwd",
+    "landlock abi",
+    "prctl no_new_privs",
+    "seccomp 13",
+    "landlock ruleset 32754",
+    "open /w/b1",
+    "landlock rule 30 /w/b1 32754",
+    "open /dev/null",
+    "landlock rule 30 /dev/null 16386",
+    "landlock restrict 30",
+    "open /dev/null",
+    "dup2 /dev/null 0",
+    "dup2 4 1",
+    "dup2 6 2",
+    "chdir /w/b1",
+};
+
+test "with Landlock the child sets no_new_privs, the filter and a ruleset that lets it write beneath its directory and to /dev/null, and makes no namespace" {
+    var f = Fake.init();
+    defer f.deinit();
+    f.landlock = 3;
+    const p = try childPlan(&f);
+    sandbox.child(&f, &p);
+    try expectLog(&f, &(confined_steps ++ [_][]const u8{"execve /bin/runner"}));
+    try t.expectEqual(@as(usize, 0), f.writes.items.len);
+}
+
+test "with Landlock ABI 1 the rule of /dev/null grants write_file alone" {
+    var f = Fake.init();
+    defer f.deinit();
+    f.landlock = 1;
+    const p = try childPlan(&f);
+    sandbox.child(&f, &p);
+    try t.expectEqualStrings("landlock rule 30 /dev/null 2", f.log.items[10]);
+}
+
+test "every allocation of run failing is OutOfMemory: a run that printed, and refusals with a named and an unnamed error" {
+    const reports = [_]?[3]u8{ null, reportOf(.exec, .NOENT), reportOf(.unshare, @enumFromInt(4000)) };
+    for (reports) |rep| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var f = Fake.init();
+            defer f.deinit();
+            f.out = &.{"x\n"};
+            f.err = &.{"e"};
+            const bytes = rep orelse [3]u8{ 0, 0, 0 };
+            if (rep != null) f.report = &bytes;
+            var failing = t.FailingAllocator.init(f.a(), .{ .fail_index = n });
+            if (sandbox.run(failing.allocator(), &f, spec)) |_| break else |e| try t.expectEqual(error.OutOfMemory, e);
+        }
+    }
+}
+
+test "the rights of writing grow with the Landlock ABI: refer from 2, truncate from 3" {
+    try t.expectEqual(@as(u64, 0x1ff2), sandbox.writeRights(1));
+    try t.expectEqual(@as(u64, 0x3ff2), sandbox.writeRights(2));
+    try t.expectEqual(@as(u64, 0x7ff2), sandbox.writeRights(3));
+    try t.expectEqual(@as(u64, 0x7ff2), sandbox.writeRights(6));
+}
+
+test "each step of the Landlock way that fails is reported with its step and error" {
+    const cases = [_]struct { key: []const u8, step: sandbox.Step, e: linux.E = .PERM, nth: usize = 0 }{
+        .{ .key = "prctl no_new_privs", .step = .no_new_privs, .e = .INVAL },
+        .{ .key = "seccomp 13", .step = .seccomp, .e = .ACCES },
+        .{ .key = "landlock ruleset 32754", .step = .landlock, .e = .INVAL },
+        .{ .key = "open /w/b1", .step = .landlock, .e = .NOENT },
+        .{ .key = "landlock rule 30 /w/b1 32754", .step = .landlock, .e = .BADFD },
+        .{ .key = "open /dev/null", .step = .landlock, .e = .NOENT, .nth = 1 },
+        .{ .key = "landlock rule 30 /dev/null 16386", .step = .landlock, .e = .INVAL },
+        .{ .key = "landlock restrict 30", .step = .landlock },
+    };
+    for (cases) |c| {
+        var f = Fake.init();
+        defer f.deinit();
+        f.landlock = 3;
+        f.fails = &.{.{ .key = c.key, .e = c.e, .nth = c.nth }};
+        const p = try childPlan(&f);
+        sandbox.child(&f, &p);
+        const n = f.log.items.len;
+        try t.expectEqualStrings(c.key, f.log.items[n - 3]);
+        try t.expectEqualStrings("write 8", f.log.items[n - 2]);
+        try t.expectEqualStrings("exit 127", f.log.items[n - 1]);
+        const last = f.writes.items[f.writes.items.len - 1];
+        try t.expectEqualSlices(u8, &reportOf(c.step, c.e), last[2..]);
+    }
+}
+
+/// What the seccomp filter answers for a syscall: a classic BPF interpreter of the instructions the filter uses.
+fn verdict(arch: u32, nr: u32, a0: u32) u32 {
+    var acc: u32 = 0;
+    var pc: usize = 0;
+    while (true) {
+        const i = sandbox.filter[pc];
+        pc += 1;
+        switch (i.code) {
+            0x20 => acc = switch (i.k) {
+                0 => nr,
+                4 => arch,
+                16 => a0,
+                else => unreachable,
+            },
+            0x15 => pc += if (acc == i.k) i.jt else i.jf,
+            0x35 => pc += if (acc >= i.k) i.jt else i.jf,
+            0x06 => return i.k,
+            else => unreachable,
+        }
+    }
+}
+
+test "the filter refuses every socket but a unix one, io_uring, x32 and another arch's calls, and allows the rest" {
+    const arch = @intFromEnum(linux.AUDIT.ARCH.current);
+    const socket: u32 = @intFromEnum(linux.SYS.socket);
+    const errno: u32 = linux.SECCOMP.RET.ERRNO;
+    try t.expectEqual(@as(u32, errno | @intFromEnum(linux.E.AFNOSUPPORT)), verdict(arch, socket, linux.AF.INET));
+    try t.expectEqual(@as(u32, errno | @intFromEnum(linux.E.AFNOSUPPORT)), verdict(arch, socket, linux.AF.INET6));
+    try t.expectEqual(@as(u32, errno | @intFromEnum(linux.E.AFNOSUPPORT)), verdict(arch, socket, linux.AF.NETLINK));
+    try t.expectEqual(@as(u32, linux.SECCOMP.RET.ALLOW), verdict(arch, socket, linux.AF.UNIX));
+    try t.expectEqual(@as(u32, errno | @intFromEnum(linux.E.PERM)), verdict(arch, @intFromEnum(linux.SYS.io_uring_setup), 0));
+    try t.expectEqual(@as(u32, errno | @intFromEnum(linux.E.PERM)), verdict(arch, 0x40000000 | socket, linux.AF.INET));
+    try t.expectEqual(@as(u32, errno | @intFromEnum(linux.E.PERM)), verdict(arch ^ 1, socket, linux.AF.UNIX));
+    try t.expectEqual(@as(u32, linux.SECCOMP.RET.ALLOW), verdict(arch, @intFromEnum(linux.SYS.write), 1));
+    try t.expectEqual(@as(usize, sandbox.filter.len), sandbox.program.len);
+}
+
 test "a mount point that does not resolve (ENOENT, EACCES) is skipped; the remounts go on past it" {
     for ([_]linux.E{ .NOENT, .ACCES }) |e| {
         var f = Fake.init();
@@ -374,9 +524,9 @@ test "the mounts and the last chdir use the directory as getcwd names it, not as
     const p = try childPlan(&f);
     sandbox.child(&f, &p);
     const n = f.log.items.len;
-    try t.expectEqualStrings("mount /real/b1 /real/b1 4096", f.log.items[14]);
-    try t.expectEqualStrings("mount - / 4129", f.log.items[19]);
-    try t.expectEqualStrings("open /dev/null", f.log.items[20]);
+    try t.expectEqualStrings("mount /real/b1 /real/b1 4096", f.log.items[15]);
+    try t.expectEqualStrings("mount - / 4129", f.log.items[20]);
+    try t.expectEqualStrings("open /dev/null", f.log.items[21]);
     try t.expectEqualStrings("chdir /real/b1", f.log.items[n - 2]);
     try t.expectEqualStrings("execve /bin/runner", f.log.items[n - 1]);
 }

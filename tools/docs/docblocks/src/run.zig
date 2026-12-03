@@ -58,6 +58,13 @@ pub fn langs(alloc: Allocator, table: []const Runner) Allocator.Error![]const in
     return out;
 }
 
+/// What runs one program under the runner contract: `spawn(ctx, alloc, spec)` (os.zig: with the kernel; the tests: fakes). A value
+/// and not a generic parameter, so that this file is compiled once, whoever calls it.
+pub const Spawner = struct {
+    ctx: ?*anyopaque,
+    spawn: *const fn (ctx: ?*anyopaque, alloc: Allocator, spec: sandbox.Spec) Allocator.Error!sandbox.Result,
+};
+
 pub const Input = struct {
     /// The page, relative to the repository (the report names it so).
     page: []const u8,
@@ -171,7 +178,7 @@ fn rowOf(p: *Page, b: page.Block, got: sandbox.Result, check: bool) Allocator.Er
 }
 
 /// The row of block `b` of the page, in the directory `dir` (relative to the work directory).
-fn block(p: *Page, spawner: anytype, b: page.Block, dir: []const u8) Allocator.Error!results.Row {
+fn block(p: *Page, spawner: Spawner, b: page.Block, dir: []const u8) Allocator.Error!results.Row {
     const a = p.alloc;
     if (b.attrs.ignore) |why| return .{ .line = b.line, .lang = b.lang, .class = .ignored, .reason = why };
     const r = findRunner(p.in.table, b.lang);
@@ -183,16 +190,16 @@ fn block(p: *Page, spawner: anytype, b: page.Block, dir: []const u8) Allocator.E
         p.in.work.makePath(std.fs.path.dirname(rel).?) catch |e| return refusedRow(a, b, "cannot make the directory of its file", e);
         p.in.work.writeFile(.{ .sub_path = rel, .data = text }) catch |e| return refusedRow(a, b, "cannot write its file", e);
         const check = r.check orelse return .{ .line = b.line, .lang = b.lang, .class = .written, .file = path };
-        var row = try rowOf(p, b, try spawner.spawn(a, try p.spec(check, rel, dir)), true);
+        var row = try rowOf(p, b, try spawner.spawn(spawner.ctx, a, try p.spec(check, rel, dir)), true);
         row.file = path;
         return row;
     }
     const file = try std.fmt.allocPrint(a, "text/{d}.{s}", .{ b.line, b.lang });
     p.in.work.writeFile(.{ .sub_path = file, .data = text }) catch |e| return refusedRow(a, b, "cannot write its text", e);
     // A block that says no_run has a check: page.read refused no_run for a language without one.
-    if (b.attrs.no_run) return rowOf(p, b, try spawner.spawn(a, try p.spec(r.check.?, file, dir)), true);
+    if (b.attrs.no_run) return rowOf(p, b, try spawner.spawn(spawner.ctx, a, try p.spec(r.check.?, file, dir)), true);
     p.ran = true;
-    return rowOf(p, b, try spawner.spawn(a, try p.spec(run_argv, file, dir)), false);
+    return rowOf(p, b, try spawner.spawn(spawner.ctx, a, try p.spec(run_argv, file, dir)), false);
 }
 
 /// The directory of block `b`, relative to the work directory.
@@ -201,9 +208,8 @@ fn dirOf(alloc: Allocator, b: page.Block) Allocator.Error![]const u8 {
     return std.fmt.allocPrint(alloc, "dirs/b{d}", .{b.line});
 }
 
-/// Runs the blocks of `in.page` and gives its report. `spawner.spawn(alloc, sandbox.Spec)` runs one program (os.zig: under the
-/// contract with the kernel). Allocates with `alloc`, an arena.
-pub fn run(alloc: Allocator, spawner: anytype, in: Input) Allocator.Error!Outcome {
+/// Runs the blocks of `in.page` and gives its report; `spawner` runs each program. Allocates with `alloc`, an arena.
+pub fn run(alloc: Allocator, spawner: Spawner, in: Input) Allocator.Error!Outcome {
     const read = try page.read(alloc, in.page, in.text, try langs(alloc, in.table));
     if (read.refusals.len > 0) return .{ .report = .{ .page = in.page, .rows = &.{}, .refusals = read.refusals } };
     for ([_][]const u8{ "bin", "text", "dirs" }) |d| {

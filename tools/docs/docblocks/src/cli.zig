@@ -133,8 +133,8 @@ fn notImplemented(alloc: Allocator, verb: []const u8) Allocator.Error!Outcome {
 }
 
 /// What the tool does with `argv`, paths read and written relative to `dir`. `host` is what `run` needs of the machine: `host.cwd`,
-/// the absolute path of `dir`, and `host.spawn`, which runs one program (run.zig; main.zig gives os.zig's `Host`, which runs it under the
-/// runner contract with the kernel).
+/// the absolute path of `dir`, and `host.spawner()`, the `run.Spawner` that runs one program (main.zig gives os.zig's `Host`, which runs
+/// it under the runner contract with the kernel).
 pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: anytype) Allocator.Error!Outcome {
     if (argv.len < 2) return usage(alloc, "no verb");
     const verb = argv[1];
@@ -329,8 +329,9 @@ fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags
     return .{ .args = .{ .docs = got[0].?, .page = got[1].?, .work = got[2].?, .report = got[3].?, .runners = runners.items } };
 }
 
-fn exit2(alloc: Allocator, comptime fmt: []const u8, args: anytype) Allocator.Error!Outcome {
-    return .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "docblocks: " ++ fmt ++ "\n", args) };
+/// Exit 2 with `why`, made by the caller as `docblocks: ...` and a newline (one function, not one for each message).
+fn exit2(why: Allocator.Error![]u8) Allocator.Error!Outcome {
+    return .{ .code = 2, .stdout = try why };
 }
 
 /// Writes the report of `r` to `path` (relative to `dir`) and returns the outcome: the lines of what failed, and exit 1 when there is
@@ -339,9 +340,9 @@ fn writeResults(alloc: Allocator, dir: std.fs.Dir, path: []const u8, r: results.
     const bytes = results.render(alloc, r) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
         // The page and docs.toml are relative paths (runFlags), so it is text that is not UTF-8 that comes here, as a name or a refusal.
-        error.AbsolutePath, error.InvalidUtf8 => |bad| return exit2(alloc, "the report cannot be written: {s}", .{@errorName(bad)}),
+        error.AbsolutePath, error.InvalidUtf8 => |bad| return exit2(std.fmt.allocPrint(alloc, "docblocks: the report cannot be written: {s}\n", .{@errorName(bad)})),
     };
-    dir.writeFile(.{ .sub_path = path, .data = bytes }) catch |e| return exit2(alloc, "cannot write {s}: {s}", .{ path, @errorName(e) });
+    dir.writeFile(.{ .sub_path = path, .data = bytes }) catch |e| return exit2(std.fmt.allocPrint(alloc, "docblocks: cannot write {s}: {s}\n", .{ path, @errorName(e) }));
     return .{ .code = results.exitCode(r), .stdout = try results.lines(alloc, r) };
 }
 
@@ -352,11 +353,11 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: an
     };
     const src = dir.readFileAlloc(alloc, args.docs, manifest.max_file) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
-        else => return exit2(alloc, "cannot read --docs {s}: {s}", .{ args.docs, @errorName(e) }),
+        else => return exit2(std.fmt.allocPrint(alloc, "docblocks: cannot read --docs {s}: {s}\n", .{ args.docs, @errorName(e) })),
     };
     const text = dir.readFileAlloc(alloc, args.page, manifest.max_file) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
-        else => return exit2(alloc, "cannot read --page {s}: {s}", .{ args.page, @errorName(e) }),
+        else => return exit2(std.fmt.allocPrint(alloc, "docblocks: cannot read --page {s}: {s}\n", .{ args.page, @errorName(e) })),
     };
     var f: schema.Found = .{ .arena = alloc };
     const m = switch (try toml.read(alloc, args.docs, src, .{})) {
@@ -371,7 +372,7 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: an
     for (m.sections) |sec| {
         for (sec.pages) |pg| require = require or (sec.run and std.mem.eql(u8, pg.text, args.page));
     }
-    var work = dir.makeOpenPath(args.work, .{}) catch |e| return exit2(alloc, "cannot make --work {s}: {s}", .{ args.work, @errorName(e) });
+    var work = dir.makeOpenPath(args.work, .{}) catch |e| return exit2(std.fmt.allocPrint(alloc, "docblocks: cannot make --work {s}: {s}\n", .{ args.work, @errorName(e) }));
     defer work.close();
     const work_path = if (std.fs.path.isAbsolute(args.work)) args.work else try std.fs.path.join(alloc, &.{ host.cwd, args.work });
     var table: std.ArrayList(runner.Runner) = .empty;
@@ -380,7 +381,7 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: an
         const program = if (std.fs.path.isAbsolute(r[1])) r[1] else try std.fs.path.join(alloc, &.{ host.cwd, r[1] });
         try table.append(alloc, .{ .lang = r[0], .run = try alloc.dupe([]const u8, &.{program}) });
     }
-    const outcome = try runner.run(alloc, host, .{
+    const outcome = try runner.run(alloc, host.spawner(), .{
         .page = args.page,
         .text = text,
         .table = table.items,
@@ -391,6 +392,6 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: an
     });
     return switch (outcome) {
         .report => |r| writeResults(alloc, dir, args.report, r),
-        .unwritable => |why| exit2(alloc, "{s}", .{why}),
+        .unwritable => |why| exit2(std.fmt.allocPrint(alloc, "docblocks: {s}\n", .{why})),
     };
 }

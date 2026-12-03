@@ -12,19 +12,25 @@
 //! | `refused`        | it never started: a pipe or the fork failed, the sandbox could not be made, or the exec failed     |
 //!
 //! What the program gets: the block directory as its working directory and HOME, an environment of exactly PATH, HOME, LC_ALL=C and
-//! NO_COLOR=1, standard input from /dev/null, and its own process group, which is killed whole when it ends. It runs in a user, mount and
-//! network namespace of its own: every mount it can see is read-only but the block directory, which is bound on itself and left
-//! writable, so it writes nowhere else; and the new network namespace has no interface up, so there is no network. Its uid and gid are
-//! its own (mapped to themselves; a caller's 0 is 65534 in the namespace), so the exec drops the namespace's capabilities and it cannot
-//! undo the mounts.
+//! NO_COLOR=1, standard input from /dev/null, and its own process group, which is killed whole when it ends. It can write under the block
+//! directory and nowhere else (but /dev/null), and it has no network. Two ways hold that, the first the kernel has:
+//!
+//! - Landlock (`confine`), which needs no privilege: no_new_privs; a seccomp filter that refuses every socket but a unix one, and
+//!   io_uring, through which a socket could be made past the filter; a Landlock ruleset that handles every right of writing and grants
+//!   them beneath the block directory alone, and on /dev/null the rights of writing a file. Neither can be undone, by the program or by what it starts, root included.
+//! - Without Landlock, namespaces (`isolate`): a user, mount and network namespace of its own; every mount it can see is read-only but
+//!   the block directory, which is bound on itself and left writable; the new network namespace has no interface up. Its uid and gid are
+//!   its own (mapped to themselves; a caller's 0 is 65534 in the namespace), so the exec drops the namespace's capabilities and it cannot
+//!   undo the mounts. A host that refuses the maps of an unprivileged namespace (an AppArmor that restricts them) refuses this way.
 //!
 //! The child's steps, in order (a failure of any is `refused`, named by its step and error, `unshare: EPERM`): its own process group;
-//! the block directory resolved (a chdir to it and getcwd, so that the path the mounts use is the kernel's, without a symbolic link or
-//! `..`); the namespaces; `deny` to setgroups, then its uid and gid maps; the mounts made private; the block directory bound on itself; each
-//! mount of /proc/self/mountinfo but that bind remounted read-only (keeping the nosuid, nodev and noexec it has, which a namespace may
-//! not drop; a mount point that does not resolve, ENOENT or EACCES, is skipped: the program cannot reach it either); /dev/null, the
-//! stdout and stderr pipes on 0, 1 and 2; the directory; the exec. The child reports a failure to the parent on a close-on-exec pipe,
-//! so the parent learns that the exec happened when that pipe ends empty.
+//! the block directory resolved (a chdir to it and getcwd, so that the path the rules use is the kernel's, without a symbolic link or
+//! `..`); the Landlock ABI asked for; with one, no_new_privs, the seccomp filter, the ruleset, the directory opened and its rule,
+//! /dev/null opened and its rule, the ruleset enforced; without one, the namespaces, `deny` to setgroups, then its uid and gid maps, the mounts made private, the block
+//! directory bound on itself, each mount of /proc/self/mountinfo but that bind remounted read-only (keeping the nosuid, nodev and noexec
+//! it has, which a namespace may not drop; a mount point that does not resolve, ENOENT or EACCES, is skipped: the program cannot reach
+//! it either); then /dev/null, the stdout and stderr pipes on 0, 1 and 2; the directory; the exec. The child reports a failure to the
+//! parent on a close-on-exec pipe, so the parent learns that the exec happened when that pipe ends empty.
 //!
 //! Every system call goes through `os`, a value with one method per call that returns the kernel's raw result (os.zig: the kernel;
 //! sandbox_test.zig: a fake), so each outcome of each step is driven by the unit tests. Nothing here reads the environment.
@@ -64,10 +70,57 @@ pub const Result = struct {
 };
 
 /// A step of the child, as it reports its failure.
-pub const Step = enum(u8) { setpgid, resolve, unshare, setgroups, uid_map, gid_map, private, bind, mountinfo, remount, stdin, stdout, stderr, chdir, exec };
+pub const Step = enum(u8) { setpgid, resolve, unshare, setgroups, uid_map, gid_map, private, bind, mountinfo, remount, stdin, stdout, stderr, chdir, exec, no_new_privs, seccomp, landlock };
 
 /// The namespaces of a run.
 pub const namespaces: usize = linux.CLONE.NEWUSER | linux.CLONE.NEWNS | linux.CLONE.NEWNET;
+
+/// The Landlock rights of writing for ABI `abi` (linux/landlock.h): write_file, remove_dir, remove_file and each make_*, with refer
+/// from ABI 2 and truncate from ABI 3. The ruleset handles these and grants them beneath the block directory; reading, listing and
+/// executing are not handled, so they stay as they were.
+pub fn writeRights(abi: usize) u64 {
+    var rights: u64 = 1 << 1 | 0x1ff0;
+    if (abi >= 2) rights |= 1 << 13;
+    if (abi >= 3) rights |= 1 << 14;
+    return rights;
+}
+
+/// The rights of writing a rule on a file (not a directory) may grant: write_file, and truncate from ABI 3.
+const file_rights: u64 = 1 << 1 | 1 << 14;
+
+/// One instruction of a classic BPF program (linux/filter.h).
+pub const Insn = extern struct { code: u16, jt: u8 = 0, jf: u8 = 0, k: u32 };
+
+/// A seccomp filter program (linux/filter.h, sock_fprog).
+pub const Program = extern struct { len: u16, filter: [*]const Insn };
+
+const ld_abs: u16 = 0x20;
+const jeq: u16 = 0x15;
+const jge: u16 = 0x35;
+const ret: u16 = 0x06;
+const deny: u32 = @as(u32, linux.SECCOMP.RET.ERRNO) | @intFromEnum(linux.E.PERM);
+/// seccomp_data: the syscall number at 0, the audit arch at 4, the low word of the first argument at 16 (little-endian).
+const arg0: u32 = if (@import("builtin").cpu.arch.endian() == .little) 16 else 20;
+
+/// The seccomp filter of the Landlock way: a syscall of another arch, an x32 one, io_uring_setup is EPERM; socket of any family but
+/// AF_UNIX is EAFNOSUPPORT; anything else is allowed.
+pub const filter = [_]Insn{
+    .{ .code = ld_abs, .k = 4 },
+    .{ .code = jeq, .k = @intFromEnum(linux.AUDIT.ARCH.current), .jt = 1 },
+    .{ .code = ret, .k = deny },
+    .{ .code = ld_abs, .k = 0 },
+    .{ .code = jge, .k = 0x40000000, .jf = 1 },
+    .{ .code = ret, .k = deny },
+    .{ .code = jeq, .k = @intFromEnum(linux.SYS.io_uring_setup), .jf = 1 },
+    .{ .code = ret, .k = deny },
+    .{ .code = jeq, .k = @intFromEnum(linux.SYS.socket), .jf = 3 },
+    .{ .code = ld_abs, .k = arg0 },
+    .{ .code = jeq, .k = linux.AF.UNIX, .jt = 1 },
+    .{ .code = ret, .k = @as(u32, linux.SECCOMP.RET.ERRNO) | @intFromEnum(linux.E.AFNOSUPPORT) },
+    .{ .code = ret, .k = linux.SECCOMP.RET.ALLOW },
+};
+
+pub const program: Program = .{ .len = filter.len, .filter = &filter };
 
 /// The bytes of /proc/self/mountinfo the child reads at most; a longer one is `mountinfo: E2BIG`.
 pub const mountinfo_max: usize = 1 << 18;
@@ -233,6 +286,34 @@ fn remountAll(os: anytype, p: *const Plan, dir: []const u8) ?Fail {
     return null;
 }
 
+/// The Landlock way: no_new_privs, the seccomp filter, and a ruleset that grants the rights of writing beneath `dir`, and on /dev/null.
+fn confine(os: anytype, abi: usize, dir: [:0]const u8) ?Fail {
+    if (step(.no_new_privs, os.noNewPrivs())) |f| return f;
+    if (step(.seccomp, os.seccomp(&program))) |f| return f;
+    const rights = writeRights(abi);
+    const ruleset = os.landlockRuleset(rights);
+    if (step(.landlock, ruleset)) |f| return f;
+    const fd = os.open(dir.ptr, .{ .ACCMODE = .RDONLY, .PATH = true, .DIRECTORY = true, .CLOEXEC = true }, 0);
+    if (step(.landlock, fd)) |f| return f;
+    if (step(.landlock, os.landlockAllow(@intCast(ruleset), @intCast(fd), rights))) |f| return f;
+    // /dev/null too, for `2>/dev/null`: a file and not a directory, so only the rights of a file.
+    const dev_null = os.open("/dev/null", .{ .ACCMODE = .RDONLY, .PATH = true, .CLOEXEC = true }, 0);
+    if (step(.landlock, dev_null)) |f| return f;
+    if (step(.landlock, os.landlockAllow(@intCast(ruleset), @intCast(dev_null), rights & file_rights))) |f| return f;
+    return step(.landlock, os.landlockRestrict(@intCast(ruleset)));
+}
+
+/// The way of namespaces, without Landlock: user, mount and network namespaces, the maps, and every mount but `dir` read-only.
+fn isolate(os: anytype, p: *const Plan, dir: [:0]const u8) ?Fail {
+    if (step(.unshare, os.unshare(namespaces))) |f| return f;
+    if (step(.setgroups, writeFile(os, "/proc/self/setgroups", "deny\n"))) |f| return f;
+    if (step(.uid_map, writeFile(os, "/proc/self/uid_map", p.uid_map))) |f| return f;
+    if (step(.gid_map, writeFile(os, "/proc/self/gid_map", p.gid_map))) |f| return f;
+    if (step(.private, os.mount(null, "/", linux.MS.REC | linux.MS.PRIVATE))) |f| return f;
+    if (step(.bind, os.mount(dir.ptr, dir.ptr, linux.MS.BIND))) |f| return f;
+    return remountAll(os, p, dir);
+}
+
 /// The child's steps up to the exec; the first that failed, or null.
 fn setUp(os: anytype, p: *const Plan) ?Fail {
     if (step(.setpgid, os.setpgid())) |f| return f;
@@ -241,19 +322,16 @@ fn setUp(os: anytype, p: *const Plan) ?Fail {
     if (step(.resolve, n)) |f| return f;
     // getcwd counts the NUL it writes after the path.
     const dir: [:0]const u8 = p.cwd[0 .. n - 1 :0];
-    if (step(.unshare, os.unshare(namespaces))) |f| return f;
-    if (step(.setgroups, writeFile(os, "/proc/self/setgroups", "deny\n"))) |f| return f;
-    if (step(.uid_map, writeFile(os, "/proc/self/uid_map", p.uid_map))) |f| return f;
-    if (step(.gid_map, writeFile(os, "/proc/self/gid_map", p.gid_map))) |f| return f;
-    if (step(.private, os.mount(null, "/", linux.MS.REC | linux.MS.PRIVATE))) |f| return f;
-    if (step(.bind, os.mount(dir.ptr, dir.ptr, linux.MS.BIND))) |f| return f;
-    if (remountAll(os, p, dir)) |f| return f;
+    // The ABI, or an error when the kernel has no Landlock (or a filter refuses it).
+    const abi = os.landlockAbi();
+    const fail = if (failed(abi)) isolate(os, p, dir) else confine(os, abi, dir);
+    if (fail) |f| return f;
     const null_fd = os.open("/dev/null", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     if (step(.stdin, null_fd)) |f| return f;
     if (step(.stdin, os.dup2(@intCast(null_fd), 0))) |f| return f;
     if (step(.stdout, os.dup2(p.out, 1))) |f| return f;
     if (step(.stderr, os.dup2(p.err, 2))) |f| return f;
-    // Again: the directory is a new mount now, and the working directory taken before it is the one under it.
+    // Again: with namespaces the directory is a new mount now, and the working directory taken before it is the one under it.
     if (step(.chdir, os.chdir(dir.ptr))) |f| return f;
     return step(.exec, os.execve(p.argv[0].?, p.argv.ptr, p.envp.ptr));
 }

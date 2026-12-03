@@ -41,7 +41,8 @@ fn runPage(a: std.mem.Allocator, name: []const u8, text: []const u8, timeout_sec
         .{ .lang = "absent", .run = &.{try std.fs.path.join(a, &.{ e.root, "no-such-runner" })} },
         .{ .lang = "text" },
     };
-    const outcome = try run.run(a, os.Host{ .cwd = e.root }, .{
+    const host: os.Host = .{ .cwd = e.root };
+    const outcome = try run.run(a, host.spawner(), .{
         .page = "docs/p.md",
         .text = text,
         .table = &table,
@@ -201,6 +202,8 @@ test "run_cannot_write_outside_dir" {
         "```fixture exit=1\nwrite ",
         e.root,
         "/escaped x\n```\n\n",
+        // /dev/null is the one file outside it a block may write, for `2>/dev/null`.
+        "```fixture\nwrite /dev/null x\n```\n",
     });
     const page = try runPage(a, "outside", text, 60, false);
     for (page.report.rows) |row| try expectPass(row);

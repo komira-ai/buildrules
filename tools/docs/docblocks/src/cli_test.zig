@@ -5,6 +5,7 @@ const std = @import("std");
 const cli = @import("cli.zig");
 const report = @import("report.zig");
 const manifest = @import("manifest.zig");
+const runner = @import("run.zig");
 const sandbox = @import("sandbox.zig");
 const t = std.testing;
 
@@ -26,6 +27,15 @@ const Host = struct {
         h.timeout_secs = spec.timeout_secs;
         h.spawns += 1;
         return h.result;
+    }
+
+    fn spawnOf(ctx: ?*anyopaque, alloc: std.mem.Allocator, spec: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
+        const h: *Host = @ptrCast(@alignCast(ctx.?));
+        return h.spawn(alloc, spec);
+    }
+
+    pub fn spawner(h: *Host) runner.Spawner {
+        return .{ .ctx = h, .spawn = spawnOf };
     }
 };
 
@@ -523,22 +533,43 @@ test "run: the flags and their refusals" {
     try refused(try with(a, base, &.{ "--runner", "a=x", "b=y", "--runner=a=z" }), "--runner a given twice");
 }
 
-test "run: every allocation that fails is returned as OutOfMemory" {
+test "run: every allocation that fails is returned as OutOfMemory, on each outcome of the verb" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try runTree(&tmp, run_docs);
-    var n: usize = 0;
-    while (true) : (n += 1) {
-        var arena = std.heap.ArenaAllocator.init(t.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const work = try std.fmt.allocPrint(a, "w{d}", .{n});
-        const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{ "run", "--docs", "docs.toml", "--page", "docs/index.md", "--work", work, "--report", "r.json", "--runner", "fixture=fx", "b=y" } });
-        var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = .{ .class = .ran, .exit = 0, .stdout = "hi\n" } };
-        var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = n });
-        if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
-            try t.expectEqual(@as(u8, 0), got.code);
-            break;
-        } else |e| try t.expectEqual(error.OutOfMemory, e);
+    try tmp.dir.writeFile(.{ .sub_path = "bad.toml", .data = "schema = \n" });
+    try tmp.dir.writeFile(.{ .sub_path = "v2.toml", .data = "schema = 2\n" });
+    try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "# More\n\n```text\nx\n```\n" });
+    try tmp.dir.writeFile(.{ .sub_path = "docs/\xff.md", .data = "# X\n" });
+    try tmp.dir.makePath("used/bin");
+    // WORK is a fresh work directory for each run.
+    const cases = [_]struct { args: []const []const u8, stdout: []const u8 = "hi\n", code: u8 }{
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx", "b=y" }, .code = 0 },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx" }, .stdout = "ho\n", .code = 1 },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/more.md", "--work", "WORK", "--report", "r.json" }, .code = 1 },
+        .{ .args = &.{ "--docs", "bad.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 1 },
+        .{ .args = &.{ "--docs", "v2.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 1 },
+        .{ .args = &.{"--docs=docs.toml"}, .code = 2 },
+        .{ .args = &.{ "--docs", "missing.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 2 },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "used", "--report", "r.json", "--runner", "fixture=fx" }, .code = 2 },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/\xff.md", "--work", "WORK", "--report", "r.json" }, .code = 2 },
+    };
+    for (cases, 0..) |c, k| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const work = try std.fmt.allocPrint(a, "w{d}-{d}", .{ k, n });
+            const args = try a.alloc([]const u8, c.args.len);
+            for (c.args, args) |x, *y| y.* = if (std.mem.eql(u8, x, "WORK")) work else x;
+            const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{"run"}, args });
+            var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = .{ .class = .ran, .exit = 0, .stdout = c.stdout } };
+            var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = n });
+            if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
+                try t.expectEqual(c.code, got.code);
+                break;
+            } else |e| try t.expectEqual(error.OutOfMemory, e);
+        }
     }
 }

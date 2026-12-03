@@ -33,9 +33,10 @@ const Spawner = struct {
         return p;
     }
 
-    pub fn spawn(s: *Spawner, alloc: std.mem.Allocator, spec: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
-        _ = alloc;
-        const argv = try s.a.alloc([]const u8, spec.argv.len);
+    fn spawn(ctx: ?*anyopaque, alloc: std.mem.Allocator, spec: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
+        const s: *Spawner = @ptrCast(@alignCast(ctx.?));
+        // With the allocator of the run, so that a failed allocation is a failed spawn there.
+        const argv = try alloc.alloc([]const u8, spec.argv.len);
         for (spec.argv, argv) |x, *y| y.* = s.rel(x);
         std.debug.assert(spec.timeout_secs == 7);
         std.debug.assert(std.mem.eql(u8, s.rel(spec.path), "bin"));
@@ -46,6 +47,10 @@ const Spawner = struct {
         }
         if (n < s.script.len) return s.script[n];
         return .{ .class = .ran, .exit = 0 };
+    }
+
+    fn of(s: *Spawner) run.Spawner {
+        return .{ .ctx = s, .spawn = spawn };
     }
 };
 
@@ -86,7 +91,7 @@ fn runPage(page: []const u8, o: Options) !*Ran {
     for (o.before) |d| try r.tmp.dir.makePath(d);
     const work_path = try r.tmp.dir.realpathAlloc(a, ".");
     r.spawner = .{ .a = a, .work = r.tmp.dir, .work_path = work_path, .script = o.script, .hook = o.hook };
-    r.outcome = try run.run(a, &r.spawner, .{
+    r.outcome = try run.run(a, r.spawner.of(), .{
         .page = "docs/p.md",
         .text = page,
         .table = &table,
@@ -336,21 +341,52 @@ test "a language with a check and no runner is only shown, so a no_run block of 
     try t.expect(!l[0].runs and !l[0].no_run);
 }
 
-test "every allocation failing is OutOfMemory" {
-    const page = "# P\n\n```fixture group=a file=f\nout\n```\n\n```fixture group=a\nout\n```\n\n```output\nx\n```\n\n```fixture no_run\nout\n```\n\n" ++
-        "```text\nt\n```\n";
-    var n: usize = 0;
-    while (true) : (n += 1) {
-        var arena = std.heap.ArenaAllocator.init(t.allocator);
-        defer arena.deinit();
-        var tmp = t.tmpDir(.{});
-        defer tmp.cleanup();
-        const a = arena.allocator();
-        const work_path = try tmp.dir.realpathAlloc(a, ".");
-        var spawner: Spawner = .{ .a = a, .work = tmp.dir, .work_path = work_path, .script = &.{ .{ .class = .ran, .exit = 0 }, .{ .class = .ran, .exit = 1, .stdout = "y\n", .stderr = "e" } } };
-        var failing = t.FailingAllocator.init(a, .{ .fail_index = n });
-        if (run.run(failing.allocator(), &spawner, .{ .page = "p.md", .text = page, .table = &table, .timeout_secs = 7, .require = true, .work = tmp.dir, .work_path = work_path })) |_| {
-            break;
-        } else |e| try t.expectEqual(error.OutOfMemory, e);
+const Case = struct {
+    page: []const u8,
+    script: []const sandbox.Result = &.{},
+    hook: @FieldType(Spawner, "hook") = null,
+    require: bool = false,
+};
+
+test "every allocation failing is OutOfMemory, for every kind of row" {
+    const cases = [_]Case{
+        .{
+            .page = "# P\n\n```fixture group=a file=f\nout\n```\n\n```fixture group=a\nout\n```\n\n```output\nx\n```\n\n```fixture no_run\nout\n```\n\n" ++
+                "```text\nt\n```\n\n```fixture ignore (not here)\nout\n```\n",
+            .script = &.{ .{ .class = .ran, .exit = 0 }, .{ .class = .ran, .exit = 1, .stdout = "y\n", .stderr = "e" } },
+            .require = true,
+        },
+        .{
+            .page = "# P\n\n```fixture\nhang\n```\n\n```fixture\nflood\n```\n\n```fixture\nsignal 15\n```\n\n```fixture\nsignal 9\n```\n\n" ++
+                "```fixture\nout\n```\n\n```fixture\nout\n```\n\n```output stderr\nx\n```\n",
+            .script = &.{
+                .{ .class = .hang },
+                .{ .class = .@"output-too-big" },
+                .{ .class = .signal, .signal = 15 },
+                .{ .class = .oom },
+                .{ .class = .refused, .refused = "exec: ENOENT" },
+                .{ .class = .ran, .exit = 0, .stderr = "y\n" },
+            },
+        },
+        .{ .page = "# P\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n", .hook = .{ .at = 0, .f = fileAtB7 } },
+        .{ .page = "# P\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n", .hook = .{ .at = 0, .f = dirAtText7 } },
+        .{ .page = "# P\n\n```shell group=g file=a\nx\n```\n\n```shell group=g file=a/b\ny\n```\n\n```shell group=g file=c/d\nz\n```\n\n" ++
+            "```shell group=g file=c\nw\n```\n" },
+        .{ .page = "# P\n\n```text\nt\n```\n", .require = true },
+    };
+    for (cases) |c| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var tmp = t.tmpDir(.{});
+            defer tmp.cleanup();
+            const a = arena.allocator();
+            const work_path = try tmp.dir.realpathAlloc(a, ".");
+            var spawner: Spawner = .{ .a = a, .work = tmp.dir, .work_path = work_path, .script = c.script, .hook = c.hook };
+            var failing = t.FailingAllocator.init(a, .{ .fail_index = n });
+            const in: run.Input = .{ .page = "p.md", .text = c.page, .table = &table, .timeout_secs = 7, .require = c.require, .work = tmp.dir, .work_path = work_path };
+            if (run.run(failing.allocator(), spawner.of(), in)) |_| break else |e| try t.expectEqual(error.OutOfMemory, e);
+        }
     }
 }

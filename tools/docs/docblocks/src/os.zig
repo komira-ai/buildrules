@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const linux = std.os.linux;
+const run = @import("run.zig");
 const sandbox = @import("sandbox.zig");
 
 pub const Kernel = struct {
@@ -69,17 +70,44 @@ pub const Kernel = struct {
     pub fn execve(_: Kernel, path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8) usize {
         return linux.execve(path, argv, envp);
     }
+    pub fn noNewPrivs(_: Kernel) usize {
+        return linux.prctl(@intFromEnum(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0);
+    }
+    pub fn seccomp(_: Kernel, prog: *const sandbox.Program) usize {
+        return linux.seccomp(linux.SECCOMP.SET_MODE_FILTER, 0, prog);
+    }
+    /// The Landlock ABI version (landlock_create_ruleset with LANDLOCK_CREATE_RULESET_VERSION), or the error of a kernel without one.
+    pub fn landlockAbi(_: Kernel) usize {
+        return linux.syscall3(.landlock_create_ruleset, 0, 0, 1);
+    }
+    /// A ruleset that handles the filesystem rights `fs` (struct landlock_ruleset_attr, its first field: every ABI takes it).
+    pub fn landlockRuleset(_: Kernel, fs: u64) usize {
+        const attr: extern struct { handled_access_fs: u64 } = .{ .handled_access_fs = fs };
+        return linux.syscall3(.landlock_create_ruleset, @intFromPtr(&attr), @sizeOf(@TypeOf(attr)), 0);
+    }
+    /// The rule that grants `fs` beneath the directory `dir` (LANDLOCK_RULE_PATH_BENEATH, its packed attribute of 12 bytes).
+    pub fn landlockAllow(_: Kernel, ruleset: i32, dir: i32, fs: u64) usize {
+        const beneath: extern struct { allowed_access: u64 align(1), parent_fd: i32 align(1) } = .{ .allowed_access = fs, .parent_fd = dir };
+        return linux.syscall4(.landlock_add_rule, @intCast(ruleset), 1, @intFromPtr(&beneath), 0);
+    }
+    pub fn landlockRestrict(_: Kernel, ruleset: i32) usize {
+        return linux.syscall2(.landlock_restrict_self, @intCast(ruleset), 0);
+    }
     pub fn exit(_: Kernel, status: u8) void {
         linux.exit_group(status);
     }
 };
 
-/// What `docblocks run` needs of the machine (cli.zig): the absolute path of the working directory, and `spawn`, which runs a block
+fn spawnKernel(_: ?*anyopaque, alloc: std.mem.Allocator, spec: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
+    return sandbox.run(alloc, Kernel{}, spec);
+}
+
+/// What `docblocks run` needs of the machine (cli.zig): the absolute path of the working directory, and the spawner that runs a block
 /// under the contract with the kernel (run.zig calls it).
 pub const Host = struct {
     cwd: []const u8,
 
-    pub fn spawn(_: Host, alloc: std.mem.Allocator, spec: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
-        return sandbox.run(alloc, Kernel{}, spec);
+    pub fn spawner(_: Host) run.Spawner {
+        return .{ .ctx = null, .spawn = spawnKernel };
     }
 };

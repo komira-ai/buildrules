@@ -219,11 +219,15 @@ or is checked) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, an
 
 **The runner contract** (`src/sandbox.zig`). A runner is a program given the path of the block's text. It runs with the block's
 directory as its working directory and HOME, an environment of exactly `PATH`, `HOME`, `LC_ALL=C` and `NO_COLOR=1`, standard input
-from `/dev/null`, and in a process group that is killed whole when it ends. It runs in a user, mount and network namespace of its own:
-every mount it can see is read-only but its directory, so it writes nowhere else, and there is no network. Its limits are
+from `/dev/null`, and in a process group that is killed whole when it ends. It writes under its directory and nowhere else (but `/dev/null`), and it has
+no network, held one of two ways, the first the kernel has. With Landlock, which needs no privilege: no_new_privs, a seccomp filter
+that refuses every socket but a unix one (and io_uring), and a Landlock ruleset that grants the rights of writing beneath its directory
+and on `/dev/null`. Without Landlock: a user, mount and network namespace of its own, where every mount it can see is read-only but its directory
+(a host whose AppArmor restricts unprivileged namespaces refuses this way, so a hosted runner takes the first). Its limits are
 `timeout_secs` and 1 MiB of stdout and stderr together; a process it started that still holds its output open keeps the block
-running, so the block is a hang when that lasts past `timeout_secs`. Its uid and gid are the caller's mapped to themselves (a caller's 0
-is 65534), so the exec drops the namespace's capabilities and it cannot undo the mounts. What happened is its class:
+running, so the block is a hang when that lasts past `timeout_secs`. Neither way can be undone by the program: Landlock and the filter
+hold root too, and in a namespace its uid and gid are the caller's mapped to themselves (a caller's 0 is 65534), so the exec drops the
+namespace's capabilities and it cannot undo the mounts. What happened is its class:
 
 | class | what happened |
 |---|---|
@@ -262,7 +266,7 @@ has, in this order: `exit`, `signal`, `no_run` (true), `file`, `reason` (an `ign
 A row fails exactly when it has a `diff`. Exit status: 0 when no row failed and there is no refusal, 1 when one did or there is one, 2
 on bad usage, a file it cannot read, a work directory it cannot make or that holds what it makes, or a report it cannot write.
 
-**Tests.** `sandbox_unit` drives the contract through a fake kernel: the child's every step in order and each one failing, the mounts,
+**Tests.** `sandbox_unit` drives the contract through a fake kernel: the child's every step in order and each one failing, both ways (Landlock and namespaces), the filter's answers, the mounts,
 the environment, and each class. `run_unit` drives a page through a fake spawner, `compare_unit` and `results_unit` the compare and the
 report. `run_integration` (`src/os_test.zig`) runs real blocks with the kernel and a hand-written fixture runner
 (`testdata/fixture_runner.zig`), among them `class_for_each_of_six_results`, `hang_is_not_exit_124`,
