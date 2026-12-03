@@ -499,9 +499,10 @@ test "run: a report that would hold text that is not UTF-8 is not written, exit 
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try runTree(&tmp, run_docs);
-    try tmp.dir.writeFile(.{ .sub_path = "docs/\xff.md", .data = "# X\n" });
-    var host: Host = .{};
-    const got = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/\xff.md", "--work", "w", "--report", "r.json" });
+    // A runner's refusal is quoted in its row as the runner gave it: here bytes that are not UTF-8. (No file of the tree is named so:
+    // a name that is not UTF-8 under the checkout stops buck2's file watcher.)
+    var host: Host = .{ .result = .{ .class = .refused, .refused = "exec: \xff" } };
+    const got = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "w", "--report", "r.json", "--runner", "fixture=fx" });
     try t.expectEqual(@as(u8, 2), got.code);
     try t.expectEqualStrings("docblocks: the report cannot be written: InvalidUtf8\n", got.stdout);
     try absent(tmp.dir, "r.json");
@@ -540,10 +541,9 @@ test "run: every allocation that fails is returned as OutOfMemory, on each outco
     try tmp.dir.writeFile(.{ .sub_path = "bad.toml", .data = "schema = \n" });
     try tmp.dir.writeFile(.{ .sub_path = "v2.toml", .data = "schema = 2\n" });
     try tmp.dir.writeFile(.{ .sub_path = "docs/more.md", .data = "# More\n\n```text\nx\n```\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "docs/\xff.md", .data = "# X\n" });
     try tmp.dir.makePath("used/bin");
     // WORK is a fresh work directory for each run.
-    const cases = [_]struct { args: []const []const u8, stdout: []const u8 = "hi\n", code: u8 }{
+    const cases = [_]struct { args: []const []const u8, stdout: []const u8 = "hi\n", refused: ?[]const u8 = null, code: u8 }{
         .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx", "b=y" }, .code = 0 },
         .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx" }, .stdout = "ho\n", .code = 1 },
         .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/more.md", "--work", "WORK", "--report", "r.json" }, .code = 1 },
@@ -552,7 +552,7 @@ test "run: every allocation that fails is returned as OutOfMemory, on each outco
         .{ .args = &.{"--docs=docs.toml"}, .code = 2 },
         .{ .args = &.{ "--docs", "missing.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json" }, .code = 2 },
         .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "used", "--report", "r.json", "--runner", "fixture=fx" }, .code = 2 },
-        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/\xff.md", "--work", "WORK", "--report", "r.json" }, .code = 2 },
+        .{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx" }, .refused = "exec: \xff", .code = 2 },
     };
     for (cases, 0..) |c, k| {
         var n: usize = 0;
@@ -564,7 +564,7 @@ test "run: every allocation that fails is returned as OutOfMemory, on each outco
             const args = try a.alloc([]const u8, c.args.len);
             for (c.args, args) |x, *y| y.* = if (std.mem.eql(u8, x, "WORK")) work else x;
             const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{"run"}, args });
-            var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = .{ .class = .ran, .exit = 0, .stdout = c.stdout } };
+            var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = if (c.refused) |why| .{ .class = .refused, .refused = why } else .{ .class = .ran, .exit = 0, .stdout = c.stdout } };
             var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = n });
             if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
                 try t.expectEqual(c.code, got.code);
