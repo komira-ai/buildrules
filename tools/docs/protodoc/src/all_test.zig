@@ -8,9 +8,14 @@ test {
     _ = @import("converge_test.zig");
     _ = @import("descriptor_test.zig");
     _ = @import("encode_test.zig");
+    _ = @import("fixture_test.zig");
     _ = @import("pool_test.zig");
+    _ = @import("regex_test.zig");
     _ = @import("render_cases_test.zig");
     _ = @import("render_md_test.zig");
+    _ = @import("schema_test.zig");
     _ = @import("set_test.zig");
+    _ = @import("validator_keywords_test.zig");
+    _ = @import("validator_test.zig");
     _ = @import("wire_test.zig");
 }

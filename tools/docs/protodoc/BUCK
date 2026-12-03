@@ -1,9 +1,10 @@
 # tools/docs/protodoc: the protobuf reference tool (tools/docs/README.md). A FileDescriptorSet decoded with every bound of the wire format
 # checked (src/wire.zig), the part of descriptor.proto it needs (src/descriptor.zig), every full name indexed and every type name resolved
-# (src/pool.zig), the comments of the source code info as page text (src/comments.zig); the Markdown pages of the services (src/render_md.zig)
-# and the program's verbs (src/cli.zig, `check` and `pages`). Zig, built and tested as build actions on linux x86_64; the descriptor sets of
-# the tests are written in code (src/encode_test.zig, src/set_test.zig, src/converge_test.zig), no binary fixture; the one golden page,
-# src/testdata/releases_converge.md, is written by hand.
+# (src/pool.zig), the comments of the source code info as page text (src/comments.zig), the JSON Schema of a message by the canonical proto3
+# JSON mapping (src/schema.zig), the Markdown pages of the services (src/render_md.zig) and the program's verbs (src/cli.zig, `check` and
+# `pages`). Zig, built and tested as build actions on linux x86_64; the descriptor sets of the tests are written in code
+# (src/encode_test.zig, src/set_test.zig, src/fixture_test.zig, src/converge_test.zig), no binary fixture; the golden page
+# src/testdata/releases_converge.md is written by hand.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
@@ -17,19 +18,25 @@ _SRCS = [
     "src/descriptor.zig",
     "src/pool.zig",
     "src/render_md.zig",
+    "src/schema.zig",
     "src/wire.zig",
 ]
 
-# What every test reads besides the library: the hand-written encoder, the sets it builds, the set builders and render helpers of
-# src/render_md_test.zig, and the golden page.
+# What every test reads besides the library: the hand-written encoder and the sets it builds, the set builders and render helpers of
+# src/render_md_test.zig, and the JSON Schema validator (with its pattern matcher) the schema tests check documents and instances with.
 _TEST_KIT = [
     "src/converge_test.zig",
     "src/encode_test.zig",
+    "src/fixture_test.zig",
+    "src/regex_test.zig",
     "src/render_md_test.zig",
     "src/set_test.zig",
+    "src/validator_test.zig",
 ]
 
-_GOLDEN = ["src/testdata/releases_converge.md"]
+# The pinned meta-schema documents (src/testdata/metaschema, read by src/validator_test.zig), the hand-written golden schemas
+# (src/testdata/schema) and the hand-written golden page (src/testdata/releases_converge.md), embedded by the tests.
+_TEST_DATA = glob(["src/testdata/**/*.json"]) + ["src/testdata/releases_converge.md"]
 
 # One test target per file: name -> test file. Each file's header says what its tests prove.
 _TESTS = {
@@ -38,10 +45,15 @@ _TESTS = {
     "converge_set": "src/converge_test.zig",
     "descriptor_unit": "src/descriptor_test.zig",
     "encode_unit": "src/encode_test.zig",
+    "fixture_counts": "src/fixture_test.zig",
     "pool_unit": "src/pool_test.zig",
+    "regex_unit": "src/regex_test.zig",
     "render_cases": "src/render_cases_test.zig",
     "render_unit": "src/render_md_test.zig",
+    "schema_unit": "src/schema_test.zig",
     "set_counts": "src/set_test.zig",
+    "validator_keywords_unit": "src/validator_keywords_test.zig",
+    "validator_unit": "src/validator_test.zig",
     "wire_unit": "src/wire_test.zig",
 }
 
@@ -50,7 +62,7 @@ _TESTS = {
         name = name,
         exec_compatible_with = LINUX_X86_64,
         src = src,
-        imports = _SRCS + [f for f in _TEST_KIT if f != src] + _GOLDEN,
+        imports = _SRCS + [f for f in _TEST_KIT if f != src] + _TEST_DATA,
         zig = _ZIG,
     )
     for name, src in _TESTS.items()
@@ -61,7 +73,7 @@ zig_test(
     name = "all_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/all_test.zig",
-    imports = _SRCS + [f for f in _TESTS.values()] + _GOLDEN,
+    imports = _SRCS + [f for f in _TESTS.values()] + _TEST_DATA,
     zig = _ZIG,
 )
 
@@ -73,11 +85,11 @@ zig_coverage(
 )
 
 # The library, welded to its tests: building it runs every one. Imported as `protodoc`; its root, src/pool.zig, also gives `wire`,
-# `descriptor` and `comments`.
+# `descriptor`, `comments` and `schema`.
 zig_module(
     name = "protodoc",
     src = "src/pool.zig",
-    imports = ["src/comments.zig", "src/descriptor.zig", "src/wire.zig"],
+    imports = ["src/comments.zig", "src/descriptor.zig", "src/schema.zig", "src/wire.zig"],
     unit_tests = [":" + name for name in _TESTS] + [":all_unit", "buildrules//rules/pins:zig_next_version"],
     visibility = ["PUBLIC"],
 )
@@ -99,7 +111,7 @@ zig_test(
     name = "protodoc_driver",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main_test.zig",
-    imports = _SRCS + _TEST_KIT + _GOLDEN,
+    imports = _SRCS + _TEST_KIT + _TEST_DATA,
     exec_tools = {"PROTODOC": ":protodoc_cli"},
     zig = _ZIG,
     visibility = ["//ci:"],
