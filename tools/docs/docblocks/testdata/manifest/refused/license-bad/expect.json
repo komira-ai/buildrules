@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":5,"code":"license-bad","message":"`license` is `Apache 2.0`; a license is SPDX ids joined by `AND`, `OR` or `WITH`, such as `Apache-2.0` or `MIT OR Apache-2.0`"}]}

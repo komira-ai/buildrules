@@ -1,0 +1,14 @@
+# `name` has an upper-case letter.
+schema = 1
+name = "Demo"
+summary = "A demo tool that shows one thing."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start"
+pages = ["docs/index.md"]

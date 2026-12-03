@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs/index.md","line":3,"code":"page-raw-html","message":"raw HTML `<img>`; a page is Markdown, with no HTML but comments, `details`, `summary`, `br` and `kbd`"}]}

@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":17,"code":"skill-name-bad","message":"`skill.name` is `demo_skill`; a skill name is 1 to 64 of a-z, 0-9 and `-`, with no `-` at either end or two in a row"}]}

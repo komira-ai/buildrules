@@ -1,0 +1,26 @@
+# The MCP instructions are over 4096 bytes.
+schema = 1
+name = "demo"
+summary = "A demo tool that shows one thing."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start"
+pages = ["docs/index.md"]
+
+[[binding]]
+name = "demo-cli"
+kind = "command"
+
+[api]
+protos = ["proto/demo.proto"]
+cli = "demo-cli"
+
+[api.mcp]
+server_name = "demo"
+instructions = "docs/mcp.md"
