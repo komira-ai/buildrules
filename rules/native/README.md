@@ -11,6 +11,9 @@ section 12.12 of [docs/contract.md](../../docs/contract.md); the arguments are i
 | `link.bzl` | the archives a program links beyond the unit graph's (a library's deps, each once, a shared one after its last user) and the toolchain.cfg lines for them and for the C++ runtime |
 | `tests/` | the analysis tests of those refusals |
 
+`:<name>[graph]` is the index of the library's C and C++ sources and headers and its `public.syms` (`native_archive` makes it from `graph_srcs`, which the macro fills from `srcs`, `hdrs` and `exported_headers`; the
+rule here forwards it): [rules/graph/README.md](../graph/README.md).
+
 Examples: `examples/native` (zlib, C++, assembly by CPU, dependencies), `examples/mojo/native_library` (a Mojo package that links them through `natives`).
 Held by CI: `ci/native_library.bzl` (what each platform's `select()` chose, flags, provider data), `ci/faulty` (a dependent that includes a header its dependency does
 not export fails to compile).

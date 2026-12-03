@@ -4,6 +4,10 @@
 test {
     _ = @import("block_crc_test.zig");
     _ = @import("buck2_graph_failures_test.zig");
+    _ = @import("capi_abi_test.zig");
+    _ = @import("capi_errors_test.zig");
+    _ = @import("capi_handles_test.zig");
+    _ = @import("capi_scan_test.zig");
     _ = @import("compact_drops_shadowed_test.zig");
     _ = @import("compact_failure_paths_test.zig");
     _ = @import("compact_job_id_test.zig");

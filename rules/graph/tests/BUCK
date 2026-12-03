@@ -1,0 +1,49 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+# The refusals of the `[graph]` checks (rules/graph/checks.bzl), as analysis tests (rules/rust/refusal.bzl): each target exists, and is green, only if the check
+# refused what a build graph could really hold. Make a check accept the input and its target stops existing (analysis fails with "expected a refusal").
+load("//rules:matrix.bzl", "group")
+load("//rules/graph:checks.bzl", "check_graph_command", "check_library_graph")
+load("//rules/rust:refusal.bzl", "accepts", "refuses")
+load(":cases.bzl", "GOOD_COMMAND", "check_is_library", "without")
+
+_ALL = []
+
+_WHO = "//p:lib"
+
+# A library whose rule gives no `[graph]` is refused, with its label, its kind and what it does have.
+_ALL.append(refuses("library_without_graph_is_refused", check_library_graph, [_WHO, "zig_module", []], ["//p:lib", "zig_module", "has no [graph] sub-target"]))
+_ALL.append(refuses("library_with_other_sub_targets_but_no_graph_is_refused", check_library_graph, [_WHO, "native_archive", ["symbols"]], ["//p:lib", '["symbols"]']))
+_ALL.append(accepts("library_with_graph_is_accepted", check_library_graph, [_WHO, "native_archive", ["symbols", "graph"]]))
+
+# Which targets are libraries (`LIBRARY_KINDS`): a rule that is always one, a rule that is one by its attributes, and a rule that is not one. The `refuses` cases
+# state the opposite of what holds, so a table that said otherwise would make them pass and the `accepts` ones fail.
+_ALL.append(accepts("zig_module_is_a_library", check_is_library, [_WHO, "zig_module", {}, True]))
+_ALL.append(accepts("cargo_unit_rlib_in_mode_build_is_a_library", check_is_library, [_WHO, "_cargo_unit", {"crate_type": "rlib", "mode": "build"}, True]))
+_ALL.append(accepts("cargo_unit_proc_macro_in_mode_build_is_a_library", check_is_library, [_WHO, "_cargo_unit", {"crate_type": "proc-macro", "mode": "build"}, True]))
+_ALL.append(accepts("cargo_unit_binary_is_not_a_library", check_is_library, [_WHO, "_cargo_unit", {"crate_type": "bin", "mode": "build"}, False]))
+_ALL.append(accepts("cargo_unit_of_a_build_script_is_not_a_library", check_is_library, [_WHO, "_cargo_unit", {"build_script_name": "build_script_build", "crate_type": "rlib", "mode": "build"}, False]))
+_ALL.append(accepts("cargo_unit_in_mode_lint_is_not_a_library", check_is_library, [_WHO, "_cargo_unit", {"crate_type": "rlib", "mode": "lint"}, False]))
+_ALL.append(accepts("mojo_unit_of_kind_lib_is_a_library", check_is_library, [_WHO, "mojo_unit_rule", {"kind": "lib"}, True]))
+_ALL.append(accepts("mojo_unit_of_kind_test_is_not_a_library", check_is_library, [_WHO, "mojo_unit_rule", {"kind": "test"}, False]))
+_ALL.append(accepts("a_rule_not_in_the_table_is_not_a_library", check_is_library, [_WHO, "zig_exe_rule", {}, False]))
+_ALL.append(refuses("table_that_calls_a_binary_a_library_is_refused", check_is_library, [_WHO, "_cargo_unit", {"crate_type": "bin", "mode": "build"}, True], ["//p:lib", "is not a library"]))
+_ALL.append(refuses("table_that_calls_a_module_not_a_library_is_refused", check_is_library, [_WHO, "zig_module", {}, False], ["//p:lib", "is a library"]))
+
+# The command: the tool, then flags each with one value.
+_ALL.append(accepts("graph_command_with_every_flag_is_accepted", check_graph_command, [_WHO, GOOD_COMMAND]))
+_ALL.append(accepts("graph_command_with_only_the_required_flags_is_accepted", check_graph_command, [_WHO, without(GOOD_COMMAND, ["--src", "--src-tree", "--dep-syms", "--doc-json"])]))
+_ALL.append(refuses("graph_command_with_an_unknown_flag_is_refused", check_graph_command, [_WHO, GOOD_COMMAND + ["--read", "ci/faulty/undeclared_input.txt"]], ["//p:lib", "the flag --read", "is not one of"]))
+_ALL.append(refuses("graph_command_with_a_value_and_no_flag_is_refused", check_graph_command, [_WHO, GOOD_COMMAND + ["ci/faulty/undeclared_input.txt"]], ["//p:lib", "the value ci/faulty/undeclared_input.txt that no flag names"]))
+_ALL.append(refuses("graph_command_without_key_out_is_refused", check_graph_command, [_WHO, without(GOOD_COMMAND, ["--key-out"])], ["//p:lib", "has no --key-out"]))
+_ALL.append(refuses("graph_command_without_indexer_is_refused", check_graph_command, [_WHO, without(GOOD_COMMAND, ["--indexer"])], ["has no --indexer"]))
+_ALL.append(refuses("graph_command_with_a_flag_without_a_value_is_refused", check_graph_command, [_WHO, GOOD_COMMAND[:-1]], ["the flag --key-out without a value"]))
+_ALL.append(refuses("graph_command_with_a_flag_followed_by_a_flag_is_refused", check_graph_command, [_WHO, GOOD_COMMAND + ["--src", "--src-tree", "a=b"]], ["the flag --src without a value"]))
+_ALL.append(refuses("empty_graph_command_is_refused", check_graph_command, [_WHO, []], ["//p:lib", "empty command"]))
+
+group(
+    name = "all",
+    deps = _ALL,
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()
