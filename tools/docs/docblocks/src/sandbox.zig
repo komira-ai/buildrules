@@ -99,6 +99,14 @@ const jeq: u16 = 0x15;
 const jge: u16 = 0x35;
 const ret: u16 = 0x06;
 const deny: u32 = @as(u32, linux.SECCOMP.RET.ERRNO) | @intFromEnum(linux.E.PERM);
+/// The AUDIT_ARCH_* value of this target (linux/audit.h), for the linux platforms the tools are released for. Spelled here: std's
+/// `linux.AUDIT.ARCH` does not compile in the pinned zig (it names an `elf.EM` member that is not there).
+pub const audit_arch: u32 = switch (@import("builtin").cpu.arch) {
+    .x86_64 => 0xc000003e,
+    .aarch64 => 0xc00000b7,
+    else => @compileError("the seccomp filter knows the audit arch of x86_64 and aarch64 only"),
+};
+
 /// seccomp_data: the syscall number at 0, the audit arch at 4, the low word of the first argument at 16 (little-endian).
 const arg0: u32 = if (@import("builtin").cpu.arch.endian() == .little) 16 else 20;
 
@@ -106,7 +114,7 @@ const arg0: u32 = if (@import("builtin").cpu.arch.endian() == .little) 16 else 2
 /// AF_UNIX is EAFNOSUPPORT; anything else is allowed.
 pub const filter = [_]Insn{
     .{ .code = ld_abs, .k = 4 },
-    .{ .code = jeq, .k = @intFromEnum(linux.AUDIT.ARCH.current), .jt = 1 },
+    .{ .code = jeq, .k = audit_arch, .jt = 1 },
     .{ .code = ret, .k = deny },
     .{ .code = ld_abs, .k = 0 },
     .{ .code = jge, .k = 0x40000000, .jf = 1 },

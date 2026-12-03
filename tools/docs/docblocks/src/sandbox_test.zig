@@ -491,7 +491,7 @@ fn verdict(arch: u32, nr: u32, a0: u32) u32 {
 }
 
 test "the filter refuses every socket but a unix one, io_uring, x32 and another arch's calls, and allows the rest" {
-    const arch = @intFromEnum(linux.AUDIT.ARCH.current);
+    const arch = sandbox.audit_arch;
     const socket: u32 = @intFromEnum(linux.SYS.socket);
     const errno: u32 = linux.SECCOMP.RET.ERRNO;
     try t.expectEqual(@as(u32, errno | @intFromEnum(linux.E.AFNOSUPPORT)), verdict(arch, socket, linux.AF.INET));
