@@ -1,0 +1,139 @@
+# graph_index (README.md): the driver every language rule runs to make the [graph] sub-target of a library (the key of what was indexed, the
+# per-file indexes in KGFI form, and the public.syms its dependents read), and `syntactic`, the indexer it runs when the rule names none.
+# Static Zig executables built by the pinned zig behind their unit tests, one build per host so an `exec_dep` works on every execution platform.
+load("@buildrules//rules/core:platform.bzl", "by_os_cpu")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Zig 0.15 code (std.Io, ArrayList.empty): it builds with the pinned zig_next, as kpin and the command line do.
+_ZIG = "buildrules//rules/pins:zig_next"
+_ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
+_TOOLBOX = "buildrules//rules/toolbox:toolbox"
+
+# The library: the key, the formats, the scanners, the indexer and the driver. The two `*_main.zig` files only forward to it.
+_SRCS = [
+    "common.zig",
+    "driver.zig",
+    "indexer.zig",
+    "key.zig",
+    "kgfi.zig",
+    "scan.zig",
+    "scan_c.zig",
+    "scan_mojo.zig",
+    "scan_rust.zig",
+    "scan_zig.zig",
+    "spawn.zig",
+    "symbol_id.zig",
+    "syms.zig",
+]
+
+# The test kit shared by the cases.
+_SUPPORT = ["testkit.zig"]
+
+# One test target per scenario: name -> test file. Each file's header says what its tests prove.
+_TESTS = {
+    "common_helpers": "common_test.zig",
+    "driver_accepts_a_good_indexer": "driver_test.zig",
+    "driver_command_line_refused": "driver_args_test.zig",
+    "driver_errors_propagate": "driver_oom_test.zig",
+    "driver_refuses_a_bad_indexer_result": "driver_refusals_test.zig",
+    "indexer_command_line_refused": "indexer_args_test.zig",
+    "indexer_errors_propagate": "indexer_oom_test.zig",
+    "indexer_writes_the_same_bytes_twice": "indexer_test.zig",
+    "key_follows_its_four_parts": "key_test.zig",
+    "kgfi_and_scip_bytes": "kgfi_test.zig",
+    "public_syms_format": "syms_test.zig",
+    "scan_c_definitions": "scan_c_test.zig",
+    "scan_mojo_definitions": "scan_mojo_test.zig",
+    "scan_rust_definitions": "scan_rust_test.zig",
+    "scan_shared_lexing": "scan_test.zig",
+    "scan_zig_definitions": "scan_zig_test.zig",
+    "spawn_runs_a_program": "spawn_test.zig",
+    "symbol_id_escaping": "symbol_id_test.zig",
+}
+
+[
+    zig_test(
+        name = name,
+        src = src,
+        imports = _SRCS + _SUPPORT,
+        env_tools = {"TOOLBOX": _TOOLBOX} if name == "spawn_runs_a_program" else {},
+        zig = _ZIG,
+    )
+    for name, src in _TESTS.items()
+]
+
+# Every test file in one program (all_test.zig says why): the coverage is measured on it.
+zig_test(
+    name = "all_unit",
+    src = "all_test.zig",
+    imports = _SRCS + _SUPPORT + _TESTS.values(),
+    env_tools = {"TOOLBOX": _TOOLBOX},
+    zig = _ZIG,
+)
+
+# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to: the library's own sources, not the test kit.
+# The two main files are not among them: they only call the library and no test compiles them.
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = ["tools/graph_index/" + f for f in _SRCS],
+)
+
+_UNIT_TESTS = [":" + name for name in _TESTS] + [":all_unit", _ZIG_VERSION]
+
+# The executables, built only when the unit tests passed.
+zig_exe(
+    name = "graph_index",
+    src = "graph_index_main.zig",
+    imports = _SRCS,
+    unit_tests = _UNIT_TESTS,
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+zig_exe(
+    name = "syntactic",
+    src = "syntactic_main.zig",
+    imports = _SRCS,
+    unit_tests = _UNIT_TESTS,
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The same programs for the other hosts, cross-compiled by the one zig (no SDK is needed), behind the same tests.
+_NATIVE = {
+    "linux_aarch64": "aarch64-linux-musl",
+    "macos_arm64": "aarch64-macos",
+}
+
+[
+    zig_exe(
+        name = program + "_" + name,
+        src = program + "_main.zig",
+        imports = _SRCS,
+        target = triple,
+        unit_tests = _UNIT_TESTS,
+        zig = _ZIG,
+        visibility = ["PUBLIC"],
+    )
+    for program in ["graph_index", "syntactic"]
+    for name, triple in _NATIVE.items()
+]
+
+# The program a rule runs as an `exec_dep`, for the host that runs it. An `exec_dep` is configured as the execution platform of the rule that has it,
+# so the select is made on that host: the linux x86_64 build on linux x86_64 and on every platform with no host of its own.
+[
+    alias(
+        name = program + "_for_host",
+        actual = by_os_cpu({
+            "linux_aarch64": ":" + program + "_linux_aarch64",
+            "macos_aarch64": ":" + program + "_macos_arm64",
+            "DEFAULT": ":" + program,
+        }),
+        visibility = ["PUBLIC"],
+    )
+    for program in ["graph_index", "syntactic"]
+]
+
+scrub_files()
