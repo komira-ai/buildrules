@@ -1387,6 +1387,8 @@ group(name = "all", deps = [
     "//tools/docs/docblocks:docblocks",
     "//tools/docs/docblocks:docblocks_driver",
     "//tools/docs/protodoc:protodoc",
+    "//tools/docs/protodoc:protodoc_cli",
+    "//tools/docs/protodoc:protodoc_driver",
     "//tools/stage:stage_linux_aarch64",
     "//tools/stage:stage_macos_arm64",
     "//tools/stage:linux_aarch64_is_aarch64_linux_musl",
