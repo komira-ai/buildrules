@@ -158,6 +158,7 @@ test "list items: markers, widths and empty items" {
         .{ .page = "123456789. a\n===\n", .want = "" }, // nine digits are a marker
         .{ .page = "1234567890. a\n===\n", .want = "h 1 1234567890. a\n" }, // ten are not
         .{ .page = "-a\n===\n", .want = "h 1 -a\n" }, // no space after the marker
+        .{ .page = "-\t[a](b)\n===\n", .want = "l 1 inline_link b\n" }, // a tab after the marker: an item, so no heading
         .{ .page = "1.a\n===\n", .want = "h 1 1.a\n" },
         .{ .page = "12\n===\n", .want = "h 1 12\n" },
         .{ .page = "12x\n===\n", .want = "h 1 12x\n" },
