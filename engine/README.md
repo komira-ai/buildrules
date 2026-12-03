@@ -57,14 +57,14 @@ client
 | `tset` | transitive sets: projections, reductions and traversal orders, stored as a deduplicated graph |
 | `dynamic` | `dynamic_output`, `dynamic_value` and `ArtifactValue`: a second analysis step once the outputs it needs exist |
 | `key` | the target key: a hash of a target's files, rule files, toolchains, config keys and dependency inputs, with a written encoding |
-| `store` | target result records, action records and blobs, read and written through an object store interface; a local directory is one store; and the input tree of a job (`input_tree.zig`): the version 2 tree list (`TSTREE`) of the paths a job reads, made from the folder records (`TSTR`) of a tree, reading only the records on those paths |
+| `store` | target result records, action records and blobs, read and written through an object store interface; a local directory is one store; the folder records (`TSTR`, `tstr.zig`) of a tree, read and written in their canonical form; and the input tree of a job (`input_tree.zig`): the version 2 tree list (`TSTREE`) of the paths a job reads, made from the folder records of a tree, reading only the records on those paths |
 | `job` | the job that builds one target: the stored result for its key if there is one, else analysis, its actions, and its result written |
 | `sandbox` | running one action process with only its declared inputs, read-only, a writable output directory, a clean environment and no network |
 | `fetch` | pinned downloads, checked against their pin before anything is stored |
 | `test` | running a target's test command as an action, and its result record |
 | `query` | the query language over a graph |
 | `graph_use` | re-evaluating only the packages that edited files touch, over the stored graph of the trunk |
-| `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm |
+| `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm; and the capture of a working tree (`capture.zig`): its files, links and directories stored as file blobs and folder records, only what the store lacks, named by the digest of the root's record (the tree T a build reads), leaving out what RULES.toml's `ignore` and the tree's `.gitignore` files name (`ignore.zig`), with a cache of the digests of the files it read (`digest_cache.zig`) |
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
 nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`
