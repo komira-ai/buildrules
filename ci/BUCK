@@ -1067,6 +1067,7 @@ _PACKAGES = [
     "//rules/zig:scrub_files",
     "//third_party/aws-lc:scrub_files",
     "//third_party/cmark-gfm:scrub_files",
+    "//third_party/tree_vectors:scrub_files",
     "//rules:scrub_files",
     "//site:scrub_files",
     "//starlark/conformance:scrub_files",
