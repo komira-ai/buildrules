@@ -1,0 +1,4 @@
+# The tests of app/buck2_interpreter_for_build/src/interpreter/globspec.rs (facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5)
+# that cases.tsv does not carry, tab-separated: the test, and why. cases_test.zig checks that no test is in both files.
+test	reason
+test_glob_prefix	longest_common_glob_prefix is the binary-search shortcut of resolve_glob for listings of 100 files or more: it changes no result, and glob.zig scans the listing instead

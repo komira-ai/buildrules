@@ -9,6 +9,12 @@
 //!
 //! Exempt: a path below engine/store/ or engine/client/ whose next part is `farm` or starts with `farm.` or `farm_` (the directory
 //! engine/client/farm/, or the files engine/client/farm.zig and engine/client/farm_test.zig beside it). `farmer` is not exempt.
+//!
+//! It holds a second rule, of the same shape: the engine reads files only through engine/tree (engine/README.md). A Zig file of engine/
+//! that is not a test (its name does not end in `_test.zig`) and is not engine/tree/dir_tree.zig, the tree that is a directory, may not
+//! name the parts of the standard library that reach the operating system's files: a member `fs`, `posix` or `os` after a `.`, of `std`
+//! or of any name for it (`std.fs`, `s.posix` with `const s = @import("std")`, `@import("std").os`), or `std.c`, each ending at a
+//! character that cannot continue a name: `disk_members`, `disk_words`. A test reads its data from disk, so tests are exempt.
 const std = @import("std");
 const t = std.testing;
 
@@ -34,8 +40,20 @@ pub const protocol_words = [_][]const u8{
     "BatchReadBlobs",
 };
 
+/// The members of the standard library that reach the operating system's files, named after a `.`.
+pub const disk_members = [_][]const u8{ "fs", "posix", "os" };
+
+/// The names of the standard library that reach the operating system's files, as whole names.
+pub const disk_words = [_][]const u8{"std.c"};
+
+/// The one file of engine/, outside its tests, that may name them: the tree that is a directory.
+pub const disk_file = "engine/tree/dir_tree.zig";
+
+/// What a hit is: a service of the farm, a word of the protocol, or a call that reaches the disk around engine/tree.
+pub const Kind = enum { service, protocol, disk };
+
 /// One word found: the file (its path from the repository root), the 1-based line and the word as the list spells it.
-pub const Hit = struct { path: []const u8, line: usize, word: []const u8, service: bool };
+pub const Hit = struct { path: []const u8, line: usize, word: []const u8, kind: Kind };
 
 /// Whether `path` may name the farm: see the module comment.
 pub fn exempt(path: []const u8) bool {
@@ -61,15 +79,53 @@ fn holdsWord(line: []const u8, word: []const u8) bool {
     return false;
 }
 
-/// Appends to `hits` every word of the two lists on every line of `text`, unless `path` is exempt. A word is named once per line.
+/// Whether the disk rule reads `path`: a Zig file of engine/ that is neither a test nor engine/tree/dir_tree.zig.
+pub fn diskRuled(path: []const u8) bool {
+    return std.mem.startsWith(u8, path, "engine/") and std.mem.endsWith(u8, path, ".zig") and !std.mem.endsWith(u8, path, "_test.zig") and
+        !std.mem.eql(u8, path, disk_file);
+}
+
+/// A character that may continue a Zig name.
+fn isNameChar(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_';
+}
+
+/// Whether `line` holds `.member` with no character of a name just after it.
+fn holdsMember(line: []const u8, member: []const u8) bool {
+    var from: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, line, from, '.')) |dot| : (from = dot + 1) {
+        const end = dot + 1 + member.len;
+        if (end <= line.len and std.mem.eql(u8, line[dot + 1 .. end], member) and (end == line.len or !isNameChar(line[end]))) return true;
+    }
+    return false;
+}
+
+/// Whether `line` holds `name` with no character of a name just before or just after it.
+fn holdsName(line: []const u8, name: []const u8) bool {
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, line, from, name)) |at| : (from = at + 1) {
+        const end = at + name.len;
+        if ((at == 0 or !isNameChar(line[at - 1])) and (end == line.len or !isNameChar(line[end]))) return true;
+    }
+    return false;
+}
+
+/// Appends to `hits` every word of the lists on every line of `text`, unless `path` is exempt from a list. A word is named once per line.
 pub fn scan(hits: *std.ArrayList(Hit), path: []const u8, text: []const u8) !void {
-    if (exempt(path)) return;
+    const farm = !exempt(path);
+    const disk = diskRuled(path);
     var lines = std.mem.splitScalar(u8, text, '\n');
     var n: usize = 0;
     while (lines.next()) |line| {
         n += 1;
-        for (service_words) |w| if (std.ascii.indexOfIgnoreCase(line, w) != null) try hits.append(.{ .path = path, .line = n, .word = w, .service = true });
-        for (protocol_words) |w| if (holdsWord(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .service = false });
+        if (farm) {
+            for (service_words) |w| if (std.ascii.indexOfIgnoreCase(line, w) != null) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .service });
+            for (protocol_words) |w| if (holdsWord(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .protocol });
+        }
+        if (disk) {
+            for (disk_members) |w| if (holdsMember(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .disk });
+            for (disk_words) |w| if (holdsName(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .disk });
+        }
     }
 }
 
@@ -78,8 +134,13 @@ pub fn report(a: std.mem.Allocator, hits: []const Hit) ![]const u8 {
     var out = std.ArrayList(u8).init(a);
     for (hits, 0..) |h, i| {
         if (i != 0) try out.append('\n');
-        const what = if (h.service) "a service of the farm" else "a word of the remote build protocol";
-        try out.writer().print("{s}:{d}: names `{s}` ({s}); only engine/store/farm and engine/client/farm may (engine/README.md)", .{ h.path, h.line, h.word, what });
+        switch (h.kind) {
+            .disk => try out.writer().print("{s}:{d}: names `{s}`, which reaches the operating system's files; the engine reads files through engine/tree, and only {s} may (engine/README.md)", .{ h.path, h.line, h.word, disk_file }),
+            .service, .protocol => {
+                const what = if (h.kind == .service) "a service of the farm" else "a word of the remote build protocol";
+                try out.writer().print("{s}:{d}: names `{s}` ({s}); only engine/store/farm and engine/client/farm may (engine/README.md)", .{ h.path, h.line, h.word, what });
+            },
+        }
     }
     return out.items;
 }
@@ -169,6 +230,51 @@ test "a path that only resembles a farm directory is not exempt" {
     );
 }
 
+test "a Zig file of engine/ that names a part of the standard library reaching files is named with its line" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const text =
+        \\const std = @import("std");
+        \\const posix = std.posix;
+        \\fn f(d: std.fs.Dir) void {}
+        \\const s = @import("std");
+        \\const x = s.os.linux.getpid; const y = @import("std").fs; const z = std.c.read;
+    ;
+    try t.expectEqualStrings(
+        "engine/rule/rule.zig:2: names `posix`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:3: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:5: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:5: names `os`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig may (engine/README.md)\n" ++
+            "engine/rule/rule.zig:5: names `std.c`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig may (engine/README.md)",
+        try reportOf(a, "engine/rule/rule.zig", text),
+    );
+    // The same text in the tree's own file of engine/tree is a hit too: only dir_tree.zig is exempt.
+    try t.expect((try reportOf(a, "engine/tree/glob.zig", text)).len != 0);
+}
+
+test "the disk rule leaves tests, dir_tree.zig and files that are not Zig alone, and a longer name is not a hit" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const text = "const f = std.fs.cwd(); const p = std.posix; const c = std.c;\n";
+    for ([_][]const u8{ "engine/tree/dir_tree.zig", "engine/tree/dir_tree_test.zig", "engine/toml/corpus_test.zig", "engine/tree/BUCK", "engine/README.md", "tools/x/x.zig" }) |path| {
+        try t.expectEqualStrings("", try reportOf(a, path, text));
+    }
+    try t.expect(diskRuled("engine/labels/glob.zig"));
+    try t.expect(!diskRuled("engine/tree/dir_tree.zig"));
+    try t.expectEqualStrings("", try reportOf(a, "engine/key/key.zig", "x.fsync(); t.os_version; std.crypto; std.cx; my_std.c2; .fs_x; posix; fs.x\n"));
+    // A name found once inside a longer name and once whole is a hit.
+    try t.expectEqualStrings(
+        "engine/key/key.zig:1: names `std.c`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig may (engine/README.md)",
+        try reportOf(a, "engine/key/key.zig", "std.cx std.c"),
+    );
+    try t.expectEqualStrings(
+        "engine/key/key.zig:1: names `fs`, which reaches the operating system's files; the engine reads files through engine/tree, and only engine/tree/dir_tree.zig may (engine/README.md)",
+        try reportOf(a, "engine/key/key.zig", "a.fsx b.fs"),
+    );
+}
+
 test "the real tree names the farm nowhere outside the two farm directories" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
@@ -188,7 +294,11 @@ test "the real tree names the farm nowhere outside the two farm directories" {
     }
     try t.expectEqualStrings("", try report(a, hits.items));
     // The tree is the whole of engine/: its own files and every module's.
-    for ([_][]const u8{ "engine/README.md", "engine/BUCK", "engine/toml/toml.zig", "engine/client/BUCK" }) |want| {
+    // engine/tree/dir_tree.zig names the files of the operating system, and passes only because it is the one file that may.
+    var moved = std.ArrayList(Hit).init(a);
+    try scan(&moved, "engine/tree/tree.zig", try dir.readFileAlloc(a, "tree/dir_tree.zig", 16 << 20));
+    try t.expect(moved.items.len != 0);
+    for ([_][]const u8{ "engine/README.md", "engine/BUCK", "engine/toml/toml.zig", "engine/client/BUCK", "engine/tree/dir_tree.zig" }) |want| {
         const found = for (read.items) |p| {
             if (std.mem.eql(u8, p, want)) break true;
         } else false;
