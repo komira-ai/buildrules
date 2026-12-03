@@ -1,4 +1,4 @@
-//! The prelude of this repository's RULES.toml, mounted from upstream the way the local runner mounts it: the archive of facebook/buck2 at
+//! The prelude of this repository's RULES.toml, mounted from upstream as a directory of this machine: the archive of facebook/buck2 at
 //! the pinned commit, unpacked by the build (engine/rules_toml/BUCK), is read from the tests' data directory (BUILDRULES_TEST_WORK) as a
 //! `DirTree` of its `prelude/`, checked by an `ExternalTree` and recorded. A load of `@prelude//:rules.bzl`, the file a BUCK file loads
 //! the rules from, reads it; a load of a file the prelude does not have names it. engine/rules_toml/upstream_test.zig computes the same

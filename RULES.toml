@@ -1,5 +1,5 @@
 # The cells of this repository, as the build engine reads them (engine/, docs/rules-toml.md). It holds what the engine reads today: the root
-# cell, and Buck2's prelude as an external cell, carried unchanged and fetched by its pin (docs/prelude-pin.md). buck2 reads .buckconfig.
+# cell, and Buck2's prelude as an external cell, carried unchanged, pinned by commit and tree digest (docs/prelude-pin.md). buck2 reads .buckconfig.
 
 [cells]
 buildrules = "."

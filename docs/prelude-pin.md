@@ -1,7 +1,8 @@
 # Moving the prelude pin
 
 The build engine loads Buck2's own prelude, unchanged. The prelude is not in this repository. It is the directory `prelude/` of
-facebook/buck2 at one commit, an external cell of `RULES.toml`, and the engine fetches it by its pin.
+facebook/buck2 at one commit, an external cell of `RULES.toml`. The build fetches GitHub's archive of that commit by its pin, as an input of
+the tests that check it; no command of the engine fetches it yet.
 
 The prelude and the buck2 program move together. The commit of the prelude is the commit of the buck2 release that `tools/buck2` pins:
 `buck2 --version` prints it after the date (`buck2 2026-09-14-6507dd157a6f81a810c48583edf1758dd0c337c5` for the release of 2026-09-15).
@@ -33,9 +34,10 @@ Do these steps in a scratch directory, not in the repository. The archive and it
    with the command of docs/rules-toml.md ("The digest of an external cell's tree"). Check that the directory has no symlink
    (`find . -type l` prints nothing): the engine refuses a tree with one.
 5. Put the commit and the digest in `[external_cells.prelude]` of `RULES.toml`.
-6. Change the commit in the other places that name the Buck2 commit the engine follows: `git grep <old commit>` lists them
-   (`engine/labels/labels.zig`, `engine/tree/glob.zig` and `engine/tree/cases.tsv` today, each with the upstream source it follows). Read the
-   upstream change between the two commits for each of them before you change the commit.
+6. Change the commit in every other place that names it: `git grep <old commit>` lists them all. They include the engine's sources and tests
+   that follow Buck2 at that commit (`engine/labels`, `engine/tree/glob.zig`, `engine/tree/cases.tsv`) and the documents that name the
+   release (`graphstore/docs/build-graph-tables.md`). For a source that follows upstream behaviour, read the upstream change between the two
+   commits before you change the commit.
 
 ## What to run again
 
@@ -43,8 +45,8 @@ The pull request check builds and runs all of these. A pin that does not match f
 
 - `//engine/rules_toml:tests`: the archive is of the pinned commit, and the digest of its `prelude/`, computed by the test with the
   standard library's directory walk, is `sha256`.
-- `//engine/tree:tests`: the prelude mounted from the archive as the local runner mounts it (a directory of this machine, checked
-  by `ExternalTree`), and `load("@prelude//:rules.bzl", ...)` read from it.
+- `//engine/tree:tests`: the archive's `prelude/` read as a directory of this machine (`DirTree`), checked by `ExternalTree`, and
+  `load("@prelude//:rules.bzl", ...)` read from it.
 - The tests that compare the engine with Buck2 at the commit of step 6: `//engine/labels:tests` (labels, patterns and load strings) and
   `//engine/tree:tests` (Buck2's glob cases in `cases.tsv`).
 - The Starlark conformance suites (`//starlark/conformance:tests`, `//starlark/conformance:run_goldens`) have their own pins
