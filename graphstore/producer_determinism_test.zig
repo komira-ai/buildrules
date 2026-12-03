@@ -1,7 +1,7 @@
 //! producer_is_deterministic: the producer writes the same bytes for the same inputs. Two runs of a base and a delta on it write the same
 //! objects under the same keys; an input whose targets and attributes (the members of every JSON object) come in another order writes the
-//! same tables; an input whose lists come in another order writes the same `targets`, `edges`, `edges_rev` and `files` (sets) and other node
-//! rows in `attrs` (a list's order is part of an attribute's value). Red if a table or the manifest depends on time, on a hash map's order or
+//! same tables; an input whose lists come in another order writes the same `targets`, `edges`, `edges_rev` and `files` (sets), and in
+//! `attrs` other node rows for exactly the targets with an ordered list (a list's order is part of an attribute's value). Red if a table or the manifest depends on time, on a hash map's order or
 //! on the order of the members of the uquery output's objects.
 const std = @import("std");
 const mf = @import("manifest.zig");
@@ -116,6 +116,6 @@ test "producer_is_deterministic: the order of a list changes the `attrs` table a
         try t.expectEqualSlices(u8, p.key, q.key);
         if (!std.mem.eql(u8, p.value, q.value)) differ += 1;
     }
-    // Every target of the input with a list of two or more items not read the same backwards.
+    // The node rows of the six targets whose dependencies or attribute lists hold two or more items that read differently backwards.
     try t.expectEqual(@as(usize, 6), differ);
 }

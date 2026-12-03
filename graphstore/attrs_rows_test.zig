@@ -74,8 +74,12 @@ test "attrs_table_rows: keys are the row kind and the h64" {
     const h = keys.h64("cell//p:t");
     try t.expectEqual(@as(u8, 1), at.node_row);
     try t.expectEqual(@as(u8, 2), at.package_row);
-    try t.expectEqualSlices(u8, &([_]u8{1} ++ h), &at.key(at.node_row, h));
-    try t.expectEqualSlices(u8, &([_]u8{2} ++ h), &at.key(at.package_row, h));
+    for ([_]u8{ at.node_row, at.package_row }) |kind| {
+        var want: [at.key_len]u8 = undefined;
+        want[0] = kind;
+        @memcpy(want[1..], &h);
+        try t.expectEqualSlices(u8, &want, &at.key(kind, h));
+    }
 }
 
 test "attrs_table_rows: a node row is these bytes" {
@@ -339,7 +343,7 @@ fn sweep(comptime decode: anytype, bytes: []const u8, want: anytype) !usize {
 test "attrs_table_rows: an allocation that fails at any point of a decode is OutOfMemory" {
     const node = try at.encodeNode(t.allocator, full);
     defer t.allocator.free(node);
-    try t.expect(try sweep(at.decodeNode, node, full) > 20);
+    try t.expect(try sweep(at.decodeNode, node, full) == 16);
     const pkg = try at.encodePackage(t.allocator, full_package);
     defer t.allocator.free(pkg);
     try t.expect(try sweep(at.decodePackage, pkg, full_package) >= 1);

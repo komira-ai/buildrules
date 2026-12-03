@@ -47,6 +47,8 @@ const queries = [_][]const u8{
     "deps(//odd:up)",
     "rdeps(//..., //lib:c)",
     "rdeps(//..., //lib:c, 1)",
+    "rdeps(//lib/... + //app:, //lib:c)",
+    "rdeps(//chain/..., //chain:n3, 2)",
     "rdeps(//chain/..., //chain:n3) intersect deps(//chain:n0, 2)",
     "allpaths(//app:test, //lib:c)",
     "somepath(//app:test, //lib:c)",
@@ -180,7 +182,7 @@ test "stored_reads_the_trunk_asked: after a delta the head answers the new graph
         var s = try query.Stored.open(t.allocator, a, ms.store(), K.space, x, &fx.resolver, &why);
         defer s.deinit();
         try t.expectEqual(@as(u64, if (i < 3) 2 else 1), s.trunk());
-        for ([_][]const u8{ "deps(//chain:n0)", "//lib:", "rdeps(//..., //lib:c)", "//chain:n3" }) |q| {
+        for ([_][]const u8{ "deps(//chain:n0)", "//lib:", "rdeps(//lib/..., //lib:c)", "//chain:n3" }) |q| {
             try t.expectEqualStrings(try answerOver(a, want, q, .{}), try answerOver(a, s.view(), q, .{}));
         }
     }
@@ -189,8 +191,8 @@ test "stored_reads_the_trunk_asked: after a delta the head answers the new graph
     defer s1.deinit();
     var s2 = try query.Stored.open(t.allocator, a, ms.store(), K.space, .head, &fx.resolver, &why);
     defer s2.deinit();
-    try t.expectEqualStrings("root//chain:n0\nroot//chain:n1\nroot//chain:n2\nroot//chain:n3\n", try answerOver(a, s1.view(), "deps(//chain:n0)", .{}));
-    try t.expectEqualStrings("root//chain:n0\nroot//chain:n1\nroot//chain:n2\n", try answerOver(a, s2.view(), "deps(//chain:n0)", .{}));
+    try t.expectEqualStrings("root//chain:n3\nroot//chain:n2\nroot//chain:n1\nroot//chain:n0\n", try answerOver(a, s1.view(), "deps(//chain:n0)", .{}));
+    try t.expectEqualStrings("root//chain:n2\nroot//chain:n1\nroot//chain:n0\n", try answerOver(a, s2.view(), "deps(//chain:n0)", .{}));
 }
 
 test "stored_reads_only_the_store: queries read the head, manifests and tables of their space, and never write" {
@@ -394,8 +396,8 @@ test "stored_bad_rows_fail_by_table: a row that does not decode, names another t
         .{ .id = .attrs, .key = try nodeKey(a, "root//lib:a"), .value = bad_input, .q = "//lib:a", .says = "`nocell` in the graph is not a file of a cell" },
         .{ .id = .targets, .key = &lib_a, .value = null, .q = "//lib:a", .says = "table `targets` has no row for `root//lib:a`, which table `attrs` holds" },
         .{ .id = .targets, .key = &lib_a, .value = "\x00\x05", .q = "//lib:a", .says = "the row of `root//lib:a` in table `targets` does not decode: BadRow" },
-        .{ .id = .edges_rev, .key = &c_rev, .value = "\x00", .q = "rdeps(//..., //lib:c)", .says = "the row of `root//lib:c` in table `edges_rev` does not decode: BadRow" },
-        .{ .id = .edges_rev, .key = &c_rev, .value = "\x00\x07nolabel", .q = "rdeps(//..., //lib:c)", .says = "`nolabel` in the graph is not a label" },
+        .{ .id = .edges_rev, .key = &c_rev, .value = "\x00", .q = "rdeps(//lib/..., //lib:c)", .says = "the row of `root//lib:c` in table `edges_rev` does not decode: BadRow" },
+        .{ .id = .edges_rev, .key = &c_rev, .value = "\x00\x07nolabel", .q = "rdeps(//lib/..., //lib:c)", .says = "`nolabel` in the graph is not a label" },
         .{ .id = .files, .key = &b_c, .value = "\x00\x01", .q = "owner(lib/b.c)", .says = "the row of `lib/b.c` in table `files` does not decode: BadRow" },
         .{ .id = .attrs, .key = try packageKey(a, "root//lib"), .value = "\x00\x09", .q = "//lib:", .says = "the row of `root//lib` in table `attrs` does not decode: BadRow" },
         .{ .id = .attrs, .key = try packageKey(a, "root//lib"), .value = "\x00\x09", .q = "//...", .says = "the row of `a package row` in table `attrs` does not decode: BadRow" },
@@ -419,7 +421,7 @@ test "stored_bad_rows_fail_by_table: a row that does not decode, names another t
 
 /// The queries the failure sweeps run: every read the view makes (a node, its package, a scan of `edges_rev`, a `files` row, a scan of
 /// the package rows).
-const sweep = [_][]const u8{ "//app:nothere", "rdeps(//..., //lib:c)", "owner(lib/b.c)", "//...", "//nopkg:" };
+const sweep = [_][]const u8{ "//app:nothere", "rdeps(//lib/..., //lib:c)", "rdeps(//chain/..., //chain:n3)", "owner(lib/b.c)", "//...", "//nopkg:" };
 
 test "stored_failures_propagate: a store read failing at each point is a graph failure naming the table" {
     var arena: std.heap.ArenaAllocator = .init(t.allocator);

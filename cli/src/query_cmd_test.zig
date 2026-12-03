@@ -99,7 +99,7 @@ const Front = struct {
         var writer = conn.stream.writer(&wbuf);
         const w = &writer.interface;
         var srv = std.http.Server.init(reader.interface(), w);
-        var req = try srv.receiveHead();
+        const req = try srv.receiveHead();
         f.mutex.lock();
         f.requests += 1;
         f.auth_len = null;

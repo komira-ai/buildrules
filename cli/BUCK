@@ -31,8 +31,8 @@ zig_module(
 # committed form of a Mojo unit graph (rules/mojo/tools/graph_norm.zig), which `buildrules mojo sync` writes and the `:table` check of the rules compares.
 _DEPS = [
     ":buildrules_version",
-    "//graphstore:buck2_graph",
     "//engine/query:query",
+    "//graphstore:buck2_graph",
     "//rules/mojo:mojo_graph_norm",
 ]
 

@@ -339,6 +339,7 @@ test "command_store: a read of the store that fails is reported with its error" 
     _ = try populate(&ms, &fx.packages);
     ms.fail_at = 1;
     try expectRun(&ms, "deps", &.{ "//lib:a", "--cell", "root" }, command.exit_fail, "", "buildrules: deps: cannot read the graph of main: InjectedStoreFailure\n");
+    ms.fail_at = ms.reads + 1;
     try expectRun(&ms, "deps", &.{ "//lib:a", "--cell", "root", "--space", "x" }, command.exit_fail, "", "buildrules: deps: cannot read the graph of x: InjectedStoreFailure\n");
 }
 

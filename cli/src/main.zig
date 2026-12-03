@@ -34,7 +34,7 @@ pub const usage_text =
     \\  npm     `npm sync [PATH...]` / `npm check [PATH...]`: package.json and package-lock.json to the generated
     \\          table (buildrules.lock.bzl) and glue (buildrules.bzl) of an npm_package; check is offline
     \\  check   offline: exit 1 unless the generated files still match cargo's files (and, for Mojo packages, mopm's files)
-    \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (targets, edges, edges_rev, files)
+    \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (attrs, targets, edges, edges_rev, files)
     \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers;
     \\          `graph compact`: merge one level of a graph store's tables into the next (for the compaction job, not for people)
     \\  deps     TARGET and every target it depends on, from a graph store (`graph from-buck2`'s tables)
