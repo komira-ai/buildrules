@@ -11,9 +11,8 @@ engine_module(
         "recording.zig",
     ],
     test_srcs = [
-        # Buck2's glob cases, transcribed by hand, and the upstream tests not carried; cases_test.zig reads both.
+        # Buck2's glob cases, transcribed by hand; cases_test.zig reads them.
         "cases.tsv",
-        "cases_excluded.tsv",
         "cases_test.zig",
         "dir_tree_test.zig",
         "glob_test.zig",

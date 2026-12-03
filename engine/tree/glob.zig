@@ -21,7 +21,8 @@
 //!   is matched exactly);
 //! - there is no escape character: `[*]` is a literal `*`.
 //!
-//! A path is a match when an include matches it and no exclude does. The result is the matching files, as paths relative to the
+//! A path is a match when an include matches it and no exclude does; from 100 files on, Buck2 matches only the files that start, byte for
+//! byte and case-sensitively, with the includes' common literal prefix (`commonPrefix`), and so does glob(). The result is the matching files, as paths relative to the
 //! package, sorted byte for byte. A pattern is refused with Buck2's message: by the crate (class `pattern`: `***`, a `**` that is not a
 //! whole part, a `[` that no `]` closes), then for `//` (`double_slash`), a leading `/` (`leading_slash`), a trailing `/`
 //! (`trailing_slash`), a `..` part (`dot_dot`) or a `.` part (`dot`); an exact include that is not a forward relative path (absolute,
@@ -55,8 +56,13 @@ pub const Package = struct {
 pub fn glob(a: Allocator, pkg: Package, include: []const []const u8, exclude: []const []const u8, allow_empty: bool, failure: *Failure) Error![]const []const u8 {
     const spec = try Spec.compile(a, include, exclude, failure);
     const files = try listFiles(a, pkg, failure);
+    // Buck2's resolve_glob: from 100 files on, only the files that start with the includes' common prefix, compared byte for byte and
+    // case-sensitively, are matched. A shortcut in Buck2, but it changes answers (`src/**/*` never answers `SRC/foo` there), so it is kept.
+    const prefix = commonPrefix(include);
+    const shortcut = files.len >= 100 and prefix.len != 0;
     var out: std.ArrayList([]const u8) = .empty;
     for (files) |f| {
+        if (shortcut and !std.mem.startsWith(u8, f, prefix)) continue;
         if (spec.matches(f)) try out.append(a, f);
     }
     if (out.items.len == 0 and !allow_empty) {
@@ -82,9 +88,11 @@ pub fn listFiles(a: Allocator, pkg: Package, failure: *Failure) Error![]const []
     var dirs: std.ArrayList([]const u8) = .empty;
     try dirs.append(a, "");
     while (dirs.pop()) |dir| {
-        const entries = try pkg.tree.list(a, try cat(a, pkg.dir, dir), failure);
-        if (dir.len != 0 and holdsBuildFile(entries, pkg.build_files)) continue;
-        for (entries) |e| {
+        const listed = try pkg.tree.list(a, try cat(a, pkg.dir, dir), failure);
+        // As Buck2's read_dir: a name that is not UTF-8 fails the listing, then ignored paths and other cells' roots leave it, and only
+        // then is the directory a subpackage if what is left holds a build file.
+        var entries: std.ArrayList(Entry) = .empty;
+        for (listed) |e| {
             const path = try cat(a, dir, e.name);
             if (!std.unicode.utf8ValidateSlice(e.name)) {
                 const full = try cat(a, pkg.dir, path);
@@ -94,8 +102,10 @@ pub fn listFiles(a: Allocator, pkg: Package, failure: *Failure) Error![]const []
                 const full = try cat(a, pkg.dir, path);
                 if (c.ignored(full) != null or !std.mem.eql(u8, c.locate(full).cell, cell)) continue;
             }
-            try (if (e.kind == .directory) &dirs else &files).append(a, path);
+            try entries.append(a, .{ .path = path, .name = e.name, .directory = e.kind == .directory });
         }
+        if (dir.len != 0 and holdsBuildFile(entries.items, pkg.build_files)) continue;
+        for (entries.items) |e| try (if (e.directory) &dirs else &files).append(a, e.path);
     }
     std.mem.sort([]const u8, files.items, {}, lessThan);
     return files.items;
@@ -105,13 +115,48 @@ fn lessThan(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
-fn holdsBuildFile(entries: []const module.Entry, names: []const []const u8) bool {
+/// An entry of a listed directory that the package keeps: its path relative to the package, its name, and whether it is a directory.
+const Entry = struct { path: []const u8, name: []const u8, directory: bool };
+
+fn holdsBuildFile(entries: []const Entry, names: []const []const u8) bool {
     for (names) |name| {
         for (entries) |e| {
             if (std.mem.eql(u8, e.name, name)) return true;
         }
     }
     return false;
+}
+
+/// Buck2's `longest_common_glob_prefix` of the includes: the text before the first of `*[]?` in the first include, cut to what every
+/// include starts with. Kept as Buck2 writes it, which counts the first cut in bytes and the second in characters: when the first
+/// include has fewer characters than that count, the prefix is the whole first include (`é*` gives `é*`).
+pub fn commonPrefix(include: []const []const u8) []const u8 {
+    if (include.len == 0) return "";
+    const first = include[0];
+    var len = std.mem.indexOfAny(u8, first, "*[]?") orelse first.len;
+    for (include) |p| {
+        if (len == 0) break;
+        // How many characters, up to `len`, `p` and `first` share from the start.
+        var same: usize = 0;
+        var i: usize = 0;
+        var j: usize = 0;
+        while (same < len and i < p.len and j < first.len) : (same += 1) {
+            const x = decode(p, i);
+            const y = decode(first, j);
+            if (x.c != y.c) break;
+            i = x.next;
+            j = y.next;
+        }
+        len = @min(len, same);
+    }
+    // The byte where the `len`-th character of `first` starts; the whole of `first` when it has no such character.
+    var at: usize = 0;
+    var n: usize = 0;
+    while (at < first.len) : (n += 1) {
+        if (n == len) return first[0..at];
+        at = decode(first, at).next;
+    }
+    return first;
 }
 
 /// `x/y`, or the one that is not empty.
@@ -136,6 +181,8 @@ pub const Spec = struct {
             if (std.mem.indexOfScalar(u8, p, '*') != null) {
                 try patterns.append(a, try Pattern.compile(a, p, failure));
             } else {
+                // A Starlark string is UTF-8; one that is not cannot name a file of the listing, which is.
+                if (!std.unicode.utf8ValidateSlice(p)) return fail(a, failure, .pattern, p, &.{ "`", p, "` is not UTF-8" });
                 if (!isForwardRelative(p)) {
                     return fail(a, failure, .exact_not_forward, p, &.{ "Exact pattern must be valid forward relative path: `", p, "` (this pattern cannot match anything)" });
                 }

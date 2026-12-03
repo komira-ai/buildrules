@@ -214,6 +214,49 @@ test "glob: a name that is not UTF-8 fails with its path, as Buck2's listing doe
     try t.expectEqualStrings("failed pattern \xff*: `\xff*` is not UTF-8", try run(a, memPackage(&mem), &.{"\xff*"}, &.{}, true));
 }
 
+test "glob: from 100 files on, only files starting with the includes' common prefix byte for byte are matched, as in Buck2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var small = try tree.MemTree.init(a);
+    var large = try tree.MemTree.init(a);
+    for ([_][]const u8{ "pkg/SRC/foo", "pkg/src/bar", "pkg/\u{e9}x" }) |p| {
+        try small.addFile(p, "");
+        try large.addFile(p, "");
+    }
+    // 97 more: 100 files.
+    for (0..97) |n| try large.addFile(try std.fmt.allocPrint(a, "pkg/fill/f{d}", .{n}), "");
+    // The prefix `src/` is compared case-sensitively, though the pattern matches either case.
+    try t.expectEqualStrings("SRC/foo src/bar", try run(a, memPackage(&small), &.{"src/**/*"}, &.{}, true));
+    try t.expectEqualStrings("src/bar", try run(a, memPackage(&large), &.{"src/**/*"}, &.{}, true));
+    // Buck2 cuts `\u{e9}*` after 2 characters, counted from a byte offset: the prefix is the whole pattern, which no file starts with.
+    try t.expectEqualStrings("\u{e9}x", try run(a, memPackage(&small), &.{"\u{e9}*"}, &.{}, true));
+    try t.expectEqualStrings("", try run(a, memPackage(&large), &.{"\u{e9}*"}, &.{}, true));
+    // An include starting with a wildcard has no prefix: every file is matched.
+    try t.expectEqualStrings("SRC/foo src/bar", try run(a, memPackage(&large), &.{"*/*"}, &.{"fill/*"}, true));
+}
+
+test "glob: an ignored build file does not make a subpackage, and a name that is not UTF-8 in a subpackage still fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var mem = try tree.MemTree.init(a);
+    for ([_][]const u8{ "pkg/a.c", "pkg/sub/BUCK", "pkg/sub/x.c", "pkg/inner/BUCK", "pkg/inner/y.c" }) |p| try mem.addFile(p, "");
+    var lf: labels.Failure = .{};
+    const resolver: labels.Resolver = .{
+        .root = "root",
+        .cells = &.{.{ .name = "root", .path = "" }},
+        .aliases = &.{},
+        .ignore = try labels.glob.compile(a, &.{"pkg/sub/BUCK"}, &lf),
+    };
+    var pkg = memPackage(&mem);
+    pkg.cells = &resolver;
+    try t.expectEqualStrings("a.c sub/x.c", try run(a, pkg, &.{"**"}, &.{}, true));
+    try mem.addFile("pkg/inner/bad\xff", "");
+    try t.expectEqualStrings("failed not_utf8 pkg/inner/bad\xff: `pkg/inner/bad\xff`: a name in the package that is not UTF-8", try run(a, pkg, &.{"**"}, &.{}, true));
+    try t.expectEqualStrings("failed pattern a\xff: `a\xff` is not UTF-8", try run(a, pkg, &.{"a\xff"}, &.{}, true));
+}
+
 /// Whether `pattern` (an include) matches `path`.
 fn matches(a: Allocator, pattern: []const u8, path: []const u8) !bool {
     var f: tree.Failure = .{};

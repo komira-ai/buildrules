@@ -14,7 +14,9 @@
 //! that is not a test (its name does not end in `_test.zig`) and is not engine/tree/dir_tree.zig, the tree that is a directory, may not
 //! name the parts of the standard library that reach the operating system's files: a member `fs`, `posix` or `os` after a `.`, of `std`
 //! or of any name for it (`std.fs`, `s.posix` with `const s = @import("std")`, `@import("std").os`), or `std.c`, each ending at a
-//! character that cannot continue a name: `disk_members`, `disk_words`. A test reads its data from disk, so tests are exempt.
+//! character that cannot continue a name: `disk_members`, `disk_words`. A test reads its data from disk, so tests are exempt. The rule
+//! reads text, a line at a time: `std.c` is found only as that text (not `s.c` for an alias `s`), and a name split over two lines is
+//! not found.
 const std = @import("std");
 const t = std.testing;
 

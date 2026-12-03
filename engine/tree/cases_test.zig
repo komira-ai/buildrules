@@ -1,6 +1,5 @@
 //! Buck2's glob cases (cases.tsv), each row run through glob(): a `match` row over a package holding its one path, a `resolve` row over a
-//! package holding its files, an `error` row compiled. cases_excluded.tsv names the upstream tests not carried, and none of them is in
-//! cases.tsv.
+//! package holding its files, an `error` row compiled, a `prefix` row through `commonPrefix`.
 
 const std = @import("std");
 const tree = @import("tree.zig");
@@ -8,7 +7,6 @@ const t = std.testing;
 const Allocator = std.mem.Allocator;
 
 const table = @embedFile("cases.tsv");
-const excluded = @embedFile("cases_excluded.tsv");
 
 /// The rows of a table: its lines that are not comments, the header left out.
 fn rows(a: Allocator, text: []const u8) ![]const []const []const u8 {
@@ -55,7 +53,7 @@ test "cases: every row of Buck2's glob cases answers as Buck2 does" {
     defer arena.deinit();
     const a = arena.allocator();
     const all = try rows(a, table);
-    try t.expectEqual(@as(usize, 49), all.len);
+    try t.expectEqual(@as(usize, 56), all.len);
     for (all) |row| {
         try t.expectEqual(@as(usize, 6), row.len);
         const include = try items(a, row[2]);
@@ -66,6 +64,9 @@ test "cases: every row of Buck2's glob cases answers as Buck2 does" {
             got = if ((try globOver(a, &.{row[4]}, include, exclude)).len != 0) "yes" else "no";
         } else if (std.mem.eql(u8, row[1], "resolve")) {
             got = try globOver(a, try items(a, row[4]), include, exclude);
+        } else if (std.mem.eql(u8, row[1], "prefix")) {
+            got = tree.glob.commonPrefix(include);
+            if (std.mem.eql(u8, want, "-")) want = "";
         } else {
             try t.expectEqualStrings("error", row[1]);
             got = try globOver(a, &.{}, include, exclude);
@@ -75,19 +76,5 @@ test "cases: every row of Buck2's glob cases answers as Buck2 does" {
             std.debug.print("row: {s} {s} include `{s}` exclude `{s}` subject `{s}`\n", .{ row[0], row[1], row[2], row[3], row[4] });
             return e;
         };
-    }
-}
-
-test "cases: no upstream test is both carried and excluded, and each exclusion gives its reason" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const carried = try rows(a, table);
-    const left = try rows(a, excluded);
-    try t.expect(left.len != 0);
-    for (left) |x| {
-        try t.expectEqual(@as(usize, 2), x.len);
-        try t.expect(x[1].len != 0);
-        for (carried) |row| try t.expect(!std.mem.eql(u8, row[0], x[0]));
     }
 }

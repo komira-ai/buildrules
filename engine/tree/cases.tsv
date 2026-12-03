@@ -1,12 +1,13 @@
 # Buck2's glob cases, transcribed by hand: the tests of app/buck2_interpreter_for_build/src/interpreter/globspec.rs at facebook/buck2
 # commit 6507dd157a6f81a810c48583edf1758dd0c337c5, one row per assertion. tests/core/interpreter holds no glob() case at that commit; the
-# glob() cases are these. cases_test.zig runs each row; cases_excluded.tsv lists the tests of the file not carried here, with the reason.
+# glob() cases are these. cases_test.zig runs each row; every test of the file is carried.
 #
 # Columns, tab-separated: the upstream test, the kind, the includes, the excludes, the subject, the expectation. A list is its items
 # separated by one space; `-` is the empty list (and the subject of an `error` row).
 #   match    the subject is one path; the expectation `yes` or `no`: whether glob() of a package holding it answers it.
 #   resolve  the subject is the files of a package; the expectation the files glob() answers, in order.
 #   error    the expectation is the class (tree.zig `Class`) of the failure: upstream asserts only that the pattern is refused.
+#   prefix   the expectation is the common prefix of the includes glob() uses from 100 files on (glob.zig `commonPrefix`), `-` when empty.
 test	kind	include	exclude	subject	expect
 test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	abcxyz	yes
 test_glob_match	match	abc* **/*.java */*/*.txt unglobbed excluded/unglobbed	excluded/**/*	abcsomething	yes
@@ -57,3 +58,10 @@ test_double_slash_in_pattern	error	a//**	-	-	double_slash
 test_double_slash_in_pattern	error	a/*//b	-	-	double_slash
 test_trailing_slash_in_pattern	error	a/	-	-	exact_not_forward
 test_trailing_slash_in_pattern	error	a/*/	-	-	trailing_slash
+test_glob_prefix	prefix	a/1 a/2	-	-	a/
+test_glob_prefix	prefix	a/1 b/1	-	-	-
+test_glob_prefix	prefix	a/**/*.h a/**/*.c	-	-	a/
+test_glob_prefix	prefix	a/in/*.h a/**/*.c	-	-	a/
+test_glob_prefix	prefix	a/foo a/?	-	-	a/
+test_glob_prefix	prefix	f/[ab]/* f/[abc]/*	-	-	f/
+test_glob_prefix	prefix	̆ ̇	-	-	-
