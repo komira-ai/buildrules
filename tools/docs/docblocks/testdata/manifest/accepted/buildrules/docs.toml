@@ -1,0 +1,29 @@
+# The manifest of the docs of the buildrules repository, as a test fixture of docblocks.
+schema = 1
+name = "buildrules"
+summary = "Build rules and the engine behind them."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/how.md"
+
+[pages]
+roots = ["docs", "engine"]
+
+[[section]]
+name = "Start here"
+pages = ["docs/how.md", "docs/why.md"]
+note = "Read these two pages first."
+
+[[section]]
+name = "Rules"
+pages = ["docs/pins.md", "docs/contract.md", "docs/rules-toml.md"]
+blocks = "run"
+
+[[section]]
+name = "Engine"
+pages = ["engine/README.md"]
+blocks = "text"
+
+[[section]]
+name = "Project"
+pages = ["docs/cxx_defects.md"]

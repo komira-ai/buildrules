@@ -1,0 +1,1 @@
+fence-no-run-unsupported.md:3:fence-no-run-unsupported: ```shell blocks cannot be checked without running; no_run is not theirs

@@ -1,0 +1,40 @@
+# The manifest of the docs of the query-engine repository, as a test fixture of docblocks.
+schema = 1
+name = "query-engine"
+summary = "An open-source SQL query engine."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Overview"
+pages = ["docs/index.md", "docs/architecture.md"]
+
+[[section]]
+name = "Tutorials"
+pages = ["docs/getting-started.md", "docs/guides/run-queries.md"]
+blocks = "run"
+runner = { sh = "shell" }
+note = "Every page here has a command to run."
+
+[[section]]
+name = "Design"
+pages = ["docs/design/planner.md", "docs/design/storage.md"]
+
+[[section]]
+name = "Operations"
+pages = ["docs/ci.md", "docs/releases.md"]
+
+[skill]
+name = "query-engine"
+use_when = "The task is to run SQL queries with this engine."
+text = "docs/skill.md"
+include = ["docs/getting-started.md"]
+mcp = false
+
+[[binding]]
+name = "shell"
+kind = "command"

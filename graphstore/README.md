@@ -6,11 +6,17 @@ format, byte by byte, with a worked example and every difference from LevelDB: [
 
 The graph of a space in an object store is built on it: an immutable manifest per trunk that lists the tables a reader at that trunk reads,
 newest first, a head pointer that names the newest trunk, and a reader that answers point reads and scans from the store alone
-([docs/manifest-and-head.md](docs/manifest-and-head.md)).
+([docs/manifest-and-head.md](docs/manifest-and-head.md)). Leveled compaction merges the tables of one level into the next and writes a
+manifest for the same trunk that names them, deleting nothing ([docs/compaction.md](docs/compaction.md)).
 
-The modules are `//graphstore:table` (`table.zig`) and `//graphstore:graph` (`graph.zig`, which re-exports `table`); they depend on the Zig
-standard library only. A program in another language, such as Mojo, reads a graph through the C ABI of the reader: `graphstore.h` and the
-shared library `//graphstore:libgraphstore` (`capi.zig`, `handles.zig`; [docs/capi.md](docs/capi.md) gives each function's ownership rule).
+A repository's build graph is kept in it as four tables, `targets`, `edges`, `edges_rev` and `files`, whose first producer reads Buck2's graph
+of one commit and whose verifier compares them with Buck2's own answers ([docs/build-graph-tables.md](docs/build-graph-tables.md)).
+
+The modules are `//graphstore:table` (`table.zig`), `//graphstore:graph` (`graph.zig`, which re-exports `table`) and
+`//graphstore:buck2_graph` (`buck2_graph.zig`, the build graph tables and the `buildrules graph` command, which re-exports `graph`); they
+depend on the Zig standard library only.
+A program in another language, such as Mojo, reads a graph through the C ABI of the reader: `graphstore.h` and the shared library
+`//graphstore:libgraphstore` (`capi.zig`, `handles.zig`; [docs/capi.md](docs/capi.md) gives each function's ownership rule).
 
 | file | what |
 |---|---|
@@ -22,6 +28,12 @@ shared library `//graphstore:libgraphstore` (`capi.zig`, `handles.zig`; [docs/ca
 | `manifest.zig` | the manifest: canonical JSON (`encode`, `decode`), its rules (`check`), its key `graph/<space>/m/<sha256>` (`put`, `read`, which refuses bytes that do not hash to the key) |
 | `head.zig` | the head pointer `graph/<space>/head`: `read`, `advance` (one trunk forward, compare-and-set), `HeadCache` (2 seconds unless set) |
 | `reader.zig` | `GraphReader`: `open` at the head, a cached head or a manifest digest; `get` and `scan` over a table name's layers, newest first, tombstones hiding older rows |
+| `compact.zig` | leveled compaction ([docs/compaction.md](docs/compaction.md)): `plan` (pure: the trigger and the tables that go in), `jobText` and `jobId`, `run` (the merge, output tables written create-only), `replacementTables`, the result object, `compact` (all of it for one manifest) and `jobSpec` (the job, as a value) |
+| `graph_tables.zig` | the build graph tables' keys and value bytes: `edgeKey`, `encodeTarget`/`decodeTarget`, `encodeEdge`/`decodeEdge`, `encodeFile`/`decodeFile`, the extension-to-language table, `dump` |
+| `from_buck2.zig` | the producer: `build` (a uquery output and a checkout to sorted rows; `HashCollision` on two names with one h64), `writeBase`, `writeDelta` (changed rows and tombstones on a base manifest) |
+| `verify.zig` | the verifier: Buck2's multi-query answers (`parseAnswers`) against deps, rdeps and owner read from the tables (`verify`), on a fixed `sample` |
+| `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
+| `bulk.zig` | `Bulk`: an arena that hands every allocation to its child (so a test that fails the child's n-th allocation fails the code's n-th) |
 | `capi.zig` | the C ABI (`graphstore.h`): store opens, `gs_open_head`, `gs_open_at_digest`, `gs_get`, `gs_scan`, `gs_scan_next`, `gs_close`; codes with fixed numbers; views owned by handles |
 | `handles.zig` | the handle table of the C ABI: a handle names a slot, its generation and the kind of object, so a closed handle is refused and never followed |
 
@@ -59,7 +71,7 @@ const v = try r.get("deps", &graph.table.keys.be64(7)); // null: no row, or a to
 
 ## Tests
 
-Each scenario is a test target of its own; building `//graphstore:table` runs the format's, `//graphstore:graph` the graph's. `:all_unit` is every file in one program, the one the
+Each scenario is a test target of its own; building `//graphstore:table` runs the format's, `//graphstore:graph` the graph's, `//graphstore:buck2_graph` the build graph tables'. `:all_unit` is every file in one program, the one the
 coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is measured on.
 
 | target | what it proves |
@@ -88,6 +100,20 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:dir_store_operations` | the directory store's four operations, its key refusals, and its file system failures |
 | `:http_store_against_fake_front` | the HTTP store against an S3 front on loopback: signed requests, ranges, create-only puts, refusals by name |
 | `:graph_errors_propagate` | a write, allocation or store failure at each point reaches the caller as that error |
+| `:producer_is_deterministic` | the same uquery output and checkout give the same tables and manifest bytes, whatever the order of the JSON object |
+| `:deps_rdeps_owner_match_uquery` | deps, rdeps and owner read from the tables equal Buck2's answers for the pinned input, at a base and through a delta; a missing reverse edge, a swapped edge and a wrong owner are each found |
+| `:delta_layered_equals_scratch` | a base plus a delta reads as a base built from scratch at the later trunk; a delta with no change writes no table; from and to the empty graph |
+| `:removed_target_has_tombstone_and_reads_missing` | a target gone at the later trunk has tombstones in all four tables and reads as missing there, and as present at the base |
+| `:unknown_uquery_attribute_ignored` | attributes that hold no source path of the target change no byte of the tables; a new one that does adds the path |
+| `:h64_collision_fails_the_write` | two labels, or two paths, with one h64 fail with `HashCollision`, naming both |
+| `:uquery_refusals` | uquery output the producer cannot read is refused by name, with what it refused |
+| `:graph_table_rows` | the exact bytes of each row, the refusal of an unknown version or a cut row, labels, source paths and the state of a path in the checkout |
+| `:graph_command` | the command's output, usage errors and failures, a fake Buck2 for `check`, and the real runner against busybox |
+| `:graph_compact_command` | `graph compact`'s output for a compaction that runs, one reused and one with no trigger; the head as the default manifest; every usage error by name; a library failure by its name |
+| `:buck2_graph_errors_propagate` | an allocation, store or writer failure at each point of the producer and the verifier reaches the caller as that error |
+
+The compaction's tests (building `//graphstore:graph` runs them too) are listed, with what each proves, in
+[docs/compaction.md](docs/compaction.md#tests).
 
 The C ABI's (`//graphstore:libgraphstore` is built behind the first four; the last two compile a C program against `graphstore.h` and the
 built library with `zig cc` and run it, so they are targets of their own that //ci:all builds):

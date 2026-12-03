@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":17,"code":"binding-missing","message":"the binding `demo-cli` is not given to docblocks (`--bind demo-cli=command`)"}]}

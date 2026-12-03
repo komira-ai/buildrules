@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The commands of docblocks (main.zig): their flags, the files they write, what they print and their exit status.
 //!
-//!     docblocks manifest
+//!     docblocks manifest --docs <docs.toml> --report <file> [--page <file>...] [--bind <name>=<kind>...]
+//!         Holds docs.toml to the pages (manifest.zig), writes the report to --report and prints its lines. With no refusal it also
+//!         writes the marker `<file>.sha256`: the sha256 of the inputs in hex and a newline; with one, it removes a marker left there.
+//!         --page and --bind may each be given any number of times, and each takes one value or more (up to the next `--` flag); a page,
+//!         or the name of a binding, given twice is bad usage. --docs and each --page are relative paths of the tree. A run that exits 2
+//!         before the report is written (bad usage, a file it cannot read) writes and removes nothing.
 //!     docblocks links
 //!     docblocks run
 //!         Not implemented yet: each prints so and exits 2.
@@ -9,23 +14,27 @@
 //!         Writes to --report the report (report.zig) of one fixed refusal, `selftest_refusal`, prints it as
 //!         `<file>:<line>:<code>: <message>` and exits 1: the report path end to end, for the tests of the tool.
 //!
-//! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused.
+//! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once (but --page and --bind of
+//! manifest), and any other is refused.
 //! Everything goes to stdout.
-//! Exit status: 0 when the report holds no refusal; 1 when it holds one; 2 on bad usage, a verb not implemented yet, or a report that
-//! cannot be written.
+//! Exit status: 0 when the report holds no refusal; 1 when it holds one; 2 on bad usage, a verb not implemented yet, a file given that
+//! cannot be read, or a report or marker that cannot be written or removed.
 //!
 //! `flags` is ported from the argument parser of the README examples tool of the project this repository grew out of
 //! (tools/build/readme_examples/cli.zig there, Apache-2.0, as this file is): the same grammar, with its allocations returned as
-//! `error.OutOfMemory` instead of a panic, and without the optional flags no verb here has.
+//! `error.OutOfMemory` instead of a panic, and without the optional flags no verb here has. `manifestFlags` is this file's own: the flags
+//! of manifest, two of which repeat.
 
 const std = @import("std");
 const report = @import("report.zig");
+const manifest = @import("manifest.zig");
+const schema = @import("schema.zig");
 const Allocator = std.mem.Allocator;
 
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docblocks manifest\n" ++
+const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
     "       docblocks links\n" ++
     "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n";
@@ -114,7 +123,116 @@ fn notImplemented(alloc: Allocator, verb: []const u8) Allocator.Error!Outcome {
 pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
     if (argv.len < 2) return usage(alloc, "no verb");
     const verb = argv[1];
-    if (std.mem.eql(u8, verb, "manifest") or std.mem.eql(u8, verb, "links") or std.mem.eql(u8, verb, "run")) return notImplemented(alloc, verb);
+    if (std.mem.eql(u8, verb, "manifest")) return manifestVerb(alloc, dir, argv);
+    if (std.mem.eql(u8, verb, "links") or std.mem.eql(u8, verb, "run")) return notImplemented(alloc, verb);
     if (std.mem.eql(u8, verb, "selftest-refuse")) return selftestRefuse(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
+}
+
+const ManifestArgs = struct {
+    docs: []const u8,
+    report: []const u8,
+    pages: []const []const u8,
+    binds: []const manifest.Bind,
+};
+
+const ManifestFlags = union(enum) { args: ManifestArgs, refused: Outcome };
+
+fn refused(alloc: Allocator, why: Allocator.Error![]u8) Allocator.Error!ManifestFlags {
+    return .{ .refused = try usage(alloc, try why) };
+}
+
+fn pathBefore(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
+/// The first value of the sorted `values` that is there twice, or null.
+fn repeated(values: []const []const u8) ?[]const u8 {
+    for (values[@min(1, values.len)..], 1..) |v, k| {
+        if (std.mem.eql(u8, v, values[k - 1])) return v;
+    }
+    return null;
+}
+
+fn bindBefore(_: void, a: manifest.Bind, b: manifest.Bind) bool {
+    return std.mem.lessThan(u8, a.name, b.name);
+}
+
+/// The flags of `manifest`: --docs and --report once each, --page and --bind any number of times, each with one value or more.
+fn manifestFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!ManifestFlags {
+    var docs: ?[]const u8 = null;
+    var out: ?[]const u8 = null;
+    var pages: std.ArrayList([]const u8) = .empty;
+    var binds: std.ArrayList(manifest.Bind) = .empty;
+    var i: usize = 2;
+    while (i < argv.len) {
+        const a = argv[i];
+        i += 1;
+        if (!std.mem.startsWith(u8, a, "--")) return refused(alloc, std.fmt.allocPrint(alloc, "unknown flag {s}", .{a}));
+        var name = a;
+        var values: std.ArrayList([]const u8) = .empty;
+        if (std.mem.indexOfScalar(u8, a, '=')) |eq| {
+            name = a[0..eq];
+            try values.append(alloc, a[eq + 1 ..]);
+        } else {
+            while (i < argv.len and !std.mem.startsWith(u8, argv[i], "--")) : (i += 1) try values.append(alloc, argv[i]);
+        }
+        if (values.items.len == 0) return refused(alloc, std.fmt.allocPrint(alloc, "{s} needs a value", .{name}));
+        if (std.mem.eql(u8, name, "--docs") or std.mem.eql(u8, name, "--report")) {
+            const slot = if (std.mem.eql(u8, name, "--docs")) &docs else &out;
+            if (slot.* != null) return refused(alloc, std.fmt.allocPrint(alloc, "{s} given twice", .{name}));
+            if (values.items.len != 1 or values.items[0].len == 0) return refused(alloc, std.fmt.allocPrint(alloc, "{s} takes one value, not empty", .{name}));
+            slot.* = values.items[0];
+        } else if (std.mem.eql(u8, name, "--page")) {
+            for (values.items) |v| {
+                if (!schema.pathOk(v)) return refused(alloc, std.fmt.allocPrint(alloc, "--page {s} is not a relative path of the tree", .{v}));
+                try pages.append(alloc, v);
+            }
+        } else if (std.mem.eql(u8, name, "--bind")) {
+            for (values.items) |v| {
+                const eq = std.mem.indexOfScalar(u8, v, '=') orelse v.len;
+                if (eq == 0 or eq + 1 >= v.len) return refused(alloc, std.fmt.allocPrint(alloc, "--bind {s} is not NAME=KIND", .{v}));
+                try binds.append(alloc, .{ .name = v[0..eq], .kind = v[eq + 1 ..] });
+            }
+        } else {
+            return refused(alloc, std.fmt.allocPrint(alloc, "unknown flag {s}", .{name}));
+        }
+    }
+    const d = docs orelse return refused(alloc, std.fmt.allocPrint(alloc, "--docs is required", .{}));
+    if (!schema.pathOk(d)) return refused(alloc, std.fmt.allocPrint(alloc, "--docs {s} is not a relative path of the tree", .{d}));
+    const r = out orelse return refused(alloc, std.fmt.allocPrint(alloc, "--report is required", .{}));
+    std.mem.sort([]const u8, pages.items, {}, pathBefore);
+    std.mem.sort(manifest.Bind, binds.items, {}, bindBefore);
+    const names = try alloc.alloc([]const u8, binds.items.len);
+    for (binds.items, names) |b, *n| n.* = b.name;
+    const twice: ?[2][]const u8 = if (repeated(pages.items)) |p| .{ "--page", p } else if (repeated(names)) |n| .{ "--bind", n } else null;
+    if (twice) |x| return refused(alloc, std.fmt.allocPrint(alloc, "{s} {s} given twice", .{ x[0], x[1] }));
+    return .{ .args = .{ .docs = d, .report = r, .pages = pages.items, .binds = binds.items } };
+}
+
+fn manifestVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const args = switch (try manifestFlags(alloc, argv)) {
+        .args => |x| x,
+        .refused => |o| return o,
+    };
+    const checked = switch (try manifest.run(alloc, dir, .{ .docs = args.docs, .pages = args.pages, .binds = args.binds })) {
+        .checked => |c| c,
+        .unreadable => |why| return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docblocks: ", why, "\n" }) },
+    };
+    const marker = try std.mem.concat(alloc, u8, &.{ args.report, ".sha256" });
+    var got = try writeReport(alloc, dir, args.report, checked.refusals);
+    if (got.code == 0) {
+        var line: [65]u8 = undefined;
+        line[0..64].* = std.fmt.bytesToHex(checked.digest, .lower);
+        line[64] = '\n';
+        dir.writeFile(.{ .sub_path = marker, .data = &line }) catch |e| {
+            return .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "docblocks: cannot write {s}: {s}\n", .{ marker, @errorName(e) }) };
+        };
+    } else {
+        dir.deleteFile(marker) catch |e| switch (e) {
+            error.FileNotFound => {},
+            else => got = .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "docblocks: cannot remove {s}: {s}\n", .{ marker, @errorName(e) }) },
+        };
+    }
+    return got;
 }

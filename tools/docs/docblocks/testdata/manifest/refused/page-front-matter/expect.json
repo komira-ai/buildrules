@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs/index.md","line":1,"code":"page-front-matter","message":"the page starts with front matter (`---`); what a page says about itself is in docs.toml"}]}

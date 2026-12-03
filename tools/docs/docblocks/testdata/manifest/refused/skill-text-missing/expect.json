@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":19,"code":"skill-text-missing","message":"`skill.text` names `docs/skill.md`, which is not a page of the tree"}]}

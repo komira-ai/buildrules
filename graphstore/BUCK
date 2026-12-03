@@ -8,6 +8,7 @@ load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_shared_library", "zig_
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _SRCS = [
+    "compact.zig",
     "head.zig",
     "http_store.zig",
     "keys.zig",
@@ -18,6 +19,15 @@ _SRCS = [
     "table.zig",
 ]
 
+# The build graph tables from Buck2's graph (docs/build-graph-tables.md): their layouts, the producer, the verifier and the command.
+_BUCK2_SRCS = [
+    "bulk.zig",
+    "from_buck2.zig",
+    "graph_cmd.zig",
+    "graph_tables.zig",
+    "verify.zig",
+]
+
 # The C ABI over the graph reader (docs/capi.md): the root of the shared library and its handle table.
 _CAPI_SRCS = [
     "capi.zig",
@@ -26,14 +36,17 @@ _CAPI_SRCS = [
 
 # What the tests read besides the library: the shared test kits, the golden fixtures, the C header and the documents (their worked examples).
 _TEST_INPUTS = [
+    "buck2_testkit.zig",
     "capi_testkit.zig",
+    "compact_testkit.zig",
     "docs/capi.md",
+    "docs/compaction.md",
     "docs/manifest-and-head.md",
     "docs/table-format.md",
     "graph_testkit.zig",
     "graphstore.h",
     "testkit.zig",
-] + glob(["testdata/*.tbl"])
+] + glob(["testdata/*.tbl"]) + glob(["testdata/buck2/*.json"])
 
 # One test target per scenario: name -> test file. Each file's header says what its tests prove. The table format's:
 _TESTS = {
@@ -67,6 +80,35 @@ _GRAPH_TESTS = {
     "unknown_field_ignored_unknown_version_refused": "manifest_compat_test.zig",
 }
 
+# The compaction's (compact.zig, docs/compaction.md):
+_COMPACT_TESTS = {
+    "compaction_drops_shadowed_row_when_no_trunk_needs_it": "compact_drops_shadowed_test.zig",
+    "compaction_errors_propagate": "compact_failure_paths_test.zig",
+    "compaction_keeps_row_visible_to_retained_trunk": "compact_keeps_retained_test.zig",
+    "job_id_is_digest_of_input_list": "compact_job_id_test.zig",
+    "job_spec_has_id_argv_and_input_tables": "compact_job_spec_test.zig",
+    "leveled_levels_stay_non_overlapping": "compact_levels_test.zig",
+    "plan_triggers_by_count": "compact_plan_test.zig",
+    "read_during_merge_equals_read_after_cut": "compact_read_during_merge_test.zig",
+    "tombstone_survives_until_bottom_level": "compact_tombstone_test.zig",
+    "two_compactors_same_input_same_bytes": "compact_two_compactors_test.zig",
+}
+
+# The build graph tables' (producer, verifier, command):
+_BUCK2_TESTS = {
+    "buck2_graph_errors_propagate": "buck2_graph_failures_test.zig",
+    "delta_layered_equals_scratch": "delta_layered_test.zig",
+    "deps_rdeps_owner_match_uquery": "verify_match_test.zig",
+    "graph_command": "graph_cmd_test.zig",
+    "graph_compact_command": "graph_compact_cmd_test.zig",
+    "graph_table_rows": "graph_rows_test.zig",
+    "h64_collision_fails_the_write": "hash_collision_test.zig",
+    "producer_is_deterministic": "producer_determinism_test.zig",
+    "removed_target_has_tombstone_and_reads_missing": "removed_target_test.zig",
+    "unknown_uquery_attribute_ignored": "unknown_attribute_test.zig",
+    "uquery_refusals": "uquery_refusals_test.zig",
+}
+
 # The C ABI's, run in the test program (docs/capi.md):
 _CAPI_TESTS = {
     "abi_version_symbol_changes_refused_by_reader": "capi_abi_test.zig",
@@ -87,10 +129,10 @@ _CAPI_C_TESTS = {
         name = name,
         exec_compatible_with = LINUX_X86_64,
         src = src,
-        imports = _SRCS + _CAPI_SRCS + _TEST_INPUTS,
+        imports = _SRCS + _BUCK2_SRCS + _CAPI_SRCS + _TEST_INPUTS,
         zig = "buildrules//rules/pins:zig_next",
     )
-    for name, src in dict(_TESTS, **dict(_GRAPH_TESTS, **_CAPI_TESTS)).items()
+    for name, src in dict(_TESTS, **dict(_GRAPH_TESTS, **dict(_COMPACT_TESTS, **dict(_BUCK2_TESTS, **_CAPI_TESTS)))).items()
 ]
 
 [
@@ -112,15 +154,15 @@ zig_test(
     name = "all_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "all_test.zig",
-    imports = _SRCS + _CAPI_SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values() + _CAPI_TESTS.values(),
+    imports = _SRCS + _BUCK2_SRCS + _CAPI_SRCS + _TEST_INPUTS + _TESTS.values() + _GRAPH_TESTS.values() + _COMPACT_TESTS.values() + _BUCK2_TESTS.values() + _CAPI_TESTS.values(),
     zig = "buildrules//rules/pins:zig_next",
 )
 
 # The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to: the library's own sources, not the test kits.
-# graph.zig is not among them: it only re-exports the other files and holds no code.
+# graph.zig and buck2_graph.zig are not among them: they only re-export the other files and hold no code.
 zig_coverage(
     test_targets = [":all_unit"],
-    expect = ["graphstore/" + f for f in _SRCS + _CAPI_SRCS],
+    expect = ["graphstore/" + f for f in _SRCS + _BUCK2_SRCS + _CAPI_SRCS],
 )
 
 # The table library, welded to its tests: building it runs every scenario of the format.
@@ -132,13 +174,29 @@ zig_module(
     visibility = ["PUBLIC"],
 )
 
-# The graph library (it re-exports `table`, so a user of both has one copy of the format), welded to its tests.
+# The graph library (it re-exports `table`, so a user of both has one copy of the format) and its compaction, welded to their tests.
 zig_module(
     name = "graph",
     src = "graph.zig",
     imports = _SRCS,
-    unit_tests = [":" + name for name in _GRAPH_TESTS] + [":all_unit"],
+    unit_tests = [":" + name for name in _GRAPH_TESTS] + [":" + name for name in _COMPACT_TESTS] + [":all_unit"],
     visibility = ["PUBLIC"],
+)
+
+# The build graph tables from Buck2's graph and the `buildrules graph` command (it re-exports `graph`), welded to their tests.
+zig_module(
+    name = "buck2_graph",
+    src = "buck2_graph.zig",
+    imports = _SRCS + _BUCK2_SRCS + ["graph.zig"],
+    unit_tests = [":" + name for name in _BUCK2_TESTS] + [":all_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against the command's usage text.
+export_file(
+    name = "graph_cmd.zig",
+    src = "graph_cmd.zig",
+    visibility = ["//site:"],
 )
 
 # The C ABI as a shared library (docs/capi.md, declared by graphstore.h), welded to the C ABI's unit tests. Linux x86_64 with the glibc floor

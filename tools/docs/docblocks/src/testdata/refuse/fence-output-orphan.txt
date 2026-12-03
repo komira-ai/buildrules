@@ -1,0 +1,8 @@
+fence-output-orphan.md:3:fence-output-orphan: an output fence follows the code block it belongs to; no code block is just before this one
+fence-output-orphan.md:13:fence-output-orphan: an output fence follows the code block it belongs to; no code block is just before this one
+fence-output-orphan.md:21:fence-output-orphan: the block at line 17 does not run: its language is only shown
+fence-output-orphan.md:29:fence-output-orphan: the block at line 25 does not run: it is no_run
+fence-output-orphan.md:37:fence-output-orphan: the block at line 33 does not run: it is ignored
+fence-output-orphan.md:45:fence-output-orphan: the block at line 41 does not run: it is written to a file
+fence-output-orphan.md:57:fence-output-orphan: the block at line 49 has its stdout at line 53 already
+fence-output-orphan.md:61:fence-output-orphan: the output fence at line 57 has no block, so neither has this one

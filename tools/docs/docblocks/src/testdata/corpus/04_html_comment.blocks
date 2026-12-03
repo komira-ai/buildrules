@@ -1,0 +1,4 @@
+fence 9 sh
+|echo shown
+fence 14 sh
+|echo also shown

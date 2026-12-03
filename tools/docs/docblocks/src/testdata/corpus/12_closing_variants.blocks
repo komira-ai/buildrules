@@ -1,0 +1,10 @@
+fence 3 sh
+|a
+fence 8 sh
+|b
+fence 12 sh
+|c
+|``` not a close
+fence 17
+|d
+|```

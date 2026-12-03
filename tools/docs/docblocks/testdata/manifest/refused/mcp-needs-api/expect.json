@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":20,"code":"mcp-needs-api","message":"`skill.mcp` is true; an MCP server is made from `[api]` `protos` and `cli`, and docs.toml has not both"}]}
