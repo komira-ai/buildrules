@@ -21,6 +21,13 @@ _SRCS = [
     "text.zig",
 ]
 
+# The pattern matcher as a module: `starlark run` gives it to asserts.star as `matches` (../cmd/harness.zig).
+zig_module(
+    name = "conformance_regex",
+    src = "regex.zig",
+    visibility = ["//starlark/cmd:"],
+)
+
 # The fixture interpreters the tests run as processes: the stub (every chunk fails) and the fake (each chunk ends as its table says).
 zig_exe(
     name = "stub_interp",
@@ -38,7 +45,7 @@ zig_exe(
 )
 
 # One test target per part (README.md, "Tests"). Each is given the package's own files at their paths (`data`: the vendored data, asserts.star,
-# excluded_syntax.tsv, expected_pass.txt) and the two fixture interpreters (`exec_tools`).
+# excluded_syntax.tsv, expected_pass.txt, stub_expected_pass.txt) and the two fixture interpreters (`exec_tools`).
 _TESTS = [
     "asserts",
     "chunks",
@@ -51,7 +58,7 @@ _TESTS = [
     "stub",
     "syntax",
 ]
-_DATA = ["data", "asserts.star", "excluded_syntax.tsv", "expected_pass.txt"]
+_DATA = ["data", "asserts.star", "excluded_syntax.tsv", "expected_pass.txt", "stub_expected_pass.txt"]
 _TOOLS = {"FAKE_INTERP": ":fake_interp", "STUB_INTERP": ":stub_interp"}
 
 [
@@ -92,15 +99,26 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# The runner on the stub interpreter: every chunk fails and nothing is listed in expected_pass.txt, so the ratchet holds and the report says
+# The runner on the stub interpreter: every chunk fails and nothing is listed in stub_expected_pass.txt, so the ratchet holds and the report says
 # `scripts 0/10 chunks 0/75`. `buck2 build //starlark/conformance:run_stub --out -` prints it.
 conformance_run(
     name = "run_stub",
     interp = ":stub_interp",
     data = "data",
     asserts = "asserts.star",
-    expected_pass = "expected_pass.txt",
+    expected_pass = "stub_expected_pass.txt",
     visibility = ["PUBLIC"],
+)
+
+# The runner on the `starlark` program (//starlark/cmd:starlark): the scripts it passes are those expected_pass.txt lists. The PR check
+# builds it (//ci:all) and prints it (`buck2 build //starlark/conformance:run_starlark --out -`).
+conformance_run(
+    name = "run_starlark",
+    interp = "//starlark/cmd:starlark",
+    data = "data",
+    asserts = "asserts.star",
+    expected_pass = "expected_pass.txt",
+    visibility = ["//ci:"],
 )
 
 # The runner's `--mode syntax` on the `starlark` program: every vendored corpus file parsed in the bzl dialect, `parse N/M`. The PR check
@@ -151,7 +169,7 @@ export_file(
 zig_module(
     name = "golden",
     src = "golden.zig",
-    deps = ["//starlark/syntax:starlark_syntax"],
+    deps = ["//starlark/eval:starlark_eval", "//starlark/syntax:starlark_syntax"],
     visibility = ["//starlark/syntax:"],
 )
 
@@ -203,11 +221,7 @@ zig_exe(
 # (`buck2 build //starlark/conformance:run_goldens --out -`).
 golden_run(
     name = "run_goldens",
-    goldens = glob(
-        ["data/def/*.golden", "data/fstring/*.err.golden.md", "data/grammar/*.golden", "data/syntax/*.golden"],
-        # A resolver error, not the parser's (excluded_syntax.tsv).
-        exclude = ["data/fstring/undeclared_variable.err.golden.md"],
-    ),
+    goldens = glob(["data/def/*.golden", "data/fstring/*.err.golden.md", "data/grammar/*.golden", "data/syntax/*.golden"]),
     expected = "expected_goldens.txt",
     visibility = ["//ci:"],
 )

@@ -1,0 +1,138 @@
+//! An error raised in any part of a statement or an expression stops it there: the condition of an `if`, each part of an assignment's
+//! target, the operands of an augmented assignment, the bounds of a slice, the default of a lambda, the clauses of a comprehension, a
+//! return annotation. Also each place resolution looks for a name, and each place an annotation is read as a type, refuses a name that
+//! is nowhere or a value that is not a type.
+
+const std = @import("std");
+const kit = @import("testkit.zig");
+
+const zero = "floored division by zero";
+
+test "an error in a statement's condition, target or operand stops the statement" {
+    try kit.expectError("if 1 // 0:\n    pass", zero);
+    try kit.expectError("if 1 // 0:\n    pass\nelse:\n    pass", zero);
+    try kit.expectError("x = 1 if 1 // 0 else 2", zero);
+    try kit.expectError("x = [1]\nx[1 // 0] = 2", zero);
+    try kit.expectError("x = (1,)\nx[0] = 2", "Operation `[]=` not supported on type `tuple`");
+    try kit.expectError("d = {}\nd[\"k\"] += 1", "Key `\"k\"` was not found");
+    try kit.expectError("x = [\"a\"]\nx[0] += 1", "Operation `+` not supported for types `string` and `int`");
+    try kit.expectError("x = [1]\nx[0] += 1 // 0", zero);
+    try kit.expectError("x = (1,)\nx[0] += 1", "Operation `[]=` not supported on type `tuple`");
+    try kit.expectError("s = struct(a = 1)\ns.b += 1", "Object of type `struct` has no attribute `b`");
+    try kit.expectError("[1 for (a, b) in [1]]", "got int in sequence assignment");
+}
+
+test "an error in a part of an expression stops the expression" {
+    try kit.expectError("[1][1 // 0:]", zero);
+    try kit.expectError("[1][:1 // 0]", zero);
+    try kit.expectError("[1][::1 // 0]", zero);
+    try kit.expectError("[1][:\"a\"]", "Slice indices must be integers or None, not string");
+    try kit.expectError("f = lambda x = 1 // 0: x", zero);
+    try kit.expectError("-(1 // 0)", zero);
+    try kit.expectError("+(1 // 0)", zero);
+    try kit.expectError("def f():\n    s = f\"{y}\"\n    y = 1\nf()", "local variable y referenced before assignment");
+    try kit.expectError("{1: 1 // 0 for x in [1]}", zero);
+    try kit.expectError("[x for x in [1] if 1 // 0]", zero);
+    try kit.expectError("[] in set()", "unhashable type: list");
+    try kit.expectError("\"%d\" % 1e400", "cannot convert float +inf to integer");
+}
+
+test "a function's frame, and a module's globals, are frozen with the slots no code assigned" {
+    try kit.expectRuns(
+        \\def outer():
+        \\    y = [1]
+        \\    def inner():
+        \\        return (x, y) if False else y
+        \\    if False:
+        \\        x = 1
+        \\    return inner
+        \\g = outer()
+        \\for never in []:
+        \\    pass
+        \\assert_eq(g(), [1])
+    );
+    try kit.expectError(
+        \\def outer():
+        \\    x = 1
+        \\    def inner():
+        \\        return x
+        \\    fail("stopped")
+        \\outer()
+    , "fail: stopped");
+}
+
+test "a builtin or a method called with the wrong arguments says so" {
+    try kit.expectError("chr()", "chr: missing argument");
+    try kit.expectError("str()", "str: missing argument");
+    try kit.expectError("type()", "type: missing argument");
+    try kit.expectError("\"a\".elems(1)", "elems: got 1 arguments, want at most 0");
+    try kit.expectError("\"a\".upper(1)", "upper: got 1 arguments, want at most 0");
+    try kit.expectError("[].extend()", "extend: missing argument");
+    try kit.expectError("int(1e400)", "int: cannot convert +inf to integer");
+    for ([_][]const u8{ "bool", "float", "int", "list", "set", "tuple" }) |name| {
+        const src = try std.fmt.allocPrint(std.testing.allocator, "{s}(1, 2)", .{name});
+        defer std.testing.allocator.free(src);
+        const want = try std.fmt.allocPrint(std.testing.allocator, "{s}: got 2 arguments, want at most 1", .{name});
+        defer std.testing.allocator.free(want);
+        try kit.expectError(src, want);
+    }
+    try kit.expectRuns(
+        \\t = (1, 2)
+        \\assert_eq(tuple(t), t)
+        \\assert_eq("aé"[1], "é")
+        \\assert_eq(typing.Any == 1, False)
+        \\assert_eq({1e400: 1}[1e400], 1)
+    );
+}
+
+const nowhere = "Variable `undefined_name` not found";
+
+test "resolution refuses a name that is nowhere, wherever it is" {
+    const programs = [_][]const u8{
+        "x: undefined_name = 1",
+        "x = 1\nx += undefined_name",
+        "if True:\n    undefined_name",
+        "if True:\n    undefined_name\nelse:\n    pass",
+        "if True:\n    pass\nelse:\n    undefined_name",
+        "def f():\n    pass\n    undefined_name",
+        "b = [0]\n(a, b[undefined_name]) = (1, 2)",
+        "[1][undefined_name]",
+        "[1][undefined_name, 1]",
+        "[1][0, undefined_name]",
+        "[1][undefined_name:]",
+        "[1][:undefined_name]",
+        "[1][::undefined_name]",
+        "undefined_name if True else 1",
+        "1 if True else undefined_name",
+        "[1 for x in [[0]] for x[undefined_name] in []]",
+        "def f() -> undefined_name:\n    pass",
+    };
+    for (programs) |p| try kit.expectError(p, nowhere);
+    try kit.expectRuns("assert_eq([x for x in [[1]] for x in x], [1])");
+}
+
+const not_a_type = "Type `1` is not a valid type annotation";
+
+test "an annotation whose part is not a type is refused, wherever the part is" {
+    const programs = [_][]const u8{
+        "def f(x: bad | int):\n    pass",
+        "def f(x: int | bad):\n    pass",
+        "def f(x: list[bad]):\n    pass",
+        "def f(x: dict[bad, int]):\n    pass",
+        "def f(x: dict[int, bad]):\n    pass",
+        "def f(x: tuple[bad, ...]):\n    pass",
+        "def f(x: tuple[int, bad]):\n    pass",
+        "def f(x: [bad, int]):\n    pass",
+        "def f(x: [int, bad]):\n    pass",
+        "def f(x: (int, bad)):\n    pass",
+        "def f(x: pair):\n    pass",
+        "def f(x: alternatives):\n    pass",
+        "def f(x: alternatives_last):\n    pass",
+        "def f() -> bad:\n    pass",
+    };
+    for (programs) |p| {
+        const src = try std.fmt.allocPrint(std.testing.allocator, "bad = 1\npair = (int, 1)\nalternatives = [1, int]\nalternatives_last = [int, 1]\n{s}", .{p});
+        defer std.testing.allocator.free(src);
+        try kit.expectError(src, not_a_type);
+    }
+}

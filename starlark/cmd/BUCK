@@ -6,12 +6,29 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 _ZIG = "buildrules//rules/pins:zig_next"
 _ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
 
+_DEPS = [
+    "//starlark/conformance:conformance_regex",
+    "//starlark/eval:starlark_eval",
+    "//starlark/syntax:starlark_syntax",
+]
+
 zig_test(
     name = "cli_unit",
     src = "cli_test.zig",
-    imports = ["cli.zig"],
-    deps = ["//starlark/syntax:starlark_syntax"],
+    imports = ["cli.zig", "harness.zig"],
+    deps = _DEPS,
     data = {"fstring.bzl": "testdata/fstring.bzl"},
+    zig = _ZIG,
+)
+
+# `starlark run` and the harness it predeclares, on files the test writes and testdata/lib.star, at modules/lib.star in
+# BUILDRULES_TEST_WORK.
+zig_test(
+    name = "run_unit",
+    src = "run_test.zig",
+    imports = ["cli.zig", "harness.zig"],
+    deps = _DEPS,
+    data = {"modules/lib.star": "testdata/lib.star"},
     zig = _ZIG,
 )
 
@@ -19,10 +36,11 @@ zig_test(
 zig_exe(
     name = "starlark",
     src = "starlark.zig",
-    imports = ["cli.zig"],
-    deps = ["//starlark/syntax:starlark_syntax"],
+    imports = ["cli.zig", "harness.zig"],
+    deps = _DEPS,
     unit_tests = [
         ":cli_unit",
+        ":run_unit",
         _ZIG_VERSION,
         "//starlark/syntax:all_unit",
     ],
@@ -33,8 +51,8 @@ zig_exe(
 # The coverage of the command's code (rules/coverage/README.md, "Zig coverage") and the floor it is held to; starlark.zig is compiled into no
 # test.
 zig_coverage(
-    test_targets = [":cli_unit"],
-    expect = ["starlark/cmd/cli.zig"],
+    test_targets = [":cli_unit", ":run_unit"],
+    expect = ["starlark/cmd/cli.zig", "starlark/cmd/harness.zig"],
 )
 
 scrub_files()

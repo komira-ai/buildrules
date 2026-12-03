@@ -13,9 +13,10 @@
 # and `struct` and `fail`, as everywhere. One difference from starlark-go: there, a failed assertion is reported and the chunk goes on; here it
 # is `fail` and the chunk stops. Either way the chunk fails.
 #
-# Exactly three names are exported, the three the scripts load: `asserts`, `assert` (misc.star loads it beside `matches`, and expects `matches`
-# alone not to be found) and `freeze`. Every other global starts with an underscore, so `load` cannot reach it. `:asserts_unit` holds that set,
-# and holds the fields of `asserts` to the functions the scripts call.
+# Exactly two names are exported: `asserts` and `freeze`. Every other global starts with an underscore, so `load` cannot reach it.
+# `:asserts_unit` holds that set, and holds the fields of `asserts` to the functions the scripts call. misc.star also loads `assert` (beside
+# `matches`, which it expects not to be found), but `assert` is a reserved word of starlark-rust's lexer: no Starlark file can assign it, so
+# this one cannot export it.
 
 def _fail(msg):
     fail(msg)
@@ -58,5 +59,3 @@ asserts = struct(
     ne = _ne,
     true = _true,
 )
-
-assert = asserts

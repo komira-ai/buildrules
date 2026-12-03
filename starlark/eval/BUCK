@@ -1,0 +1,99 @@
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//rules:matrix.bzl", "group")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The Starlark evaluator (../README.md, "The evaluator"). Zig 0.15 code: built by the pinned zig_next.
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "builtins.zig",
+    "call.zig",
+    "heap.zig",
+    "int.zig",
+    "interp.zig",
+    "methods.zig",
+    "module.zig",
+    "ops.zig",
+    "resolve.zig",
+    "types.zig",
+    "value.zig",
+]
+
+# The module the `starlark` command and the golden driver import as `starlark_eval`.
+zig_module(
+    name = "starlark_eval",
+    src = "eval.zig",
+    imports = _SRCS,
+    deps = ["//starlark/syntax:starlark_syntax"],
+    visibility = ["PUBLIC"],
+)
+
+zig_test(
+    name = "int_unit",
+    src = "int_test.zig",
+    imports = ["int.zig"],
+    deps = ["//starlark/syntax:starlark_syntax"],
+    zig = _ZIG,
+)
+
+# One test program per scenario (../README.md, "Tests"): each runs Starlark programs through the evaluator with testkit.zig.
+_TESTS = [
+    "annotations",
+    "bigint",
+    "builtins",
+    "calls",
+    "comprehension",
+    "control",
+    "defaults",
+    "equality",
+    "frozen",
+    "heap",
+    "limits",
+    "loads",
+    "operators",
+    "propagation",
+    "recursion",
+    "render",
+    "scoping",
+    "strings",
+    "unpack",
+    "writers",
+]
+
+_DEPS = [":starlark_eval", "//starlark/syntax:starlark_syntax"]
+
+[
+    zig_test(
+        name = name + "_unit",
+        src = name + "_test.zig",
+        imports = ["testkit.zig"],
+        deps = _DEPS,
+        zig = _ZIG,
+    )
+    for name in _TESTS
+]
+
+# All of the above in one program: the coverage of the package is measured on it and on :int_unit (all_test.zig says why one program).
+zig_test(
+    name = "all_unit",
+    src = "all_test.zig",
+    imports = ["testkit.zig"] + [name + "_test.zig" for name in _TESTS],
+    deps = _DEPS,
+    zig = _ZIG,
+)
+
+group(
+    name = "tests",
+    deps = [":" + name + "_unit" for name in _TESTS] + [":all_unit", ":int_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# The coverage of the evaluator's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. eval.zig only
+# re-exports the files and holds no code; the tests and their kit are not counted.
+zig_coverage(
+    test_targets = [":all_unit", ":int_unit"],
+    expect = ["starlark/eval/" + f for f in _SRCS],
+)
+
+scrub_files()

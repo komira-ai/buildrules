@@ -1,5 +1,5 @@
 //! The stub run: the runner against stub_interp (STUB_INTERP, the test target's `exec_tools`) on the vendored data and the package's own
-//! asserts.star and expected_pass.txt, as `:run_stub` runs it.
+//! asserts.star and stub_expected_pass.txt, as `:run_stub` runs it.
 
 const std = @import("std");
 const t = std.testing;
@@ -15,7 +15,7 @@ test "stub run: every chunk of the 10 pinned scripts fails with the stub's messa
         "--interp",        try kit.env(a, "STUB_INTERP"),
         "--data",          try kit.staged(a, "data"),
         "--asserts",       try kit.staged(a, "asserts.star"),
-        "--expected-pass", try kit.staged(a, "expected_pass.txt"),
+        "--expected-pass", try kit.staged(a, "stub_expected_pass.txt"),
         "--work",          try c.at("work"),
         "--out",           out,
     };
