@@ -1,14 +1,14 @@
 # tools/docs: the documentation tools
 
 Five Zig programs, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are docblocks, of whose
-verbs `manifest` does its work, and protodoc's reading half (a library, no program yet); the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+verbs `manifest` does its work, and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
-| protodoc | Now: the library that reads a FileDescriptorSet: decodes it, indexes every full name, resolves every type name and gives the comments of each element; and writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: the program that writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package. | `tools/docs/protodoc/` |
+| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
 
@@ -196,10 +196,15 @@ holds the manifests of six repositories that must give no refusal.
 
 ## protodoc
 
-    buck2 build //tools/docs/protodoc:protodoc
+    buck2 build //tools/docs/protodoc:protodoc_cli
 
-So far the library that reads a descriptor set, the Zig module `protodoc` (its root is `src/pool.zig`); no program uses it yet. The set is
-the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc has no `.proto` parser.
+    protodoc check --descriptors FILE [--out DIR] [--service pkg.Service]... [--require-comments]
+                   [--allow-undocumented FILE] [--max-page-lines 1200] [--cli-style hk|call|none]
+    protodoc pages --descriptors FILE --out DIR [the flags of check]
+    protodoc catalog
+
+The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
+root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc has no `.proto` parser.
 
 - `src/wire.zig` reads the protobuf wire format with every bound checked: a varint of more than 10 bytes, a length or fixed value past the
   end of its message, a field number of 0 or above 2^29 - 1, a group wire type, and a message nested more than 32 deep are refused, each
@@ -216,6 +221,40 @@ the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc ha
   `//` and the `\r` of a CRLF line taken off, the lines not rewrapped. The package conventions text is the block right above `syntax`, else
   right above `package`, else the detached block nearest `package`, then `syntax` (so a lone licence header is taken only when nothing
   else is there). In a table cell a `|` is written `\|`.
+
+`src/render_md.zig` writes the pages, at these paths under `--out`, for the services `--service` names (every service of the set when
+none is):
+
+| page | what it holds |
+|---|---|
+| `<Service>/<Method>.md` | the method's name; one line with its full name, access, CLI path and gateway route; its comment; a table of the request's fields and one of the response's |
+| `<Service>.md` | the service's full name and package, its comment, a table of its methods with their access and comment |
+| `<package>.md` | the conventions text of each file of the package; its services; a section for each message and enum of the package a method page reaches, with its table (`_no_package.md` for a file with no package) |
+
+The header line of `hostkeeper.operator.v1.Releases/Converge`:
+
+    `hostkeeper.operator.v1.Releases/Converge` · access: read-only · CLI: `hk releases converge` · gateway: `POST /hostkeeper.operator.v1.Releases/Converge`
+
+The access is the method option 50300 (1 read-only, 2 write, 3 hidden; anything else, or none, unclassified). `--cli-style hk` writes the
+path `hk <service> <method>` in kebab case, `call` writes `js call <package>.<Service>/<Method>`, and `none` leaves the CLI out. A table of
+fields has the columns field, JSON name, type, number and comment. The JSON name is canonical proto3 JSON's (the descriptor's json_name, else
+the name in lower camel case), and the type says where the JSON value is not the type's plain reading: a 64-bit integer is a decimal string,
+bytes are base64, an enum is its value's name. A message or enum type is a link to its section on its package page; a type from another
+package is written by its full name. An element with no comment shows `_No comment in the proto._`. The JSON forms protobuf gives the
+well-known types (a `google.protobuf.Timestamp` is an RFC 3339 string, a `Duration` `"1.5s"`) and the `"NaN"` of a float are not written
+yet: such a field shows its link or type alone. Services and types are in the order of
+their files' names, then of declaration; nothing depends on the machine or the run.
+
+Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two pages for one path (two services of one name), two headings of a
+page with one anchor (`A.B` and `AB`, or a type named `Types`), a service, method or package name that is not a protobuf identifier (a page
+path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
+not list, and each name that file lists that is not such an element (the list only shrinks). `check` writes nothing; `pages` writes nothing
+when anything is refused. Exit 2: bad usage, a file that cannot be read or written, and `catalog`. A page that cannot be written ends the
+run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own, fresh for each run.
+
+The golden page `src/testdata/releases_converge.md` is written by hand from the reference design's example, and the page of hostkeeper's
+`Releases.Converge`, from a set written in code as a compiler describes the real `operator.proto` (`src/converge_test.zig`), must equal it
+byte for byte.
 
 The tests write their descriptor sets in code with a small encoder (`src/encode_test.zig`, `src/set_test.zig`); no binary fixture and no
 compiler output is checked in. The counts of the set in `src/set_test.zig` (2 files, 2 services, 5 methods, 12 fields, 3 enums) are written
