@@ -41,8 +41,12 @@ test "pins: every file of the data directory is pinned, and each pinned file has
     const files = try filesUnder(a, data);
     try t.expectEqual(@as(?[]const u8, null), tables.unpinned(ps, files));
     var checked: usize = 0;
+    var not_copied: usize = 0;
     for (ps) |p| {
-        if (std.mem.eql(u8, p.file, "-")) continue;
+        if (std.mem.eql(u8, p.file, "-")) {
+            not_copied += 1;
+            continue;
+        }
         var d = text.Diag{};
         const bytes = try std.fs.cwd().readFileAlloc(a, try std.fmt.allocPrint(a, "{s}/{s}", .{ data, p.file }), 1 << 20);
         tables.check(p, bytes, &d) catch {
@@ -51,8 +55,9 @@ test "pins: every file of the data directory is pinned, and each pinned file has
         };
         checked += 1;
     }
-    // Every row but go.rs's (pinned, not copied) is a file checked, and the data directory holds those files and the three tables.
-    try t.expectEqual(ps.len - 1, checked);
+    // Every row but those pinned and not copied (go.rs, and the corpus files excluded_syntax.tsv names) is a file checked, and the data
+    // directory holds those files and the three tables.
+    try t.expectEqual(ps.len - not_copied, checked);
     try t.expectEqual(checked + 3, files.len);
     try t.expectEqualStrings("facebook/starlark-rust:starlark/src/tests/go.rs", (try pinOf(ps, "-")).upstream);
 }

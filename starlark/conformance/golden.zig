@@ -1,4 +1,13 @@
-//! The golden test driver: checks the lexer against starlark-rust's lexer goldens (starlark/conformance/data/syntax), byte for byte.
+//! The golden test driver: checks the lexer and the parser against starlark-rust's golden files, byte for byte. Four kinds, told apart by
+//! the directory a golden is in (`kindOf`):
+//!
+//! - `syntax/`: the lexer goldens (starlark_syntax/src/lexer_tests), below; a golden in any directory not named here is one too.
+//! - `grammar/`: the parser's error goldens (starlark_syntax/src/syntax/grammar_tests): `Program:` and `Error:` blocks, as the lexer's
+//!   error blocks, each program parsed in the dialect of its upstream test (`grammarDialect`) and its error rendered for a file named
+//!   as the golden.
+//! - `def/`: the parameter goldens (def_tests): one `Program:` and `Error: <error>` on the same line, the file named `test.star`.
+//! - `fstring/`: the f-string error goldens (starlark/src/tests/fstring/golden): the rendered error alone, the file named `assert.bzl`;
+//!   the program and its dialect are in upstream's test source, and so in `fstring_cases` here.
 //!
 //! A golden file is upstream's `make_golden` output (starlark_syntax/src/golden_test_template.rs): a six-line `# @generated` header,
 //! then one or more blocks `Program:\n<program>\n\nTokens:\n<listing>` (lexer_tests.rs `lexer_golden_test`) or
@@ -32,19 +41,90 @@ pub const header =
 /// The file name errors are rendered with (upstream's `lexer_fail_golden_test` gives its codemap the name `x`).
 const error_filename = "x";
 
+pub const Kind = enum { lexer, grammar, def, fstring };
+
+/// The kind of the golden at `path`, by the name of its directory.
+pub fn kindOf(path: []const u8) Kind {
+    const dir = std.fs.path.basename(std.fs.path.dirname(path) orelse "");
+    inline for (.{ Kind.grammar, Kind.def, Kind.fstring }) |k| {
+        if (std.mem.eql(u8, dir, @tagName(k))) return k;
+    }
+    return .lexer;
+}
+
+/// The name of a golden's upstream test: its file name without `.golden` or `.err.golden.md`.
+pub fn nameOf(path: []const u8) []const u8 {
+    const base = std.fs.path.basename(path);
+    inline for (.{ ".err.golden.md", ".golden" }) |ext| {
+        if (std.mem.endsWith(u8, base, ext)) return base[0 .. base.len - ext.len];
+    }
+    return base;
+}
+
+const Dialect = syntax.dialect.Dialect;
+
+/// starlark-rust's `Dialect::AllOptionsInternal`, the dialect of its grammar, def and f-string tests.
+pub const all_options = Dialect.all_options;
+
+/// The dialect of a grammar golden's test (starlark_syntax/src/syntax/grammar_tests.rs): `all_options`, but for the four tests of a
+/// dialect gate, which turn one option off.
+pub fn grammarDialect(name: []const u8) Dialect {
+    var d = all_options;
+    if (std.mem.eql(u8, name, "ellipsis")) d.enable_types = .disable; // test_ellipsis
+    if (std.mem.eql(u8, name, "lambda")) d.enable_lambda = false; // test_lambda
+    if (std.mem.eql(u8, name, "top_level_def")) d.enable_def = false; // test_top_level_def
+    if (std.mem.eql(u8, name, "top_level_statements")) d.enable_top_level_stmt = false; // test_top_level_statements
+    return d;
+}
+
+/// The dialect of a def golden's test (starlark_syntax/src/syntax/def.rs `mod tests`): `all_options`, but `Dialect::Standard` for the
+/// four `*_in_standard_dialect_*` tests.
+pub fn defDialect(name: []const u8) Dialect {
+    return if (std.mem.indexOf(u8, name, "_in_standard_dialect_") != null) Dialect.standard else all_options;
+}
+
+/// An f-string golden's program and dialect, from starlark/src/tests/fstring.rs `mod fail` (`fstring_golden_test` uses `all_options`,
+/// `not_enabled` `Dialect::Standard`). `undeclared_variable` is a resolver error, not a parse error: it is not here
+/// (excluded_syntax.tsv).
+pub const FStringCase = struct { name: []const u8, program: []const u8, dialect: Dialect = all_options };
+
+pub const fstring_cases = [_]FStringCase{
+    .{ .name = "escape", .program = "f'foo \\n {bar baz}'" },
+    .{ .name = "invalid_conversion_missing", .program = "f'{x!}'" },
+    .{ .name = "invalid_conversion_non_identifier", .program = "f'{x!1}'" },
+    .{ .name = "invalid_expression", .program = "f'foo {bar baz}'" },
+    .{ .name = "invalid_expression_multiline", .program = "f''''foo \n {bar baz}'''" },
+    .{ .name = "invalid_expression_raw", .program = "fr'foo {bar baz}'" },
+    .{ .name = "invalid_expression_triple_quotes", .program = "f'''foo {bar baz}'''" },
+    .{ .name = "invalid_format", .program = "f'foo {bar'" },
+    .{ .name = "not_enabled", .program = "f'{foo}'", .dialect = Dialect.standard },
+};
+
+fn fstringCase(name: []const u8) ?FStringCase {
+    for (fstring_cases) |c| {
+        if (std.mem.eql(u8, c.name, name)) return c;
+    }
+    return null;
+}
+
 pub const Outcome = struct {
     pass: bool,
     /// Why it failed: the line diff and any failed check, one per line; empty when it passed.
     detail: []const u8,
 };
 
-/// Checks one golden file's text. Everything allocated lives in `arena`.
+/// Checks one lexer golden's text. Everything allocated lives in `arena`.
 pub fn check(arena: Allocator, text: []const u8) Allocator.Error!Outcome {
+    return checkKind(arena, .lexer, "", text);
+}
+
+/// Checks the text of a golden of `kind` whose upstream test is `name` (`nameOf`). Everything allocated lives in `arena`.
+pub fn checkKind(arena: Allocator, kind: Kind, name: []const u8, text: []const u8) Allocator.Error!Outcome {
     var detail: Writer.Allocating = .init(arena);
     const d = &detail.writer;
     var got: Writer.Allocating = .init(arena);
     const g = &got.writer;
-    checkInto(arena, text, g, d) catch |e| switch (e) {
+    checkInto(arena, kind, name, text, g, d) catch |e| switch (e) {
         error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
         error.Malformed => return .{ .pass = false, .detail = detail.written() },
     };
@@ -56,20 +136,47 @@ pub fn check(arena: Allocator, text: []const u8) Allocator.Error!Outcome {
 
 const CheckError = Allocator.Error || Writer.Error || error{Malformed};
 
-/// Writes to `g` the file the lexer's output makes of `text`'s programs; a check that fails is a line in `d`.
-fn checkInto(arena: Allocator, text: []const u8, g: *Writer, d: *Writer) CheckError!void {
+/// Writes to `g` the file the lexer's or the parser's output makes of `text`'s programs; a check that fails is a line in `d`.
+fn checkInto(arena: Allocator, kind: Kind, name: []const u8, text: []const u8, g: *Writer, d: *Writer) CheckError!void {
     if (!std.mem.startsWith(u8, text, header)) {
         try d.writeAll("  the file does not start with the generated-file header of upstream's golden tests\n");
         return error.Malformed;
     }
     try g.writeAll(header);
     const body = text[header.len..];
+    switch (kind) {
+        .lexer, .grammar => {},
+        .def => {
+            // def.rs `fails_dialect`: `Program:\n{program}\n\nError: {e}\n`.
+            const program = defProgram(body) orelse {
+                try d.writeAll("  expected `Program:`, the program, and `Error: ` on the line of the error\n");
+                return error.Malformed;
+            };
+            try g.print("Program:\n{s}\n\nError: ", .{program});
+            return writeParsed(arena, g, program, defDialect(name), "test.star");
+        },
+        .fstring => {
+            const case = fstringCase(name) orelse {
+                try d.print("  {s}: no program for this golden in fstring_cases\n", .{name});
+                return error.Malformed;
+            };
+            return writeParsed(arena, g, case.program, case.dialect, "assert.bzl");
+        },
+    }
     var at: usize = 0;
     var index: usize = 0;
     while (at < body.len) : (index += 1) {
         const block = try nextBlock(body, at, index, d);
         if (index > 0) try g.writeByte('\n');
         try g.print("Program:\n{s}\n\n", .{block.program});
+        at = block.next;
+        if (kind == .grammar) {
+            // grammar_tests.rs `parse_fails_with_dialect`: `Error:\n{err}\n` per program, the file named as the test.
+            try g.writeAll("Error:\n");
+            try writeParsed(arena, g, block.program, grammarDialect(name), name);
+            try g.writeAll("\n\n");
+            continue;
+        }
         switch (try listing.lexAll(arena, block.program)) {
             .tokens => |tokens| {
                 try g.writeAll("Tokens:\n");
@@ -82,8 +189,22 @@ fn checkInto(arena: Allocator, text: []const u8, g: *Writer, d: *Writer) CheckEr
                 try g.writeAll("\n\n");
             },
         }
-        at = block.next;
     }
+}
+
+/// The parser's error for `program`, rendered as upstream renders it for a file named `filename`; a line saying so when it parses.
+fn writeParsed(arena: Allocator, g: *Writer, program: []const u8, dialect: Dialect, filename: []const u8) CheckError!void {
+    switch (try syntax.parser.parse(arena, program, dialect)) {
+        .failure => |f| try diagnostic.render(arena, g, filename, program, f.begin, f.end, f.message),
+        .module => try g.writeAll("(the program parses, with no error)"),
+    }
+}
+
+/// The program of a def golden's body: after `Program:\n`, up to the blank line before `Error: `.
+fn defProgram(body: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, body, "Program:\n")) return null;
+    const end = std.mem.indexOfPos(u8, body, "Program:\n".len, "\n\nError: ") orelse return null;
+    return body["Program:\n".len..end];
 }
 
 const Block = struct {
@@ -205,7 +326,8 @@ fn lines(arena: Allocator, s: []const u8) Allocator.Error![]const []const u8 {
 pub const usage =
     \\usage: golden --expected FILE [--out FILE] GOLDEN...
     \\
-    \\Checks each lexer golden file (starlark-rust's .golden format) against the lexer and prints one line per file,
+    \\Checks each golden file (starlark-rust's .golden format) against the lexer, or the parser for a golden in a directory
+    \\grammar/, def/ or fstring/, and prints one line per file,
     \\`<name> PASS` or `<name> FAIL` with a line diff, then `goldens N/M`. FILE lists, one name per line, the golden files
     \\that must pass; a listed file that fails, a passing file that is not listed, or a listed name that is not given is an
     \\error. --out also writes the report to a file. Exit codes: 0 ok, 1 the ratchet does not hold or a file is unreadable,
@@ -267,7 +389,7 @@ fn runOrFail(arena: Allocator, argv: []const []const u8, out: *Writer, err: *Wri
         const name = std.fs.path.basename(path);
         try names.append(arena, name);
         const text = try readFile(arena, path, err) orelse return 1;
-        const outcome = try check(arena, text);
+        const outcome = try checkKind(arena, kindOf(path), nameOf(path), text);
         const is_listed = contains(listed.items, name);
         if (outcome.pass) {
             passed += 1;

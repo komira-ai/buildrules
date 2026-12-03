@@ -1,5 +1,6 @@
-//! The `starlark` command (cli.zig): `lex` prints the listing of a file, or its error with the file's path, and refuses usage it does not
-//! know with exit 2. The test's data (BUCK) is testdata/fstring.bzl, at fstring.bzl in BUILDRULES_TEST_WORK, which is also where the tests write files.
+//! The `starlark` command (cli.zig): `lex` prints the listing of a file, or its error with the file's path; `parse` prints nothing for
+//! a file that parses and its error otherwise, in the dialect named; both refuse usage they do not know with exit 2. The test's data
+//! (BUCK) is testdata/fstring.bzl, at fstring.bzl in BUILDRULES_TEST_WORK, which is also where the tests write files.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -94,7 +95,9 @@ test "usage errors name what is wrong, print the usage on stderr, exit 2" {
     const a = arena.allocator();
     const cases = [_]struct { argv: []const []const u8, why: []const u8 }{
         .{ .argv = &.{}, .why = "no command" },
-        .{ .argv = &.{"parse"}, .why = "unknown command" },
+        .{ .argv = &.{"unparse"}, .why = "unknown command" },
+        .{ .argv = &.{"none"}, .why = "unknown command" },
+        .{ .argv = &.{ "parse", "f.bzl" }, .why = "--dialect is required" },
         .{ .argv = &.{ "lex", "f.bzl" }, .why = "--dialect is required" },
         .{ .argv = &.{ "lex", "f.bzl", "--dialect" }, .why = "--dialect needs a value" },
         .{ .argv = &.{ "lex", "--dialect", "bxl", "f.bzl" }, .why = "--dialect is standard, bzl or buck" },
@@ -171,7 +174,7 @@ test "output that cannot be written is an error, exit 1" {
     // Errors with no room on stderr to say them.
     const latin1 = try file(a, "short_latin1.bzl", "'\xe9'");
     const cases = [_][]const []const u8{
-        &.{"parse"},
+        &.{"unparse"},
         &.{ "lex", "--dialect", "bzl" },
         &.{ "lex", "--dialect", "bzl", try file(a, "short_missing.bzl", null) },
         &.{ "lex", "--dialect", "bzl", latin1 },
@@ -187,5 +190,92 @@ test "output that cannot be written is an error, exit 1" {
         var out = std.Io.Writer.fixed(&buf);
         var err = std.Io.Writer.fixed(err_buf[0..n]);
         try std.testing.expectEqual(@as(u8, 1), cli.run(a, &.{ "lex", "--dialect", "bzl", bad }, &out, &err));
+    }
+}
+
+test "parse prints nothing for a file that parses, exit 0" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = try file(a, "good.bzl", "load(':a.bzl', 'b')\n\ndef f(x, *, y = 1):\n    return [b(z) for z in x if z != y]\n");
+    for ([_][]const u8{ "bzl", "standard" }) |dialect| {
+        const r = run(a, &.{ "parse", "--dialect", dialect, path });
+        try std.testing.expectEqualStrings("", r.out);
+        try std.testing.expectEqualStrings(if (std.mem.eql(u8, dialect, "bzl")) "" else try std.fmt.allocPrint(a,
+            \\error: * keyword-only-arguments is not allowed in this dialect
+            \\ --> {s}:3:10
+            \\  |
+            \\3 | def f(x, *, y = 1):
+            \\  |          ^
+            \\
+        , .{path}), r.err);
+        try std.testing.expectEqual(@as(u8, if (std.mem.eql(u8, dialect, "bzl")) 0 else 1), r.code);
+    }
+}
+
+test "parse prints the error as a grammar golden's Error: section, with the file's path, on stderr, exit 1" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = try file(a, "bad_parse.bzl", "x = 1\n_ = a not b\n");
+    const r = run(a, &.{ "parse", "--dialect", "bzl", path });
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqualStrings(try std.fmt.allocPrint(a,
+        \\error: Parse error: unexpected identifier 'b', expected 'in' after 'not'
+        \\ --> {s}:2:11
+        \\  |
+        \\2 | _ = a not b
+        \\  |           ^
+        \\
+    , .{path}), r.err);
+    try std.testing.expectEqual(@as(u8, 1), r.code);
+    // A def in a BUCK file: the buck dialect refuses it.
+    const buck = try file(a, "BUCK", "def f():\n    pass");
+    const b = run(a, &.{ "parse", "--dialect", "buck", buck });
+    try std.testing.expectEqualStrings(try std.fmt.allocPrint(a,
+        \\error: `def` is not allowed in this dialect
+        \\ --> {s}:1:1
+        \\  |
+        \\1 | / def f():
+        \\2 | |     pass
+        \\  | |________^
+        \\
+    , .{buck}), b.err);
+    try std.testing.expectEqual(@as(u8, 1), b.code);
+}
+
+test "parse: out of memory anywhere is reported, exit 1" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const good = try file(a, "parse_oom_good.bzl", "def f(x):\n    return x\n");
+    const bad = try file(a, "parse_oom_bad.bzl", "def f(x):\n    return x +\n");
+    for ([_][]const u8{ good, bad }) |path| {
+        var fail_index: usize = 0;
+        while (true) : (fail_index += 1) {
+            var inner = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer inner.deinit();
+            var failing = std.testing.FailingAllocator.init(inner.allocator(), .{ .fail_index = fail_index });
+            var out: std.Io.Writer.Allocating = .init(a);
+            var err: std.Io.Writer.Allocating = .init(a);
+            const code = cli.run(failing.allocator(), &.{ "parse", "--dialect", "bzl", path }, &out.writer, &err.writer);
+            if (!failing.has_induced_failure) break;
+            try std.testing.expectEqual(@as(u8, 1), code);
+            try std.testing.expectEqualStrings("starlark: out of memory\n", err.written());
+        }
+    }
+}
+
+test "parse: an error with no room on stderr to say it is still exit 1" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bad = try file(a, "parse_short_bad.bzl", "def f(x):\n    return x +\n");
+    var buf: [1024]u8 = undefined;
+    const error_len = run(a, &.{ "parse", "--dialect", "bzl", bad }).err.len;
+    for (0..error_len) |n| {
+        var out = std.Io.Writer.fixed(&buf);
+        var err = std.Io.Writer.fixed(buf[0..n]);
+        try std.testing.expectEqual(@as(u8, 1), cli.run(a, &.{ "parse", "--dialect", "bzl", bad }, &out, &err));
     }
 }

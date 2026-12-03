@@ -1,6 +1,8 @@
 //! handle_use_after_close_returns_error_not_crash: every function given a closed handle, a handle of another kind, 0 or a number that was
-//! never a handle answers `GS_E_INVALID_HANDLE` and touches nothing; a slot used again after a close gives a new handle, and the old one stays
-//! refused; a store with open readers and a reader with open scans are not closed (`GS_E_IN_USE`) until their children are. The handle
+//! never a handle answers `GS_E_INVALID_HANDLE` and touches nothing, for the builders as for the readers (a builder's handle is closed by
+//! `gs_close`, by the `gs_table_finish` or the `gs_manifest_commit` that succeeds, and refused after); a slot used again after a close gives
+//! a new handle, and the old one stays refused; a store with open readers and a reader with open scans are not closed (`GS_E_IN_USE`) until
+//! their children are. The handle
 //! table retires a slot at its last generation and refuses a handle past its limit. Red if a closed handle reaches freed memory, a reused slot
 //! answers to its old handle, or a parent is freed under an open child.
 const std = @import("std");
@@ -23,6 +25,14 @@ fn expectAllRefuse(api: *capi.Api, h: u64) !void {
     try C.expectCode(.invalid_handle, api.get(h, "multi", 5, "key00001", 8, &v, &n));
     try C.expectCode(.invalid_handle, api.scan(h, "multi", 5, "", 0, null, 0, &out));
     try C.expectCode(.invalid_handle, api.scanNext(h, &k, &kn, &v, &n));
+    try C.expectCode(.invalid_handle, api.tableBegin(h, &out));
+    try C.expectCode(.invalid_handle, api.tablePut(h, "k", 1, "\x00v", 2));
+    try C.expectCode(.invalid_handle, api.tableFinish(h, &d));
+    try C.expectCode(.invalid_handle, api.manifestBegin(h, C.space.ptr, C.space.len, 1, &out));
+    try C.expectCode(.invalid_handle, api.manifestBeginFrom(h, C.space.ptr, C.space.len, &d, &out));
+    try C.expectCode(.invalid_handle, api.manifestSetTable(h, "t1", 2, 1));
+    try C.expectCode(.invalid_handle, api.manifestPushLayer(h, "t1", 2, &d, 0, capi.layer_delta));
+    try C.expectCode(.invalid_handle, api.manifestCommit(h, &d));
     try C.expectCode(.invalid_handle, api.close(h));
     // Nothing was written through the out pointers.
     try t.expectEqual(@as(u64, 7), out);
@@ -48,6 +58,77 @@ test "handle_use_after_close_returns_error_not_crash: closed handles of each kin
     try C.close(&api, store);
     try expectAllRefuse(&api, store);
     try t.expectEqual(@as(usize, 0), api.handles.live);
+}
+
+test "handle_use_after_close_returns_error_not_crash: builders closed, finished or committed are refused by every function" {
+    var s = try C.Scratch.init();
+    defer s.deinit();
+    var api = capi.Api{ .gpa = t.allocator };
+    defer api.deinit();
+    const store = try C.openDir(&api, s.path);
+    defer C.close(&api, store) catch unreachable;
+
+    const closed_table = try C.tableBegin(&api, store);
+    try C.expectCode(.ok, C.put(&api, closed_table, "k", "\x00v"));
+    try C.close(&api, closed_table);
+    try expectAllRefuse(&api, closed_table);
+    const closed_manifest = try C.manifestFrom(&api, store, C.space, s.graph.trunk2);
+    try C.close(&api, closed_manifest);
+    try expectAllRefuse(&api, closed_manifest);
+
+    const finished = try C.tableBegin(&api, store);
+    try C.expectCode(.ok, C.put(&api, finished, "key00001", "\x00new"));
+    const d = try C.finish(&api, finished);
+    try expectAllRefuse(&api, finished);
+    const committed = try C.manifestFrom(&api, store, C.space, s.graph.trunk2);
+    try C.expectCode(.ok, C.push(&api, committed, "multi", d, 0, capi.layer_delta));
+    var m: [32]u8 = undefined;
+    try C.expectCode(.ok, C.commit(&api, committed, &m));
+    try expectAllRefuse(&api, committed);
+    try t.expectEqual(@as(usize, 1), api.handles.live);
+}
+
+test "handle_use_after_close_returns_error_not_crash: the writing functions refuse a live handle of the wrong kind" {
+    var s = try C.Scratch.init();
+    defer s.deinit();
+    var api = capi.Api{ .gpa = t.allocator };
+    defer api.deinit();
+    const store = try C.openDir(&api, s.path);
+    const reader = try C.openHead(&api, store);
+    const table = try C.tableBegin(&api, store);
+    const m = try C.manifestFrom(&api, store, C.space, s.graph.trunk2);
+    var out: u64 = 7;
+    var d: [32]u8 = s.graph.trunk2;
+    for ([_]u64{ reader, table, m }) |h| {
+        try C.expectCode(.invalid_handle, api.tableBegin(h, &out));
+        try C.expectCode(.invalid_handle, api.manifestBegin(h, C.space.ptr, C.space.len, 1, &out));
+        try C.expectCode(.invalid_handle, api.manifestBeginFrom(h, C.space.ptr, C.space.len, &d, &out));
+    }
+    for ([_]u64{ store, reader, m }) |h| {
+        try C.expectCode(.invalid_handle, api.tablePut(h, "k", 1, "\x00v", 2));
+        try C.expectCode(.invalid_handle, api.tableFinish(h, &d));
+    }
+    for ([_]u64{ store, reader, table }) |h| {
+        try C.expectCode(.invalid_handle, api.manifestSetTable(h, "t1", 2, 1));
+        try C.expectCode(.invalid_handle, api.manifestPushLayer(h, "t1", 2, &d, 0, capi.layer_delta));
+        try C.expectCode(.invalid_handle, api.manifestCommit(h, &d));
+    }
+    var v: ?[*]const u8 = null;
+    var n: usize = 0;
+    for ([_]u64{ table, m }) |h| {
+        try C.expectCode(.invalid_handle, api.get(h, "t16", 3, "key00001", 8, &v, &n));
+        try C.expectCode(.invalid_handle, api.openHead(h, C.space.ptr, C.space.len, &out));
+    }
+    try t.expectEqual(@as(?[*]const u8, null), v);
+    try t.expectEqual(@as(u64, 7), out);
+    try t.expectEqualSlices(u8, &s.graph.trunk2, &d);
+    // The handles still work as what they are.
+    try C.expectCode(.ok, C.put(&api, table, "k", "\x00v"));
+    try C.setTable(&api, m, "t1", 2);
+    try C.close(&api, m);
+    try C.close(&api, table);
+    try C.close(&api, reader);
+    try C.close(&api, store);
 }
 
 test "handle_use_after_close_returns_error_not_crash: 0, numbers never given out, and a handle with another kind's bits are refused" {

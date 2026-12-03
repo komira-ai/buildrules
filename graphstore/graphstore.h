@@ -1,7 +1,11 @@
-/* graphstore.h: the C ABI of the graph reader of buildrules' graphstore (graphstore/capi.zig, built as //graphstore:libgraphstore).
+/* graphstore.h: the C ABI of the graph reader and writer of buildrules' graphstore (graphstore/capi.zig, built as
+ * //graphstore:libgraphstore).
  *
  * A program opens a store (a directory, or an S3 front over HTTP), opens a reader of a space at its head or at a manifest digest, and reads
- * the graph's layered tables: point reads (gs_get) and range scans (gs_scan, gs_scan_next). graphstore/docs/capi.md is the reference: the
+ * the graph's layered tables: point reads (gs_get) and range scans (gs_scan, gs_scan_next). It writes the graph with builders: a table
+ * builder takes rows in key order and writes them as one layer (gs_table_begin, gs_table_put, gs_table_finish); a manifest builder starts
+ * from a parent manifest, sets tables' layer lists and commits, moving the head only while it still names the parent (gs_manifest_begin,
+ * gs_manifest_begin_from, gs_manifest_set_table, gs_manifest_push_layer, gs_manifest_commit). graphstore/docs/capi.md is the reference: the
  * ownership rule of every function, the threads, and how a Mojo program calls the library.
  *
  * The rules every function keeps:
@@ -12,10 +16,14 @@
  *  - Bytes the library returns are views into memory a handle owns, valid until the next call on that handle or its close. The caller
  *    frees nothing the library returns; it closes handles.
  *  - Out pointers are written only when the function returns GS_OK, GS_NO_ROW or GS_END.
+ *  - gs_table_finish and gs_manifest_commit close their builder when they return GS_OK. Any refused call leaves the builder and the head as
+ *    they were, and writes nothing, except that a commit that fails after writing its manifest leaves that object, which no head names; a
+ *    builder closed before its last step writes nothing.
  *
  * Hand-written, kept beside the library: //graphstore:abi_version_symbol_changes_refused_by_reader fails when the version or a code's number
  * here differs from the library, or a function is declared here that the library does not export (or the other way round); the C programs
- * of //graphstore:c_program_reads_golden_tables and :ownership_doc_example_runs call every function through these declarations.
+ * of //graphstore:c_program_reads_golden_tables, :c_program_writes_table_read_back_by_zig_api, :c_program_commit_moves_head and
+ * :ownership_doc_example_runs call every function through these declarations.
  */
 #ifndef GRAPHSTORE_H
 #define GRAPHSTORE_H
@@ -47,6 +55,7 @@ extern "C" {
 #define GS_E_NOT_FOUND 20
 #define GS_E_BAD_KEY 21
 #define GS_E_SHORT_READ 22
+#define GS_E_UNSUPPORTED 23
 
 /* The manifest's and the reader's refusals. */
 #define GS_E_UNKNOWN_TABLE 30
@@ -70,15 +79,30 @@ extern "C" {
 #define GS_E_UNEXPECTED_STATUS 53
 #define GS_E_TRUNCATED_BODY 54
 
+/* The writer's refusals. Each leaves the builder and the head as they were; all but a stale parent found after the manifest was written
+   (a lost race) write nothing. */
+#define GS_E_KEY_ORDER 60
+#define GS_E_DUPLICATE_KEY 61
+#define GS_E_EMPTY_TABLE 62
+#define GS_E_STALE_PARENT 63
+#define GS_E_LAYER_DIGEST 64
+
 /* Any other error (file system, network): gs_last_error() names it. */
 #define GS_E_OTHER 99
 
-/* The length of a manifest digest (SHA-256). */
+/* The length of a manifest digest and of a layer digest (SHA-256). */
 #define GS_DIGEST_LEN 32
+
+/* The kinds of layer gs_manifest_push_layer takes: a base holds every row of its table and is the oldest layer of it; a delta holds the rows
+   changed since the layers below it, tombstones (the one byte 0xFF) included. */
+#define GS_LAYER_BASE 1
+#define GS_LAYER_DELTA 2
 
 typedef uint64_t gs_store;
 typedef uint64_t gs_reader;
 typedef uint64_t gs_scan_rows;
+typedef uint64_t gs_table_builder;
+typedef uint64_t gs_manifest_builder;
 
 /* The library's ABI version: compare it with GRAPHSTORE_ABI_VERSION after loading the library. */
 uint32_t gs_abi_version(void);
@@ -124,7 +148,42 @@ int32_t gs_scan(gs_reader reader, const uint8_t *table, size_t table_len, const 
    NULL views) after the last. */
 int32_t gs_scan_next(gs_scan_rows rows, const uint8_t **key, size_t *key_len, const uint8_t **value, size_t *value_len);
 
-/* Closes a store, a reader or a scan. GS_E_IN_USE (and nothing closed) for a store with open readers or a reader with open scans. */
+/* Starts a table on store: an empty builder that holds the rows put into it until gs_table_finish writes them. */
+int32_t gs_table_begin(gs_store store, gs_table_builder *builder);
+
+/* Adds a row. The key must be above every key put before it: a key below the last is GS_E_KEY_ORDER, the last key again
+   GS_E_DUPLICATE_KEY, and either leaves the builder as it was. The library copies the key and the value; a value's first byte is its
+   version (0 for a live row), and the one byte 0xFF is a tombstone. */
+int32_t gs_table_put(gs_table_builder builder, const uint8_t *key, size_t key_len, const uint8_t *value, size_t value_len);
+
+/* Writes the rows as one layer object in the store (cas/l/<sha256>, create-only) and copies its digest into the caller's buffer. On GS_OK
+   the builder is closed. GS_E_EMPTY_TABLE with no row; on any failure the builder stays open with its rows, to finish again or close. */
+int32_t gs_table_finish(gs_table_builder builder, uint8_t digest[GS_DIGEST_LEN]);
+
+/* Starts the first manifest of space: trunk, no parent, no table. Its commit creates the head, and is GS_E_STALE_PARENT when the space has
+   one (unless that head already names this very manifest: then GS_OK). */
+int32_t gs_manifest_begin(gs_store store, const uint8_t *space, size_t space_len, uint64_t trunk, gs_manifest_builder *builder);
+
+/* Starts the manifest after the one with digest parent (read now): trunk parent + 1, the parent's tables and schema. Its commit moves the
+   head only while the head still names parent. */
+int32_t gs_manifest_begin_from(gs_store store, const uint8_t *space, size_t space_len, const uint8_t parent[GS_DIGEST_LEN],
+                               gs_manifest_builder *builder);
+
+/* Lists table name in the manifest's schema at version (or sets its version) and empties its layer list. */
+int32_t gs_manifest_set_table(gs_manifest_builder builder, const uint8_t *name, size_t name_len, uint32_t version);
+
+/* Puts the layer with this digest (read from the store and checked) on top of table name's layer list, as its newest layer. kind is
+   GS_LAYER_BASE, only on an empty list, or GS_LAYER_DELTA; level is the layer's compaction level. */
+int32_t gs_manifest_push_layer(gs_manifest_builder builder, const uint8_t *name, size_t name_len, const uint8_t digest[GS_DIGEST_LEN],
+                               uint32_t level, uint32_t kind);
+
+/* Writes the manifest and moves the head to it, only while the head still names the builder's parent (none for a first manifest):
+   GS_E_STALE_PARENT otherwise, with no head written. Copies the manifest's digest into the caller's buffer and closes the builder on GS_OK;
+   on any failure the builder stays open. */
+int32_t gs_manifest_commit(gs_manifest_builder builder, uint8_t digest[GS_DIGEST_LEN]);
+
+/* Closes a store, a reader, a scan or a builder (a builder closed before its last step writes nothing). GS_E_IN_USE (and nothing closed)
+   for a store with open readers or builders, or a reader with open scans. */
 int32_t gs_close(uint64_t handle);
 
 #ifdef __cplusplus
