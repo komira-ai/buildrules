@@ -368,7 +368,7 @@ const Parser = struct {
                 if (std.mem.startsWith(u8, p.s[p.i..], op)) return p.refuse("the class operations `&&`, `--` and `~~` are not read here");
             }
             if (std.mem.startsWith(u8, p.s[p.i..], "[:")) {
-                if (try p.posix()) |r| {
+                if (try p.asciiClass()) |r| {
                     try ranges.appendSlice(p.a, r);
                     continue;
                 }
@@ -415,7 +415,7 @@ const Parser = struct {
 
     /// `[:name:]` or `[:^name:]`, the ASCII class of that name; null (nothing read) when the text is not one, as Rust reads `[[:a]` as a
     /// nested class.
-    fn posix(p: *Parser) Error!?[]const Range {
+    fn asciiClass(p: *Parser) Error!?[]const Range {
         const close = std.mem.indexOfPos(u8, p.s, p.i, ":]") orelse return null;
         var name = p.s[p.i + 2 .. close];
         const negated = name.len > 0 and name[0] == '^';
