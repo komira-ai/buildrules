@@ -62,7 +62,7 @@ client
 | `sandbox` | running one action process with only its declared inputs, read-only, a writable output directory, a clean environment and no network |
 | `fetch` | pinned downloads, checked against their pin before anything is stored |
 | `test` | running a target's test command as an action, and its result record |
-| `query` | the query language over a graph |
+| `query` | the query language of `buck2 uquery` (its functions and set operators) evaluated over a graph read through `GraphView`, and its output formats |
 | `graph_use` | re-evaluating only the packages that edited files touch, over the stored graph of the trunk |
 | `client` | driving builds and tests through a runner: one that runs here, and one that sends each build to the farm |
 

@@ -1,6 +1,9 @@
-const std = @import("std");
-const module = @import("query.zig");
+//! The tests of the `query` module, one file each for the evaluator and its functions on a small graph, the grammar, the regular
+//! expressions and the output formats.
 
-test "query: the module answers to the name engine/modules.bzl lists it by" {
-    try std.testing.expectEqualStrings("query", module.name());
+test {
+    _ = @import("eval_test.zig");
+    _ = @import("output_test.zig");
+    _ = @import("regex_test.zig");
+    _ = @import("syntax_test.zig");
 }
