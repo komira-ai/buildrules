@@ -11,8 +11,10 @@ dotfiles a glob does not return) and fails on:
 - the vocabulary of a private control plane, and the name of the project this repository grew out of, except in the two public
   repository paths this repository and the mopm releases live at.
 
-Two things that are not ours are reported as `allowed (<reason>)` and counted at the end of the report, never hidden: the Rust edition
-(`edition = "2024"` is the name of a language edition, not a date) and an author's address inside the metadata of an npm package in a lock file.
+Three things that are not ours are reported as `allowed (<reason>)` and counted at the end of the report, never hidden: the Rust edition
+(`edition = "2024"` is the name of a language edition, not a date), the name of a JSON Schema draft (`why_json_schema_draft`: allowed only
+when every date hit on the line starts right after the text `json-schema.org/draft/`, so a line that also holds a real earlier date is still
+a hit), and an author's address inside the metadata of an npm package in a lock file.
 They, and the one maintainer address of the .deb packages (`why_maintainer`, a no-reply address of the code host, in `packaging/deb/control`), are the only allowances (`upstreamReason` and the email scan in scrub.zig). The release date of a pinned artifact is not one: pins use versioned URLs.
 
 `--require` names files that must be among the inputs: a package whose `scrub_files()` is missing, or a glob that came up empty, is red and

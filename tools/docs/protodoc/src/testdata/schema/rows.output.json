@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "fDouble": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "enum": [
+            "NaN",
+            "Infinity",
+            "-Infinity"
+          ]
+        }
+      ]
+    },
+    "fFloat": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "enum": [
+            "NaN",
+            "Infinity",
+            "-Infinity"
+          ]
+        }
+      ]
+    },
+    "fInt32": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
+    "fSint32": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
+    "fSfixed32": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
+    "fUint32": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "fFixed32": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "fInt64": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,19}$"
+    },
+    "fSint64": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,19}$"
+    },
+    "fSfixed64": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,19}$"
+    },
+    "fUint64": {
+      "type": "string",
+      "pattern": "^[0-9]{1,20}$"
+    },
+    "fFixed64": {
+      "type": "string",
+      "pattern": "^[0-9]{1,20}$"
+    },
+    "fBool": {
+      "type": "boolean"
+    },
+    "fString": {
+      "type": "string"
+    },
+    "fBytes": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/_-]*={0,2}$"
+    },
+    "fEnum": {
+      "type": "string",
+      "enum": [
+        "COLOR_RED",
+        "COLOR_GREEN"
+      ]
+    },
+    "fNull": {
+      "type": "null"
+    },
+    "fMessage": {
+      "$ref": "#/$defs/fixture.v1.Leaf"
+    },
+    "fSelf": {
+      "$ref": "#"
+    },
+    "fRepeated": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "fRepeatedMessage": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fixture.v1.Leaf"
+      }
+    },
+    "fMapString": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/fixture.v1.Leaf"
+      }
+    },
+    "fMapBool": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "true",
+          "false"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapInt32": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]{1,10}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapSint32": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]{1,10}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapSfixed32": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]{1,10}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapUint32": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]{1,10}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapFixed32": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]{1,10}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapInt64": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]{1,19}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapSint64": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]{1,19}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapSfixed64": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]{1,19}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapUint64": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]{1,20}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapFixed64": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]{1,20}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "fMapEnum": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "COLOR_RED",
+          "COLOR_GREEN"
+        ]
+      }
+    },
+    "fOptional": {
+      "type": "string"
+    },
+    "fOneA": {
+      "type": "string"
+    },
+    "fOneB": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,19}$"
+    },
+    "fTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "fDuration": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,12}(\\.[0-9]{1,9})?s$"
+    },
+    "fDoubleValue": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "enum": [
+            "NaN",
+            "Infinity",
+            "-Infinity"
+          ]
+        }
+      ]
+    },
+    "fFloatValue": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "enum": [
+            "NaN",
+            "Infinity",
+            "-Infinity"
+          ]
+        }
+      ]
+    },
+    "fInt64Value": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,19}$"
+    },
+    "fUint64Value": {
+      "type": "string",
+      "pattern": "^[0-9]{1,20}$"
+    },
+    "fInt32Value": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
+    "fUint32Value": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "fBoolValue": {
+      "type": "boolean"
+    },
+    "fStringValue": {
+      "type": "string"
+    },
+    "fBytesValue": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/_-]*={0,2}$"
+    },
+    "fFieldMask": {
+      "type": "string"
+    },
+    "fStruct": {
+      "type": "object"
+    },
+    "fValue": {},
+    "fListValue": {
+      "type": "array"
+    },
+    "fAny": {
+      "type": "object",
+      "properties": {
+        "@type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "@type"
+      ]
+    },
+    "fEmpty": {
+      "$ref": "#/$defs/google.protobuf.Empty"
+    },
+    "customName": {
+      "type": "string"
+    },
+    "snake2X": {
+      "type": "string"
+    }
+  },
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "fOneA",
+          "fOneB"
+        ]
+      }
+    ]
+  },
+  "$defs": {
+    "fixture.v1.Leaf": {
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "google.protobuf.Empty": {
+      "type": "object"
+    }
+  }
+}

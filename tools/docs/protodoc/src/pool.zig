@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The pool of a decoded FileDescriptorSet (descriptor.zig): every element by its full name, every type a field, extension or method
 //! names resolved to the element it means, and the comments of each element (comments.zig). The root of the `protodoc` module, which
-//! also gives its parts: `wire`, `descriptor` and `comments`.
+//! also gives its parts: `wire`, `descriptor`, `comments` and `schema` (the JSON Schema of a message, schema.zig).
 //!
 //! Full names are protobuf's, without the leading dot: `pkg.Message`, `pkg.Message.Nested`, `pkg.Message.field`, `pkg.Service`,
 //! `pkg.Service.Method`, `pkg.Enum`; an enum value is a sibling of its enum, as in protobuf (`pkg.VALUE` for a value of `pkg.Enum`,
@@ -24,6 +24,7 @@ const std = @import("std");
 pub const wire = @import("wire.zig");
 pub const descriptor = @import("descriptor.zig");
 pub const comments = @import("comments.zig");
+pub const schema = @import("schema.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Error = Allocator.Error || error{ DuplicateName, UnqualifiedName, UnresolvedName, WrongKind };
