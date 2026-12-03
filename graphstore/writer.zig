@@ -1,5 +1,3 @@
-//! Not implemented yet: every operation below answers `error.Unimplemented`; the next commit implements them.
-//!
 //! The graph writer behind the C ABI's writing functions (docs/capi.md, "Writing"): a table builder that takes rows in key order and writes
 //! them as one layer object, and a manifest builder that starts from a parent manifest (or from nothing, for the first trunk of a space), sets
 //! the layer lists of tables and commits: it writes the manifest and moves the head with a compare-and-set on the parent.
@@ -65,19 +63,34 @@ pub const TableBuilder = struct {
 
     /// Adds a row whose key is above every key put before it. `KeyOrder` (a key below the last one) and `DuplicateKey` (the last one again)
     /// change nothing; so does `OutOfMemory`: the room is taken before the row is added.
-    pub fn put(b: *TableBuilder, key: []const u8, value: []const u8) anyerror!void {
-        _ = b;
-        _ = key;
-        _ = value;
-        return error.Unimplemented;
+    pub fn put(b: *TableBuilder, key: []const u8, value: []const u8) (Allocator.Error || BuildError)!void {
+        if (b.rows.items.len > 0) switch (std.mem.order(u8, key, b.keyOf(b.rows.items[b.rows.items.len - 1]))) {
+            .lt => return error.KeyOrder,
+            .eq => return error.DuplicateKey,
+            .gt => {},
+        };
+        try b.rows.ensureUnusedCapacity(b.gpa, 1);
+        try b.bytes.ensureUnusedCapacity(b.gpa, key.len + value.len);
+        b.rows.appendAssumeCapacity(.{ .at = b.bytes.items.len, .key_len = key.len, .value_len = value.len });
+        b.bytes.appendSliceAssumeCapacity(key);
+        b.bytes.appendSliceAssumeCapacity(value);
     }
 
     /// Writes the rows as one table with `table.TableWriter`'s default options under `layerKey` of the table's digest (create-only: a layer
     /// already there has these bytes) and returns the digest. `EmptyTable` with no row. On any failure the rows stay, to finish again.
     pub fn finish(b: *const TableBuilder, store: os.ObjectStore) anyerror!mf.Digest {
-        _ = b;
-        _ = store;
-        return error.Unimplemented;
+        if (b.rows.items.len == 0) return error.EmptyTable;
+        var aw: std.Io.Writer.Allocating = .init(b.gpa);
+        defer aw.deinit();
+        var w = table.TableWriter.init(b.gpa, &aw.writer, .{});
+        defer w.deinit();
+        // The rows are in order (put refused any other), so the writer refuses none; its sink is memory, whose one failure is an allocation.
+        for (b.rows.items) |r| w.add(b.keyOf(r), b.valueOf(r)) catch |e| return oom(e);
+        w.finish() catch |e| return oom(e);
+        const d = os.tagOf(aw.written());
+        var kb: [layer_key_len]u8 = undefined;
+        store.put_create_only(layerKey(&kb, d), aw.written()) catch |e| if (e != error.Exists) return e;
+        return d;
     }
 };
 
@@ -93,11 +106,28 @@ pub const LayerFacts = struct { size: u64, first_key: []u8, last_key: []u8 };
 /// damaged block is refused by the table format's name) and returns its size and first and last keys, allocated with `a`. `EmptyTable` for a
 /// table with no row.
 pub fn readLayer(gpa: Allocator, a: Allocator, store: os.ObjectStore, d: mf.Digest) anyerror!LayerFacts {
-    _ = gpa;
-    _ = a;
-    _ = store;
-    _ = d;
-    return error.Unimplemented;
+    var kb: [layer_key_len]u8 = undefined;
+    const bytes = try store.get(gpa, layerKey(&kb, d));
+    defer gpa.free(bytes);
+    if (!std.mem.eql(u8, &os.tagOf(bytes), &d)) return error.LayerDigest;
+    const src = table.MemorySource{ .bytes = bytes };
+    var t = try table.Table.open(gpa, src.reader());
+    defer t.deinit();
+    var it = t.iterator();
+    defer it.deinit();
+    const first = (try it.next()) orelse return error.EmptyTable;
+    const first_key = try a.dupe(u8, first.key);
+    // The key of the last row read after the first; a view is valid only until the next call, so it is copied.
+    var last: std.ArrayList(u8) = .empty;
+    defer last.deinit(gpa);
+    var more = false;
+    while (try it.next()) |e| {
+        last.clearRetainingCapacity();
+        try last.appendSlice(gpa, e.key);
+        more = true;
+    }
+    const last_key = try a.dupe(u8, if (more) last.items else first_key);
+    return .{ .size = bytes.len, .first_key = first_key, .last_key = last_key };
 }
 
 /// A manifest being made: the trunk, the parent it starts from, the schema and the tables (newest first). Its strings live in its arena.
@@ -112,21 +142,39 @@ pub const ManifestBuilder = struct {
     schema: std.ArrayList(mf.SchemaEntry) = .empty,
 
     /// The first manifest of `space`: trunk `trunk`, no parent, no table. Its commit creates the head, and is `StaleParent` if one exists.
-    pub fn first(gpa: Allocator, space: []const u8, trunk: u64) anyerror!ManifestBuilder {
-        _ = gpa;
-        _ = space;
-        _ = trunk;
-        return error.Unimplemented;
+    pub fn first(gpa: Allocator, space: []const u8, trunk: u64) (Allocator.Error || os.StoreError)!ManifestBuilder {
+        if (!mf.validName(space)) return error.BadKey;
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        errdefer arena.deinit();
+        const sp = try arena.allocator().dupe(u8, space);
+        return .{ .gpa = gpa, .arena = arena, .space = sp, .trunk = trunk, .parent_trunk = null, .parent = null };
     }
 
     /// The manifest after `parent` (read from the store, one `get`): trunk parent + 1, the parent's schema and tables. Its commit moves the
     /// head only while the head still names `parent`.
     pub fn from(gpa: Allocator, store: os.ObjectStore, space: []const u8, parent: mf.Digest) anyerror!ManifestBuilder {
-        _ = gpa;
-        _ = store;
-        _ = space;
-        _ = parent;
-        return error.Unimplemented;
+        var decoded = try mf.read(gpa, store, space, parent);
+        defer decoded.deinit();
+        const pm = &decoded.manifest;
+        // A trunk at the top of the range has no next one.
+        const trunk = std.math.add(u64, pm.trunk, 1) catch return error.BadManifest;
+        var b = try first(gpa, space, trunk);
+        errdefer b.deinit();
+        b.parent_trunk = pm.trunk;
+        b.parent = parent;
+        const a = b.arena.allocator();
+        try b.tables.ensureTotalCapacity(gpa, pm.tables.len);
+        for (pm.tables) |t| {
+            var c = t;
+            c.name = try a.dupe(u8, t.name);
+            c.key = try a.dupe(u8, t.key);
+            c.first_key = try a.dupe(u8, t.first_key);
+            c.last_key = try a.dupe(u8, t.last_key);
+            b.tables.appendAssumeCapacity(c);
+        }
+        try b.schema.ensureTotalCapacity(gpa, pm.schema.len);
+        for (pm.schema) |s| b.schema.appendAssumeCapacity(.{ .table = try a.dupe(u8, s.table), .version = s.version });
+        return b;
     }
 
     pub fn deinit(b: *ManifestBuilder) void {
@@ -142,24 +190,48 @@ pub const ManifestBuilder = struct {
 
     /// Lists table `name` in the schema at `version` (or sets its version) and empties its layer list. `BadKey` for a name outside the name
     /// rules. Changes nothing when it fails.
-    pub fn setTable(b: *ManifestBuilder, name: []const u8, version: u32) anyerror!void {
-        _ = b;
-        _ = name;
-        _ = version;
-        return error.Unimplemented;
+    pub fn setTable(b: *ManifestBuilder, name: []const u8, version: u32) (Allocator.Error || os.StoreError)!void {
+        if (!mf.validName(name)) return error.BadKey;
+        if (b.schemaIndex(name)) |i| {
+            b.schema.items[i].version = version;
+        } else {
+            var at: usize = 0;
+            while (at < b.schema.items.len and std.mem.lessThan(u8, b.schema.items[at].table, name)) at += 1;
+            try b.schema.ensureUnusedCapacity(b.gpa, 1);
+            const copy = try b.arena.allocator().dupe(u8, name);
+            b.schema.insertAssumeCapacity(at, .{ .table = copy, .version = version });
+        }
+        var i: usize = 0;
+        while (i < b.tables.items.len) {
+            if (std.mem.eql(u8, b.tables.items[i].name, name)) {
+                _ = b.tables.orderedRemove(i);
+            } else {
+                i += 1;
+            }
+        }
     }
 
     /// Puts the layer with digest `d` on top of table `name`'s list, as its newest layer, read from the store (`readLayer`). `UnknownTable`
     /// for a name the schema does not list; `BadManifest` for a base on top of other layers (a base is the oldest layer of its table).
     /// Changes nothing when it fails.
     pub fn pushLayer(b: *ManifestBuilder, store: os.ObjectStore, name: []const u8, d: mf.Digest, level: u32, kind: mf.TableKind) anyerror!void {
-        _ = b;
-        _ = store;
-        _ = name;
-        _ = d;
-        _ = level;
-        _ = kind;
-        return error.Unimplemented;
+        const si = b.schemaIndex(name) orelse return error.UnknownTable;
+        if (kind == .base) for (b.tables.items) |t| if (std.mem.eql(u8, t.name, name)) return error.BadManifest;
+        try b.tables.ensureUnusedCapacity(b.gpa, 1);
+        const a = b.arena.allocator();
+        const facts = try readLayer(b.gpa, a, store, d);
+        var kb: [layer_key_len]u8 = undefined;
+        const key = try a.dupe(u8, layerKey(&kb, d));
+        b.tables.insertAssumeCapacity(0, .{
+            .name = b.schema.items[si].table,
+            .level = level,
+            .key = key,
+            .sha256 = d,
+            .size = facts.size,
+            .first_key = facts.first_key,
+            .last_key = facts.last_key,
+            .kind = kind,
+        });
     }
 
     pub fn manifest(b: *const ManifestBuilder) mf.Manifest {
@@ -172,9 +244,31 @@ pub const ManifestBuilder = struct {
     /// head the winner wrote is this very manifest; the manifest written stays, named by no head (as a compaction's unused output does). A
     /// head already at this manifest (a commit repeated after a failure that came after the head moved) is success. Returns the digest.
     pub fn commit(b: *const ManifestBuilder, store: os.ObjectStore) anyerror!mf.Digest {
-        _ = b;
-        _ = store;
-        return error.Unimplemented;
+        const m = b.manifest();
+        const bytes = try mf.encode(b.gpa, &m);
+        defer b.gpa.free(bytes);
+        const d = os.tagOf(bytes);
+        const new = hd.Head{ .trunk = b.trunk, .manifest = d };
+        var hkb: [mf.max_name_len + 16]u8 = undefined;
+        const hkey = try hd.headKey(&hkb, b.space);
+        var hb: [hd.max_head_len]u8 = undefined;
+        const head_bytes = hd.encode(&hb, new);
+
+        const cur: ?hd.Read = hd.read(b.gpa, store, b.space) catch |e| if (e == error.NotFound) null else return e;
+        if (cur) |c| {
+            if (isHead(c.head, new)) return d;
+            if (b.parent == null or !std.mem.eql(u8, &c.head.manifest, &b.parent.?)) return error.StaleParent;
+        } else if (b.parent != null) return error.StaleParent;
+
+        var mkb: [mf.max_name_len + 80]u8 = undefined;
+        // The key is the hash of the bytes: a manifest already there is this one.
+        store.put_create_only(try mf.manifestKey(&mkb, b.space, d), bytes) catch |e| if (e != error.Exists) return e;
+        if (cur) |c| {
+            store.put_replace(hkey, head_bytes, c.tag) catch |e| return if (e == error.Conflict) settle(b.gpa, store, b.space, new, d) else e;
+        } else {
+            store.put_create_only(hkey, head_bytes) catch |e| return if (e == error.Exists) settle(b.gpa, store, b.space, new, d) else e;
+        }
+        return d;
     }
 };
 
