@@ -152,13 +152,19 @@ prelude = "prelude"
 
 ## external_cells
 
-`[external_cells.<name>]` gives a cell that comes from another git repository. It has three keys. All three are necessary:
+`[external_cells.<name>]` gives a cell that comes from another git repository. It has three necessary keys and one optional key:
 
 - `git`: the URL of the repository.
 - `commit`: the commit, as 40 lowercase hexadecimal digits. A branch or a tag is not a commit.
-- `sha256`: the SHA-256 of the tree of that commit after it is unpacked, as 64 lowercase hexadecimal digits.
+- `sha256`: the digest of the tree of the cell, as 64 lowercase hexadecimal digits. The next section tells how to compute it.
+- `subdir` (optional): the directory of the commit that is the cell, as a path. Without `subdir`, or with `subdir = "."`, the cell is the
+  whole commit.
 
 The engine refuses an external cell that has no commit or no `sha256`. Without them, two builds can get different files for one cell.
+
+The engine checks the tree of an external cell before it reads the first file of the cell. It computes the digest of the tree and compares
+it with `sha256`. If the two are different, the engine refuses each read of the cell. The error gives the line of `sha256`, the digest of
+the tree and the digest in `sha256`. A changed file, an added file and a removed file each change the digest.
 
 An external cell must not have the name of a cell.
 
@@ -173,6 +179,37 @@ git = "https://github.com/example/zlib.git"
 commit = "0123456789abcdef0123456789abcdef01234567"
 sha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 ```
+
+The cell of this example is the directory `prelude` of the commit:
+
+```toml
+[external_cells.prelude]
+git = "https://github.com/example/tools.git"
+commit = "0123456789abcdef0123456789abcdef01234567"
+sha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+subdir = "prelude"
+```
+
+### The digest of an external cell's tree
+
+The digest is the SHA-256 of the manifest of the tree. The manifest has one line for each file of the tree. The lines are in byte order of
+the paths of the files. Each line has these parts:
+
+1. the SHA-256 of the bytes of the file, as 64 lowercase hexadecimal digits;
+2. two spaces;
+3. the path of the file, relative to the root of the cell, with `/` between its parts;
+4. one newline.
+
+This text is the output of `sha256sum` for the files in that order. To compute the digest of a directory without the engine, run this
+command in the directory:
+
+    find . -type f | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum | sha256sum
+
+A directory is part of the digest only through its files. An empty directory is not part of the digest. The mode of a file is not part of
+the digest.
+
+The engine refuses a tree that has a path with a newline or a backslash, because no line of the manifest can name that path. The engine
+also refuses a tree that has a symlink, a FIFO, a socket or a device.
 
 ## cell_aliases
 
