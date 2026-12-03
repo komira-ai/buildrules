@@ -12,18 +12,25 @@ soname. The archive is the one the toolchain's `ar` wrote, so its bytes are the 
 library other people link must be (deterministic headers, members in the order of their names, no debug section, no build path, nothing undefined that
 the final link will lack). A build holding the target runs the check: a defect is a red build that names it.
 
+`:shim[graph]` indexes the library's C and C++ sources and headers (`graph_srcs`, which `native_static` fills from `srcs` and `hdrs`) and follows the `public.syms` of its
+`needs` (rules/graph/README.md).
+
 For a macOS arm64 target platform the same two targets build a Mach-O archive: the pinned zig (on the linux execution platform) compiles for `aarch64-macos` at its generic arm64 CPU
 (rules/cxx/toolchain.bzl), and `archive_check` reads Mach-O objects and holds their undefined symbols to libSystem. On every other platform nothing differs.
 """
 
 load("//rules:isa.bzl", "ISA_LEVELS", "isa_select")
 load("//rules/core:platform.bzl", "LINUX_X86_64", "by_os_cpu", "os_cpu_keys")
+load("//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
 load(":checks.bzl", "check_cxx_namespaces")
 load(":defs.bzl", "prefix_header")
 load(":providers.bzl", "NativeArchiveInfo", "NativeLibraryInfo")
 
 # A source is C++ by its extension.
 CXX_SUFFIXES = (".cc", ".cpp", ".cxx", ".c++")
+
+# The files of `graph_srcs` the `[graph]` indexes: C and C++ sources and headers. Assembly and other files are left out.
+GRAPH_SUFFIXES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx")
 
 def _impl(ctx):
     lib = ctx.attrs.lib
@@ -64,22 +71,27 @@ def _impl(ctx):
     info = [
         NativeArchiveInfo(soname = ctx.attrs.soname, archive = out, symbols = symbols, cxx = cxx),
     ]
+
+    # The `[graph]` indexes the C and C++ files of `graph_srcs` and follows the `public.syms` of the libraries in `needs`.
+    sub_targets = dict({"symbols": [DefaultInfo(default_output = symbols)]}, **graph_sub_targets(ctx, "c", [f for f in ctx.attrs.graph_srcs if f.short_path.endswith(GRAPH_SUFFIXES)], ctx.attrs.needs))
     if ctx.attrs.validate:
-        info.append(DefaultInfo(default_output = out, sub_targets = {"symbols": [DefaultInfo(default_output = symbols)]}))
+        info.append(DefaultInfo(default_output = out, sub_targets = sub_targets))
         info.append(ValidationInfo(validations = [ValidationSpec(name = ctx.label.name, validation_result = result)]))
     else:
         # The check as an output of the target instead of a validation: its failure is then a failed action of this target, which a bxl can count
         # (ci/faulty, ci/negative.bzl); the failure of a validation ends the whole command.
-        info.append(DefaultInfo(default_output = out, other_outputs = [result], sub_targets = {"symbols": [DefaultInfo(default_output = symbols)]}))
+        info.append(DefaultInfo(default_output = out, other_outputs = [result], sub_targets = sub_targets))
     return info
 
 native_archive = rule(
     impl = _impl,
-    doc = "The static library `soname` out of the package's own `cxx_library` `lib`, with `archive_check` as a validation. `needs` are the libraries this one calls into (their symbols may stay undefined); `allow` names symbols something the check cannot see provides.",
-    attrs = {
+    doc = "The static library `soname` out of the package's own `cxx_library` `lib`, with `archive_check` as a validation. `needs` are the libraries this one calls into (their symbols may stay undefined); `allow` names symbols something the check cannot see provides. `[graph]` indexes the C and C++ files of `graph_srcs` (rules/graph/README.md).",
+    attrs = dict({
         "allow": attrs.list(attrs.string(), default = []),
         # The library has C++ sources (`sources` names them): the C++ runtime may stay undefined (archive_check --runtime c++), and a program that links it links the runtime once.
         "cxx": attrs.bool(default = False),
+        # The sources and headers of the library, as files: what its `[graph]` indexes (those with a C or C++ extension).
+        "graph_srcs": attrs.list(attrs.source(), default = []),
         "lib": attrs.dep(),
         # Members in the order the target lists its sources (archive_check --members any), not sorted by name.
         "members_any": attrs.bool(default = False),
@@ -97,7 +109,7 @@ native_archive = rule(
         # False: the check is an output of the target and not a validation (the cases of ci/faulty build it so).
         "validate": attrs.bool(default = True),
         "_tool": attrs.exec_dep(default = "buildrules//rules/cxx:archive_check", providers = [RunInfo]),
-    },
+    }, **GRAPH_ATTRS),
 )
 
 def _same_impl(ctx):
@@ -191,10 +203,12 @@ def native_static(
             visibility = visibility,
         )
 
+    graph_srcs = sorted(all_srcs) + sorted(hdrs)
     if not prefix:
         library(name + "_cxx")
         native_archive(
             name = name,
+            graph_srcs = graph_srcs,
             lib = ":" + name + "_cxx[static-pic]",
             soname = soname,
             needs = needs,
@@ -209,6 +223,7 @@ def native_static(
     library(name + "_unprefixed_cxx")
     native_archive(
         name = name + "_unprefixed",
+        graph_srcs = graph_srcs,
         lib = ":" + name + "_unprefixed_cxx[static-pic]",
         soname = soname.removesuffix(".a") + ".unprefixed.a",
         needs = needs,
@@ -230,6 +245,7 @@ def native_static(
     library(name + "_cxx", ":" + name + "_prefix")
     native_archive(
         name = name,
+        graph_srcs = graph_srcs,
         lib = ":" + name + "_cxx[static-pic]",
         soname = soname,
         needs = needs,
