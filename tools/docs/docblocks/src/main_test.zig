@@ -46,9 +46,9 @@ test "the program exits 2 for a verb not implemented yet and for an unknown flag
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const verb = try docblocks(a, &.{"links"});
+    const verb = try docblocks(a, &.{"run"});
     try t.expectEqual(@as(u8, 2), verb.code);
-    try t.expectEqualStrings("docblocks: links is not implemented\n", verb.stdout);
+    try t.expectEqualStrings("docblocks: run is not implemented\n", verb.stdout);
     const flag = try docblocks(a, &.{ "selftest-refuse", "--bogus", "x" });
     try t.expectEqual(@as(u8, 2), flag.code);
     try t.expect(std.mem.startsWith(u8, flag.stdout, "docblocks: unknown flag --bogus\nusage: docblocks manifest --docs FILE"));
@@ -80,4 +80,36 @@ test "manifest_end_to_end: a clean run writes the empty report and the marker; a
     try t.expectEqualStrings("docs/index.md:2:page-raw-html: raw HTML `<div>`; a page is Markdown, with no HTML but comments, `details`, " ++
         "`summary`, `br` and `kbd`\n", refused.stdout);
     try t.expectError(error.FileNotFound, dir.access("r.json.sha256", .{}));
+}
+
+test "links_end_to_end: a clean run writes the report with the listed external link; a dead link is exit 1, its line and the report" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
+    const root = try std.fs.path.join(a, &.{ work, "links-repo" });
+    try std.fs.cwd().makePath(try std.fs.path.join(a, &.{ root, "docs" }));
+    try std.fs.cwd().makePath(try std.fs.path.join(a, &.{ root, "examples" }));
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    try dir.writeFile(.{ .sub_path = "docs.toml", .data = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
+        "home = \"docs/index.md\"\n\n[pages]\nroots = [\"docs\"]\n\n[examples]\nroots = [\"examples\"]\n\n" ++
+        "[[section]]\nname = \"Start\"\npages = [\"docs/index.md\"]\n" });
+    try dir.writeFile(.{ .sub_path = "examples/sample.txt", .data = "one\n" });
+    try dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n\n<https://example.com/a>\n\n[sample](../examples/sample.txt#L1)\n" });
+    const args: []const []const u8 = &.{
+        "links", "--docs", "docs.toml", "--report", "r.json", "--page", "docs/index.md", "--example-root", "examples",
+    };
+    const clean = try docblocksIn(a, root, args);
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try t.expectEqualStrings("", clean.stdout);
+    try t.expectEqualStrings("{\"refusals\":[],\"listed\":[{\"file\":\"docs/index.md\",\"line\":3,\"code\":\"link-external-listed\"," ++
+        "\"message\":\"https://example.com/a\"}]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
+
+    try dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n\n[gone](gone.md)\n" });
+    const refused = try docblocksIn(a, root, args);
+    try t.expectEqual(@as(u8, 1), refused.code);
+    try t.expectEqualStrings("docs/index.md:3:link-dead: the link `gone.md` names `docs/gone.md`, which is not a page\n", refused.stdout);
+    try t.expectEqualStrings("{\"refusals\":[{\"file\":\"docs/index.md\",\"line\":3,\"code\":\"link-dead\",\"message\":\"the link `gone.md` names " ++
+        "`docs/gone.md`, which is not a page\"}],\"listed\":[]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
 }

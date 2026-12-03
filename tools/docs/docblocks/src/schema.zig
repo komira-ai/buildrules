@@ -141,6 +141,8 @@ pub const Manifest = struct {
     home: ?Text = null,
     roots: []const Text = &.{},
     exclude: []const Text = &.{},
+    /// The `[examples] roots`.
+    examples: []const Text = &.{},
     sections: []const Section = &.{},
     skill: ?Skill = null,
     bindings: []const Binding = &.{},
@@ -484,7 +486,7 @@ pub fn decode(f: *Found, file: []const u8, root: *const toml.Table) Allocator.Er
         } else if (eql(key, "code")) {
             if (try d.table(v, line, "", key)) |t| try decodeCode(d, t, &runners);
         } else if (eql(key, "examples")) {
-            if (try d.table(v, line, "", key)) |t| try decodeExamples(d, t);
+            if (try d.table(v, line, "", key)) |t| try decodeExamples(d, t, &m);
         } else if (eql(key, "api")) {
             if (try d.table(v, line, "", key)) |t| m.api = try decodeApi(d, t);
         } else {
@@ -649,10 +651,10 @@ fn decodeCode(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allocat
     }
 }
 
-fn decodeExamples(d: D, t: *const toml.Table) Allocator.Error!void {
+fn decodeExamples(d: D, t: *const toml.Table, m: *Manifest) Allocator.Error!void {
     for (t.keys.items, t.values.items, t.lines.items) |key, v, line| {
         if (eql(key, "roots")) {
-            _ = try d.paths(v, line, "examples.", key, .@"type");
+            m.examples = try d.paths(v, line, "examples.", key, .@"type");
         } else {
             try d.unknown(line, "examples.", key);
         }

@@ -1,12 +1,12 @@
 # tools/docs: the documentation tools
 
 Five Zig programs, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are docblocks, of whose
-verbs `manifest` does its work, and protodoc's reading half (a library, no program yet); the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+verbs `manifest` and `links` do their work, and protodoc's reading half (a library, no program yet); the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; `links` checks every link and anchor of the pages and lists the external links in its report; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
 | protodoc | Now: the library that reads a FileDescriptorSet: decodes it, indexes every full name, resolves every type name and gives the comments of each element. Planned: the program that writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
@@ -16,7 +16,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 
     buck2 build //tools/docs/docblocks:docblocks
 
-Its verbs: `manifest` (below); `links` and `run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`,
+Its verbs: `manifest` and `links` (below); `run`, which prints that it is not implemented and exits 2; and `selftest-refuse --report FILE`,
 which writes a report of one fixed refusal and exits 1 and exists for the tool's own tests.
 
 The fence reader `run` is to use is in place, though no verb calls it yet. `src/fence.zig` finds the fenced code blocks of a page as a
@@ -193,6 +193,50 @@ path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name giv
 Each code has a fixture in `docblocks/testdata/manifest/refused/<code>/`: a repository with one defect and the report it gives,
 `expect.json`, written by hand; a test fails when a code has no directory or a directory is no code. `docblocks/testdata/manifest/accepted/`
 holds the manifests of six repositories that must give no refusal.
+
+### docblocks links
+
+    docblocks links --docs docs.toml --page FILE... --example-root DIR... --report FILE
+
+Checks every link and anchor of the `--page` files (`src/linkcheck.zig`), as GitHub resolves them, so that a page works both on GitHub and
+on the site. Nothing is fetched: the build has no network, so an external link is listed in the report, not checked.
+
+1. `docs.toml` must pass its schema (`docblocks manifest` reports why when it does not; `links` exits 2). The `--example-root` directories
+   are its `[examples] roots`, both ways (exit 2 when they differ).
+2. The links of a page are found outside code (`src/scan.zig`): inline links and images, link reference definitions, autolinks and GFM bare
+   links (`https://...`, `http://...`, `www.`), each at the line its destination starts on. Fenced and indented code, code spans and HTML
+   comments are not read.
+3. The anchors of a page are its headings' anchors as GitHub makes them (`src/slug.zig`): the heading's text as it renders (a code span's
+   text, a link's text, no image, no HTML), in lower case, every character dropped but letters, marks, digits, `_`, `-` and spaces, each space
+   `-`; a repeat gets `-1`, then `-2`, the first that no heading of the page has yet. ``## The `--page` flag`` is `#the---page-flag`.
+4. Each link, by its destination:
+
+| destination | what it must be | code |
+|---|---|---|
+| `https:`, `mailto:` | nothing: a row of the report's `listed` array, not a refusal | `link-external-listed` |
+| `http:`, or a bare `www.` link (GitHub makes it http:) | refused: an external link is https: | `link-http` |
+| any other scheme, `//host`, a path from `/` | refused: a link is relative to its page | `link-escape` |
+| a relative path that climbs above the repository | refused | `link-escape` |
+| `#anchor` | an anchor of the page | `anchor-dead` |
+| a page given (`--page`) | that page; its `#anchor` one of the page's | `anchor-dead` |
+| a path under an example root | a file or directory there; `#anchor` on its Markdown file one of its headings', on any other file a line, `#L<n>` or `#L<n>-L<m>`; a directory has none | `link-dead`, `anchor-dead` |
+| a Markdown path, or a path under a `[pages]` root, that is no page | refused | `link-dead` |
+| any other path | refused: it leaves the site, which carries the pages and the example files | `link-escape` |
+
+A path is percent-decoded and its `?query` dropped before it is resolved against the page's directory; an anchor is percent-decoded and
+compared exactly. The report is the one above with a second array, `listed`, of the same keys and order:
+
+    {"refusals":[],"listed":[{"file":"docs/a.md","line":9,"code":"link-external-listed","message":"https://example.com/"}]}
+
+The rows of `listed` are not refusals: they are not printed and do not change the exit status. A page or example file that cannot be read
+is exit 2. Each code has a fixture in `docblocks/testdata/links/<name>/`: a repository and the report it gives, `expect.json`, written by
+hand.
+
+What the anchors do not model: Unicode case and categories past the tables of `src/slug.zig` (Latin, Greek, Cyrillic, Armenian, Georgian,
+full-width Latin, and the punctuation and symbol blocks it names; a capital of any other script is kept as it is, so a link to it is
+refused as a dead anchor rather than accepted wrongly), a named character reference to a letter (`&eacute;`), and a heading on a list item's
+marker line (`- # x`). The lines of an HTML block are read as text, so a link written in one is checked though GitHub shows it as HTML; and
+a bare link after a `[` still open in its paragraph is not read.
 
 ## protodoc
 
