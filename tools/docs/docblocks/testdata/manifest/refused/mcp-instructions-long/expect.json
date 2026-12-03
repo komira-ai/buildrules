@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":26,"code":"mcp-instructions-long","message":"`api.mcp.instructions` `docs/mcp.md` is 4426 bytes; an MCP server's instructions are at most 4096"}]}

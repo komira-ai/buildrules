@@ -1,0 +1,9 @@
+syntax = "proto3";
+package demo.v1;
+
+service Demo {
+  rpc Run(RunRequest) returns (RunResponse);
+}
+
+message RunRequest {}
+message RunResponse {}

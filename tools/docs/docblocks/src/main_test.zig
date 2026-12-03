@@ -13,10 +13,15 @@ const t = std.testing;
 const Ran = struct { code: u8, stdout: []const u8 };
 
 fn docblocks(a: std.mem.Allocator, args: []const []const u8) !Ran {
+    return docblocksIn(a, null, args);
+}
+
+/// The program run with `args`, in the directory `cwd` (this test's own when null).
+fn docblocksIn(a: std.mem.Allocator, cwd: ?[]const u8, args: []const []const u8) !Ran {
     const tool = try std.process.getEnvVarOwned(a, "DOCBLOCKS");
     const head = [_][]const u8{tool};
     const argv = try std.mem.concat(a, []const u8, &.{ &head, args });
-    const got = try std.process.Child.run(.{ .allocator = a, .argv = argv });
+    const got = try std.process.Child.run(.{ .allocator = a, .argv = argv, .cwd = cwd });
     try t.expectEqualStrings("", got.stderr);
     return .{ .code = switch (got.term) {
         .Exited => |c| c,
@@ -41,10 +46,38 @@ test "the program exits 2 for a verb not implemented yet and for an unknown flag
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const verb = try docblocks(a, &.{"manifest"});
+    const verb = try docblocks(a, &.{"links"});
     try t.expectEqual(@as(u8, 2), verb.code);
-    try t.expectEqualStrings("docblocks: manifest is not implemented\n", verb.stdout);
+    try t.expectEqualStrings("docblocks: links is not implemented\n", verb.stdout);
     const flag = try docblocks(a, &.{ "selftest-refuse", "--bogus", "x" });
     try t.expectEqual(@as(u8, 2), flag.code);
-    try t.expect(std.mem.startsWith(u8, flag.stdout, "docblocks: unknown flag --bogus\nusage: docblocks manifest\n"));
+    try t.expect(std.mem.startsWith(u8, flag.stdout, "docblocks: unknown flag --bogus\nusage: docblocks manifest --docs FILE"));
+}
+
+test "manifest_end_to_end: a clean run writes the empty report and the marker; a refused one the report, exit 1, and no marker" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
+    const root = try std.fs.path.join(a, &.{ work, "repo" });
+    try std.fs.cwd().makePath(try std.fs.path.join(a, &.{ root, "docs" }));
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    try dir.writeFile(.{ .sub_path = "docs.toml", .data = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
+        "home = \"docs/index.md\"\n\n[pages]\nroots = [\"docs\"]\n\n[[section]]\nname = \"Start\"\npages = [\"docs/index.md\"]\n" });
+    try dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n" });
+    const args: []const []const u8 = &.{ "manifest", "--docs", "docs.toml", "--report", "r.json", "--page", "docs/index.md" };
+    const clean = try docblocksIn(a, root, args);
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try t.expectEqualStrings("", clean.stdout);
+    try t.expectEqualStrings("{\"refusals\":[]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
+    const marker = try dir.readFileAlloc(a, "r.json.sha256", 1 << 16);
+    try t.expectEqual(@as(usize, 65), marker.len);
+
+    try dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n<div>\n" });
+    const refused = try docblocksIn(a, root, args);
+    try t.expectEqual(@as(u8, 1), refused.code);
+    try t.expectEqualStrings("docs/index.md:2:page-raw-html: raw HTML `<div>`; a page is Markdown, with no HTML but comments, `details`, " ++
+        "`summary`, `br` and `kbd`\n", refused.stdout);
+    try t.expectError(error.FileNotFound, dir.access("r.json.sha256", .{}));
 }

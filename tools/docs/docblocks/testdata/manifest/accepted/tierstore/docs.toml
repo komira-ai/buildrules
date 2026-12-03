@@ -1,0 +1,77 @@
+# The documents of tierstore, for the docs tools: what its site, its llms.txt and its skill are made from. The pages are hand-written;
+# nothing in this file is generated.
+
+schema = 1
+name = "tierstore"
+summary = "An object store with an S3 API that keeps each object on the tier it belongs on: local disk, a shared directory or a remote bucket."
+license = "Apache-2.0"
+lang = "en"
+home = "crates/tierstore/docs/index.md"
+
+[pages]
+roots = ["crates/tierstore/docs", "docs"]
+exclude = [
+    "docs/design",
+    "docs/measurements",
+]
+
+[[section]]
+name = "Start"
+pages = [
+    "crates/tierstore/docs/index.md",
+    "crates/tierstore/docs/overview.md",
+    "crates/tierstore/docs/install.md",
+]
+
+[[section]]
+name = "Configure"
+pages = [
+    "crates/tierstore/docs/configure.md",
+    "crates/tierstore/docs/configuration.md",
+    "crates/tierstore/docs/keys.md",
+    "crates/tierstore/docs/limits.md",
+]
+
+[[section]]
+name = "Examples"
+pages = [
+    "crates/tierstore/docs/examples/cache-hot-cold.md",
+    "crates/tierstore/docs/examples/cache-in-front-of-s3.md",
+    "crates/tierstore/docs/examples/directory-as-bucket.md",
+]
+blocks = "run"
+runner = { toml = "tierstore-config", sh = "tierstore-cli" }
+
+[[section]]
+name = "Operate"
+pages = [
+    "crates/tierstore/docs/operations.md",
+    "crates/tierstore/docs/metrics.md",
+    "crates/tierstore/docs/update-hook.md",
+    "crates/tierstore/docs/troubleshooting.md",
+]
+note = "Each page here assumes a running server; the install page starts one."
+
+[[section]]
+name = "Clients"
+pages = ["crates/tierstore/docs/clients.md", "crates/tierstore/docs/tree-manifest.md"]
+
+[[section]]
+name = "Project"
+pages = ["docs/ci-and-release.md"]
+blocks = "text"
+
+[skill]
+name = "tierstore"
+use_when = "Configuring, running or calling a tierstore server: its config file, its S3 API, its tiers and caches, and what its metrics say."
+text = "crates/tierstore/docs/skill.md"
+include = ["crates/tierstore/docs/configure.md", "crates/tierstore/docs/keys.md"]
+mcp = false
+
+[[binding]]
+name = "tierstore-config"
+kind = "config"
+
+[[binding]]
+name = "tierstore-cli"
+kind = "command"

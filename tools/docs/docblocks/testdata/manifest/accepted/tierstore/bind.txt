@@ -1,0 +1,2 @@
+tierstore-config=config
+tierstore-cli=command

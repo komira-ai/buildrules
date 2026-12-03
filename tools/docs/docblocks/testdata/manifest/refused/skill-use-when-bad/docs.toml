@@ -1,0 +1,19 @@
+# The skill's use_when is empty.
+schema = 1
+name = "demo"
+summary = "A demo tool that shows one thing."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start"
+pages = ["docs/index.md"]
+
+[skill]
+name = "demo"
+use_when = ""
+text = "docs/skill.md"

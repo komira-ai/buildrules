@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":1,"code":"binding-unused","message":"`--bind demo-extra=command` names no [[binding]] of docs.toml"}]}
