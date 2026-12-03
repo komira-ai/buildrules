@@ -22,7 +22,9 @@
 //! - Fences. A run of three or more backticks or tildes, indented at most three spaces in its container, opens a block; only a run of
 //!   the same character, at least as long, indented at most three spaces and followed by nothing but spaces and tabs, closes it. A
 //!   backtick fence's info string may not hold a backtick (that line is no fence). A block ends without a closing fence when its
-//!   container ends or the page does. Each line of the block loses as many columns of indentation as the opening fence had, at most.
+//!   container ends or the page does. Each line of the block loses at most as many columns of indentation as the opening fence had
+//!   bytes of it, as cmark-gfm counts (blocks.c: the fence offset is `first_nonspace - offset`): the same number, but when a container
+//!   took part of a tab, whose rest is then one byte however many columns it spans.
 //! - HTML blocks (the seven kinds of CommonMark 0.29): a fence line inside one is HTML, not a fence.
 //! - Indented code (four columns or more, not continuing a paragraph): never a fence either.
 //! - Headings, thematic breaks and setext underlines end a paragraph, so that the rules above see it end where CommonMark does.
@@ -56,7 +58,8 @@ pub const Fence = struct {
     char: u8,
     /// The length of the opening run.
     length: usize,
-    /// Columns of indentation before the opening fence, inside its container.
+    /// The indentation before the opening fence inside its container, as cmark-gfm counts it: bytes of spaces and tabs, a tab a
+    /// container took part of counting one. What each line of the text loses, in columns, at most.
     indent: usize,
     /// The info string: the bytes after the opening run without the whitespace around them, a slice of the page, never rewritten.
     info: []const u8,
@@ -500,7 +503,7 @@ const Scan = struct {
                     .close_line = null,
                     .char = o.char,
                     .length = o.length,
-                    .indent = ind,
+                    .indent = c.first() - c.i,
                     .info = o.info,
                     .body = &.{},
                     .after = prev,

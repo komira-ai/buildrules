@@ -31,4 +31,5 @@ closing fences that are longer, indented or followed by spaces, and lines that a
 whose text loses that much indentation; backtick and tilde fences; info strings with attributes, a space before the language, and a backtick
 (which only a tilde fence may hold); lines that look like fences and are not (four columns of indentation, a backtick in a backtick info
 string, inside an HTML block); HTML comments and `<details>` around fences; lazy continuation lines; blank lines inside and between blocks;
-thematic breaks, ATX and setext headings and tables next to fences; output fences; tabs before fences and after `>`.
+thematic breaks, ATX and setext headings and tables next to fences; output fences; tabs before fences and after `>`, and fences
+after a tab a list item or a quote took part of, whose lines lose one column only (cmark-gfm counts that indentation in bytes).

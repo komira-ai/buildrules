@@ -52,6 +52,9 @@ const cases = [_]Case{
     .{ .page = "- ```\n\tx\n  ```\n", .want = "fence 1\n|  x\n" },
     .{ .page = "> ```\n>\tx\n> ```\n", .want = "fence 1\n|  x\n" },
     .{ .page = "\t```\n", .want = "" }, // a tab is four columns: indented code
+    // A fence after a tab its container took part of is indented one byte (cmark-gfm's count), so its lines lose one column only.
+    .{ .page = "- a\n\n\t```\n\tx\n\t```\n", .want = "fence 3\n| x\n" },
+    .{ .page = ">\t```\n>\t  x\n>\t```\n", .want = "fence 1\n|   x\n" },
     // Block quotes.
     .{ .page = "> ```sh\n> x\n> ```\n", .want = "fence 1 sh\n|x\n" },
     .{ .page = " > ```\n>x\n>```\n", .want = "fence 1\n|x\n" },
