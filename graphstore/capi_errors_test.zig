@@ -3,12 +3,19 @@
 //! (`GS_E_NOT_FOUND`), a bad space (`GS_E_BAD_KEY`), a table the schema does not list (`GS_E_UNKNOWN_TABLE`), a manifest of other bytes
 //! (`GS_E_MANIFEST_DIGEST`), a damaged table block (`GS_E_BLOCK_CRC`), a directory that is not there (`GS_E_OTHER`, `FileNotFound`), refused
 //! endpoints and credentials, an HTTP front without the head (asked unsigned, or signed in the default or the given region), a full handle table, and an allocation failure at every point of every open,
-//! read and scan (`GS_E_OUT_OF_MEMORY`). Every error the library can meet has its code (and only those named). Red if an error is reported as
-//! another code, or a failed open leaks or leaves a handle.
+//! read and scan (`GS_E_OUT_OF_MEMORY`). The writer's refusals the same way: a finish with no row (`GS_E_EMPTY_TABLE`, the builder kept), a
+//! layer of a table not set and a base on top of other layers (`GS_E_UNKNOWN_TABLE`, `GS_E_BAD_MANIFEST`), a kind that is no kind, names and
+//! spaces outside the rules (`GS_E_BAD_KEY`), a layer missing, damaged, empty or not hashing to its digest (`GS_E_NOT_FOUND`,
+//! `GS_E_SHORT_FILE`, `GS_E_EMPTY_TABLE`, `GS_E_LAYER_DIGEST`), a missing parent and a parent with no next trunk, and an allocation failure at
+//! every point of a write from the store's open to the commit, each changing nothing. Every error the library can meet has its code (and only
+//! those named). Red if an error is reported as another code, or a failed open leaks or leaves a handle.
 const std = @import("std");
 const capi = @import("capi.zig");
 const os = @import("object_store.zig");
 const mf = @import("manifest.zig");
+const hd = @import("head.zig");
+const wr = @import("writer.zig");
+const K = @import("testkit.zig");
 const C = @import("capi_testkit.zig");
 const t = std.testing;
 
@@ -23,6 +30,7 @@ test "capi_errors_propagate: each library error has its code, and any other is G
         .{ error.NotFound, .not_found },
         .{ error.BadKey, .bad_key },
         .{ error.ShortRead, .short_read },
+        .{ error.Unsupported, .unsupported },
         .{ error.UnknownTable, .unknown_table },
         .{ error.ManifestDigest, .manifest_digest },
         .{ error.UnknownVersion, .unknown_version },
@@ -39,6 +47,11 @@ test "capi_errors_propagate: each library error has its code, and any other is G
         .{ error.RangeIgnored, .range_ignored },
         .{ error.UnexpectedStatus, .unexpected_status },
         .{ error.TruncatedBody, .truncated_body },
+        .{ error.KeyOrder, .key_order },
+        .{ error.DuplicateKey, .duplicate_key },
+        .{ error.EmptyTable, .empty_table },
+        .{ error.StaleParent, .stale_parent },
+        .{ error.LayerDigest, .layer_digest },
     };
     for (table) |row| {
         try t.expectEqual(row[1], capi.codeOf(row[0]));
@@ -373,4 +386,207 @@ test "capi_errors_propagate: an allocation failure at every point of an HTTP sto
         try C.expectCode(.out_of_memory, c);
         try t.expectEqual(@as(usize, 0), api.handles.live);
     }
+}
+
+test "capi_errors_propagate: the writing functions refuse NULL pointers with a length and NULL out pointers" {
+    var s = try C.Scratch.init();
+    defer s.deinit();
+    var api = capi.Api{ .gpa = t.allocator };
+    defer api.deinit();
+    const store = try C.openDir(&api, s.path);
+    defer C.close(&api, store) catch unreachable;
+    var h: u64 = 0;
+    var d: [32]u8 = s.graph.trunk2;
+    try C.expectCode(.bad_argument, api.tableBegin(store, null));
+    try C.expectCode(.bad_argument, api.manifestBegin(store, null, 4, 1, &h));
+    try C.expectCode(.bad_argument, api.manifestBegin(store, "main", 4, 1, null));
+    try C.expectCode(.bad_argument, api.manifestBeginFrom(store, null, 4, &d, &h));
+    try C.expectCode(.bad_argument, api.manifestBeginFrom(store, "main", 4, null, &h));
+    try C.expectCode(.bad_argument, api.manifestBeginFrom(store, "main", 4, &d, null));
+    try t.expectEqual(@as(u64, 0), h);
+
+    const b = try C.tableBegin(&api, store);
+    defer C.close(&api, b) catch unreachable;
+    try C.expectCode(.bad_argument, api.tablePut(b, null, 1, "v", 1));
+    try C.expectCode(.bad_argument, api.tablePut(b, "k", 1, null, 1));
+    try C.expectCode(.ok, api.tablePut(b, "k", 1, "\x00v", 2));
+    try C.expectCode(.bad_argument, api.tableFinish(b, null));
+    // A NULL pointer of length 0 is the empty string: an empty value above the last key is a row.
+    try C.expectCode(.ok, api.tablePut(b, "l", 1, null, 0));
+
+    const m = try C.manifestFrom(&api, store, C.space, s.graph.trunk2);
+    defer C.close(&api, m) catch unreachable;
+    try C.expectCode(.bad_argument, api.manifestSetTable(m, null, 1, 1));
+    try C.expectCode(.bad_argument, api.manifestPushLayer(m, null, 1, &d, 0, capi.layer_delta));
+    try C.expectCode(.bad_argument, api.manifestPushLayer(m, "t1", 2, null, 0, capi.layer_delta));
+    // A kind that is neither GS_LAYER_BASE nor GS_LAYER_DELTA.
+    for ([_]u32{ 0, 3, std.math.maxInt(u32) }) |kind| try C.expectCode(.bad_argument, api.manifestPushLayer(m, "t1", 2, &d, 0, kind));
+    try C.expectCode(.bad_argument, api.manifestCommit(m, null));
+    try t.expectEqualStrings("BadArgument", std.mem.span(capi.lastError()));
+    try t.expectEqualSlices(u8, &s.graph.trunk2, &d);
+    try t.expectEqual(@as(usize, 3), api.handles.live);
+}
+
+test "capi_errors_propagate: the writer's refusals reach the caller by code and change nothing" {
+    var s = try C.Scratch.init();
+    defer s.deinit();
+    var api = capi.Api{ .gpa = t.allocator };
+    defer api.deinit();
+    const store = try C.openDir(&api, s.path);
+    defer C.close(&api, store) catch unreachable;
+    var h: u64 = 0;
+    var d: [32]u8 = undefined;
+
+    // A finish with no row: refused, and the builder is still open, taking rows.
+    const b = try C.tableBegin(&api, store);
+    try C.expectCode(.empty_table, api.tableFinish(b, &d));
+    try t.expectEqualStrings("EmptyTable", std.mem.span(capi.lastError()));
+    try C.expectCode(.ok, C.put(&api, b, "key00001", "\x00x"));
+    const layer = try C.finish(&api, b);
+
+    // Names and spaces outside the name rules.
+    try C.expectCode(.bad_key, api.manifestBegin(store, "a space", 7, 1, &h));
+    try C.expectCode(.bad_key, api.manifestBeginFrom(store, "../main", 7, &s.graph.trunk2, &h));
+    const m = try C.manifestFrom(&api, store, C.space, s.graph.trunk2);
+    for ([_][]const u8{ "", ".hidden", "a/b", "x" ** 65 }) |name| {
+        try C.expectCode(.bad_key, api.manifestSetTable(m, name.ptr, name.len, 1));
+    }
+    // A layer of a table the schema does not list; a base on top of the layers of multi.
+    try C.expectCode(.unknown_table, C.push(&api, m, "deps", layer, 0, capi.layer_delta));
+    try C.expectCode(.bad_manifest, C.push(&api, m, "multi", layer, 1, capi.layer_base));
+
+    // A layer that is not in the store; one whose bytes do not hash to its digest; one that is no table; one with no row.
+    try C.expectCode(.not_found, C.push(&api, m, "multi", @splat(0xAB), 0, capi.layer_delta));
+    var kb: [wr.layer_key_len]u8 = undefined;
+    const fake: mf.Digest = @splat(0xCD);
+    try s.tmp.dir.writeFile(.{ .sub_path = wr.layerKey(&kb, fake), .data = "other bytes" });
+    try C.expectCode(.layer_digest, C.push(&api, m, "multi", fake, 0, capi.layer_delta));
+    const not_table = "not a table";
+    try s.tmp.dir.writeFile(.{ .sub_path = wr.layerKey(&kb, os.tagOf(not_table)), .data = not_table });
+    try C.expectCode(.short_file, C.push(&api, m, "multi", os.tagOf(not_table), 0, capi.layer_delta));
+    const empty = try K.build(0, .{});
+    defer t.allocator.free(empty);
+    try s.tmp.dir.writeFile(.{ .sub_path = wr.layerKey(&kb, os.tagOf(empty)), .data = empty });
+    try C.expectCode(.empty_table, C.push(&api, m, "multi", os.tagOf(empty), 0, capi.layer_delta));
+    // Tables whose footer and index are whole but a data block is damaged: the first block (refused at the first row) and the last (refused
+    // after rows were read). Each object is kept under the hash of its damaged bytes, so it is the digest the caller names.
+    const many = try K.build(300, .{ .block_size = 1024 });
+    defer t.allocator.free(many);
+    for ([_]usize{ 3, many.len - 48 - 200 }) |at| {
+        const bad = try t.allocator.dupe(u8, many);
+        defer t.allocator.free(bad);
+        bad[at] ^= 0xFF;
+        try s.tmp.dir.writeFile(.{ .sub_path = wr.layerKey(&kb, os.tagOf(bad)), .data = bad });
+        try C.expectCode(.block_crc, C.push(&api, m, "multi", os.tagOf(bad), 0, capi.layer_delta));
+    }
+
+    // None of them changed the builder: its commit (which closes it) lists exactly the parent's tables, at trunk 3.
+    try C.expectCode(.ok, C.commit(&api, m, &d));
+    var ds = os.DirStore.init(t.allocator, s.tmp.dir);
+    var got = try mf.read(t.allocator, ds.store(), C.space, d);
+    defer got.deinit();
+    var parent = try mf.read(t.allocator, ds.store(), C.space, s.graph.trunk2);
+    defer parent.deinit();
+    try t.expectEqual(@as(u64, 3), got.manifest.trunk);
+    try t.expectEqual(parent.manifest.tables.len, got.manifest.tables.len);
+    try t.expectEqual(parent.manifest.schema.len, got.manifest.schema.len);
+
+    // A parent that is not there; a parent at the last trunk, which has no next one.
+    var missing: [32]u8 = @splat(0x01);
+    try C.expectCode(.not_found, api.manifestBeginFrom(store, "main", 4, &missing, &h));
+    const top = try mf.put(t.allocator, ds.store(), "last", &.{ .trunk = std.math.maxInt(u64), .tables = &.{}, .schema = &.{} });
+    try C.expectCode(.bad_manifest, api.manifestBeginFrom(store, "last", 4, &top, &h));
+    try t.expectEqual(@as(u64, 0), h);
+    try t.expectEqual(@as(usize, 1), api.handles.live);
+}
+
+test "capi_errors_propagate: a full handle table refuses a builder, and frees what it made" {
+    var s = try C.Scratch.init();
+    defer s.deinit();
+    var api = capi.Api{ .gpa = t.allocator, .handles = .{ .limit = 1 } };
+    defer api.deinit();
+    const store = try C.openDir(&api, s.path);
+    defer C.close(&api, store) catch unreachable;
+    var h: u64 = 0;
+    try C.expectCode(.too_many_handles, api.tableBegin(store, &h));
+    try C.expectCode(.too_many_handles, api.manifestBegin(store, "main", 4, 1, &h));
+    try C.expectCode(.too_many_handles, api.manifestBeginFrom(store, "main", 4, &s.graph.trunk2, &h));
+    try t.expectEqual(@as(u64, 0), h);
+    // The store has no child: it closes.
+    try t.expectEqual(@as(usize, 1), api.handles.live);
+}
+
+/// Every call of a write through the C ABI, from opening the store to the commit, stopping at the first that fails; what it opened is
+/// closed either way. The code of the failure, or `GS_OK`.
+fn writeFlow(api: *capi.Api, path: []const u8, space: []const u8) i32 {
+    var store: u64 = 0;
+    var c = api.storeOpenDir(capi.abi_version, path.ptr, path.len, &store);
+    if (c != 0) return c;
+    defer _ = api.close(store);
+    var b: u64 = 0;
+    c = api.tableBegin(store, &b);
+    if (c != 0) return c;
+    for (0..40) |i| {
+        var kb: [8]u8 = undefined;
+        var vb: [7]u8 = undefined;
+        const k = K.key(&kb, i);
+        c = api.tablePut(b, k.ptr, k.len, K.value(&vb, i).ptr, 7);
+        if (c != 0) {
+            _ = api.close(b);
+            return c;
+        }
+    }
+    var layer: [32]u8 = undefined;
+    c = api.tableFinish(b, &layer);
+    if (c != 0) {
+        _ = api.close(b);
+        return c;
+    }
+    var first: u64 = 0;
+    c = api.manifestBegin(store, space.ptr, space.len, 1, &first);
+    if (c != 0) return c;
+    var d: [32]u8 = undefined;
+    c = api.manifestSetTable(first, "deps", 4, 1);
+    if (c == 0) c = api.manifestPushLayer(first, "deps", 4, &layer, 1, capi.layer_base);
+    if (c == 0) c = api.manifestCommit(first, &d);
+    if (c != 0) {
+        _ = api.close(first);
+        return c;
+    }
+    var next: u64 = 0;
+    c = api.manifestBeginFrom(store, space.ptr, space.len, &d, &next);
+    if (c != 0) return c;
+    c = api.manifestSetTable(next, "names", 5, 1);
+    if (c == 0) c = api.manifestPushLayer(next, "deps", 4, &layer, 0, capi.layer_delta);
+    if (c == 0) c = api.manifestCommit(next, &d);
+    if (c != 0) _ = api.close(next);
+    return c;
+}
+
+test "capi_errors_propagate: an allocation failure at every point of a write is GS_E_OUT_OF_MEMORY, with nothing leaked" {
+    var s = try C.Scratch.init();
+    defer s.deinit();
+    var i: usize = 0;
+    var failures: usize = 0;
+    var name_buf: [16]u8 = undefined;
+    while (true) : (i += 1) {
+        // Each run writes a space of its own, from no head.
+        const space = try std.fmt.bufPrint(&name_buf, "w{d}", .{i});
+        var fa = t.FailingAllocator.init(t.allocator, .{ .fail_index = i });
+        var api = capi.Api{ .gpa = fa.allocator() };
+        defer api.deinit();
+        const c = writeFlow(&api, s.path, space);
+        try t.expectEqual(@as(usize, 0), api.handles.live);
+        if (!fa.has_induced_failure) {
+            try C.expectCode(.ok, c);
+            try t.expectEqual(@as(u64, 2), (try C.headOf(s.tmp.dir, space)).trunk);
+            break;
+        }
+        try C.expectCode(.out_of_memory, c);
+        // A failed run moved the head no further than the commit before the failure: none, or trunk 1.
+        const head: ?hd.Head = C.headOf(s.tmp.dir, space) catch |e| if (e == error.NotFound) null else return e;
+        if (head) |h| try t.expectEqual(@as(u64, 1), h.trunk);
+        failures += 1;
+    }
+    try t.expect(failures > 10);
 }
