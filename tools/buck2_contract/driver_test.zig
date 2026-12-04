@@ -73,7 +73,7 @@ test "the rules make a remote-only execution platform and an action that runs a 
     try expectHas(driver.defs_bzl, "remote_cache_enabled = False");
     try expectHas(driver.defs_bzl, "remote_execution_use_case = \"buck2-default\"");
     try expectHas(driver.defs_bzl, "remote_execution_properties = {\"stand-in\": \"true\"}");
-    try expectHas(driver.defs_bzl, "cmd_args(\"/bin/sh\", \"-c\"");
+    try expectHas(driver.defs_bzl, "cmd_args(\"contract-action\", ctx.label.name, out.as_output())");
     try expectHas(driver.build_file, "contract_platforms(name = \"platforms\")");
     for (driver.targets) |name| {
         var buf: [64]u8 = undefined;
@@ -200,7 +200,7 @@ test "decompress refuses a file that gives too little, and one that is not an ex
     const a = arena.allocator();
     var out = std.Io.Writer.Allocating.init(a);
     try t.expectError(error.TooShort, driver.decompress(t.allocator, try elfFrame(a), &out.writer, 1 << 20, 2000));
-    const text = try frameOf(a, 0x50, &.{try rawBlock(a, true, "#!/bin/sh and more bytes")});
+    const text = try frameOf(a, 0x50, &.{try rawBlock(a, true, "plain text, and more bytes")});
     try t.expectError(error.NotAnExecutable, driver.decompress(t.allocator, text, &out.writer, 1 << 20, 8));
     // An empty file is a short one.
     try t.expectError(error.TooShort, driver.decompress(t.allocator, "", &out.writer, 1 << 20, 8));
@@ -513,7 +513,7 @@ const Script = struct {
     fn prepare(a: Allocator, x: u8) !One {
         const rel = try std.fmt.allocPrint(a, "buck-out/v2/gen/root/0123456789abcdef/__{c}__/out.txt", .{x});
         var cmd = pb.Writer.init(a);
-        try cmd.bytes(1, "/bin/sh");
+        try cmd.bytes(1, "contract-action");
         try cmd.bytes(7, rel);
         const cmd_digest = try digestOf(a, cmd.slice());
         var action = pb.Writer.init(a);

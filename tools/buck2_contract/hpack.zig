@@ -238,7 +238,7 @@ pub fn huffmanEncode(out: *std.ArrayList(u8), gpa: Allocator, s: []const u8) All
         }
     }
     if (nbits > 0) {
-        const pad: u8 = 0xff >> @intCast(nbits);
+        const pad: u8 = @as(u8, 0xff) >> @intCast(nbits);
         try out.append(gpa, @as(u8, @truncate(acc << @intCast(8 - nbits))) | pad);
     }
 }

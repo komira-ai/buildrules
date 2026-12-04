@@ -188,7 +188,12 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8) !Findi
         // could skip it.
         const nc_steps = try steps(a, jt);
         const says = try stepsWith(a, jt, error_notice);
-        const fails = try stepsWith(a, jt, fail_line ++ "\n");
+        // The failing step is the one whose last line is `run: exit 1` (a step's text ends where the next one begins, with no newline).
+        var fails_list = std.ArrayList([]const u8).init(a);
+        for (nc_steps) |st| {
+            if (std.mem.endsWith(u8, std.mem.trimRight(u8, st, "\n"), fail_line)) try fails_list.append(st);
+        }
+        const fails = fails_list.items;
         if (says.len != 1) try add(a, &f, "{s}: the job `not_configured` does not say in one `::error title=blackbox::` step that nothing was tested", .{file});
         if (fails.len != 1) try add(a, &f, "{s}: the job `not_configured` has no step `run: exit 1` that fails it", .{file});
         if (says.len == 1 and fails.len == 1 and (nc_steps.len != 2 or !std.mem.eql(u8, nc_steps[0], says[0]) or !std.mem.eql(u8, nc_steps[1], fails[0])))

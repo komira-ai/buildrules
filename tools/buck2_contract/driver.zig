@@ -91,7 +91,7 @@ pub const defs_bzl =
     \\def _action_impl(ctx):
     \\    out = ctx.actions.declare_output("out.txt")
     \\    ctx.actions.run(
-    \\        cmd_args("/bin/sh", "-c", "echo " + ctx.label.name + " > \"$1\"", "sh", out.as_output()),
+    \\        cmd_args("contract-action", ctx.label.name, out.as_output()),
     \\        category = "contract_action",
     \\    )
     \\    return [DefaultInfo(default_output = out)]

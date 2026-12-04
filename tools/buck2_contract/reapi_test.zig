@@ -103,7 +103,7 @@ fn upload(svc: *reapi.Service, a: std.mem.Allocator, data: []const u8) !Digest {
 /// The Command of an action with these `output_files` and `output_paths`, and the Action naming it, both stored; the Action's digest.
 fn uploadAction(svc: *reapi.Service, a: std.mem.Allocator, files: []const []const u8, paths: []const []const u8) !Digest {
     var cmd = pb.Writer.init(a);
-    try cmd.bytes(1, "/bin/sh");
+    try cmd.bytes(1, "contract-action");
     for (files) |f| try cmd.bytes(3, f);
     for (paths) |p| try cmd.bytes(7, p);
     const cmd_digest = try upload(svc, a, cmd.slice());
