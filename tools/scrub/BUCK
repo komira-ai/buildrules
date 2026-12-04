@@ -210,6 +210,7 @@ scrub_test(
     "//third_party/aws-lc:scrub_files",
     "//third_party/tree_vectors:scrub_files",
     "toolchains//:scrub_files",
+    "//tools/buck2_contract:scrub_files",
     "//tools/channels:scrub_files",
     "//tools/deploy:scrub_files",
     "//tools/docs/cli_reference:scrub_files",

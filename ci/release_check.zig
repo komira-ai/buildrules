@@ -9,9 +9,10 @@
 //!  - the token: `permissions: {}` at the top, every job states its own, and a write scope only where it belongs: `contents: write` in the job
 //!    `publish` (and nowhere else; `tag` holds `contents: read` and writes with the release bot's token, minted by one step with exact inputs and used by the tag step alone), `id-token: write` and `attestations: write` in `attest` (and `id-token` in `gamma`, in the calls of `beta` and `blackbox`, for the farm, and in the `apt-deploy-*` jobs, for the cloud role), each of
 //!    `attest`, `verify`, `tag`, `publish` and `bump` under its exact `if:` (a push to main, not a fork, a commit the plan released) so that no pull request signs, attests, tags or publishes, and every `: write` of the file accounted for by a job's permissions block;
-//!  - the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, with no job before the tag waiting for it (a failure
-//!    before the tag leaves no tag behind), a release made only when the plan released, and no status function (`always()`, `failure()`, `cancelled()`) or
-//!    `continue-on-error` that would let a job run or pass after a red one;
+//!  - the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, with `blackbox` after the plan and the archive waiting
+//!    for it, and with no job before the tag (`blackbox` among them) waiting for the tag or the publish (a failure before the tag leaves no tag behind), a release
+//!    made only when the plan released, and no status function (`always()`, `failure()`, `cancelled()`) or `continue-on-error` that would let a job run or pass
+//!    after a red one;
 //!  - RELEASE_FREEZE is read in `plan` and nowhere else, and the plan is never a dry run (`--dry false`);
 //!  - the binaries: the stamped build of `//cli:release_binaries` and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
 //!    and checked against the tarball in `archive`, the second build in `verify` that must give the same tarballs, and `release-dist` as the one set of files
@@ -19,9 +20,10 @@
 //!  - `tap` (the Homebrew formula as a pull request in the tap): `contents: read`, the exact `if:` of `publish`, a wait for the plan, the tag, the publish and the tool, nothing
 //!    waiting for it, the environment `release`, the formula rendered by one exact command before any token exists, the release bot's token minted for the tap
 //!    repository alone in the second to last step (exact inputs) and given to the last step alone, and the arguments the tap's guard depends on;
-//!  - `blackbox` (the black-box tests on the farm, with the release's macOS command line as the candidate): the call of blackbox.yml, `contents: read` and
-//!    `id-token: write` alone, the exact `if:` of `publish`, a wait for the plan, the tag and the publish, the number the tag job settled and `release-dist` as its
-//!    inputs, and nothing waiting for it;
+//!  - `blackbox` (the black-box tests on the farm, which gate the release): the call of blackbox.yml, `contents: read` and `id-token: write` alone, the exact
+//!    `if:` of `beta` and `gamma` (a commit the plan released and whose release is not complete), a wait for the plan and for nothing after it, the planned
+//!    number as its one input (the command lines under test are built with it stamped in; nothing published exists yet), and the archive waiting for it, so a
+//!    red run ends the release before anything is archived, signed or tagged;
 //!  - the apt repository (`apt-deploy-read`, `apt-index`, `apt-deploy-write`, in three attempts): the signing key (environment `apt-signing`, secrets `APT_GPG_*`) is read
 //!    by the `apt-index` jobs alone, in the signing step, and the cloud role (environment `apt-publish`, `id-token: write`, `APT_PUBLISH_ROLE_ARN`) by the
 //!    `apt-deploy-*` jobs alone, so no job holds both; every step that reads, signs or writes is behind the gate that makes a job without the settings end
@@ -60,9 +62,11 @@ const released_clause = "needs.plan.outputs.released == 'true'";
 const ci_call = "./.github/workflows/ci.yml";
 const beta_call = "./.github/workflows/beta.yml";
 const blackbox_call = "./.github/workflows/blackbox.yml";
-/// What the call of blackbox.yml is given: the number the tag job settled, and the verified files.
-const blackbox_with = "\nwith:\nnumber: ${{ needs.tag.outputs.number }}\ndist: release-dist";
-const blackbox_needs = [_][]const u8{ "plan", "tag", "publish" };
+/// What the call of blackbox.yml is given: the number the plan chose, and nothing else. The tag does not exist yet, so the number is not the tag job's, and no
+/// published file is passed.
+const blackbox_with = "\nwith:\nnumber: ${{ needs.plan.outputs.number }}";
+/// What `blackbox` waits for: the plan alone. It runs beside the builds, and the archive waits for it.
+const blackbox_needs = [_][]const u8{"plan"};
 /// The farm-connect action, checked out of the repository a variable names at the commit another names, then used from the checkout.
 const farm_action = "./farm-action/.github/actions/farm-connect";
 const tool_target = "//tools/release:release";
@@ -75,7 +79,7 @@ const channel_targets = [_][2][]const u8{
 };
 
 /// The jobs, and the job each one must wait for (`needs`): gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish
-/// (tool beside gate; site after tag and verify).
+/// (tool beside gate; blackbox after the plan, and the archive waits for it; site after tag and verify).
 const order = [_][2][]const u8{
     .{ "plan", "gate" },
     .{ "plan", "tool" },
@@ -86,10 +90,12 @@ const order = [_][2][]const u8{
     .{ "gamma", "plan" },
     .{ "gamma", "beta" },
     .{ "gamma", "tool" },
+    .{ "blackbox", "plan" },
     .{ "archive", "plan" },
     .{ "archive", "build-cli" },
     .{ "archive", "beta" },
     .{ "archive", "gamma" },
+    .{ "archive", "blackbox" },
     .{ "archive", "tool" },
     .{ "attest", "plan" },
     .{ "attest", "archive" },
@@ -108,9 +114,6 @@ const order = [_][2][]const u8{
     .{ "tap", "tag" },
     .{ "tap", "publish" },
     .{ "tap", "tool" },
-    .{ "blackbox", "plan" },
-    .{ "blackbox", "tag" },
-    .{ "blackbox", "publish" },
     .{ "apt-deploy-read", "plan" },
     .{ "apt-deploy-read", "tag" },
     .{ "apt-deploy-read", "publish" },
@@ -128,7 +131,7 @@ const order = [_][2][]const u8{
     .{ "apt-deploy-write-3", "apt-index-3" },
 };
 /// The jobs that run before the tag exists: none of them may wait for it, or a failure there could not be told from one after the tag.
-const before_tag = [_][]const u8{ "gate", "tool", "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify" };
+const before_tag = [_][]const u8{ "gate", "tool", "plan", "build-cli", "beta", "gamma", "blackbox", "archive", "attest", "verify" };
 const all_jobs = [_][]const u8{
     "gate", "tool", "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify", "tag", "site", "publish", "bump", "tap",
     "blackbox",
@@ -861,19 +864,20 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     for (jobs) |*j| {
         if (hasNeed(j, "bump")) try add(a, &f, "the job `{s}` waits for `bump`: nothing may, a failed bump un-releases nothing", .{j.name});
         if (hasNeed(j, "tap")) try add(a, &f, "the job `{s}` waits for `tap`: nothing may, a failed tap un-releases nothing", .{j.name});
-        if (hasNeed(j, "blackbox")) try add(a, &f, "the job `{s}` waits for `blackbox`: nothing may, a red black-box run un-releases nothing", .{j.name});
     }
-    // blackbox: the call of blackbox.yml after publish, with the release's number and verified files, read access and the farm job's token only.
+    // blackbox: the call of blackbox.yml before the archive, with the planned number, read access and the farm job's token only. The archive waits for it (the
+    // order table above), so a red run, or a repository with no farm (blackbox.yml fails then), ends the release before anything is archived, signed or tagged.
     if (jobNamed(jobs, "blackbox")) |j| {
         if (j.uses == null or !std.mem.eql(u8, j.uses.?, blackbox_call)) try add(a, &f, "the job `blackbox` does not call {s}", .{blackbox_call});
         if (j.perms.items.len != 2 or permLevel(j, "contents") == null or !std.mem.eql(u8, permLevel(j, "contents").?, "read") or permLevel(j, "id-token") == null or !std.mem.eql(u8, permLevel(j, "id-token").?, "write"))
             try add(a, &f, "the job `blackbox` is not `contents: read` and `id-token: write` alone", .{});
-        if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, publish_if)) try add(a, &f, "the job `blackbox` is not under its exact `if:` ({s})", .{publish_if});
+        if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, released_if)) try add(a, &f, "the job `blackbox` is not under the `if:` {s} alone: it would be skipped for a commit the plan released, or run for one whose release is complete", .{released_if});
         for (blackbox_needs) |need| {
-            if (!hasNeed(j, need)) try add(a, &f, "the job `blackbox` does not wait for `{s}` (it tests the files the release published, once they are published)", .{need});
+            if (!hasNeed(j, need)) try add(a, &f, "the job `blackbox` does not wait for `{s}` (it tests the version the plan chose)", .{need});
         }
+        if (j.needs.items.len != blackbox_needs.len) try add(a, &f, "the job `blackbox` waits for a job other than the plan: it runs before the archive, the tag and the publish, and waits for none of them", .{});
         const jt = try j.text(a);
-        if (!std.mem.endsWith(u8, jt, blackbox_with)) try add(a, &f, "the job `blackbox` does not give blackbox.yml the number the tag job settled and the verified files (`with: number: ${{{{ needs.tag.outputs.number }}}}`, `dist: release-dist`)", .{});
+        if (!std.mem.endsWith(u8, jt, blackbox_with)) try add(a, &f, "the job `blackbox` does not give blackbox.yml the number the plan chose and nothing else (`with: number: ${{{{ needs.plan.outputs.number }}}}`): the tag does not exist yet, and no published file does", .{});
     }
     // The race of two pushes that plan the same number: the tag job (alone in its concurrency group) settles it, and what comes after takes the tag from its outputs.
     if (jobNamed(jobs, "tag")) |_| {
@@ -974,8 +978,8 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
             if (j.if_expr == null or std.mem.indexOf(u8, j.if_expr.?, released_clause) == null) try add(a, &f, "the job `{s}` runs even when the plan released nothing (its `if:` lacks `{s}`)", .{ name, released_clause });
         }
     }
-    // beta and gamma run for a released commit only, with that `if:` alone: once the plan has decided, nothing else skips them.
-    for ([_][]const u8{ "build-cli", "beta", "gamma", "archive" }) |name| {
+    // beta, gamma and blackbox run for a released commit only, with that `if:` alone: once the plan has decided, nothing else skips them.
+    for ([_][]const u8{ "build-cli", "beta", "gamma", "blackbox", "archive" }) |name| {
         if (jobNamed(jobs, name)) |j| {
             if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, released_if)) try add(a, &f, "the job `{s}` is not under the `if:` {s} alone: the stage can be skipped for a commit the plan released", .{ name, released_if });
         }
@@ -983,7 +987,8 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     if (jobNamed(jobs, "publish")) |j| {
         if (j.if_expr == null or std.mem.indexOf(u8, j.if_expr.?, released_clause) == null) try add(a, &f, "the job `publish` runs even when the plan released nothing", .{});
     }
-    // Nothing before the tag waits for it: the tag is made after the archive is verified, so a failure up to there leaves no tag behind.
+    // Nothing before the tag waits for it: the tag is made after the archive is verified, so a failure up to there leaves no tag behind. `blackbox` is among them:
+    // it gates the release, so it never waits for the tag or the publish it gates.
     for (before_tag) |name| {
         if (jobNamed(jobs, name)) |j| {
             if (hasNeed(j, "tag") or hasNeed(j, "publish")) try add(a, &f, "the job `{s}` waits for `tag` or `publish`: the tag is made after the archive is verified, not before", .{name});
@@ -1469,8 +1474,18 @@ const fixture_wf =
     \\      - name: Build our repositories with the candidate on the farm
     \\        run: tool/stage gamma --work "$RUNNER_TEMP/gamma" --candidate "$CANDIDATE" --repos "$GAMMA_REPOS" --targets "$GAMMA_TARGETS" --buck2 "$GITHUB_WORKSPACE/tool/buck2" --farm-config "$HOME/.buckconfig.d/farm.buckconfig"
     \\
+    \\  blackbox:
+    \\    needs: [plan]
+    \\    if: ${{ needs.plan.outputs.released == 'true' && needs.plan.outputs.complete != 'true' }}
+    \\    permissions:
+    \\      contents: read
+    \\      id-token: write
+    \\    uses: ./.github/workflows/blackbox.yml
+    \\    with:
+    \\      number: ${{ needs.plan.outputs.number }}
+    \\
     \\  archive:
-    \\    needs: [plan, build-cli, beta, gamma, tool]
+    \\    needs: [plan, build-cli, beta, gamma, blackbox, tool]
     \\    if: ${{ needs.plan.outputs.released == 'true' && needs.plan.outputs.complete != 'true' }}
     \\    runs-on: ubuntu-latest
     \\    timeout-minutes: 15
@@ -1768,17 +1783,6 @@ const fixture_wf =
     \\        env:
     \\          GH_TOKEN: ${{ steps.tap_bot.outputs.token }}
     \\        run: tool/tap --repo "$GITHUB_REPOSITORY" --version "$NUMBER" --formula-file tap/buildrules.rb --tap-repo "$OWNER/homebrew-tap" --formula buildrules --asset buildrules-cli --workdir "$RUNNER_TEMP/tap-clone"
-    \\
-    \\  blackbox:
-    \\    needs: [plan, tag, publish]
-    \\    if: ${{ needs.plan.outputs.released == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.tag.outputs.superseded != 'true' }}
-    \\    permissions:
-    \\      contents: read
-    \\      id-token: write
-    \\    uses: ./.github/workflows/blackbox.yml
-    \\    with:
-    \\      number: ${{ needs.tag.outputs.number }}
-    \\      dist: release-dist
     \\
     \\  apt-deploy-read:
     \\    needs: [plan, tag, publish, tool]
@@ -2317,7 +2321,10 @@ test "the jobs are parsed as the rules read them" {
     try t.expectEqual(all_jobs.len, jobs.len);
     const bb = jobNamed(jobs, "blackbox").?;
     try t.expectEqualStrings(blackbox_call, bb.uses.?);
-    try t.expectEqualStrings(publish_if, bb.if_expr.?);
+    try t.expectEqualStrings(released_if, bb.if_expr.?);
+    try t.expectEqual(@as(usize, 1), bb.needs.items.len);
+    try t.expect(hasNeed(bb, "plan"));
+    try t.expect(hasNeed(jobNamed(jobs, "archive").?, "blackbox"));
     const bp = jobNamed(jobs, "bump").?;
     try t.expect(hasNeed(bp, "plan") and hasNeed(bp, "tag") and hasNeed(bp, "publish") and hasNeed(bp, "tool"));
     try t.expectEqualStrings(publish_if, bp.if_expr.?);
@@ -2576,7 +2583,7 @@ test "rule: tag and publish run under their exact if" {
     try expectFinding(a, r, try mutateIn(a, r.wf, "publish", "    if: ${{ needs.plan.outputs.released == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.tag.outputs.superseded != 'true' }}\n", ""), exact_pub);
 }
 
-test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, and nothing before the tag waits for it" {
+test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, blackbox before the archive, and nothing before the tag waits for it" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -2591,7 +2598,8 @@ test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> a
     try expectFinding(a, r, try mutateIn(a, r.wf, "gamma", "needs: [plan, beta, tool]", "needs: [plan, tool]"), "`gamma` does not wait for `beta`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "gamma", "needs: [plan, beta, tool]", "needs: [plan, beta]"), "`gamma` does not wait for `tool`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "gamma", "needs: [plan, beta, tool]", "needs: [beta, tool]"), "`gamma` does not wait for `plan`");
-    const archive_needs = [_][]const u8{ "plan", "build-cli", "beta", "gamma", "tool" };
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "needs: [plan]", "needs: [tool]"), "`blackbox` does not wait for `plan`");
+    const archive_needs = [_][]const u8{ "plan", "build-cli", "beta", "gamma", "blackbox", "tool" };
     for (archive_needs) |dep| {
         var list = std.ArrayList(u8).init(a);
         try list.appendSlice("needs: [");
@@ -2604,7 +2612,7 @@ test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> a
         }
         try list.appendSlice("]");
         const want = try std.fmt.allocPrint(a, "`archive` does not wait for `{s}`", .{dep});
-        try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, tool]", list.items), want);
+        try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, blackbox, tool]", list.items), want);
     }
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "needs: [plan, archive, tool]", "needs: [plan, tool]"), "`attest` does not wait for `archive`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "needs: [plan, attest, tool]", "needs: [plan, tool]"), "`verify` does not wait for `attest`");
@@ -2616,7 +2624,7 @@ test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> a
     try expectFinding(a, r, try mutateIn(a, r.wf, "site", "needs: [plan, tag, verify, tool]", "needs: [plan, verify, tool]"), "`site` does not wait for `tag`");
     // nothing before the tag waits for it: a failure there must leave no tag
     const waits = "waits for `tag` or `publish`";
-    for ([_][]const u8{ "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify" }) |name| {
+    for ([_][]const u8{ "plan", "build-cli", "beta", "gamma", "blackbox", "archive", "attest", "verify" }) |name| {
         const header = try std.fmt.allocPrint(a, "\n  {s}:\n    needs: [", .{name});
         const at = std.mem.indexOf(u8, r.wf, header) orelse return error.DefectDidNotApply;
         const inner = at + header.len;
@@ -2678,7 +2686,7 @@ test "rule: beta is a call of beta.yml with the command line build-cli built, th
     try expectFinding(a, r, try mutate(a, r.wf, "uses: ./.github/workflows/beta.yml", "uses: ./.github/workflows/beta2.yml"), "not pinned");
 }
 
-test "rule: blackbox is a call of blackbox.yml after publish, with the settled number and the verified files, the farm job's token and nothing else, and nothing waits for it" {
+test "rule: blackbox is a call of blackbox.yml after the plan and before the archive, with the planned number, the farm job's token and nothing else, and the archive waits for it" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -2690,17 +2698,25 @@ test "rule: blackbox is a call of blackbox.yml after publish, with the settled n
     try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      id-token: write\n", ""), "`blackbox` is not `contents: read` and `id-token: write` alone");
     try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      id-token: write\n", "      id-token: write\n      packages: read\n"), "`blackbox` is not `contents: read` and `id-token: write` alone");
     try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      contents: read\n", "      contents: write\n"), "job `blackbox` holds `contents: write`");
-    // after publish, for a release that was published, and not for a superseded run
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ publish_if ++ "\n", "    if: " ++ tag_if ++ "\n"), "`blackbox` is not under its exact `if:`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ publish_if ++ "\n", ""), "`blackbox` is not under its exact `if:`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan, tag, publish]\n", "    needs: [plan, tag]\n"), "`blackbox` does not wait for `publish`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan, tag, publish]\n", "    needs: [plan, publish]\n"), "`blackbox` does not wait for `tag`");
-    // the number the tag job settled (not the plan's), and the verified files (not the unsigned ones)
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "needs.tag.outputs.number", "needs.plan.outputs.number"), "`blackbox` does not give blackbox.yml the number");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      dist: release-dist\n", "      dist: release-unsigned\n"), "`blackbox` does not give blackbox.yml the number");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    with:\n      number: ${{ needs.tag.outputs.number }}\n      dist: release-dist\n", ""), "`blackbox` does not give blackbox.yml the number");
-    // nothing waits for it
-    try expectFinding(a, r, try mutateIn(a, r.wf, "apt-deploy-read", "    needs: [plan, tag, publish, tool]\n", "    needs: [plan, tag, publish, tool, blackbox]\n"), "waits for `blackbox`");
+    // for a commit the plan released and whose release is not complete, and under no other condition: not the publish's (it would never run before the tag), not the
+    // tag's, not none (a complete release has nothing to test), and not a condition on the farm's variables, which would let a farm-less repository skip it
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", "    if: " ++ publish_if ++ "\n"), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", "    if: " ++ tag_if ++ "\n"), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", ""), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", "    if: ${{ vars.FARM_ADDRESS != '' }}\n"), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", " && needs.plan.outputs.complete != 'true'", ""), "`blackbox` is not under the `if:`");
+    // the plan alone: a wait for the tag or the publish is a wait for what it gates, and any other wait delays the farm run
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, tag]\n"), "`blackbox` waits for `tag` or `publish`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, publish]\n"), "`blackbox` waits for `tag` or `publish`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, tag, publish]\n"), "`blackbox` waits for a job other than the plan");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, tool]\n"), "`blackbox` waits for a job other than the plan");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [tool]\n"), "`blackbox` does not wait for `plan`");
+    // the planned number (the tag job's output does not exist yet), and no other input: nothing published is passed
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "needs.plan.outputs.number", "needs.tag.outputs.number"), "`blackbox` does not give blackbox.yml the number");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      number: ${{ needs.plan.outputs.number }}\n", "      number: ${{ needs.plan.outputs.number }}\n      dist: release-dist\n"), "`blackbox` does not give blackbox.yml the number");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    with:\n      number: ${{ needs.plan.outputs.number }}\n", ""), "`blackbox` does not give blackbox.yml the number");
+    // the archive, and so the attestation, the verification, the tag and the publish, cannot start without a green black-box run
+    try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, blackbox, tool]", "needs: [plan, build-cli, beta, gamma, tool]"), "`archive` does not wait for `blackbox`");
 }
 
 test "rule: gamma holds the farm's token and no more, runs for a released commit only, and checks the action it uses before it uses it" {
@@ -3011,12 +3027,12 @@ test "rule: a complete release is not built again, and the stages after the buil
     try expectFinding(a, r, try mutateIn(a, r.wf, "plan", " --repo \"$GITHUB_REPOSITORY\" ", " "), "`plan` is not told the repository");
     try expectFinding(a, r, try mutateIn(a, r.wf, "plan", "          GH_TOKEN: ${{ github.token }}\n", ""), "`plan` has no `GH_TOKEN");
     // the four stages that build or test the commit are skipped for a complete release, under that `if:` alone
-    for ([_][]const u8{ "build-cli", "beta", "gamma", "archive" }) |name| {
+    for ([_][]const u8{ "build-cli", "beta", "gamma", "blackbox", "archive" }) |name| {
         try expectFinding(a, r, try mutateIn(a, r.wf, name, " && needs.plan.outputs.complete != 'true'", ""), "is not under the `if:`");
         try expectFinding(a, r, try mutateIn(a, r.wf, name, "needs.plan.outputs.complete != 'true'", "needs.plan.outputs.complete == 'true'"), "is not under the `if:`");
     }
     // and nothing after them can run without them: each waits for the one before, and none carries a status function that would run it anyway
-    try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, tool]", "needs: [plan, tool]"), "the job `archive` does not wait for");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, blackbox, tool]", "needs: [plan, tool]"), "the job `archive` does not wait for");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "needs: [plan, archive, tool]", "needs: [plan, tool]"), "the job `attest` does not wait for `archive`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "publish", "needs.plan.outputs.released == 'true' &&", "always() && needs.plan.outputs.released == 'true' &&"), "`always()`");
 }

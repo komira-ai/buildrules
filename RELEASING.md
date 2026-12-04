@@ -21,6 +21,7 @@ one invocation each. `ci/release_check.zig` and `ci/stages_check.zig` (part of `
 | `build-cli` | builds `//cli:release_binaries` (the command line for the three release targets in one directory) from the tested commit with the planned version stamped in (`-c buildrules.release_version=<version>`), in local mode, and packages the three tarballs (`release package-all`) and, from the same two Linux binaries, the two `.deb`s (`release debs`, which runs `channels deb-package`). The linux-x86_64 binary is also uploaded as the file the beta will run, and the directory of all three as `release-cli-bins` (the native legs run two of them) | read |
 | `beta` | calls `beta.yml` with that linux-x86_64 binary and the directory of the three: hello-world repositories per language consume the candidate commit as a user would and are built twice, the second time in another directory (see "The beta stage") | read, `id-token` for its farm leg |
 | `gamma` | builds our own repositories with the candidate on the farm; fails the release when the farm is not configured (see "The gamma stage") | read, `id-token` write |
+| `blackbox` | needs `plan`; the same `if:` as `beta` and `gamma`; calls `blackbox.yml` with the planned number: the black-box tests labelled `blackbox-scheduled` run on the farm, the command lines they run being built in the same build with that version stamped in (see "Black-box tests on a schedule and before each release"). **`archive` waits for it**, so a red run, or no farm configured, ends the release here and leaves no tag | read, `id-token` for its farm job |
 | `archive` | `git archive` of the tested commit (its sha, not a tag) under `buildrules-<planned version>/`, compressed by the tool's own gzip; checks that the linux-x86_64 tarball holds the very file the beta ran and lets through only the tarballs a user beta ran (`release record`, `release tested`); the two `.deb`s must hold the program of the tarball of their architecture (`release tested`); `SHA256SUMS` over the archive, the three tarballs and the two `.deb`s | read |
 | `attest` | only on a push to `main`: a keyless cosign signature (`<file>.sigstore.json`) of the seven files and a build provenance attestation of all seven | `id-token`, `attestations` write |
 | `verify` | read-only, only on a push to `main`; checks everything below before a file is published, and builds the three binaries and the two `.deb`s again to compare | read, `attestations` read |
@@ -29,15 +30,14 @@ one invocation each. `ci/release_check.zig` and `ci/stages_check.zig` (part of `
 | `publish` | needs `tag` and `verify`; skipped when `tag` ended as superseded; takes the tag from `tag`'s output; checks the tag peels to the verified sha, then creates the GitHub release from the verified files: the archive, the three tarballs, the two `.deb`s, `SHA256SUMS` and the seven signature bundles | `contents: write` |
 | `bump` | needs `plan`, `tag`, `publish` and `tool`; skipped when `tag` ended as superseded; takes the tag from `tag`'s output; opens the pull request that moves the internal repository's `buildrules` submodule to the released commit, with auto-merge (see "The submodule bump"). Nothing waits for it | read; the write is the bot's token for the internal repository, minted in this job and used by the bump step alone |
 | `tap` | needs `plan`, `tag`, `publish` and `tool`; the exact `if:` of `publish`; renders `Formula/buildrules.rb` from the verified `SHA256SUMS` (`channels formula`) and opens the pull request that adds it to the organisation's Homebrew tap, with auto-merge when the tap allows it (see "The Homebrew tap"). Nothing waits for it | read; the write is the bot's token for the tap repository, minted in the second to last step and used by the last |
-| `blackbox` | needs `plan`, `tag` and `publish`; the exact `if:` of `publish`; calls `blackbox.yml` with the number `tag` settled and the verified files (`release-dist`): the black-box tests labelled `blackbox-scheduled` run on the farm, with the macOS command line this release published as the candidate (see "Black-box tests on a schedule and after a release"). Nothing waits for it | read, `id-token` for its farm job |
 | `apt-deploy-read`, `apt-index`, `apt-deploy-write` (and the same three with `-2` and `-3`) | after `publish`: the `.deb`s go into the apt repository, in up to three attempts of three jobs (see "The apt repository"). Until the owner has made the settings every one ends green with a notice and writes nothing. Nothing waits for them | read; `id-token` write in the two `apt-deploy-*` jobs of an attempt, which hold the cloud role and no key; the `apt-index` job holds the signing key and no role |
 
-The order is `gate`, `plan`, `build-cli`, `beta`, `gamma`, `archive`, `attest`, `verify`, `tag`, `publish` (`tool` beside `gate`; `site` after `tag` and `verify`; `bump`, `tap`, `blackbox` and the apt jobs after `publish`);
-a job runs only if the one before it succeeded. **Nothing before `tag` waits for it, so a failure in the build, the beta, the gamma, the archive, the signing or the
+The order is `gate`, `plan`, `build-cli`, `beta`, `gamma`, `archive`, `attest`, `verify`, `tag`, `publish` (`tool` beside `gate`; `blackbox` after `plan`, beside the build, and `archive` waits for it; `site` after `tag` and `verify`; `bump`, `tap` and the apt jobs after `publish`);
+a job runs only if the one before it succeeded. **Nothing before `tag` waits for it, so a failure in the build, the beta, the gamma, the black-box tests, the archive, the signing or the
 verification leaves no tag behind**: the tag is the first thing in the pipeline that cannot be taken back, and it is made last but for the release
 (`ci/release_check.zig` refuses a `needs: tag` in any job before it). The plan comes before the build because it only reads: the version it decides is what the
 binaries are stamped with, so the bytes the beta runs are the bytes that are released. Once the plan has said a commit is not released (documentation and CI alone, or
-a freeze), the build, the beta and the gamma do not run for it.
+a freeze), the build, the beta, the gamma and the black-box tests do not run for it.
 A `GITHUB_TOKEN` write scope exists only in `publish` (`contents`), in `attest` (`id-token`, `attestations`), and `id-token` also in `gamma` and in the calls of `beta` and `blackbox`
 (the farm's network trusts the job's OIDC token; none of them has `contents: write`) and in the `apt-deploy-*` jobs (the cloud role is assumed by OIDC; they have no `contents: write` either); `tag`, `attest`, `verify`, `publish`, `bump`, `tap` and the first `apt-deploy-read` are each under the exact `if:` of
 a push to `main`, not a fork, and a commit the plan released; and the workflow is triggered by a push to `main` alone, so no pull request runs any of it. The jobs that write run no buck2 and use only the checkout and
@@ -49,16 +49,17 @@ expands a repository variable or event field inline: the values go through `env:
 
 ## The tiers
 
-Three tiers, and each runs where it is cheapest to be wrong:
+Four tiers, and each runs where it is cheapest to be wrong:
 
 | tier | what it is | where it runs |
 |---|---|---|
 | unit | each library: build and unit tests (a coverage measurement joins this tier where a library has one) | every pull request (`ci.yml`: `//ci:all` and the completeness check, on linux x86_64 runners alone) |
 | beta | each component, as a user starts it: the hello-world repositories per language, built twice (see "The beta stage") | the `beta` stage of `release.yml`, on a push to `main` after the merge |
 | gamma | the whole system with real consumers: our own repositories on the farm (see "The gamma stage") | the `gamma` stage of `release.yml`, on a push to `main` after the merge |
+| black-box | the tests that need a farm job of their own (`blackbox_test`): the command line as a user unpacks it, a service and its fake, the pinned buck2 against a cut connection | the `blackbox` stage of `release.yml`, before the archive, and every day (`blackbox.yml`) |
 
 A pull request runs `ci.yml` and nothing else: it builds `//ci:all` (the unit tests of every package and the lints of every workflow, `release.yml` and `beta.yml` among them, so a broken
-`release.yml` is red before the merge) and runs the completeness check, on linux x86_64 runners alone: every other platform (linux aarch64, macOS) is tested by the beta stage of the release (the legs `host_arm`, `unpack_macos`, `mojo_macos`, `beta_arm` and `beta_macos` of `beta.yml`, see "The beta stage"; `farm-macos.yml` runs the same checks of `unpack` on the farm's macOS workers after each push, beside the release, see "macOS on the farm"; `blackbox.yml` runs the black-box tests on the farm's Linux and macOS workers every day and after each release, see "Black-box tests on a schedule and after a release"), after the merge and not on a pull request (`ci/pr_runners_check.zig` refuses a runner other than `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04` in a workflow a pull request starts). It does not run the beta, the gamma, the signing, the attestation, the reproduction or the
+`release.yml` is red before the merge) and runs the completeness check, on linux x86_64 runners alone: every other platform (linux aarch64, macOS) is tested by the beta stage of the release (the legs `host_arm`, `unpack_macos`, `mojo_macos`, `beta_arm` and `beta_macos` of `beta.yml`, see "The beta stage"; `farm-macos.yml` runs the same checks of `unpack` on the farm's macOS workers after each push, beside the release, see "macOS on the farm"; `blackbox.yml` runs the black-box tests on the farm's Linux and macOS workers every day and in each release before the archive, see "Black-box tests on a schedule and before each release"), after the merge and not on a pull request (`ci/pr_runners_check.zig` refuses a runner other than `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04` in a workflow a pull request starts). It does not run the beta, the gamma, the black-box tests, the signing, the attestation, the reproduction or the
 verification of a release: those happen once, in the release run on the push to `main`, and a red one there leaves no tag. `release.yml` and `beta.yml` have no `pull_request` trigger
 (`ci/release_check.zig` and `ci/stages_check.zig` refuse one), and `ci.yml` calls neither (`ci/workflow_check.zig` refuses the call of `beta.yml`, a build of the stage tool or the release
 tool, `id-token` and a cosign or attestation action there).
@@ -92,7 +93,7 @@ and then, from nothing, builds again.
 | `unpack_cross`, `unpack_macos` | the macOS program of `unpack`, cross-built on linux x86_64 and handed to a Mac that checks it against its pin and unpacks the real darwin zig tarball (`docs/pins.md`, "unpack"); not run while the repository variable `MACOS_ON_FARM` is `true` (see "macOS on the farm") | ubuntu x86_64, macOS (Apple silicon) |
 | `mojo_macos` | a Mac that runs Buck2 itself builds the tool tier of the Mojo rules and a Mojo package natively | macOS (Apple silicon) |
 | `graph` | this repository's own Buck2 graph at the candidate as the build graph tables, checked against Buck2's `deps`, `rdeps` and `owner` answers by `buildrules graph check` (`graphstore/docs/build-graph-tables.md`); the tables and Buck2's outputs are the artifact `graph-tables` | ubuntu x86_64 |
-| farm | the ubuntu legs again, built on the farm | only when the repository variables `FARM_ADDRESS` and `FARM_CONNECT_REF` are set |
+| farm | the ubuntu legs again, built on the farm | always: the job has no `if:`, and with no farm configured it fails (see below) |
 
 The runner legs run every action on the runner (`-c buildrules_re.mode=local`; nothing is built anywhere else), and each is built **twice, in two different
 directories**: after the first build the tool records the sha256 of every output (a file's bytes, or a directory's names and bytes), stops the daemon, copies the
@@ -110,7 +111,9 @@ A farm leg does not repeat the build, since the farm's cache would answer it; it
 
 The Mojo job runs: `beta/mojo/STEPS` no longer carries `planned-until mopm-release`, and `tools/stage plan` reports the leg ready (mopm 0.0.48, the
 published release, is pinned in `rules/mopm/pins.bzl`).
-The farm leg, when `FARM_ADDRESS` or `FARM_CONNECT_REF` is empty, is skipped and the `tools` job says so with a notice.
+The farm leg is never skipped: its job (`beta_farm`) has no `if:`, and the `tools` job no notice that it was not run. With no farm configured the leg fails (the commit the farm-connect action is
+checked out at is empty and `stage action-ref` refuses it; a farm-connect file with no engine address or worker set is refused by `stage beta --exec farm`), and the release with it, as gamma
+does. `ci/stages_check.zig` refuses an `if:` on the job and a condition on `FARM_ADDRESS` or `FARM_CONNECT_REF` anywhere in `beta.yml`.
 
 `beta/` is not part of this repository's Buck2 graph and is not built by `//ci:all` (`ci/all.bzl`, `OUTSIDE_THE_GRAPH`, says why): a user's `BUCK` file
 is kept as `BUCK.beta`, so that the directories are not packages here. `//beta:beta_check` holds it to that.
@@ -155,32 +158,44 @@ those variables are not all set. Set it once a farm-macos run is green. farm-mac
 as a beta leg, does). The other macOS legs stay on `macos-15`: the native `beta_macos` legs run the command line,
 which starts a buck2 daemon and fetches the candidate as a git cell from GitHub (a Mac action has no network), and `mojo_macos` runs Buck2 itself on the Mac.
 
-### Black-box tests on a schedule and after a release (`blackbox.yml`)
+### Black-box tests on a schedule and before each release (`blackbox.yml`)
 
 A black-box test (`blackbox_test`, `rules/blackbox/README.md`) is a `buck2 test` target that runs on the farm and nowhere else; `buck2 build` of it runs nothing, so no
 build of this repository runs one. `.github/workflows/blackbox.yml` runs the ones labelled `blackbox-scheduled` (`labels = ["blackbox-scheduled"]` on the target), from a
 linux runner, on the farm's Linux and macOS workers:
 
-- **every day** (a schedule) and when started by hand, with the packages their pins name;
-- **after each release**: the job `blackbox` of `release.yml` calls it once `publish` has made the release, with the number `tag` settled and the verified files
-  (`release-dist`). The macOS command line of that release is then the candidate: `--candidate buildrules_cli_macos_arm64=dist/buildrules-cli-<version>-macos-arm64.tar.gz`
-  with the release's download URL, so the test downloads the bytes the release published, from the release, under the sha256 and size of the verified file
-  (`-c blackbox.buildrules_cli_macos_arm64_url=... _sha256=... _size=...`, the keys a pin with `"candidate": "buildrules_cli_macos_arm64"` is replaced by).
+- **before each release**: the job `blackbox` of `release.yml` calls it with the number the plan chose, as soon as the plan has decided, and `archive` waits for it. The tests that
+  run the command line (`//cli/blackbox`) run the one built in the same build as the test, from `//cli:buildrules_linux_x86_64` and `//cli:buildrules_macos_arm64`, with that number
+  stamped in: `stage blackbox --release-version <number>` adds `-c buildrules.release_version=<number>` to the one `buck2 test` command, the key `build-cli` builds the
+  release's binaries with, so what the tests run says `buildrules <number>` and is the program the release will ship (`verify` proves that a second build with that key gives the same
+  bytes). No published file or address is needed, and none is passed: there is no release yet;
+- **every day** (a schedule) and when started by hand, with no number: the packages their pins name, and the command lines built from the checkout unstamped (`buildrules <MAJOR.MINOR>-dev`).
+
+**A red black-box run means no release.** The release waits for the job: `archive`, and with it `attest`, `verify`, `tag` and `publish`, run only after it succeeded, so a failing test, a cut
+connection to the farm, or a farm that is not configured leaves no tag. This is the same rule as for `gamma`: a candidate that was not tested on the farm is not released. Re-run the failed
+jobs of the run once the cause is fixed (a cut is not run again by the tool: see "A cut connection to the farm").
 
 The workflow is glue: it builds the stage tool on the runner (local mode), joins the farm as `farm-macos.yml` does, and `stage blackbox` (`tools/stage/blackbox.zig`)
 writes the farm's settings with the macOS worker set, finds the labelled targets with a query (none is an error), runs `buck2 test` of them once, and is green only
-when buck2 exits 0, says `local: 0`, and counts every labelled target as passed (a skipped or omitted one is red). The job summary names the targets, the
-`Commands:` line and each candidate's URL, size and sha256. A run that fails, a cut connection to the farm included, is red with the tail of buck2's output; it is not
-run again by the tool or the workflow: re-run the job.
+when buck2 exits 0, says `local: 0`, and counts every labelled target as passed (a skipped or omitted one is red). A `--release-version` that is not `MAJOR.MINOR.PATCH` in
+decimal is a usage error (exit 2) before anything runs. The job summary names the targets, the `Commands:` line and the version stamped in. A run that fails, a cut connection to the farm
+included, is red with the tail of buck2's output; it is not run again by the tool or the workflow: re-run the job.
 
-It runs when `FARM_ADDRESS`, `FARM_CONNECT_REF`, `FARM_DARWIN_ARM64_PROPERTIES` and `FARM_DARWIN_MACOS_HOSTS` are all set (the same variables as `farm-macos.yml`, see
-the table under "The gamma stage"); otherwise its job `not_configured` says so with a notice and is green. It is not a stage of the release: it runs after `publish`,
-and nothing waits for it, so **a red black-box run un-releases nothing**; it is red on that release run, and the next daily run shows whether it still is.
-`ci/blackbox_check.zig` (part of `//ci:workflow`) holds the workflow to this, and `ci/release_check.zig` holds the job that calls it.
+**A farm-less configuration fails; it never skips.** The run needs `FARM_ADDRESS`, `FARM_CONNECT_REF`, `FARM_DARWIN_ARM64_PROPERTIES` and `FARM_DARWIN_MACOS_HOSTS` (the same variables as
+`farm-macos.yml`, see the table under "The gamma stage"). While one is empty its job `not_configured` prints an error that names them and fails, so a release is not made untested and a
+day's run is not quietly green. `ci/blackbox_check.zig` (part of `//ci:workflow`) holds the workflow to this (the failing step, no skippable condition on it, one input `number`, the
+`--release-version "$NUMBER"` of the release's run, no download of a published file), and `ci/release_check.zig` holds the job that calls it (after `plan`, before `archive`, never waiting
+for `tag` or `publish`).
 
-To add a test to the set: label the `blackbox_test` `blackbox-scheduled`. A test that is red on the farm by design or for want of something the farm does not give
-yet (`//rules/blackbox/tests:fuse` until the farm passes the FUSE device on, `//rules/blackbox/tests:nfs_macos` until the farm's Macs give a job
-Unix sockets and a mount) is left out, as a red scheduled run would then say nothing.
+**`//tools/buck2_contract`.** The pinned buck2 must re-attach to a running remote action over a new connection when the connection to the farm is cut (`WaitExecution`), and finish
+the build, not fail with `RE channel error` and not hang. Three black-box tests run the buck2 that `tools/buck2` pins against a stand-in remote-execution server and a fault proxy, all inside one farm
+job: `buck2_reattach_contract_control` (a healthy connection) is labelled `blackbox-scheduled`, so it runs in every release and every day and gates the release; `buck2_reattach_contract_reset` (the
+established connections are reset) and `buck2_reattach_contract_blackhole` (they go silent) are **not labelled**, because the buck2 release pinned today does not re-attach and they are red by
+design. They get the label when `tools/buck2` pins a buck2 that does (`tools/buck2_contract/README.md`).
+
+To add a test to the set: label the `blackbox_test` `blackbox-scheduled`, and know that from then on a red run of it stops the release. A test that is red on the farm by design or for want of
+something the farm does not give yet (`//rules/blackbox/tests:fuse` until the farm passes the FUSE device on, `//rules/blackbox/tests:nfs_macos` until the farm's Macs give a job
+Unix sockets and a mount, the two fault scenarios above) is left out, as a red scheduled run would stop every release and say nothing new.
 
 ## The gamma stage
 
@@ -202,7 +217,7 @@ mopm repository has one and the other repository planned for this stage does not
 | `GAMMA_REPOS` | the repositories to build, as `owner/name owner/name`, in order |
 | `GAMMA_TARGETS` | optional; the targets to build in each (`//...`) |
 | `FARM_TLS` | optional; `true` when the farm speaks TLS (default `false`) |
-| `FARM_DARWIN_ARM64_PROPERTIES`, `FARM_DARWIN_MACOS_HOSTS` | optional; the worker property set of the farm's macOS arm64 workers, and the identities of those workers separated by spaces (the farm-connect action takes both or neither); with both, farm-macos.yml and blackbox.yml run (see "macOS on the farm" and "Black-box tests on a schedule and after a release") |
+| `FARM_DARWIN_ARM64_PROPERTIES`, `FARM_DARWIN_MACOS_HOSTS` | the worker property set of the farm's macOS arm64 workers, and the identities of those workers separated by spaces (the farm-connect action takes both or neither). The black-box stage of the release needs both: while either is empty `blackbox.yml` fails, and so does the release (see "Black-box tests on a schedule and before each release"); farm-macos.yml runs when both are set and says so with a notice when not (see "macOS on the farm") |
 | `MACOS_ON_FARM` | optional; `true` turns off the hosted macOS leg of the checks farm-macos.yml runs (`unpack_cross` and `unpack_macos` of `beta.yml`), and makes farm-macos.yml fail rather than skip while its variables are not all set |
 | `RELEASE_FREEZE` | optional; `true` stops every release (read by the plan alone; see "The freeze"). Empty and `false` mean not frozen |
 | `RELEASE_BOT_APP_ID` | the App id of the release bot whose token the `tag` job makes the tag with (with the secret `RELEASE_BOT_PRIVATE_KEY`, an environment secret of `release`; see "The tag ruleset"); not the farm's, and read by `tag`, `bump` and `tap` |
@@ -211,7 +226,7 @@ mopm repository has one and the other repository planned for this stage does not
 | `APT_GPG_FINGERPRINT` | optional; the fingerprint of the apt signing subkey (during a key rotation a comma-separated list of the old and the new one: the index is then signed by each), as a variable or as a secret of the environment `apt-signing` (with the secrets `APT_GPG_PRIVATE_KEY` and `APT_GPG_PASSPHRASE`); read by the `apt-index` jobs alone |
 
 No endpoint or property set is written in this repository, and the farm's values are passed to steps as `${{ vars.X != '' }}` or read from the file the
-farm-connect action writes, so none is printed in a log by this repository's workflows. `FARM_ADDRESS` and `FARM_CONNECT_REF` together turn on the beta farm leg (it is skipped, with a notice, when either is empty; gamma fails instead).
+farm-connect action writes, so none is printed in a log by this repository's workflows. Without `FARM_ADDRESS` and `FARM_CONNECT_REF` the beta farm leg fails, as gamma and the black-box stage do: none of the three skips.
 
 ## The release page
 
@@ -608,7 +623,7 @@ When the connection between a runner and the farm is cut, every remote action in
 is the network, not the candidate, so the stage tool runs such a command once more instead of failing the release:
 
 - **Which commands.** A command of a `beta <lang> (farm)` leg (its `buck2 build`s, and the `buildrules` steps after `config`, which run buck2 on the farm too), and the
-  `buck2 build` of each repository in `gamma`. A local leg is never rerun this way, and neither is the `buck2 test` of `stage blackbox`: a cut there fails the run as any failure does.
+  `buck2 build` of each repository in `gamma`. A local leg is never rerun this way, and neither is the `buck2 test` of `stage blackbox`: a cut there fails the run as any failure does, and the release with it (the black-box stage gates the archive); re-run the job.
 - **Which failures.** Only a failed run in which every failure is a cut (`onlyCuts` in `tools/stage/farm.zig`): at least one cut line; every `Action failed:` report
   has the reason `Internal error (stage: ...): Remote Execution Error on ...` with the cut line right after it; and no line says a command returned non-zero, timed
   out or panicked, or is another error (`Error ...` of buck2, `error:` of a compiler). A log
@@ -669,7 +684,7 @@ not skip a superseded run.
 
 ## When something fails
 
-A red `gate`, `build-cli`, `beta`, `gamma`, `archive`, `attest` or `verify` releases nothing and **leaves no tag**, and the next green push releases everything since the last
+A red `gate`, `build-cli`, `beta`, `gamma`, `blackbox`, `archive`, `attest` or `verify` releases nothing and **leaves no tag**, and the next green push releases everything since the last
 tag. If `tag` or a job after it fails, re-run the failed jobs of that run: `tag` keeps a tag that already names the commit (and fails, creating nothing,
 when the number is taken by another commit: re-run **all** jobs then, see "Two pushes at once"), and `archive`, `verify`, `site` and `publish` are safe to repeat, `publish` adding only what is missing. A `VERSION`
 behind the tags fails `plan` until `VERSION` is fixed.
@@ -684,7 +699,7 @@ every later push. Such a tag stays without a release (its archive was never publ
 
 The first real run makes a real tag and a public release, neither of which can be taken back. Before it, run the whole pipeline once in a throwaway
 test repository: a copy of this repository with its own tag namespace, the repository variables above set (or the farm stages deliberately failing, to
-see their message), and a push to its `main`. Check that `beta` is green on the runners and that the farm-less `gamma` fails with the variable list; set the
+see their message), and a push to its `main`. Check that `beta` is green on the runners and that, with no farm, `gamma`, `blackbox` and the farm leg of the beta fail, each naming what is missing; set the
 variables and check that it passes; check the tag, the release, the attestations (`gh attestation verify`), the `site` artifact and a re-run of the whole
 run, which must change nothing. Then delete the test repository. Nothing in this repository creates it: it is a step for the repository owner, who owns the account it
 would live in.
