@@ -146,6 +146,7 @@ test "every allocation that fails is returned as OutOfMemory" {
     try everyAllocationFails(&.{});
     try everyAllocationFails(&.{"links"});
     try everyAllocationFails(&.{"publish"});
+    try everyAllocationFails(&.{"run"});
     try everyAllocationFails(&.{"manifest"});
     try everyAllocationFails(&.{ "manifest", "--docs", "missing.toml", "--report", "r.json" });
     try everyAllocationFails(&.{ "manifest", "--docs=d", "--report", "r.json", "--page", "a.md", "a.md" });

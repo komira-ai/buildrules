@@ -255,29 +255,30 @@ const Check = struct {
             if (frag.len > 0) try c.anchor(p, l, t, frag);
             return;
         }
+        const named = try md.shown(a, target);
         if (c.exampleRoot(target)) |root| {
             switch (kindOf(c.dir, target)) {
                 .missing => return c.refuse(p.path, l.line, .@"link-dead", std.fmt.allocPrint(a, "the link `{s}` names `{s}`, which is not in the example root `{s}`", .{
-                    show, try md.shown(a, target), root,
+                    show, named, root,
                 })),
                 .directory => if (frag.len > 0) return c.refuse(p.path, l.line, .@"anchor-dead", std.fmt.allocPrint(a, "the link `{s}`: `{s}` is a directory, which has no " ++
-                    "anchor", .{ show, try md.shown(a, target) })),
+                    "anchor", .{ show, named })),
                 .file => if (frag.len > 0) {
                     if (std.mem.endsWith(u8, target, ".md")) {
                         const t = (try c.exampleAnchors(target)) orelse return;
                         return c.anchor(p, l, t, frag);
                     }
                     if (!lineAnchor(frag)) return c.refuse(p.path, l.line, .@"anchor-dead", std.fmt.allocPrint(a, "the link `{s}`: `{s}` is not Markdown, and its " ++
-                        "only anchors are lines, `#L<n>` or `#L<n>-L<m>`", .{ show, try md.shown(a, target) }));
+                        "only anchors are lines, `#L<n>` or `#L<n>-L<m>`", .{ show, named }));
                 },
             }
             return;
         }
         if (std.mem.endsWith(u8, target, ".md") or c.pagesRoot(target)) {
-            return c.refuse(p.path, l.line, .@"link-dead", std.fmt.allocPrint(a, "the link `{s}` names `{s}`, which is not a page", .{ show, try md.shown(a, target) }));
+            return c.refuse(p.path, l.line, .@"link-dead", std.fmt.allocPrint(a, "the link `{s}` names `{s}`, which is not a page", .{ show, named }));
         }
         return c.refuse(p.path, l.line, .@"link-escape", std.fmt.allocPrint(a, "the link `{s}` names `{s}`, which is neither a page nor under an example root: it is " ++
-            "not on the site", .{ show, try md.shown(a, target) }));
+            "not on the site", .{ show, named }));
     }
 };
 

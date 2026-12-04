@@ -343,7 +343,9 @@ test "every allocation that fails is returned as OutOfMemory" {
     try everyAllocationFails("x\n***\n", "");
     try everyAllocationFails("x\n- y\n", "");
     try everyAllocationFails("- y\n", "");
-    // A paragraph long enough that its list of lines grows past its first capacity, and a bare link that is the page's first link.
+    // A paragraph long enough that its list of lines grows past its first capacity, and a bare link and an autolink that are the page's
+    // first link.
     try everyAllocationFails("a\nb\nc\nd\ne\nf\ng\nh\ni\n", "");
     try everyAllocationFails("https://example.com/x\n", "l 1 bare https://example.com/x\n");
+    try everyAllocationFails("<https://example.com/x>\n", "l 1 autolink https://example.com/x\n");
 }
