@@ -22,6 +22,7 @@ pinned_file(
     sha256 = "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89",
     size_bytes = 39587698,
     executable = True,
+    visibility = ["PUBLIC"],
 )
 
 # The package a test puts onto the farm's image: the file at the path the driver reads it from.
@@ -29,6 +30,7 @@ toy_package(
     name = "buck2_deb",
     path = "usr/lib/buck2-contract/buck2.zst",
     program = ":buck2_zst",
+    visibility = ["PUBLIC"],
 )
 
 # The sources of the driver and its services, and what each part's cases need besides its own source.
