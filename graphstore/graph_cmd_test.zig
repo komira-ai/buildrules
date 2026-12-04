@@ -202,7 +202,7 @@ test "graph_command: from-buck2 writes a base, then a delta on it, and prints wh
     try t.expectEqualStrings(e1.text, c.out.written());
     try t.expectEqualStrings("", c.err.written());
     // The numbers the base report gives (the rows of the pinned subset).
-    try t.expect(std.mem.indexOf(u8, e1.text, "graph: 13 targets, 17 edges, 18 files\ntable edges: 17 rows, 0 tombstones\n") != null);
+    try t.expect(std.mem.indexOf(u8, e1.text, "graph: 13 targets, 17 edges, 18 files\ntable attrs: 19 rows, 0 tombstones\ntable edges: 17 rows, 0 tombstones\n") != null);
     // The head of the space names it.
     const head = try c.tmp.dir.readFileAlloc(t.allocator, "o/graph/main/head", 1024);
     defer t.allocator.free(head);

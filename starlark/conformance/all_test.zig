@@ -10,4 +10,5 @@ test {
     _ = @import("pins_test.zig");
     _ = @import("ratchet_test.zig");
     _ = @import("stub_test.zig");
+    _ = @import("syntax_test.zig");
 }

@@ -1,4 +1,5 @@
-//! The build graph tables (docs/build-graph-tables.md): `targets`, `edges`, `edges_rev` and `files`, their keys and the bytes of their values.
+//! The build graph tables (docs/build-graph-tables.md): `attrs`, `targets`, `edges`, `edges_rev` and `files`, their keys and the bytes of their
+//! values (the `attrs` table's are in attrs_table.zig).
 //!
 //! Keys are fixed-width: an h64 (keys.zig) is 8 bytes, an edge kind 1 byte. Every value starts with the version byte 0x00 (merge.zig's
 //! `live_version`; a tombstone is the single byte 0xFF), then its fields in order: a string is a varint length and its bytes, a list a varint
@@ -13,12 +14,16 @@ pub const H64 = [8]u8;
 /// The hash of every key component: `keys.h64` unless a test forces collisions.
 pub const HashFn = *const fn (bytes: []const u8) H64;
 
-/// The four tables, sorted by name: the order of the manifest's schema and of every list indexed by `Id`.
-pub const names = [_][]const u8{ "edges", "edges_rev", "files", "targets" };
-pub const Id = enum(u2) { edges = 0, edges_rev = 1, files = 2, targets = 3 };
+/// The five tables, sorted by name: the order of the manifest's schema and of every list indexed by `Id`.
+pub const names = [_][]const u8{ "attrs", "edges", "edges_rev", "files", "targets" };
+pub const Id = enum(u3) { attrs = 0, edges = 1, edges_rev = 2, files = 3, targets = 4 };
+
+/// The tables a manifest written before `attrs` was added lists: a base without `attrs` is still read, as one with no `attrs` rows.
+pub const optional = "attrs";
 
 /// The schema the manifest of these tables carries: each table at version 1.
 pub const schema = [_]mf.SchemaEntry{
+    .{ .table = "attrs", .version = 1 },
     .{ .table = "edges", .version = 1 },
     .{ .table = "edges_rev", .version = 1 },
     .{ .table = "files", .version = 1 },
@@ -277,7 +282,7 @@ pub const languages = [_][2][]const u8{
     .{ "🔥", "mojo" },
 };
 
-/// Writes every live row of the four tables a reader sees, in table and key order, one line each: `<table> <key hex> <value hex>`. Two
+/// Writes every live row of the five tables a reader sees, in table and key order, one line each: `<table> <key hex> <value hex>`. Two
 /// manifests whose dumps are equal answer every read the same.
 pub fn dump(reader: anytype, w: *std.Io.Writer) anyerror!void {
     for (names) |name| {

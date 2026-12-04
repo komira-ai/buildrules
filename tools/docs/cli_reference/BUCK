@@ -1,0 +1,156 @@
+# tools/docs/cli_reference: the tool that writes a program's command reference from its --help (tools/docs/README.md). It runs
+# `<exe> <words> --help` for each command twice, each run in a sandbox (src/sandbox.zig: an environment of LC_ALL=C and NO_COLOR=1 alone, a
+# new empty directory, a closed stdin), refuses a help that exits other than 0, writes to stderr, differs between the runs or holds an
+# escape byte, 40 hex digits or an absolute path (src/reference.zig, src/scan.zig), finds the commands from the `Commands:` block of a clap
+# help when none are given (src/help.zig), and writes each command as a heading and a text fence (src/page.zig). fake_cli
+# (src/fake_cli.zig) is the program the tests run it on; it is not shipped.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "src/cli.zig",
+    "src/help.zig",
+    "src/page.zig",
+    "src/reference.zig",
+    "src/sandbox.zig",
+    "src/scan.zig",
+]
+
+# The program the tests run cli_reference on, as an absolute path in the environment variable FAKE_CLI of the test action.
+_FAKE = {"FAKE_CLI": ":fake_cli"}
+
+# The absolute paths scan.zig refuses and the ones it does not, 39 and 40 hex digits, an escape byte, text that is not UTF-8, the order of
+# the findings, and every allocation failing.
+zig_test(
+    name = "scan_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/scan_test.zig",
+    imports = ["src/scan.zig"],
+    zig = _ZIG,
+)
+
+# golden_discovery_of_clap_help (src/testdata/clap_help.txt and clap_long_help.txt against the .commands lists, all written by hand), a
+# help without commands, where the block ends, each layout refused at its line, the name rule, and every allocation failing.
+zig_test(
+    name = "help_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/help_test.zig",
+    imports = ["src/help.zig"] + glob(["src/testdata/clap_*"]),
+    zig = _ZIG,
+)
+
+# The exact bytes of a page, a help that holds a fence, a page of no command, and every allocation failing.
+zig_test(
+    name = "page_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/page_test.zig",
+    imports = ["src/page.zig"],
+    zig = _ZIG,
+)
+
+# reference.zig with a table for a runner: discovery depth first, an explicit list, each refusal code with its message, the bounds of
+# depth and count, a program that cannot be run, and every allocation failing.
+zig_test(
+    name = "reference_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/reference_test.zig",
+    imports = ["src/help.zig", "src/page.zig", "src/reference.zig", "src/scan.zig"],
+    zig = _ZIG,
+)
+
+# sandbox.zig running fake_cli: the environment, directory and stdin of a run, a directory per run, a signal, output past the bound, a run
+# that cannot start, and every allocation failing.
+zig_test(
+    name = "sandbox_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/sandbox_test.zig",
+    imports = ["src/help.zig", "src/page.zig", "src/reference.zig", "src/sandbox.zig", "src/scan.zig"],
+    exec_tools = _FAKE,
+    zig = _ZIG,
+)
+
+# cli.zig running fake_cli: fake_prints_time_fails_double_run, fake_prints_escape_fails, fake_exit_2_fails, fake_prints_40_hex_fails,
+# fake_prints_path_fails, stderr_nonempty_fails, explicit_command_list_overrides_discover, discover_writes_the_page (against
+# src/testdata/discovered.page, written by hand), the flag grammar, the exits 2, and every allocation failing.
+zig_test(
+    name = "cli_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_test.zig",
+    imports = _SRCS + glob(["src/testdata/*.page"]),
+    exec_tools = _FAKE,
+    zig = _ZIG,
+)
+
+# The answers of fake_cli, so the tests above stand on a fake whose behaviour is itself held.
+zig_test(
+    name = "fake_cli_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fake_cli_test.zig",
+    imports = ["src/fake_cli.zig"],
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "fake_cli",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fake_cli.zig",
+    zig = _ZIG,
+    unit_tests = [
+        ":fake_cli_unit",
+        "buildrules//rules/pins:zig_next_version",
+    ],
+)
+
+zig_exe(
+    name = "cli_reference",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    zig = _ZIG,
+    unit_tests = [
+        ":cli_unit",
+        ":help_unit",
+        ":page_unit",
+        ":reference_unit",
+        ":sandbox_unit",
+        ":scan_unit",
+        "buildrules//rules/pins:zig_next_version",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+# The built program end to end on the built fake: discovery writes src/testdata/discovered.page, a refused help is exit 1 and no page, bad
+# usage is exit 2.
+zig_test(
+    name = "cli_reference_driver",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main_test.zig",
+    imports = ["src/testdata/discovered.page"],
+    exec_tools = {
+        "CLI_REFERENCE": ":cli_reference",
+        "FAKE_CLI": ":fake_cli",
+    },
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+# The coverage of the tool's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig is left out: it
+# only hands the arguments to cli.zig and prints the outcome, and :cli_reference_driver runs it. src/fake_cli.zig is left out: it is the
+# program the tests run, not part of the tool, and :fake_cli_unit holds it.
+zig_coverage(
+    test_targets = [
+        ":cli_unit",
+        ":help_unit",
+        ":page_unit",
+        ":reference_unit",
+        ":sandbox_unit",
+        ":scan_unit",
+    ],
+    expect = ["tools/docs/cli_reference/" + f for f in _SRCS],
+)
+
+scrub_files()

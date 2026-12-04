@@ -2,16 +2,20 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
-# The Starlark lexer (README.md, "The lexer"): a port of starlark-rust's, held to its vendored goldens (//starlark/conformance:syntax_goldens).
+# The Starlark lexer and parser (README.md, "The lexer", "The parser"): ports of starlark-rust's, held to its vendored goldens and corpus
+# (//starlark/conformance:syntax_goldens, :grammar_goldens, :def_goldens, :fstring_goldens, :parse_corpus).
 # Zig 0.15 code (std.Io, ArrayList.empty): built by the pinned zig_next.
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
+    "ast.zig",
     "diagnostic.zig",
     "dialect.zig",
     "lexer.zig",
     "listing.zig",
+    "parser.zig",
     "token.zig",
+    "validate.zig",
 ]
 
 # The module the golden driver and the `starlark` command import as `starlark_syntax`. Its tests import the golden driver, which imports this
@@ -24,21 +28,36 @@ zig_module(
     visibility = ["PUBLIC"],
 )
 
-# One test program per scenario (README.md, "Tests"), each given the vendored goldens at `syntax/` of its work directory.
+# One test program per scenario (README.md, "Tests"), each given the vendored goldens and corpus at the directories of its work directory
+# named in _DATA.
 _TESTS = [
+    "corpus",
+    "def_goldens",
     "diagnostic",
     "dialect",
+    "display",
     "failures",
+    "fstring_goldens",
     "fstrings",
+    "gates",
+    "grammar_goldens",
     "indentation",
     "numbers",
     "operators",
+    "parse_failures",
     "strings",
+    "types",
 ]
 
 _DEPS = [":starlark_syntax", "//starlark/conformance:golden"]
 
-_DATA = {"syntax": "//starlark/conformance:syntax_goldens"}
+_DATA = {
+    "def": "//starlark/conformance:def_goldens",
+    "fstring": "//starlark/conformance:fstring_goldens",
+    "grammar": "//starlark/conformance:grammar_goldens",
+    "parse": "//starlark/conformance:parse_corpus",
+    "syntax": "//starlark/conformance:syntax_goldens",
+}
 
 [
     zig_test(
@@ -64,7 +83,7 @@ zig_test(
     visibility = ["PUBLIC"],
 )
 
-# The coverage of the lexer's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. syntax.zig only re-exports the
+# The coverage of the lexer's and the parser's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. syntax.zig only re-exports the
 # files and holds no code; the tests and their kit are not counted.
 zig_coverage(
     test_targets = [":all_unit"],

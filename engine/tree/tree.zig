@@ -4,10 +4,13 @@
 //!
 //! - this file: `Tree` (read, list, stat, digest), what its calls answer (`Entry`, `Stat`, `Digest`), how a call fails (`Failure`,
 //!   `Class`, `Error`), and the digests a recording keeps of a listing and of a stat (`listingDigest`, `statDigest`).
-//! - dir_tree.zig: `DirTree`, a directory of this machine (the tests and the local runner).
+//! - dir_tree.zig: `DirTree`, a directory of this machine (the tests, the local runner and the capture of a working tree).
 //! - mem_tree.zig: `MemTree`, a map of paths to files, directories and symlinks (the tests).
 //! - recording.zig: `Recording`, a tree that keeps every path read, listed or stat-ed through it and the digest it saw.
 //! - glob.zig: `glob()` with Buck2's patterns over the files of one package.
+//! - external.zig: `ExternalTree`, the tree of an external cell of RULES.toml, read-only, answering no call until the tree it wraps is the
+//!   tree the cell's `sha256` pins.
+//! - loader.zig: `Loader`, the file a `load()` names, its load string resolved to a cell and read from the tree mounted for that cell.
 //!
 //! A path of a tree is relative to its root, `/` between its parts, and empty for the root itself. A path that is absolute, has an
 //! empty part, a `.` or `..` part, or a NUL byte is refused (class `path`) before any implementation sees it, so no call reads above the
@@ -24,6 +27,9 @@ pub const DirTree = @import("dir_tree.zig").DirTree;
 pub const MemTree = @import("mem_tree.zig").MemTree;
 pub const Recording = @import("recording.zig").Recording;
 pub const glob = @import("glob.zig");
+pub const ExternalTree = @import("external.zig").ExternalTree;
+pub const loader = @import("loader.zig");
+pub const Loader = loader.Loader;
 
 /// The kind of a path, never following a symlink.
 pub const Kind = enum(u8) {
@@ -75,6 +81,9 @@ pub const Class = enum {
     exact_not_forward,
     /// glob() with `allow_empty = False` matched no file.
     empty,
+    /// A call of an external cell's tree (`ExternalTree`) that is not the tree RULES.toml pins: its digest is another, or it holds a symlink,
+    /// a FIFO, a socket or a device; the message is the refusal, naming both digests or the path.
+    unpinned,
 };
 
 pub const Failure = struct {
@@ -224,7 +233,8 @@ pub fn requireDirectory(a: Allocator, failure: *Failure, path: []const u8, s: St
     return fail(a, failure, .not_directory, path, &.{ "`", path, "` is ", describe(s.kind), ", not a directory" });
 }
 
-fn describe(k: Kind) []const u8 {
+/// `a file`, `a directory`, `a symlink`, or `a FIFO, socket or device`: what a message says a path of kind `k` is.
+pub fn describe(k: Kind) []const u8 {
     return switch (k) {
         .file => "a file",
         .directory => "a directory",
