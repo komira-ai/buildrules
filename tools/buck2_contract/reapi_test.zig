@@ -251,7 +251,7 @@ test "GetCapabilities: SHA-256, no cache updates, batches of 4 MiB, execution, a
                 while (try e.next()) |g| : (n += 1) switch (g.number) {
                     1 => try t.expectEqual(@as(u64, 1), try g.uint()),
                     2 => try t.expectEqual(@as(u64, 1), try g.uint()),
-                    4 => try t.expectEqualSlices(u8, "\x01", try g.bytes()),
+                    5 => try t.expectEqualSlices(u8, "\x01", try g.bytes()),
                     else => return error.TestUnexpectedField,
                 };
                 try t.expectEqual(@as(usize, 3), n);

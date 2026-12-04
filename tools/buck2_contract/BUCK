@@ -109,7 +109,8 @@ _UNIT_TESTS = [":" + name + "_unit" for name in _PARTS] + [":pin_unit", _ZIG_VER
     for scenario in ["healthy", "reset", "blackhole"]
 ]
 
-# The control: the pinned buck2 on the stand-in with no fault. Green on any buck2, so it runs daily and before each release with the other black-box tests.
+# The control: the pinned buck2 on the stand-in with no fault. It needs no re-attach, so it is expected green on the pinned buck2 and any later one; it runs
+# daily and before each release with the other black-box tests.
 blackbox_test(
     name = "buck2_reattach_contract_control",
     image = _UBUNTU,
@@ -120,7 +121,7 @@ blackbox_test(
 )
 
 # The two faults, with four operations in flight: every connection to the service is reset, and every connection to it goes silent while new ones are
-# still accepted. Both are red on the buck2 tools/buck2 pins (upstream 2026-09-15), which does not ask for an operation again after its connection is
+# still accepted. Both are expected red on the buck2 tools/buck2 pins (upstream 2026-09-15), which does not ask for an operation again after its connection is
 # lost: they are not labelled `blackbox-scheduled`, so the daily run and the release gate do not wait for something not given yet (rules/blackbox/README.md,
 # "Daily and before each release"). The label is added in the change that pins a buck2 that re-attaches.
 blackbox_test(

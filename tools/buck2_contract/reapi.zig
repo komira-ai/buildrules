@@ -331,7 +331,8 @@ pub const Service = struct {
         defer exec.deinit();
         try exec.varint(1, 1);
         try exec.flag(2, true);
-        try exec.packedVarints(4, &.{1});
+        // ExecutionCapabilities.digest_functions is field 5 (field 4 is supported_node_properties, strings).
+        try exec.packedVarints(5, &.{1});
         var low = pb.Writer.init(gpa);
         defer low.deinit();
         try low.varint(1, 2);

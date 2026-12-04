@@ -64,9 +64,9 @@ the fault, in a fault scenario). The bound is a watchdog and never a way to pass
 ## Why the fault tests are not labelled
 
 The buck2 that `tools/buck2` pins does not ask for an operation again when its connection is lost, so `buck2_reattach_contract_reset` and
-`buck2_reattach_contract_blackhole` are red on it, by design. They do not carry the label `blackbox-scheduled`, which the daily run and the release gate
+`buck2_reattach_contract_blackhole` are expected red on it, by design. They do not carry the label `blackbox-scheduled`, which the daily run and the release gate
 wait for (`rules/blackbox/README.md`, "Daily and before each release"): a test that is red for something not given yet is not labelled. The control carries
-it, and is green on any buck2. When `tools/buck2` pins a buck2 that re-attaches, the same change that moves the pin (and `buck2_zst` in `BUCK`, which
+it: it needs no re-attach, so it is expected green on the pinned buck2. When `tools/buck2` pins a buck2 that re-attaches, the same change that moves the pin (and `buck2_zst` in `BUCK`, which
 `pin_test.zig` holds to it) adds the label to the two.
 
 ## Running it
