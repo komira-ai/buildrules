@@ -8,9 +8,11 @@ const autopin = @import("autopin.zig");
 const cargo_cmd = @import("cargo_cmd.zig");
 const check = @import("check.zig");
 const graph_cmd = @import("buck2_graph").cmd;
+const query_command = @import("query").command;
 const ctxm = @import("ctx.zig");
 const init = @import("init.zig");
 const npm_cmd = @import("npm_cmd.zig");
+const query_cmd = @import("query_cmd.zig");
 const mojo_cmd = @import("mojo_cmd.zig");
 const rust_project = @import("rust_project.zig");
 const sync = @import("sync.zig");
@@ -32,9 +34,14 @@ pub const usage_text =
     \\  npm     `npm sync [PATH...]` / `npm check [PATH...]`: package.json and package-lock.json to the generated
     \\          table (buildrules.lock.bzl) and glue (buildrules.bzl) of an npm_package; check is offline
     \\  check   offline: exit 1 unless the generated files still match cargo's files (and, for Mojo packages, mopm's files)
-    \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (targets, edges, edges_rev, files)
+    \\  graph   `graph from-buck2` / `graph check`: Buck2's build graph as the graph tables (attrs, targets, edges, edges_rev, files)
     \\          in a directory store, and those tables checked against Buck2's own deps, rdeps and owner answers;
     \\          `graph compact`: merge one level of a graph store's tables into the next (for the compaction job, not for people)
+    \\  deps     TARGET and every target it depends on, from a graph store (`graph from-buck2`'s tables)
+    \\  rdeps    TARGET and every target of a pattern that depends on it, from a graph store
+    \\  owners   the targets whose sources hold each path, from a graph store
+    \\  targets  the targets of each pattern, from a graph store
+    \\  uquery   any expression of the uquery language over a graph store
     \\  mojo    `mojo sync` / `mojo check`: mopm's unit graph of each Mojo package to buildrules.mojo.lock.bzl, and the offline gate
     \\  autopin  `autopin compute`: regenerate the pin tables of a Dependabot pull request from its package-lock.json (for CI, not for people)
     \\  rust-project  `rust-project develop`: build what rust-analyzer needs on the farm and write rust-project.json;
@@ -44,6 +51,14 @@ pub const usage_text =
     \\The contract (files, schema, metadata, exit codes) is docs/contract.md in the buildrules repository.
     \\
 ;
+
+/// Whether `cmd` is one of the query commands (engine/query/command.zig).
+fn isQuery(cmd: []const u8) bool {
+    for (query_command.verbs) |v| {
+        if (std.mem.eql(u8, cmd, v)) return true;
+    }
+    return false;
+}
 
 pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (argv.len == 0) return ctx.usage("{s}", .{usage_text});
@@ -58,7 +73,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
-        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else null;
+        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (isQuery(cmd)) query_command.usage_text else null;
         if (text) |t| {
             ctx.say("{s}", .{t});
             return ctxm.exit_ok;
@@ -69,6 +84,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "sync")) return sync.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "check")) return check.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "graph")) return graph_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, rest);
+    if (isQuery(cmd)) return query_cmd.run(.{ .gpa = ctx.a, .dir = ctx.dir, .out = ctx.out, .err = ctx.err }, cmd, rest);
     if (std.mem.eql(u8, cmd, "npm")) return npm_cmd.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "mojo")) return mojo_cmd.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "autopin")) return autopin.run(ctx, rest);

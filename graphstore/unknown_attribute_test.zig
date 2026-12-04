@@ -1,12 +1,12 @@
 //! unknown_uquery_attribute_ignored: attributes that hold no source path of the target (a later Buck2's special attributes, a rule's new
-//! attribute, values of every JSON type, nested, a path of another package) leave every table byte for byte as it was; a new attribute that does
-//! hold a source path of the target adds it, as Buck2's `owner()` does. Red if the producer refuses, or writes differently for, an attribute it
-//! does not know.
+//! attribute, values of every JSON type, nested, a path of another package) leave `targets`, `edges`, `edges_rev` and `files` byte for byte as
+//! they were, and the node rows of `attrs` hold the rule's new attributes (a query's `attrfilter` reads them) and none of the special ones; a
+//! new attribute that does hold a source path of the target adds it, as Buck2's `owner()` does. Red if the producer refuses, or writes
+//! differently for, an attribute it does not know.
 const std = @import("std");
-const mf = @import("manifest.zig");
 const fb = @import("from_buck2.zig");
 const gt = @import("graph_tables.zig");
-const G = @import("graph_testkit.zig");
+const at = @import("attrs_table.zig");
 const B = @import("buck2_testkit.zig");
 const t = std.testing;
 
@@ -25,20 +25,52 @@ fn withExtra(a: std.mem.Allocator, json: []const u8) ![]const u8 {
     return std.json.Stringify.valueAlloc(a, root, .{});
 }
 
-test "unknown_uquery_attribute_ignored: unknown attributes of every kind leave the tables as they were" {
+test "unknown_uquery_attribute_ignored: unknown attributes of every kind leave the tables as they were, and the node rows hold the rule's" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
+    const a = arena.allocator();
     var x = try B.Tmp.init(1);
     defer x.deinit();
-    var digests: [2]mf.Digest = undefined;
-    for ([_][]const u8{ B.subset, try withExtra(arena.allocator(), B.subset) }, &digests) |json, *d| {
-        var ms: G.MemStore = .{};
-        defer ms.deinit();
-        var g = try B.build(t.allocator, json, x.repo);
-        defer g.deinit();
-        d.* = (try fb.writeBase(t.allocator, ms.store(), B.space, 1, &g)).digest;
+    var g0 = try B.build(t.allocator, B.subset, x.repo);
+    defer g0.deinit();
+    var g1 = try B.build(t.allocator, try withExtra(a, B.subset), x.repo);
+    defer g1.deinit();
+    for ([_]gt.Id{ .edges, .edges_rev, .files, .targets }) |id| {
+        const r0 = g0.of(id);
+        const r1 = g1.of(id);
+        try t.expectEqual(r0.len, r1.len);
+        for (r0, r1) |p, q| {
+            try t.expectEqualSlices(u8, p.key, q.key);
+            try t.expectEqualSlices(u8, p.value, q.value);
+        }
     }
-    try t.expectEqualSlices(u8, &digests[0], &digests[1]);
+    // Each node row has the six `future_*` attributes more, each value as the JSON gave it (a number that is not an integer as its text),
+    // and no `buck.*` one; the package rows are as they were.
+    try t.expectEqual(g0.of(.attrs).len, g1.of(.attrs).len);
+    for (g0.of(.attrs), g1.of(.attrs)) |p, q| {
+        try t.expectEqualSlices(u8, p.key, q.key);
+        if (p.key[0] == at.package_row) {
+            try t.expectEqualSlices(u8, p.value, q.value);
+            continue;
+        }
+        const n0 = try at.decodeNode(a, p.value);
+        const n1 = try at.decodeNode(a, q.value);
+        try t.expectEqual(n0.attrs.len + 6, n1.attrs.len);
+        for (n1.attrs) |attr| try t.expect(!std.mem.startsWith(u8, attr.name, "buck."));
+        const want = [_]struct { []const u8, at.Value }{
+            .{ "future_attr", .{ .int = 42 } },
+            .{ "future_bool", .{ .bool = false } },
+            .{ "future_float", .{ .string = "-0.5" } },
+            .{ "future_null", .none },
+            .{ "future_text", .{ .string = "buildrules//elsewhere/x.zig" } },
+        };
+        for (want) |w| {
+            const v = for (n1.attrs) |attr| {
+                if (std.mem.eql(u8, attr.name, w[0])) break attr.value;
+            } else return error.MissingAttribute;
+            try t.expectEqualDeep(w[1], v);
+        }
+    }
 }
 
 test "unknown_uquery_attribute_ignored: a new attribute that holds a source path of the target adds that path" {
