@@ -1,0 +1,4 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The doc_examples rules (defs.bzl, README.md); their fixtures are in tests/.
+scrub_files()
