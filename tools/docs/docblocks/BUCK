@@ -1,10 +1,11 @@
 # tools/docs/docblocks: the docs tool that reads the doc blocks of a package's sources (tools/docs/README.md): the flag parser, the refusal
 # report (src/report.zig: JSON of file, line, code and message, sorted, exit 1 when it holds a refusal), the reader of docs.toml
-# (src/toml.zig) over the TOML parser of engine/toml, and the verb `manifest`, which holds docs.toml to its schema (src/schema.zig) and to
-# the pages on disk (src/manifest.zig, src/pages.zig, src/proto.zig). `links` and `run` exit 2 as not implemented; `selftest-refuse` writes
-# one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check`
-# (rules/docs/defs.bzl). The fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig) is in place, and
-# no verb calls it yet; `manifest` reads the fences it needs with src/pages.zig, a lighter line reader of its own.
+# (src/toml.zig) over the TOML parser of engine/toml, the verb `manifest`, which holds docs.toml to its schema (src/schema.zig) and to
+# the pages on disk (src/manifest.zig, src/pages.zig, src/proto.zig), and the verbs of the doc_examples rules (rules/docs/defs.bzl):
+# `examples` (every file under an example root is listed) and `digest` (the marker), src/examples.zig. `links` and `run` exit 2 as not
+# implemented; `selftest-refuse` writes one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check`
+# (rules/docs/defs.bzl). The fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig) is in place, and no verb
+# calls it yet; `manifest` reads the fences it needs with src/pages.zig, a lighter line reader of its own.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
@@ -15,6 +16,7 @@ _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
     "src/cli.zig",
+    "src/examples.zig",
     "src/manifest.zig",
     "src/pages.zig",
     "src/proto.zig",
@@ -97,6 +99,18 @@ zig_test(
     zig = _ZIG,
 )
 
+# untested_file_fails_with_example-untested, listed_file_passes, what a docs.toml that does not read or decode gives, the digest of the
+# srcs and its framing, the flags of `examples` and `digest` and their refusals, the files that cannot be read or written, and every
+# allocation failing on every path.
+zig_test(
+    name = "examples_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/examples_test.zig",
+    imports = _SRCS,
+    deps = [_TOML],
+    zig = _ZIG,
+)
+
 # fence_in_list_and_quote_found, line_of_fence_is_page_line, fences_equal_cmark_gfm_code_blocks over the 20 pages of
 # src/testdata/corpus, and the table of pages that reaches every rule of fence.zig.
 zig_test(
@@ -142,6 +156,7 @@ zig_test(
 # The unit tests every docblocks executable waits for: this one and each of a release below.
 _UNIT_TESTS = [
     ":cli_unit",
+    ":examples_unit",
     ":fence_unit",
     ":info_unit",
     ":manifest_unit",
@@ -198,7 +213,8 @@ zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":docblocks_mac
 
 # The built program end to end: selftest_refuse_writes_the_exact_report_and_exits_1,
 # selftest_pass_writes_an_empty_report_and_exits_0_end_to_end, manifest_end_to_end (a clean run writes the marker,
-# a refused one the report and no marker), and exit 2 for a verb not implemented yet and for an unknown flag.
+# a refused one the report and no marker), examples_end_to_end (an untested file is exit 1 and its line), digest_end_to_end (the marker
+# line), and exit 2 for a verb not implemented yet and for an unknown flag.
 zig_test(
     name = "docblocks_driver",
     exec_compatible_with = LINUX_X86_64,
@@ -213,6 +229,7 @@ zig_test(
 zig_coverage(
     test_targets = [
         ":cli_unit",
+        ":examples_unit",
         ":fence_unit",
         ":info_unit",
         ":manifest_unit",

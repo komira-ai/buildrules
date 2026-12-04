@@ -2,6 +2,11 @@
 //! whether it behaved as the script says, then holds the result to the ratchet (expected_pass.txt).
 //!
 //!   starlark_conformance --interp PROGRAM --data DIR --asserts FILE --expected-pass FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]
+//!   starlark_conformance --mode syntax --interp PROGRAM --data DIR [--out FILE] [--dialect standard|bzl|buck]
+//!
+//! `--mode syntax` runs `PROGRAM parse --dialect D DIR/parse/<file>.star` for every corpus file PINS.tsv pins under `parse/`, each checked
+//! against its pin first, and reports a line per file and `parse N/M`; every file must parse (exit 0), else it exits 1. The rest of this
+//! comment is the default mode, `--mode chunks`.
 //!
 //! For each chunk it writes `WORK/<script>/<n>.star` and runs `PROGRAM run --dialect D --module-dir WORK/modules WORK/<script>/<n>.star`, where
 //! WORK/modules holds a copy of the --asserts file as `asserts.star`. Before it runs anything it reads every table and script and refuses data
@@ -40,14 +45,19 @@ pub const Sys = struct {
 
 pub const Io = struct { out: *std.Io.Writer, err: *std.Io.Writer };
 
-pub const usage = "usage: starlark_conformance --interp PROGRAM --data DIR --asserts FILE --expected-pass FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]";
+pub const usage = "usage: starlark_conformance --interp PROGRAM --data DIR --asserts FILE --expected-pass FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]\n" ++
+    "       starlark_conformance --mode syntax --interp PROGRAM --data DIR [--out FILE] [--dialect standard|bzl|buck]";
 
 const dialects = [_][]const u8{ "standard", "bzl", "buck" };
 
-/// The flags, in the order of `usage`; the first five are required.
-const Flag = enum { interp, data, asserts, expected_pass, work, out, dialect };
-const flag_names = [_][]const u8{ "--interp", "--data", "--asserts", "--expected-pass", "--work", "--out", "--dialect" };
+/// The flags, in the order of `usage`; the first five are required in the default mode, the first two with `--mode syntax`, which takes
+/// none of the next three.
+const Flag = enum { interp, data, asserts, expected_pass, work, out, dialect, mode };
+const flag_names = [_][]const u8{ "--interp", "--data", "--asserts", "--expected-pass", "--work", "--out", "--dialect", "--mode" };
 const required = 5;
+const required_syntax = 2;
+
+const Mode = enum { chunks, syntax };
 
 const Options = struct {
     values: [flag_names.len]?[]const u8 = .{null} ** flag_names.len,
@@ -84,8 +94,17 @@ fn parse(args: []const []const u8, d: *text.Diag) error{Data}!Options {
         }
         return d.fail("unknown argument {s}\n" ++ usage, .{args[i]});
     }
-    for (o.values[0..required], flag_names[0..required]) |v, name| {
+    const mode_name = o.values[@intFromEnum(Flag.mode)] orelse "chunks";
+    const mode = std.meta.stringToEnum(Mode, mode_name) orelse return d.fail("--mode {s}: want chunks or syntax", .{mode_name});
+    o.values[@intFromEnum(Flag.mode)] = mode_name;
+    const n: usize = if (mode == .syntax) required_syntax else required;
+    for (o.values[0..n], flag_names[0..n]) |v, name| {
         if (v == null) return d.fail("{s} is required\n" ++ usage, .{name});
+    }
+    if (mode == .syntax) {
+        for (o.values[required_syntax..required], flag_names[required_syntax..required]) |v, name| {
+            if (v != null) return d.fail("{s} is not a flag of --mode syntax\n" ++ usage, .{name});
+        }
     }
     const dialect = o.values[@intFromEnum(Flag.dialect)] orelse "bzl";
     for (dialects) |known| {
@@ -204,6 +223,7 @@ fn judge(r: *text.Report, s: Script, c: script.Chunk, o: Outcome) bool {
 
 fn run(a: Alloc, io: Io, sys: Sys, args: []const []const u8, d: *text.Diag) text.Error!u8 {
     const o = try parse(args, d);
+    if (std.mem.eql(u8, o.get(.mode), "syntax")) return runSyntax(a, io, sys, o, d);
     const scripts = try load(a, sys, o, d);
     const work = o.get(.work);
     const modules = try std.fmt.allocPrint(a, "{s}/modules", .{work});
@@ -247,6 +267,51 @@ fn run(a: Alloc, io: Io, sys: Sys, args: []const []const u8, d: *text.Diag) text
         }
     }
     if (!held) return 1;
+    if (o.values[@intFromEnum(Flag.out)]) |out| try write(sys, out, r.written(), d);
+    return 0;
+}
+
+/// The corpus of `--mode syntax`: the files PINS.tsv pins under this directory of the data, and the upstream path of those it pins with
+/// `-` (not copied: excluded_syntax.tsv says why).
+const corpus_dir = "parse/";
+const corpus_upstream = "/testcases/parse/";
+
+/// `--mode syntax`: every corpus file, checked against its pin, parsed by the interpreter; `parse N/M`, and the ratchet that all parse.
+fn runSyntax(a: Alloc, io: Io, sys: Sys, o: Options, d: *text.Diag) text.Error!u8 {
+    const data = o.get(.data);
+    const ps = try tables.pins(a, try read(a, sys, try std.fmt.allocPrint(a, "{s}/PINS.tsv", .{data}), d), d);
+    var r = text.Report.init(a);
+    var failed: std.ArrayList([]const u8) = .empty;
+    var total: usize = 0;
+    var not_copied: usize = 0;
+    for (ps) |p| {
+        if (std.mem.eql(u8, p.file, "-")) {
+            not_copied += @intFromBool(std.mem.indexOf(u8, p.upstream, corpus_upstream) != null);
+            continue;
+        }
+        if (!std.mem.startsWith(u8, p.file, corpus_dir) or !std.mem.endsWith(u8, p.file, ".star")) continue;
+        const path = try std.fmt.allocPrint(a, "{s}/{s}", .{ data, p.file });
+        try tables.check(p, try read(a, sys, path, d), d);
+        const argv = [_][]const u8{ o.get(.interp), "parse", "--dialect", o.get(.dialect), path };
+        const outcome = sys.runInterp(sys.ctx, a, &argv) catch |e| return d.fail("cannot run the interpreter {s}: {s}", .{ o.get(.interp), @errorName(e) });
+        const name = p.file[corpus_dir.len..];
+        total += 1;
+        if (outcome.exited) |code| {
+            if (code == 0) {
+                r.line("{s} PASS", .{name});
+                continue;
+            }
+            r.line("{s} FAIL: exited {d}: {s}", .{ name, code, firstLine(outcome.stderr) });
+        } else r.line("{s} FAIL: killed by a signal: {s}", .{ name, firstLine(outcome.stderr) });
+        try failed.append(a, name);
+    }
+    if (total == 0) return d.fail("PINS.tsv pins no {s}*.star file to parse", .{corpus_dir});
+    r.line("parse {d}/{d}", .{ total - failed.items.len, total });
+    r.line("not copied {d} (excluded_syntax.tsv)", .{not_copied});
+    if (r.failed) return error.OutOfMemory;
+    emit(io.out, &.{r.written()});
+    for (failed.items) |name| emit(io.err, &.{ "starlark_conformance: ratchet: ", corpus_dir, name, " does not parse\n" });
+    if (failed.items.len > 0) return 1;
     if (o.values[@intFromEnum(Flag.out)]) |out| try write(sys, out, r.written(), d);
     return 0;
 }

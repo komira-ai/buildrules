@@ -15,6 +15,8 @@ of one commit and whose verifier compares them with Buck2's own answers ([docs/b
 The modules are `//graphstore:table` (`table.zig`), `//graphstore:graph` (`graph.zig`, which re-exports `table`) and
 `//graphstore:buck2_graph` (`buck2_graph.zig`, the build graph tables and the `buildrules graph` command, which re-exports `graph`); they
 depend on the Zig standard library only.
+A program in another language, such as Mojo, reads and writes a graph through the C ABI: `graphstore.h` and the shared library
+`//graphstore:libgraphstore` (`capi.zig`, `writer.zig`, `handles.zig`; [docs/capi.md](docs/capi.md) gives each function's ownership rule).
 
 | file | what |
 |---|---|
@@ -32,6 +34,9 @@ depend on the Zig standard library only.
 | `verify.zig` | the verifier: Buck2's multi-query answers (`parseAnswers`) against deps, rdeps and owner read from the tables (`verify`), on a fixed `sample` |
 | `graph_cmd.zig` | `buildrules graph from-buck2` and `graph check`, with Buck2 run through a seam, and `graph compact` (`compact.zig` over a directory store) |
 | `bulk.zig` | `Bulk`: an arena that hands every allocation to its child (so a test that fails the child's n-th allocation fails the code's n-th) |
+| `capi.zig` | the C ABI (`graphstore.h`): store opens, `gs_open_head`, `gs_open_at_digest`, `gs_get`, `gs_scan`, `gs_scan_next`; the table and manifest builders (`gs_table_*`, `gs_manifest_*`); `gs_close`; codes with fixed numbers; views owned by handles |
+| `writer.zig` | the writer behind the C ABI: `TableBuilder` (rows in key order, `KeyOrder` and `DuplicateKey` refused, written as one layer `cas/l/<sha256>` by `TableWriter`), `readLayer`, `ManifestBuilder` (`first`, `from` a parent, `setTable`, `pushLayer`, `commit` with a compare-and-set on the parent, `StaleParent`) |
+| `handles.zig` | the handle table of the C ABI: a handle names a slot, its generation and the kind of object, so a closed handle is refused and never followed |
 
 A reader reads through a callback, `read(offset, out)`, over a source of known size, so a file, a memory slice and an object-store range read
 all serve it. It allocates when a table is opened (the index block) and when an iterator loads a block larger than any before (its buffer),
@@ -93,6 +98,8 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:head_advances_only_forward` | the head moves one trunk at a time; of two racing writers one wins and the other stops with `HeadConflict` |
 | `:reader_makes_no_other_calls` | open, get and scan make exactly the store calls the document lists, and nothing else |
 | `:same_answer_from_cached_head_and_at_digest` | a cached head and its digest give the same answers; the cache lives its life and no longer |
+| `:manifest_builder_sets_tables_and_layers` | a manifest builder starts as its parent at the next trunk; the schema stays sorted; layers go on top, newest first, with the size and keys of their bytes; a base only on an empty list |
+| `:writer_errors_propagate` | a store failure at each call of a table's or a manifest's write is that call's error and leaves the head; a repeated commit writes nothing |
 | `:dir_store_operations` | the directory store's four operations, its key refusals, and its file system failures |
 | `:http_store_against_fake_front` | the HTTP store against an S3 front on loopback: signed requests, ranges, create-only puts, refusals by name |
 | `:graph_errors_propagate` | a write, allocation or store failure at each point reaches the caller as that error |
@@ -110,3 +117,23 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 
 The compaction's tests (building `//graphstore:graph` runs them too) are listed, with what each proves, in
 [docs/compaction.md](docs/compaction.md#tests).
+
+The C ABI's (`//graphstore:libgraphstore` is built behind those run in the test program; the `:c_program_*` ones and
+`:ownership_doc_example_runs` compile a C program against `graphstore.h` and the built library with `zig cc` and run it, so they are
+targets of their own that //ci:all builds):
+
+| target | what it proves |
+|---|---|
+| `:abi_version_symbol_changes_refused_by_reader` | a caller of another ABI version is refused by both store opens before anything else; `graphstore.h` has the library's version, every code's number and one declaration per exported function (and the check reports each kind of drift) |
+| `:capi_errors_propagate` | every failure reaches the caller as its code with `gs_last_error` naming it: bad arguments, store, manifest and format refusals, HTTP refusals, a full handle table, an allocation failure at every point, with nothing leaked |
+| `:handle_use_after_close_returns_error_not_crash` | closed, never-given, zero and wrong-kind handles are refused by every function; a reused slot refuses its old handle; parents with open children are not closed |
+| `:scan_matches_zig_api_on_fixture` | scans and gets through the C ABI return what `GraphReader` returns over the golden fixtures, at the head and at the older manifest, over every kind of range |
+| `:layer_digest_equals_zig_writer_on_fixture` | the golden fixtures' rows put through the table builder give the fixtures' bytes and digests; a delta with a tombstone gives `TableWriter`'s bytes |
+| `:out_of_order_put_refused` | a key below the last is `GS_E_KEY_ORDER`, and the builder and the store stay as they were |
+| `:duplicate_key_refused` | the last key again is `GS_E_DUPLICATE_KEY`; the first value stays; nothing is written |
+| `:stale_parent_commit_refused_head_unchanged` | of two builders from one head the second commit is `GS_E_STALE_PARENT` and writes nothing; so is an older parent, a first manifest over a head, and a head moved during the commit |
+| `:abandoned_builder_leaves_no_head_change` | builders closed before their last step write nothing, the head stays, and their store is not closed under them |
+| `:c_program_reads_golden_tables` | a C program reads every row of every golden fixture table through `libgraphstore.so` and gets codes, not crashes, for closed handles |
+| `:c_program_writes_table_read_back_by_zig_api` | a C program writes a table and a first manifest through `libgraphstore.so`; the digests are the Zig writer's and `GraphReader` reads every row back |
+| `:c_program_commit_moves_head` | a C program commits a delta from the head: the head moves to its manifest, a second builder from the same head is refused |
+| `:ownership_doc_example_runs` | the C examples of docs/capi.md (reading and writing) compile with every warning an error and print what the document says |

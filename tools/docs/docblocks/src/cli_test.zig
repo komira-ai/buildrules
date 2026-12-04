@@ -8,6 +8,8 @@ const manifest = @import("manifest.zig");
 const t = std.testing;
 
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+    "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
+    "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links\n" ++
     "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n" ++
@@ -65,6 +67,9 @@ test "flags: a missing value, a flag given twice, a required flag left out or em
 test "verbs: none, an unknown one, and the two not implemented yet" {
     try refused(&.{}, "no verb");
     try refused(&.{"publish"}, "unknown verb publish");
+    // Unknown verbs as long as `links` and `run`: the names are compared byte by byte, not by length.
+    try refused(&.{"lints"}, "unknown verb lints");
+    try refused(&.{"ran"}, "unknown verb ran");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});

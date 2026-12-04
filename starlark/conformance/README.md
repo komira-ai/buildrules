@@ -12,6 +12,15 @@ starlark_conformance --interp PROGRAM --data DIR --asserts FILE --expected-pass 
 `expected_pass.txt`, and `--work` a directory the runner writes the chunks into. `--dialect` is passed to the interpreter as it is; it is `bzl`
 when not given.
 
+```
+starlark_conformance --mode syntax --interp PROGRAM --data DIR [--out FILE] [--dialect standard|bzl|buck]
+```
+
+is the second mode (`--mode chunks`, the default, is the rest of this page). It checks every corpus file `PINS.tsv` pins under `parse/` against
+its pin and runs `PROGRAM parse --dialect D DIR/parse/<file>.star` for each: exit 0 is a pass. It reports a line per file, `parse N/M` and the
+number of corpus files pinned and not copied (`excluded_syntax.tsv`), and exits 1, writing no `--out`, unless every file passes.
+`:run_syntax` runs it on `//starlark/cmd:starlark` (`../README.md`, "The corpus").
+
 ## The interpreter contract
 
 For each chunk the runner writes the chunk's code to `WORK/<script>/<n>.star` (`n` counts from 1) and runs
@@ -106,7 +115,8 @@ prints the report, which ends in `scripts 0/10 chunks 0/75`.
 
 ## Tests
 
-One test target per part; `:tests` is all of them, and `:all_unit` the one program the coverage (`:coverage_floor`) is measured on. The
+One test target per part; `:tests` is all of them, and `:all_unit` the one program of them the coverage (`:coverage_floor`) is measured on,
+with `:golden_unit`, the test of the package's second counter, the golden driver of the goldens (`../README.md`, "The goldens"). The
 fixture interpreters are `:stub_interp` (says `not implemented`, exits 1) and `:fake_interp` (ends each chunk as its table, keyed by chunk id,
 says).
 
@@ -121,3 +131,4 @@ says).
 | `:pins_unit` | every vendored file has its pinned sha256 and size; a one-byte change is refused; an unpinned file is found |
 | `:ratchet_unit` | the ratchet both ways, and a malformed `expected_pass.txt` |
 | `:stub_unit` | the stub run: `scripts 0/10 chunks 0/75`, exit 0 |
+| `:syntax_unit` | `--mode syntax`: the report and the interpreter contract, a file that does not parse, its command line and data errors, and `excluded_syntax.tsv` against the pins |
