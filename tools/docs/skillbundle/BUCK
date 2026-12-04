@@ -1,0 +1,151 @@
+# tools/docs/skillbundle: the docs tool of the skill bundle (tools/docs/README.md). So far its verb `validate`, which holds a bundle
+# directory and its tarball to the Agent Skills specification and to the design's rules (src/validate.zig), with a refusal code for each
+# rule (src/code.zig) and a fixture for each code (testdata/validate/refused/<code>/). The report is docblocks' (the module docs_report).
+# Zig, built and tested as build actions on linux x86_64; the tarballs the tests read are written by the tests (src/kit_test.zig).
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "src/cli.zig",
+    "src/code.zig",
+    "src/frontmatter.zig",
+    "src/links.zig",
+    "src/tarball.zig",
+    "src/tree.zig",
+    "src/validate.zig",
+]
+
+# What the tests share: the tarball writer, the gzip of stored blocks and the allocation sweep.
+_KIT = ["src/kit_test.zig"]
+
+_REPORT = "//tools/docs/docblocks:docs_report"
+
+# codes_are_kebab_case_and_in_byte_order.
+zig_test(
+    name = "code_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/code_test.zig",
+    imports = ["src/code.zig"],
+    zig = _ZIG,
+)
+
+# The kit's tarball holds the directory in byte order and inflates with the standard library's decoder; its header checksum.
+zig_test(
+    name = "kit_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/kit_test.zig",
+    imports = ["src/tree.zig"],
+    zig = _ZIG,
+)
+
+# reads_the_front_matter_the_assembler_writes, refuses_each_line_shape_with_its_line, scalar_plain_double_and_single_quoted,
+# plain_values_yaml_reads_otherwise_are_refused, and every allocation failing.
+zig_test(
+    name = "frontmatter_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/frontmatter_test.zig",
+    imports = ["src/frontmatter.zig", "src/tree.zig"] + _KIT,
+    zig = _ZIG,
+)
+
+# find_gives_each_link_and_its_line, find_skips_code_fences_and_spans, place_takes_references_examples_and_the_index_only, and every
+# allocation failing.
+zig_test(
+    name = "links_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/links_test.zig",
+    imports = ["src/links.zig", "src/tree.zig"] + _KIT,
+    zig = _ZIG,
+)
+
+# tree_sorted_whatever_the_order_made, tree_refuses_a_symbolic_link_and_a_file_too_large, and every allocation failing.
+zig_test(
+    name = "tree_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/tree_test.zig",
+    imports = ["src/tree.zig"] + _KIT,
+    zig = _ZIG,
+)
+
+# gunzip_round_trip_and_trailer, parse_reads_files_and_directories, parse_refuses_each_bound, unpacks_to_tree,
+# stable_names_each_field_two_builds_would_differ_in, first_difference, and every allocation failing.
+zig_test(
+    name = "tarball_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/tarball_test.zig",
+    imports = ["src/tarball.zig", "src/tree.zig"] + _KIT,
+    zig = _ZIG,
+)
+
+# validate_every_code_has_a_fixture, validate_fixtures_refuse_as_expect_json (testdata/validate/refused/<code>/<case>/: a bundle with
+# one defect and expect.json written by hand), accepted_bundles_give_no_refusal (testdata/validate/accepted/),
+# limits_hold_at_the_value_and_refuse_one_past, skill_md_checks_together, tarball_that_is_not_one, inputs_that_cannot_be_read, and every
+# allocation failing on every fixture.
+zig_test(
+    name = "validate_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/validate_test.zig",
+    imports = _SRCS + _KIT,
+    deps = [_REPORT],
+    data = {"validate": "testdata/validate"},
+    zig = _ZIG,
+)
+
+# flags_refused_exit_2, validate_clean_exit_0_refused_exit_1, unreadable_input_and_unwritable_report_exit_2_and_write_nothing,
+# a_report_that_cannot_be_rendered_exit_2, and every allocation failing.
+zig_test(
+    name = "cli_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_test.zig",
+    imports = _SRCS + _KIT,
+    deps = [_REPORT],
+    zig = _ZIG,
+)
+
+_UNIT_TESTS = [
+    ":cli_unit",
+    ":code_unit",
+    ":frontmatter_unit",
+    ":kit_unit",
+    ":links_unit",
+    ":tarball_unit",
+    ":tree_unit",
+    ":validate_unit",
+]
+
+zig_exe(
+    name = "skillbundle",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    deps = [_REPORT],
+    zig = _ZIG,
+    unit_tests = _UNIT_TESTS + ["buildrules//rules/pins:zig_next_version"],
+    visibility = ["PUBLIC"],
+)
+
+# The built program end to end: validate_end_to_end (a clean bundle exits 0 with the empty report, a refused one 1 with its lines, an
+# unknown flag 2).
+zig_test(
+    name = "skillbundle_driver",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main_test.zig",
+    imports = ["src/tree.zig"] + _KIT,
+    exec_tools = {"SKILLBUNDLE": ":skillbundle"},
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+# The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
+# is left out: it only hands the arguments to cli.zig and prints the outcome, and :skillbundle_driver runs it. src/code.zig is left out:
+# it declares an enum and nothing else, so no line of it runs and kcov records none.
+zig_coverage(
+    test_targets = _UNIT_TESTS,
+    expect = ["tools/docs/skillbundle/" + f for f in _SRCS if f != "src/code.zig"],
+)
+
+scrub_files()

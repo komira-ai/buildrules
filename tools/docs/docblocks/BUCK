@@ -7,7 +7,7 @@
 # src/info.zig, src/page.zig) is in place, and no verb calls it yet; `manifest` reads the fences it needs with src/pages.zig, a lighter line reader of its own.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -37,6 +37,14 @@ zig_test(
     src = "src/report_test.zig",
     imports = ["src/report.zig"],
     zig = _ZIG,
+)
+
+# The report as a module of its own, `docs_report`, welded to its tests: the other docs tools (tools/docs/skillbundle) write the same report.
+zig_module(
+    name = "docs_report",
+    src = "src/report.zig",
+    unit_tests = [":report_unit"],
+    visibility = ["PUBLIC"],
 )
 
 # flags_unknown_refused_exit_2, the rest of the flag grammar's refusals (manifest's --page and --bind among them), the verbs, the exact

@@ -1,0 +1,1 @@
+{"refusals":[{"file":"pdf/SKILL.md","line":10,"code":"link-outside","message":"`../../docs/configure.md`: a path with an empty, `.` or `..` part; a link points at references/<file>, examples/<file> or references/<directory>/index.md"}]}

@@ -1,0 +1,1 @@
+{"refusals":[{"file":"pdf.tar.gz","line":1,"code":"tarball-nondeterministic","message":"a second build gave other bytes, from byte 2583 on"}]}
