@@ -149,6 +149,7 @@ test "a file with every section loads into typed values, each with the line of i
         .commit = "0123456789abcdef0123456789abcdef01234567",
         .sha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
         .line = 11,
+        .sha256_line = 14,
     }, r.external_cells[0]);
 
     try t.expectEqual(@as(usize, 3), r.cell_aliases.len);
@@ -329,7 +330,7 @@ const external_cases = [_]Case{
     },
     .{ .src = "[cells]\nzlib = \"zlib\"\n" ++ zlib, .class = .duplicate_name, .message = "RULES.toml:3: external_cells.zlib: `zlib` is the name of a cell too" },
     .{ .src = "[external_cells]\nzlib = \"https://github.com/example/zlib.git\"\n", .class = .wrong_type, .message = "RULES.toml:2: external_cells.zlib: the value is a string; it must be a table" },
-    .{ .src = zlib ++ "branch = \"main\"\n", .class = .unknown_key, .message = "RULES.toml:5: external_cells.zlib.branch: `branch` is not a key of external_cells.zlib (the keys: git, commit, sha256)" },
+    .{ .src = zlib ++ "branch = \"main\"\n", .class = .unknown_key, .message = "RULES.toml:5: external_cells.zlib.branch: `branch` is not a key of external_cells.zlib (the keys: git, commit, sha256, subdir)" },
     .{
         .src = "[external_cells.zlib]\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\nsha256 = \"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\"\n",
         .class = .missing_key,
@@ -376,6 +377,35 @@ const pin_cases = [_]Case{
 
 test "an external cell whose commit is not 40 lowercase hex digits, or whose sha256 is not 64, is refused" {
     try expectAll(&pin_cases);
+}
+
+const subdir_cases = [_]Case{
+    .{ .src = zlib ++ "subdir = 1\n", .class = .wrong_type, .message = "RULES.toml:5: external_cells.zlib.subdir: the value is an integer; it must be a string" },
+    .{ .src = zlib ++ "subdir = \"../prelude\"\n", .class = .bad_value, .message = "RULES.toml:5: external_cells.zlib.subdir: `../prelude` " ++ not_a_path },
+    .{ .src = zlib ++ "subdir = \"/prelude\"\n", .class = .bad_value, .message = "RULES.toml:5: external_cells.zlib.subdir: `/prelude` " ++ not_a_path },
+    .{ .src = zlib ++ "subdir = \"\"\n", .class = .bad_value, .message = "RULES.toml:5: external_cells.zlib.subdir: `` " ++ not_a_path },
+};
+
+test "an external cell whose subdir is not a path of the commit is refused" {
+    try expectAll(&subdir_cases);
+}
+
+test "an external cell's subdir is the directory of the commit that is the cell; none, or `.`, is the root of the commit" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "", "" },
+        .{ "subdir = \".\"\n", "" },
+        .{ "subdir = \"prelude\"\n", "prelude" },
+        .{ "subdir = \"third_party/prelude\"\n", "third_party/prelude" },
+    };
+    for (cases) |c| {
+        const r = try loadOk(a, try std.mem.concat(a, u8, &.{ zlib, c[0] }));
+        try t.expectEqualStrings(c[1], r.external_cells[0].subdir);
+        try t.expectEqual(@as(u32, 1), r.external_cells[0].line);
+        try t.expectEqual(@as(u32, 4), r.external_cells[0].sha256_line);
+    }
 }
 
 const alias_cases = [_]Case{
@@ -608,7 +638,7 @@ test "configKeysDigest is SHA-256 over the encoding docs/rules-toml.md gives" {
     try t.expectEqualSlices(u8, &empty, &try digestOf(""));
 }
 
-const all_cases = gone_cases ++ moved_cases ++ type_cases ++ top_cases ++ path_cases ++ cell_cases ++ external_cases ++ pin_cases ++
+const all_cases = gone_cases ++ moved_cases ++ type_cases ++ top_cases ++ path_cases ++ cell_cases ++ external_cases ++ pin_cases ++ subdir_cases ++
     alias_cases ++ cycle_cases ++ platform_cases ++ config_cases ++ mismatch_cases ++ detector_cases;
 
 test "each allocation failing in turn gives error.OutOfMemory, and then the same result as with no failure" {

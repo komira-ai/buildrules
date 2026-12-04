@@ -8,6 +8,8 @@ const manifest = @import("manifest.zig");
 const t = std.testing;
 
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+    "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
+    "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links --docs FILE --report FILE [--page FILE...] [--example-root DIR...]\n" ++
     "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n";
@@ -64,6 +66,9 @@ test "flags: a missing value, a flag given twice, a required flag left out or em
 test "verbs: none, an unknown one, and the one not implemented yet" {
     try refused(&.{}, "no verb");
     try refused(&.{"publish"}, "unknown verb publish");
+    // Unknown verbs as long as `links` and `run`: the names are compared byte by byte, not by length.
+    try refused(&.{"lints"}, "unknown verb lints");
+    try refused(&.{"ran"}, "unknown verb ran");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
@@ -520,6 +525,7 @@ test "links: every allocation that fails is returned as OutOfMemory, on every pa
     try linksAllocationsFail(d, &.{"links"}, 2);
     try linksAllocationsFail(d, &.{ "links", "--docs" }, 2);
     try linksAllocationsFail(d, &.{ "links", "docs.toml" }, 2);
+    try linksAllocationsFail(d, &.{ "links", "--docs", "/x", "--report", "r.json" }, 2);
     try linksAllocationsFail(d, &.{ "links", "--docs", "d", "--report", "r.json", "--example-root", "/x" }, 2);
     try linksAllocationsFail(d, &.{ "links", "--docs", "d", "--report", "r.json", "--example-root", "ex", "ex" }, 2);
     try linksAllocationsFail(d, &.{ "links", "--docs", "d", "--report", "r.json", "--bind", "a=b" }, 2);

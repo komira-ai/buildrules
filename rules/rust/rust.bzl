@@ -8,9 +8,12 @@ binary); a library sits alone in its directory, the transitive closure reaches r
 Tests are part of the build: `gate_tests = [":x_test"]` (Buck2 reserves `tests`) makes the published artifact a copy taken
 by an action whose inputs include every test's `.passed` marker, so the artifact cannot be
 built unless its tests pass (the weld).
+
+`rust_library` has a `[graph]` sub-target (rules/graph/README.md): the index of its `.rs` files and its `public.syms`, which does not wait for the tests.
 """
 
 load("//rules:isa.bzl", "required_isa", "rustc_isa_flags", "test_exec_compatible_with")
+load("//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
 load(":providers.bzl", "RustCrateInfo", "RustToolchainInfo", "RustTestInfo", "TestUnitInfo")
 load(":select.bzl", "toolchain_for")
 load(":test_run.bzl", "test_run")
@@ -81,8 +84,11 @@ def _rust_library_impl(ctx):
     if markers:
         _weld(ctx, raw, final, markers)
     closure[str(ctx.label)] = final
+
+    # The `[graph]` indexes the Rust files among the sources, the crate root included, whether or not `srcs` lists it, and follows the `public.syms` of the dependencies.
+    srcs = [f for f in [ctx.attrs.crate_root] + ctx.attrs.srcs if f.short_path.endswith(".rs")]
     return [
-        DefaultInfo(default_output = final),
+        DefaultInfo(default_output = final, sub_targets = graph_sub_targets(ctx, "rust", srcs, ctx.attrs.deps)),
         RustCrateInfo(crate_name = name, lib = final, closure = closure),
     ]
 
@@ -121,7 +127,7 @@ _COMMON = {
 
 _rust_library = rule(
     impl = _rust_library_impl,
-    attrs = dict(_COMMON, gate_tests = attrs.list(attrs.dep(providers = [RustTestInfo]), default = [])),
+    attrs = dict(_COMMON, gate_tests = attrs.list(attrs.dep(providers = [RustTestInfo]), default = []), **GRAPH_ATTRS),
 )
 
 _rust_binary = rule(

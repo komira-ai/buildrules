@@ -113,3 +113,47 @@ test "links_end_to_end: a clean run writes the report with the listed external l
     try t.expectEqualStrings("{\"refusals\":[{\"file\":\"docs/index.md\",\"line\":3,\"code\":\"link-dead\",\"message\":\"the link `gone.md` names " ++
         "`docs/gone.md`, which is not a page\"}],\"listed\":[]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
 }
+
+test "examples_end_to_end: a file under an example root that no target lists is exit 1 and its line; listed, exit 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
+    const root = try std.fs.path.join(a, &.{ work, "examples_repo" });
+    try std.fs.cwd().makePath(root);
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    try dir.writeFile(.{ .sub_path = "docs.toml", .data = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
+        "home = \"docs/index.md\"\n\n[pages]\nroots = [\"docs\"]\n\n[examples]\nroots = [\"examples\"]\n" });
+    const head: []const []const u8 = &.{ "examples", "--docs", "docs.toml", "--report", "r.json", "--file", "examples/a.conf", "examples/b.conf", "--listed", "examples/a.conf" };
+    const red = try docblocksIn(a, root, head);
+    try t.expectEqual(@as(u8, 1), red.code);
+    try t.expectEqualStrings("examples/b.conf:1:example-untested: no doc_examples target lists this file, which is under the example root " ++
+        "`examples` (docs.toml:12): list it in the `srcs` of the doc_examples target whose run tests it\n", red.stdout);
+    const green = try docblocksIn(a, root, try std.mem.concat(a, []const u8, &.{ head, &.{"examples/b.conf"} }));
+    try t.expectEqual(@as(u8, 0), green.code);
+    try t.expectEqualStrings("{\"refusals\":[]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
+}
+
+test "digest_end_to_end: the marker is 64 hex digits and a newline, and another src is another marker" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
+    const root = try std.fs.path.join(a, &.{ work, "digest_repo" });
+    try std.fs.cwd().makePath(root);
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    try dir.writeFile(.{ .sub_path = "a.conf", .data = "name = \"world\"\n" });
+    const args: []const []const u8 = &.{ "digest", "--out", "m.sha256", "--src", "a.conf" };
+    const first = try docblocksIn(a, root, args);
+    try t.expectEqual(@as(u8, 0), first.code);
+    try t.expectEqualStrings("", first.stdout);
+    const marker = try dir.readFileAlloc(a, "m.sha256", 1 << 16);
+    try t.expectEqual(@as(usize, 65), marker.len);
+    try t.expectEqual(@as(u8, '\n'), marker[64]);
+    for (marker[0..64]) |c| try t.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
+    try dir.writeFile(.{ .sub_path = "a.conf", .data = "name = \"moon\"\n" });
+    try t.expectEqual(@as(u8, 0), (try docblocksIn(a, root, args)).code);
+    try t.expect(!std.mem.eql(u8, marker, try dir.readFileAlloc(a, "m.sha256", 1 << 16)));
+}
