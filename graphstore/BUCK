@@ -22,6 +22,7 @@ _SRCS = [
 
 # The build graph tables from Buck2's graph (docs/build-graph-tables.md): their layouts, the producer, the verifier and the command.
 _BUCK2_SRCS = [
+    "attrs_table.zig",
     "bulk.zig",
     "from_buck2.zig",
     "graph_cmd.zig",
@@ -99,6 +100,8 @@ _COMPACT_TESTS = {
 
 # The build graph tables' (producer, verifier, command):
 _BUCK2_TESTS = {
+    "attrs_from_uquery": "attrs_uquery_test.zig",
+    "attrs_table_rows": "attrs_rows_test.zig",
     "buck2_graph_errors_propagate": "buck2_graph_failures_test.zig",
     "delta_layered_equals_scratch": "delta_layered_test.zig",
     "deps_rdeps_owner_match_uquery": "verify_match_test.zig",

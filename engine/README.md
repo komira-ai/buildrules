@@ -68,12 +68,14 @@ client
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
 nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`
-it imports. One import comes from outside engine/: graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through.
-Outside engine/, one tool imports a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, which names it in
+it imports. Two imports come from outside engine/: graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through, and
+graphstore's build graph tables (`//graphstore:buck2_graph`), which `query` reads.
+Outside engine/, two programs import a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, and the `buildrules` command (`cli/`) imports `query`
+for its commands `deps`, `rdeps`, `owners`, `targets` and `uquery`; `toml` and `query` name them in
 `engine_module(visibility = [...])`.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
-`buildrules` command (`cli/`), which imports the library once a change wires a command to it; until then no command reaches the engine.
+`buildrules` command (`cli/`), which imports the `query` module for the commands `deps`, `rdeps`, `owners`, `targets` and `uquery`; no other command reaches the engine.
 
 **The farm is named in two places only.** No code, BUCK file or document under `engine/` names a service of the farm or a word of the
 remote build protocol buck2 speaks, except in `engine/store/farm` (the store of the farm) and `engine/client/farm` (the runner that sends

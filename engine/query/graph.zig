@@ -5,7 +5,8 @@
 //! a `Value`, the shapes of Buck2's `CoercedAttr` that the query matches, prints and serializes, each as Buck2 does.
 //!
 //! `GraphView` is the interface the evaluator reads a graph through: `node`, `deps`, `rdeps`, `owner` and `byPattern`. memory.zig is an
-//! implementation over nodes held in memory; the graph stored in an object store is another, which reads the same five answers from its tables.
+//! implementation over nodes held in memory; stored_graph.zig is another, which reads the same five answers from the build graph tables of
+//! an object store.
 
 const std = @import("std");
 const labels = @import("labels");
@@ -70,6 +71,10 @@ pub const Node = struct {
     exec_deps: []const Label = &.{},
     /// The dependencies `toolchain_deps()` follows.
     toolchain_deps: []const Label = &.{},
+    /// Whether `target_deps`, `exec_deps` and `toolchain_deps` are known: false for a graph whose producer does not tell the kinds of
+    /// dependencies apart (Buck2's uquery output names `buck.deps` alone), where `target_deps()`, `exec_deps()` and `toolchain_deps()` are
+    /// refused by name rather than answered empty.
+    dep_kinds: bool = true,
     /// The conditions of its selects and its platform, `buck.configuration_deps`, which `configuration_deps()` follows.
     configuration_deps: []const Label = &.{},
     /// The targets its `tests` attribute names, which `testsof` answers.

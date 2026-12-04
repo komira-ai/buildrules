@@ -527,6 +527,11 @@ describe('every `buildrules` command in a code block is a verb the program has, 
     sync: usage('sync'),
     check: usage('check'),
     graph: usage('graph_cmd', 'graphstore'),
+    deps: usage('command', 'engine/query'),
+    rdeps: usage('command', 'engine/query'),
+    owners: usage('command', 'engine/query'),
+    targets: usage('command', 'engine/query'),
+    uquery: usage('command', 'engine/query'),
     npm: usage('npm_cmd'),
     mojo: usage('mojo_cmd'),
     autopin: usage('autopin'),
@@ -548,7 +553,7 @@ describe('every `buildrules` command in a code block is a verb the program has, 
   }
 
   test('the pages show commands of every verb', () => {
-    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual(['autopin', 'cargo', 'check', 'graph', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
+    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual(['autopin', 'cargo', 'check', 'deps', 'graph', 'init', 'mojo', 'npm', 'owners', 'rdeps', 'rust-project', 'sync', 'targets', 'uquery']);
     expect(lines.some((l) => l.verb === 'npm' && l.sub === 'sync')).toBe(true);
     expect(lines.some((l) => l.verb === 'rust-project' && l.sub === 'develop')).toBe(true);
     expect(lines.some((l) => l.verb === 'mojo' && l.sub === 'check')).toBe(true);

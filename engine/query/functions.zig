@@ -16,8 +16,9 @@
 //! - `first_order_deps()`, `target_deps()`, `exec_deps()`, `configuration_deps()`, `toolchain_deps()`: in the expression of a traversal,
 //!   the dependencies of the target it is evaluated for, of each kind.
 //!
-//! Refused by name: `labels`, which Buck2 does not implement either (`function `labels` is not implemented yet`), and `allbuildfiles`
-//! and `rbuildfiles`, which read the load graph of the build files, which a `GraphView` does not give.
+//! Refused by name: `labels`, which Buck2 does not implement either (`function `labels` is not implemented yet`), `allbuildfiles`
+//! and `rbuildfiles`, which read the load graph of the build files, which a `GraphView` does not give, and `target_deps()`, `exec_deps()`
+//! and `toolchain_deps()` for a target whose graph does not tell the kinds of its dependencies apart (`Node.dep_kinds`).
 
 const std = @import("std");
 const labels = @import("labels");
@@ -218,6 +219,11 @@ fn depsOfKind(e: *Evaluator, c: Call) Error!Value {
         const shown = if (std.mem.eql(u8, name, "toolchain_deps")) "configuration_deps" else name;
         return e.fail(.unsupported, &.{ "query function ", shown, " not available in this context" });
     };
+    const by_kind = std.mem.eql(u8, name, "target_deps") or std.mem.eql(u8, name, "exec_deps") or std.mem.eql(u8, name, "toolchain_deps");
+    if (by_kind and !n.dep_kinds) {
+        const l = try n.label.text(e.a);
+        return e.fail(.unsupported, &.{ "query function ", name, " needs the kinds of the dependencies of ", l, ", which this graph does not hold" });
+    }
     const list = if (std.mem.eql(u8, name, "first_order_deps"))
         n.deps
     else if (std.mem.eql(u8, name, "target_deps"))
