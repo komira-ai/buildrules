@@ -480,11 +480,16 @@ test "command_oom: an allocation of the command failing at each point, parsing, 
     _ = try populate(&ms, &fx.packages);
     try expectEveryAllocationFails(&ms, "deps", &.{ "//app:bin[x]", "--cell", "root", "--depth", "1" }, "root//app:bin\nroot//lib:a\nroot//lib:b\n");
     try expectEveryAllocationFails(&ms, "rdeps", &.{ "//chain:n3", "--cell", "root", "--universe", "//chain/...", "--depth", "1" }, "root//chain:n2\nroot//chain:n3\n");
-    try expectEveryAllocationFails(&ms, "rdeps", &.{ "//chain:n3", "--cell", "root" }, "root//chain:n0\nroot//chain:n1\nroot//chain:n2\nroot//chain:n3\n");
     try expectEveryAllocationFails(&ms, "owners", &.{ "lib/c.c", "app/main.c", "--cell", "root" }, "root//lib:c\nroot//app:bin\n");
     try expectEveryAllocationFails(&ms, "targets", &.{ "//lib:a", "--cell", "root", "--json" }, "[\n  \"root//lib:a\"\n]\n");
     try expectEveryAllocationFails(&ms, "targets", &.{ "//app:bin", "--cell", "root", "--output-attribute", "^name$" }, "{\n  \"root//app:bin\": {\n    \"name\": \"bin\"\n  }\n}\n");
     try expectEveryAllocationFails(&ms, "uquery", &.{ "//lib:a + //lib:b", "--cell", "root" }, "root//lib:a\nroot//lib:b\n");
+
+    // The universe `//...` when none is given, without the package `odd`, which holds a target that depends on one the graph lacks.
+    var whole: kit.MemStore = .{};
+    defer whole.deinit();
+    _ = try populate(&whole, fx.packages[0..5]);
+    try expectEveryAllocationFails(&whole, "rdeps", &.{ "//chain:n3", "--cell", "root" }, "root//chain:n0\nroot//chain:n1\nroot//chain:n2\nroot//chain:n3\n");
 }
 
 test "commands_read_only_the_object_store: every read is of a key of the graph's space or of a table, and nothing is written" {
