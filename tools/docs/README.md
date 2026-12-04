@@ -1,16 +1,57 @@
 # tools/docs: the documentation tools
 
-Five Zig programs, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are docblocks, of whose
-verbs `manifest` does its work, and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are cli_reference; docblocks, of whose
+verbs `manifest` does its work; and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
+| cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; `examples` and `digest` are what the doc_examples rules (rules/docs) run; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
+
+## cli_reference
+
+    buck2 build //tools/docs/cli_reference:cli_reference
+    cli_reference --exe FILE --name NAME --scratch DIR --out FILE [--command WORDS]...
+
+A program's `--help` is the one source of its command reference: cli_reference runs `FILE <words> --help` for each command and writes the
+page to `--out`, an H1 (`# NAME command reference`), then each command as an H2 of NAME and its words and its help, byte for byte, in a
+`text` fence (a longer fence when the help holds one). Nothing it writes goes into the source tree.
+
+Each help runs twice (`src/sandbox.zig`), each run apart from the machine: an environment of `LC_ALL=C` and `NO_COLOR=1` and nothing else, a
+new empty directory `DIR/<n>` of its own as the working directory, and a closed stdin; stdout and stderr are read up to 1 MiB each. A help is
+refused, and no page is written, when (`src/reference.zig`, `src/scan.zig`):
+
+| code | the help |
+|---|---|
+| `help-long` | printed more than 1 MiB to stdout or stderr (the process is killed) |
+| `help-exit` | exited other than 0, or was ended by a signal |
+| `help-stderr` | wrote anything to stderr |
+| `help-differs` | the second run ended otherwise, or printed or wrote other bytes, than the first (a time, a process id, a directory) |
+| `help-empty` | printed nothing |
+| `help-utf8` | is not UTF-8 |
+| `help-escape` | holds an escape byte (a colour or a cursor move) |
+| `help-hex` | holds 40 hex digits or more in a row (a commit or a hash) |
+| `help-path` | holds an absolute path: a `/` that starts a word and a letter, digit, `_` or `.` after it (`https://host/x` and `a/b` are not) |
+| `commands-layout` | has a `Commands:` block discovery cannot read |
+| `commands-deep` | lists a command more than 8 words deep |
+| `commands-many` | lists a command past the 256th of the program |
+
+With `--command` (any number of times; `--command ""` is the program itself, `--command "remote add"` a command of two words) the commands
+are those, in that order. With none, they are discovered: the program's own help first, then each command its `Commands:` block lists, and
+theirs, depth first in the order listed. The block is clap's (version 4, `src/help.zig`): it starts at the line `Commands:` and ends at the
+next line that does not start with a space; a line of two spaces and a name starts a command, a line of three spaces or more continues its
+description, and clap's own `help` is left out. A layout other than that is refused, not read as fewer commands;
+`golden_discovery_of_clap_help` holds the reading to clap's short and long help, written by hand in `src/testdata/`.
+
+Each refusal is printed as `<command> --help: <code>: <message>`. Exit status: 0 and nothing printed when the page is written; 1 when a help
+is refused; 2 on bad usage, a command given twice, a program that cannot be found or run, or a directory or page that cannot be made. Every
+setting is a flag; no environment variable is read. The tests run it on `src/fake_cli.zig`, a program whose commands each answer `--help`
+as one kind of program does, good or bad.
 
 ## docblocks
 
