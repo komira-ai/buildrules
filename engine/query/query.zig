@@ -3,6 +3,8 @@
 //!
 //! - graph.zig: `Node` and `Value`, what a query reads of a target; `GraphView`, the interface a graph is read through; `Failure`.
 //! - memory.zig: `Memory`, a `GraphView` over packages held in memory.
+//! - stored_graph.zig: `Stored`, a `GraphView` over the build graph tables of an object store at one trunk (graphstore's `buck2_graph`).
+//! - command.zig: the commands `buildrules deps`, `rdeps`, `owners`, `targets` and `uquery`, each a query over a `Stored` view.
 //! - syntax.zig: the grammar, read into an `Expr` with the span of every expression.
 //! - eval.zig: values, sets, literals, operators, the check before evaluation and the error chain.
 //! - functions.zig: the functions. traverse.zig: the traversals of `deps`, `rdeps`, `allpaths` and `somepath`.
@@ -21,6 +23,8 @@ const Allocator = std.mem.Allocator;
 
 pub const graph = @import("graph.zig");
 pub const memory = @import("memory.zig");
+pub const stored_graph = @import("stored_graph.zig");
+pub const command = @import("command.zig");
 pub const syntax = @import("syntax.zig");
 pub const eval = @import("eval.zig");
 pub const functions = @import("functions.zig");
@@ -35,6 +39,7 @@ pub const Failure = graph.Failure;
 pub const Class = graph.Class;
 pub const Error = graph.Error;
 pub const Memory = memory.Memory;
+pub const Stored = stored_graph.Stored;
 pub const Result = output.Result;
 
 /// Where a query is evaluated.

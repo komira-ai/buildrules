@@ -55,7 +55,7 @@ test "uquery_refusals: targets of another cell are left out unread, and an empty
     var ms: G.MemStore = .{};
     defer ms.deinit();
     const w = try fb.writeBase(t.allocator, ms.store(), B.space, 1, &g);
-    try t.expectEqual([_]fb.Count{.{}} ** 4, w.counts);
+    try t.expectEqual([_]fb.Count{.{}} ** 5, w.counts);
     // The manifest and the head.
     try t.expectEqual(@as(usize, 2), ms.objects.count());
 }
