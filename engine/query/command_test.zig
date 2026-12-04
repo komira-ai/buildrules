@@ -446,6 +446,47 @@ test "command_oom: every command that runs out of memory says so and frees what 
     try expectSurvivesOom(&ms, "uquery", &.{ "//lib:a + //lib:b", "--cell", "root" }, "root//lib:a\nroot//lib:b\n");
 }
 
+/// Runs `verb` through `runIn` with each allocation from the command's allocator failing in turn, counted one by one (the allocator `run`
+/// hands it is an arena, which asks for memory only now and then): each failed run is `error.OutOfMemory`, and the
+/// first run that needs no more allocations than it is given answers `want`. A failed run writes nothing to the error stream.
+fn expectEveryAllocationFails(ms: *kit.MemStore, verb: []const u8, argv: []const []const u8, want: []const u8) !void {
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer arena.deinit();
+        var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
+        var out: std.Io.Writer.Allocating = .init(t.allocator);
+        defer out.deinit();
+        var err: std.Io.Writer.Allocating = .init(t.allocator);
+        defer err.deinit();
+        const io: command.Io = .{ .gpa = t.allocator, .out = &out.writer, .err = &err.writer, .store = ms.store() };
+        // An allocation can fail when part of the answer is written; nothing is said on the error stream.
+        const code = command.runIn(io, failing.allocator(), verb, argv) catch {
+            try t.expectEqualStrings("", err.written());
+            continue;
+        };
+        try t.expectEqual(command.exit_ok, code);
+        try t.expectEqualStrings(want, out.written());
+        try t.expectEqualStrings("", err.written());
+        // The command allocated before it answered, so some runs failed.
+        try t.expect(i > 0);
+        return;
+    }
+}
+
+test "command_oom: an allocation of the command failing at each point, parsing, building the query, reading and writing, is OutOfMemory" {
+    var ms: kit.MemStore = .{};
+    defer ms.deinit();
+    _ = try populate(&ms, &fx.packages);
+    try expectEveryAllocationFails(&ms, "deps", &.{ "//app:bin[x]", "--cell", "root", "--depth", "1" }, "root//app:bin\nroot//lib:a\nroot//lib:b\n");
+    try expectEveryAllocationFails(&ms, "rdeps", &.{ "//chain:n3", "--cell", "root", "--universe", "//chain/...", "--depth", "1" }, "root//chain:n2\nroot//chain:n3\n");
+    try expectEveryAllocationFails(&ms, "rdeps", &.{ "//chain:n3", "--cell", "root" }, "root//chain:n0\nroot//chain:n1\nroot//chain:n2\nroot//chain:n3\n");
+    try expectEveryAllocationFails(&ms, "owners", &.{ "lib/c.c", "app/main.c", "--cell", "root" }, "root//lib:c\nroot//app:bin\n");
+    try expectEveryAllocationFails(&ms, "targets", &.{ "//lib:a", "--cell", "root", "--json" }, "[\n  \"root//lib:a\"\n]\n");
+    try expectEveryAllocationFails(&ms, "targets", &.{ "//app:bin", "--cell", "root", "--output-attribute", "^name$" }, "{\n  \"root//app:bin\": {\n    \"name\": \"bin\"\n  }\n}\n");
+    try expectEveryAllocationFails(&ms, "uquery", &.{ "//lib:a + //lib:b", "--cell", "root" }, "root//lib:a\nroot//lib:b\n");
+}
+
 test "commands_read_only_the_object_store: every read is of a key of the graph's space or of a table, and nothing is written" {
     var ms: kit.MemStore = .{};
     defer ms.deinit();

@@ -12,6 +12,7 @@
 //! - stored_bad_rows_fail_by_table: a row that does not decode, names another target, or holds what is not a label or a file fails the
 //!   query with class `graph`, naming the table and the row.
 //! - stored_open_refusals (allocation): a refusal's message that cannot be allocated is `OutOfMemory`, and the refusal is the same once it can.
+//! - stored_owner_of_an_unlisted_file: a file in a package that has no `files` row has no owner, as in memory.
 //! - stored_deps_view: `deps` answers the dependencies of a node row in order, and a target the graph lacks fails by name.
 //! - stored_bad_rows_fail_by_table (lists): a name that is not a label in any list of a node row, or the row's own label, fails naming it.
 //! - stored_failures_propagate (scans): a store read failing as a scan crosses into a later data block is a graph failure naming the table.
@@ -150,6 +151,25 @@ test "stored_equals_memory: every query answers alike from the stored tables and
     try t.expect(queries.len >= 30);
     // Most answer: the comparison is not of two failures.
     try t.expect(answered >= queries.len);
+}
+
+test "stored_owner_of_an_unlisted_file: a file in a package that no target of it lists has no owner, as in memory" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init();
+    var s = try f.open(a, .head);
+    defer s.deinit();
+    // `lib` is a package and `lib/nothere.c` has no `files` row.
+    const path: labels.CellPath = .{ .cell = "root", .path = "lib/nothere.c" };
+    var failure: query.Failure = .{};
+    try t.expectEqual(@as(usize, 0), (try fx.memory.view().owner(a, path, &failure)).len);
+    try t.expectEqual(@as(usize, 0), (try s.view().owner(a, path, &failure)).len);
+    for (formats) |out| {
+        try t.expectEqualStrings(try answerOver(a, fx.memory.view(), "owner(lib/nothere.c)", out), try answerOver(a, s.view(), "owner(lib/nothere.c)", out));
+    }
 }
 
 /// The fixture's packages at trunk 2: `//chain:n2` no longer depends on `//chain:n3`, which is gone, and `//lib:d` is new.

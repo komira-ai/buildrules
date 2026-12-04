@@ -219,7 +219,9 @@ fn queryOf(io: Io, a: Allocator, verb: []const u8, f: *const Flags) Allocator.Er
     return .{ .text = try std.mem.concat(a, u8, &.{ "set(", joined, ")" }) };
 }
 
-fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) Allocator.Error!u8 {
+/// `run` with every allocation of the command from `a`, which the caller frees (`run` gives it an arena): an allocation that fails is
+/// `error.OutOfMemory`, and nothing is written for it.
+pub fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) Allocator.Error!u8 {
     var f: Flags = .{};
     if (try parse(io, a, verb, argv, &f)) |code| return code;
     const at: stored.At = if (f.trunk) |s|
