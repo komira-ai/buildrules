@@ -384,11 +384,11 @@ test "refusals name the bytes that are not UTF-8 as U+FFFD, in each message" {
         .{ "docs.toml", toml_examples },
         .{
             "docs/index.md",
-            "# Index\n\n[a](#\xff)\n[a](../examples/\xff.txt)\n[a](../examples/d\xff#L1)\n[a](../examples/f\xff.txt#top)\n" ++
+            "# Index\n\n[a](#\xff)\n[a](../examples/\xff.txt)\n[a](../examples/d#\xff)\n[a](../examples/f.txt#\xff)\n" ++
                 "[a](g\xff.md)\n[a](../tools/\xff.txt)\n[a](ftp://\xff.example.com)\n",
         },
-        .{ "examples/d\xff/x.txt", "x\n" },
-        .{ "examples/f\xff.txt", "f\n" },
+        .{ "examples/d/x.txt", "x\n" },
+        .{ "examples/f.txt", "f\n" },
         .{ "samples/y.txt", "y\n" },
     });
     defer tmp.cleanup();
@@ -396,8 +396,8 @@ test "refusals name the bytes that are not UTF-8 as U+FFFD, in each message" {
         "docs/index.md:3 anchor-dead: the link `#\u{FFFD}`: `docs/index.md` has no heading whose anchor is `#\u{FFFD}`\n" ++
             "docs/index.md:4 link-dead: the link `../examples/\u{FFFD}.txt` names `examples/\u{FFFD}.txt`, which is not in the example root " ++
             "`examples`\n" ++
-            "docs/index.md:5 anchor-dead: the link `../examples/d\u{FFFD}#L1`: `examples/d\u{FFFD}` is a directory, which has no anchor\n" ++
-            "docs/index.md:6 anchor-dead: the link `../examples/f\u{FFFD}.txt#top`: `examples/f\u{FFFD}.txt` is not Markdown, and its only " ++
+            "docs/index.md:5 anchor-dead: the link `../examples/d#\u{FFFD}`: `examples/d` is a directory, which has no anchor\n" ++
+            "docs/index.md:6 anchor-dead: the link `../examples/f.txt#\u{FFFD}`: `examples/f.txt` is not Markdown, and its only " ++
             "anchors are lines, `#L<n>` or `#L<n>-L<m>`\n" ++
             "docs/index.md:7 link-dead: the link `g\u{FFFD}.md` names `docs/g\u{FFFD}.md`, which is not a page\n" ++
             "docs/index.md:8 link-escape: the link `../tools/\u{FFFD}.txt` names `tools/\u{FFFD}.txt`, which is neither a page nor under an " ++
