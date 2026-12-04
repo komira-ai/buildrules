@@ -91,3 +91,22 @@ test "a function loaded from a module reads that module's globals, not the loade
         \\assert_eq(get(), "theirs")
     , .{ .modules = &.{.{ "lib.star", "value = 'theirs'\ndef get():\n    return value" }} });
 }
+
+test "a module exports no name that is empty or private" {
+    var session: kit.eval.module.Session = undefined;
+    session.init(t.allocator, .{ .dialect = kit.Dialect.bzl });
+    defer session.deinit();
+    const m = try session.run(.{ .path = "lib.star", .text = lib, .predeclared = kit.eval.builtins.universe });
+    try t.expect(m.exported("") == null);
+    try t.expect(m.exported("_private") == null);
+    try t.expect(m.exported("exported_value") != null);
+}
+
+test "a limit reached while a loaded module runs stops the load" {
+    const modules = &[_][2][]const u8{.{ "slow.star", "x = 0\nfor i in range(100):\n    x += i" }};
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const r = try kit.run(arena.allocator(), "load('slow.star', 'x')", .{ .modules = modules, .limits = .{ .max_steps = 10 } });
+    try t.expectEqual(@as(?kit.eval.interp.Error, error.StepLimit), r.err);
+    try t.expectEqualStrings("error: evaluation stopped: the step limit (10) was exceeded\n", r.rendered);
+}

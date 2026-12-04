@@ -192,7 +192,7 @@ A module is frozen when its evaluation ends. The values another module loads fro
 change. So does a list or dict while a `for` loop or a comprehension iterates over it.
 
 `Limits` has three bounds. `max_steps` counts each statement, each loop or comprehension iteration, and each call. `max_bytes` counts the
-bytes the module arenas and frames hold; a free gives the bytes back. Past either one, the evaluation stops with
+bytes each allocation from a module's arena, the session's own arena (its modules and its table of loaded ones) or a frame asks for; a free gives the bytes back. Past either one, the evaluation stops with
 `evaluation stopped: the step limit (N) was exceeded` or `... the memory limit (N bytes) was exceeded`. `catch` and the other Starlark
 code cannot intercept these. `max_depth` (500) bounds nested calls.
 

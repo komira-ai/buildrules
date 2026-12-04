@@ -126,3 +126,22 @@ test "a function's frame lives on when a nested function reads it, and the neste
         \\assert_fails(early, "local variable u referenced before assignment")
     );
 }
+
+test "a call missing many arguments names each of them" {
+    const std = @import("std");
+    const a = std.testing.allocator;
+    var src: std.ArrayList(u8) = .empty;
+    defer src.deinit(a);
+    var names: std.ArrayList(u8) = .empty;
+    defer names.deinit(a);
+    for (0..60) |i| try names.print(a, "{s}p{d:0>2}", .{ if (i == 0) "" else ", ", i });
+    try src.print(a, "def f({s}):\n    pass\nf()", .{names.items});
+    const want = try std.fmt.allocPrint(a, "function f missing 60 arguments ({s})", .{names.items});
+    defer a.free(want);
+    try kit.expectError(src.items, want);
+}
+
+test "a function whose frame a nested function reads, called with the wrong arguments, fails as any other" {
+    try kit.expectError("def f(x):\n    return lambda: x\nf()", "function f missing 1 argument (x)");
+    try kit.expectError("def f(x):\n    return lambda: x\nf(1, 2)", "function f accepts at most 1 positional arguments (2 given)");
+}

@@ -92,3 +92,13 @@ test "list.append, list.clear and list.extend" {
     try kit.expectError("[].clear(1)", "clear: got 1 arguments, want at most 0");
     try kit.expectError("[].extend(1)", "extend: got int, want iterable");
 }
+
+test "a format whose first output is `%%`, `%r`, a `%d` of a big float or `}}` runs, and stops with out of memory when that first write is refused" {
+    // The sweep refuses each allocation in turn; here the first is the write that grows the empty output.
+    try kit.expectRuns(
+        \\assert_eq("%%" % (), "%")
+        \\assert_eq("%r" % "a", "\"a\"")
+        \\assert_eq("%d" % 1e30, "1000000000000000019884624838656")
+        \\assert_eq("}}".format(), "}")
+    );
+}

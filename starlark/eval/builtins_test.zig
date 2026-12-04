@@ -220,3 +220,17 @@ test "merge: two sorted tables of names in one sorted table, and each allocation
         try t.expectError(error.OutOfMemory, eval.builtins.merge(failing.allocator(), .{ .names = &.{"b"}, .values = &.{.none} }, .{ .names = &.{"a"}, .values = &.{.none} }));
     }
 }
+
+test "fail and print write arguments of every length up to a few hundred bytes, the separator landing on each length" {
+    const xs = "x" ** 300;
+    for (0..xs.len) |n| {
+        const failing = try std.fmt.allocPrint(t.allocator, "fail('{s}', 'y')", .{xs[0..n]});
+        defer t.allocator.free(failing);
+        const want = try std.fmt.allocPrint(t.allocator, "fail: {s} y", .{xs[0..n]});
+        defer t.allocator.free(want);
+        try kit.expectError(failing, want);
+        const printing = try std.fmt.allocPrint(t.allocator, "print('{s}', 'y')", .{xs[0..n]});
+        defer t.allocator.free(printing);
+        try kit.expectRuns(printing);
+    }
+}

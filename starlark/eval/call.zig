@@ -102,11 +102,12 @@ fn callFunction(ev: *Eval, f: *value.Function, args: value.Args) Error!Value {
     const n = c.scope.slots;
     // A frame no nested function reads is given back when the call returns; one that is read lives as long as the values do.
     const persistent = c.scope.captured;
+    // A persistent frame is made before the slots: after the `defer` the only exits are the call's own (bind's error, the return).
+    var local: interp.Frame = undefined;
+    const frame = if (persistent) try ev.arena.create(interp.Frame) else &local;
     const slots = try (if (persistent) ev.arena else ev.gpa).alloc(?Value, n);
     defer if (!persistent) ev.gpa.free(slots);
     @memset(slots, null);
-    var local: interp.Frame = .{ .slots = slots, .parent = f.env, .persistent = false };
-    const frame = if (persistent) try ev.arena.create(interp.Frame) else &local;
     frame.* = .{ .slots = slots, .parent = f.env, .persistent = persistent };
     try bind(ev, f, args, slots);
     return ev.runFunction(f, frame);

@@ -122,6 +122,7 @@ test "an annotation whose part is not a type is refused, wherever the part is" {
         "def f(x: dict[int, bad]):\n    pass",
         "def f(x: tuple[bad, ...]):\n    pass",
         "def f(x: tuple[int, bad]):\n    pass",
+        "def f(x: bad[int]):\n    pass",
         "def f(x: [bad, int]):\n    pass",
         "def f(x: [int, bad]):\n    pass",
         "def f(x: (int, bad)):\n    pass",
@@ -135,4 +136,62 @@ test "an annotation whose part is not a type is refused, wherever the part is" {
         defer std.testing.allocator.free(src);
         try kit.expectError(src, not_a_type);
     }
+}
+
+const failing = "def f():\n    fail(\"stopped\")\n";
+
+test "an error in the object of an element or field target stops the assignment before its value is stored" {
+    const programs = [_][]const u8{
+        "f()[0] = 1",
+        "f().a = 1",
+        "f()[0] += 1",
+        "f().a += 1",
+        "a, f()[0] = 1, 2",
+    };
+    for (programs) |p| {
+        const src = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}", .{ failing, p });
+        defer std.testing.allocator.free(src);
+        try kit.expectError(src, "fail: stopped");
+    }
+    try kit.expectError("x = [1]\nx[1 // 0] += 1", zero);
+    try kit.expectError("def g():\n    x += 1\n    x = 2\ng()", "local variable x referenced before assignment");
+    try kit.expectError("x = 1\nx += 1 // 0", zero);
+}
+
+test "a unary operator on a value it does not apply to, and a comprehension's element that fails, stop the expression" {
+    try kit.expectError("-\"a\"", "Operation `-` not supported on type `string`");
+    try kit.expectError("+\"a\"", "Operation `+` not supported on type `string`");
+    try kit.expectError("~\"a\"", "Operation `~` not supported on type `string`");
+    try kit.expectError("+[]", "Operation `+` not supported on type `list`");
+    try kit.expectError("[1 // 0 for x in [1]]", zero);
+    try kit.expectError("[x for x in [1, 0] if 1 // x]", zero);
+}
+
+test "resolution refuses a name that is nowhere in an assignment's value, a target's object or a comprehension's first target" {
+    const programs = [_][]const u8{
+        "y = undefined_name",
+        "undefined_name[0] = 1",
+        "undefined_name[0]",
+        "undefined_name.a = 1",
+        "undefined_name[0], a = 1, 2",
+        "a, undefined_name[0] = 1, 2",
+        "[1 for undefined_name[0] in [[1]]]",
+        "{1: 1 for undefined_name.a in []}",
+        "y = f\"{undefined_name}\"",
+        "def f():\n    y: undefined_name = 1",
+    };
+    for (programs) |p| try kit.expectError(p, nowhere);
+}
+
+test "a unary operator on a bool, a float's ~, and big integers" {
+    try kit.expectError("-True", "Operation `-` not supported on type `bool`");
+    try kit.expectError("+True", "Operation `+` not supported on type `bool`");
+    try kit.expectError("~1.5", "Operation `~` not supported on type `float`");
+    try kit.expectRuns(
+        \\big = 1 << 70
+        \\assert_eq(+big, big)
+        \\assert_eq(-(-big), big)
+        \\assert_eq(~big, -big - 1)
+        \\assert_eq(len([x for x in range(100)]), 100)
+    );
 }

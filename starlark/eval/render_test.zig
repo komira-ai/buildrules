@@ -70,3 +70,19 @@ test "a failure with no location, and the limits and the machine's memory, rende
         \\
     , out.written());
 }
+
+test "rendering an error with a location stops with out of memory when its scratch allocation is refused" {
+    var session: eval.module.Session = undefined;
+    session.init(t.allocator, .{ .dialect = kit.Dialect.bzl });
+    defer session.deinit();
+    const err = if (session.run(.{ .path = "main.star", .text = "x = 1 // 0", .predeclared = eval.builtins.universe })) |_| unreachable else |e| e;
+    var buf: [256]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buf);
+    // Only the render's scratch arena allocates from the backing allocator now; the module's arena keeps its own.
+    var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    const backing = session.backing;
+    session.backing = failing.allocator();
+    defer session.backing = backing;
+    try t.expectError(error.OutOfMemory, session.render(&w, err));
+    try t.expect(failing.has_induced_failure);
+}

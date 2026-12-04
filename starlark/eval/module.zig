@@ -83,10 +83,12 @@ pub const Options = struct {
 pub const Session = struct {
     backing: Allocator,
     budget: heap.Budget,
-    /// The backing allocator, counted against the budget: frames of calls, and the session's arena.
+    /// The backing allocator, counted against the budget: frames of calls.
     counting: heap.Counting,
-    /// The session's own allocations (modules, the table of loaded modules).
+    /// The session's own allocations (modules, the table of loaded modules), on the backing allocator.
     arena: std.heap.ArenaAllocator,
+    /// The arena, counted against the budget as a module's is: each allocation, not each block the arena takes.
+    own: heap.Counting,
     options: Options,
     /// Every module the session made, evaluated or not: their arenas hold what a failure points at until the session ends.
     all: std.ArrayList(*Module) = .empty,
@@ -95,9 +97,9 @@ pub const Session = struct {
 
     /// A session over `backing`; `deinit` frees everything it allocated.
     pub fn init(s: *Session, backing: Allocator, options: Options) void {
-        s.* = .{ .backing = backing, .budget = .{ .cap = options.limits.max_bytes }, .counting = undefined, .arena = undefined, .options = options };
+        s.* = .{ .backing = backing, .budget = .{ .cap = options.limits.max_bytes }, .counting = undefined, .arena = .init(backing), .own = undefined, .options = options };
         s.counting = .{ .backing = backing, .budget = &s.budget };
-        s.arena = std.heap.ArenaAllocator.init(s.counting.allocator());
+        s.own = .{ .backing = s.arena.allocator(), .budget = &s.budget };
         s.ev = .{
             .arena = undefined,
             .gpa = s.counting.allocator(),
@@ -130,8 +132,8 @@ pub const Session = struct {
     }
 
     fn evaluate(s: *Session, source: Source) Error!*Module {
-        try s.all.ensureUnusedCapacity(s.arena.allocator(), 1);
-        const m = try s.arena.allocator().create(Module);
+        try s.all.ensureUnusedCapacity(s.own.allocator(), 1);
+        const m = try s.own.allocator().create(Module);
         m.* = .{ .path = source.path, .src = source.text, .dialect = s.options.dialect, .predeclared = source.predeclared, .arena = .init(s.backing) };
         s.all.appendAssumeCapacity(m);
         m.counting = .{ .backing = m.arena.allocator(), .budget = &s.budget };
@@ -175,13 +177,14 @@ pub const Session = struct {
     /// The module `name` of a `load`, evaluated once.
     fn load(s: *Session, name: []const u8) Error!*Module {
         const ev = &s.ev;
-        const gop = try s.modules.getOrPut(s.arena.allocator(), name);
+        const gop = try s.modules.getOrPut(s.own.allocator(), name);
         if (gop.found_existing) return gop.value_ptr.* orelse ev.fail("cycle in the loads of module {}", &.{.{ .s = name }});
         gop.value_ptr.* = null;
         const loader = s.options.loader orelse return ev.fail("cannot load {}: this evaluation loads no modules", &.{.{ .s = name }});
-        const source = try loader.find(loader.ctx, s.arena.allocator(), name) orelse return ev.fail("cannot load {}: no such module", &.{.{ .s = name }});
+        const source = try loader.find(loader.ctx, s.own.allocator(), name) orelse return ev.fail("cannot load {}: no such module", &.{.{ .s = name }});
         const m = try s.evaluate(source);
-        try s.modules.put(s.arena.allocator(), name, m);
+        // getOrPut above made the entry: this updates it, without allocating.
+        s.modules.putAssumeCapacity(name, m);
         return m;
     }
 

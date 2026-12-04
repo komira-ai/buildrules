@@ -75,3 +75,48 @@ test "Predeclared.find: a binary search of the sorted names" {
     try t.expectEqual(@as(?u32, null), p.find("zzz"));
     try t.expectEqual(@as(?u32, null), p.find("lem"));
 }
+
+/// A program whose first names are all assigned in `head`'s body: twelve of them, so the list of the module's names grows inside it.
+fn namesInside(comptime head: []const u8, comptime before: []const u8) []const u8 {
+    comptime var src: []const u8 = before ++ head ++ ":\n";
+    inline for (0..12) |i| src = src ++ std.fmt.comptimePrint("    n{d} = {d}\n", .{ i, i });
+    return src ++ "assert_eq(n11, 11)\n";
+}
+
+test "names first assigned in an if, an else or a for body are collected, and collecting them can run out of memory" {
+    try kit.expectRuns(comptime namesInside("if True", ""));
+    try kit.expectRuns(comptime namesInside("else", "if False:\n    pass\n"));
+    try kit.expectRuns(comptime namesInside("for i in [1]", ""));
+}
+
+test "names first assigned in a one-armed if inside a function are its locals" {
+    try kit.expectRuns(
+        \\def f():
+        \\    if True:
+        \\        n0 = 0
+        \\        n1 = 1
+        \\        n2 = 2
+        \\        n3 = 3
+        \\        n4 = 4
+        \\        n5 = 5
+        \\        n6 = 6
+        \\        n7 = 7
+        \\        n8 = 8
+        \\        n9 = 9
+        \\        n10 = 10
+        \\        n11 = 11
+        \\    return n11
+        \\assert_eq(f(), 11)
+    );
+}
+
+test "a parameter assigned again in its function, and a local assigned twice, is one local" {
+    try kit.expectRuns(
+        \\def f(x):
+        \\    x = x + 1
+        \\    y = 1
+        \\    y = y + x
+        \\    return y
+        \\assert_eq(f(1), 3)
+    );
+}

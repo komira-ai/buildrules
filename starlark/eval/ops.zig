@@ -359,8 +359,8 @@ pub fn getIndex(ev: *Eval, object: Value, index: Value) Error!Value {
         .list => |l| return l.items.items[try indexOf(ev, index, l.items.items.len)],
         .string => |s| {
             const at = try indexOf(ev, index, syntax.token.charCount(s));
-            const begin = charOffset(s, at);
-            return .{ .string = s[begin .. begin + syntax.token.charLen(s[begin..])] };
+            const rest = s[charOffset(s, at)..];
+            return .{ .string = rest[0..syntax.token.charLen(rest)] };
         },
         .range => |r| return Value.of(r.at(try indexOf(ev, index, @intCast(r.len())))),
         .dict => |d| return try d.get(ev, index) orelse ev.fail("Key `{}` was not found", &.{.{ .v = index }}),
