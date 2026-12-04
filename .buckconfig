@@ -51,4 +51,4 @@
   read_timeout_ms = 120000
 
 [project]
-  ignore = buck-out, .git
+  ignore = .git, .zig-cache, buck-out
