@@ -37,10 +37,17 @@ const Host = struct {
     pub fn spawner(h: *Host) runner.Spawner {
         return .{ .ctx = h, .spawn = spawnOf };
     }
+
+    /// The host `cli.run` is given: this one's cwd and spawn.
+    fn of(h: *Host) cli.Host {
+        return .{ .cwd = h.cwd, .spawner = h.spawner() };
+    }
 };
 
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
     "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]\n" ++
+    "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
+    "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links\n" ++
     "       docblocks selftest-refuse --report FILE\n";
 
@@ -56,7 +63,7 @@ fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u
     const a = arena.allocator();
     const argv = try std.mem.concat(a, []const u8, &.{ prog, args });
     var host: Host = .{};
-    return cli.run(a, dir, argv, &host);
+    return cli.run(a, dir, argv, host.of());
 }
 
 fn read(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, path: []const u8) ![]u8 {
@@ -97,6 +104,9 @@ test "flags: a missing value, a flag given twice, a required flag left out or em
 test "verbs: none, an unknown one, and the one not implemented yet" {
     try refused(&.{}, "no verb");
     try refused(&.{"publish"}, "unknown verb publish");
+    // Unknown verbs as long as `links` and `run`: the names are compared byte by byte, not by length.
+    try refused(&.{"lints"}, "unknown verb lints");
+    try refused(&.{"ran"}, "unknown verb ran");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
@@ -165,7 +175,7 @@ fn everyAllocationFails(args: []const []const u8) !void {
         const argv = try std.mem.concat(arena.allocator(), []const u8, &.{ prog, args });
         var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
         var host: Host = .{};
-        if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |_| {
+        if (cli.run(failing.allocator(), tmp.dir, argv, host.of())) |_| {
             return;
         } else |e| {
             try t.expectEqual(error.OutOfMemory, e);
@@ -340,7 +350,7 @@ test "manifest: every allocation that fails is returned as OutOfMemory, clean an
             const argv = try std.mem.concat(arena.allocator(), []const u8, &.{ prog, manifest_args });
             var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
             var host: Host = .{};
-            if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
+            if (cli.run(failing.allocator(), tmp.dir, argv, host.of())) |got| {
                 try t.expectEqual(code, got.code);
                 break;
             } else |e| {
@@ -394,7 +404,7 @@ fn runIn(arena: *std.heap.ArenaAllocator, tmp: *std.testing.TmpDir, host: *Host,
     const a = arena.allocator();
     host.cwd = try tmp.dir.realpathAlloc(a, ".");
     const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{"run"}, args });
-    return cli.run(a, tmp.dir, argv, host);
+    return cli.run(a, tmp.dir, argv, host.of());
 }
 
 test "run: the page's blocks with the runner of --runner, the timeout of docs.toml, a work directory under the working directory, and the report" {
@@ -560,7 +570,7 @@ fn sweepRun(c: SweepCase) !void {
         const argv = try std.mem.concat(a, []const u8, &.{ prog, &[_][]const u8{"run"}, args });
         var host: Host = .{ .cwd = try tmp.dir.realpathAlloc(a, "."), .result = if (c.refused) |why| .{ .class = .refused, .refused = why } else .{ .class = .ran, .exit = 0, .stdout = c.stdout } };
         var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = n });
-        if (cli.run(failing.allocator(), tmp.dir, argv, &host)) |got| {
+        if (cli.run(failing.allocator(), tmp.dir, argv, host.of())) |got| {
             try t.expectEqual(c.code, got.code);
             return;
         } else |e| try t.expectEqual(error.OutOfMemory, e);

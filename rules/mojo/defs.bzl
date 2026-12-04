@@ -8,6 +8,8 @@ One line per package. The targets come from the package's unit graph, which `bui
 
     :lib        the package's `.mojoc` (mode `lib`), behind the run of every test: it exists only if they all pass (below)
     :lib_ungated  the same `.mojoc` as compiled, which the package's own tests import (what `:lib` waits for)
+    :lib[graph] the index of the library's `.mojo` sources and its `public.syms` (rules/graph/README.md): made by `:lib_ungated`, so it does not wait for the tests; `:lib` hands it on
+                and so does `:prebuilt_<import>` (a registry package: no sources, only what it imports)
     :test       every test file, built once and run: `:<stem>` (the run) behind `:<stem>__bin` (the compile)
     :build      the library and the binaries of `[targets] bins`
     :coverage   every test again as a debug build run under kcov, one Cobertura report per test file, and as LLVM bitcode instrumented for branch counts

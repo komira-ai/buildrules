@@ -15,7 +15,7 @@ pub fn main() u8 {
     const argv = alloc.alloc([]const u8, raw.len) catch return 2;
     for (raw, argv) |r, *a| a.* = r;
     const host: os.Host = .{ .cwd = std.process.getCwdAlloc(alloc) catch return 2 };
-    const out = cli.run(alloc, std.fs.cwd(), argv, host) catch return 2;
+    const out = cli.run(alloc, std.fs.cwd(), argv, .{ .cwd = host.cwd, .spawner = host.spawner() }) catch return 2;
     std.fs.File.stdout().writeAll(out.stdout) catch return 2;
     return out.code;
 }

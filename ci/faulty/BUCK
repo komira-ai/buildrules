@@ -21,7 +21,7 @@ load("@buildrules//rules/rust:toolchain.bzl", "rust_toolchain")
 load("@buildrules//rules/pins:pins.bzl", "PINS", "strip_prefix")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//tools/bootstrap:macos.bzl", "host_run", "zig_test_bin")
-load("@buildrules//rules/zig:zig.bzl", "zig_dist", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_dist", "zig_exe", "zig_module", "zig_test")
 load(":fixture.bzl", "faulty_mojo_exe", "faulty_mojo_toolchain")
 
 # Bad inputs for the checks and markers of the rules. Each target below is a rule given an input its action must refuse, so its build must be red: an action
@@ -354,6 +354,28 @@ mojo_test_run_rule(
     toolchain = ":mojo_toolchain",
     test_hang_limit_s = 1,
     exec_compatible_with = test_exec_compatible_with(),
+)
+
+# The graph of a library (rules/graph/README.md) is made by a driver that runs the library's indexer and refuses an indexer that reads a file the action did not declare:
+# the driver compares the `read <path>` lines the indexer prints with the inputs it was given. `graph_reads_undeclared` is a module whose indexer
+# (undeclared_indexer.zig) prints `read ci/faulty/undeclared_input.txt`, a file that is no input of the action (it need not exist: the indexer never opens it) and
+# writes otherwise valid outputs, so the refusal is the driver's and not a malformed output's. Building its `[graph]` must be red with the driver's message.
+# (Control: `graph_reads_declared`, the same source with the default indexer.)
+zig_exe(
+    name = "undeclared_indexer",
+    src = "undeclared_indexer.zig",
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+zig_module(
+    name = "graph_reads_undeclared",
+    src = "graph_module.zig",
+    graph_indexer = ":undeclared_indexer",
+)
+
+zig_module(
+    name = "graph_reads_declared",
+    src = "graph_module.zig",
 )
 
 # A native library (rules/cxx/native.bzl) that is not as a library other people link must be. Each is a `native_static` whose archive check must refuse it,
