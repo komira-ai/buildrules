@@ -47,9 +47,10 @@ _tests = rule(
 )
 
 def engine_module(deps = [], srcs = [], test_srcs = [], data = {}, visibility = []):
-    """The targets of one engine module (see the file comment). `deps`: the modules it imports, labels of earlier modules only. `srcs`: the
-    module's files beside its root; `test_srcs`: the test files (and files they embed) beside `<module>_test.zig`; `data`: what the tests
-    read from BUILDRULES_TEST_WORK; `visibility`: the packages outside engine/ that may import the module, besides the modules of engine/."""
+    """The targets of one engine module (see the file comment). `deps`: the modules it imports, labels of earlier modules (and, for `store`,
+    graphstore's `graph`: engine/README.md). `srcs`: the module's files beside its root; `test_srcs`: the test files (and files they embed)
+    beside `<module>_test.zig`; `data`: what the tests read from BUILDRULES_TEST_WORK; `visibility`: the packages outside engine/ that may
+    import the module, besides the modules of engine/."""
     package = native.package_name()
     name = package.split("/")[-1]
     zig_module(

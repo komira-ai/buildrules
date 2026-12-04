@@ -1,5 +1,6 @@
 # rules/docs (README.md): `proto_descriptors`, the rule that runs a repository's descriptor dump binary with an empty environment in an empty
 # directory and keeps the descriptors.binpb it writes, and its action, proto_descriptors_run, a Zig program built behind its unit tests.
+# The doc_examples rules (defs.bzl, README.md) have their fixtures in tests/.
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")

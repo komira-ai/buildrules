@@ -21,6 +21,8 @@ action's digest.
 """
 
 
+load("@buildrules//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
+
 _BUSYBOX = "buildrules//rules/pins:busybox"
 
 def _staged(ctx, src):
@@ -86,19 +88,21 @@ rm -rf "$T"
         cmd_args(bb, "sh", "-euc", script, "sh", bb, zig, _staged(ctx, ctx.attrs.src), out.as_output(), ctx.attrs.target, ctx.attrs.soname),
         category = "c_shared",
     )
-    return [DefaultInfo(default_output = out)]
+
+    # `[graph]` indexes the C file.
+    return [DefaultInfo(default_output = out, sub_targets = graph_sub_targets(ctx, "c", [ctx.attrs.src], []))]
 
 _c_shared = rule(
     impl = _c_shared_impl,
-    doc = "One C file built into a shared library (glibc target) with the pinned zig: the native library of a Mojo package.",
-    attrs = {
+    doc = "One C file built into a shared library (glibc target) with the pinned zig: the native library of a Mojo package. `[graph]` indexes the file (rules/graph/README.md).",
+    attrs = dict({
         "busybox": attrs.dep(default = _BUSYBOX),
         "soname": attrs.string(),
         "src": attrs.source(),
         # zig's -target: the glibc floor of the Mojo toolchain (mopm's graph names the same triple as `cc_target`).
         "target": attrs.string(default = "x86_64-linux-gnu.2.34"),
         "zig": attrs.dep(default = "buildrules//rules/pins:zig"),
-    },
+    }, **GRAPH_ATTRS),
 )
 
 c_shared = _c_shared

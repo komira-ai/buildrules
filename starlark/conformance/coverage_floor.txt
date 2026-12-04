@@ -1,5 +1,6 @@
-# `//starlark/conformance:coverage_floor` on the farm measured every line and every block of this change: 378/378 lines, 425/425 branches.
-# The branch floor leaves two blocks below that, not more: a GitHub-hosted runner has measured one block fewer than the farm for the same tree
-# in another package (rules/blackbox/coverage_floor.txt).
+# `//starlark/conformance:coverage_floor` on the farm, the runner's sources and the golden driver's (golden.zig) together: 563/563 lines,
+# 614/615 branches (the block left is golden.zig's write of a diff's `+` line failing). The branch floor leaves two blocks below that, not
+# more: a GitHub-hosted runner has measured one block fewer than the farm for the same tree in another package
+# (rules/blackbox/coverage_floor.txt).
 lines 100.00
 branches 99.50
