@@ -2,7 +2,7 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
-# The `starlark` program (../README.md): `starlark lex|parse --dialect D FILE`. Zig 0.15 code (std.Io, ArrayList.empty): built by the pinned zig_next.
+# The `starlark` program (../README.md): `starlark lex|parse|run --dialect D FILE`. Zig 0.15 code (std.Io, ArrayList.empty): built by the pinned zig_next.
 _ZIG = "buildrules//rules/pins:zig_next"
 _ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
 
