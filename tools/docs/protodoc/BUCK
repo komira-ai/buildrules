@@ -1,10 +1,11 @@
 # tools/docs/protodoc: the protobuf reference tool (tools/docs/README.md). A FileDescriptorSet decoded with every bound of the wire format
 # checked (src/wire.zig), the part of descriptor.proto it needs (src/descriptor.zig), every full name indexed and every type name resolved
 # (src/pool.zig), the comments of the source code info as page text (src/comments.zig), the JSON Schema of a message by the canonical proto3
-# JSON mapping (src/schema.zig), the Markdown pages of the services (src/render_md.zig) and the program's verbs (src/cli.zig, `check` and
-# `pages`). Zig, built and tested as build actions on linux x86_64; the descriptor sets of the tests are written in code
-# (src/encode_test.zig, src/set_test.zig, src/fixture_test.zig, src/converge_test.zig), no binary fixture; the golden page
-# src/testdata/releases_converge.md is written by hand.
+# JSON mapping (src/schema.zig), the Markdown pages of the services (src/render_md.zig), the MCP tool catalog (src/catalog.zig) and the
+# program's verbs (src/cli.zig, `check`, `pages` and `catalog`). Zig, built and tested as build actions on linux x86_64; the descriptor sets
+# of the tests are written in code (src/encode_test.zig, src/set_test.zig, src/fixture_test.zig, src/converge_test.zig,
+# src/catalog_test.zig), no binary fixture; the golden page src/testdata/releases_converge.md and the golden catalog
+# src/testdata/releases_converge.catalog.json are written by hand.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
@@ -13,6 +14,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
+    "src/catalog.zig",
     "src/cli.zig",
     "src/comments.zig",
     "src/descriptor.zig",
@@ -35,11 +37,13 @@ _TEST_KIT = [
 ]
 
 # The pinned meta-schema documents (src/testdata/metaschema, read by src/validator_test.zig), the hand-written golden schemas
-# (src/testdata/schema) and the hand-written golden page (src/testdata/releases_converge.md), embedded by the tests.
+# (src/testdata/schema), the hand-written golden page (src/testdata/releases_converge.md) and catalog
+# (src/testdata/releases_converge.catalog.json), embedded by the tests.
 _TEST_DATA = glob(["src/testdata/**/*.json"]) + ["src/testdata/releases_converge.md"]
 
 # One test target per file: name -> test file. Each file's header says what its tests prove.
 _TESTS = {
+    "catalog_unit": "src/catalog_test.zig",
     "cli_unit": "src/cli_test.zig",
     "comments_unit": "src/comments_test.zig",
     "converge_set": "src/converge_test.zig",
@@ -105,8 +109,8 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# The built program end to end: pages_writes_the_golden_converge_page_and_exits_0, a page over the cap exits 1, and exit 2 for catalog
-# and for an unknown flag.
+# The built program end to end: pages_writes_the_golden_converge_page_and_exits_0, a page over the cap exits 1,
+# catalog_writes_the_golden_converge_catalog_and_exits_0, a catalog refusal exits 1, and exit 2 for an unknown flag.
 zig_test(
     name = "protodoc_driver",
     exec_compatible_with = LINUX_X86_64,

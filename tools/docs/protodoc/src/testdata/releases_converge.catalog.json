@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "server": "hostkeeper",
+  "tools": [
+    {
+      "name": "releases_converge",
+      "method": "hostkeeper.operator.v1.Releases/Converge",
+      "access": "read",
+      "argv": [
+        "releases",
+        "converge"
+      ],
+      "description": "How far a service's hosts are from its desired version. Changes nothing. Takes CI's OIDC\ntoken or the operator token.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "hostGroup": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "convergence": {
+            "$ref": "#/$defs/hostkeeper.operator.v1.Convergence"
+          }
+        },
+        "$defs": {
+          "hostkeeper.operator.v1.Convergence": {
+            "type": "object",
+            "properties": {
+              "desired": {
+                "type": "string"
+              },
+              "quiet": {
+                "type": "boolean"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "CONVERGENCE_STATE_CONVERGED",
+                  "CONVERGENCE_STATE_BLOCKED"
+                ]
+              },
+              "coordinatorCommit": {
+                "type": "string"
+              },
+              "installerDropped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  ]
+}

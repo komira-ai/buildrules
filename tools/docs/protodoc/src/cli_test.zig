@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! cli.zig: the verbs, each refusal of the flag grammar, the files read and written and the exit status of each outcome, two runs that
-//! write the same bytes, `--require-comments` and its allow file, and every allocation failing. Each test works in a directory of its
+//! write the same bytes, `--require-comments` and its allow file, `catalog` and its flags, and every allocation failing. Each test works in a directory of its
 //! own (std.testing.tmpDir) and writes its descriptor set there from code (converge_test.zig).
 
 const std = @import("std");
@@ -15,7 +15,8 @@ const t = std.testing;
 const usage_text = "usage: protodoc check --descriptors FILE [--out DIR] [--service PKG.SERVICE]... [--require-comments]\n" ++
     "                      [--allow-undocumented FILE] [--max-page-lines N] [--cli-style hk|call|none]\n" ++
     "       protodoc pages --descriptors FILE --out DIR [the flags of check]\n" ++
-    "       protodoc catalog\n";
+    "       protodoc catalog --descriptors FILE --server NAME --out FILE [--service PKG.SERVICE]... [--exclude SERVICE/METHOD]...\n" ++
+    "                        [--secret-option N] [--cli-style hk|call]\n";
 
 /// A scratch directory holding the Converge set as `set.binpb`.
 const Scratch = struct {
@@ -51,12 +52,95 @@ const Scratch = struct {
     }
 };
 
-test "cli: the verbs; catalog is not implemented" {
+test "cli: the verbs" {
     var s = try Scratch.init();
     defer s.deinit();
     try s.refused(&.{}, "no verb");
     try s.refused(&.{"bogus"}, "unknown verb bogus");
-    try s.expect(&.{ "catalog", "--descriptors", "set.binpb" }, 2, "protodoc: catalog is not implemented\n");
+    try s.refused(&.{"catalog"}, "--descriptors is required");
+}
+
+test "cli: catalog writes the hand-written catalog of Releases.Converge, and makes the directory of the file" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const a = s.arena.allocator();
+    const d = "--descriptors=set.binpb";
+    try s.expect(&.{ "catalog", d, "--server", "hostkeeper", "--out", "mcp/catalog.json" }, 0, "protodoc: wrote mcp/catalog.json, tools: 1\n");
+    const golden = @embedFile("testdata/releases_converge.catalog.json");
+    try t.expectEqualStrings(golden, try s.tmp.dir.readFileAlloc(a, "mcp/catalog.json", 1 << 20));
+    // Every flag of catalog: the service named, the secret option, the hk style, an exclusion of a listed method, a file in the
+    // directory itself.
+    try s.expect(&.{ "catalog", d, "--server=hostkeeper", "--out=again.json", "--service", "hostkeeper.operator.v1.Releases", "--secret-option", "50000", "--cli-style", "hk" }, 0, "protodoc: wrote again.json, tools: 1\n");
+    try t.expectEqualStrings(golden, try s.tmp.dir.readFileAlloc(a, "again.json", 1 << 20));
+    try s.expect(&.{ "catalog", d, "--server", "hk", "--out", "none.json", "--exclude", "Releases/Converge", "--exclude=Releases/Converge" }, 0, "protodoc: wrote none.json, tools: 0\n");
+    try t.expectEqualStrings("{\n  \"schema\": 1,\n  \"server\": \"hk\",\n  \"tools\": []\n}\n", try s.tmp.dir.readFileAlloc(a, "none.json", 1 << 20));
+    try s.expect(&.{ "catalog", d, "--server", "hk", "--out", "call.json", "--cli-style", "call" }, 0, "protodoc: wrote call.json, tools: 1\n");
+    const call = try s.tmp.dir.readFileAlloc(a, "call.json", 1 << 20);
+    try t.expect(std.mem.indexOf(u8, call, "\"argv\": [\n        \"call\",\n        \"hostkeeper.operator.v1.Releases/Converge\"\n      ],") != null);
+}
+
+test "cli: each refusal of catalog's flags is exit 2 with the usage" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const d = "--descriptors=set.binpb";
+    const srv = "--server=hk";
+    const out = "--out=c.json";
+    try s.refused(&.{ "catalog", d, out }, "--server is required");
+    try s.refused(&.{ "catalog", d, srv }, "--out is required");
+    try s.refused(&.{ "catalog", d, srv, out, "--cli-style", "none" }, "catalog takes --cli-style hk or call: a tool needs a command line");
+    try s.refused(&.{ "catalog", d, srv, out, "--require-comments" }, "--require-comments is not a flag of catalog");
+    try s.refused(&.{ "catalog", d, srv, out, "--max-page-lines=3" }, "--max-page-lines is not a flag of catalog");
+    try s.refused(&.{ "catalog", d, srv, out, "--allow-undocumented=a.txt" }, "--allow-undocumented is not a flag of catalog");
+    try s.refused(&.{ "check", d, srv }, "--server is not a flag of check");
+    try s.refused(&.{ "pages", d, "--exclude=A/B" }, "--exclude is not a flag of pages");
+    try s.refused(&.{ "check", d, "--secret-option=1" }, "--secret-option is not a flag of check");
+    try s.refused(&.{ "catalog", d, srv, out, "--server=x" }, "--server given twice");
+    try s.refused(&.{ "catalog", d, srv, out, "--secret-option=1", "--secret-option=2" }, "--secret-option given twice");
+    const name = "--server takes a name: 1 to 64 of a-z, 0-9 and -, no - at either end or twice";
+    for ([_][]const u8{ "-hk", "hk-", "h--k", "Hk", "h_k", "a" ** 65 }) |bad| {
+        try s.refused(&.{ "catalog", d, out, "--server", bad }, name);
+    }
+    for ([_][]const u8{ "Releases", "/Converge", "Releases/", "a/b/c" }) |bad| {
+        try s.refused(&.{ "catalog", d, srv, out, "--exclude", bad }, "--exclude takes SERVICE/METHOD");
+    }
+    for ([_][]const u8{ "0", "x", "536870912", "-1" }) |bad| {
+        try s.refused(&.{ "catalog", d, srv, out, "--secret-option", bad }, "--secret-option takes a field number from 1 to 536870911");
+    }
+    // The largest field number and the longest name are taken.
+    try s.expect(&.{ "catalog", d, out, "--secret-option", "536870911", "--server", "a" ** 64 }, 0, "protodoc: wrote c.json, tools: 1\n");
+}
+
+/// A set whose one method, ACCESS_READ, takes and gives a message with two fields of one JSON name (`a_b` and `aB`).
+fn twinSet(a: Allocator) ![]u8 {
+    return R.file(a, "a.proto", "a", &.{
+        try R.message(a, "Twin", &.{
+            try R.field(a, "a_b", 1, S.optional_label, S.string_type, "", &.{}),
+            try R.field(a, "aB", 2, S.optional_label, S.string_type, "", &.{}),
+        }),
+        try R.service(a, "S", &.{try R.rpc(a, "Get", ".a.Twin", ".a.Twin", &.{try E.msg(a, 4, &.{try E.int(a, 50300, 1)})})}),
+    });
+}
+
+test "cli: catalog refusals are exit 1 and write nothing; a set the schemas refuse is exit 1; a file that cannot be written is exit 2" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const a = s.arena.allocator();
+    const d = "--descriptors=set.binpb";
+    try s.expect(&.{ "catalog", d, "--server=hk", "--out=c.json", "--exclude=Releases/Gone" }, 1, "protodoc: Releases/Gone: excluded, but it is no method of the services listed\n");
+    try t.expectError(error.FileNotFound, s.tmp.dir.access("c.json", .{}));
+    // Two fields of one JSON name in a request: the schema is refused, never guessed at.
+    try s.tmp.dir.writeFile(.{ .sub_path = "twin.binpb", .data = try twinSet(a) });
+    try s.expect(&.{ "catalog", "--descriptors=twin.binpb", "--server=hk", "--out=c.json" }, 1, "protodoc: twin.binpb: DuplicateJsonName\n");
+    // A set that cannot be read is exit 2, as for the other verbs.
+    try s.expect(&.{ "catalog", "--descriptors=gone.binpb", "--server=hk", "--out=c.json" }, 2, "protodoc: cannot read gone.binpb: FileNotFound\n");
+    // The directory of the file is a file; the file is a directory.
+    const parent = try s.run(&.{ "catalog", d, "--server=hk", "--out=set.binpb/c.json" });
+    try t.expectEqual(@as(u8, 2), parent.code);
+    try t.expect(std.mem.startsWith(u8, parent.stdout, "protodoc: cannot make set.binpb: "));
+    try s.tmp.dir.makePath("taken.json");
+    const file = try s.run(&.{ "catalog", d, "--server=hk", "--out=taken.json" });
+    try t.expectEqual(@as(u8, 2), file.code);
+    try t.expect(std.mem.startsWith(u8, file.stdout, "protodoc: cannot write taken.json: "));
 }
 
 test "cli: each refusal of the flag grammar is exit 2 with the usage" {
@@ -208,6 +292,7 @@ test "cli: each allocation failing returns error.OutOfMemory, on every path" {
     try dir.writeFile(.{ .sub_path = "blocked/Releases", .data = "" });
     try dir.makePath("taken/Releases.md");
     try dir.writeFile(.{ .sub_path = "unresolved.binpb", .data = try R.file(s.arena.allocator(), "a.proto", "a", &.{try R.message(s.arena.allocator(), "M", &.{try R.field(s.arena.allocator(), "x", 1, S.optional_label, S.message_type, ".a.Gone", &.{})})}) });
+    try dir.writeFile(.{ .sub_path = "twin.binpb", .data = try twinSet(s.arena.allocator()) });
     const cases = [_]struct { args: []const []const u8, code: u8 }{
         .{ .args = &.{ "protodoc", "pages", "--descriptors", "set.binpb", "--out", "oom", "--service", "hostkeeper.operator.v1.Releases" }, .code = 0 },
         .{ .args = &.{ "protodoc", "check", "--descriptors=set.binpb", "--require-comments", "--allow-undocumented=allow.txt", "--cli-style=none", "--max-page-lines=1000" }, .code = 1 },
@@ -232,6 +317,19 @@ test "cli: each allocation failing returns error.OutOfMemory, on every path" {
         .{ .args = &.{ "protodoc", "bogus" }, .code = 2 },
         .{ .args = &.{"protodoc"}, .code = 2 },
         .{ .args = &.{ "protodoc", "catalog" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=oom/c.json", "--secret-option=50000", "--cli-style=call" }, .code = 0 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--exclude=Releases/Gone" }, .code = 1 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=bad.binpb", "--server=hk", "--out=c.json" }, .code = 1 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=set.binpb/c.json" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=taken" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--require-comments" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--server=-" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--exclude=x" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--secret-option=0" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--out=c.json" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--cli-style=none" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=twin.binpb", "--server=hk", "--out=c.json" }, .code = 1 },
     };
     for (cases) |c| try E.everyAllocationFails(runIn, .{ dir, c.args, c.code });
 }
