@@ -54,6 +54,9 @@ CASES = [
     ("//ci/faulty:archive_files_of_an_absolute_file", "buildrules//platforms:linux_x86_64", "file /etc/hostname is not a path inside the archive: a path may not be absolute or hold a .. component"),
     ("//ci/faulty:archive_files_of_a_dot_dot_template_source", "buildrules//platforms:linux_x86_64", "template source sub/../ok.c is not a path inside the archive: a path may not be absolute or hold a .. component"),
     ("//ci/faulty:archive_files_of_a_dot_dot_strip_prefix", "buildrules//platforms:linux_x86_64", "strip_prefix sub/../pkg is not a path inside the archive: a path may not be absolute or hold a .. component"),
+    # doc_examples (rules/docs/defs.bzl) lists files of the tree its run tests: a target with none, and one given a file a rule makes, are refused at analysis.
+    ("//rules/docs/tests:doc_examples_with_no_srcs", "buildrules//platforms:linux_x86_64", "rules/docs/tests:doc_examples_with_no_srcs: srcs is empty: a doc_examples target lists the example files its run tests"),
+    ("//rules/docs/tests:doc_examples_of_a_made_file", "buildrules//platforms:linux_x86_64", "is made by a rule, not a file of the tree: doc_examples lists the files of the tree its run tests"),
     # A package that lists sources in coverage_unmeasured.txt but makes no coverage (no test here): refused at analysis naming the file, never ignored (rules/mojo/unit.bzl).
     ("//examples/mojo/registry/cnative:coverage", "buildrules//platforms:linux_x86_64", "coverage_unmeasured.txt exists but this package has no library or no test"),
     ("//examples/mojo/registry/probe_sys:coverage", "buildrules//platforms:linux_x86_64", "this package has no test, so there is no coverage to measure"),
@@ -553,6 +556,12 @@ FAULTY = [
     ("//ci/faulty:zig_dist_of_other_bytes", "//rules/pins:zig", "the archive's sha256 is not the one given with --sha256"),
     ("//ci/faulty:zig_dist_over_its_max_output", "//rules/pins:zig", "the archive holds more decompressed bytes than --max-output allows"),
     ("//ci/faulty:zig_dist_of_a_corrupt_archive", "//rules/pins:zig", "the compressed data is corrupt"),
+    # The doc_examples rules (rules/docs/defs.bzl, rules/docs/tests/BUCK): a file under an example root that no target lists fails with example-untested
+    # at its line 1; an example whose run fails (a key the run refuses, an expected file that is not there, a program that exits 1) builds no marker.
+    ("//rules/docs/tests:untested_file_fails_with_example-untested", "//rules/docs/tests:listed_file_passes", "rules/docs/tests/examples/farewell.conf:1:example-untested: no doc_examples target lists this file"),
+    ("//rules/docs/tests:bad_key_in_example_file_turns_examples_red", "//rules/docs/tests:greet", "example_check: rules/docs/tests/refused/bad_key.conf:2: unknown key `nmae`"),
+    ("//rules/docs/tests:absent_expected_file_fails", "//rules/docs/tests:greet", "example_check: rules/docs/tests/refused/no_expected.conf.expected: cannot read: FileNotFound"),
+    ("//rules/docs/tests:marker_absent_when_run_fails", "//rules/docs/tests:greet", "check marker: TEST FAILED: "),
     # A commit stamp is an input of the build script's run (cargo_package's stamp_env and stamp_rustc_env, examples/crates/crates/stamped/BUCK): the same
     # units run without it find no `git`, say `unknown`, and the library's test refuses that. The control is the package's test, given the stamp.
     ("crates//crates/stamped:test_without_the_stamps", "crates//crates/stamped:test", "the commit is not the stamp given as an input"),

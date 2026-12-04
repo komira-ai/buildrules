@@ -1051,6 +1051,8 @@ _PACKAGES = [
     "//rules/coverage:scrub_files",
     "//rules/cxx/tests:scrub_files",
     "//rules/cxx:scrub_files",
+    "//rules/docs/tests:scrub_files",
+    "//rules/docs:scrub_files",
     "//rules/check:scrub_files",
     "//rules/gate:scrub_files",
     "//rules/graph/tests:scrub_files",
@@ -1425,6 +1427,8 @@ group(name = "all", deps = [
     "//rules/check:check_exe_test",
     "//rules/check:linux_aarch64_is_aarch64_linux_musl",
     "//rules/check:macos_arm64_is_aarch64_macos",
+    # The doc_examples rules (rules/docs): every example under the fixture root listed and passing its run; the red fixtures beside them are held by ci/negative.bzl (FAULTY).
+    "//rules/docs/tests:listed_file_passes",
     "//rules/postgres:pg_prefix",
     "//rules/postgres:pg_run",
     "//rules/postgres:pg_exe_test",
