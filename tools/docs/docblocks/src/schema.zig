@@ -146,6 +146,8 @@ pub const Manifest = struct {
     bindings: []const Binding = &.{},
     /// The runner of every language, of `[code]` and of every section: the key is the language, the value the binding.
     runners: []const Pair = &.{},
+    /// `[code] timeout_secs`, when it is given and from 1 to 3600.
+    timeout_secs: ?u32 = null,
     api: ?Api = null,
     /// The roots of `[examples]`: every file under one is listed by a doc_examples target (examples.zig).
     examples: []const Text = &.{},
@@ -484,7 +486,7 @@ pub fn decode(f: *Found, file: []const u8, root: *const toml.Table) Allocator.Er
             }
             m.bindings = bindings.items;
         } else if (eql(key, "code")) {
-            if (try d.table(v, line, "", key)) |t| try decodeCode(d, t, &runners);
+            if (try d.table(v, line, "", key)) |t| try decodeCode(d, t, &runners, &m);
         } else if (eql(key, "examples")) {
             if (try d.table(v, line, "", key)) |t| m.examples = try decodeExamples(d, t);
         } else if (eql(key, "api")) {
@@ -634,11 +636,13 @@ fn decodeBinding(d: D, t: *const toml.Table) Allocator.Error!?Binding {
     return .{ .name = name orelse return null, .kind = kind orelse return null };
 }
 
-fn decodeCode(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allocator.Error!void {
+fn decodeCode(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair), m: *Manifest) Allocator.Error!void {
     for (t.keys.items, t.values.items, t.lines.items) |key, v, line| {
         if (eql(key, "timeout_secs")) {
             switch (v) {
-                .integer => |n| if (n < 1 or n > 3600) try d.wrong(line, "code.", key, "an integer from 1 to 3600"),
+                .integer => |n| if (n < 1 or n > 3600) try d.wrong(line, "code.", key, "an integer from 1 to 3600") else {
+                    m.timeout_secs = @as(u32, @intCast(n));
+                },
                 else => try d.wrong(line, "code.", key, "an integer from 1 to 3600"),
             }
         } else if (eql(key, "runner")) {

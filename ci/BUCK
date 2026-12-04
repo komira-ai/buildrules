@@ -1413,6 +1413,7 @@ group(name = "all", deps = [
     "//tools/deploy:tap_driver",
     "//tools/docs/docblocks:docblocks",
     "//tools/docs/docblocks:docblocks_driver",
+    "//tools/docs/docblocks:run_integration",
     "//tools/docs/protodoc:protodoc",
     "//tools/docs/protodoc:protodoc_cli",
     "//tools/docs/protodoc:protodoc_driver",

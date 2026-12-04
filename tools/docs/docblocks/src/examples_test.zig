@@ -6,6 +6,14 @@ const std = @import("std");
 const cli = @import("cli.zig");
 const examples = @import("examples.zig");
 const report = @import("report.zig");
+const sandbox = @import("sandbox.zig");
+
+/// `examples` and `digest` start no program: the host's spawn is never called.
+fn noSpawn(_: ?*anyopaque, _: std.mem.Allocator, _: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
+    unreachable;
+}
+
+const host: cli.Host = .{ .cwd = "/nowhere", .spawner = .{ .ctx = null, .spawn = noSpawn } };
 const t = std.testing;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -127,15 +135,15 @@ test "digest: the kind, path, length and bytes of each src in order, so a change
 // ---- the verbs ----
 
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+    "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]\n" ++
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links\n" ++
-    "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n";
 
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
     const a = arena.allocator();
-    return cli.run(a, dir, try std.mem.concat(a, []const u8, &.{ &.{"docblocks"}, args }));
+    return cli.run(a, dir, try std.mem.concat(a, []const u8, &.{ &.{"docblocks"}, args }), host);
 }
 
 fn read(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, path: []const u8) ![]u8 {
@@ -266,7 +274,7 @@ fn everyAllocationFails(args: []const []const u8, code: u8) !void {
         defer arena.deinit();
         const argv = try std.mem.concat(arena.allocator(), []const u8, &.{ &.{"docblocks"}, args });
         var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-        if (cli.run(failing.allocator(), tmp.dir, argv)) |got| {
+        if (cli.run(failing.allocator(), tmp.dir, argv, host)) |got| {
             try t.expectEqual(code, got.code);
             return;
         } else |e| {

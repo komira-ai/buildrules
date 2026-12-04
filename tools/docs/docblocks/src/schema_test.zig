@@ -197,6 +197,7 @@ test "a docs.toml with every key decodes to its Manifest, with no refusal" {
         try t.expectEqualStrings(v, r.value.text);
     }
     try t.expectEqual(@as(u32, 23), m.runners[0].value.line);
+    try t.expectEqual(@as(?u32, 60), m.timeout_secs);
     const skill = m.skill.?;
     try t.expectEqual(@as(u32, 30), skill.line);
     try t.expectEqualStrings("Configuring or running demo.", skill.use_when.?.text);
