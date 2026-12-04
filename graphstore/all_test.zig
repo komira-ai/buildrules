@@ -2,6 +2,8 @@
 //! programs, the most blocks that ran in any one of them, so tests that each run some arms of one function count together only in one program.
 //! Each file is also a test target of its own (BUCK), one per scenario.
 test {
+    _ = @import("attrs_rows_test.zig");
+    _ = @import("attrs_uquery_test.zig");
     _ = @import("block_crc_test.zig");
     _ = @import("buck2_graph_failures_test.zig");
     _ = @import("capi_abandoned_builder_test.zig");

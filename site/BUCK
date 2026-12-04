@@ -69,6 +69,7 @@ jest_test(
         "docs/how.md": "//docs:how.md",
         "docs/pins.md": "//docs:pins.md",
         "docs/why.md": "//docs:why.md",
+        "engine/query/command.zig": "//engine/query:command.zig",
         "graphstore/graph_cmd.zig": "//graphstore:graph_cmd.zig",
         "rules/coverage/pins.bzl": "//rules/coverage:pins.bzl",
         "rules/cxx/toolchain.bzl": "//rules/cxx:toolchain.bzl",

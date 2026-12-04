@@ -10,6 +10,7 @@ const binhdr = @import("binhdr");
 
 /// The programs under `tools/docs/<tool>/` that a release ships, in the order their tables are written and their files are listed.
 pub const tools = [_][]const u8{
+    "cli_reference",
     "docblocks",
     "protodoc",
 };
@@ -183,7 +184,11 @@ test "names: buildrules-docs-<tool>-<V>-<target> and buildrules-docs-<V>.pins.to
     const a = arena.allocator();
     try t.expectEqualStrings("buildrules-docs-docblocks-0.0.94-linux-aarch64", try exeName(a, "docblocks", "0.0.94", "linux-aarch64"));
     try t.expectEqualStrings("buildrules-docs-0.0.94.pins.toml", try pinsName(a, "0.0.94"));
-    try t.expectEqualStrings("docblocks", tools[0]);
+    // the set is in byte order, each tool once (a tool is added on its own line in its sorted place), and docblocks is in it
+    for (tools[1..], 0..) |tool, i| try t.expect(std.mem.order(u8, tools[i], tool) == .lt);
+    var has_docblocks = false;
+    for (tools) |tool| has_docblocks = has_docblocks or std.mem.eql(u8, tool, "docblocks");
+    try t.expect(has_docblocks);
 }
 
 test "expectedNames: each tool for each target in target order, then the pins file, and every one reads back" {

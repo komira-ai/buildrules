@@ -1,5 +1,5 @@
 //! removed_target_has_tombstone_and_reads_missing: a target gone at trunk 2 has a tombstone (the value 0xFF) under its key in the delta's
-//! `targets` table, and so do its edges in `edges` and `edges_rev`; a reader at trunk 2 finds no row for it and no edge to it, while a reader
+//! `targets` table, and so do its edges in `edges` and `edges_rev` and its node row in `attrs`; a reader at trunk 2 finds no row for it and no edge to it, while a reader
 //! at trunk 1 still does. Red if a removed row is left out of the delta (the base's row would show through) or written as a live row.
 const std = @import("std");
 const T = @import("table.zig");
@@ -7,6 +7,7 @@ const keys = @import("keys.zig");
 const mf = @import("manifest.zig");
 const R = @import("reader.zig");
 const gt = @import("graph_tables.zig");
+const at = @import("attrs_table.zig");
 const fb = @import("from_buck2.zig");
 const G = @import("graph_testkit.zig");
 const B = @import("buck2_testkit.zig");
@@ -63,6 +64,7 @@ test "removed_target_has_tombstone_and_reads_missing" {
     try expectTombstone(&ms, delta.digest, "targets", &keys.h64(gone));
     try expectTombstone(&ms, delta.digest, "edges", &gt.edgeKey(gt.edge_dep, keys.h64(site), keys.h64(gone)));
     try expectTombstone(&ms, delta.digest, "edges_rev", &gt.edgeKey(gt.edge_dep, keys.h64(gone), keys.h64(site)));
+    try expectTombstone(&ms, delta.digest, "attrs", &at.key(at.node_row, keys.h64(gone)));
     try expectTombstone(&ms, delta.digest, "files", &keys.h64("graphstore/gone.zig"));
     // An unchanged row is not in the delta.
     try t.expectEqual(@as(?[]const u8, null), try inDelta(&ms, delta.digest, "targets", &keys.h64("buildrules//:VERSION")));

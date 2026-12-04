@@ -1,0 +1,28 @@
+Build, test and release the packages of a repository.
+
+Every command reads the configuration of the repository first, from the
+directory it is started in or the one --directory names.
+
+Usage: demo [OPTIONS] <COMMAND>
+
+Commands:
+  build
+          Build the named targets
+  test
+          Run the tests of the named targets, each in a sandbox of its own, and
+          print a line per test
+  graph
+          Read, query and compact the build graph
+
+          [aliases: g]
+  release-notes
+          Write the notes of the next release from the merged changes
+  help
+          Print this message or the help of the given subcommand(s)
+
+Options:
+  -C, --directory <DIR>
+          Run as if started in DIR
+
+  -h, --help
+          Print help (see a summary with '-h')

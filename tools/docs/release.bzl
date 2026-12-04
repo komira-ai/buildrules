@@ -8,6 +8,7 @@ directory the build makes do not name the same tools.
 """
 
 DOCS_TOOLS = [
+    "cli_reference",
     "docblocks",
     "protodoc",
 ]
