@@ -213,6 +213,9 @@ test "a docs.toml with every key decodes to its Manifest, with no refusal" {
     try t.expectEqual(@as(u32, 58), api.mcp.?.line);
     try t.expectEqualStrings("Demo/Internal", api.excluded[0].key);
     try t.expectEqual(@as(u32, 63), api.excluded[0].value.line);
+    try t.expectEqual(@as(usize, 1), m.examples.len);
+    try t.expectEqualStrings("examples", m.examples[0].text);
+    try t.expectEqual(@as(u32, 52), m.examples[0].line);
 }
 
 const wrong_root =
