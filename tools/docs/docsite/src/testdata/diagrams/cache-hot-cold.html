@@ -1,0 +1,21 @@
+<figure class="diagram">
+<div class="diagram-scroll" role="group" aria-label="Diagram; on a narrow screen it scrolls sideways" tabindex="0">
+<svg class="diagram-svg" viewBox="0 0 656 290" aria-hidden="true" focusable="false">
+<g class="dg-edge"><path class="dg-line" d="M146 145 L218 145"></path><polygon class="dg-head" points="226,145 218,149 218,141"></polygon><polygon class="dg-head" points="138,145 146,141 146,149"></polygon></g>
+<g class="dg-edge"><path class="dg-line" d="M362.6 137.4 L441.4 46.6"></path><polygon class="dg-head" points="446.7,40.5 444.5,49.2 438.4,43.9"></polygon><polygon class="dg-head" points="357.3,143.5 359.5,134.8 365.6,140.1"></polygon></g>
+<g class="dg-edge"><path class="dg-line" d="M512 80 L512 104"></path><polygon class="dg-head" points="512,112 508,104 516,104"></polygon><polygon class="dg-head" points="512,72 516,80 508,80"></polygon></g>
+<g class="dg-edge dg-edge-dashed"><path class="dg-line dg-dashed" d="M512 178 L512 210"></path><polygon class="dg-head" points="512,218 508,210 516,210"></polygon></g>
+<g class="dg-node dg-plain"><rect x="8" y="114" width="128" height="62" rx="4"></rect><text class="dg-name" x="72" y="141" text-anchor="middle">Clients</text><text class="dg-sub" x="72" y="161" text-anchor="middle">any S3 client</text></g>
+<g class="dg-node dg-main"><rect x="228" y="114" width="128" height="62" rx="4"></rect><text class="dg-name" x="292" y="141" text-anchor="middle">tierstore</text><text class="dg-sub" x="292" y="161" text-anchor="middle">one process</text></g>
+<g class="dg-node dg-hot"><rect x="448" y="8" width="128" height="62" rx="4"></rect><text class="dg-name" x="512" y="35" text-anchor="middle">local cache</text><text class="dg-sub" x="512" y="55" text-anchor="middle">disk, LRU</text></g>
+<g class="dg-node dg-hot"><rect x="448" y="114" width="128" height="62" rx="4"></rect><text class="dg-name" x="512" y="141" text-anchor="middle">hot dir</text><text class="dg-sub" x="512" y="161" text-anchor="middle">fast disk</text></g>
+<g class="dg-node dg-remote"><rect x="448" y="220" width="128" height="62" rx="4"></rect><text class="dg-name" x="512" y="247" text-anchor="middle">cold store</text><text class="dg-sub" x="512" y="267" text-anchor="middle">MinIO, RustFS</text></g>
+<text class="dg-edge-label" x="182" y="138" text-anchor="middle">read/write</text>
+<text class="dg-edge-label" x="402" y="85" text-anchor="middle">read/write</text>
+<text class="dg-edge-label" x="521" y="97">miss/write</text>
+<text class="dg-edge-label" x="521" y="203">copy</text>
+</svg>
+</div>
+<p class="diagram-hint">Swipe sideways to see the whole picture.</p>
+<figcaption>Clients read and write through tierstore, which has three tiers in one process. The local cache answers reads. A write passes through the cache to the hot directory, and the hot directory is copied to the cold remote store in the background (dashed). A read that misses the cache and the hot directory is read from the cold store.</figcaption>
+</figure>

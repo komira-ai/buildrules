@@ -1,0 +1,11 @@
+alt: Every way an arrow goes, & "quoted" <words>.
+node a 0 0 "A&B" "<sub>"
+node b 1 0 b"q "B line" main
+node c 2 0.5 "C" "c" remote
+node d 0 2 "D" "d" ghost
+node e 2 2.5 "E" "e" hot
+edge b a "left"
+edge a d "down" both
+edge e c "up" dashed
+edge c a "far-left"
+edge d e "x<y" both dashed

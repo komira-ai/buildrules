@@ -8,7 +8,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; `examples` and `digest` are what the doc_examples rules (rules/docs) run; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, and an id on each heading; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: renders the pages into the site: navigation, highlighting each code block, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` |
+| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: renders the pages into the site: navigation, highlighting each code block, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
@@ -271,13 +271,32 @@ archive by the pinned zig and nothing else):
 - a GitHub alert (`> [!NOTE]`) is the block quote cmark-gfm makes of it, neither refused nor restyled;
 - each heading gets an `id` by GitHub's rule: its text in lower case, every character but letters, digits, `_`, `-` and spaces taken
   out, each space made a `-`, and a repeat suffixed `-1`, `-2`, ... (counted per id before the suffix, as GitHub counts). Letters and
-  punctuation outside ASCII are kept as they are (`src/slug.zig`).
+  punctuation outside ASCII are kept as they are (`src/slug.zig`);
+- a fenced block whose language is `diagram` is drawn as an inline SVG in a `<figure>`, with its caption (`src/diagram.zig`, below).
 
 The HTML depends on the page's bytes alone: not on where the tree is, the order of the flags, the clock or the user. Exit status: 0 when
-the page was written, 2 on bad usage or a file that cannot be read or written; everything printed goes to stdout, and no environment
+the page was written, 1 when a diagram of the page cannot be drawn (its message is printed, nothing is written), 2 on bad usage or a file
+that cannot be read or written; everything printed goes to stdout, and no environment
 variable is read. The expected HTML of its twelve fixture pages is written by hand (`docsite/src/testdata/pages/README.md` says how each
 was checked), and `fences_equal_cmark_gfm_code_blocks` holds docblocks' fence reader to the code blocks cmark-gfm finds on those pages and
 on docblocks' corpus.
+
+### Diagrams
+
+A ```` ```diagram ```` block is a small description of boxes on a grid and arrows between them:
+
+    alt: <one sentence that says what the picture shows; the caption under the picture, which a screen reader reads>
+    node <id> <column 0-2> <row, in halves> "<label>" "<second line>" [plain|main|hot|remote|ghost]
+    edge <from> <to> "<label>" [both] [dashed]
+
+`src/diagram.zig` is the port of the TypeScript that draws the diagrams of the tierstore site (`crates/tierstore/site/tools/diagram.ts`):
+the same description, the same refusals with the same messages, and the same bytes out, an SVG with no script, style attribute or id whose
+look is CSS classes (`diagram`, `diagram-icon`, `diagram-scroll`, `diagram-hint`, `diagram-svg`, `dg-node`, `dg-<kind>`, `dg-edge`,
+`dg-edge-dashed`, `dg-line`, `dg-dashed`, `dg-head`, `dg-name`, `dg-sub`, `dg-edge-label`) of a style sheet docsite does not write yet. A box off the grid (three columns, rows from 0 to 100 in halves), a name used twice, two boxes on one place, an
+arrow to nothing or to its own box, or words too long for their place (11 characters for a label, 15 for a second line, 10 for an arrow's
+label, counted in UTF-16 units as the TypeScript counts them) refuses the page. The colour pairs those classes are to be drawn with, a table copied
+by hand from the tierstore site's style sheet (`diagram.theme`), are held to 4.5:1 by `diagram.belowContrast`. The Markdown is not changed: a raw copy of the page, and GitHub, show the block as its text. The expected HTML of
+the tierstore site's three diagrams is the TypeScript's output, copied by hand (`docsite/src/testdata/diagrams/README.md`).
 
 ### The highlighter
 

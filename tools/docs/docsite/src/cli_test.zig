@@ -14,7 +14,7 @@ fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u
     return cli.run(a, dir, argv);
 }
 
-/// A tree of a docs.toml at `docs`, its directory holding `docs/a.md` (`# A`).
+/// A tree of a docs.toml at `docs`, its directory holding `docs/a.md` (`# A`) and `docs/bad.md` (a diagram with a box off the grid).
 fn tree(dir: std.fs.Dir, docs: []const u8) !void {
     const root = std.fs.path.dirname(docs) orelse ".";
     try dir.makePath(root);
@@ -23,6 +23,7 @@ fn tree(dir: std.fs.Dir, docs: []const u8) !void {
     try r.makePath("docs");
     try r.writeFile(.{ .sub_path = std.fs.path.basename(docs), .data = "schema = 1\n" });
     try r.writeFile(.{ .sub_path = "docs/a.md", .data = "# A\n" });
+    try r.writeFile(.{ .sub_path = "docs/bad.md", .data = "# Bad\n\n```diagram\nalt: A.\nnode c 3 0 \"C\" \"c\"\n```\n" });
 }
 
 /// `args` in a tree of `docs.toml` gives exit 2 and exactly `want`, and writes no `a.html`.
@@ -114,6 +115,18 @@ test "render: a --docs or --page that cannot be read, an --out that cannot be wr
     try exits2(&.{ "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "none/a.html" }, "docsite: cannot write none/a.html: FileNotFound\n");
 }
 
+test "render: a diagram that cannot be drawn is exit 1, its message printed and no page written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(tmp.dir, "docs.toml");
+    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--page", "docs/bad.md", "--out", "a.html" });
+    try t.expectEqual(@as(u8, 1), got.code);
+    try t.expectEqualStrings("docsite: diagram: docs/bad.md: node c is in column 3, not 0 to 2\n", got.stdout);
+    try t.expectError(error.FileNotFound, tmp.dir.access("a.html", .{}));
+}
+
 test "every allocation that fails is returned as OutOfMemory" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
@@ -121,6 +134,7 @@ test "every allocation that fails is returned as OutOfMemory" {
     for ([_][]const []const u8{
         &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "a.html" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/b.md", "--out", "a.html" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/bad.md", "--out", "a.html" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--page", "../a.md", "--out", "a.html" },
         &.{ "docsite", "render", "--docs", "none/docs.toml", "--page", "docs/a.md", "--out", "a.html" },
         &.{ "docsite", "render", "--docs", "none.toml", "--page", "docs/a.md", "--out", "a.html" },
