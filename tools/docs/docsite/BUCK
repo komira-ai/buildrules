@@ -1,7 +1,8 @@
 # tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verb `render`: a Markdown page as
 # the HTML of its body, by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark), with every
 # GFM extension and footnotes on, raw HTML passed through, an id on each heading by GitHub's rule (src/render.zig, src/slug.zig), and each
-# ```diagram block drawn as an inline SVG (src/diagram.zig).
+# ```diagram block drawn as an inline SVG (src/diagram.zig). And the highlighter of code blocks, highlight/ (highlight/highlight.zig), with
+# the colours of its spans in highlight/theme/, which no verb calls yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
@@ -15,6 +16,29 @@ _SRCS = [
     "src/render.zig",
     "src/slug.zig",
 ]
+
+# The highlighter: the HTML of a code block (highlight.zig), the scanner every tokenizer is written with (scan.zig), a tokenizer for each
+# language (named by file: shell.zig is sh's; mojo.zig reads with python.zig's rules), and the reader of the theme files (contrast.zig).
+_HL_LANGS = [
+    "json",
+    "mojo",
+    "proto",
+    "python",
+    "rust",
+    "shell",
+    "sql",
+    "toml",
+    "typescript",
+    "zig",
+]
+
+_HL_SRCS = ["highlight/contrast.zig", "highlight/highlight.zig", "highlight/scan.zig"] + ["highlight/" + l + ".zig" for l in _HL_LANGS]
+
+# What each tokenizer's test imports besides its tokenizer: the scanner, the marked rendering of spans, and the hand-written samples (the
+# sh sample and its spans are data files, testdata/README.md says why).
+_HL_SAMPLES = ["highlight/samples_test.zig"] + glob(["highlight/testdata/*.txt"])
+
+_HL_TEST_IMPORTS = ["highlight/marks_test.zig", "highlight/scan.zig"] + _HL_SAMPLES
 
 # The twelve fixture pages and the HTML written by hand for each (src/testdata/pages/README.md).
 _PAGES = glob(["src/testdata/pages/*"])
@@ -96,6 +120,47 @@ zig_test(
     zig = _ZIG,
 )
 
+# The scanner: words, numbers, strings and comments to their close, the start of a line, and collect's two passes.
+zig_test(
+    name = "hl_scan_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "highlight/scan_test.zig",
+    imports = ["highlight/scan.zig"],
+    zig = _ZIG,
+)
+
+# hl_<lang>_sample for each language, and the boundaries of its tokenizer: each construct left open, at the end, and next to what is not it.
+[
+    zig_test(
+        name = "hl_" + l + "_unit",
+        exec_compatible_with = LINUX_X86_64,
+        src = "highlight/" + l + "_test.zig",
+        imports = ["highlight/" + l + ".zig"] + (["highlight/python.zig"] if l == "mojo" else []) + _HL_TEST_IMPORTS,
+        zig = _ZIG,
+    )
+    for l in _HL_LANGS
+]
+
+# strip_spans_equals_input over every sample and a 100-line adversarial text under every language, escapes_html, the languages an info
+# string names, and every allocation failing.
+zig_test(
+    name = "hl_highlight_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "highlight/highlight_test.zig",
+    imports = [f for f in _HL_SRCS if f != "highlight/contrast.zig"] + ["highlight/marks_test.zig"] + _HL_SAMPLES,
+    zig = _ZIG,
+)
+
+# contrast_ratio_at_least_4_5 for every colour of both theme files, the check failing for a colour lowered, and every theme file the
+# reader refuses.
+zig_test(
+    name = "hl_contrast_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "highlight/contrast_test.zig",
+    imports = ["highlight/contrast.zig", "highlight/scan.zig", "highlight/theme/dark.css", "highlight/theme/light.css"],
+    zig = _ZIG,
+)
+
 zig_exe(
     name = "docsite",
     exec_compatible_with = LINUX_X86_64,
@@ -135,10 +200,13 @@ zig_coverage(
         ":cmark_unit",
         ":diagram_unit",
         ":fences_unit",
+        ":hl_contrast_unit",
+        ":hl_highlight_unit",
+        ":hl_scan_unit",
         ":render_unit",
         ":slug_unit",
-    ],
-    expect = ["tools/docs/docsite/" + f for f in _SRCS],
+    ] + [":hl_" + l + "_unit" for l in _HL_LANGS],
+    expect = ["tools/docs/docsite/" + f for f in _SRCS + _HL_SRCS],
 )
 
 scrub_files()
