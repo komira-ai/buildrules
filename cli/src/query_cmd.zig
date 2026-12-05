@@ -7,7 +7,8 @@
 
 const std = @import("std");
 const bg = @import("buck2_graph");
-const command = @import("query").command;
+const query = @import("query");
+const command = query.command;
 const Allocator = std.mem.Allocator;
 
 pub const exit_fail = command.exit_fail;
@@ -93,18 +94,20 @@ pub fn runWith(io: Io, env: Env, verb: []const u8, argv: []const []const u8) u8 
 
     if (split.store != null and (split.endpoint != null or split.bucket != null))
         return usage(io, verb, &.{"--store and --endpoint name two stores: give one"});
+    // The context's directory, read through the engine's tree: `affected` asks it whether each path is there.
+    var files = query.tree.DirTree.init(io.dir);
     if (split.store) |path| {
         var dir = io.dir.openDir(path, .{}) catch |e| return fail(io, verb, &.{ "cannot open the store ", path, ": ", @errorName(e) });
         defer dir.close();
         var ds = bg.graph.DirStore.init(io.gpa, dir);
-        return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = ds.store(), .project_root = root, .tree = io.dir }, verb, split.rest.items);
+        return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = ds.store(), .project_root = root, .tree = files.tree() }, verb, split.rest.items);
     }
     const endpoint = split.endpoint orelse return usage(io, verb, &.{"give the store: --store DIR, or --endpoint URL --bucket NAME"});
     const bucket = split.bucket orelse return usage(io, verb, &.{"--endpoint needs --bucket"});
     var http = bg.graph.HttpStore.init(io.gpa, .{ .endpoint = endpoint, .bucket = bucket, .credentials = credentials(env) }) catch |e|
         return fail(io, verb, &.{ "cannot use the store ", endpoint, ": ", @errorName(e) });
     defer http.deinit();
-    return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = http.store(), .project_root = root, .tree = io.dir }, verb, split.rest.items);
+    return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = http.store(), .project_root = root, .tree = files.tree() }, verb, split.rest.items);
 }
 
 /// The credentials of the environment: null unless both the key id and the secret are set.

@@ -28,6 +28,8 @@ pub const memory = @import("memory.zig");
 pub const stored_graph = @import("stored_graph.zig");
 pub const command = @import("command.zig");
 pub const affected = @import("affected.zig");
+/// The engine's file tree (engine/tree), which `affected` asks whether each edited path is there; the program opens a `DirTree` of it.
+pub const tree = @import("tree");
 pub const syntax = @import("syntax.zig");
 pub const eval = @import("eval.zig");
 pub const functions = @import("functions.zig");

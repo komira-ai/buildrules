@@ -17,6 +17,7 @@
 const std = @import("std");
 const labels = @import("labels");
 const bg = @import("buck2_graph");
+const tree_mod = @import("tree");
 const kit = @import("stored_kit_test.zig");
 const query = @import("query.zig");
 const command = query.command;
@@ -163,7 +164,7 @@ const Run = struct {
 
 /// Runs `buildrules affected --cell root` and `argv` on `ms`, asking `tree` whether a path is there; the answer goes to `out` when it is
 /// given, else to `Run.out`.
-fn execTo(ms: *kit.MemStore, tree: ?std.fs.Dir, out: ?*std.Io.Writer, argv: []const []const u8) !Run {
+fn execTo(ms: *kit.MemStore, tree: ?tree_mod.Tree, out: ?*std.Io.Writer, argv: []const []const u8) !Run {
     var r: Run = .{ .code = 0, .out = .init(t.allocator), .err = .init(t.allocator) };
     const all = try std.mem.concat(t.allocator, []const u8, &.{ &.{ "--cell", "root" }, argv });
     defer t.allocator.free(all);
@@ -172,7 +173,7 @@ fn execTo(ms: *kit.MemStore, tree: ?std.fs.Dir, out: ?*std.Io.Writer, argv: []co
 }
 
 /// `buildrules affected` answers `out` on stdout and `err` on stderr, and exits `code`.
-fn expectRun(ms: *kit.MemStore, tree: ?std.fs.Dir, argv: []const []const u8, code: u8, out: []const u8, err: []const u8) !void {
+fn expectRun(ms: *kit.MemStore, tree: ?tree_mod.Tree, argv: []const []const u8, code: u8, out: []const u8, err: []const u8) !void {
     var r = try execTo(ms, tree, null, argv);
     defer r.deinit();
     try t.expectEqualStrings(out, r.out.written());
@@ -184,7 +185,7 @@ const loads_line = "buildrules: affected: rule files: loads\n";
 const unrecorded_line = "buildrules: affected: rule files: unrecorded\n";
 
 /// `buildrules affected` answers `out`, says how rule files were followed (by `loads`), then `notes`, each its own line, and exits 0.
-fn expectAnswer(ms: *kit.MemStore, tree: ?std.fs.Dir, argv: []const []const u8, out: []const u8, notes: []const []const u8) !void {
+fn expectAnswer(ms: *kit.MemStore, tree: ?tree_mod.Tree, argv: []const []const u8, out: []const u8, notes: []const []const u8) !void {
     var err: std.ArrayList(u8) = .empty;
     defer err.deinit(t.allocator);
     try err.appendSlice(t.allocator, loads_line);
@@ -379,33 +380,37 @@ test "affected_deleted: a path the tree does not hold marks every target of the 
     var ms: kit.MemStore = .{};
     defer ms.deinit();
     try standard(&ms);
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.makePath("lib");
-    try tmp.dir.writeFile(.{ .sub_path = "lib/base.c", .data = "int base;\n" });
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var files = try tree_mod.MemTree.init(arena.allocator());
+    try files.addFile("lib/base.c", "int base;\n");
+    try files.addDir("empty");
     // In the tree: its owner, `base`, and what depends on it; no note.
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "lib/base.c" }, base_waves, &.{});
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "lib/base.c" }, base_waves, &.{});
     // Not in it: every target of lib, whose globs may have held it, though no target of the trunk owns it.
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "lib/old.c" }, base_waves, &.{"`lib/old.c` is not in the tree: every target of package `root//lib` is marked"});
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "lib/old.c" }, base_waves, &.{"`lib/old.c` is not in the tree: every target of package `root//lib` is marked"});
     // deep/sub is no package: deep is the nearest above.
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "deep/sub/gone.txt" }, "0 root//deep:d filegroup\n", &.{"`deep/sub/gone.txt` is not in the tree: every target of package `root//deep` is marked"});
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "nowhere/x.c" }, "", &.{"`nowhere/x.c` is not in the tree and no package of trunk 1 with targets holds it"});
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "deep/sub/gone.txt" }, "0 root//deep:d filegroup\n", &.{"`deep/sub/gone.txt` is not in the tree: every target of package `root//deep` is marked"});
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "nowhere/x.c" }, "", &.{"`nowhere/x.c` is not in the tree and no package of trunk 1 with targets holds it"});
     // `empty` has no targets: nothing above it has any either.
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "empty/gone.c" }, "", &.{"`empty/gone.c` is not in the tree and no package of trunk 1 with targets holds it"});
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "empty/gone.c" }, "", &.{"`empty/gone.c` is not in the tree and no package of trunk 1 with targets holds it"});
     // A deleted build file: every target its package had.
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "tool/BUCK" }, "0 root//tool:gen genrule\n", &.{"build file `tool/BUCK` is not in the tree: every target its package has at trunk 1 is marked"});
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "tool/BUCK" }, "0 root//tool:gen genrule\n", &.{"build file `tool/BUCK` is not in the tree: every target its package has at trunk 1 is marked"});
 }
 
-test "affected_deleted: a path the tree cannot be asked about is taken as there, and marks its owners" {
+test "affected_deleted: a symlink, and a path through one the tree will not follow, are taken as there, and mark their owners" {
     var ms: kit.MemStore = .{};
     defer ms.deinit();
     try standard(&ms);
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.makePath("tool");
-    // A link to itself: asking for it fails with SymLinkLoop, not FileNotFound.
-    try tmp.dir.symLink("gen.sh", "tool/gen.sh", .{});
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "tool/gen.sh" }, "0 root//tool:gen genrule\n", &.{});
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var files = try tree_mod.MemTree.init(arena.allocator());
+    // A link to itself is in the tree as a symlink: its owner, not its package.
+    try files.addSymlink("tool/gen.sh", "gen.sh");
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "tool/gen.sh" }, "0 root//tool:gen genrule\n", &.{});
+    // The tree fails a path through a symlink (class `symlink`, not `not_found`): no target owns it, and package tool is not marked.
+    try files.addSymlink("tool/link", ".");
+    try expectAnswer(&ms, files.tree(), &.{ "--paths", "tool/link/gen.sh" }, "", &.{"no target owns `tool/link/gen.sh` at trunk 1"});
 }
 
 test "affected_build_file: a build file marks every target of its package; a file with that name in a package whose build file has another is not one" {
@@ -527,14 +532,15 @@ test "affected_store: a read of the store that fails at any point fails the comm
     defer ms.deinit();
     try standard(&ms);
     const argv = [_][]const u8{ "--paths", "rules/inner.bzl", "lib/old.c", "--needed-for", "//app:bin_test" };
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var files = try tree_mod.MemTree.init(arena.allocator());
     var loads_failed = false;
     var k: usize = 1;
     while (true) : (k += 1) {
         ms.reads = 0;
         ms.fail_at = k;
-        var r = try execTo(&ms, tmp.dir, null, &argv);
+        var r = try execTo(&ms, files.tree(), null, &argv);
         defer r.deinit();
         if (r.code == command.exit_ok) break;
         try t.expectEqual(command.exit_fail, r.code);
@@ -578,7 +584,7 @@ test "affected_output: a writer that fails, when it is written to or when it is 
 /// Runs `buildrules affected --cell root` and `argv` through `runIn` with each allocation from the command's allocator failing in turn: each
 /// failed run is `error.OutOfMemory` and says nothing on the error stream, and the first run that needs no more allocations than it is
 /// given answers `want` and the error stream `err`.
-fn expectEveryAllocationFails(ms: *kit.MemStore, tree: ?std.fs.Dir, argv: []const []const u8, want: []const u8, err_want: []const u8) !void {
+fn expectEveryAllocationFails(ms: *kit.MemStore, tree: ?tree_mod.Tree, argv: []const []const u8, want: []const u8, err_want: []const u8) !void {
     const all = try std.mem.concat(t.allocator, []const u8, &.{ &.{ "--cell", "root" }, argv });
     defer t.allocator.free(all);
     var i: usize = 0;
@@ -607,13 +613,12 @@ test "affected_oom: an allocation failing at each point, parsing, marking, walki
     var ms: kit.MemStore = .{};
     defer ms.deinit();
     try standard(&ms);
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.makePath("rules");
-    try tmp.dir.makePath("lib");
-    try tmp.dir.writeFile(.{ .sub_path = "rules/inner.bzl", .data = "" });
-    try tmp.dir.writeFile(.{ .sub_path = "lib/BUCK", .data = "" });
-    try expectEveryAllocationFails(&ms, tmp.dir, &.{ "--paths", "rules/inner.bzl", "lib/old.c", "nowhere/x.c", "lib/BUCK", "--needed-for", "//app:bin" },
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var files = try tree_mod.MemTree.init(arena.allocator());
+    try files.addFile("rules/inner.bzl", "");
+    try files.addFile("lib/BUCK", "");
+    try expectEveryAllocationFails(&ms, files.tree(), &.{ "--paths", "rules/inner.bzl", "lib/old.c", "nowhere/x.c", "lib/BUCK", "--needed-for", "//app:bin" },
         \\0 root//lib:base cxx_library
         \\1 root//lib:util cxx_library root//lib:util_test
         \\2 root//app:bin cxx_binary root//app:bin_test

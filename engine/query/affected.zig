@@ -196,9 +196,11 @@ const Marker = struct {
         while (true) {
             dir = dirOf(dir);
             // A package with no targets holds no glob that could have matched the path: the one above it may.
-            if (try m.s.packageTargets(m.a, dir, m.failure)) |targets| if (targets.len > 0) {
-                try m.note(&.{ "`", path, "` is not in the tree: every target of package `", try dir.text(m.a), "` is marked" });
-                return m.add(targets);
+            if (try m.s.packageTargets(m.a, dir, m.failure)) |targets| {
+                if (targets.len > 0) {
+                    try m.note(&.{ "`", path, "` is not in the tree: every target of package `", try dir.text(m.a), "` is marked" });
+                    return m.add(targets);
+                }
             }
             if (dir.path.len == 0) break;
         }

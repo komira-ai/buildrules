@@ -27,6 +27,7 @@ const output = @import("output.zig");
 const stored = @import("stored_graph.zig");
 const query = @import("query.zig");
 const affected = @import("affected.zig");
+const tree = @import("tree");
 const Allocator = std.mem.Allocator;
 
 pub const exit_ok: u8 = 0;
@@ -79,7 +80,7 @@ pub const Io = struct {
     project_root: []const u8 = "/",
     /// The tree the repository's files are in, which `affected` asks whether a path is there (a deleted file is not); with none, every
     /// path is taken as there.
-    tree: ?std.fs.Dir = null,
+    tree: ?tree.Tree = null,
 };
 
 /// The flags of a command, after the store's (which the program reads).
@@ -324,7 +325,7 @@ pub fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) A
 fn runAffected(io: Io, a: Allocator, f: *const Flags, view: *stored.Stored, needed_for: ?labels.Label) Allocator.Error!u8 {
     const verb = "affected";
     const edits = try a.alloc(affected.Edit, f.paths.items.len);
-    for (f.paths.items, edits) |p, *e| e.* = .{ .path = p, .present = inTree(io.tree, p) };
+    for (f.paths.items, edits) |p, *e| e.* = .{ .path = p, .present = try inTree(a, io.tree, p) };
     var failure: graph.Failure = .{};
     const answer = affected.affected(a, view, edits, needed_for, &failure) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -343,11 +344,15 @@ fn runAffected(io: Io, a: Allocator, f: *const Flags, view: *stored.Stored, need
     return exit_ok;
 }
 
-/// Whether the tree holds `path`: false only when it is not found there. A path the tree cannot be asked about is taken as there, and
-/// marks its owners.
-fn inTree(tree: ?std.fs.Dir, path: []const u8) bool {
-    const d = tree orelse return true;
-    d.access(path, .{}) catch |err| return err != error.FileNotFound;
+/// Whether the tree holds `path`, never following a symlink: false only when it is not found there. A path the tree cannot be asked
+/// about (one through a symlink, or one the operating system refuses) is taken as there, and marks its owners.
+fn inTree(a: Allocator, t: ?tree.Tree, path: []const u8) Allocator.Error!bool {
+    const d = t orelse return true;
+    var failure: tree.Failure = .{};
+    _ = d.stat(a, path, &failure) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return failure.class != .not_found,
+    };
     return true;
 }
 
