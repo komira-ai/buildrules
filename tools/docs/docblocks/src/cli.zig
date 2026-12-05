@@ -15,9 +15,13 @@
 //!         Writes to --out the sha256 of the --src files (examples.zig) in hex and a newline, the srcs sorted by path first, and prints
 //!         nothing: the marker of a doc_examples target, which the rule writes once its run passed. Each --src is a relative path of the
 //!         tree, given once; a --src that cannot be read, or an --out that cannot be written, is exit 2.
-//!     docblocks links
+//!     docblocks links --docs <docs.toml> --report <file> [--page <file>...] [--example-root <dir>...]
+//!         Checks every link and anchor of the pages (linkcheck.zig), writes the report to --report, with the external links in its
+//!         `listed` array, and prints the lines of its refusals. --page and --example-root repeat as examples' --file does; each is a
+//!         relative path of the tree, none given twice. A docs.toml that does not pass its schema, an --example-root that is not one of its
+//!         `[examples] roots` (or a root not given), and a file that cannot be read are exit 2, and nothing is written.
 //!     docblocks run
-//!         Not implemented yet: each prints so and exits 2.
+//!         Not implemented yet: prints so and exits 2.
 //!     docblocks selftest-refuse --report <file>
 //!         Writes to --report the report (report.zig) of one fixed refusal, `selftest_refusal`, prints it as
 //!         `<file>:<line>:<code>: <message>` and exits 1: the report path end to end, for the tests of the tool.
@@ -27,8 +31,8 @@
 //!         (`docs_check`, rules/docs/defs.bzl).
 //!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, but for the flags that take
-//! a list: --page and --bind of manifest and --file and --listed of examples may be left out, --src of digest is required, and each may
-//! be given again; any other flag is refused.
+//! a list: --page and --bind of manifest, --file and --listed of examples and --page and --example-root of links may be left out, --src
+//! of digest is required, and each may be given again; any other flag is refused.
 //! Everything goes to stdout.
 //! Exit status: 0 when the report holds no refusal; 1 when it holds one; 2 on bad usage, a verb not implemented yet, a file given that
 //! cannot be read, or a report or marker that cannot be written or removed.
@@ -36,13 +40,14 @@
 //! `flags` is ported from the argument parser of the README examples tool of the project this repository grew out of
 //! (tools/build/readme_examples/cli.zig there, Apache-2.0, as this file is): the same grammar, with its allocations returned as
 //! `error.OutOfMemory` instead of a panic, and without the optional flags no verb here has. `manifestFlags` and `listFlags` are this
-//! file's own: the flags of manifest, examples and digest, some of which repeat (`readFlag` reads one of them).
+//! file's own: the flags of manifest, examples, digest and links, some of which repeat (`readFlag` reads one of them).
 
 const std = @import("std");
 const report = @import("report.zig");
 const manifest = @import("manifest.zig");
 const schema = @import("schema.zig");
 const examples = @import("examples.zig");
+const linkcheck = @import("linkcheck.zig");
 const Allocator = std.mem.Allocator;
 
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
@@ -51,7 +56,7 @@ pub const Outcome = struct { code: u8, stdout: []const u8 };
 const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
-    "       docblocks links\n" ++
+    "       docblocks links --docs FILE --report FILE [--page FILE...] [--example-root DIR...]\n" ++
     "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n" ++
     "       docblocks selftest-pass --report FILE\n";
@@ -109,10 +114,12 @@ pub const selftest_refusal = report.Refusal{
 };
 
 /// Writes the report of `refusals` to `path` (relative to `dir`) and returns the outcome of a verb that found them: their lines and exit 1,
-/// or exit 0 and nothing printed when there are none. Sorts `refusals` (report.render). A refusal that names a file by an absolute path,
-/// or a file that cannot be written, is exit 2 and no report.
-pub fn writeReport(alloc: Allocator, dir: std.fs.Dir, path: []const u8, refusals: []report.Refusal) Allocator.Error!Outcome {
-    const bytes = report.render(alloc, refusals) catch |e| switch (e) {
+/// or exit 0 and nothing printed when there are none. Sorts `refusals` (report.render); with `listed` (the links verb), the report has
+/// those rows too (report.renderListed), which are not refusals and are not printed. A row that names a file by an absolute path, or a file
+/// that cannot be written, is exit 2 and no report.
+pub fn writeReport(alloc: Allocator, dir: std.fs.Dir, path: []const u8, refusals: []report.Refusal, listed: ?[]report.Refusal) Allocator.Error!Outcome {
+    const rendered = if (listed) |l| report.renderListed(alloc, refusals, l) else report.render(alloc, refusals);
+    const bytes = rendered catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
         error.AbsolutePath => return .{ .code = 2, .stdout = "docblocks: a refusal names its file by an absolute path; a report names files relative to the repository\n" },
         error.InvalidUtf8 => return .{ .code = 2, .stdout = "docblocks: a refusal holds text that is not UTF-8; a report is JSON, which is UTF-8\n" },
@@ -129,7 +136,7 @@ fn selftestRefuse(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) A
         .refused => |o| return o,
     };
     var refusals = [_]report.Refusal{selftest_refusal};
-    return writeReport(alloc, dir, v[0], &refusals);
+    return writeReport(alloc, dir, v[0], &refusals, null);
 }
 
 fn selftestPass(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
@@ -138,7 +145,7 @@ fn selftestPass(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) All
         .refused => |o| return o,
     };
     var none = [_]report.Refusal{};
-    return writeReport(alloc, dir, v[0], &none);
+    return writeReport(alloc, dir, v[0], &none, null);
 }
 
 fn notImplemented(alloc: Allocator, verb: []const u8) Allocator.Error!Outcome {
@@ -152,7 +159,7 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     if (std.mem.eql(u8, verb, "manifest")) return manifestVerb(alloc, dir, argv);
     if (std.mem.eql(u8, verb, "examples")) return examplesVerb(alloc, dir, argv);
     if (std.mem.eql(u8, verb, "digest")) return digestVerb(alloc, dir, argv);
-    if (std.mem.eql(u8, verb, "links")) return notImplemented(alloc, verb);
+    if (std.mem.eql(u8, verb, "links")) return linksVerb(alloc, dir, argv);
     if (std.mem.eql(u8, verb, "run")) return notImplemented(alloc, verb);
     if (std.mem.eql(u8, verb, "selftest-refuse")) return selftestRefuse(alloc, dir, argv);
     if (std.mem.eql(u8, verb, "selftest-pass")) return selftestPass(alloc, dir, argv);
@@ -266,7 +273,7 @@ fn manifestVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) All
         .unreadable => |why| return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docblocks: ", why, "\n" }) },
     };
     const marker = try std.mem.concat(alloc, u8, &.{ args.report, ".sha256" });
-    var got = try writeReport(alloc, dir, args.report, checked.refusals);
+    var got = try writeReport(alloc, dir, args.report, checked.refusals, null);
     if (got.code == 0) {
         if (try writeDigest(alloc, dir, marker, checked.digest)) |failed| return failed;
     } else {
@@ -351,7 +358,7 @@ fn examplesVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) All
         .refusals => |r| r,
         .unreadable => |why| return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docblocks: ", why, "\n" }) },
     };
-    return writeReport(alloc, dir, v.singles[1], refusals);
+    return writeReport(alloc, dir, v.singles[1], refusals, null);
 }
 
 fn digestVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
@@ -367,4 +374,18 @@ fn digestVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Alloc
     };
     if (try writeDigest(alloc, dir, v.singles[0], sum)) |failed| return failed;
     return .{ .code = 0, .stdout = "" };
+}
+
+fn linksVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const v = switch (try listFlags(alloc, argv, &.{ "docs", "report" }, &.{ "page", "example-root" })) {
+        .values => |x| x,
+        .refused => |o| return o,
+    };
+    const docs = v.singles[0];
+    if (!schema.pathOk(docs)) return usage(alloc, try std.fmt.allocPrint(alloc, "--docs {s} is not a relative path of the tree", .{docs}));
+    const checked = switch (try linkcheck.run(alloc, dir, .{ .docs = docs, .pages = v.lists[0], .example_roots = v.lists[1] })) {
+        .checked => |c| c,
+        .failed => |why| return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docblocks: ", why, "\n" }) },
+    };
+    return writeReport(alloc, dir, v.singles[1], checked.refusals, checked.listed);
 }
