@@ -11,4 +11,11 @@ npm_modules(
     npm = NPM,
 )
 
+# Read by the tests of the engine's package-lock.json reader (engine/npm_lock/repo_test.zig).
+export_file(
+    name = "package-lock.json",
+    src = "package-lock.json",
+    visibility = ["//engine/npm_lock:"],
+)
+
 scrub_files()
