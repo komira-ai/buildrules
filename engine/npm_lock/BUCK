@@ -4,10 +4,12 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
     srcs = [
+        "platform.zig",
         "source.zig",
         "sri.zig",
     ],
     test_srcs = [
+        "platform_test.zig",
         "repo_test.zig",
         "source_test.zig",
         "sri_test.zig",
