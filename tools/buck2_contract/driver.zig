@@ -431,6 +431,9 @@ pub fn runProcessWith(gpa: Allocator, spec: *const BuildSpec, echo: *std.Io.Writ
     child.pgid = 0;
     try child.spawn();
     const pid = child.id;
+    // The child puts itself in its own group (`pgid = 0`) between fork and exec, but `spawn` returns before that: made here as well, so the group
+    // exists before the watch can kill it. The answer is of no use: when it fails, the child has already exec'd and so made its group itself.
+    _ = posix.system.setpgid(pid, pid);
     const out_fd = child.stdout.?.handle;
     const err_fd = child.stderr.?.handle;
     // The pipes are closed here, not by `wait`: it would close them when the process has ended, with output in them still.
