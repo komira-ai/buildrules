@@ -8,11 +8,36 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 #   buck2 build //:sync --out .         regenerate after a change to a Cargo.toml or Cargo.lock: writes the files the sync changed (on the farm)
 #   buck2 build //:sync_patch --out D   the same sync as a verdict and a patch (every cargo_workspace has it); here the verdict is `none`
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/rust:shape.bzl", "cargo_shape")
 load("@buildrules//rules/rust:sync.bzl", "cargo_sync")
 load("@buildrules//rules/zig:zig.bzl", "zig_test")
 load("//:buildrules.bzl", "cargo_workspace")
 
 cargo_workspace(path = ".")
+
+# The members' files (a glob of this package cannot cross into a member's package).
+_MEMBERS = [
+    "//crates/covdemo:sources",
+    "//crates/hook:sources",
+    "//crates/linked:sources",
+    "//crates/linkuser:sources",
+    "//crates/macros:sources",
+    "//crates/pgdemo:sources",
+    "//crates/protos:sources",
+    "//crates/selfdev:sources",
+    "//crates/stamped:sources",
+    "//crates/zdemo:sources",
+]
+
+# ---- the shape of the workspace ---------------------------------------------------------------------------------------------
+# What `cargo --unit-graph` reads of it (rules/rust/shape.bzl): the manifests, Cargo.lock and rust-toolchain.toml, and an empty file for each name
+# cargo's target discovery looks at. An edit to code leaves it the same bytes (rules/rust/tests:cargo_shape_tree holds it against the tree).
+cargo_shape(
+    name = "cargo_shape",
+    srcs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] + glob([".cargo/config", ".cargo/config.toml"]),
+    deps = _MEMBERS,
+    visibility = ["PUBLIC"],
+)
 
 # ---- the sync, on the farm ------------------------------------------------------------------------------------------------
 # A farm action has no network: the sync lists the packages Cargo.lock pins, buck2 downloads each `.crate` by the sha256 Cargo.lock records, and
@@ -24,7 +49,7 @@ _WORKSPACE = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "BUCK", "buildr
         name = name,
         check = check,
         rustc = "1.95.0",
-        deps = ["//crates/covdemo:sources", "//crates/hook:sources", "//crates/linked:sources", "//crates/linkuser:sources", "//crates/macros:sources", "//crates/pgdemo:sources", "//crates/protos:sources", "//crates/selfdev:sources", "//crates/stamped:sources", "//crates/zdemo:sources", "//third_party/buildrules:files"],
+        deps = _MEMBERS + ["//third_party/buildrules:files"],
         srcs = _WORKSPACE,
         visibility = ["PUBLIC"],
     )
