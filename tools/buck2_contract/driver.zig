@@ -39,15 +39,12 @@ pub const zst_path = "usr/lib/buck2-contract/buck2.zst";
 
 // ---- the project -------------------------------------------------------------------------------------------------------------------------------
 
-/// The `.buckconfig` of the project: the prelude buck2 carries, a remote-only execution platform, and every remote-execution address the proxy's port.
+/// The `.buckconfig` of the project: one cell and no prelude (the rules are the project's own, so nothing is loaded into its BUCK file), a remote-only execution
+/// platform, and every remote-execution address the proxy's port.
 pub fn buckconfig(gpa: Allocator, port: u16) Allocator.Error![]u8 {
     return std.fmt.allocPrint(gpa,
         \\[cells]
         \\root = .
-        \\prelude = prelude
-        \\
-        \\[external_cells]
-        \\prelude = bundled
         \\
         \\[buildfile]
         \\name = BUCK
@@ -116,13 +113,20 @@ pub const build_file =
     \\
 ;
 
-/// Writes the three files of the project into `dir`.
+/// A trust store for buck2, which reads its system's root certificates when it starts (to make its HTTP client) and will not start with none: the image
+/// has none. Nothing in the run is fetched over TLS; this is one public root certificate (ISRG Root X1), so that the store is not empty. buck2 is given
+/// its path in `SSL_CERT_FILE` (`buildEnv`).
+pub const roots_pem = @embedFile("roots.pem");
+pub const roots_name = "roots.pem";
+
+/// Writes the three files of the project and the trust store into `dir`.
 pub fn writeProject(gpa: Allocator, dir: std.fs.Dir, port: u16) !void {
     const config = try buckconfig(gpa, port);
     defer gpa.free(config);
     try dir.writeFile(.{ .sub_path = ".buckconfig", .data = config });
     try dir.writeFile(.{ .sub_path = "defs.bzl", .data = defs_bzl });
     try dir.writeFile(.{ .sub_path = "BUCK", .data = build_file });
+    try dir.writeFile(.{ .sub_path = roots_name, .data = roots_pem });
 }
 
 // ---- the work directory and buck2 --------------------------------------------------------------------------------------------------------------
@@ -144,15 +148,19 @@ pub const Layout = struct {
     }
 };
 
-/// Makes `<root>/tmp/<name>` with `home`, `tmp` and `project` in it. A directory of that name that exists is refused (`WorkDirExists`): a run has a
+/// Where the runs' directories are, under the root: on the image's own file system, where the packages were put and their programs run, and not
+/// `/tmp`, which a job may have mounted without the right to run what is in it.
+pub const work_parent = "var/lib/buck2-contract";
+
+/// Makes `<root>/var/lib/buck2-contract/<name>` with `home`, `tmp` and `project` in it. A directory of that name that exists is refused (`WorkDirExists`): a run has a
 /// directory of its own.
 pub fn makeLayout(gpa: Allocator, root: []const u8, name: []const u8) !Layout {
     var root_dir = try std.fs.cwd().openDir(root, .{});
     defer root_dir.close();
-    var tmp_dir = try root_dir.makeOpenPath("tmp", .{});
-    defer tmp_dir.close();
-    tmp_dir.makeDir(name) catch |e| return if (e == error.PathAlreadyExists) error.WorkDirExists else e;
-    var work_dir = try tmp_dir.openDir(name, .{});
+    var parent = try root_dir.makeOpenPath(work_parent, .{});
+    defer parent.close();
+    parent.makeDir(name) catch |e| return if (e == error.PathAlreadyExists) error.WorkDirExists else e;
+    var work_dir = try parent.openDir(name, .{});
     defer work_dir.close();
     try makeSubdirs(work_dir);
     return layoutPaths(gpa, root, name);
@@ -163,9 +171,9 @@ pub fn makeSubdirs(work_dir: std.fs.Dir) !void {
     for ([_][]const u8{ "home", "tmp", "project" }) |sub| try work_dir.makeDir(sub);
 }
 
-/// The paths of the run's directory `<root>/tmp/<name>` and of what is in it.
+/// The paths of the run's directory `<root>/var/lib/buck2-contract/<name>` and of what is in it.
 pub fn layoutPaths(gpa: Allocator, root: []const u8, name: []const u8) Allocator.Error!Layout {
-    const work = try std.fs.path.join(gpa, &.{ root, "tmp", name });
+    const work = try std.fs.path.join(gpa, &.{ root, work_parent, name });
     errdefer gpa.free(work);
     const buck2 = try std.fs.path.join(gpa, &.{ work, "buck2" });
     errdefer gpa.free(buck2);
@@ -233,6 +241,9 @@ pub fn buildEnv(gpa: Allocator, layout: Layout) !std.process.EnvMap {
     try env.put("HOME", layout.home);
     try env.put("PATH", "/usr/bin:/bin");
     try env.put("TMPDIR", layout.tmp);
+    const roots = try std.fs.path.join(gpa, &.{ layout.project, roots_name });
+    defer gpa.free(roots);
+    try env.put("SSL_CERT_FILE", roots);
     return env;
 }
 
@@ -553,10 +564,29 @@ pub fn printedPaths(gpa: Allocator, stdout: []const u8) Allocator.Error![]const 
     return list.toOwnedSlice(gpa);
 }
 
-/// `path` is the file that the project-relative path `rel` is: it ends with `/<rel>`.
+/// The `__<target>__` directory of a path the stand-in was asked for, or null when it has none.
+fn targetDir(rel: []const u8) ?[]const u8 {
+    var parts = std.mem.splitScalar(u8, rel, '/');
+    while (parts.next()) |p| {
+        if (p.len > 4 and std.mem.startsWith(u8, p, "__") and std.mem.endsWith(u8, p, "__")) return p;
+    }
+    return null;
+}
+
+/// The printed `path` is the output the stand-in was asked for as `rel`: it lies under the same `__<target>__` directory and has the same
+/// file name. buck2 names an output in the Command (`buck-out/v2/art/root/__a__/output_artifacts/out.txt`) and materializes it elsewhere
+/// (`<project>/buck-out/v2/art/root/<configuration hash>/__a__/out.txt`), so the two are matched by target and file name, not whole path.
 pub fn pathIs(path: []const u8, rel: []const u8) bool {
-    if (path.len <= rel.len) return false;
-    return path[path.len - rel.len - 1] == '/' and std.mem.endsWith(u8, path, rel);
+    const dir = targetDir(rel) orelse return false;
+    const name = std.fs.path.basename(rel);
+    var parts = std.mem.splitScalar(u8, path, '/');
+    var under = false;
+    var last: []const u8 = "";
+    while (parts.next()) |p| {
+        if (std.mem.eql(u8, p, dir)) under = true;
+        last = p;
+    }
+    return under and !std.mem.eql(u8, name, dir) and std.mem.eql(u8, last, name);
 }
 
 const Problem = enum { none, not_printed, unreadable, other_bytes };
@@ -722,7 +752,8 @@ pub fn finish(result: anyerror!bool, log: *std.Io.Writer) u8 {
 /// The run of a driver executable: `root` is what the runner passes. Returns the exit status.
 pub fn run(root: []const u8, mode: Mode) u8 {
     var buf: [4096]u8 = undefined;
-    var fw = std.fs.File.stderr().writer(&buf);
+    // Streaming: the runner's stderr may be a file it shares with the driver, and a positional writer would write over what is there.
+    var fw = std.fs.File.stderr().writerStreaming(&buf);
     var name: [name_len]u8 = undefined;
     return finish(runWith(std.heap.page_allocator, root, uniqueName(&name), mode, .{}, &fw.interface), &fw.interface);
 }

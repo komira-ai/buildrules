@@ -36,16 +36,12 @@ pub fn expectLacks(haystack: []const u8, needle: []const u8) !void {
 
 // ---- the project -------------------------------------------------------------------------------------------------------------------------------
 
-test "the .buckconfig names the prelude buck2 carries, the platform, SHA-256, and the proxy's port for every remote-execution address, with no instance name" {
+test "the .buckconfig has the project's cell alone (no prelude: the rules are its own), the platform, SHA-256, and the proxy's port for every remote-execution address, with no instance name" {
     const config = try driver.buckconfig(t.allocator, 4321);
     defer t.allocator.free(config);
     try t.expectEqualStrings(
         "[cells]\n" ++
             "root = .\n" ++
-            "prelude = prelude\n" ++
-            "\n" ++
-            "[external_cells]\n" ++
-            "prelude = bundled\n" ++
             "\n" ++
             "[buildfile]\n" ++
             "name = BUCK\n" ++
@@ -81,7 +77,7 @@ test "the rules make a remote-only execution platform and an action that runs a 
     }
 }
 
-test "writeProject writes the three files into the directory" {
+test "writeProject writes the three files of the project and the trust store into the directory" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try driver.writeProject(t.allocator, tmp.dir, 777);
@@ -94,6 +90,10 @@ test "writeProject writes the three files into the directory" {
     const build = try tmp.dir.readFileAlloc(t.allocator, "BUCK", 1 << 16);
     defer t.allocator.free(build);
     try t.expectEqualStrings(driver.build_file, build);
+    const roots = try tmp.dir.readFileAlloc(t.allocator, "roots.pem", 1 << 16);
+    defer t.allocator.free(roots);
+    try t.expectEqualStrings(driver.roots_pem, roots);
+    try t.expect(std.mem.startsWith(u8, roots, "-----BEGIN CERTIFICATE-----\n"));
 }
 
 // ---- the work directory ------------------------------------------------------------------------------------------------------------------------
@@ -105,13 +105,13 @@ test "makeLayout makes the run's directory with its home, tmp and project, and r
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const root = try tmp.dir.realpathAlloc(a, ".");
-    // The root has no tmp directory yet: it is made.
+    // The root has no var/lib/buck2-contract directory yet: it is made.
     const layout = try driver.makeLayout(t.allocator, root, "run-a");
     defer layout.deinit(t.allocator);
-    try t.expectEqualStrings(try std.fs.path.join(a, &.{ root, "tmp", "run-a" }), layout.work);
-    try t.expectEqualStrings(try std.fs.path.join(a, &.{ root, "tmp", "run-a", "buck2" }), layout.buck2);
-    for ([_][]const u8{ "tmp/run-a/home", "tmp/run-a/tmp", "tmp/run-a/project" }) |sub| {
-        var d = try tmp.dir.openDir(sub, .{});
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ root, driver.work_parent, "run-a" }), layout.work);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ root, driver.work_parent, "run-a", "buck2" }), layout.buck2);
+    for ([_][]const u8{ "home", "tmp", "project" }) |sub| {
+        var d = try tmp.dir.openDir(try std.fs.path.join(a, &.{ driver.work_parent, "run-a", sub }), .{});
         d.close();
     }
     try t.expectEqualStrings(try std.fs.path.join(a, &.{ layout.work, "project" }), layout.project);
@@ -133,7 +133,7 @@ test "uniqueName is the prefix and sixteen hexadecimal digits" {
     for (name["buck2-contract-".len..]) |c| try t.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
 }
 
-test "the environment of buck2 is the run's home and tmp and the system PATH, and nothing else" {
+test "the environment of buck2 is the run's home and tmp, the system PATH and the project's trust store, and nothing else" {
     const layout: driver.Layout = .{
         .work = try t.allocator.dupe(u8, "/work/run"),
         .buck2 = try t.allocator.dupe(u8, "/work/run/buck2"),
@@ -144,7 +144,8 @@ test "the environment of buck2 is the run's home and tmp and the system PATH, an
     defer layout.deinit(t.allocator);
     var env = try driver.buildEnv(t.allocator, layout);
     defer env.deinit();
-    try t.expectEqual(@as(u32, 3), env.count());
+    try t.expectEqual(@as(u32, 4), env.count());
+    try t.expectEqualStrings("/work/run/project/roots.pem", env.get("SSL_CERT_FILE").?);
     try t.expectEqualStrings("/work/run/home", env.get("HOME").?);
     try t.expectEqualStrings("/usr/bin:/bin", env.get("PATH").?);
     try t.expectEqualStrings("/work/run/tmp", env.get("TMPDIR").?);
@@ -261,12 +262,16 @@ test "printedPaths takes the path after the last space of each line, when it is 
     try t.expectEqualStrings("/work/project/buck-out/b/out.txt", paths[1]);
 }
 
-test "pathIs is a file whose path ends with the project-relative path after a slash" {
-    try t.expect(driver.pathIs("/p/buck-out/v2/a/out.txt", "buck-out/v2/a/out.txt"));
-    try t.expect(!driver.pathIs("buck-out/v2/a/out.txt", "buck-out/v2/a/out.txt"));
-    try t.expect(!driver.pathIs("/p/xbuck-out/v2/a/out.txt", "buck-out/v2/a/out.txt"));
-    try t.expect(!driver.pathIs("/p/buck-out/v2/b/out.txt", "buck-out/v2/a/out.txt"));
-    try t.expect(!driver.pathIs("/out.txt", "out.txt/more"));
+test "pathIs matches a printed path to the asked-for path by its __target__ directory and file name" {
+    const rel = "buck-out/v2/art/root/__a__/output_artifacts/out.txt";
+    try t.expect(driver.pathIs("/p/buck-out/v2/art/root/1ef78538d8598cb2/__a__/out.txt", rel));
+    try t.expect(!driver.pathIs("/p/buck-out/v2/art/root/1ef78538d8598cb2/__b__/out.txt", rel));
+    try t.expect(!driver.pathIs("/p/buck-out/v2/art/root/1ef78538d8598cb2/__a__/other.txt", rel));
+    try t.expect(!driver.pathIs("/p/buck-out/v2/art/root/1ef78538d8598cb2/x__a__/out.txt", rel));
+    // An asked-for path with no target directory, or one that ends at it, matches nothing.
+    try t.expect(!driver.pathIs("/p/a/out.txt", "a/out.txt"));
+    try t.expect(!driver.pathIs("/p/____/out.txt", "____/out.txt"));
+    try t.expect(!driver.pathIs("/p/root/__a__", "root/__a__"));
 }
 
 test "termText says how a process ended, and an outcome is a pass only for an exit of 0 that was not killed" {
@@ -512,7 +517,7 @@ pub const Script = struct {
     };
 
     pub fn prepare(a: Allocator, x: u8) !One {
-        const rel = try std.fmt.allocPrint(a, "buck-out/v2/gen/root/0123456789abcdef/__{c}__/out.txt", .{x});
+        const rel = try std.fmt.allocPrint(a, "buck-out/v2/art/root/__{c}__/output_artifacts/out.txt", .{x});
         var cmd = pb.Writer.init(a);
         try cmd.bytes(1, "contract-action");
         try cmd.bytes(7, rel);
@@ -592,12 +597,14 @@ pub const Script = struct {
         defer project.close();
         var printed: std.ArrayList(u8) = .empty;
         for (&ones, "abcd") |*one, x| {
-            if (std.fs.path.dirname(one.rel)) |d| try project.makePath(d);
+            // buck2 materializes the output under the configuration's hash, not at the path the Command names.
+            const placed = try std.fmt.allocPrint(a, "buck-out/v2/art/root/1ef78538d8598cb2/__{c}__/out.txt", .{x});
+            if (std.fs.path.dirname(placed)) |d| try project.makePath(d);
             const right = try reapi.outputContent(a, one.rel);
             const content: []const u8 = if (self.variant == .wrong_bytes and x == 'b') "something else\n" else right;
-            if (!(self.variant == .missing_file and x == 'c')) try project.writeFile(.{ .sub_path = one.rel, .data = content });
+            if (!(self.variant == .missing_file and x == 'c')) try project.writeFile(.{ .sub_path = placed, .data = content });
             if (self.variant == .unprinted and x == 'd') continue;
-            try printed.print(a, "root//:{c} {s}/{s}\n", .{ x, spec.cwd, one.rel });
+            try printed.print(a, "root//:{c} {s}/{s}\n", .{ x, spec.cwd, placed });
         }
         return outcome(gpa, .{ .Exited = 0 }, false, printed.items, "");
     }
@@ -642,14 +649,14 @@ test "healthy: four operations answered at once, outputs with the stand-in's byt
     try expectHas(c.log, "driver: PASS the stand-in was asked to Execute 4 times (expected 4)\n");
     for ("abcd") |x| {
         var buf: [128]u8 = undefined;
-        try expectHas(c.log, try std.fmt.bufPrint(&buf, "driver: PASS output buck-out/v2/gen/root/0123456789abcdef/__{c}__/out.txt holds exactly the stand-in's bytes\n", .{x}));
+        try expectHas(c.log, try std.fmt.bufPrint(&buf, "driver: PASS output buck-out/v2/art/root/__{c}__/output_artifacts/out.txt holds exactly the stand-in's bytes\n", .{x}));
     }
     try expectHas(c.log, "driver: PASS no fault was made and no WaitExecution was needed (0 faults, 0 waits)\n");
     try expectLacks(c.log, "FAIL");
     // The run's directory has the executable that was extracted, and the project.
-    var buck2 = try std.fs.cwd().openFile(try std.fs.path.join(a, &.{ c.root, "tmp", "run-1", "buck2" }), .{});
+    var buck2 = try std.fs.cwd().openFile(try std.fs.path.join(a, &.{ c.root, driver.work_parent, "run-1", "buck2" }), .{});
     buck2.close();
-    var project = try std.fs.cwd().openDir(try std.fs.path.join(a, &.{ c.root, "tmp", "run-1", "project" }), .{});
+    var project = try std.fs.cwd().openDir(try std.fs.path.join(a, &.{ c.root, driver.work_parent, "run-1", "project" }), .{});
     defer project.close();
     try project.access("BUCK", .{});
 }
@@ -771,22 +778,22 @@ test "an output file with other bytes, one that was not printed, and one that ca
         defer tmp.cleanup();
         const c = try runCase(a, &tmp, .healthy, .wrong_bytes);
         try t.expect(!c.ok);
-        try expectHas(c.log, "driver: FAIL output buck-out/v2/gen/root/0123456789abcdef/__b__/out.txt holds exactly the stand-in's bytes: the file holds other bytes\n");
-        try expectHas(c.log, "driver: PASS output buck-out/v2/gen/root/0123456789abcdef/__a__/out.txt holds exactly the stand-in's bytes\n");
+        try expectHas(c.log, "driver: FAIL output buck-out/v2/art/root/__b__/output_artifacts/out.txt holds exactly the stand-in's bytes: the file holds other bytes\n");
+        try expectHas(c.log, "driver: PASS output buck-out/v2/art/root/__a__/output_artifacts/out.txt holds exactly the stand-in's bytes\n");
     }
     {
         var tmp = t.tmpDir(.{});
         defer tmp.cleanup();
         const c = try runCase(a, &tmp, .healthy, .unprinted);
         try t.expect(!c.ok);
-        try expectHas(c.log, "driver: FAIL output buck-out/v2/gen/root/0123456789abcdef/__d__/out.txt holds exactly the stand-in's bytes: --show-full-output names no file for it\n");
+        try expectHas(c.log, "driver: FAIL output buck-out/v2/art/root/__d__/output_artifacts/out.txt holds exactly the stand-in's bytes: --show-full-output names no file for it\n");
     }
     {
         var tmp = t.tmpDir(.{});
         defer tmp.cleanup();
         const c = try runCase(a, &tmp, .healthy, .missing_file);
         try t.expect(!c.ok);
-        try expectHas(c.log, "driver: FAIL output buck-out/v2/gen/root/0123456789abcdef/__c__/out.txt holds exactly the stand-in's bytes: the file it names cannot be read\n");
+        try expectHas(c.log, "driver: FAIL output buck-out/v2/art/root/__c__/output_artifacts/out.txt holds exactly the stand-in's bytes: the file it names cannot be read\n");
     }
 }
 

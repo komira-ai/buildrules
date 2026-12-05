@@ -57,8 +57,8 @@ test "writeProject, with an allocation that fails at any point, returns OutOfMem
     try t.checkAllAllocationFailures(t.allocator, writeProjectOom, .{tmp.dir});
 }
 
-test "a project directory in which one of the three files is a directory is the error of that file" {
-    inline for (.{ ".buckconfig", "defs.bzl", "BUCK" }) |name| {
+test "a project directory in which one of its four files is a directory is the error of that file" {
+    inline for (.{ ".buckconfig", "defs.bzl", "BUCK", "roots.pem" }) |name| {
         var tmp = t.tmpDir(.{});
         defer tmp.cleanup();
         try tmp.dir.makeDir(name);
@@ -66,13 +66,13 @@ test "a project directory in which one of the three files is a directory is the 
     }
 }
 
-test "a root whose tmp is a file is no place for a run's directory, and a name too long for a directory is refused" {
+test "a root whose var is a file is no place for a run's directory, and a name too long for a directory is refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(.{ .sub_path = "tmp", .data = "a file where the directory should be" });
+    try tmp.dir.writeFile(.{ .sub_path = "var", .data = "a file where the directory should be" });
     const root = try tmp.dir.realpathAlloc(a, ".");
     try t.expectError(error.NotDir, driver.makeLayout(t.allocator, root, "run-a"));
 

@@ -20,13 +20,16 @@ Everything runs in one job of the farm, on its loopback interface, in one proces
   answers each `Execute` with an ActionResult whose output files hold known bytes, `stand-in output of <path>` and a newline, kept as blobs so that
   buck2 can read them;
 - a TCP proxy in front of it (`proxy.zig`) that can cut every connection that exists at a moment, in one of two ways;
-- a small Buck2 project in a directory of the run's own, whose execution platform is remote-only (no local fallback, no cache) and whose remote
+- a small Buck2 project in a directory of the run's own (`<root>/var/lib/buck2-contract/<run>`, on the image's own file system, since a job's `/tmp`
+  may not let what is in it be run), whose execution platform is remote-only (no local fallback, no cache) and whose remote
   execution, content store and action cache addresses are the proxy's port, with four actions `//:a` to `//:d`;
 - the pinned buck2, taken from the package (`usr/lib/buck2-contract/buck2.zst`, the file the release is published as, SHA-256 pinned in `BUCK` and held
   to `tools/buck2` by `pin_test.zig`), decompressed into the run's directory, and run on the four actions with `--show-full-output
   --materializations all`, then `buck2 kill`.
 
-The environment of buck2 is exactly `HOME` and `TMPDIR` (directories of the run's) and `PATH=/usr/bin:/bin`.
+The environment of buck2 is exactly `HOME` and `TMPDIR` (directories of the run's), `PATH=/usr/bin:/bin`, and `SSL_CERT_FILE`, the project's
+`roots.pem`. buck2 reads the system's root certificates when it starts, to make its HTTP client, and does not start with none; the image has none. The
+file is one public root certificate (ISRG Root X1, `roots.pem` here, which the driver embeds and writes); nothing in a run is fetched over TLS.
 
 ## The scenarios
 
@@ -52,7 +55,9 @@ The driver prints a line for each check, `PASS` or `FAIL`, after the stand-in's 
 The run passes only if every check does:
 
 1. buck2 exited with status 0;
-2. each output file `--show-full-output` names holds exactly `stand-in output of <path>` and a newline, for the path the stand-in was asked for;
+2. each output file `--show-full-output` names holds exactly `stand-in output of <path>` and a newline, for the path the stand-in was asked for. buck2
+   names an output in the Command (`buck-out/v2/art/root/__a__/output_artifacts/out.txt`) and puts it under the configuration's hash
+   (`buck-out/v2/art/root/<hash>/__a__/out.txt`), so the printed file is matched to the asked-for path by its `__<target>__` directory and file name;
 3. buck2's stderr does not say `RE channel error`;
 4. the stand-in was asked to `Execute` four times;
 5. in a fault scenario, the fault was made once, and for each of the four operations a `WaitExecution` came on a connection made after the fault and was

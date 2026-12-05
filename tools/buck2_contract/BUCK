@@ -44,6 +44,9 @@ _SRCS = [
     "driver.zig",
 ]
 
+# What driver.zig embeds (`@embedFile`): not a source, so not in `expect`.
+_EMBEDDED = ["roots.pem"]
+
 # The mains only forward to driver.zig and are compiled into no unit test; the support file of the cases that use sockets is not a source of the package.
 _SUPPORT = ["testkit.zig"]
 
@@ -54,7 +57,7 @@ _PARTS = {
     "reapi": ["reapi.zig", "pb.zig", "h2.zig", "hpack.zig", "reapi_more_test.zig"],
     "proxy": ["proxy.zig"],
     "server": ["server.zig", "h2.zig", "hpack.zig", "proxy.zig", "testkit.zig"],
-    "driver": _SRCS + _SUPPORT + ["driver_more_test.zig"],
+    "driver": _SRCS + _SUPPORT + _EMBEDDED + ["driver_more_test.zig"],
 }
 
 # The programs the cases of the driver run: the toolbox (rules/toolbox), which only echoes, reads, sleeps or has a status.
@@ -88,7 +91,7 @@ zig_test(
 zig_test(
     name = "all_unit",
     src = "all_test.zig",
-    imports = _SRCS + _SUPPORT + [name + "_test.zig" for name in _PARTS] + ["driver_more_test.zig", "h2_more_test.zig", "pin_test.zig", "reapi_more_test.zig"],
+    imports = _SRCS + _SUPPORT + _EMBEDDED + [name + "_test.zig" for name in _PARTS] + ["driver_more_test.zig", "h2_more_test.zig", "pin_test.zig", "reapi_more_test.zig"],
     data = _PIN_DATA,
     env_tools = _TOOLS,
     zig = _ZIG,
@@ -102,7 +105,7 @@ _UNIT_TESTS = [":" + name + "_unit" for name in _PARTS] + [":pin_unit", _ZIG_VER
     zig_exe(
         name = "driver_" + scenario,
         src = "driver_" + scenario + ".zig",
-        imports = _SRCS,
+        imports = _SRCS + _EMBEDDED,
         target = "x86_64-linux-musl",
         unit_tests = _UNIT_TESTS,
         zig = _ZIG,
