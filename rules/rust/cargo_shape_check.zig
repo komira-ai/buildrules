@@ -34,16 +34,6 @@ fn among(x: []const u8, list: []const []const u8) bool {
     return false;
 }
 
-/// Cargo reads the bytes of `path`.
-fn isRead(path: []const u8, members: []const []const u8) bool {
-    if (among(path, &root_read)) return true;
-    for (members) |m| {
-        const rest = below(path, m) orelse continue;
-        if (std.mem.eql(u8, rest, "Cargo.toml")) return true;
-    }
-    return false;
-}
-
 /// `rest` (a path in a member) is a name cargo's target discovery finds by convention.
 fn isDiscovered(rest: []const u8) bool {
     if (among(rest, &probed)) return true;
@@ -55,12 +45,23 @@ fn isDiscovered(rest: []const u8) bool {
     return false;
 }
 
-fn inMember(path: []const u8, members: []const []const u8) bool {
+const Kind = enum { read, name, other };
+
+/// Whether cargo reads the bytes of `path`, finds it by name in a member, or neither. One function, not inlined, so that each of its
+/// branches is one block for the coverage of the tests whichever caller runs it.
+noinline fn kindOf(path: []const u8, members: []const []const u8) Kind {
+    if (among(path, &root_read)) return .read;
     for (members) |m| {
         const rest = below(path, m) orelse continue;
-        if (isDiscovered(rest)) return true;
+        if (std.mem.eql(u8, rest, "Cargo.toml")) return .read;
+        if (isDiscovered(rest)) return .name;
     }
-    return false;
+    return .other;
+}
+
+/// One line of `problems`: `path`, then `what`.
+fn note(a: Allocator, problems: *std.ArrayList(u8), path: []const u8, what: []const u8) !void {
+    try problems.appendSlice(a, try std.mem.concat(a, u8, &.{ path, ": ", what, "\n" }));
 }
 
 /// Appends to `problems` one line for each way `shape` is not the shape of `tree` with the member directories `members`.
@@ -72,20 +73,20 @@ pub fn check(a: Allocator, tree: std.fs.Dir, shape: std.fs.Dir, members: []const
         const got = try shape.readFileAlloc(a, e.path, max_bytes);
         const want = tree.readFileAlloc(a, e.path, max_bytes) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
-            try problems.print(a, "{s}: in the shape, not in the tree\n", .{e.path});
+            try note(a, problems, e.path, "in the shape, not in the tree");
             continue;
         };
-        if (isRead(e.path, members)) {
-            if (!std.mem.eql(u8, got, want)) try problems.print(a, "{s}: not the tree's bytes\n", .{e.path});
+        if (kindOf(e.path, members) == .read) {
+            if (!std.mem.eql(u8, got, want)) try note(a, problems, e.path, "not the tree's bytes");
         } else if (got.len != 0) {
-            try problems.print(a, "{s}: holds bytes, where cargo reads only its name\n", .{e.path});
+            try note(a, problems, e.path, "holds bytes, where cargo reads only its name");
         }
     }
     var wt = try tree.walk(a);
     defer wt.deinit();
     while (try wt.next()) |e| {
         if (e.kind == .directory) continue;
-        if (!isRead(e.path, members) and !inMember(e.path, members)) continue;
-        shape.access(e.path, .{}) catch try problems.print(a, "{s}: in the tree, not in the shape\n", .{e.path});
+        if (kindOf(e.path, members) == .other) continue;
+        shape.access(e.path, .{}) catch try note(a, problems, e.path, "in the tree, not in the shape");
     }
 }

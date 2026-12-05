@@ -342,20 +342,18 @@ test "the check against the full tree finds a file the tree lacks, other bytes, 
 
 // ---- refusals -------------------------------------------------------------------------------------------------------------------
 
-/// Runs the command with `argv` in the base workspace's scratch directory; gives its status and what it wrote.
-fn refused(a: Allocator, edit: []const File, argv: []const []const u8) !struct { u8, []const u8 } {
+/// Runs the command with `argv` in the base workspace's scratch directory with `edit` applied, and requires its status and message. The
+/// same run is then made with each of its allocations failing in turn (runUnder, below): the refusal's message is built with the
+/// allocator too, and each failure is an out-of-memory error, never another refusal or status.
+fn expectRefused(a: Allocator, edit: []const File, argv: []const []const u8, code: u8, message: []const u8) !void {
     var tmp = try workspace();
     defer tmp.cleanup();
     for (edit) |f| try write(tmp.dir, try std.fmt.allocPrint(a, "ws/{s}", .{f[0]}), f[1]);
     var err = std.ArrayList(u8).empty;
-    const code = try C.run(a, tmp.dir, argv, &err);
-    return .{ code, err.items };
-}
-
-fn expectRefused(a: Allocator, edit: []const File, argv: []const []const u8, code: u8, message: []const u8) !void {
-    const r = try refused(a, edit, argv);
-    try t.expectEqualStrings(message, r[1]);
-    try t.expectEqual(code, r[0]);
+    const got = try C.run(a, tmp.dir, argv, &err);
+    try t.expectEqualStrings(message, err.items);
+    try t.expectEqual(code, got);
+    try t.checkAllAllocationFailures(t.allocator, runUnder, .{ tmp.dir, argv });
 }
 
 test "flags: --out is required, each --file and --member takes two values, anything else is refused with the usage" {

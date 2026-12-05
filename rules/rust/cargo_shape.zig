@@ -146,8 +146,13 @@ fn owner(members: []const Member, path: []const u8) ?struct { *const Member, []c
 /// The workspace paths of the names cargo's target discovery looks at in member `m` that are there.
 fn names(a: Allocator, m: *const Member, members: []const Member, why: *std.ArrayList(u8), out: *std.ArrayList([]const u8)) Error!void {
     const here = struct {
+        /// `parts` joined, added to `list`: every name goes in through here.
+        fn push(al: Allocator, list: *std.ArrayList([]const u8), parts: []const []const u8) Error!void {
+            try list.append(al, try std.mem.concat(al, u8, parts));
+        }
+
         fn add(al: Allocator, mm: *const Member, rest: []const u8, list: *std.ArrayList([]const u8)) Error!void {
-            if (exists(mm.dir, rest)) try list.append(al, try std.mem.concat(al, u8, &.{ mm.path, "/", rest }));
+            if (exists(mm.dir, rest)) try push(al, list, &.{ mm.path, "/", rest });
         }
     };
     for (probed) |f| try here.add(a, m, f, out);
@@ -159,7 +164,7 @@ fn names(a: Allocator, m: *const Member, members: []const Member, why: *std.Arra
             if (e.kind == .directory) {
                 try here.add(a, m, try std.mem.concat(a, u8, &.{ d, "/", e.name, "/main.rs" }), out);
             } else if (std.mem.endsWith(u8, e.name, ".rs")) {
-                try out.append(a, try std.mem.concat(a, u8, &.{ m.path, "/", d, "/", e.name }));
+                try here.push(a, out, &.{ m.path, "/", d, "/", e.name });
             }
         }
     }
@@ -208,6 +213,14 @@ pub fn put(out: std.fs.Dir, path: []const u8, data: []const u8) !void {
 /// Reads the workspace `args` names (paths relative to `cwd`) and writes its shape into `args.out`. A refusal is `error.Refused`, its
 /// message in `why`.
 pub fn shape(a: Allocator, cwd: std.fs.Dir, args: Args, why: *std.ArrayList(u8)) !void {
+    var members = std.ArrayList(Member).empty;
+    const done = shapeOf(a, cwd, args, why, &members);
+    for (members.items) |*m| m.dir.close();
+    return done;
+}
+
+/// `shape`, with the members' directories it opens left in `members` for `shape` to close.
+fn shapeOf(a: Allocator, cwd: std.fs.Dir, args: Args, why: *std.ArrayList(u8), members: *std.ArrayList(Member)) !void {
     var copies = std.ArrayList(struct { []const u8, []const u8 }).empty;
     var root: ?[]const u8 = null;
     for (args.files) |f| {
@@ -221,10 +234,6 @@ pub fn shape(a: Allocator, cwd: std.fs.Dir, args: Args, why: *std.ArrayList(u8))
     const doc = try parse(a, root orelse return say(a, why, error.Refused, "no Cargo.toml at the workspace root (--file Cargo.toml FILE)", .{}), "Cargo.toml", why);
     if (toml.at(doc, &.{"package"}) != null) {
         return say(a, why, error.Refused, "Cargo.toml: the workspace root has a [package], which v0 refuses (docs/contract.md section 9)", .{});
-    }
-    var members = std.ArrayList(Member).empty;
-    defer {
-        for (members.items) |*m| m.dir.close();
     }
     for (args.members) |p| {
         if (!plain(p.path)) return say(a, why, error.Refused, "--member {s}: not a relative path of plain segments below the workspace root", .{p.path});
