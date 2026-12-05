@@ -103,10 +103,12 @@ makes the engine evaluate that package again, and nothing else.
 From the lockfile it takes, for each entry of `packages`: the path key, `name`, `version`, `resolved`,
 `integrity`, `link`, `inBundle`, `optional`, `os`, `cpu`, `libc`, `hasInstallScript`, `bin`, and the entry's
 dependency maps (`dependencies`, `optionalDependencies`, `peerDependencies`). Section 3 says what each one does.
-No other field is read.
+Of the root entry and the members' entries it also takes `devDependencies` and `bundleDependencies`, for the
+agreement check (section 7). No other field is read.
 
 From package.json, and from the package.json of each workspace member, it takes the four dependency maps
-(`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), `workspaces`, and `scripts`.
+(`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), `bundleDependencies` (or
+`bundledDependencies`), `workspaces`, and `scripts`; and from the root's alone, `overrides` (section 7).
 
 ### The pin of a package
 
