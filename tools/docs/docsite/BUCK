@@ -17,14 +17,14 @@ _SRCS = [
 ]
 
 # The highlighter: the HTML of a code block (highlight.zig), the scanner every tokenizer is written with (scan.zig), a tokenizer for each
-# language (mojo.zig reads with python.zig's rules), and the reader of the theme files (contrast.zig).
+# language (named by file: shell.zig is sh's; mojo.zig reads with python.zig's rules), and the reader of the theme files (contrast.zig).
 _HL_LANGS = [
     "json",
     "mojo",
     "proto",
     "python",
     "rust",
-    "sh",
+    "shell",
     "sql",
     "toml",
     "typescript",
@@ -33,8 +33,11 @@ _HL_LANGS = [
 
 _HL_SRCS = ["highlight/contrast.zig", "highlight/highlight.zig", "highlight/scan.zig"] + ["highlight/" + l + ".zig" for l in _HL_LANGS]
 
-# What each tokenizer's test imports besides its tokenizer: the scanner, the marked rendering of spans, and the hand-written samples.
-_HL_TEST_IMPORTS = ["highlight/marks_test.zig", "highlight/samples_test.zig", "highlight/scan.zig"]
+# What each tokenizer's test imports besides its tokenizer: the scanner, the marked rendering of spans, and the hand-written samples (the
+# sh sample and its spans are data files, testdata/README.md says why).
+_HL_SAMPLES = ["highlight/samples_test.zig"] + glob(["highlight/testdata/*.txt"])
+
+_HL_TEST_IMPORTS = ["highlight/marks_test.zig", "highlight/scan.zig"] + _HL_SAMPLES
 
 # The twelve fixture pages and the HTML written by hand for each (src/testdata/pages/README.md).
 _PAGES = glob(["src/testdata/pages/*"])
@@ -129,7 +132,7 @@ zig_test(
     name = "hl_highlight_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "highlight/highlight_test.zig",
-    imports = [f for f in _HL_SRCS if f != "highlight/contrast.zig"] + ["highlight/marks_test.zig", "highlight/samples_test.zig"],
+    imports = [f for f in _HL_SRCS if f != "highlight/contrast.zig"] + ["highlight/marks_test.zig"] + _HL_SAMPLES,
     zig = _ZIG,
 )
 

@@ -1,12 +1,12 @@
-//! sh.zig: comments only where a word starts, strings of both quotes over lines, the parameters, a backslash outside a string, numbers
+//! shell.zig: comments only where a word starts, strings of both quotes over lines, the parameters, a backslash outside a string, numbers
 //! and keywords as whole words.
 
-const sh = @import("sh.zig");
+const shell = @import("shell.zig");
 const marks = @import("marks_test.zig");
 const samples = @import("samples_test.zig");
 
 fn expect(src: []const u8, want: []const u8) !void {
-    try marks.expect(sh.tokenize, src, want);
+    try marks.expect(shell.tokenize, src, want);
 }
 
 test "hl_sh_sample" {

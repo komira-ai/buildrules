@@ -290,7 +290,7 @@ each token in a `<span class="hl-KIND">`. The language is the first word of the 
 | `toml`, `json`, `python`, `rust`, `zig`, `mojo`, `sql`, `proto`, `typescript` | the language of that name |
 
 Any other info string, or none, gives the escaped text with no span. Each language has a tokenizer of its own, a file of plain Zig with no
-regular expression (`highlight/<language>.zig`; mojo.zig reads with python.zig's rules and Mojo's words), written with the scanner of
+regular expression (`highlight/<language>.zig`, sh's being `shell.zig`; mojo.zig reads with python.zig's rules and Mojo's words), written with the scanner of
 `highlight/scan.zig`. The kinds of span:
 
 | class | what |

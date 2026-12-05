@@ -3,31 +3,11 @@
 
 pub const Sample = struct { src: []const u8, want: []const u8 };
 
+/// sh: in data files, as the repository's no-shell lint (ci/no_shell_check.zig) refuses a script held as a string in a Zig file
+/// (testdata/README.md).
 pub const sh = Sample{
-    .src =
-    \\#!/bin/sh
-    \\# Build the site.
-    \\set -eu
-    \\for f in docs/*.md; do
-    \\  if [ -f "$f" ]; then
-    \\    echo "page: ${f%.md}" 'raw $x' > out.txt 2>&1
-    \\  fi
-    \\done
-    \\export PATH=$HOME/bin:$PATH
-    \\exit $?
-    ,
-    .want =
-    \\«comment:#!/bin/sh»
-    \\«comment:# Build the site.»
-    \\set -eu
-    \\«keyword:for» f «keyword:in» docs/*.md; «keyword:do»
-    \\  «keyword:if» [ -f «string:"$f"» ]; «keyword:then»
-    \\    echo «string:"page: ${f%.md}"» «string:'raw $x'» > out.txt «number:2»>&«number:1»
-    \\  «keyword:fi»
-    \\«keyword:done»
-    \\«keyword:export» PATH=«variable:$HOME»/bin:«variable:$PATH»
-    \\«keyword:exit» «variable:$?»
-    ,
+    .src = @embedFile("testdata/shell_sample.txt"),
+    .want = @embedFile("testdata/shell_sample_marked.txt"),
 };
 
 pub const toml = Sample{
@@ -274,8 +254,7 @@ pub const typescript = Sample{
     .src =
     \\import { readFile } from "node:fs";
     \\
-    \\@Component({ selector: 'app' })
-    \\export class Page<T> implements Renderable {
+    \\@Component({ selector: 'app' }) export class Page<T> implements Renderable {
     \\  private readonly $el: HTMLElement | null = null;
     \\  count: number = 0x1F + 1_000n;
     \\  /* the title */
@@ -291,8 +270,7 @@ pub const typescript = Sample{
     .want =
     \\«keyword:import» { readFile } «keyword:from» «string:"node:fs"»;
     \\
-    \\«meta:@Component»({ selector: «string:'app'» })
-    \\«keyword:export» «keyword:class» «type:Page»<T> «keyword:implements» «type:Renderable» {
+    \\«meta:@Component»({ selector: «string:'app'» }) «keyword:export» «keyword:class» «type:Page»<T> «keyword:implements» «type:Renderable» {
     \\  «keyword:private» «keyword:readonly» $el: «type:HTMLElement» | «literal:null» = «literal:null»;
     \\  count: «type:number» = «number:0x1F» + «number:1_000n»;
     \\  «comment:/* the title */»

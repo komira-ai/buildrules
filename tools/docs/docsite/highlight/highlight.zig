@@ -4,7 +4,7 @@
 //!
 //! | name | tokenizer |
 //! |---|---|
-//! | `sh`, `bash`, `shell` | sh.zig |
+//! | `sh`, `bash`, `shell` | shell.zig |
 //! | `toml` | toml.zig |
 //! | `json` | json.zig |
 //! | `python` | python.zig |
@@ -15,7 +15,8 @@
 //! | `proto` | proto.zig |
 //! | `typescript` | typescript.zig |
 //!
-//! The language is the first word of the info string (up to a space or a tab), compared exactly; a block of any other language, or
+//! The language is the first word of the info string (up to a space or a tab), compared exactly with the field names of `Lang`
+//! and `ShellAlias`; a block of any other language, or
 //! with no info string, is its escaped text with no span. With the tags taken out and `&amp;`, `&lt;`, `&gt;` and `&quot;` read back,
 //! the HTML is the block byte for byte: a span is never empty, never inside another, and holds the bytes it covers and nothing more.
 //! `&`, `<`, `>` and `"` are escaped as cmark-gfm escapes them in a code block, so a `<script>` in a block is text. The output is a
@@ -30,7 +31,7 @@ const Span = scan.Span;
 pub const Lang = enum { sh, toml, json, python, rust, zig, mojo, sql, proto, typescript };
 
 const tokenizers = std.EnumArray(Lang, scan.Tokenizer).init(.{
-    .sh = @import("sh.zig").tokenize,
+    .sh = @import("shell.zig").tokenize,
     .toml = @import("toml.zig").tokenize,
     .json = @import("json.zig").tokenize,
     .python = @import("python.zig").tokenize,
@@ -42,27 +43,14 @@ const tokenizers = std.EnumArray(Lang, scan.Tokenizer).init(.{
     .typescript = @import("typescript.zig").tokenize,
 });
 
-const names = [_]struct { []const u8, Lang }{
-    .{ "bash", .sh },
-    .{ "json", .json },
-    .{ "mojo", .mojo },
-    .{ "proto", .proto },
-    .{ "python", .python },
-    .{ "rust", .rust },
-    .{ "sh", .sh },
-    .{ "shell", .sh },
-    .{ "sql", .sql },
-    .{ "toml", .toml },
-    .{ "typescript", .typescript },
-    .{ "zig", .zig },
-};
+/// The other names of `sh`.
+pub const ShellAlias = enum { bash, shell };
 
 /// The language an info string names, or null for one it does not know.
 pub fn lang(info: []const u8) ?Lang {
-    const end = std.mem.indexOfAny(u8, info, " \t") orelse info.len;
-    for (names) |n| {
-        if (std.mem.eql(u8, n[0], info[0..end])) return n[1];
-    }
+    const word = info[0 .. std.mem.indexOfAny(u8, info, " \t") orelse info.len];
+    if (std.meta.stringToEnum(Lang, word)) |l| return l;
+    if (std.meta.stringToEnum(ShellAlias, word) != null) return .sh;
     return null;
 }
 

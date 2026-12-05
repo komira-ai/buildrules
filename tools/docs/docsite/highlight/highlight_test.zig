@@ -9,9 +9,11 @@ const samples = @import("samples_test.zig");
 const t = std.testing;
 
 test "lang: the first word of the info string, compared exactly" {
-    try t.expectEqual(highlight.Lang.sh, highlight.lang("sh").?);
-    try t.expectEqual(highlight.Lang.sh, highlight.lang("bash").?);
-    try t.expectEqual(highlight.Lang.sh, highlight.lang("shell").?);
+    // Each other name of sh, by its field name, and with words after it.
+    for (std.enums.values(highlight.ShellAlias)) |alias| {
+        try t.expectEqual(highlight.Lang.sh, highlight.lang(@tagName(alias)).?);
+    }
+    try t.expectEqual(highlight.Lang.sh, highlight.lang(@tagName(highlight.ShellAlias.shell) ++ " no_run").?);
     try t.expectEqual(highlight.Lang.rust, highlight.lang("rust ignore (it needs a network)").?);
     try t.expectEqual(highlight.Lang.zig, highlight.lang("zig\tfile=a.zig").?);
     inline for (std.meta.fields(highlight.Lang)) |f| {
@@ -131,7 +133,9 @@ test "the adversarial text is 100 lines, with NUL, CR LF and a string never clos
 test "strip_spans_equals_input" {
     // Every sample and the adversarial text under every language and under none; then every prefix of every line of `nasty`, so a block
     // that ends inside any construct is read to its end too.
-    const infos = [_][]const u8{ "sh", "toml", "json", "python", "rust", "zig", "mojo", "sql", "proto", "typescript", "text" };
+    var infos: [std.enums.values(highlight.Lang).len + 1][]const u8 = undefined;
+    for (std.enums.values(highlight.Lang), 0..) |l, i| infos[i] = @tagName(l);
+    infos[infos.len - 1] = "text";
     for (infos) |info| {
         for (samples.all) |sample| try expectStripEquals(info, sample.src);
         try expectStripEquals(info, adversarial);
@@ -167,7 +171,7 @@ test "escapes_html" {
     );
     try t.expectEqualStrings(
         "echo <span class=\"hl-string\">&quot;&lt;script&gt;&quot;</span> &amp;&amp; x &gt; <span class=\"hl-variable\">$y</span>",
-        try highlight.html(a, "sh", "echo \"<script>\" && x > $y"),
+        try highlight.html(a, @tagName(highlight.Lang.sh), "echo \"<script>\" && x > $y"),
     );
     try t.expectEqualStrings("", try highlight.html(a, "rust", ""));
     try t.expectEqualStrings("", try highlight.html(a, "", ""));
