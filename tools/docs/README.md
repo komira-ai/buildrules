@@ -289,7 +289,8 @@ on docblocks' corpus.
     protodoc catalog
 
 The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
-root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc has no `.proto` parser.
+root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes,
+which the `proto_descriptors` rule (`rules/docs/README.md`) runs and keeps; protodoc has no `.proto` parser.
 
 - `src/wire.zig` reads the protobuf wire format with every bound checked: a varint of more than 10 bytes, a length or fixed value past the
   end of its message, a field number of 0 or above 2^29 - 1, a group wire type, and a message nested more than 32 deep are refused, each
