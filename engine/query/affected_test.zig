@@ -389,7 +389,9 @@ test "affected_deleted: a path the tree does not hold marks every target of the 
     try expectAnswer(&ms, tmp.dir, &.{ "--paths", "lib/old.c" }, base_waves, &.{"`lib/old.c` is not in the tree: every target of package `root//lib` is marked"});
     // deep/sub is no package: deep is the nearest above.
     try expectAnswer(&ms, tmp.dir, &.{ "--paths", "deep/sub/gone.txt" }, "0 root//deep:d filegroup\n", &.{"`deep/sub/gone.txt` is not in the tree: every target of package `root//deep` is marked"});
-    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "nowhere/x.c" }, "", &.{"`nowhere/x.c` is not in the tree and no package of trunk 1 holds it"});
+    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "nowhere/x.c" }, "", &.{"`nowhere/x.c` is not in the tree and no package of trunk 1 with targets holds it"});
+    // `empty` has no targets: nothing above it has any either.
+    try expectAnswer(&ms, tmp.dir, &.{ "--paths", "empty/gone.c" }, "", &.{"`empty/gone.c` is not in the tree and no package of trunk 1 with targets holds it"});
     // A deleted build file: every target its package had.
     try expectAnswer(&ms, tmp.dir, &.{ "--paths", "tool/BUCK" }, "0 root//tool:gen genrule\n", &.{"build file `tool/BUCK` is not in the tree: every target its package has at trunk 1 is marked"});
 }
@@ -445,7 +447,7 @@ test "affected_cycle: a dependency cycle among the affected targets is refused, 
     try expectRun(&ms, null, &.{ "--paths", "cyc/TARGETS" }, command.exit_fail, "", "buildrules: affected: graph error\na dependency cycle among the affected targets leaves no order for `root//cyc:x`, `root//cyc:y`\n");
 }
 
-test "affected_paths: each path counts once, whatever its order or repeats; the notes follow the paths in order" {
+test "affected_paths: each path counts once, whatever its order or repeats; the notes follow the paths sorted bytewise" {
     var ms: kit.MemStore = .{};
     defer ms.deinit();
     try standard(&ms);
@@ -502,11 +504,12 @@ test "affected_usage: the paths come after --paths, each from the root of the re
     try t.expect(std.mem.endsWith(u8, r.err.written(), command.usage_text));
 }
 
-test "affected_loads_table: a table `loads` at another version is refused by name; a row that does not decode, or names no file of a cell, fails" {
+test "affected_loads_table: a table `loads` at another version is refused by name for a rule file, and not read for other paths; a row that does not decode, or names no file of a cell, fails" {
     var v2: kit.MemStore = .{};
     defer v2.deinit();
     try populate(&v2, &packages, 2, &loads);
-    try expectRun(&v2, null, &.{ "--paths", "lib/base.c" }, command.exit_fail, "", "buildrules: affected: graph error\nthe graph at trunk 1 has table `loads` at version 2, which this reader does not read\n");
+    try expectRun(&v2, null, &.{ "--paths", "rules/inner.bzl" }, command.exit_fail, "", "buildrules: affected: graph error\nthe graph at trunk 1 has table `loads` at version 2, which this reader does not read\n");
+    try expectAnswer(&v2, null, &.{ "--paths", "lib/base.c" }, base_waves, &.{});
 
     var bad: kit.MemStore = .{};
     defer bad.deinit();
@@ -617,7 +620,7 @@ test "affected_oom: an allocation failing at each point, parsing, marking, walki
         \\
     , loads_line ++
         "buildrules: affected: note: `lib/old.c` is not in the tree: every target of package `root//lib` is marked\n" ++
-        "buildrules: affected: note: `nowhere/x.c` is not in the tree and no package of trunk 1 holds it\n");
+        "buildrules: affected: note: `nowhere/x.c` is not in the tree and no package of trunk 1 with targets holds it\n");
     try expectEveryAllocationFails(&ms, null, &.{ "--paths", "lib/README.md", "app/main.c", "--json" },
         \\{
         \\  "trunk": 1,

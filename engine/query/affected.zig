@@ -5,8 +5,10 @@
 //!    - the build file of a package of the trunk marks every target of the package;
 //!    - a rule file (a `.bzl` file) marks every target of each package whose build file loads it, directly or through other rule files,
 //!      read from table `loads` (graphstore/docs/build-graph-tables.md). A graph whose manifest does not list `loads` records no loads: the
-//!      answer says so (`RuleFiles.unrecorded`) and a note names the rule file, which then marks only what the two rules below mark;
-//!    - a path the tree does not hold (a deleted file) marks every target of the nearest package above it, whose globs may have matched it;
+//!      answer says so (`RuleFiles.unrecorded`) and a note names the rule file, which then marks only what the two rules below mark. A
+//!      `loads` table at a version other than 1 is refused when a rule file is edited, and not read otherwise;
+//!    - a path the tree does not hold (a deleted file) marks every target of the nearest package with targets above it, whose globs may
+//!      have matched it;
 //!    - any other path marks its owners: the targets of its package whose sources hold it, as `owner()` answers.
 //!    An edit that marks no target adds a note saying why.
 //! 2. Every target that depends on a marked one, directly or not: one scan of `edges_rev` for each target reached.
@@ -67,8 +69,8 @@ pub const Answer = struct {
 const Set = std.StringArrayHashMapUnmanaged(Label);
 
 /// The answer for `edits` on the graph `s`. Every allocation is from `a`, meant to be an arena. A read that fails, a `loads` table at a
-/// version other than 1, a `needed_for` the graph does not hold and a dependency cycle among the affected targets fill `failure` and answer
-/// `error.QueryFailed`.
+/// version other than 1 when a rule file is edited, a `needed_for` the graph does not hold and a dependency cycle among the affected
+/// targets fill `failure` and answer `error.QueryFailed`.
 pub fn affected(a: Allocator, s: *Stored, edits: []const Edit, needed_for: ?Label, failure: *Failure) Error!Answer {
     var m: Marker = .{
         .a = a,
@@ -76,19 +78,12 @@ pub fn affected(a: Allocator, s: *Stored, edits: []const Edit, needed_for: ?Labe
         .view = s.view(),
         .failure = failure,
         .trunk = try std.fmt.allocPrint(a, "{d}", .{s.trunk()}),
-        .rule_files = try ruleFiles(a, s, failure),
+        .rule_files = if (s.loadsVersion() == null) .unrecorded else .loads,
     };
     for (try sorted(a, edits)) |e| try m.mark(e);
     var kept = try closure(a, m.view, &m.marked, failure);
     if (needed_for) |x| kept = try needed(&m, &kept, x);
     return .{ .trunk = s.trunk(), .rule_files = m.rule_files, .waves = try waves(a, m.view, &kept, failure), .notes = m.notes.items };
-}
-
-fn ruleFiles(a: Allocator, s: *const Stored, failure: *Failure) Error!RuleFiles {
-    const v = s.loadsVersion() orelse return .unrecorded;
-    if (v == 1) return .loads;
-    const message = try std.fmt.allocPrint(a, "the graph at trunk {d} has table `loads` at version {d}, which this reader does not read", .{ s.trunk(), v });
-    return graph.fail(a, failure, .graph, &.{message});
 }
 
 /// `edits` sorted by path, each path once (the first given of the same path is kept).
@@ -169,6 +164,11 @@ const Marker = struct {
             try m.note(&.{ "rule file `", path, "`: the graph at trunk ", m.trunk, " records no loads (its manifest lists no table `loads`), so the packages that load it are not marked" });
             return 0;
         }
+        const v = m.s.loadsVersion().?;
+        if (v != 1) {
+            const message = try std.fmt.allocPrint(m.a, "the graph at trunk {s} has table `loads` at version {d}, which this reader does not read", .{ m.trunk, v });
+            return graph.fail(m.a, m.failure, .graph, &.{message});
+        }
         var rules: std.StringArrayHashMapUnmanaged(CellPath) = .empty;
         try rules.put(m.a, try cp.text(m.a), cp);
         var builds: std.StringArrayHashMapUnmanaged(void) = .empty;
@@ -190,18 +190,19 @@ const Marker = struct {
         return found;
     }
 
-    /// Marks every target of the nearest package above the path `cp`, which the tree does not hold, and answers how many.
+    /// Marks every target of the nearest package with targets above the path `cp`, which the tree does not hold, and answers how many.
     fn deleted(m: *Marker, path: []const u8, cp: CellPath) Error!usize {
         var dir = cp;
         while (true) {
             dir = dirOf(dir);
-            if (try m.s.packageTargets(m.a, dir, m.failure)) |targets| {
+            // A package with no targets holds no glob that could have matched the path: the one above it may.
+            if (try m.s.packageTargets(m.a, dir, m.failure)) |targets| if (targets.len > 0) {
                 try m.note(&.{ "`", path, "` is not in the tree: every target of package `", try dir.text(m.a), "` is marked" });
                 return m.add(targets);
             }
             if (dir.path.len == 0) break;
         }
-        try m.note(&.{ "`", path, "` is not in the tree and no package of trunk ", m.trunk, " holds it" });
+        try m.note(&.{ "`", path, "` is not in the tree and no package of trunk ", m.trunk, " with targets holds it" });
         return 0;
     }
 };
