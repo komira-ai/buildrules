@@ -6,10 +6,10 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 
 | tool | what it does | where it lives |
 |---|---|---|
-| cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. | `tools/docs/cli_reference/` |
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; `examples` and `digest` are what the doc_examples rules (rules/docs) run; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG. Planned: renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` |
-| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
+| cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
 
@@ -59,7 +59,9 @@ as one kind of program does, good or bad.
 
 Its verbs: `manifest` (below); `examples` and `digest` (below), which the doc_examples rules run (rules/docs/README.md); `links` and
 `run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`, which writes a report of one fixed
-refusal and exits 1 and exists for the tool's own tests.
+refusal and exits 1 and exists for the tool's own tests. `selftest-pass --report FILE` writes the report of no refusal,
+`{"refusals":[]}`, and exits 0; it exists for the same tests and for `docs_check` (rules/docs/defs.bzl), which runs it to show that the
+docblocks a repository pins runs where the build's actions run.
 
 The fence reader `run` is to use is in place, though no verb calls it yet. `src/fence.zig` finds the fenced code blocks of a page as a
 CommonMark reader does, in list items and quotes too, each with the page line of its opening fence. `src/info.zig` reads an info string:
@@ -431,3 +433,13 @@ fixture is validated against the pinned meta-schema of `https://json-schema.org/
 documents as that address serves them, each held to its sha256 by a test; `LICENSE-json-schema-spec` beside them is their licence) by the
 validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
 and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.
+
+## In a release
+
+Every release ships each docs tool that is a program as one static executable per release target, `buildrules-docs-<tool>-<version>-<target>`,
+and a pins file, `buildrules-docs-<version>.pins.toml`, that states the sha256 and size of each (RELEASING.md, "The docs tools"). The tools a
+release ships are listed in `release.bzl` (the executables `//cli:release_binaries` puts beside the command line) and in the release tool's set
+(tools/release/docs.zig). A tool ships once it is a program: its row in the table above names its directory, without "(not added yet)"
+(nothing there), "(no program yet)" (a library so far) or "(not in a release yet)" (a program not built for every release target yet:
+docsite, whose cmark-gfm is built for one target). `//tools/docs:release_set_lists_every_docs_tool` is red when such a tool is missing
+from either list, or from the directory of any release target, and when either holds a tool that is not one. tests/docs_consumer is a repository with such a pins file that builds its docs check with this commit's docblocks, the bytes its pins file states.
