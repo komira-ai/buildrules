@@ -1,17 +1,24 @@
-//! render.zig: the HTML of a page is cmark-gfm's, with GFM's extensions and footnotes on, raw HTML passed through, and an id on each
-//! heading by GitHub's rule.
+//! render.zig: the HTML of a page is cmark-gfm's, with GFM's extensions and footnotes on, raw HTML passed through, an id on each
+//! heading by GitHub's rule, and each diagram block its figure.
 //!
 //! The expected HTML of each page of testdata/pages is written by hand (testdata/pages/README.md says how each was checked); no tool
 //! writes or updates it.
 
 const std = @import("std");
+const cmark = @import("cmark");
 const render = @import("render.zig");
 const t = std.testing;
 
 fn expectHtml(page: []const u8, want: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    try t.expectEqualStrings(want, try render.html(arena.allocator(), page));
+    switch (try render.html(arena.allocator(), "p.md", page)) {
+        .html => |got| try t.expectEqualStrings(want, got),
+        .refused => |why| {
+            std.debug.print("refused: {s}\n", .{why});
+            return error.Refused;
+        },
+    }
 }
 
 const pages = [_][]const u8{
@@ -98,16 +105,68 @@ test "every allocation that fails is returned as OutOfMemory" {
         @embedFile("testdata/pages/10_headings.md"),
         @embedFile("testdata/pages/07_footnotes.md"),
         "text\n",
+        diagram_page,
+        "```diagram\nnode c 0 0 \"C\" \"c\"\n```\n",
     }) |page| {
         var n: usize = 0;
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (render.html(failing.allocator(), page)) |_| {
+            if (render.html(failing.allocator(), "p.md", page)) |_| {
                 try t.expect(!failing.has_induced_failure);
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);
         }
     }
+}
+
+/// A page with a heading and a diagram: the block of the tierstore site's example directory-as-bucket.
+const diagram_block = @embedFile("testdata/diagrams/directory-as-bucket.diagram");
+const diagram_page = "# Example\n\n```diagram\n" ++ diagram_block ++ "```\n\nAfter.\n";
+
+test "a diagram block is its figure, where the block was" {
+    // The figure is a raw HTML block of diagram.zig's picture: the heading before it keeps its id, the paragraph after it is a paragraph.
+    try expectHtml(diagram_page, "<h1 id=\"example\">Example</h1>\n" ++ @embedFile("testdata/diagrams/directory-as-bucket.html") ++
+        "\n<p>After.</p>\n");
+    // The language is the first word of the info string, up to a space, a tab or `{`; `diagrams`, an indented block and a block of
+    // another language stay code.
+    const small = "alt: A.\nnode a 0 0 \"A\" \"a\"\n";
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "diagram title", "diagram\tx", "diagram{x}" }) |info| {
+        const page = try std.mem.concat(arena.allocator(), u8, &.{ "```", info, "\n", small, "```\n" });
+        const got = (try render.html(arena.allocator(), "p.md", page)).html;
+        try t.expect(std.mem.startsWith(u8, got, "<figure class=\"diagram\">\n"));
+    }
+    try expectHtml("```diagrams\n" ++ small ++ "```\n", "<pre><code class=\"language-diagrams\">alt: A.\nnode a 0 0 &quot;A&quot; &quot;a&quot;\n" ++
+        "</code></pre>\n");
+    try expectHtml("```sh title\nmake\n```\n\n    diagram\n", "<pre><code class=\"language-sh\">make\n</code></pre>\n" ++
+        "<pre><code>diagram\n</code></pre>\n");
+}
+
+test "diagram_text_for_raw_twin" {
+    // The raw copy of a page is its Markdown, which docsite does not change: GitHub's view of it (cmark-gfm on the same bytes, with no
+    // diagram step) shows the block as its text, word for word, in a code block of language diagram, while docsite's HTML has the figure.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const doc = render.parse(diagram_page);
+    defer doc.deinit();
+    const github = cmark.cmark_render_html(doc.root, render.options, cmark.cmark_parser_get_syntax_extensions(doc.parser));
+    defer doc.mem.free(@ptrCast(github));
+    const shown = try std.mem.replaceOwned(u8, arena.allocator(), diagram_block, "\"", "&quot;");
+    try t.expectEqualStrings(try std.mem.concat(arena.allocator(), u8, &.{
+        "<h1>Example</h1>\n<pre><code class=\"language-diagram\">", shown, "</code></pre>\n<p>After.</p>\n",
+    }), std.mem.span(github));
+    const site = (try render.html(arena.allocator(), "p.md", diagram_page)).html;
+    try t.expect(std.mem.indexOf(u8, site, "language-diagram") == null);
+    try t.expect(std.mem.indexOf(u8, site, "<figcaption>Clients send S3 requests to tierstore.") != null);
+}
+
+test "a diagram that cannot be drawn refuses the page, named" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    // The first block draws; the second has no alt line.
+    const page = "```diagram\n" ++ diagram_block ++ "```\n\n```diagram\nnode c 0 0 \"C\" \"c\"\n```\n";
+    try t.expectEqualStrings("diagram: docs/a.md: no alt line", (try render.html(arena.allocator(), "docs/a.md", page)).refused);
 }
