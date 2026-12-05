@@ -5,7 +5,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
 load(":cases.bzl", "every_mode", "mod")
-load("//rules/zig:checks.bzl", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
+load("//rules/zig:checks.bzl", "check_c_lib_target", "check_exe_target", "check_exec_tool_name", "check_module_name", "check_optimize", "check_same_tests", "check_target_triple", "check_unique_dep_names", "check_unique_imports", "zig_closure")
 
 _ALL = []
 
@@ -93,6 +93,15 @@ _ALL.append(refuses("zig_exe_with_other_tests_is_refused", check_same_tests, [_W
 
 # A program with no tests at all would pass for a copy of any program that also has none.
 _ALL.append(refuses("zig_exe_with_no_tests_at_all_is_refused", check_same_tests, [_WHO, "//cli:tool_arm", [], "//cli:tool", []], ["an empty list is refused too"]))
+
+# ---- zig_c_library: a C library is linked only by a compile for its own target ------------------------------------------------------------------
+
+_ALL.append(accepts("zig_c_lib_of_the_compiles_target_is_accepted", check_c_lib_target, [_WHO, "//third_party/c:lib", "x86_64-linux-musl", "x86_64-linux-musl"]))
+
+# Objects compiled against glibc's headers in a musl program call functions musl does not have (or link and call the wrong ones).
+_ALL.append(refuses("zig_c_lib_of_another_libc_is_refused", check_c_lib_target, [_WHO, "//third_party/c:lib", "x86_64-linux-gnu.2.34", "x86_64-linux-musl"], ["//app:tool: the C library //third_party/c:lib is compiled for \"x86_64-linux-gnu.2.34\", not \"x86_64-linux-musl\"", "give the zig_c_library the target of what links it"]))
+
+_ALL.append(refuses("zig_c_lib_of_another_cpu_is_refused", check_c_lib_target, [_WHO, "//third_party/c:lib", "aarch64-linux-musl", "x86_64-linux-musl"], ["is compiled for \"aarch64-linux-musl\", not \"x86_64-linux-musl\""]))
 
 # Every refusal of this package, for //ci:refusals.
 group(name = "all", deps = _ALL, visibility = ["PUBLIC"])

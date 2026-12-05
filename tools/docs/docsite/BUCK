@@ -1,0 +1,126 @@
+# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verb `render`: a Markdown page as
+# the HTML of its body, by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark), with every
+# GFM extension and footnotes on, raw HTML passed through, and an id on each heading by GitHub's rule (src/render.zig, src/slug.zig).
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "src/cli.zig",
+    "src/render.zig",
+    "src/slug.zig",
+]
+
+# The twelve fixture pages and the HTML written by hand for each (src/testdata/pages/README.md).
+_PAGES = glob(["src/testdata/pages/*"])
+
+# cmark-gfm's C interface, declared by hand, and the static archive it is the interface of: whatever imports the module links the archive.
+zig_module(
+    name = "cmark",
+    src = "src/cmark.zig",
+    c_libs = ["//third_party/cmark-gfm:cmark-gfm"],
+)
+
+# The library linked is the pinned cmark-gfm 0.29.0.gfm.14; the options, node types, events and fence accessors as the library acts on them, and a
+# raw HTML block made by hand.
+zig_test(
+    name = "cmark_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cmark_test.zig",
+    deps = [":cmark"],
+    zig = _ZIG,
+)
+
+# GitHub's rule for the id of a heading, its repeats and its boundaries, and every allocation failing.
+zig_test(
+    name = "slug_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/slug_test.zig",
+    imports = ["src/slug.zig"],
+    zig = _ZIG,
+)
+
+# html_equals_cmark_gfm_for_12_pages, heading_ids_repeat_suffix, raw_html_comment_passthrough, the text of a heading, the extensions
+# attached, and every allocation failing.
+zig_test(
+    name = "render_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/render_test.zig",
+    imports = ["src/render.zig", "src/slug.zig"] + _PAGES,
+    deps = [":cmark"],
+    zig = _ZIG,
+)
+
+# The flag grammar and its refusals, the page written, the tree named from --docs, the files that cannot be read or written, and every
+# allocation failing on every path.
+zig_test(
+    name = "cli_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_test.zig",
+    imports = _SRCS,
+    deps = [":cmark"],
+    zig = _ZIG,
+)
+
+# fences_equal_cmark_gfm_code_blocks: the fence reader of docblocks against the tree cmark-gfm parses for the site, over docblocks' corpus
+# and the pages above, and a page the two disagree on.
+zig_test(
+    name = "fences_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fences_cmark_test.zig",
+    imports = ["src/render.zig", "src/slug.zig"] + _PAGES,
+    deps = [
+        ":cmark",
+        "//tools/docs/docblocks:fence",
+    ],
+    data = {"corpus": "//tools/docs/docblocks:corpus"},
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "docsite",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    deps = [":cmark"],
+    zig = _ZIG,
+    unit_tests = [
+        ":cli_unit",
+        ":cmark_unit",
+        ":fences_unit",
+        ":render_unit",
+        ":slug_unit",
+        "buildrules//rules/pins:zig_next_version",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+# The built program end to end: render_is_order_independent, render_is_path_independent, and exit 2 for an unknown verb and a page it
+# cannot read.
+zig_test(
+    name = "docsite_driver",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main_test.zig",
+    exec_tools = {"DOCSITE": ":docsite"},
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+# The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
+# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docsite_driver runs it. src/cmark.zig holds
+# declarations only.
+zig_coverage(
+    test_targets = [
+        ":cli_unit",
+        ":cmark_unit",
+        ":fences_unit",
+        ":render_unit",
+        ":slug_unit",
+    ],
+    expect = ["tools/docs/docsite/" + f for f in _SRCS],
+)
+
+scrub_files()

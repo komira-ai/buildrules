@@ -2,7 +2,8 @@
 //! //tools/docs:release_set_lists_every_docs_tool: every docs tool that is a program ships in the release, for every release target.
 //!
 //! A docs tool ships when it is a program: the first table of tools/docs/README.md names it in a row whose last cell is its directory,
-//! `tools/docs/<tool>/` (a planned tool's row says "(not added yet)" after it, a tool that is a library so far "(no program yet)"). Three lists
+//! `tools/docs/<tool>/` (a planned tool's row says "(not added yet)" after it, a tool that is a library so far "(no program yet)", and a
+//! program that is not built for every release target yet "(not in a release yet)"). Three lists
 //! must then name the same tools: those rows, the release tool's set (`docs.tools`,
 //! tools/release/docs.zig, what `release package-docs` packages and the release checks), and the tools //cli:release_binaries holds beside
 //! `buildrules` in the directory of each release target (tools/docs/release.bzl, `DOCS_TOOLS`). Each file there must also have the file header
@@ -13,8 +14,9 @@ const binhdr = @import("binhdr");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
-/// The marks after a directory that say the tool is not a program yet: nothing is there, or a library alone.
-const not_programs = [_][]const u8{ "(not added yet)", "(no program yet)" };
+/// The marks after a directory that say the tool does not ship: nothing is there, a library alone, or a program not built for every release
+/// target yet.
+const not_programs = [_][]const u8{ "(not added yet)", "(no program yet)", "(not in a release yet)" };
 const prefix = "`tools/docs/";
 
 /// Why a README row cannot be read, or which tools its table says exist, in the order of the table.
@@ -131,8 +133,9 @@ const table =
     \\| tool | what it does | where it lives |
     \\|---|---|---|
     \\| docblocks | checks | `tools/docs/docblocks/` |
-    \\| docsite | Planned: the site. | `tools/docs/docsite/` (not added yet) |
+    \\| docsite | Now: a program. | `tools/docs/docsite/` (not in a release yet) |
     \\| protodoc | Now: a library. | `tools/docs/protodoc/` (no program yet) |
+    \\| protomcp | Planned: the MCP server. | `tools/docs/protomcp/` (not added yet) |
     \\
     \\| code | refused |
     \\|---|---|
@@ -140,7 +143,7 @@ const table =
     \\
 ;
 
-test "readmeTools: a program's row is a tool; a planned row, a library's row and a later table are not; the header and separator are skipped" {
+test "readmeTools: a program's row is a tool; a planned row, a library's row, a program not in a release yet and a later table are not; the header and separator are skipped" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const got = try readmeTools(arena.allocator(), table);

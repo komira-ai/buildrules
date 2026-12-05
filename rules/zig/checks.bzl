@@ -56,7 +56,7 @@ def zig_closure(where, deps, refuse = fail):
     out = []
     labels = {}
     for dep in deps:
-        for e in [struct(name = dep.name, label = dep.label, root = dep.root, inputs = dep.inputs, deps = dep.deps)] + dep.closure:
+        for e in [struct(name = dep.name, label = dep.label, root = dep.root, inputs = dep.inputs, deps = dep.deps, links = dep.links)] + dep.closure:
             if e.name in labels:
                 if labels[e.name] != e.label:
                     refuse("{}: two different modules are imported as \"{}\": {} and {} (a zig_module's import name is its target name)".format(where, e.name, labels[e.name], e.label))
@@ -64,6 +64,12 @@ def zig_closure(where, deps, refuse = fail):
             labels[e.name] = e.label
             out.append(e)
     return out
+
+def check_c_lib_target(who, lib, lib_target, target, refuse = fail):
+    """A C library (`zig_c_library`) a compile links through a module's `c_libs` was compiled for the compile's own zig target: objects of
+    another target, or of another libc, do not link (or link and call the wrong libc)."""
+    if lib_target != target:
+        refuse("{}: the C library {} is compiled for {}, not {}: give the zig_c_library the target of what links it".format(who, lib, repr(lib_target), repr(target)))
 
 def check_exe_target(who, exe, got, expect, refuse = fail):
     """The executable `exe` is built for the zig target triple `expect`."""

@@ -409,7 +409,7 @@ same fact in git's terms.
 ## The docs tools
 
 The programs under `tools/docs/<tool>/` that `tools/docs/README.md` lists as programs are part of every release. The set is `docs.tools` in `tools/release/docs.zig`, and the test
-`release_set_lists_every_docs_tool` is red when a tool that `tools/docs/README.md` lists as a program (its row names its directory, not "(not added yet)" or "(no program yet)") is missing from it or from `//cli:release_binaries`, or either holds a tool that is not one. A release holds, for each tool of the set:
+`release_set_lists_every_docs_tool` is red when a tool that `tools/docs/README.md` lists as a program (its row names its directory, not "(not added yet)", "(no program yet)" or "(not in a release yet)") is missing from it or from `//cli:release_binaries`, or either holds a tool that is not one. A release holds, for each tool of the set:
 
 - `buildrules-docs-<tool>-<version>-<target>` for each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`, e.g. `buildrules-docs-docblocks-0.0.94-linux-aarch64`: the tool as a bare static executable, with no archive and
   no suffix, so that a consumer downloads it as it is (`pinned_file(executable = True)`). `release package-docs` copies it from `//cli:release_binaries` (`<target>/<tool>`) after checking that the file has its target's header. A docs tool carries no version stamp, so
