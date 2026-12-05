@@ -164,3 +164,57 @@ test "an owned slice outlives the writer" {
     defer t.allocator.free(owned);
     try t.expectEqualSlices(u8, "\x0a\x05owned", owned);
 }
+
+/// The writer's list starts with room for 128 octets; `before` octets already in it move the point at which each field has to grow it.
+fn writeEveryField(a: std.mem.Allocator, before: usize) !void {
+    var w = pb.Writer.init(a);
+    defer w.deinit();
+    try w.list.appendNTimes(a, 0, before);
+    try w.varint(1, 300);
+    try w.int64(2, -1);
+    try w.flag(3, true);
+    try w.bytes(4, "hello");
+    // Long enough that the packed values, built apart, have to grow too.
+    var values: [70]u64 = undefined;
+    for (&values) |*v| v.* = 300;
+    try w.packedVarints(5, &values);
+    const owned = try w.toOwnedSlice();
+    a.free(owned);
+}
+
+test "a writer that runs out of memory at any field fails with OutOfMemory and frees everything" {
+    for (0..140) |before| try t.checkAllAllocationFailures(t.allocator, writeEveryField, .{before});
+}
+
+test "message writes the octets a writer of its parts and then bytes would write, with keys, lengths and varints of more than one octet" {
+    const long = "x" ** 200;
+    const cases = [_]struct { number: u32, parts: []const pb.Writer.Part }{
+        .{ .number = 2, .parts = &.{ .{ .number = 1, .bytes = "hash" }, .{ .number = 2, .varint = 12 } } },
+        .{ .number = 20, .parts = &.{ .{ .number = 17, .bytes = long }, .{ .number = 2, .varint = 300 }, .{ .number = 3, .bytes = "" } } },
+        .{ .number = 1, .parts = &.{} },
+    };
+    for (cases) |c| {
+        var inner = pb.Writer.init(t.allocator);
+        defer inner.deinit();
+        for (c.parts) |p| {
+            if (p.bytes) |b| try inner.bytes(p.number, b) else try inner.varint(p.number, p.varint);
+        }
+        var want = pb.Writer.init(t.allocator);
+        defer want.deinit();
+        try want.varint(9, 1);
+        try want.bytes(c.number, inner.slice());
+        var got = pb.Writer.init(t.allocator);
+        defer got.deinit();
+        try got.varint(9, 1);
+        try got.message(c.number, c.parts);
+        try t.expectEqualSlices(u8, want.slice(), got.slice());
+    }
+}
+
+test "a message that cannot have its room fails with OutOfMemory and writes nothing" {
+    var failing = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    var w = pb.Writer.init(failing.allocator());
+    defer w.deinit();
+    try t.expectError(error.OutOfMemory, w.message(2, &.{.{ .number = 1, .bytes = "x" ** 100 }}));
+    try t.expectEqual(@as(usize, 0), w.slice().len);
+}

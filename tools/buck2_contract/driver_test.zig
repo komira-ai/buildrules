@@ -12,7 +12,7 @@ const Allocator = std.mem.Allocator;
 const t = std.testing;
 
 /// The path of the program a test target passes as `name` (`env_tools`), made absolute.
-fn tool(a: Allocator, name: []const u8) ![]const u8 {
+pub fn tool(a: Allocator, name: []const u8) ![]const u8 {
     const v = std.process.getEnvVarOwned(a, name) catch {
         std.debug.print("the test target does not pass {s} (env_tools), so that program cannot be run\n", .{name});
         return error.TestToolMissing;
@@ -20,14 +20,14 @@ fn tool(a: Allocator, name: []const u8) ![]const u8 {
     return std.fs.cwd().realpathAlloc(a, v);
 }
 
-fn expectHas(haystack: []const u8, needle: []const u8) !void {
+pub fn expectHas(haystack: []const u8, needle: []const u8) !void {
     if (std.mem.indexOf(u8, haystack, needle) == null) {
         std.debug.print("expected to find\n  {s}\nin\n{s}\n", .{ needle, haystack });
         return error.TestExpectedText;
     }
 }
 
-fn expectLacks(haystack: []const u8, needle: []const u8) !void {
+pub fn expectLacks(haystack: []const u8, needle: []const u8) !void {
     if (std.mem.indexOf(u8, haystack, needle) != null) {
         std.debug.print("expected not to find\n  {s}\nin\n{s}\n", .{ needle, haystack });
         return error.TestUnexpectedText;
@@ -154,23 +154,23 @@ test "the environment of buck2 is the run's home and tmp and the system PATH, an
 
 const frame_magic = [4]u8{ 0x28, 0xb5, 0x2f, 0xfd };
 
-fn blockHeader(last: bool, kind: u2, size: usize) [3]u8 {
+pub fn blockHeader(last: bool, kind: u2, size: usize) [3]u8 {
     const v: u24 = @as(u24, @intFromBool(last)) | (@as(u24, kind) << 1) | (@as(u24, @intCast(size)) << 3);
     var b: [3]u8 = undefined;
     std.mem.writeInt(u24, &b, v, .little);
     return b;
 }
 
-fn rawBlock(a: Allocator, last: bool, bytes: []const u8) ![]u8 {
+pub fn rawBlock(a: Allocator, last: bool, bytes: []const u8) ![]u8 {
     return std.mem.concat(a, u8, &.{ &blockHeader(last, 0, bytes.len), bytes });
 }
 
-fn rleBlock(a: Allocator, last: bool, byte: u8, len: usize) ![]u8 {
+pub fn rleBlock(a: Allocator, last: bool, byte: u8, len: usize) ![]u8 {
     return std.mem.concat(a, u8, &.{ &blockHeader(last, 1, len), &[_]u8{byte} });
 }
 
 /// A frame with no checksum or content size and a window of 1 MiB (descriptor 0x50), or of the exponent given, holding the blocks.
-fn frameOf(a: Allocator, window_descriptor: u8, blocks: []const []const u8) ![]u8 {
+pub fn frameOf(a: Allocator, window_descriptor: u8, blocks: []const []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, &frame_magic);
     try out.append(a, 0x00);
@@ -180,7 +180,7 @@ fn frameOf(a: Allocator, window_descriptor: u8, blocks: []const []const u8) ![]u
 }
 
 /// The frame of an executable of Linux with `rest` after its magic: a raw block, then a run of 1000 `x` as an RLE block.
-fn elfFrame(a: Allocator) ![]u8 {
+pub fn elfFrame(a: Allocator) ![]u8 {
     return frameOf(a, 0x50, &.{ try rawBlock(a, false, "\x7fELF payload"), try rleBlock(a, true, 'x', 1000) });
 }
 
@@ -236,9 +236,10 @@ test "extractBuck2 writes an executable from the package's file, and names a fil
     defer root.close();
     var work = try tmp.dir.openDir("work", .{});
     defer work.close();
-    try t.expectError(error.FileNotFound, driver.extractBuck2(t.allocator, root, work, 1 << 20, 8));
+    const dest = try std.fs.path.join(a, &.{ try tmp.dir.realpathAlloc(a, "work"), "buck2" });
+    try t.expectError(error.FileNotFound, driver.extractBuck2(t.allocator, root, dest, 1 << 20, 8));
     try root.writeFile(.{ .sub_path = driver.zst_path, .data = try elfFrame(a) });
-    try driver.extractBuck2(t.allocator, root, work, 1 << 20, 8);
+    try driver.extractBuck2(t.allocator, root, dest, 1 << 20, 8);
     const got = try work.readFileAlloc(a, "buck2", 1 << 16);
     try t.expectEqualStrings("\x7fELF payload" ++ "x" ** 1000, got);
     var made = try work.openFile("buck2", .{});
@@ -246,7 +247,7 @@ test "extractBuck2 writes an executable from the package's file, and names a fil
     const stat = try made.stat();
     try t.expect((stat.mode & 0o111) == 0o111);
     // A file that gives too little is refused by name.
-    try t.expectError(error.TooShort, driver.extractBuck2(t.allocator, root, work, 1 << 20, 1 << 20));
+    try t.expectError(error.TooShort, driver.extractBuck2(t.allocator, root, dest, 1 << 20, 1 << 20));
 }
 
 // ---- reading what buck2 printed ----------------------------------------------------------------------------------------------------------------
@@ -270,10 +271,10 @@ test "pathIs is a file whose path ends with the project-relative path after a sl
 
 test "termText says how a process ended, and an outcome is a pass only for an exit of 0 that was not killed" {
     var buf: [64]u8 = undefined;
-    try t.expectEqualStrings("exit status 3", driver.termText(&buf, .{ .Exited = 3 }));
-    try t.expectEqualStrings("killed by signal 9", driver.termText(&buf, .{ .Signal = 9 }));
-    try t.expectEqualStrings("stopped by signal 19", driver.termText(&buf, .{ .Stopped = 19 }));
-    try t.expectEqualStrings("unknown status 7", driver.termText(&buf, .{ .Unknown = 7 }));
+    try t.expectEqualStrings("exit status 3", try std.fmt.bufPrint(&buf, "{f}", .{driver.termText(.{ .Exited = 3 })}));
+    try t.expectEqualStrings("killed by signal 9", try std.fmt.bufPrint(&buf, "{f}", .{driver.termText(.{ .Signal = 9 })}));
+    try t.expectEqualStrings("stopped by signal 19", try std.fmt.bufPrint(&buf, "{f}", .{driver.termText(.{ .Stopped = 19 })}));
+    try t.expectEqualStrings("unknown status 7", try std.fmt.bufPrint(&buf, "{f}", .{driver.termText(.{ .Unknown = 7 })}));
     const base: driver.Outcome = .{ .term = .{ .Exited = 0 }, .timed_out = false, .stdout = &.{}, .stderr = &.{} };
     try t.expect(base.exitedZero());
     var one = base;
@@ -290,13 +291,13 @@ test "termText says how a process ended, and an outcome is a pass only for an ex
 // ---- processes ---------------------------------------------------------------------------------------------------------------------------------
 
 /// What `runProcess` is given for `argv` in `cwd` with exactly `pairs` as its environment; the service is a placeholder.
-const Proc = struct {
+pub const Proc = struct {
     arena: std.heap.ArenaAllocator,
     svc: reapi.Service,
     env: std.process.EnvMap,
     echo: std.Io.Writer.Allocating,
 
-    fn init(pairs: []const [2][]const u8) !*Proc {
+    pub fn init(pairs: []const [2][]const u8) !*Proc {
         const self = try t.allocator.create(Proc);
         self.arena = std.heap.ArenaAllocator.init(t.allocator);
         self.svc = reapi.Service.init(t.allocator, .healthy, 4);
@@ -306,19 +307,19 @@ const Proc = struct {
         return self;
     }
 
-    fn deinit(self: *Proc) void {
+    pub fn deinit(self: *Proc) void {
         self.svc.deinit();
         self.arena.deinit();
         t.allocator.destroy(self);
     }
 
-    fn run(self: *Proc, argv: []const []const u8, cwd: []const u8, bound_ns: u64) !driver.Outcome {
+    pub fn run(self: *Proc, argv: []const []const u8, cwd: []const u8, bound_ns: u64) !driver.Outcome {
         const spec: driver.BuildSpec = .{ .argv = argv, .cwd = cwd, .env = &self.env, .bound_ns = bound_ns, .service = &self.svc, .port = 0 };
         return driver.runProcess(t.allocator, &spec, &self.echo.writer);
     }
 };
 
-const long_bound: u64 = 3600 * std.time.ns_per_s;
+pub const long_bound: u64 = 3600 * std.time.ns_per_s;
 
 test "a process's output is collected and echoed, and its status is told" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -419,7 +420,7 @@ test "a program that is not there is an error before anything runs" {
 
 // ---- the scenarios, with a program that stands for buck2 ----------------------------------------------------------------------------------------
 
-const Variant = enum {
+pub const Variant = enum {
     /// Does what buck2 does.
     ok,
     exit_one,
@@ -432,7 +433,7 @@ const Variant = enum {
     no_reattach,
 };
 
-fn operation(bytes: []const u8) !struct { name: []const u8, done: bool } {
+pub fn operation(bytes: []const u8) !struct { name: []const u8, done: bool } {
     var name: []const u8 = "";
     var done = false;
     var r = pb.Reader.init(bytes);
@@ -460,13 +461,13 @@ fn digestMessage(a: Allocator, d: Digested) ![]const u8 {
 }
 
 /// The program that stands for buck2: what it asks the proxy's port is what buck2 asks of a remote-execution service for four actions.
-const Script = struct {
+pub const Script = struct {
     mode: driver.Mode,
     variant: Variant,
     builds: u32 = 0,
     kills: u32 = 0,
 
-    fn run(ctx: ?*anyopaque, gpa: Allocator, spec: *const driver.BuildSpec, echo: *std.Io.Writer) anyerror!driver.Outcome {
+    pub fn run(ctx: ?*anyopaque, gpa: Allocator, spec: *const driver.BuildSpec, echo: *std.Io.Writer) anyerror!driver.Outcome {
         const self: *Script = @ptrCast(@alignCast(ctx.?));
         try echo.writeAll("stand-in for buck2\n");
         if (std.mem.eql(u8, spec.argv[1], "kill")) {
@@ -482,14 +483,14 @@ const Script = struct {
         }
     }
 
-    fn outcome(gpa: Allocator, term: std.process.Child.Term, timed_out: bool, stdout: []const u8, stderr: []const u8) !driver.Outcome {
+    pub fn outcome(gpa: Allocator, term: std.process.Child.Term, timed_out: bool, stdout: []const u8, stderr: []const u8) !driver.Outcome {
         const out = try gpa.dupe(u8, stdout);
         errdefer gpa.free(out);
         return .{ .term = term, .timed_out = timed_out, .stdout = out, .stderr = try gpa.dupe(u8, stderr) };
     }
 
     /// The port in the project's own `.buckconfig`, the way buck2 learns it.
-    fn configuredPort(a: Allocator, cwd: []const u8) !u16 {
+    pub fn configuredPort(a: Allocator, cwd: []const u8) !u16 {
         var dir = try std.fs.cwd().openDir(cwd, .{});
         defer dir.close();
         const config = try dir.readFileAlloc(a, ".buckconfig", 1 << 16);
@@ -500,7 +501,7 @@ const Script = struct {
         return std.fmt.parseUnsigned(u16, rest[0..end], 10);
     }
 
-    const One = struct {
+    pub const One = struct {
         rel: []const u8,
         action: Digested,
         upload: []const u8,
@@ -510,7 +511,7 @@ const Script = struct {
         name: []const u8 = "",
     };
 
-    fn prepare(a: Allocator, x: u8) !One {
+    pub fn prepare(a: Allocator, x: u8) !One {
         const rel = try std.fmt.allocPrint(a, "buck-out/v2/gen/root/0123456789abcdef/__{c}__/out.txt", .{x});
         var cmd = pb.Writer.init(a);
         try cmd.bytes(1, "contract-action");
@@ -532,13 +533,13 @@ const Script = struct {
         return .{ .rel = rel, .action = action_digest, .upload = upload.slice(), .execute = execute.slice() };
     }
 
-    fn waitFor(a: Allocator, name: []const u8) ![]const u8 {
+    pub fn waitFor(a: Allocator, name: []const u8) ![]const u8 {
         var w = pb.Writer.init(a);
         try w.bytes(1, name);
         return w.slice();
     }
 
-    fn scripted(self: *Script, gpa: Allocator, spec: *const driver.BuildSpec) !driver.Outcome {
+    pub fn scripted(self: *Script, gpa: Allocator, spec: *const driver.BuildSpec) !driver.Outcome {
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -603,14 +604,14 @@ const Script = struct {
 };
 
 /// A root with the package's zstd file and what a run of `mode` with `variant` gave.
-const Case = struct {
+pub const Case = struct {
     ok: bool,
     log: []const u8,
     script: Script,
     root: []const u8,
 };
 
-fn runCase(a: Allocator, tmp: *t.TmpDir, mode: driver.Mode, variant: Variant) !Case {
+pub fn runCase(a: Allocator, tmp: *t.TmpDir, mode: driver.Mode, variant: Variant) !Case {
     try tmp.dir.makePath("usr/lib/buck2-contract");
     try tmp.dir.writeFile(.{ .sub_path = driver.zst_path, .data = try elfFrame(a) });
     const root = try tmp.dir.realpathAlloc(a, ".");
@@ -653,7 +654,7 @@ test "healthy: four operations answered at once, outputs with the stand-in's byt
     try project.access("BUCK", .{});
 }
 
-fn expectReattached(log: []const u8) !void {
+pub fn expectReattached(log: []const u8) !void {
     try expectHas(log, "driver: PASS buck2 exited with status 0 (exit status 0)\n");
     try expectHas(log, "driver: PASS the stand-in was asked to Execute 4 times (expected 4)\n");
     try expectHas(log, "driver: PASS the stand-in made the fault once (1 faults)\n");
@@ -840,4 +841,9 @@ test "finish is 0 for a run whose checks all passed, 1 for one that did not, and
 test "a driver executable takes exactly one argument, the root" {
     try t.expectEqual(@as(u8, 2), driver.start(.healthy, null, null));
     try t.expectEqual(@as(u8, 2), driver.start(.healthy, "/root", "extra"));
+}
+
+// The cases of driver_more_test.zig: what goes wrong with the system's calls, and the sweeps over a failing allocator or a writer that fills.
+test {
+    _ = @import("driver_more_test.zig");
 }

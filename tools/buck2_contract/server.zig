@@ -11,27 +11,33 @@ const net = std.net;
 const Allocator = std.mem.Allocator;
 
 /// One accepted connection.
-const Entry = struct {
+pub const Entry = struct {
     fd: posix.fd_t,
     conn: *h2.Conn,
     thread: ?std.Thread = null,
 };
 
-fn readFn(ctx: *anyopaque, buf: []u8) anyerror!usize {
+pub fn readFn(ctx: *anyopaque, buf: []u8) anyerror!usize {
     const e: *Entry = @ptrCast(@alignCast(ctx));
     return posix.recv(e.fd, buf, 0);
 }
 
-fn writeFn(ctx: *anyopaque, bytes: []const u8) anyerror!void {
+pub fn writeFn(ctx: *anyopaque, bytes: []const u8) anyerror!void {
     const e: *Entry = @ptrCast(@alignCast(ctx));
     var sent: usize = 0;
     while (sent < bytes.len) sent += try posix.send(e.fd, bytes[sent..], posix.MSG.NOSIGNAL);
 }
 
-fn connMain(e: *Entry) void {
+/// Tells the peer of the end of the connection, in both directions; a peer that has gone already has nothing to be told.
+fn endConnection(fd: posix.fd_t) void {
+    posix.shutdown(fd, .both) catch {};
+}
+
+fn connMain(ctx: *anyopaque) void {
+    const e: *Entry = @ptrCast(@alignCast(ctx));
     e.conn.serve() catch |err| std.debug.print("stand-in: a connection ended with {s}\n", .{@errorName(err)});
     // The peer is told of the end; the descriptor is closed by `stop`.
-    posix.shutdown(e.fd, .both) catch {};
+    endConnection(e.fd);
 }
 
 pub const Server = struct {
@@ -40,6 +46,7 @@ pub const Server = struct {
     listener: posix.fd_t,
     listen_port: u16,
     wake: [2]posix.fd_t,
+    sys: proxy.Sys,
     accept_thread: std.Thread,
     /// Added to by the accept thread alone, under `mutex`, until `stop` has joined it.
     entries: std.ArrayList(*Entry) = .empty,
@@ -47,6 +54,11 @@ pub const Server = struct {
 
     /// Listens on 127.0.0.1 on a port the system chooses.
     pub fn start(gpa: Allocator, handler: h2.Handler) !*Server {
+        return startWith(gpa, handler, .{});
+    }
+
+    /// `start` with the calls the accept loop waits on given.
+    pub fn startWith(gpa: Allocator, handler: h2.Handler, sys: proxy.Sys) !*Server {
         const self = try gpa.create(Server);
         errdefer gpa.destroy(self);
         var listener = try net.Address.initIp4(.{ 127, 0, 0, 1 }, 0).listen(.{});
@@ -62,9 +74,10 @@ pub const Server = struct {
             .listener = listener.stream.handle,
             .listen_port = listener.listen_address.getPort(),
             .wake = wake,
+            .sys = sys,
             .accept_thread = undefined,
         };
-        self.accept_thread = try std.Thread.spawn(.{}, acceptLoop, .{self});
+        self.accept_thread = try sys.spawn(acceptMain, self);
         return self;
     }
 
@@ -77,7 +90,7 @@ pub const Server = struct {
         _ = posix.write(self.wake[1], "s") catch 0;
         self.accept_thread.join();
         for (self.entries.items) |e| {
-            posix.shutdown(e.fd, .both) catch {};
+            endConnection(e.fd);
             e.conn.markDead();
         }
         for (self.entries.items) |e| {
@@ -101,15 +114,19 @@ pub const Server = struct {
         for (self.entries.items) |e| proxy.waitAcked(e.fd);
     }
 
+    fn acceptMain(ctx: *anyopaque) void {
+        acceptLoop(@ptrCast(@alignCast(ctx)));
+    }
+
     fn acceptLoop(self: *Server) void {
         while (true) {
             var fds = [2]posix.pollfd{
                 .{ .fd = self.listener, .events = posix.POLL.IN, .revents = 0 },
                 .{ .fd = self.wake[0], .events = posix.POLL.IN, .revents = 0 },
             };
-            _ = posix.poll(&fds, -1) catch return;
+            _ = self.sys.poll(&fds, -1) catch return;
             if (fds[1].revents != 0) return;
-            const fd = posix.accept(self.listener, null, null, posix.SOCK.CLOEXEC) catch |e| switch (e) {
+            const fd = self.sys.accept(self.listener, null, null, posix.SOCK.CLOEXEC) catch |e| switch (e) {
                 error.ConnectionAborted, error.ConnectionResetByPeer => continue,
                 else => return,
             };
@@ -118,7 +135,7 @@ pub const Server = struct {
     }
 
     /// Makes a connection of the socket and starts its thread. An error is from before the entry was kept, and the caller still owns the socket.
-    fn admit(self: *Server, fd: posix.fd_t) !void {
+    pub fn admit(self: *Server, fd: posix.fd_t) !void {
         var peer: net.Address = undefined;
         var len: posix.socklen_t = @sizeOf(net.Address);
         try posix.getpeername(fd, &peer.any, &len);
@@ -134,8 +151,8 @@ pub const Server = struct {
             try self.entries.append(self.gpa, entry);
         }
         // From here on the entry is kept: a thread that cannot start leaves a connection nothing reads, which `stop` frees.
-        entry.thread = std.Thread.spawn(.{}, connMain, .{entry}) catch {
-            posix.shutdown(fd, .both) catch {};
+        entry.thread = self.sys.spawn(connMain, entry) catch {
+            endConnection(fd);
             return;
         };
     }

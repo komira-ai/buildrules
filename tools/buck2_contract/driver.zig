@@ -149,18 +149,22 @@ pub const Layout = struct {
 pub fn makeLayout(gpa: Allocator, root: []const u8, name: []const u8) !Layout {
     var root_dir = try std.fs.cwd().openDir(root, .{});
     defer root_dir.close();
-    try root_dir.makePath("tmp");
-    var tmp_dir = try root_dir.openDir("tmp", .{});
+    var tmp_dir = try root_dir.makeOpenPath("tmp", .{});
     defer tmp_dir.close();
-    tmp_dir.makeDir(name) catch |e| switch (e) {
-        error.PathAlreadyExists => return error.WorkDirExists,
-        else => return e,
-    };
+    tmp_dir.makeDir(name) catch |e| return if (e == error.PathAlreadyExists) error.WorkDirExists else e;
     var work_dir = try tmp_dir.openDir(name, .{});
     defer work_dir.close();
-    try work_dir.makeDir("home");
-    try work_dir.makeDir("tmp");
-    try work_dir.makeDir("project");
+    try makeSubdirs(work_dir);
+    return layoutPaths(gpa, root, name);
+}
+
+/// Makes `home`, `tmp` and `project` in the run's directory `work_dir`; one that is already there is an error.
+pub fn makeSubdirs(work_dir: std.fs.Dir) !void {
+    for ([_][]const u8{ "home", "tmp", "project" }) |sub| try work_dir.makeDir(sub);
+}
+
+/// The paths of the run's directory `<root>/tmp/<name>` and of what is in it.
+pub fn layoutPaths(gpa: Allocator, root: []const u8, name: []const u8) Allocator.Error!Layout {
     const work = try std.fs.path.join(gpa, &.{ root, "tmp", name });
     errdefer gpa.free(work);
     const buck2 = try std.fs.path.join(gpa, &.{ work, "buck2" });
@@ -179,10 +183,15 @@ pub const ExtractError = std.compress.zstd.Decompress.Error || std.Io.Writer.Err
 /// not zstd is the decoder's error (`BadMagic`, `EndOfStream`, `WindowOversize`, ...), one that gives fewer than `min_size` octets is `TooShort`, and one
 /// that does not begin as an executable of Linux is `NotAnExecutable`.
 pub fn decompress(gpa: Allocator, compressed: []const u8, out: *std.Io.Writer, window_len: u32, min_size: u64) ExtractError!u64 {
+    var input: std.Io.Reader = .fixed(compressed);
+    return decompressReader(gpa, &input, out, window_len, min_size);
+}
+
+/// `decompress` of what `input` gives. An input that fails without the decoder having a reason is `ReadFailed`.
+pub fn decompressReader(gpa: Allocator, input: *std.Io.Reader, out: *std.Io.Writer, window_len: u32, min_size: u64) ExtractError!u64 {
     const window = try gpa.alloc(u8, @as(usize, window_len) + std.compress.zstd.block_size_max);
     defer gpa.free(window);
-    var input: std.Io.Reader = .fixed(compressed);
-    var dz = std.compress.zstd.Decompress.init(&input, window, .{ .window_len = window_len });
+    var dz = std.compress.zstd.Decompress.init(input, window, .{ .window_len = window_len });
     var chunk: [64 * 1024]u8 = undefined;
     var total: u64 = 0;
     var magic: [4]u8 = .{ 0, 0, 0, 0 };
@@ -198,13 +207,18 @@ pub fn decompress(gpa: Allocator, compressed: []const u8, out: *std.Io.Writer, w
     return total;
 }
 
-/// Writes `<work>/buck2`, mode 0755, from the package's `zst_path` under `root`.
-pub fn extractBuck2(gpa: Allocator, root: std.fs.Dir, work: std.fs.Dir, window_len: u32, min_size: u64) !void {
+/// Writes the file at `dest` (a path of the file system as a whole), mode 0755, from the package's `zst_path` under `root`.
+pub fn extractBuck2(gpa: Allocator, root: std.fs.Dir, dest: []const u8, window_len: u32, min_size: u64) !void {
     const compressed = try root.readFileAlloc(gpa, zst_path, 1 << 31);
     defer gpa.free(compressed);
-    var file = try work.createFile("buck2", .{ .mode = 0o755 });
+    var file = try std.fs.cwd().createFile(dest, .{ .mode = 0o755 });
     // Closed before buck2 is run: a file still open for writing cannot be executed.
     defer file.close();
+    try writeExecutable(gpa, compressed, file, window_len, min_size);
+}
+
+/// Decompresses `compressed` into `file`, flushes it, and makes it mode 0755.
+pub fn writeExecutable(gpa: Allocator, compressed: []const u8, file: std.fs.File, window_len: u32, min_size: u64) !void {
     var buf: [64 * 1024]u8 = undefined;
     var fw = file.writer(&buf);
     _ = try decompress(gpa, compressed, &fw.interface, window_len, min_size);
@@ -228,7 +242,10 @@ pub const name_len = "buck2-contract-".len + 16;
 pub fn uniqueName(buf: *[name_len]u8) []const u8 {
     var bytes: [8]u8 = undefined;
     std.crypto.random.bytes(&bytes);
-    return std.fmt.bufPrint(buf, "buck2-contract-{s}", .{std.fmt.bytesToHex(bytes, .lower)}) catch unreachable;
+    const prefix = "buck2-contract-";
+    @memcpy(buf[0..prefix.len], prefix);
+    buf[prefix.len..].* = std.fmt.bytesToHex(bytes, .lower);
+    return buf;
 }
 
 // ---- running a process -------------------------------------------------------------------------------------------------------------------------
@@ -265,14 +282,23 @@ pub const Outcome = struct {
     }
 };
 
-/// The words for how a process ended.
-pub fn termText(buf: []u8, term: std.process.Child.Term) []const u8 {
-    return switch (term) {
-        .Exited => |code| std.fmt.bufPrint(buf, "exit status {d}", .{code}) catch unreachable,
-        .Signal => |sig| std.fmt.bufPrint(buf, "killed by signal {d}", .{sig}) catch unreachable,
-        .Stopped => |sig| std.fmt.bufPrint(buf, "stopped by signal {d}", .{sig}) catch unreachable,
-        .Unknown => |status| std.fmt.bufPrint(buf, "unknown status {d}", .{status}) catch unreachable,
-    };
+/// The words for how a process ended, to be printed with `{f}`.
+pub const TermText = struct {
+    term: std.process.Child.Term,
+
+    pub fn format(self: TermText, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const what: struct { []const u8, u32 } = switch (self.term) {
+            .Exited => |code| .{ "exit status", code },
+            .Signal => |sig| .{ "killed by signal", sig },
+            .Stopped => |sig| .{ "stopped by signal", sig },
+            .Unknown => |status| .{ "unknown status", status },
+        };
+        try w.print("{s} {d}", .{ what[0], what[1] });
+    }
+};
+
+pub fn termText(term: std.process.Child.Term) TermText {
+    return .{ .term = term };
 }
 
 /// A program that replaces the real process in a case (`Options.build`): it gets what `runProcess` gets.
@@ -282,46 +308,64 @@ pub const Build = struct {
 };
 
 /// Kills a process group; false when there was none to kill.
-fn killGroup(pid: posix.pid_t) bool {
+pub fn killGroup(pid: posix.pid_t) bool {
     posix.kill(-pid, posix.SIG.KILL) catch return false;
     return true;
 }
 
 /// Waits for the process, and tells the reader of the output that it has ended.
-const Waiter = struct {
+pub const Waiter = struct {
     child: *std.process.Child,
     wake: posix.fd_t,
     result: anyerror!std.process.Child.Term = error.NotWaited,
 
-    fn run(self: *Waiter) void {
+    pub fn run(self: *Waiter) void {
         self.result = self.child.wait();
         _ = posix.write(self.wake, "x") catch 0;
     }
 };
 
 /// Kills the process and its group when the bound is reached before the process has ended (`done` is set).
-const Watch = struct {
+pub const Watch = struct {
     pid: posix.pid_t,
     bound_ns: u64,
     done: std.Thread.ResetEvent = .{},
     timed_out: std.atomic.Value(bool) = .init(false),
 
-    fn run(self: *Watch) void {
+    pub fn run(self: *Watch) void {
         self.done.timedWait(self.bound_ns) catch {
             if (killGroup(self.pid)) self.timed_out.store(true, .release);
         };
     }
 };
 
-fn take(gpa: Allocator, list: *std.ArrayList(u8), chunk: []const u8, echo: *std.Io.Writer) !void {
+/// What a case may replace to make a call of the system fail: how the two threads are started, and `poll`.
+pub const Seams = struct {
+    spawn_waiter: *const fn (*Waiter) std.Thread.SpawnError!std.Thread = spawnWaiter,
+    spawn_watch: *const fn (*Watch) std.Thread.SpawnError!std.Thread = spawnWatch,
+    poll: PollFn = posix.poll,
+};
+
+pub const PollFn = *const fn ([]posix.pollfd, i32) posix.PollError!usize;
+
+fn spawnWaiter(w: *Waiter) std.Thread.SpawnError!std.Thread {
+    return std.Thread.spawn(.{}, Waiter.run, .{w});
+}
+
+fn spawnWatch(w: *Watch) std.Thread.SpawnError!std.Thread {
+    return std.Thread.spawn(.{}, Watch.run, .{w});
+}
+
+/// Adds what came to the list, and echoes it; the echo is a courtesy to whoever watches, and its failure is not the run's.
+pub fn take(gpa: Allocator, list: *std.ArrayList(u8), chunk: []const u8, echo: *std.Io.Writer) !void {
     try list.appendSlice(gpa, chunk);
     echo.writeAll(chunk) catch {};
     echo.flush() catch {};
 }
 
 /// Reads both pipes, echoing what comes, until the process has ended; then what is left in them, without waiting for an end of stream (a process that
-/// the process started may hold the pipes open).
-fn pump(gpa: Allocator, out_list: *std.ArrayList(u8), err_list: *std.ArrayList(u8), out_fd: posix.fd_t, err_fd: posix.fd_t, wake_fd: posix.fd_t, echo: *std.Io.Writer) !void {
+/// the process started may hold the pipes open). A pipe that cannot be read is at its end, and a `poll` that fails ends the wait.
+pub fn pump(gpa: Allocator, out_list: *std.ArrayList(u8), err_list: *std.ArrayList(u8), out_fd: posix.fd_t, err_fd: posix.fd_t, wake_fd: posix.fd_t, echo: *std.Io.Writer, poll: PollFn) !void {
     const lists = [2]*std.ArrayList(u8){ out_list, err_list };
     const pipes = [2]posix.fd_t{ out_fd, err_fd };
     var open = [2]bool{ true, true };
@@ -332,7 +376,7 @@ fn pump(gpa: Allocator, out_list: *std.ArrayList(u8), err_list: *std.ArrayList(u
             .{ .fd = if (open[1]) err_fd else -1, .events = posix.POLL.IN, .revents = 0 },
             .{ .fd = wake_fd, .events = posix.POLL.IN, .revents = 0 },
         };
-        _ = posix.poll(&fds, -1) catch break;
+        _ = poll(&fds, -1) catch break;
         for (0..2) |i| {
             if (fds[i].revents == 0) continue;
             const n = posix.read(pipes[i], &buf) catch 0;
@@ -348,7 +392,7 @@ fn pump(gpa: Allocator, out_list: *std.ArrayList(u8), err_list: *std.ArrayList(u
         if (!open[i]) continue;
         while (true) {
             var one = [1]posix.pollfd{.{ .fd = pipes[i], .events = posix.POLL.IN, .revents = 0 }};
-            if ((posix.poll(&one, 0) catch 0) == 0) break;
+            if ((poll(&one, 0) catch 0) == 0) break;
             const n = posix.read(pipes[i], &buf) catch 0;
             if (n == 0) break;
             try take(gpa, lists[i], buf[0..n], echo);
@@ -359,6 +403,11 @@ fn pump(gpa: Allocator, out_list: *std.ArrayList(u8), err_list: *std.ArrayList(u
 /// Runs `spec.argv` in `spec.cwd` with exactly `spec.env`, in a process group of its own, with the output of both streams collected and echoed to `echo`.
 /// When `spec.bound_ns` has passed and it has not ended, the process group is killed (`timed_out`).
 pub fn runProcess(gpa: Allocator, spec: *const BuildSpec, echo: *std.Io.Writer) anyerror!Outcome {
+    return runProcessWith(gpa, spec, echo, .{});
+}
+
+/// `runProcess` with the calls of `seams`.
+pub fn runProcessWith(gpa: Allocator, spec: *const BuildSpec, echo: *std.Io.Writer, seams: Seams) anyerror!Outcome {
     const wake = try posix.pipe2(.{ .CLOEXEC = true });
     defer posix.close(wake[0]);
     defer posix.close(wake[1]);
@@ -381,12 +430,13 @@ pub fn runProcess(gpa: Allocator, spec: *const BuildSpec, echo: *std.Io.Writer) 
 
     var waiter: Waiter = .{ .child = &child, .wake = wake[1] };
     var watch: Watch = .{ .pid = pid, .bound_ns = spec.bound_ns };
-    const waiter_thread = std.Thread.spawn(.{}, Waiter.run, .{&waiter}) catch |e| {
+    const waiter_thread = seams.spawn_waiter(&waiter) catch |e| {
         _ = killGroup(pid);
-        _ = child.wait() catch {};
+        // Reaped here, as the thread would have, so that no process is left; what it gave is of no use.
+        waiter.run();
         return e;
     };
-    const watch_thread = std.Thread.spawn(.{}, Watch.run, .{&watch}) catch |e| {
+    const watch_thread = seams.spawn_watch(&watch) catch |e| {
         _ = killGroup(pid);
         waiter_thread.join();
         return e;
@@ -396,7 +446,7 @@ pub fn runProcess(gpa: Allocator, spec: *const BuildSpec, echo: *std.Io.Writer) 
     defer out_list.deinit(gpa);
     var err_list: std.ArrayList(u8) = .empty;
     defer err_list.deinit(gpa);
-    const pumped = pump(gpa, &out_list, &err_list, out_fd, err_fd, wake[0], echo);
+    const pumped = pump(gpa, &out_list, &err_list, out_fd, err_fd, wake[0], echo, seams.poll);
     waiter_thread.join();
     watch.done.set();
     watch_thread.join();
@@ -426,7 +476,7 @@ fn hookRun(ctx: ?*anyopaque) u32 {
 
 /// The generation of a connection the service sees, from the port of its peer: that of the pair of the proxy whose upstream socket has the port. A call
 /// that did not come through the proxy has none, and counts as the first generation.
-fn generationOf(ctx: ?*anyopaque, peer_port: u16) u32 {
+pub fn generationOf(ctx: ?*anyopaque, peer_port: u16) u32 {
     const prox: *proxy_mod.Proxy = @ptrCast(@alignCast(ctx.?));
     return prox.generationOf(peer_port) orelse 0;
 }
@@ -478,9 +528,14 @@ const Report = struct {
     ok: bool = true,
 
     fn line(self: *Report, passed: bool, comptime fmt: []const u8, args: anytype) !void {
+        try self.verdict(passed);
+        try self.w.print(fmt ++ "\n", args);
+    }
+
+    /// The start of a line: `driver: PASS ` or `driver: FAIL `; a FAIL makes the whole of it not ok.
+    fn verdict(self: *Report, passed: bool) !void {
         if (!passed) self.ok = false;
         try self.w.print("driver: {s} ", .{if (passed) "PASS" else "FAIL"});
-        try self.w.print(fmt ++ "\n", args);
     }
 };
 
@@ -517,17 +572,22 @@ fn outputProblem(gpa: Allocator, printed: []const []const u8, rel: []const u8) !
     const path = found orelse return .not_printed;
     const want = try reapi.outputContent(gpa, rel);
     defer gpa.free(want);
-    const got = std.fs.cwd().readFileAlloc(gpa, path, 1 << 20) catch return .unreadable;
+    const got = std.fs.cwd().readFileAlloc(gpa, path, 1 << 20) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        else => return .unreadable,
+    };
     defer gpa.free(got);
     return if (std.mem.eql(u8, got, want)) .none else .other_bytes;
 }
 
+fn freePaths(gpa: Allocator, paths: [][]u8) void {
+    for (paths) |p| gpa.free(p);
+    gpa.free(paths);
+}
+
 fn checkOutputs(gpa: Allocator, rep: *Report, svc: *reapi.Service, stdout: []const u8) !void {
     const wanted = try svc.outputPaths(gpa);
-    defer {
-        for (wanted) |p| gpa.free(p);
-        gpa.free(wanted);
-    }
+    defer freePaths(gpa, wanted);
     if (wanted.len == 0) return rep.line(false, "the stand-in was asked for no output file", .{});
     const printed = try printedPaths(gpa, stdout);
     defer gpa.free(printed);
@@ -543,19 +603,26 @@ fn checkOutputs(gpa: Allocator, rep: *Report, svc: *reapi.Service, stdout: []con
     }
 }
 
+/// A WaitExecution of operation `op` came on a connection of the fault's generation or later (so there was a fault) and was answered done.
+pub fn reattachedOn(log: []const reapi.Event, op: u32, fault_generation: u32) bool {
+    for (log) |e| {
+        if (e.kind == .wait_execution and e.op == op and e.answered_done and fault_generation > 0 and e.generation >= fault_generation) return true;
+    }
+    return false;
+}
+
 /// Judges the run. Prints the stand-in's own summary, then one PASS or FAIL line for each check, to `w`; true when every one passed.
 pub fn evaluate(gpa: Allocator, w: *std.Io.Writer, svc: *reapi.Service, mode: Mode, outcome: Outcome, bound: u64) !bool {
     try svc.summary(w);
     const s = svc.stats();
     var rep: Report = .{ .w = w };
-    var text: [64]u8 = undefined;
     const faulting = mode != .healthy;
 
     if (outcome.timed_out) {
         const after: []const u8 = if (faulting) " after the fault" else "";
         try rep.line(false, "buck2 exited with status 0: it had not exited {d} s after it started, and the driver killed it; it waited out the bound{s}", .{ bound / std.time.ns_per_s, after });
     } else {
-        try rep.line(outcome.exitedZero(), "buck2 exited with status 0 ({s})", .{termText(&text, outcome.term)});
+        try rep.line(outcome.exitedZero(), "buck2 exited with status 0 ({f})", .{termText(outcome.term)});
     }
     try rep.line(std.mem.indexOf(u8, outcome.stderr, "RE channel error") == null, "buck2's stderr does not say `RE channel error`", .{});
     try rep.line(s.executes == executes_expected, "the stand-in was asked to Execute {d} times (expected {d})", .{ s.executes, executes_expected });
@@ -567,10 +634,7 @@ pub fn evaluate(gpa: Allocator, w: *std.Io.Writer, svc: *reapi.Service, mode: Mo
         defer gpa.free(log);
         var n: u32 = 1;
         while (n <= executes_expected) : (n += 1) {
-            var found = false;
-            for (log) |e| {
-                if (e.kind == .wait_execution and e.op == n and e.answered_done and s.fault_generation > 0 and e.generation >= s.fault_generation) found = true;
-            }
+            const found = reattachedOn(log, n, s.fault_generation);
             try rep.line(found, "operations/{d}: a WaitExecution came on a connection made after the fault and was answered done", .{n});
         }
     } else {
@@ -596,6 +660,12 @@ fn runOne(gpa: Allocator, opts: Options, spec: *const BuildSpec, log: *std.Io.Wr
     return runProcess(gpa, spec, log);
 }
 
+/// Runs `buck2 kill`; one that cannot be run is told in the log, and is not the run's error.
+fn stopBuck2(gpa: Allocator, opts: Options, spec: *const BuildSpec, log: *std.Io.Writer) !void {
+    const killed = runOne(gpa, opts, spec, log) catch |e| return log.print("driver: buck2 kill could not be run: {s}\n", .{@errorName(e)});
+    killed.deinit(gpa);
+}
+
 /// The scenario: extracts buck2, writes the project, starts the services, runs the build and `buck2 kill`, judges. The lines of the verdict, and the
 /// output of buck2, go to `log`. True when every check passed. An error is a run that could not be made (no directory, no program), named by the caller.
 pub fn runWith(gpa: Allocator, root: []const u8, name: []const u8, mode: Mode, opts: Options, log: *std.Io.Writer) !bool {
@@ -604,12 +674,14 @@ pub fn runWith(gpa: Allocator, root: []const u8, name: []const u8, mode: Mode, o
     {
         var root_dir = try std.fs.cwd().openDir(root, .{});
         defer root_dir.close();
-        var work_dir = try std.fs.cwd().openDir(layout.work, .{});
-        defer work_dir.close();
-        extractBuck2(gpa, root_dir, work_dir, opts.window_len, opts.min_size) catch |e| {
-            try log.print("driver: FAIL {s} is not a usable buck2: {s}\n", .{ zst_path, @errorName(e) });
-            try log.flush();
-            return false;
+        extractBuck2(gpa, root_dir, layout.buck2, opts.window_len, opts.min_size) catch |e| switch (e) {
+            // Memory that ran out says nothing of the file.
+            error.OutOfMemory => return e,
+            else => {
+                try log.print("driver: FAIL {s} is not a usable buck2: {s}\n", .{ zst_path, @errorName(e) });
+                try log.flush();
+                return false;
+            },
         };
     }
     const rig = try Rig.start(gpa, mode);
@@ -629,11 +701,7 @@ pub fn runWith(gpa: Allocator, root: []const u8, name: []const u8, mode: Mode, o
 
     const kill_argv = [_][]const u8{ layout.buck2, "kill" };
     const kill_spec: BuildSpec = .{ .argv = &kill_argv, .cwd = layout.project, .env = &env, .bound_ns = opts.kill_bound_ns, .service = &rig.svc, .port = rig.port() };
-    if (runOne(gpa, opts, &kill_spec, log)) |killed| {
-        killed.deinit(gpa);
-    } else |e| {
-        try log.print("driver: buck2 kill could not be run: {s}\n", .{@errorName(e)});
-    }
+    try stopBuck2(gpa, opts, &kill_spec, log);
 
     const ok = try evaluate(gpa, log, &rig.svc, mode, outcome, opts.bound_ns);
     try log.flush();

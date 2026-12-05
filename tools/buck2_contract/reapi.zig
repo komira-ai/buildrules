@@ -75,6 +75,13 @@ pub const path_wait_execution = path_prefix ++ "Execution/WaitExecution";
 const url_metadata = "type.googleapis.com/build.bazel.remote.execution.v2.ExecuteOperationMetadata";
 const url_response = "type.googleapis.com/build.bazel.remote.execution.v2.ExecuteResponse";
 
+/// The ExecutedActionMetadata of every result: the worker is `stand-in`, and each of the nine times (fields 2 to 10) is a Timestamp of one second.
+const executed_metadata = blk: {
+    var bytes: []const u8 = "\x0a\x08stand-in";
+    for (2..11) |number| bytes = bytes ++ &[_]u8{ number << 3 | 2, 2 } ++ "\x08\x01";
+    break :blk bytes;
+};
+
 const stage_executing: u64 = 3;
 const stage_completed: u64 = 4;
 
@@ -82,6 +89,55 @@ const stage_completed: u64 = 4;
 pub fn outputContent(gpa: Allocator, path: []const u8) Allocator.Error![]u8 {
     return std.fmt.allocPrint(gpa, "stand-in output of {s}\n", .{path});
 }
+
+/// The answer to GetCapabilities, which never changes: written out byte by byte, each line one field.
+const capabilities_message = [_]u8{
+    // cache_capabilities (1), 12 bytes:
+    0x0a, 0x0c,
+    // digest_functions (1), packed: SHA256 (1)
+    0x0a, 0x01,
+    0x01,
+    // `action_cache_update_capabilities` (2), present and empty, with `update_enabled` false
+    0x12,
+    0x00,
+    // max_batch_total_size_bytes (4): 4 MiB
+    0x20,
+    0x80, 0x80,
+    0x80, 0x02,
+    // symlink_absolute_path_strategy (5): 1
+    0x28, 0x01,
+    // execution_capabilities (2), 7 bytes:
+    0x12, 0x07,
+    // digest_function (1): SHA256
+    0x08, 0x01,
+    // exec_enabled (2): true
+    0x10, 0x01,
+    // digest_functions (5), packed: SHA256. Field 4 is supported_node_properties, strings.
+    0x2a, 0x01,
+    0x01,
+    // low_api_version (4): 2.0
+    0x22,
+    0x02, 0x08,
+    0x02,
+    // high_api_version (5): 2.3
+    0x2a,
+    0x04, 0x08,
+    0x02, 0x10,
+    0x03,
+};
+
+/// The `code` field (1) of a google.rpc.Status: a varint, which is one byte for the codes used here.
+fn statusCode(comptime code: u8) *const [2]u8 {
+    return &[_]u8{ 0x08, code };
+}
+
+const mismatch_message = "the digest does not match the data";
+
+/// The google.rpc.Status of an entry of a BatchUpdateBlobs answer whose digest does not match its data: INVALID_ARGUMENT, and the message (field 2).
+const status_digest_mismatch = statusCode(status_invalid_argument) ++ "\x12" ++ &[_]u8{mismatch_message.len} ++ mismatch_message;
+
+/// The google.rpc.Status of an entry of a BatchReadBlobs answer for a blob that is not stored: NOT_FOUND.
+const status_blob_not_found = statusCode(status_not_found);
 
 const Err = Allocator.Error || pb.Error || h2.Error || error{MissingBlob};
 
@@ -101,12 +157,8 @@ fn parseDigest(bytes: []const u8) pb.Error!Digest {
     return d;
 }
 
-fn writeDigest(gpa: Allocator, w: *pb.Writer, number: u32, hash: []const u8, size: u64) Allocator.Error!void {
-    var d = pb.Writer.init(gpa);
-    defer d.deinit();
-    try d.bytes(1, hash);
-    try d.varint(2, size);
-    try w.bytes(number, d.slice());
+fn writeDigest(w: *pb.Writer, number: u32, hash: []const u8, size: u64) Allocator.Error!void {
+    return w.message(number, &.{ .{ .number = 1, .bytes = hash }, .{ .number = 2, .varint = size } });
 }
 
 fn hexSha256(data: []const u8) [64]u8 {
@@ -212,7 +264,13 @@ pub const Service = struct {
 
     /// Appends to the event log and counts it; wakes the waiters of `waitFor`. The mutex is held. Returns the event's index.
     fn recordLocked(self: *Service, kind: Kind, op: u32, generation: u32, answered_done: bool) Allocator.Error!usize {
-        try self.events.append(self.gpa, .{ .kind = kind, .op = op, .generation = generation, .answered_done = answered_done });
+        try self.events.ensureUnusedCapacity(self.gpa, 1);
+        return self.recordReservedLocked(kind, op, generation, answered_done);
+    }
+
+    /// `recordLocked` for a caller that has already made room in the event log (`events.ensureUnusedCapacity`), so it cannot fail.
+    fn recordReservedLocked(self: *Service, kind: Kind, op: u32, generation: u32, answered_done: bool) usize {
+        self.events.appendAssumeCapacity(.{ .kind = kind, .op = op, .generation = generation, .answered_done = answered_done });
         self.counts[@intFromEnum(kind)] += 1;
         self.cond.broadcast();
         return self.events.items.len - 1;
@@ -264,19 +322,21 @@ pub const Service = struct {
     pub fn outputPaths(self: *Service, gpa: Allocator) Allocator.Error![][]u8 {
         self.mutex.lock();
         defer self.mutex.unlock();
-        var all: std.ArrayList([]u8) = .empty;
+        var n: usize = 0;
+        for (self.ops.items) |op| n += op.paths.len;
+        const all = try gpa.alloc([]u8, n);
+        var made: usize = 0;
         errdefer {
-            for (all.items) |p| gpa.free(p);
-            all.deinit(gpa);
+            for (all[0..made]) |p| gpa.free(p);
+            gpa.free(all);
         }
         for (self.ops.items) |op| {
             for (op.paths) |p| {
-                // The room first, so a copy is never made that the list cannot take (and the errdefer would not free).
-                try all.ensureUnusedCapacity(gpa, 1);
-                all.appendAssumeCapacity(try gpa.dupe(u8, p));
+                all[made] = try gpa.dupe(u8, p);
+                made += 1;
             }
         }
-        return all.toOwnedSlice(gpa);
+        return all;
     }
 
     /// The content of the blob with this hex hash, or null.
@@ -322,35 +382,8 @@ pub const Service = struct {
 
     // ---- the calls --------------------------------------------------------------------------------------------------------------------------
 
-    fn getCapabilities(self: *Service, call: *h2.Call) Err!void {
-        const gpa = self.gpa;
-        var cache = pb.Writer.init(gpa);
-        defer cache.deinit();
-        try cache.packedVarints(1, &.{1});
-        // `action_cache_update_capabilities`, present, with `update_enabled` false.
-        try cache.bytes(2, "");
-        try cache.int64(4, 4 * 1024 * 1024);
-        try cache.varint(5, 1);
-        var exec = pb.Writer.init(gpa);
-        defer exec.deinit();
-        try exec.varint(1, 1);
-        try exec.flag(2, true);
-        // ExecutionCapabilities.digest_functions is field 5 (field 4 is supported_node_properties, strings).
-        try exec.packedVarints(5, &.{1});
-        var low = pb.Writer.init(gpa);
-        defer low.deinit();
-        try low.varint(1, 2);
-        var high = pb.Writer.init(gpa);
-        defer high.deinit();
-        try high.varint(1, 2);
-        try high.varint(2, 3);
-        var w = pb.Writer.init(gpa);
-        defer w.deinit();
-        try w.bytes(1, cache.slice());
-        try w.bytes(2, exec.slice());
-        try w.bytes(4, low.slice());
-        try w.bytes(5, high.slice());
-        try call.send(w.slice());
+    fn getCapabilities(_: *Service, call: *h2.Call) Err!void {
+        try call.send(&capabilities_message);
         try call.finish(status_ok, "");
     }
 
@@ -389,17 +422,7 @@ pub const Service = struct {
                 defer self.mutex.unlock();
                 try self.putBlobLocked(data);
             }
-            var status = pb.Writer.init(self.gpa);
-            defer status.deinit();
-            if (!matches) {
-                try status.int64(1, status_invalid_argument);
-                try status.bytes(2, "the digest does not match the data");
-            }
-            var resp = pb.Writer.init(self.gpa);
-            defer resp.deinit();
-            try resp.bytes(1, digest_raw);
-            try resp.bytes(2, status.slice());
-            try w.bytes(1, resp.slice());
+            try w.message(1, &.{ .{ .number = 1, .bytes = digest_raw }, .{ .number = 2, .bytes = if (matches) "" else status_digest_mismatch } });
         }
         try call.send(w.slice());
         try call.finish(status_ok, "");
@@ -419,21 +442,21 @@ pub const Service = struct {
             if (f.number != 2) continue;
             const raw = try f.bytes();
             const d = try parseDigest(raw);
-            var resp = pb.Writer.init(self.gpa);
-            defer resp.deinit();
-            var status = pb.Writer.init(self.gpa);
-            defer status.deinit();
-            try resp.bytes(1, raw);
             self.mutex.lock();
             const found = self.blobs.get(d.hash);
             self.mutex.unlock();
+            // The digest, the data when it is stored, and the status.
+            var parts: [3]pb.Writer.Part = .{
+                .{ .number = 1, .bytes = raw },
+                .{ .number = 3, .bytes = status_blob_not_found },
+                .{ .number = 3, .bytes = "" },
+            };
+            var n: usize = 2;
             if (found) |data| {
-                try resp.bytes(2, data);
-            } else {
-                try status.int64(1, status_not_found);
+                parts[1] = .{ .number = 2, .bytes = data };
+                n = 3;
             }
-            try resp.bytes(3, status.slice());
-            try w.bytes(1, resp.slice());
+            try w.message(1, parts[0..n]);
         }
         try call.send(w.slice());
         try call.finish(status_ok, "");
@@ -473,16 +496,18 @@ pub const Service = struct {
         var meta = pb.Writer.init(gpa);
         defer meta.deinit();
         try meta.varint(1, if (done) stage_completed else stage_executing);
-        try writeDigest(gpa, &meta, 2, op.action_hash, op.action_size);
+        try writeDigest(&meta, 2, op.action_hash, op.action_size);
         var meta_any = pb.Writer.init(gpa);
         defer meta_any.deinit();
         try meta_any.bytes(1, url_metadata);
         try meta_any.bytes(2, meta.slice());
 
-        var name_buf: [32]u8 = undefined;
-        const name = std.fmt.bufPrint(&name_buf, "operations/{d}", .{n}) catch unreachable;
+        const name = try std.fmt.allocPrint(gpa, "operations/{d}", .{n});
+        defer gpa.free(name);
         var w = pb.Writer.init(gpa);
         defer w.deinit();
+        // `done` first when it is set: a decoder takes the fields in any order.
+        if (done) try w.flag(3, true);
         try w.bytes(1, name);
         try w.bytes(2, meta_any.slice());
         if (done) {
@@ -494,28 +519,20 @@ pub const Service = struct {
                 var file = pb.Writer.init(gpa);
                 defer file.deinit();
                 try file.bytes(1, path);
-                try writeDigest(gpa, &file, 2, &hexSha256(content), content.len);
+                try writeDigest(&file, 2, &hexSha256(content), content.len);
                 try result.bytes(2, file.slice());
             }
             // The exit code is 0, and so not written; the metadata names the stand-in as the worker, with every time given.
-            var times = pb.Writer.init(gpa);
-            defer times.deinit();
-            try times.bytes(1, "stand-in");
-            var stamp = pb.Writer.init(gpa);
-            defer stamp.deinit();
-            try stamp.varint(1, 1);
-            var field: u32 = 2;
-            while (field <= 10) : (field += 1) try times.bytes(field, stamp.slice());
-            try result.bytes(9, times.slice());
+            try result.bytes(9, executed_metadata);
             var resp = pb.Writer.init(gpa);
             defer resp.deinit();
-            try resp.bytes(1, result.slice());
+            // The (empty, OK) status first, then the result: a decoder takes the fields in any order.
             try resp.bytes(3, "");
+            try resp.bytes(1, result.slice());
             var resp_any = pb.Writer.init(gpa);
             defer resp_any.deinit();
             try resp_any.bytes(1, url_response);
             try resp_any.bytes(2, resp.slice());
-            try w.flag(3, true);
             try w.bytes(5, resp_any.slice());
         }
         return w.toOwnedSlice();
@@ -576,7 +593,7 @@ pub const Service = struct {
             op.* = .{ .action_hash = hash, .action_size = ad.size, .paths = copies, .done = immediate };
             self.ops.appendAssumeCapacity(op);
             n = self.ops.items.len;
-            _ = try self.recordLocked(.execute, @intCast(n), gen, false);
+            _ = self.recordReservedLocked(.execute, @intCast(n), gen, false);
         }
 
         const bytes = try self.operationBytes(n, op, immediate);
@@ -601,7 +618,7 @@ pub const Service = struct {
 
     /// The fault: the hook (outside the lock), then every operation done and every waiting WaitExecution answered.
     fn runFault(self: *Service) Err!void {
-        const generation: u32 = if (self.hook) |h| h.run(h.ctx) else self.fault_generation + 1;
+        const generation: u32 = if (self.hook) |h| h.run(h.ctx) else self.fault_generation +| 1;
         const Answer = struct { call: h2.Call, op: usize };
         var answers: std.ArrayList(Answer) = .empty;
         defer answers.deinit(self.gpa);

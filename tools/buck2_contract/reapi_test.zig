@@ -10,44 +10,53 @@ const t = std.testing;
 // ---- a call that records ----------------------------------------------------------------------------------------------------------------
 
 /// The other end of a call: the messages sent on it and its status.
-const Sink = struct {
+pub const Sink = struct {
     a: std.mem.Allocator,
     port: u16,
     sent: std.ArrayList([]const u8) = .empty,
     status: ?u32 = null,
     message: []const u8 = "",
+    /// When set, a `send` or a `finish` on this call fails with it (the connection went away).
+    send_error: ?h2.Error = null,
+    finish_error: ?h2.Error = null,
 
-    fn call(self: *Sink) h2.Call {
+    pub fn call(self: *Sink) h2.Call {
         return .{ .ctx = self, .stream = 1, .peer_port = self.port, .send_fn = send, .finish_fn = finish };
     }
 
     fn send(ctx: *anyopaque, _: u32, msg: []const u8) h2.Error!void {
         const self: *Sink = @ptrCast(@alignCast(ctx));
+        if (self.send_error) |e| return e;
         self.sent.append(self.a, self.a.dupe(u8, msg) catch return error.OutOfMemory) catch return error.OutOfMemory;
     }
 
     fn finish(ctx: *anyopaque, _: u32, status: u32, message: []const u8) h2.Error!void {
         const self: *Sink = @ptrCast(@alignCast(ctx));
+        if (self.finish_error) |e| return e;
         if (self.status != null) return error.StreamClosed;
         self.status = status;
         self.message = self.a.dupe(u8, message) catch return error.OutOfMemory;
     }
 
-    fn expectDone(self: *const Sink, status: u32, messages: usize) !void {
+    pub fn expectDone(self: *const Sink, status: u32, messages: usize) !void {
         try t.expectEqual(@as(?u32, status), self.status);
         try t.expectEqual(messages, self.sent.items.len);
     }
 };
 
-fn newSink(a: std.mem.Allocator, port: u16) !*Sink {
+pub fn newSink(a: std.mem.Allocator, port: u16) !*Sink {
     const s = try a.create(Sink);
     s.* = .{ .a = a, .port = port };
     return s;
 }
 
 /// Calls the stand-in's handler with `request` on a fresh call from a connection with peer port `port`, and returns what it was answered.
-fn invoke(svc: *reapi.Service, a: std.mem.Allocator, port: u16, path: []const u8, request: []const u8) !*Sink {
-    const sink = try newSink(a, port);
+pub fn invoke(svc: *reapi.Service, a: std.mem.Allocator, port: u16, path: []const u8, request: []const u8) !*Sink {
+    return invokeOn(svc, try newSink(a, port), path, request);
+}
+
+/// `invoke` on a sink made by the caller.
+pub fn invokeOn(svc: *reapi.Service, sink: *Sink, path: []const u8, request: []const u8) *Sink {
     var call = sink.call();
     const h = svc.handler();
     h.call(h.ctx, &call, path, request);
@@ -56,33 +65,33 @@ fn invoke(svc: *reapi.Service, a: std.mem.Allocator, port: u16, path: []const u8
 
 // ---- building requests and reading answers -----------------------------------------------------------------------------------------------
 
-const Digest = struct { hash: []const u8, size: u64 };
+pub const Digest = struct { hash: []const u8, size: u64 };
 
-fn digestOf(a: std.mem.Allocator, data: []const u8) !Digest {
+pub fn digestOf(a: std.mem.Allocator, data: []const u8) !Digest {
     var d: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(data, &d, .{});
     return .{ .hash = try a.dupe(u8, &std.fmt.bytesToHex(d, .lower)), .size = data.len };
 }
 
-fn digestBytes(a: std.mem.Allocator, d: Digest) ![]const u8 {
+pub fn digestBytes(a: std.mem.Allocator, d: Digest) ![]const u8 {
     var w = pb.Writer.init(a);
     try w.bytes(1, d.hash);
     try w.varint(2, d.size);
     return w.slice();
 }
 
-fn field(a: std.mem.Allocator, number: u32, data: []const u8) ![]const u8 {
+pub fn field(a: std.mem.Allocator, number: u32, data: []const u8) ![]const u8 {
     var w = pb.Writer.init(a);
     try w.bytes(number, data);
     return w.slice();
 }
 
-fn concat(a: std.mem.Allocator, parts: []const []const u8) ![]const u8 {
+pub fn concat(a: std.mem.Allocator, parts: []const []const u8) ![]const u8 {
     return std.mem.concat(a, u8, parts);
 }
 
 /// A BatchUpdateBlobsRequest of the blobs, each with the digest given (it may be wrong).
-fn updateRequest(a: std.mem.Allocator, entries: []const struct { digest: Digest, data: []const u8 }) ![]const u8 {
+pub fn updateRequest(a: std.mem.Allocator, entries: []const struct { digest: Digest, data: []const u8 }) ![]const u8 {
     var all: std.ArrayList(u8) = .empty;
     try all.appendSlice(a, try field(a, 1, "instance"));
     for (entries) |e| {
@@ -113,11 +122,11 @@ fn uploadAction(svc: *reapi.Service, a: std.mem.Allocator, files: []const []cons
     return upload(svc, a, action.slice());
 }
 
-fn executeRequest(a: std.mem.Allocator, action: Digest) ![]const u8 {
+pub fn executeRequest(a: std.mem.Allocator, action: Digest) ![]const u8 {
     return concat(a, &.{ try field(a, 1, "instance"), try field(a, 6, try digestBytes(a, action)) });
 }
 
-fn waitRequest(a: std.mem.Allocator, name: []const u8) ![]const u8 {
+pub fn waitRequest(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     return field(a, 1, name);
 }
 
@@ -148,7 +157,7 @@ fn readDigest(bytes: []const u8) !Digest {
     return d;
 }
 
-fn parseOperation(a: std.mem.Allocator, bytes: []const u8) !Operation {
+pub fn parseOperation(a: std.mem.Allocator, bytes: []const u8) !Operation {
     var op: Operation = .{};
     var r = pb.Reader.init(bytes);
     while (try r.next()) |f| switch (f.number) {
@@ -329,6 +338,25 @@ test "FindMissingBlobs names every digest that is not stored, with the size it w
     try t.expectEqualSlices(u8, want, sink.sent.items[0]);
 }
 
+/// One response of BatchReadBlobs, by field number (a decoder takes the fields in any order): each at most once, and no other field.
+const ReadResponse = struct { digest: ?[]const u8 = null, data: ?[]const u8 = null, status: ?[]const u8 = null };
+
+fn readResponse(f: pb.Field) !ReadResponse {
+    var out: ReadResponse = .{};
+    var r = pb.Reader.init(try f.bytes());
+    while (try r.next()) |g| {
+        const slot = switch (g.number) {
+            1 => &out.digest,
+            2 => &out.data,
+            3 => &out.status,
+            else => return error.TestUnexpectedField,
+        };
+        if (slot.* != null) return error.TestFieldTwice;
+        slot.* = try g.bytes();
+    }
+    return out;
+}
+
 test "BatchReadBlobs serves what is stored and says NOT_FOUND for the rest" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -345,18 +373,16 @@ test "BatchReadBlobs serves what is stored and says NOT_FOUND for the rest" {
     const sink = try invoke(&svc, a, 0, reapi.path_batch_read, request);
     try sink.expectDone(0, 1);
     var r = pb.Reader.init(sink.sent.items[0]);
-    const first = (try r.next()).?;
-    var rr = pb.Reader.init(try first.bytes());
-    try t.expectEqualSlices(u8, try digestBytes(a, stored), try (try rr.next()).?.bytes());
-    try t.expectEqualStrings("served bytes", try (try rr.next()).?.bytes());
-    try t.expectEqual(@as(usize, 0), (try (try rr.next()).?.bytes()).len);
-    try t.expect((try rr.next()) == null);
-    const second = (try r.next()).?;
-    rr = pb.Reader.init(try second.bytes());
-    try t.expectEqualSlices(u8, try digestBytes(a, absent), try (try rr.next()).?.bytes());
-    var st = pb.Reader.init(try (try rr.next()).?.bytes());
+    const first = try readResponse((try r.next()).?);
+    try t.expectEqualSlices(u8, try digestBytes(a, stored), first.digest.?);
+    try t.expectEqualStrings("served bytes", first.data.?);
+    try t.expectEqual(@as(usize, 0), first.status.?.len);
+    const second = try readResponse((try r.next()).?);
+    try t.expectEqualSlices(u8, try digestBytes(a, absent), second.digest.?);
+    try t.expectEqual(@as(?[]const u8, null), second.data);
+    var st = pb.Reader.init(second.status.?);
     try t.expectEqual(@as(u64, 5), try (try st.next()).?.uint());
-    try t.expect((try rr.next()) == null);
+    try t.expect((try r.next()) == null);
     try t.expectEqual(@as(u32, 1), svc.stats().batch_reads);
 }
 
@@ -525,7 +551,7 @@ test "WaitExecution of a done operation answers it done at once; of a name never
 // ---- Execute in the fault modes ------------------------------------------------------------------------------------------------------------
 
 /// The fault hook of a case: counts its runs, notes what was true when it ran, and may call the service itself.
-const Hook = struct {
+pub const Hook = struct {
     svc: *reapi.Service,
     a: std.mem.Allocator,
     runs: u32 = 0,
@@ -535,9 +561,11 @@ const Hook = struct {
     watched: []const *Sink = &.{},
     /// A WaitExecution made from inside the hook, and its sink.
     wait_inside: ?*Sink = null,
+    /// The call made from the hook cannot be answered: its connection is gone.
+    wait_connection_gone: bool = false,
     answered_at_run: bool = false,
 
-    fn run(ctx: ?*anyopaque) u32 {
+    pub fn run(ctx: ?*anyopaque) u32 {
         const self: *Hook = @ptrCast(@alignCast(ctx.?));
         self.runs += 1;
         for (self.watched) |s| self.sent_at_run += s.sent.items.len;
@@ -548,7 +576,10 @@ const Hook = struct {
         }
         self.svc.mutex.unlock();
         if (self.wait_inside != null) {
-            self.wait_inside = invoke(self.svc, self.a, 0, reapi.path_wait_execution, waitRequest(self.a, "operations/1") catch unreachable) catch unreachable;
+            // Building a request in the test's arena cannot fail here.
+            const sink = newSink(self.a, 0) catch unreachable;
+            if (self.wait_connection_gone) sink.send_error = error.ConnectionClosed;
+            self.wait_inside = invokeOn(self.svc, sink, reapi.path_wait_execution, waitRequest(self.a, "operations/1") catch unreachable);
             self.answered_at_run = self.wait_inside.?.status != null;
         }
         return 1;
@@ -733,4 +764,8 @@ test "a service that runs out of memory answers INTERNAL or leaks nothing, where
         if (!failing.has_induced_failure) break;
     }
     try t.expect(fail_index > 10);
+}
+
+test {
+    _ = @import("reapi_more_test.zig");
 }

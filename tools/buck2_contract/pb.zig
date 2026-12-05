@@ -77,7 +77,8 @@ pub const Reader = struct {
     fn varint(self: *Reader) Error!u64 {
         var result: u64 = 0;
         var i: usize = 0;
-        while (i < 10) : (i += 1) {
+        // The tenth octet (index 9) ends the number: it is refused above 1 (past 64 bits), and 1 or 0 has no continuation bit, so the loop never runs on.
+        while (true) : (i += 1) {
             if (self.pos >= self.buf.len) return error.Truncated;
             const b = self.buf[self.pos];
             self.pos += 1;
@@ -85,7 +86,6 @@ pub const Reader = struct {
             result |= @as(u64, b & 0x7f) << @intCast(i * 7);
             if (b & 0x80 == 0) return result;
         }
-        return error.BadVarint;
     }
 
     fn fixed(self: *Reader, comptime T: type) Error!T {
@@ -160,6 +160,53 @@ pub const Writer = struct {
         try self.key(number, 2);
         try self.rawVarint(data.len);
         try self.list.appendSlice(self.gpa, data);
+    }
+
+    /// One field of a sub-message that `message` writes: `bytes` as a length-delimited field, or, when it is null, `varint` as a varint field.
+    pub const Part = struct { number: u32, bytes: ?[]const u8 = null, varint: u64 = 0 };
+
+    /// The sub-message of `parts`, in their order, as the length-delimited field `number`: the octets a Writer of the parts and then `bytes` would
+    /// give, written in place after one reservation, so it fails (OutOfMemory) before it writes anything or not at all.
+    pub fn message(self: *Writer, number: u32, parts: []const Part) std.mem.Allocator.Error!void {
+        var inner: usize = 0;
+        for (parts) |p| inner += partLen(p);
+        const head = keyOf(number, 2);
+        try self.list.ensureUnusedCapacity(self.gpa, varintLen(head) + varintLen(inner) + inner);
+        self.put(head);
+        self.put(inner);
+        for (parts) |p| {
+            if (p.bytes) |b| {
+                self.put(keyOf(p.number, 2));
+                self.put(b.len);
+                self.list.appendSliceAssumeCapacity(b);
+            } else {
+                self.put(keyOf(p.number, 0));
+                self.put(p.varint);
+            }
+        }
+    }
+
+    fn partLen(p: Part) usize {
+        if (p.bytes) |b| return varintLen(keyOf(p.number, 2)) + varintLen(b.len) + b.len;
+        return varintLen(keyOf(p.number, 0)) + varintLen(p.varint);
+    }
+
+    fn keyOf(number: u32, wire: u3) u64 {
+        return (@as(u64, number) << 3) | wire;
+    }
+
+    fn varintLen(v: u64) usize {
+        var n: usize = 1;
+        var rest = v;
+        while (rest >= 0x80) : (rest >>= 7) n += 1;
+        return n;
+    }
+
+    /// A varint into room already reserved.
+    fn put(self: *Writer, v: u64) void {
+        var rest = v;
+        while (rest >= 0x80) : (rest >>= 7) self.list.appendAssumeCapacity(@as(u8, @truncate(rest)) | 0x80);
+        self.list.appendAssumeCapacity(@intCast(rest));
     }
 
     /// A repeated varint field in its packed form: one length-delimited field holding every value.

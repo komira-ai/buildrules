@@ -1,6 +1,6 @@
 //! h2.zig over byte buffers: the frame codec, a unary call from the preface to the trailers, every frame type the server reads (each with its refusals), the
 //! assembly of header blocks and gRPC messages, flow control (a sender that waits for a window, driven by frames, not by time), and a connection whose
-//! socket fails. The sockets themselves are in server_test.zig.
+//! socket fails; h2_more_test.zig has the allocations and writes that fail at each point in turn. The sockets themselves are in server_test.zig.
 
 const std = @import("std");
 const h2 = @import("h2.zig");
@@ -10,7 +10,7 @@ const t = std.testing;
 // ---- the socket and the handler of a case ------------------------------------------------------------------------------------------------
 
 /// The bytes a client sends, read `chunk` at a time and then the end of the stream; and what the server wrote. A read or a write can be made to fail.
-const Pipe = struct {
+pub const Pipe = struct {
     a: std.mem.Allocator,
     input: []const u8,
     pos: usize = 0,
@@ -18,8 +18,10 @@ const Pipe = struct {
     out: std.ArrayList(u8) = .empty,
     fail_read: bool = false,
     fail_write: bool = false,
+    /// The writes that still succeed before every later one fails.
+    writes_left: usize = std.math.maxInt(usize),
 
-    fn io(self: *Pipe) h2.Io {
+    pub fn io(self: *Pipe) h2.Io {
         return .{ .ctx = self, .read_fn = read, .write_fn = write };
     }
 
@@ -34,13 +36,14 @@ const Pipe = struct {
 
     fn write(ctx: *anyopaque, bytes: []const u8) anyerror!void {
         const self: *Pipe = @ptrCast(@alignCast(ctx));
-        if (self.fail_write) return error.BrokenPipe;
+        if (self.fail_write or self.writes_left == 0) return error.BrokenPipe;
+        self.writes_left -|= 1;
         try self.out.appendSlice(self.a, bytes);
     }
 };
 
 /// What a handler does with a call.
-const Mode = enum {
+pub const Mode = enum {
     /// Sends the request back as the one message and finishes with status 0 and `done`.
     echo,
     /// Keeps a copy of the call to answer later.
@@ -50,7 +53,7 @@ const Mode = enum {
 };
 
 /// The handler: records every call it gets and answers by `mode`.
-const Rec = struct {
+pub const Rec = struct {
     a: std.mem.Allocator,
     mode: Mode = .echo,
     paths: std.ArrayList([]const u8) = .empty,
@@ -59,7 +62,7 @@ const Rec = struct {
     held: std.ArrayList(h2.Call) = .empty,
     send_error: ?h2.Error = null,
 
-    fn handler(self: *Rec) h2.Handler {
+    pub fn handler(self: *Rec) h2.Handler {
         return .{ .ctx = self, .call = onCall };
     }
 
@@ -82,23 +85,23 @@ const Rec = struct {
 };
 
 /// A connection over a pipe.
-const Run = struct {
+pub const Run = struct {
     a: std.mem.Allocator,
     pipe: Pipe,
     conn: *h2.Conn,
 
-    fn init(a: std.mem.Allocator, rec: *Rec, input: []const u8) !*Run {
+    pub fn init(a: std.mem.Allocator, rec: *Rec, input: []const u8) !*Run {
         const r = try a.create(Run);
         r.* = .{ .a = a, .pipe = .{ .a = a, .input = input }, .conn = undefined };
         r.conn = try h2.Conn.create(t.allocator, r.pipe.io(), rec.handler(), 4242);
         return r;
     }
 
-    fn deinit(self: *Run) void {
+    pub fn deinit(self: *Run) void {
         self.conn.destroy();
     }
 
-    fn frames(self: *Run) ![]Frame {
+    pub fn frames(self: *Run) ![]Frame {
         return parseFrames(self.a, self.pipe.out.items);
     }
 };
@@ -117,17 +120,17 @@ fn parseFrames(a: std.mem.Allocator, bytes: []const u8) ![]Frame {
     return list.items;
 }
 
-fn frame(a: std.mem.Allocator, kind: u8, flags: u8, stream: u32, payload: []const u8) ![]u8 {
+pub fn frame(a: std.mem.Allocator, kind: u8, flags: u8, stream: u32, payload: []const u8) ![]u8 {
     const head = h2.encodeHeader(.{ .length = @intCast(payload.len), .kind = kind, .flags = flags, .stream = stream });
     return std.mem.concat(a, u8, &.{ &head, payload });
 }
 
-fn concat(a: std.mem.Allocator, parts: []const []const u8) ![]u8 {
+pub fn concat(a: std.mem.Allocator, parts: []const []const u8) ![]u8 {
     return std.mem.concat(a, u8, parts);
 }
 
 /// The header block of a gRPC request for `path`.
-fn requestBlock(a: std.mem.Allocator, path: []const u8) ![]u8 {
+pub fn requestBlock(a: std.mem.Allocator, path: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     try hpack.encodeField(&out, a, ":method", "POST");
     try hpack.encodeField(&out, a, ":scheme", "http");
@@ -138,13 +141,13 @@ fn requestBlock(a: std.mem.Allocator, path: []const u8) ![]u8 {
 }
 
 /// A gRPC message as it travels: not compressed, its length, its octets.
-fn message(a: std.mem.Allocator, msg: []const u8) ![]u8 {
+pub fn message(a: std.mem.Allocator, msg: []const u8) ![]u8 {
     var head: [5]u8 = .{ 0, 0, 0, 0, 0 };
     std.mem.writeInt(u32, head[1..5], @intCast(msg.len), .big);
     return concat(a, &.{ &head, msg });
 }
 
-fn settings(a: std.mem.Allocator, payload: []const u8) ![]u8 {
+pub fn settings(a: std.mem.Allocator, payload: []const u8) ![]u8 {
     return frame(a, h2.frame_settings, 0, 0, payload);
 }
 
@@ -173,7 +176,7 @@ fn expectField(fields: []const hpack.Field, name: []const u8, value: []const u8)
     return error.TestMissingField;
 }
 
-fn u32be(n: u32) [4]u8 {
+pub fn u32be(n: u32) [4]u8 {
     var b: [4]u8 = undefined;
     std.mem.writeInt(u32, &b, n, .big);
     return b;
@@ -187,6 +190,10 @@ fn expectKinds(got: []const Frame, kinds: []const u8) !void {
 
 fn sentCode(f: Frame) u32 {
     return std.mem.readInt(u32, f.payload[f.payload.len - 4 ..][0..4], .big);
+}
+
+test {
+    _ = @import("h2_more_test.zig");
 }
 
 // ---- the codec and small helpers ------------------------------------------------------------------------------------------------------------
@@ -219,7 +226,7 @@ test "each failure has the connection error code the peer is told, or none when 
     try t.expectEqual(@as(?h2.ErrorCode, .compression_error), h2.goawayCode(error.Compression));
     try t.expectEqual(@as(?h2.ErrorCode, .flow_control_error), h2.goawayCode(error.FlowControl));
     try t.expectEqual(@as(?h2.ErrorCode, .enhance_your_calm), h2.goawayCode(error.HeaderListTooLarge));
-    try t.expectEqual(@as(?h2.ErrorCode, .internal_error), h2.goawayCode(error.OutOfMemory));
+    try t.expectEqual(@as(?h2.ErrorCode, .unexpected_error), h2.goawayCode(error.OutOfMemory));
     inline for (.{ error.ConnectionClosed, error.StreamClosed, error.WindowExhausted, error.UnexpectedEof, error.PeerGoaway }) |e| {
         try t.expectEqual(@as(?h2.ErrorCode, null), h2.goawayCode(e));
     }
@@ -888,7 +895,7 @@ test "a request over the limit is reset, and its stream is gone" {
 // ---- answering ------------------------------------------------------------------------------------------------------------------------------
 
 /// A connection with one open request (stream 1, answered later), driven frame by frame by the test: the thread of the test is its reader.
-fn openOne(a: std.mem.Allocator, rec: *Rec, peer_settings: []const u8) !*Run {
+pub fn openOne(a: std.mem.Allocator, rec: *Rec, peer_settings: []const u8) !*Run {
     const run = try Run.init(a, rec, "");
     try run.conn.onFrame(.{ .length = 0, .kind = h2.frame_settings, .flags = 0, .stream = 0 }, peer_settings);
     try run.conn.onFrame(.{ .length = 0, .kind = h2.frame_headers, .flags = h2.flag_end_headers, .stream = 1 }, try requestBlock(a, "/p/M"));

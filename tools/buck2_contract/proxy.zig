@@ -29,12 +29,34 @@ const Allocator = std.mem.Allocator;
 
 pub const FaultMode = enum { reset, blackhole };
 
+/// The system calls the loops wait on, and the starting of a thread, so that a case can make any of them fail: what the system cannot be made to fail with.
+pub const PollFn = *const fn ([]posix.pollfd, i32) posix.PollError!usize;
+pub const AcceptFn = *const fn (posix.socket_t, ?*posix.sockaddr, ?*posix.socklen_t, u32) posix.AcceptError!posix.socket_t;
+
+/// Starts a thread that runs `f(ctx)`.
+pub const SpawnFn = *const fn (*const fn (*anyopaque) void, *anyopaque) std.Thread.SpawnError!std.Thread;
+
+pub fn spawnThread(f: *const fn (*anyopaque) void, ctx: *anyopaque) std.Thread.SpawnError!std.Thread {
+    return std.Thread.spawn(.{}, run, .{ f, ctx });
+}
+
+fn run(f: *const fn (*anyopaque) void, ctx: *anyopaque) void {
+    f(ctx);
+}
+
+pub const Sys = struct {
+    poll: PollFn = posix.poll,
+    accept: AcceptFn = posix.accept,
+    spawn: SpawnFn = spawnThread,
+};
+
 const Linger = extern struct { onoff: c_int, linger: c_int };
 
 /// Closes with an RST: SO_LINGER on with a timeout of 0.
 pub fn closeReset(fd: posix.fd_t) void {
     const linger: Linger = .{ .onoff = 1, .linger = 0 };
-    posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.LINGER, std.mem.asBytes(&linger)) catch {};
+    // The result is not looked at: a descriptor that refuses the option is closed all the same, with an ordinary close.
+    _ = std.os.linux.setsockopt(fd, posix.SOL.SOCKET, posix.SO.LINGER, std.mem.asBytes(&linger), @sizeOf(Linger));
     posix.close(fd);
 }
 
@@ -111,7 +133,7 @@ pub const Flow = struct {
     }
 };
 
-const Pair = struct {
+pub const Pair = struct {
     client: posix.fd_t,
     upstream: posix.fd_t,
     /// The local port of `upstream`: what the upstream sees as its peer.
@@ -120,6 +142,7 @@ const Pair = struct {
     /// A pipe that wakes the pump: a byte is written for a fault and for the stop.
     wake: [2]posix.fd_t,
     thread: ?std.Thread = null,
+    poll: PollFn = posix.poll,
 
     mutex: std.Thread.Mutex = .{},
     cond: std.Thread.Condition = .{},
@@ -194,7 +217,7 @@ const Pair = struct {
     }
 
     /// Reads the wake pipe and acts on what it was written for. True when the pump is to end.
-    fn control(self: *Pair) bool {
+    pub fn control(self: *Pair) bool {
         var sink: [64]u8 = undefined;
         _ = posix.read(self.wake[0], &sink) catch 0;
         self.mutex.lock();
@@ -224,7 +247,11 @@ const Pair = struct {
         }
     }
 
-    fn serve(self: *Pair) void {
+    fn main(ctx: *anyopaque) void {
+        serve(@ptrCast(@alignCast(ctx)));
+    }
+
+    pub fn serve(self: *Pair) void {
         defer self.finish();
         while (!self.bothShut()) {
             var fds = [3]posix.pollfd{
@@ -235,7 +262,7 @@ const Pair = struct {
             // A socket with nothing to wait for is left out: poll would report its hang-up again and again.
             if (fds[1].events == 0) fds[1].fd = -1;
             if (fds[2].events == 0) fds[2].fd = -1;
-            _ = posix.poll(&fds, -1) catch {
+            _ = self.poll(&fds, -1) catch {
                 self.resetSockets();
                 return;
             };
@@ -249,7 +276,7 @@ const Pair = struct {
     }
 
     /// Asks the pump for a fault, unless it has ended.
-    fn trigger(self: *Pair, mode: FaultMode) void {
+    pub fn trigger(self: *Pair, mode: FaultMode) void {
         self.mutex.lock();
         defer self.mutex.unlock();
         if (self.ended) return;
@@ -264,7 +291,7 @@ const Pair = struct {
         while (self.pending != null and !self.ended) self.cond.wait(&self.mutex);
     }
 
-    fn requestStop(self: *Pair) void {
+    pub fn requestStop(self: *Pair) void {
         self.mutex.lock();
         defer self.mutex.unlock();
         self.stopping = true;
@@ -279,6 +306,7 @@ pub const Proxy = struct {
     /// Wakes the accept loop, for the stop.
     wake: [2]posix.fd_t,
     upstream: net.Address,
+    sys: Sys,
     accept_thread: std.Thread,
 
     mutex: std.Thread.Mutex = .{},
@@ -290,6 +318,11 @@ pub const Proxy = struct {
 
     /// Listens on 127.0.0.1 on a port the system chooses, and forwards to `upstream`.
     pub fn start(gpa: Allocator, upstream: net.Address) !*Proxy {
+        return startWith(gpa, upstream, .{});
+    }
+
+    /// `start` with the calls the accept loop waits on given.
+    pub fn startWith(gpa: Allocator, upstream: net.Address, sys: Sys) !*Proxy {
         const self = try gpa.create(Proxy);
         errdefer gpa.destroy(self);
         var server = try net.Address.initIp4(.{ 127, 0, 0, 1 }, 0).listen(.{});
@@ -305,9 +338,10 @@ pub const Proxy = struct {
             .listen_port = server.listen_address.getPort(),
             .wake = wake,
             .upstream = upstream,
+            .sys = sys,
             .accept_thread = undefined,
         };
-        self.accept_thread = try std.Thread.spawn(.{}, acceptLoop, .{self});
+        self.accept_thread = try sys.spawn(acceptMain, self);
         return self;
     }
 
@@ -379,15 +413,19 @@ pub const Proxy = struct {
         self.gpa.destroy(self);
     }
 
+    fn acceptMain(ctx: *anyopaque) void {
+        acceptLoop(@ptrCast(@alignCast(ctx)));
+    }
+
     fn acceptLoop(self: *Proxy) void {
         while (true) {
             var fds = [2]posix.pollfd{
                 .{ .fd = self.listener, .events = posix.POLL.IN, .revents = 0 },
                 .{ .fd = self.wake[0], .events = posix.POLL.IN, .revents = 0 },
             };
-            _ = posix.poll(&fds, -1) catch return;
+            _ = self.sys.poll(&fds, -1) catch return;
             if (fds[1].revents != 0) return;
-            const client = posix.accept(self.listener, null, null, posix.SOCK.CLOEXEC) catch |e| switch (e) {
+            const client = self.sys.accept(self.listener, null, null, posix.SOCK.CLOEXEC) catch |e| switch (e) {
                 error.ConnectionAborted, error.ConnectionResetByPeer => continue,
                 else => return,
             };
@@ -408,7 +446,7 @@ pub const Proxy = struct {
     }
 
     /// Enters the pair in the table, then starts its pump. An error is from before the pair was entered, and then the caller still owns both sockets.
-    fn register(self: *Proxy, client: posix.fd_t, upstream: posix.fd_t) !void {
+    pub fn register(self: *Proxy, client: posix.fd_t, upstream: posix.fd_t) !void {
         var local: net.Address = undefined;
         var local_len: posix.socklen_t = @sizeOf(net.Address);
         try posix.getsockname(upstream, &local.any, &local_len);
@@ -419,7 +457,7 @@ pub const Proxy = struct {
         }
         const pair = try self.gpa.create(Pair);
         errdefer self.gpa.destroy(pair);
-        pair.* = .{ .client = client, .upstream = upstream, .up_port = local.getPort(), .generation = 0, .wake = wake };
+        pair.* = .{ .client = client, .upstream = upstream, .up_port = local.getPort(), .generation = 0, .wake = wake, .poll = self.sys.poll };
         {
             self.mutex.lock();
             defer self.mutex.unlock();
@@ -427,7 +465,7 @@ pub const Proxy = struct {
             try self.pairs.append(self.gpa, pair);
             self.cond.broadcast();
         }
-        pair.thread = std.Thread.spawn(.{}, Pair.serve, .{pair}) catch {
+        pair.thread = self.sys.spawn(Pair.main, pair) catch {
             // No pump: nothing will move. The pair stays in the table, ended.
             pair.resetSockets();
             pair.finish();

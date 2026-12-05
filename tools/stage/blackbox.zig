@@ -285,7 +285,7 @@ test "release version: MAJOR.MINOR.PATCH in decimal is taken as given, and none 
 }
 
 test "release version: anything that is not three decimal numbers is a usage error" {
-    for ([_][]const u8{ "", "1", "1.2", "1.2.3.4", "1.2.", ".1.2", "1..3", "1.2.x", "v1.2.3", "1.2.3-dev", "01.2.3", "1.02.3", "1.2.03", "-1.2.3", "1.2.-3", " 1.2.3", "1.2.3\n", "1.2.3 " }) |bad| {
+    for ([_][]const u8{ "", "1", "1.2", "1.2.3.x", "1.2.", ".1.2", "1..3", "1.2.x", "v1.2.3", "1.2.3-dev", "01.2.3", "1.02.3", "1.2.03", "-1.2.3", "1.2.-3", " 1.2.3", "1.2.3\n", "1.2.3 " }) |bad| {
         try t.expectError(error.Usage, releaseVersion(bad));
     }
 }

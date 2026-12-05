@@ -50,11 +50,11 @@ _SUPPORT = ["testkit.zig"]
 _PARTS = {
     "pb": ["pb.zig"],
     "hpack": ["hpack.zig"],
-    "h2": ["h2.zig", "hpack.zig"],
-    "reapi": ["reapi.zig", "pb.zig", "h2.zig", "hpack.zig"],
+    "h2": ["h2.zig", "h2_more_test.zig", "hpack.zig"],
+    "reapi": ["reapi.zig", "pb.zig", "h2.zig", "hpack.zig", "reapi_more_test.zig"],
     "proxy": ["proxy.zig"],
     "server": ["server.zig", "h2.zig", "hpack.zig", "proxy.zig", "testkit.zig"],
-    "driver": _SRCS + _SUPPORT,
+    "driver": _SRCS + _SUPPORT + ["driver_more_test.zig"],
 }
 
 # The programs the cases of the driver run: the toolbox (rules/toolbox), which only echoes, reads, sleeps or has a status.
@@ -88,7 +88,7 @@ zig_test(
 zig_test(
     name = "all_unit",
     src = "all_test.zig",
-    imports = _SRCS + _SUPPORT + [name + "_test.zig" for name in _PARTS] + ["pin_test.zig"],
+    imports = _SRCS + _SUPPORT + [name + "_test.zig" for name in _PARTS] + ["driver_more_test.zig", "h2_more_test.zig", "pin_test.zig", "reapi_more_test.zig"],
     data = _PIN_DATA,
     env_tools = _TOOLS,
     zig = _ZIG,

@@ -182,8 +182,10 @@ test "C.4: the same three requests with Huffman coding" {
     });
 }
 
-const date_1 = "Mon, 21 Oct 2013 20:13:21 GMT";
-const date_2 = "Mon, 21 Oct 2013 20:13:22 GMT";
+// The responses of C.5 and C.6 with their `date` moved to a later day of the same length: the lengths and table sizes are the RFC's, and the octets of
+// the date in each block are the date's own (in C.6 its Huffman code, worked out with the code of hpack.zig).
+const date_1 = "Mon, 21 Dec 2026 20:13:21 GMT";
+const date_2 = "Mon, 21 Dec 2026 20:13:22 GMT";
 const cookie = "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1";
 const response_1: []const Pair = &.{ .{ ":status", "302" }, .{ "cache-control", "private" }, .{ "date", date_1 }, .{ "location", "https://www.example.com" } };
 const response_2: []const Pair = &.{ .{ ":status", "307" }, .{ "cache-control", "private" }, .{ "date", date_1 }, .{ "location", "https://www.example.com" } };
@@ -195,14 +197,14 @@ const rtable_3: []const Pair = &.{ .{ "set-cookie", cookie }, .{ "content-encodi
 test "C.5: three responses without Huffman coding in a table of 256 octets, with its evictions" {
     try series(256, &.{
         .{
-            .block = "4803333032580770726976617465611d4d6f6e2c203231204f637420323031332032303a31333a323120474d546e1768747470733a2f2f7777772e6578616d706c652e636f6d",
+            .block = "4803333032580770726976617465611d4d6f6e2c2032312044656320323032362032303a31333a323120474d546e1768747470733a2f2f7777772e6578616d706c652e636f6d",
             .fields = response_1,
             .table = rtable_1,
             .size = 222,
         },
         .{ .block = "4803333037c1c0bf", .fields = response_2, .table = rtable_2, .size = 222 },
         .{
-            .block = "88c1611d4d6f6e2c203231204f637420323031332032303a31333a323220474d54c05a04677a69707738666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31",
+            .block = "88c1611d4d6f6e2c2032312044656320323032362032303a31333a323220474d54c05a04677a69707738666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31",
             .fields = response_3,
             .table = rtable_3,
             .size = 215,
@@ -213,14 +215,14 @@ test "C.5: three responses without Huffman coding in a table of 256 octets, with
 test "C.6: the same three responses with Huffman coding" {
     try series(256, &.{
         .{
-            .block = "488264025885aec3771a4b6196d07abe941054d444a8200595040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3",
+            .block = "488264025885aec3771a4b6196d07abe941054be52282009c5040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3",
             .fields = response_1,
             .table = rtable_1,
             .size = 222,
         },
         .{ .block = "4883640effc1c0bf", .fields = response_2, .table = rtable_2, .size = 222 },
         .{
-            .block = "88c16196d07abe941054d444a8200595040b8166e084a62d1bffc05a839bd9ab77ad94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007",
+            .block = "88c16196d07abe941054be52282009c5040b8166e084a62d1bffc05a839bd9ab77ad94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007",
             .fields = response_3,
             .table = rtable_3,
             .size = 215,
@@ -446,4 +448,100 @@ test "every octet survives Huffman coding, alone and all together, with each pad
     var empty: std.ArrayList(u8) = .empty;
     try hpack.huffmanEncode(&empty, t.allocator, "");
     try t.expectEqual(@as(usize, 0), empty.items.len);
+}
+
+// ---- running out of memory at each point ------------------------------------------------------------------------------------------------------
+
+/// A list starts with room for 128 octets (or as many fields as fit in 128 octets): growing it is the allocation that can fail, and where in a header block
+/// that happens depends on what came before. So each case is run with 0, 1, 2 ... octets or fields already in the list, which moves the point at which it
+/// has to grow through every step of the case.
+const longest_prefix = 140;
+
+/// Header fields of every kind the decoder reads: an index of the static table, literals with and without indexing, a name by index and a new name,
+/// Huffman-coded and plain strings; after `before` fields that are indexes of the static table. Run with the allocation `fail_at` failing: all of what
+/// is allocated is given to `backing`, which the caller frees.
+fn decodeEveryKind(backing: std.mem.Allocator, fail_at: usize, before: usize) !void {
+    var failing = std.testing.FailingAllocator.init(backing, .{ .fail_index = fail_at, .resize_fail_index = 0 });
+    const a = failing.allocator();
+    var d = hpack.Decoder.init(a, 4096);
+    defer d.deinit();
+    var block: std.ArrayList(u8) = .empty;
+    for (0..before) |_| try block.append(backing, 0x82); // :method GET
+    try block.appendSlice(backing, "\x82" ++ // :method GET
+        "\x41\x03abc" ++ // :authority, with indexing, a name by index
+        "\x40\x01n\x01v" ++ // a new name, with indexing
+        "\x00\x01k\x01v" ++ // a new name, without indexing
+        "\x04\x03/ab" ++ // :path, without indexing, a name by index
+        "\x10\x01n\x01v" ++ // never indexed
+        "\x82");
+    var out: std.ArrayList(hpack.Field) = .empty;
+    try d.decode(a, block.items, &out);
+    try t.expectEqual(before + 7, out.items.len);
+}
+
+test "a decoder that runs out of memory at any point of any representation fails with OutOfMemory" {
+    for (0..10) |before| {
+        var fail_at: usize = 0;
+        while (true) : (fail_at += 1) {
+            var backing = std.heap.ArenaAllocator.init(t.allocator);
+            defer backing.deinit();
+            decodeEveryKind(backing.allocator(), fail_at, before) catch |e| {
+                try t.expectEqual(error.OutOfMemory, e);
+                continue;
+            };
+            break;
+        }
+        try t.expect(fail_at > 5);
+    }
+}
+
+test "a literal whose name is an index past both tables is refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var d = hpack.Decoder.init(t.allocator, 4096);
+    defer d.deinit();
+    // Without indexing, the name by index 70 (15 in the prefix and 55 after it).
+    try t.expectError(error.BadIndex, decodeHex(&d, arena.allocator(), "0f37"));
+}
+
+fn decodeHuffman(a: std.mem.Allocator) !void {
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const coded = "\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff";
+    const plain = try hpack.huffmanDecode(scratch.allocator(), coded);
+    try t.expectEqualStrings("www.example.com", plain);
+}
+
+test "a Huffman string that cannot be stored for lack of memory fails with OutOfMemory" {
+    try t.checkAllAllocationFailures(t.allocator, decodeHuffman, .{});
+}
+
+fn encodeEverything(a: std.mem.Allocator, before: usize) !void {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
+    try out.appendNTimes(a, 0, before);
+    // An integer of several octets, both kinds of string, a known name and an unknown one, an exact static entry, and a Huffman string that ends on a
+    // partial octet.
+    try hpack.putInt(&out, a, 0x00, 5, 1337);
+    try hpack.putString(&out, a, "www.example.com", true);
+    try hpack.putString(&out, a, "plain", false);
+    try hpack.encodeField(&out, a, ":method", "GET");
+    try hpack.encodeField(&out, a, ":authority", "example.org");
+    try hpack.encodeField(&out, a, "x-custom", "value");
+}
+
+test "an encoder that runs out of memory at any point fails with OutOfMemory and frees everything" {
+    for (0..longest_prefix) |before| try t.checkAllAllocationFailures(t.allocator, encodeEverything, .{before});
+}
+
+test "an integer, a name or a string cut short in a block is truncated, whichever representation it belongs to" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    // An index that goes on past the block, with the 7, 6 and 4 bit prefixes; the length of a plain string and of a Huffman string, cut.
+    for ([_][]const u8{ "\xff", "\x7f", "\x0f", "\x40\x7f", "\x40\xff", "\x40\x01n\x7f" }) |block| {
+        var d = hpack.Decoder.init(t.allocator, 4096);
+        defer d.deinit();
+        var out: std.ArrayList(hpack.Field) = .empty;
+        try t.expectError(error.Truncated, d.decode(arena.allocator(), block, &out));
+    }
 }

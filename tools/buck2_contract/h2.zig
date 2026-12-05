@@ -36,7 +36,8 @@ pub const flag_priority: u8 = 0x20;
 pub const ErrorCode = enum(u32) {
     no_error = 0,
     protocol_error = 1,
-    internal_error = 2,
+    /// INTERNAL_ERROR: an unexpected failure of this end, such as memory that ran out.
+    unexpected_error = 2,
     flow_control_error = 3,
     stream_closed = 5,
     frame_size_error = 6,
@@ -96,7 +97,7 @@ pub fn goawayCode(e: Error) ?ErrorCode {
         error.Compression => .compression_error,
         error.FlowControl => .flow_control_error,
         error.HeaderListTooLarge => .enhance_your_calm,
-        error.OutOfMemory => .internal_error,
+        error.OutOfMemory => .unexpected_error,
         error.ConnectionClosed, error.StreamClosed, error.WindowExhausted, error.UnexpectedEof, error.PeerGoaway => null,
     };
 }
@@ -164,13 +165,22 @@ pub const Handler = struct {
 
 /// Appends `s` the way the `grpc-message` trailer carries it: octets outside 0x20 to 0x7e, and `%`, as `%XX`.
 pub fn percentEncode(out: *std.ArrayList(u8), gpa: std.mem.Allocator, s: []const u8) std.mem.Allocator.Error!void {
+    // The room for all of it first (three octets for an escaped one), then octets that need no more.
+    var len: usize = 0;
+    for (s) |c| len += if (plain(c)) 1 else 3;
+    try out.ensureUnusedCapacity(gpa, len);
+    const hex = "0123456789ABCDEF";
     for (s) |c| {
-        if (c >= 0x20 and c <= 0x7e and c != '%') {
-            try out.append(gpa, c);
+        if (plain(c)) {
+            out.appendAssumeCapacity(c);
         } else {
-            try out.print(gpa, "%{X:0>2}", .{c});
+            out.appendSliceAssumeCapacity(&.{ '%', hex[c >> 4], hex[c & 0xf] });
         }
     }
+}
+
+fn plain(c: u8) bool {
+    return c >= 0x20 and c <= 0x7e and c != '%';
 }
 
 /// The octets after the pad length and before the padding of a PADDED frame's payload.
@@ -201,6 +211,10 @@ const Request = struct {
     path: []u8,
     body: []u8,
 };
+
+/// The header block of every response's HEADERS, as `hpack.encodeField` writes `:status 200` (static entry 8) and `content-type: application/grpc` (literal
+/// without indexing, the name by static entry 31, the value plain): it never changes, so it is written once, here.
+pub const response_block = "\x88\x0f\x10\x10application/grpc";
 
 pub const Conn = struct {
     gpa: std.mem.Allocator,
@@ -288,8 +302,10 @@ pub const Conn = struct {
     fn writeFrame(self: *Conn, kind: u8, flags: u8, stream: u32, payload: []const u8) Error!void {
         if (self.dead) return error.ConnectionClosed;
         self.wbuf.clearRetainingCapacity();
-        try self.wbuf.appendSlice(self.gpa, &encodeHeader(.{ .length = @intCast(payload.len), .kind = kind, .flags = flags, .stream = stream }));
-        try self.wbuf.appendSlice(self.gpa, payload);
+        // A payload is never longer than the largest frame size (16 MiB less one): the callers hold it to the peer's frame size, or to a few octets.
+        try self.wbuf.ensureTotalCapacity(self.gpa, 9 + payload.len);
+        self.wbuf.appendSliceAssumeCapacity(&encodeHeader(.{ .length = @truncate(payload.len), .kind = kind, .flags = flags, .stream = stream }));
+        self.wbuf.appendSliceAssumeCapacity(payload);
         self.io.write_fn(self.io.ctx, self.wbuf.items) catch {
             self.dead = true;
             self.cond.broadcast();
@@ -331,11 +347,7 @@ pub const Conn = struct {
     /// The response's HEADERS (`:status 200`, `content-type: application/grpc`), once. The mutex is held.
     fn ensureHeaders(self: *Conn, s: *Stream) Error!void {
         if (s.headers_sent) return;
-        var block: std.ArrayList(u8) = .empty;
-        defer block.deinit(self.gpa);
-        try hpack.encodeField(&block, self.gpa, ":status", "200");
-        try hpack.encodeField(&block, self.gpa, "content-type", "application/grpc");
-        try self.writeFrame(frame_headers, flag_end_headers, s.id, block.items);
+        try self.writeFrame(frame_headers, flag_end_headers, s.id, response_block);
         s.headers_sent = true;
     }
 
@@ -386,7 +398,7 @@ pub const Conn = struct {
         var block: std.ArrayList(u8) = .empty;
         defer block.deinit(self.gpa);
         var digits: [10]u8 = undefined;
-        const code = std.fmt.bufPrint(&digits, "{d}", .{status}) catch unreachable;
+        const code = digits[0..std.fmt.printInt(&digits, status, 10, .lower, .{})];
         try hpack.encodeField(&block, self.gpa, "grpc-status", code);
         var encoded: std.ArrayList(u8) = .empty;
         defer encoded.deinit(self.gpa);
@@ -639,7 +651,8 @@ pub const Conn = struct {
                 s.* = .{ .id = id, .path = try self.gpa.dupe(u8, path.?), .send_window = self.peer_initial_window };
                 errdefer self.gpa.free(s.path);
                 try self.streams.put(self.gpa, id, s);
-                if (end_stream) request = try self.takeRequest(s);
+                // A stream that ends with its HEADERS has no body to take.
+                if (end_stream) request = endRequest(s, s.body.items);
             }
         }
         if (request) |r| self.dispatch(r);
@@ -647,7 +660,11 @@ pub const Conn = struct {
 
     /// Marks the request as ended and moves its path and body out of the stream. The mutex is held.
     fn takeRequest(self: *Conn, s: *Stream) Error!Request {
-        const body = try s.body.toOwnedSlice(self.gpa);
+        return endRequest(s, try s.body.toOwnedSlice(self.gpa));
+    }
+
+    /// The request of `s` with `body` as it was received; the stream keeps neither its path nor a body. The mutex is held.
+    fn endRequest(s: *Stream, body: []u8) Request {
         const path = s.path;
         s.path = s.path[0..0];
         s.remote_ended = true;
