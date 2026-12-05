@@ -384,7 +384,9 @@ Two checks, each needed by the engine on its own:
    npm does not record `overrides` in the lockfile, so they cannot be compared with it. They are checked against
    the entries instead. An override of a name to an exact version (`"overrides": {"semver": "7.6.3"}`) requires
    every entry of that name to have that version: `overrides sets semver to 7.6.3, and node_modules/x/node_modules/
-   semver is 7.5.0; run npm install`. Any other shape (a range, a nested override, `$name`, an `npm:` alias) is
+   semver is 7.5.0; run npm install`. An entry's name here is the one it is installed under (the path after its
+   last `node_modules/`), as npm matches an override to a dependency by that name. A bundled entry is not held to
+   it, since npm takes its files from its parent's tarball, where an override does not reach. Any other shape (a range, a nested override, `$name`, an `npm:` alias) is
    refused by name, since checking it needs a semver reader: `overrides["<key>"] is not an exact version; these
    rules check only exact-version overrides`. No package of the repository has `overrides`.
 2. **The bytes are the locked bytes.** The pin check of each download (section 6), on every fetch.

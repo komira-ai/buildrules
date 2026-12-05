@@ -199,9 +199,12 @@ const Check = struct {
             if (!plain or !isExactVersion(version)) {
                 return try std.mem.concat(a, u8, &.{ "overrides[\"", name, "\"] is not an exact version; these rules check only exact-version overrides" });
             }
-            // npm installs a bundled entry from its parent's tarball, where an override does not reach.
+            // npm matches an override to a dependency by the name it is installed under, so an alias (`"b": "npm:semver@5"`) at
+            // node_modules/b is not held to an override of semver. A bundled entry comes from its parent's tarball, where an override
+            // does not reach.
             for (c.lock.entries) |e| {
-                if (e.kind != .registry or !std.mem.eql(u8, e.name, name) or std.mem.eql(u8, e.version, version)) continue;
+                if (e.kind != .registry or std.mem.eql(u8, e.version, version)) continue;
+                if (!std.mem.eql(u8, source.nameOfPath(e.path).?, name)) continue;
                 return try std.mem.concat(a, u8, &.{ "overrides sets ", name, " to ", version, ", and ", e.path, " is ", e.version, "; run npm install" });
             }
         }

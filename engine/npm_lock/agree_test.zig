@@ -258,11 +258,17 @@ test "an exact-version override every registry entry of its name keeps agrees; a
     );
 }
 
-test "an alias entry is held to an override of its real name" {
-    try expectMessage(
-        v3("\"\": {}, \"node_modules/old\": {\"name\": \"semver\", \"version\": \"7.5.0\", \"integrity\": \"" ++ a512 ++ "\"}"),
+test "an override holds the entries installed under its name: an alias of the name to another is held, one of the name under another is not" {
+    // `"semver5": "npm:semver@5.7.2"` installs semver at node_modules/semver5, which npm does not override.
+    try expectAgree(
+        v3("\"\": {}, \"node_modules/semver5\": {\"name\": \"semver\", \"version\": \"5.7.2\", \"integrity\": \"" ++ a512 ++ "\"}"),
         "{\"overrides\": {\"semver\": \"7.6.3\"}}",
-        "overrides sets semver to 7.6.3, and node_modules/old is 7.5.0; run npm install",
+    );
+    // `"semver": "npm:other@7.5.0"` installs other at node_modules/semver, which npm does.
+    try expectMessage(
+        v3("\"\": {}, \"node_modules/semver\": {\"name\": \"other\", \"version\": \"7.5.0\", \"integrity\": \"" ++ a512 ++ "\"}"),
+        "{\"overrides\": {\"semver\": \"7.6.3\"}}",
+        "overrides sets semver to 7.6.3, and node_modules/semver is 7.5.0; run npm install",
     );
 }
 
