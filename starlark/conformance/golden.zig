@@ -7,7 +7,8 @@
 //!   as the golden.
 //! - `def/`: the parameter goldens (def_tests): one `Program:` and `Error: <error>` on the same line, the file named `test.star`.
 //! - `fstring/`: the f-string error goldens (starlark/src/tests/fstring/golden): the rendered error alone, the file named `assert.bzl`;
-//!   the program and its dialect are in upstream's test source, and so in `fstring_cases` here.
+//!   the program and its dialect are in upstream's test source, and so in `fstring_cases` here. A program that parses is resolved
+//!   against the evaluator's universe: `undeclared_variable` is the resolver's error, a name not found.
 //!
 //! A golden file is upstream's `make_golden` output (starlark_syntax/src/golden_test_template.rs): a six-line `# @generated` header,
 //! then one or more blocks `Program:\n<program>\n\nTokens:\n<listing>` (lexer_tests.rs `lexer_golden_test`) or
@@ -28,6 +29,7 @@ const syntax = @import("starlark_syntax");
 const lexer = syntax.lexer;
 const listing = syntax.listing;
 const diagnostic = syntax.diagnostic;
+const eval = @import("starlark_eval");
 
 /// The first lines of every golden file.
 pub const header =
@@ -84,8 +86,8 @@ pub fn defDialect(name: []const u8) Dialect {
 }
 
 /// An f-string golden's program and dialect, from starlark/src/tests/fstring.rs `mod fail` (`fstring_golden_test` uses `all_options`,
-/// `not_enabled` `Dialect::Standard`). `undeclared_variable` is a resolver error, not a parse error: it is not here
-/// (excluded_syntax.tsv).
+/// `not_enabled` `Dialect::Standard`). `undeclared_variable` is the resolver's error, not the parser's
+/// (`writeParsed`).
 pub const FStringCase = struct { name: []const u8, program: []const u8, dialect: Dialect = all_options };
 
 pub const fstring_cases = [_]FStringCase{
@@ -98,6 +100,7 @@ pub const fstring_cases = [_]FStringCase{
     .{ .name = "invalid_expression_triple_quotes", .program = "f'''foo {bar baz}'''" },
     .{ .name = "invalid_format", .program = "f'foo {bar'" },
     .{ .name = "not_enabled", .program = "f'{foo}'", .dialect = Dialect.standard },
+    .{ .name = "undeclared_variable", .program = "f'foo {bar}'" },
 };
 
 fn fstringCase(name: []const u8) ?FStringCase {
@@ -192,12 +195,18 @@ fn checkInto(arena: Allocator, kind: Kind, name: []const u8, text: []const u8, g
     }
 }
 
-/// The parser's error for `program`, rendered as upstream renders it for a file named `filename`; a line saying so when it parses.
+/// The parser's error for `program`, or the resolver's when it parses (its names resolved against the evaluator's universe, as upstream's
+/// `Assert` resolves them against its globals), rendered as upstream renders it for a file named `filename`; a line saying so when it has
+/// neither.
 fn writeParsed(arena: Allocator, g: *Writer, program: []const u8, dialect: Dialect, filename: []const u8) CheckError!void {
-    switch (try syntax.parser.parse(arena, program, dialect)) {
-        .failure => |f| try diagnostic.render(arena, g, filename, program, f.begin, f.end, f.message),
-        .module => try g.writeAll("(the program parses, with no error)"),
-    }
+    const f = switch (try syntax.parser.parse(arena, program, dialect)) {
+        .failure => |f| f,
+        .module => |tree| switch (try eval.resolve.resolve(arena, &tree, eval.builtins.universe)) {
+            .failure => |f| f,
+            .resolved => return g.writeAll("(the program parses, with no error)"),
+        },
+    };
+    try diagnostic.render(arena, g, filename, program, f.begin, f.end, f.message);
 }
 
 /// The program of a def golden's body: after `Program:\n`, up to the blank line before `Error: `.
