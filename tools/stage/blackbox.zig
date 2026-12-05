@@ -1,11 +1,12 @@
 //! `stage blackbox`: the black-box tests labelled `blackbox-scheduled` (rules/blackbox/README.md), run with `buck2 test` on a farm whose workers include the
-//! macOS ones (.github/workflows/blackbox.yml: daily, and after each release). The farm's machine buckconfig becomes the checkout's `.buckconfig.local` as
-//! `stage farm-macos` writes it (macos_farm.zig); the labelled targets are found with a query and tested once; the run must exit 0, say `local: 0`, and
-//! report every target as passed.
+//! macOS ones (.github/workflows/blackbox.yml: daily, and before each release, which waits for it). The farm's machine buckconfig becomes the checkout's
+//! `.buckconfig.local` as `stage farm-macos` writes it (macos_farm.zig); the labelled targets are found with a query and tested once; the run must exit 0, say
+//! `local: 0`, and report every target as passed.
 //!
-//! After a release, `--candidate NAME=FILE` and `--release-url URL` name the files the release published: for each, FILE's sha256 and size and
-//! `URL/<FILE's base name>` are passed as `-c blackbox.NAME_url=... -c blackbox.NAME_sha256=... -c blackbox.NAME_size=...`, the keys a pin with
-//! `"candidate": NAME` is replaced by (rules/blackbox/checks.bzl), so the tests download and check exactly the bytes the release published.
+//! Before a release, `--release-version N` names the version the release is about to make (`MAJOR.MINOR.PATCH`, decimal). It adds one argument to the one
+//! `buck2 test` command, `-c buildrules.release_version=N`, the key the command line's build stamps its version with (cli/version.bzl), so the tests that run the
+//! command line (cli/blackbox) run the one built in the same build with the release's version, the bytes the release will ship, and nothing published is needed.
+//! Without it (every day, by hand) the command lines say their unstamped `-dev` version.
 //!
 //! The run is made once, and a failure is the failure, whatever its cause (a cut connection to the farm included: the tail of buck2's output says what it
 //! was, and the job is re-run by hand). Nothing here reads a failure for its kind, runs buck2 again or waits for it.
@@ -26,72 +27,40 @@ pub const no_macos_message =
     \\
 ;
 
-/// A released file a test downloads in place of its pin: the `[blackbox]` keys of NAME, and their values.
-pub const Candidate = struct {
-    name: []const u8,
-    url: []const u8,
-    sha256: [64]u8,
-    size: u64,
-};
-
-/// The largest released file read (a release's tarballs are a few MiB).
-const max_candidate: usize = 1 << 31;
+/// The key the command line's build reads its version from (`read_config("buildrules", "release_version")`, cli/version.bzl).
+pub const release_key = "buildrules.release_version";
 
 fn usage(comptime fmt: []const u8, args: anytype) error{Usage} {
     std.debug.print("blackbox: " ++ fmt ++ "\n", args);
     return error.Usage;
 }
 
-/// The candidates `specs` (each `NAME=FILE`, the values of `--candidate`) with `release_url` (`--release-url`): both or neither. A NAME is lower-case
-/// letters, digits and `_` (the spelling of a `candidate` in a pin), named at most once; FILE is read for its sha256 and size; the URL is `https://`.
-pub fn candidates(a: std.mem.Allocator, specs: []const []const u8, release_url: ?[]const u8) ![]const Candidate {
-    if (specs.len == 0) {
-        if (release_url != null) return usage("`--release-url` is given with no `--candidate`: it names where the candidates were published", .{});
-        return &.{};
+/// Whether `part` is a decimal number with no sign and no leading zero (`0` itself is one).
+fn isDecimal(part: []const u8) bool {
+    if (part.len == 0 or (part.len > 1 and part[0] == '0')) return false;
+    for (part) |c| {
+        if (!std.ascii.isDigit(c)) return false;
     }
-    const base_raw = release_url orelse return usage("`--candidate` is given with no `--release-url`: the tests download each candidate from where the release published it", .{});
-    const base = std.mem.trimRight(u8, base_raw, "/");
-    if (!std.mem.startsWith(u8, base, "https://") or base.len == "https://".len) return usage("`--release-url {s}` is not an https URL", .{base_raw});
-    var out = std.ArrayList(Candidate).empty;
-    for (specs) |spec| {
-        const eq = std.mem.indexOfScalar(u8, spec, '=') orelse return usage("`--candidate {s}` is not NAME=FILE", .{spec});
-        const name = spec[0..eq];
-        const path = spec[eq + 1 ..];
-        if (name.len == 0 or path.len == 0) return usage("`--candidate {s}` is not NAME=FILE", .{spec});
-        for (name) |c| {
-            if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_') return usage("`--candidate {s}`: the name `{s}` is not lower-case letters, digits and `_`", .{ spec, name });
-        }
-        for (out.items) |seen| {
-            if (std.mem.eql(u8, seen.name, name)) return usage("`--candidate` names `{s}` twice", .{name});
-        }
-        const bytes = std.fs.cwd().readFileAlloc(a, path, max_candidate) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => {
-                std.debug.print("blackbox: cannot read the candidate {s} ({s}): {s}\n", .{ name, path, @errorName(e) });
-                return error.CandidateUnreadable;
-            },
-        };
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-        try out.append(a, .{
-            .name = name,
-            .url = try std.fmt.allocPrint(a, "{s}/{s}", .{ base, std.fs.path.basename(path) }),
-            .sha256 = std.fmt.bytesToHex(digest, .lower),
-            .size = bytes.len,
-        });
-    }
-    return out.toOwnedSlice(a);
+    return true;
 }
 
-/// The `-c` arguments that pass `cands` to the tests, three per candidate, in the order given.
-pub fn configArgs(a: std.mem.Allocator, cands: []const Candidate) ![]const []const u8 {
-    var out = std.ArrayList([]const u8).empty;
-    for (cands) |c| {
-        try out.appendSlice(a, &.{ "-c", try std.fmt.allocPrint(a, "blackbox.{s}_url={s}", .{ c.name, c.url }) });
-        try out.appendSlice(a, &.{ "-c", try std.fmt.allocPrint(a, "blackbox.{s}_sha256={s}", .{ c.name, &c.sha256 }) });
-        try out.appendSlice(a, &.{ "-c", try std.fmt.allocPrint(a, "blackbox.{s}_size={d}", .{ c.name, c.size }) });
+/// The value of `--release-version`: null when it is not given, else `MAJOR.MINOR.PATCH` in decimal (three numbers with no leading zero, as the release's own
+/// plan writes them); anything else is a usage error that runs nothing.
+pub fn releaseVersion(raw: ?[]const u8) error{Usage}!?[]const u8 {
+    const v = raw orelse return null;
+    var parts = std.mem.splitScalar(u8, v, '.');
+    var n: usize = 0;
+    while (parts.next()) |part| : (n += 1) {
+        if (!isDecimal(part)) return usage("`--release-version {s}` is not MAJOR.MINOR.PATCH in decimal", .{v});
     }
-    return out.toOwnedSlice(a);
+    if (n != 3) return usage("`--release-version {s}` is not MAJOR.MINOR.PATCH in decimal", .{v});
+    return v;
+}
+
+/// The `-c` arguments that stamp the command lines under test with `version`: two, or none when there is no version.
+pub fn configArgs(a: std.mem.Allocator, version: ?[]const u8) ![]const []const u8 {
+    const v = version orelse return &.{};
+    return a.dupe([]const u8, &.{ "-c", try std.fmt.allocPrint(a, release_key ++ "={s}", .{v}) });
 }
 
 /// buck2's count of the tests of a run: the line `Tests finished: [Listing Fail N. ]Pass N. Fail N. Timeout N. Fatal N. Skip N. Omit N. Infra Failure N.
@@ -179,14 +148,15 @@ pub const Options = struct {
     buck2: []const u8,
     /// The `.buckconfig.local` to write (`macos_farm.macosConfig`).
     config: []const u8,
-    candidates: []const Candidate = &.{},
+    /// The release's version (`releaseVersion` has checked it), or null for the daily run.
+    release_version: ?[]const u8 = null,
 };
 
 pub const Result = struct {
     targets: []const []const u8,
     summary: farm.Summary,
     tests: Tests,
-    candidates: []const Candidate,
+    release_version: ?[]const u8,
 };
 
 /// Says what `t` counted, on one line: `Pass 3, Fail 0, ...`.
@@ -227,11 +197,11 @@ pub fn run(a: std.mem.Allocator, io: Io, o: Options) !Result {
         return error.NoTargets;
     }
     for (targets) |x| io_mod.say("blackbox: {s}\n", .{x});
-    for (o.candidates) |c| io_mod.say("blackbox: candidate {s}: {s} ({d} bytes, sha256 {s})\n", .{ c.name, c.url, c.size, &c.sha256 });
+    if (o.release_version) |v| io_mod.say("blackbox: release version {s}: the command lines under test are built with it stamped in ({s}={s})\n", .{ v, release_key, v });
 
     var argv = std.ArrayList([]const u8).empty;
     try argv.appendSlice(a, &.{ o.buck2, "test", "--console", "simple", "-v", "2" });
-    try argv.appendSlice(a, try configArgs(a, o.candidates));
+    try argv.appendSlice(a, try configArgs(a, o.release_version));
     try argv.appendSlice(a, targets);
     const r = try io.run(a, o.root, argv.items);
     const counted = try parseTests(a, r.stderr);
@@ -259,14 +229,14 @@ pub fn run(a: std.mem.Allocator, io: Io, o: Options) !Result {
         std.debug.print("blackbox: {d} target(s) labelled `{s}`, and buck2 counted {s}: each target must pass\n", .{ targets.len, label, try countsLine(a, x) });
         return error.NotAllPassed;
     }
-    return .{ .targets = targets, .summary = s, .tests = x, .candidates = o.candidates };
+    return .{ .targets = targets, .summary = s, .tests = x, .release_version = o.release_version };
 }
 
-/// The lines of the job's summary: the count, the `Commands:` line, each candidate, then one line per target.
+/// The lines of the job's summary: the count, the `Commands:` line, the release version when there is one, then one line per target.
 pub fn summary(a: std.mem.Allocator, res: Result) ![]u8 {
     var md = std.ArrayList(u8).empty;
     try md.print(a, "- blackbox: {d} test(s) passed on the farm; `Commands: {d} (cached: {d}, remote: {d}, local: {d})`\n", .{ res.tests.pass, res.summary.total, res.summary.cached, res.summary.remote, res.summary.local });
-    for (res.candidates) |c| try md.print(a, "  - candidate `{s}`: {s} ({d} bytes, sha256 `{s}`)\n", .{ c.name, c.url, c.size, &c.sha256 });
+    if (res.release_version) |v| try md.print(a, "  - the command lines under test were built with version `{s}` stamped in (`{s}={s}`)\n", .{ v, release_key, v });
     for (res.targets) |x| try md.print(a, "  - `{s}`\n", .{x});
     return md.toOwnedSlice(a);
 }
@@ -307,58 +277,28 @@ test "the tests line is read as buck2 writes it, coloured or not, and a line tha
     try t.expectEqual(Tests{ .pass = 3 }, (try parseTests(a, "Tests finished: Pass 3\x1b[0")).?);
 }
 
-test "candidates: each NAME=FILE is read for its sha256 and size, and named by the URL it was published at" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(.{ .sub_path = "cli.tar.gz", .data = "abc" });
-    try tmp.dir.writeFile(.{ .sub_path = "pkg.deb", .data = "" });
-    const base = try tmp.dir.realpathAlloc(a, ".");
-    const cli = try std.fmt.allocPrint(a, "cli_mac={s}/cli.tar.gz", .{base});
-    const deb = try std.fmt.allocPrint(a, "pkg_1={s}/pkg.deb", .{base});
-    const got = try candidates(a, &.{ cli, deb }, "https://example.invalid/releases/download/v1.2.3/");
-    try t.expectEqual(@as(usize, 2), got.len);
-    try t.expectEqualStrings("cli_mac", got[0].name);
-    try t.expectEqualStrings("https://example.invalid/releases/download/v1.2.3/cli.tar.gz", got[0].url);
-    try t.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &got[0].sha256);
-    try t.expectEqual(@as(u64, 3), got[0].size);
-    try t.expectEqual(@as(u64, 0), got[1].size);
-    const args = try configArgs(a, got[0..1]);
-    const want = [_][]const u8{
-        "-c", "blackbox.cli_mac_url=https://example.invalid/releases/download/v1.2.3/cli.tar.gz",
-        "-c", "blackbox.cli_mac_sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        "-c", "blackbox.cli_mac_size=3",
-    };
-    try t.expectEqual(want.len, args.len);
-    for (want, args) |w, g| try t.expectEqualStrings(w, g);
-    // none, with no URL: the pins
-    try t.expectEqual(@as(usize, 0), (try candidates(a, &.{}, null)).len);
-    try t.expectEqual(@as(usize, 0), (try configArgs(a, &.{})).len);
+test "release version: MAJOR.MINOR.PATCH in decimal is taken as given, and none given is none" {
+    try t.expect((try releaseVersion(null)) == null);
+    try t.expectEqualStrings("1.2.3", (try releaseVersion("1.2.3")).?);
+    try t.expectEqualStrings("0.0.97", (try releaseVersion("0.0.97")).?);
+    try t.expectEqualStrings("10.200.3000", (try releaseVersion("10.200.3000")).?);
 }
 
-test "candidates: a URL without a candidate, a candidate without a URL, and each malformed one are usage errors; a file not there is red" {
+test "release version: anything that is not three decimal numbers is a usage error" {
+    for ([_][]const u8{ "", "1", "1.2", "1.2.3.x", "1.2.", ".1.2", "1..3", "1.2.x", "v1.2.3", "1.2.3-dev", "01.2.3", "1.02.3", "1.2.03", "-1.2.3", "1.2.-3", " 1.2.3", "1.2.3\n", "1.2.3 " }) |bad| {
+        try t.expectError(error.Usage, releaseVersion(bad));
+    }
+}
+
+test "the version reaches buck2 as one -c argument of the key the command line's build reads, and no version adds none" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(.{ .sub_path = "f", .data = "x" });
-    const base = try tmp.dir.realpathAlloc(a, ".");
-    const ok = try std.fmt.allocPrint(a, "n={s}/f", .{base});
-    const url = "https://example.invalid/d";
-    try t.expectError(error.Usage, candidates(a, &.{}, url));
-    try t.expectError(error.Usage, candidates(a, &.{ok}, null));
-    try t.expectError(error.Usage, candidates(a, &.{ok}, "http://example.invalid/d"));
-    try t.expectError(error.Usage, candidates(a, &.{ok}, "https://"));
-    try t.expectError(error.Usage, candidates(a, &.{"no-equals"}, url));
-    try t.expectError(error.Usage, candidates(a, &.{"=f"}, url));
-    try t.expectError(error.Usage, candidates(a, &.{"n="}, url));
-    try t.expectError(error.Usage, candidates(a, &.{try std.fmt.allocPrint(a, "Cli={s}/f", .{base})}, url));
-    try t.expectError(error.Usage, candidates(a, &.{try std.fmt.allocPrint(a, "c-li={s}/f", .{base})}, url));
-    try t.expectError(error.Usage, candidates(a, &.{ ok, ok }, url));
-    try t.expectError(error.CandidateUnreadable, candidates(a, &.{try std.fmt.allocPrint(a, "n={s}/missing", .{base})}, url));
+    const args = try configArgs(a, "1.2.3");
+    try t.expectEqual(@as(usize, 2), args.len);
+    try t.expectEqualStrings("-c", args[0]);
+    try t.expectEqualStrings("buildrules.release_version=1.2.3", args[1]);
+    try t.expectEqual(@as(usize, 0), (try configArgs(a, null)).len);
 }
 
 /// A checkout with no .buckconfig.local, and the macOS config.
@@ -385,21 +325,20 @@ fn runWith(a: std.mem.Allocator, rules: []beta.Fake.Rule, fake: *beta.Fake) !Res
     return run(a, fake.io(), env.opts());
 }
 
-test "blackbox: writes the farm's config, tests every labelled target once on the farm with the candidates, says local: 0, and stops buck2" {
+test "blackbox: writes the farm's config, tests every labelled target once on the farm with the release version stamped in, says local: 0, and stops buck2" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var env = try Env.make(a);
     defer env.tmp.cleanup();
-    const cand = Candidate{ .name = "cli", .url = "https://example.invalid/v1/cli.tar.gz", .sha256 = [_]u8{'a'} ** 64, .size = 9 };
     var rules = [_]beta.Fake.Rule{
         .{ .needle = "uquery " ++ query, .out = found },
-        .{ .needle = "/b/buck2 test --console simple -v 2 -c blackbox.cli_url=https://example.invalid/v1/cli.tar.gz -c blackbox.cli_sha256=" ++ "a" ** 64 ++ " -c blackbox.cli_size=9 root//rules/blackbox/tests:toy root//rules/blackbox/tests:toy_macos", .out = passed },
+        .{ .needle = "/b/buck2 test --console simple -v 2 -c buildrules.release_version=1.2.3 root//rules/blackbox/tests:toy root//rules/blackbox/tests:toy_macos", .out = passed },
         .{ .needle = "/b/buck2 kill" },
     };
     var fake = beta.Fake{ .a = a, .rules = &rules };
     var o = env.opts();
-    o.candidates = &.{cand};
+    o.release_version = "1.2.3";
     const res = try run(a, fake.io(), o);
     try t.expectEqual(@as(usize, 2), res.targets.len);
     try t.expectEqual(farm.Summary{ .total = 5, .cached = 1, .remote = 4, .local = 0 }, res.summary);
@@ -410,13 +349,13 @@ test "blackbox: writes the farm's config, tests every labelled target once on th
     try t.expectEqualStrings("/b/buck2 kill", fake.calls.items[2]);
     try t.expectEqualStrings(
         "- blackbox: 2 test(s) passed on the farm; `Commands: 5 (cached: 1, remote: 4, local: 0)`\n" ++
-            "  - candidate `cli`: https://example.invalid/v1/cli.tar.gz (9 bytes, sha256 `" ++ "a" ** 64 ++ "`)\n" ++
+            "  - the command lines under test were built with version `1.2.3` stamped in (`buildrules.release_version=1.2.3`)\n" ++
             "  - `root//rules/blackbox/tests:toy`\n  - `root//rules/blackbox/tests:toy_macos`\n",
         try summary(a, res),
     );
 }
 
-test "blackbox: with no candidate the pins are tested, and a run that built nothing (no Commands line) passes on its count" {
+test "blackbox: with no release version nothing is stamped, and a run that built nothing (no Commands line) passes on its count" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -428,7 +367,9 @@ test "blackbox: with no candidate the pins are tested, and a run that built noth
     var fake: beta.Fake = undefined;
     const res = try runWith(a, &rules, &fake);
     try t.expectEqual(@as(u64, 0), res.summary.total);
-    try t.expectEqual(@as(usize, 0), fake.count("-c blackbox."));
+    try t.expectEqual(@as(usize, 0), fake.count("-c "));
+    try t.expectEqual(@as(usize, 0), fake.count("release_version"));
+    try t.expect(res.release_version == null);
 }
 
 test "blackbox: a failing test, a cut connection, or a red run with no count is red at once, never run again, and buck2 is still stopped" {

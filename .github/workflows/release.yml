@@ -12,12 +12,16 @@
 #   plan       read-only: decides whether this commit is released (docs and CI alone are not; a RELEASE_FREEZE of `true` stops every release, and only this
 #              job reads it) and which version (the highest patch of VERSION's MAJOR.MINOR plus one). It creates nothing. For a commit that already has its tag it
 #              also asks whether that release is complete (output `complete`: every file the release holds, with the digests of the commit's archive and of the release's own
-#              SHA256SUMS); then build-cli, beta, gamma and archive are skipped, and every job after them with them, instead of rebuilding for a release that is made.
+#              SHA256SUMS); then build-cli, beta, gamma, blackbox and archive are skipped, and every job after them with them, instead of rebuilding for a release that is made.
 #   build-cli  builds the command line for the three release targets from the tested commit with the planned version stamped in, and packages the three tarballs
 #              and, from the very same two Linux binaries, the two .debs, and from the docs tools beside them, the docs executables and their pins file.
 #   beta       hello-world repositories per language that consume the candidate commit as a user would, with the linux-x86_64 command line that build-cli
 #              built (beta.yml, called as a workflow; it is also where every other platform is tested: linux-aarch64 and macOS, which no pull request runs), built twice, the second time in a copy at another path, to prove the outputs are the same bytes.
 #   gamma      our own repositories built with the candidate on the farm (tools/stage gamma). It FAILS the release when the farm is not configured.
+#   blackbox   the black-box tests labelled `blackbox-scheduled` run on the farm's Linux and macOS workers (blackbox.yml, called as a workflow with the planned
+#              number; it also runs them every day with their pins). The command lines under test are built in the same build as the tests, with the planned version
+#              stamped in, so no published file is needed. The archive waits for it: a red run stops the archive, the signing, the verification, the tag and the
+#              publish, and no release is made. With no farm configured it fails, as gamma does.
 #   archive    the deterministic archive of the TESTED COMMIT (git archive of the sha, not of a tag; a fixed prefix `buildrules-<planned version>/` and time,
 #              the tool's own gzip), the tarballs the beta ran, the .debs (each must hold the program of the tarball of its architecture), the docs files, and SHA256SUMS over
 #              those files. No token beyond reading.
@@ -39,22 +43,20 @@
 #   tap        after publish: renders `Formula/buildrules.rb` from the verified SHA256SUMS (`channels formula`) and opens the pull request that adds it to the
 #              organisation's Homebrew tap (`tap`), as the release bot, with the token minted for the tap repository alone, in the last two steps. Nothing waits
 #              for it, and a failed tap un-releases nothing.
-#   blackbox   after publish: the black-box tests labelled `blackbox-scheduled` run on the farm, the macOS command line this release published being the candidate
-#              (blackbox.yml, called as a workflow, which also runs them every day with their pins). Nothing waits for it, and a red run un-releases nothing.
 #   apt-*      after publish: the .debs go into the apt repository the organisation's products share (RELEASING.md, "The apt repository"), in up to three attempts
 #              of three jobs each: `apt-deploy-read` (the cloud role, by OIDC, and no key) reads the current index, `apt-index` (the signing key, and no role) merges
 #              the .debs into it and signs it, `apt-deploy-write` (the role, and no key) uploads the .debs and writes the index. No job holds both the key and the
 #              role. Until the repository's owner has made the settings every one of them ends green with a notice and writes nothing. Nothing waits for them.
 #
 # It runs on a push to main only. A pull request runs ci.yml alone (build, unit tests, the lints of this file and of the other workflows): the beta, the
-# gamma, the signing and the verification of the release happen here, after the merge, and nowhere before it.
+# gamma, the black-box tests, the signing and the verification of the release happen here, after the merge, and nowhere before it.
 #
 # `contents: write` is held by publish only (tag, bump and tap write with the release bot's token, not their own), each of tag and publish under the exact `if:` below;
 # `id-token: write` by attest (the signature and the attestation), by gamma (the farm network), by the calls of beta (its farm leg) and of blackbox (its farm job) and
 # by the jobs that assume the apt publish role (`apt-deploy-read`, `apt-deploy-write`), and `attestations: write` by attest only. No job that writes runs buck2. ci/release_check.zig
 # (`//ci:workflow`) holds this file to all of that, to the order
-# gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish (no job before the tag waits for it), to actions pinned by commit,
-# and to local mode on every buck2 command.
+# gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish (no job before the tag waits for it), with blackbox after the plan and
+# before the archive, to actions pinned by commit, and to local mode on every buck2 command.
 name: release
 
 on:
@@ -300,11 +302,25 @@ jobs:
       - name: Build our repositories with the candidate on the farm
         run: tool/stage gamma --work "$RUNNER_TEMP/gamma" --candidate "$CANDIDATE" --repos "$GAMMA_REPOS" --targets "$GAMMA_TARGETS" --buck2 "$GITHUB_WORKSPACE/tool/buck2" --farm-config "$HOME/.buckconfig.d/farm.buckconfig"
 
+  # The black-box tests labelled `blackbox-scheduled`, on the farm (blackbox.yml, called as a workflow with the planned number), before anything is archived,
+  # signed or tagged: the archive waits for this job, so a red run, or a repository with no farm configured, ends the release here and leaves no tag. It
+  # holds `contents: read` and the id-token its farm job joins the farm's network with. The command lines it tests are built in the same build as the tests,
+  # with `buildrules.release_version` set to the planned number, so nothing published is needed; `verify` proves that build gives the bytes the release ships.
+  blackbox:
+    needs: [plan]
+    if: ${{ needs.plan.outputs.released == 'true' && needs.plan.outputs.complete != 'true' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/blackbox.yml
+    with:
+      number: ${{ needs.plan.outputs.number }}
+
   # The source archive of the tested commit and, beside it, the three tarballs, the two .debs and the docs files build-cli made. The tarball of linux-x86_64 must hold the very
   # file the beta ran (`record --ran-binary`), and is then the one `tested` lets through, which also requires each .deb to hold the program of the tarball of its
   # architecture; SHA256SUMS lists those files. The job holds no token beyond reading: the signing is attest.
   archive:
-    needs: [plan, build-cli, beta, gamma, tool]
+    needs: [plan, build-cli, beta, gamma, blackbox, tool]
     if: ${{ needs.plan.outputs.released == 'true' && needs.plan.outputs.complete != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -633,20 +649,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.tap_bot.outputs.token }}
         run: tool/tap --repo "$GITHUB_REPOSITORY" --version "$NUMBER" --formula-file tap/buildrules.rb --tap-repo "$OWNER/homebrew-tap" --formula buildrules --asset buildrules-cli --workdir "$RUNNER_TEMP/tap-clone"
-
-  # After publish: the black-box tests labelled `blackbox-scheduled` on the farm, with the macOS command line this release published as the candidate
-  # (blackbox.yml, called as a workflow, with the number the tag job settled and the verified files of `release-dist`). It holds `contents: read` and the
-  # id-token its farm job joins the farm's network with. Nothing waits for it: a red run is red alone and un-releases nothing; re-run this job.
-  blackbox:
-    needs: [plan, tag, publish]
-    if: ${{ needs.plan.outputs.released == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.tag.outputs.superseded != 'true' }}
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/blackbox.yml
-    with:
-      number: ${{ needs.tag.outputs.number }}
-      dist: release-dist
 
   # ---- The apt repository (RELEASING.md, "The apt repository"). Three jobs per attempt, split so that no job holds both the signing key and the cloud role:
   # apt-deploy-read (the role, no key) reads the current index from S3; apt-index (the key, no cloud) merges the .debs into it with tools/channels and signs it;
