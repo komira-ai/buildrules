@@ -1,5 +1,7 @@
 //! The unit-graph generator: cargo's `--unit-graph` JSON per member and verb, Cargo.lock and the manifests in, the committed
-//! table `buildrules.lock.bzl` out (docs/contract.md, "The table"). `sync` calls it in process; nothing else runs.
+//! table `buildrules.lock.bzl` out (docs/contract.md, "The table"). `sync` calls it in process (`generate`), and so does
+//! `buildrules cargo units` (`build`, cargo_units.zig), which has the units a rule cannot build recorded under their ids (`Input.refused`)
+//! instead of ending the run.
 //!
 //! One entry in UNITS per distinct unit. Distinct means: same package, target, mode, exec/target side, features, profile
 //! fields and (recursively) the same dependency units. A unit shared by two verbs is one entry, and that is the cache-sharing
@@ -43,6 +45,10 @@ pub const Input = struct {
     extra_pins: ?[]const u8 = null,
     /// Files under `root` whose sha256 the drift check compares.
     manifests: []const []const u8,
+    /// When set, a unit the generator refuses (incremental compilation, an alternate registry, a public or noprelude edge) is recorded
+    /// here under its id, with the refusal, and the generation goes on (`buildrules cargo units`, cargo_units.zig); when null, the
+    /// first refusal stops it (`sync`).
+    refused: ?*std.StringArrayHashMap([]const u8) = null,
 };
 
 pub const Result = struct {
@@ -162,6 +168,14 @@ const Gen = struct {
     lock: std.StringHashMap(cargo_lock.Entry),
     links: std.StringHashMap(?[]const u8),
     checkouts: std.StringArrayHashMap(Checkout),
+    refused: ?*std.StringArrayHashMap([]const u8),
+
+    /// A refusal of the unit being resolved: the end of the generation (sync), or its message kept in `pending` (the first one) to be
+    /// recorded under the unit's id once the id is known.
+    fn refuse(g: *Gen, pending: *?[]const u8, pkg: Pkg, comptime fmt: []const u8, args: anytype) Error!void {
+        if (g.refused == null) return die(g.d, "{s} {s}: " ++ fmt, .{ pkg.name, pkg.ver } ++ args);
+        if (pending.* == null) pending.* = try std.fmt.allocPrint(g.a, fmt, args);
+    }
 
     /// Whether `<checkout><sub>/Cargo.toml` is the manifest of package `name`.
     fn isPackageDir(g: *Gen, checkout: []const u8, sub: []const u8, name: []const u8) Error!bool {
@@ -297,11 +311,12 @@ const Graph = struct {
             return die(g.d, "{s} {s} is in the unit graph and not in Cargo.lock", .{ pkg.name, pkg.ver });
         var sha: ?[]const u8 = null;
         var git: ?git_source.Git = null;
+        var refusal: ?[]const u8 = null;
         switch (pkg.kind) {
             .registry => {
                 if (!isSha(lk.checksum)) return die(g.d, "{s} {s}: Cargo.lock has no sha256 checksum", .{ pkg.name, pkg.ver });
                 sha = lk.checksum;
-                if (!std.mem.startsWith(u8, lk.source, "registry+https://github.com/rust-lang/crates.io-index")) return die(g.d, "{s} {s}: only crates.io is supported in v0", .{ pkg.name, pkg.ver });
+                if (!std.mem.startsWith(u8, lk.source, "registry+https://github.com/rust-lang/crates.io-index")) try g.refuse(&refusal, pkg, "only crates.io is supported in v0", .{});
             },
             .path => if (lk.source.len != 0) {
                 return die(g.d, "{s} {s}: path package has a source in Cargo.lock", .{ pkg.name, pkg.ver });
@@ -319,15 +334,15 @@ const Graph = struct {
         const prof = val.get(u, "profile") orelse return die(g.d, "{s} {s}: a unit has no profile", .{ pkg.name, pkg.ver });
         if (val.truthy(val.get(prof, "incremental"))) {
             const pn = val.getStr(prof, "name") orelse "dev";
-            return die(g.d, "{s} {s}: the `{s}` profile has incremental compilation on, which a hermetic build cannot use: " ++
-                "set `incremental = false` under [profile.{s}] in the root Cargo.toml (`buildrules init` writes it for dev)", .{ pkg.name, pkg.ver, pn, pn });
+            try g.refuse(&refusal, pkg, "the `{s}` profile has incremental compilation on, which a hermetic build cannot use: " ++
+                "set `incremental = false` under [profile.{s}] in the root Cargo.toml (`buildrules init` writes it for dev)", .{ pn, pn });
         }
         // [extern name, unit id]; a run-custom-build unit has several `build_script_build` (its own script, and the `links`
         // dependencies' outputs)
         var deps = std.ArrayList([2][]const u8).empty;
         for (val.items(val.get(u, "dependencies"))) |dep| {
             if (val.truthy(val.get(dep, "public")) or val.truthy(val.get(dep, "noprelude"))) {
-                return die(g.d, "{s} {s}: a public/noprelude dependency edge (unstable features, refused in v0)", .{ pkg.name, pkg.ver });
+                try g.refuse(&refusal, pkg, "a public/noprelude dependency edge (unstable features, refused in v0)", .{});
             }
             const ext = val.getStr(dep, "extern_crate_name") orelse return die(g.d, "{s} {s}: a dependency has no extern_crate_name", .{ pkg.name, pkg.ver });
             const idx = val.get(dep, "index") orelse return die(g.d, "{s} {s}: a dependency has no index", .{ pkg.name, pkg.ver });
@@ -387,6 +402,11 @@ const Graph = struct {
         }
         try gr.entry.put(uid, body);
         gr.ids[i] = uid;
+        // The first refusal of a unit is kept: the same unit in another graph is refused again, perhaps worded for another profile name.
+        if (refusal) |m| {
+            const gop = try g.refused.?.getOrPut(uid);
+            if (!gop.found_existing) gop.value_ptr.* = m;
+        }
         return uid;
     }
 };
@@ -720,7 +740,22 @@ fn lessUid(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
-pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Result {
+/// One graph of the input, as the unit ids it came to: its roots and every unit it holds (each sorted, each id once), and the number of
+/// units cargo listed in it.
+pub const GraphOut = struct { scope: []const u8, verb: []const u8, roots: []const []const u8, ids: []const []const u8, graph_units: usize };
+
+/// What the table is made of, before it is written: the units (by id, sorted), the toolchain record, the workspace's and the members'
+/// policy rows, and the graphs in the order of the input.
+pub const Built = struct {
+    units: Value,
+    toolchain: Value,
+    packages: Value,
+    workspace: Value,
+    graphs: []const GraphOut,
+    checkouts: std.StringArrayHashMap(Checkout),
+};
+
+pub fn build(a: std.mem.Allocator, d: *Diag, in: Input) Error!Built {
     const toolchain = try resolveToolchain(a, d, in.rustc, in.rust_pins, in.extra_pins);
     var gen = Gen{
         .a = a,
@@ -729,6 +764,7 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Result {
         .lock = std.StringHashMap(cargo_lock.Entry).init(a),
         .links = std.StringHashMap(?[]const u8).init(a),
         .checkouts = std.StringArrayHashMap(Checkout).init(a),
+        .refused = in.refused,
     };
     var ldiag = Diag.init(a);
     const entries = cargo_lock.parse(a, "Cargo.lock", in.cargo_lock, &ldiag) catch {
@@ -764,8 +800,7 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Result {
         }
     }
 
-    var ws = val.newObject(a);
-    var members = val.newObject(a);
+    var outs = std.ArrayList(GraphOut).empty;
     for (graphs.items) |gr| {
         var roots = std.ArrayList([]const u8).empty;
         for (gr.roots) |r| {
@@ -778,19 +813,9 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Result {
             if (!seen) try roots.append(a, id);
         }
         std.mem.sort([]const u8, roots.items, {}, lessStr);
-        var distinct = std.StringHashMap(void).init(a);
-        for (gr.ids) |id| try distinct.put(id.?, {});
-        var rec = val.newObject(a);
-        try val.put(&rec, "units", val.int(@intCast(distinct.count())));
-        try val.put(&rec, "graph_units", val.int(@intCast(gr.ids.len)));
-        try val.put(&rec, "roots", try val.strList(a, roots.items));
-        if (std.mem.eql(u8, gr.scope, "*")) {
-            try val.put(&ws, gr.verb, rec);
-        } else {
-            const gop = try members.object.getOrPut(gr.scope);
-            if (!gop.found_existing) gop.value_ptr.* = val.newObject(a);
-            try val.put(gop.value_ptr, gr.verb, rec);
-        }
+        const ids = try a.dupe([]const u8, gr.entry.keys());
+        std.mem.sort([]const u8, ids, {}, lessStr);
+        try outs.append(a, .{ .scope = gr.scope, .verb = gr.verb, .roots = roots.items, .ids = ids, .graph_units = gr.ids.len });
     }
 
     var units_v = val.newObject(a);
@@ -800,6 +825,29 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Result {
         for (keys) |k| try units_v.object.put(k, units.get(k).?);
     }
     const pk = try packagesOf(a, d, units_v, in.root);
+    return .{ .units = units_v, .toolchain = toolchain, .packages = pk.packages, .workspace = pk.workspace, .graphs = outs.items, .checkouts = gen.checkouts };
+}
+
+pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Result {
+    const b = try build(a, d, in);
+    var ws = val.newObject(a);
+    var members = val.newObject(a);
+    for (b.graphs) |gr| {
+        var rec = val.newObject(a);
+        try val.put(&rec, "units", val.int(@intCast(gr.ids.len)));
+        try val.put(&rec, "graph_units", val.int(@intCast(gr.graph_units)));
+        try val.put(&rec, "roots", try val.strList(a, gr.roots));
+        if (std.mem.eql(u8, gr.scope, "*")) {
+            try val.put(&ws, gr.verb, rec);
+        } else {
+            const gop = try members.object.getOrPut(gr.scope);
+            if (!gop.found_existing) gop.value_ptr.* = val.newObject(a);
+            try val.put(gop.value_ptr, gr.verb, rec);
+        }
+    }
+    const toolchain = b.toolchain;
+    const units_v = b.units;
+    const pk = Members{ .packages = b.packages, .workspace = b.workspace };
 
     var aw = std.Io.Writer.Allocating.init(a);
     const w = &aw.writer;
@@ -843,5 +891,5 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Result {
         try w.writeAll(",\n");
     }
     try w.writeAll("}\n");
-    return .{ .text = aw.written(), .units = units_v, .toolchain = toolchain, .checkouts = gen.checkouts };
+    return .{ .text = aw.written(), .units = units_v, .toolchain = toolchain, .checkouts = b.checkouts };
 }
