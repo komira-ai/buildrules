@@ -65,6 +65,21 @@ const cyc = [_]Node{
     .{ .label = l("cyc", "y"), .rule_type = "genrule", .buildfile = "TARGETS", .deps = &.{l("cyc", "x")} },
 };
 
+/// A second graph, wider than the sets of the first: eight targets that own wide/in.c, and `top`, which depends on all eight. An edit of
+/// wide/in.c marks eight, and the walks, `--needed-for //wide:top` and the waves each hold a ninth, past the room their first allocation gives.
+fn wideNode(comptime name: []const u8) Node {
+    return .{ .label = l("wide", name), .rule_type = "cxx_library", .buildfile = "BUCK", .inputs = &.{src("wide/in.c")} };
+}
+const wide_nodes = [_]Node{
+    wideNode("w0"), wideNode("w1"), wideNode("w2"), wideNode("w3"), wideNode("w4"), wideNode("w5"), wideNode("w6"), wideNode("w7"),
+    .{
+        .label = l("wide", "top"),
+        .rule_type = "cxx_library",
+        .buildfile = "BUCK",
+        .deps = &.{ l("wide", "w0"), l("wide", "w1"), l("wide", "w2"), l("wide", "w3"), l("wide", "w4"), l("wide", "w5"), l("wide", "w6"), l("wide", "w7") },
+    },
+};
+
 const packages = [_]query.memory.Package{
     .{ .dir = src("lib"), .nodes = &lib },
     .{ .dir = src("app"), .nodes = &app },
@@ -101,10 +116,12 @@ fn lessEntry(_: void, x: gs.table.Entry, y: gs.table.Entry) bool {
     return std.mem.lessThan(u8, x.key, y.key);
 }
 
-/// Writes `rows` (sorted, at least one) as a base table of `name`, as graphstore's producer writes one, and answers its reference.
+/// Writes `rows` (sorted, at least one) as a base table of `name`, as graphstore's producer writes one, and answers its reference. Table
+/// `loads` holds one row in each data block, so a scan of it reads the store again for each row after the first, and a read failing there is
+/// a failure the sweep of `affected_store` reaches.
 fn putTable(a: Allocator, store: gs.ObjectStore, name: []const u8, rows: []const gs.table.Entry) !gs.manifest.TableRef {
     var aw: std.Io.Writer.Allocating = .init(a);
-    var w = gs.table.TableWriter.init(a, &aw.writer, .{});
+    var w = gs.table.TableWriter.init(a, &aw.writer, .{ .block_size = if (std.mem.eql(u8, name, "loads")) 1 else gs.table.default_block_size });
     for (rows) |e| try w.add(e.key, e.value);
     try w.finish();
     const bytes = aw.written();
@@ -581,10 +598,45 @@ test "affected_output: a writer that fails, when it is written to or when it is 
     try t.expectEqualStrings("", out.written());
 }
 
+/// `write` of `answer` to a writer with room for fewer bytes than all of it fails at every length, and to one with room for all of it
+/// writes what an unbounded writer gets.
+fn expectEveryLengthFails(a: Allocator, answer: affected.Answer, comptime write: anytype) !void {
+    var full: std.Io.Writer.Allocating = .init(a);
+    try write(a, &full.writer, answer);
+    const want = full.written();
+    const buf = try a.alloc(u8, want.len);
+    for (0..want.len) |n| {
+        var short: std.Io.Writer = .fixed(buf[0..n]);
+        try t.expectError(error.WriteFailed, write(a, &short, answer));
+    }
+    var room: std.Io.Writer = .fixed(buf);
+    try write(a, &room, answer);
+    try t.expectEqualStrings(want, room.buffered());
+}
+
+test "affected_output: a writer with room for fewer bytes than the answer fails at every length, as lines and as JSON" {
+    var ms: kit.MemStore = .{};
+    defer ms.deinit();
+    try standard(&ms);
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    var s = try query.Stored.open(t.allocator, a, ms.store(), kit.space, .head, &resolver, &why);
+    defer s.deinit();
+    var f: graph.Failure = .{};
+    // A note, four waves, and targets with tests and without.
+    const answer = try affected.affected(a, &s, &.{ .{ .path = "lib/README.md" }, .{ .path = "lib/base.c" } }, null, &f);
+    try t.expectEqual(@as(usize, 1), answer.notes.len);
+    try t.expectEqual(@as(usize, 4), answer.waves.len);
+    try expectEveryLengthFails(a, answer, affected.writeJson);
+    try expectEveryLengthFails(a, answer, affected.writeLines);
+}
+
 /// Runs `buildrules affected --cell root` and `argv` through `runIn` with each allocation from the command's allocator failing in turn: each
 /// failed run is `error.OutOfMemory` and says nothing on the error stream, and the first run that needs no more allocations than it is
-/// given answers `want` and the error stream `err`.
-fn expectEveryAllocationFails(ms: *kit.MemStore, tree: ?tree_mod.Tree, argv: []const []const u8, want: []const u8, err_want: []const u8) !void {
+/// given exits `code` and answers `want` and the error stream `err`.
+fn expectEveryAllocationFails(ms: *kit.MemStore, tree: ?tree_mod.Tree, argv: []const []const u8, code: u8, want: []const u8, err_want: []const u8) !void {
     const all = try std.mem.concat(t.allocator, []const u8, &.{ &.{ "--cell", "root" }, argv });
     defer t.allocator.free(all);
     var i: usize = 0;
@@ -597,11 +649,11 @@ fn expectEveryAllocationFails(ms: *kit.MemStore, tree: ?tree_mod.Tree, argv: []c
         var err: std.Io.Writer.Allocating = .init(t.allocator);
         defer err.deinit();
         const io: command.Io = .{ .gpa = t.allocator, .out = &out.writer, .err = &err.writer, .store = ms.store(), .tree = tree };
-        const code = command.runIn(io, failing.allocator(), "affected", all) catch {
+        const got = command.runIn(io, failing.allocator(), "affected", all) catch {
             try t.expectEqualStrings("", err.written());
             continue;
         };
-        try t.expectEqual(command.exit_ok, code);
+        try t.expectEqual(code, got);
         try t.expectEqualStrings(want, out.written());
         try t.expectEqualStrings(err_want, err.written());
         try t.expect(i > 0);
@@ -617,16 +669,31 @@ test "affected_oom: an allocation failing at each point, parsing, marking, walki
     defer arena.deinit();
     var files = try tree_mod.MemTree.init(arena.allocator());
     try files.addFile("rules/inner.bzl", "");
+    try files.addFile("rules/orphan.bzl", "");
     try files.addFile("lib/BUCK", "");
-    try expectEveryAllocationFails(&ms, files.tree(), &.{ "--paths", "rules/inner.bzl", "lib/old.c", "nowhere/x.c", "lib/BUCK", "--needed-for", "//app:bin" },
+    // tool/BUCK is not in the tree; //app:bin needs none of tool's targets, so only its note shows.
+    const paths = [_][]const u8{ "--paths", "rules/inner.bzl", "rules/orphan.bzl", "lib/old.c", "nowhere/x.c", "lib/BUCK", "tool/BUCK" };
+    try expectEveryAllocationFails(&ms, files.tree(), &(paths ++ [_][]const u8{ "--needed-for", "//app:bin" }), command.exit_ok,
         \\0 root//lib:base cxx_library
         \\1 root//lib:util cxx_library root//lib:util_test
         \\2 root//app:bin cxx_binary root//app:bin_test
         \\
     , loads_line ++
         "buildrules: affected: note: `lib/old.c` is not in the tree: every target of package `root//lib` is marked\n" ++
-        "buildrules: affected: note: `nowhere/x.c` is not in the tree and no package of trunk 1 with targets holds it\n");
-    try expectEveryAllocationFails(&ms, null, &.{ "--paths", "lib/README.md", "app/main.c", "--json" },
+        "buildrules: affected: note: `nowhere/x.c` is not in the tree and no package of trunk 1 with targets holds it\n" ++
+        "buildrules: affected: note: rule file `rules/orphan.bzl` is loaded by no build file at trunk 1\n" ++
+        "buildrules: affected: note: build file `tool/BUCK` is not in the tree: every target its package has at trunk 1 is marked\n");
+    try expectEveryAllocationFails(&ms, null, &.{ "--paths", "lib/base.c", "--needed-for", "//tool:gen" }, command.exit_ok, "", loads_line ++
+        "buildrules: affected: note: `root//tool:gen` needs none of the affected targets\n");
+    // A refusal that allocates: a cycle, and a table `loads` at a version this reader does not read.
+    try expectEveryAllocationFails(&ms, null, &.{ "--paths", "cyc/x.txt" }, command.exit_fail, "",
+        "buildrules: affected: graph error\na dependency cycle among the affected targets leaves no order for `root//cyc:x`, `root//cyc:y`\n");
+    var v2: kit.MemStore = .{};
+    defer v2.deinit();
+    try populate(&v2, &packages, 2, &loads);
+    try expectEveryAllocationFails(&v2, null, &.{ "--paths", "rules/inner.bzl" }, command.exit_fail, "",
+        "buildrules: affected: graph error\nthe graph at trunk 1 has table `loads` at version 2, which this reader does not read\n");
+    try expectEveryAllocationFails(&ms, null, &.{ "--paths", "lib/README.md", "app/main.c", "--json" }, command.exit_ok,
         \\{
         \\  "trunk": 1,
         \\  "rule_files": "loads",
@@ -659,7 +726,22 @@ test "affected_oom: an allocation failing at each point, parsing, marking, walki
     var unrecorded: kit.MemStore = .{};
     defer unrecorded.deinit();
     try populate(&unrecorded, &packages, null, &.{});
-    try expectEveryAllocationFails(&unrecorded, null, &.{ "--paths", "rules/defs.bzl", "cyc/BUCK" }, "0 root//rules:defs_export export_file\n", unrecorded_line ++
+    var wide: kit.MemStore = .{};
+    defer wide.deinit();
+    try populate(&wide, &.{.{ .dir = src("wide"), .nodes = &wide_nodes }}, 1, &.{});
+    try expectEveryAllocationFails(&wide, null, &.{ "--paths", "wide/in.c", "--needed-for", "//wide:top" }, command.exit_ok,
+        \\0 root//wide:w0 cxx_library
+        \\0 root//wide:w1 cxx_library
+        \\0 root//wide:w2 cxx_library
+        \\0 root//wide:w3 cxx_library
+        \\0 root//wide:w4 cxx_library
+        \\0 root//wide:w5 cxx_library
+        \\0 root//wide:w6 cxx_library
+        \\0 root//wide:w7 cxx_library
+        \\1 root//wide:top cxx_library
+        \\
+    , loads_line);
+    try expectEveryAllocationFails(&unrecorded, null, &.{ "--paths", "rules/defs.bzl", "cyc/BUCK" }, command.exit_ok, "0 root//rules:defs_export export_file\n", unrecorded_line ++
         "buildrules: affected: note: no target owns `cyc/BUCK` at trunk 1\n" ++
         "buildrules: affected: note: rule file `rules/defs.bzl`: the graph at trunk 1 records no loads (its manifest lists no table `loads`), so the packages that load it are not marked\n");
 }
