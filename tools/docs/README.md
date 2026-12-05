@@ -8,7 +8,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; `examples` and `digest` are what the doc_examples rules (rules/docs) run; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, and an id on each heading. Planned: renders the pages into the site: navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` |
+| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, and an id on each heading; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: renders the pages into the site: navigation, highlighting each code block, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
@@ -278,6 +278,41 @@ the page was written, 2 on bad usage or a file that cannot be read or written; e
 variable is read. The expected HTML of its twelve fixture pages is written by hand (`docsite/src/testdata/pages/README.md` says how each
 was checked), and `fences_equal_cmark_gfm_code_blocks` holds docblocks' fence reader to the code blocks cmark-gfm finds on those pages and
 on docblocks' corpus.
+
+### The highlighter
+
+`docsite/highlight/highlight.zig` writes a code block as HTML: its text, with `&`, `<`, `>` and `"` escaped as cmark-gfm escapes them, and
+each token in a `<span class="hl-KIND">`. The language is the first word of the block's info string:
+
+| info string | language |
+|---|---|
+| `sh`, `bash`, `shell` | sh |
+| `toml`, `json`, `python`, `rust`, `zig`, `mojo`, `sql`, `proto`, `typescript` | the language of that name |
+
+Any other info string, or none, gives the escaped text with no span. Each language has a tokenizer of its own, a file of plain Zig with no
+regular expression (`highlight/<language>.zig`; mojo.zig reads with python.zig's rules and Mojo's words), written with the scanner of
+`highlight/scan.zig`. The kinds of span:
+
+| class | what |
+|---|---|
+| `hl-keyword` | a keyword (in SQL, in any case) |
+| `hl-type` | a built-in type, and a capitalised name in the languages that write types so (`HashMap`, not `MAX`) |
+| `hl-string` | a string or a character, its quotes and prefix included |
+| `hl-number` | a number; in TOML a date or time too |
+| `hl-comment` | a comment |
+| `hl-literal` | `true`, `false`, `null`, `None` and the like |
+| `hl-key` | a key of TOML or JSON, and a TOML table header |
+| `hl-variable` | a parameter of sh (`$x`, `${x}`, `$?`) |
+| `hl-meta` | a decorator, an attribute, a macro's name, a builtin, a lifetime |
+
+With the tags taken out and the four entities read back, the HTML is the block byte for byte: a string or comment never closed runs to the
+end of its line or of the block, and a NUL, a CR LF or bytes that are not UTF-8 are kept as they are (`strip_spans_equals_input` holds this
+over every sample and a 100-line text made to break each tokenizer). The output depends on the block and its info string alone.
+
+The colours of the kinds are written by hand in `highlight/theme/light.css` and `highlight/theme/dark.css`, each with the background and
+text colour of a code block of the site (`site/static/site.css`). `highlight/contrast.zig` reads such a file, refusing any rule, property or
+colour form it does not expect, and `contrast_ratio_at_least_4_5` holds every colour of both files to a contrast ratio of at least 4.5:1 on
+its background, by WCAG 2's definitions.
 
 ## protodoc
 
