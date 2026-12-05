@@ -1,20 +1,25 @@
 //! The `npm_lock` module of the build engine (engine/README.md): a package-lock.json read, bytes in, values out
 //! (docs/design/npm-from-package-lock.md, section 3). `read` returns the entries of `packages` of a lockfileVersion 2 or 3 file, with the
 //! pin and registry path of every package to download, or every refusal of the file, each with its message. It reads no file: the caller
-//! hands it the bytes, and whether an npm-shrinkwrap.json is beside the lockfile.
+//! hands it the bytes, and whether an npm-shrinkwrap.json is beside the lockfile. `choose` gives the entries of a read lock that one target
+//! platform installs (section 4, Platforms).
 //!
 //! - this file: what a read gives (`Lock`, `Entry`, `Download`) and `read`.
+//! - platform.zig: `choose`, the platform choice by each entry's `os`, `cpu` and `libc`.
 //! - sri.zig: an `integrity` to its pin, the strongest of its SHA-512, SHA-384 and SHA-256 hashes.
 //! - source.zig: the kind of a `resolved`, the registry layout of a tarball URL, and the paths of the file.
 
 const std = @import("std");
 const sri = @import("sri.zig");
 const source = @import("source.zig");
+const platform = @import("platform.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 
 pub const Algo = sri.Algo;
 pub const Pin = sri.Pin;
+pub const Choice = platform.Choice;
+pub const choose = platform.choose;
 
 /// What an entry of `packages` is.
 pub const Kind = enum {
@@ -59,6 +64,8 @@ pub const Entry = struct {
     dependencies: []const Pair = &.{},
     optional_dependencies: []const Pair = &.{},
     peer_dependencies: []const Pair = &.{},
+    /// `devDependencies`, which npm records for the root and the workspace members.
+    dev_dependencies: []const Pair = &.{},
 };
 
 /// One package to download: a `name@version` of the registry and the paths it is installed at.
@@ -207,6 +214,7 @@ const Reader = struct {
             .dependencies = try f.map("dependencies"),
             .optional_dependencies = try f.map("optionalDependencies"),
             .peer_dependencies = try f.map("peerDependencies"),
+            .dev_dependencies = try f.map("devDependencies"),
         };
         if (!f.ok) return null;
         if (path.len == 0) {
