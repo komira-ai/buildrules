@@ -1,8 +1,8 @@
-//! query_commands: `buildrules deps`, `rdeps`, `owners`, `targets` and `uquery` (query_cmd.zig) read the graph from the store the command line
-//! names: a directory store (`--store DIR`, under the context's directory) or an S3 front (`--endpoint URL --bucket NAME`, here a front faked in
+//! query_commands: `buildrules deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected` (query_cmd.zig) read the graph from the store the
+//! command line names: a directory store (`--store DIR`, under the context's directory) or an S3 front (`--endpoint URL --bucket NAME`, here a front faked in
 //! this process on loopback, port 0, that answers 404 to every request). Exactly one store is named; a request to the front is signed when the
 //! injected environment holds both a key id and a secret, and anonymous otherwise. The queries themselves are held by the engine's tests; here
-//! each command is run on a graph written by `buildrules graph from-buck2`.
+//! each command is run on a graph written by `buildrules graph from-buck2`. `affected` asks the context's directory whether each path is in it.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -164,6 +164,24 @@ test "query_commands: targets, deps, rdeps, owners and uquery answer from a dire
     try t.expect(!kit.contains(h.out.written(), "b:b"));
 }
 
+test "query_commands: affected asks the context's directory for each path: one it holds marks its owners, one it lacks the package above it" {
+    const h = try withGraph();
+    defer h.destroy();
+    try h.put("a/a.zig", "const a = 1;\n");
+    const store = [_][]const u8{ "--store", "o", "--cell", "buildrules" };
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "affected", &(store ++ [_][]const u8{ "--paths", "a/a.zig" })));
+    try t.expectEqualStrings("0 buildrules//a:a zig_test\n", h.out.written());
+    try t.expectEqualStrings("buildrules: affected: rule files: unrecorded\n", h.err.written());
+    // b/gone.zig is in no tree: package b, the nearest above it, is marked, and a:a depends on it.
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "affected", &(store ++ [_][]const u8{ "--paths", "b/gone.zig" })));
+    try t.expectEqualStrings("0 buildrules//b:b zig_module\n1 buildrules//a:a zig_test\n", h.out.written());
+    try t.expectEqualStrings(
+        \\buildrules: affected: rule files: unrecorded
+        \\buildrules: affected: note: `b/gone.zig` is not in the tree: every target of package `buildrules//b` is marked
+        \\
+    , h.err.written());
+}
+
 test "query_commands: a store directory that cannot be opened is a failure naming it" {
     const h = try withGraph();
     defer h.destroy();
@@ -284,7 +302,7 @@ test "query_commands: the program lists the commands, prints the command's usage
     defer h.destroy();
     // The next run writes over the harness's buffers, so the program's usage is copied first.
     const top = try h.a().dupe(u8, h.run(&.{"--help"}).out);
-    for ([_][]const u8{ "deps", "rdeps", "owners", "targets", "uquery" }) |verb| {
+    for ([_][]const u8{ "deps", "rdeps", "owners", "targets", "uquery", "affected" }) |verb| {
         const line = try std.fmt.allocPrint(h.a(), "\n  {s} ", .{verb});
         try t.expect(kit.contains(top, line));
         const help = h.run(&.{ verb, "--help" });

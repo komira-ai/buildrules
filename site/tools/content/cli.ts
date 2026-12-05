@@ -4,7 +4,7 @@ export const cli: Page = {
   path: '/cli/',
   title: 'CLI reference',
   nav: 'CLI',
-  description: 'The buildrules command line: init, cargo new, cargo init, cargo adopt, sync, check, npm, mojo, autopin, rust-project, graph, deps, rdeps, owners, targets and uquery, with every flag and exit code.',
+  description: 'The buildrules command line: init, cargo new, cargo init, cargo adopt, sync, check, npm, mojo, autopin, rust-project, graph, deps, rdeps, owners, targets, uquery and affected, with every flag and exit code.',
   lead: 'The `buildrules` program writes and reads the files the Rust, Node and Mojo rules need. It is written in Zig. `buildrules --version` prints the release it was built as (`0.0.N`), or the `VERSION` file\'s `MAJOR.MINOR` with `-dev` when it was built from a checkout.',
   blocks: [
     code('buildrules <command> [flags]\nbuildrules <command> --help\nbuildrules --version', 'usage'),
@@ -190,6 +190,17 @@ export const cli: Page = {
     p('`targets PATTERN...` lists the targets of each pattern: see `deps`.'),
     h2('uquery'),
     p('`uquery EXPR` evaluates one expression of the uquery language: see `deps`.'),
+    h2('affected'),
+    code('buildrules affected --paths PATH... [--needed-for TARGET] STORE GRAPH [--json]', 'usage'),
+    p('`affected` answers which targets an edit of a set of paths affects, from the same graph tables, and in which order to build them. Each `PATH` is from the root of the repository. A build file marks every target of its package. A `.bzl` file marks every target of each package whose build file loads it, directly or through other `.bzl` files, when the graph records loads (a `loads` table); a graph made from `buck2 uquery` records none, and the answer says so. A path the working directory does not hold, a deleted file, marks every target of the nearest package above it. Any other path marks its owners. Then every target that depends on a marked one is affected. An edit that marks nothing, such as a file no target owns, adds a note saying why.'),
+    p('The answer comes in waves: a target of wave 0 depends on no affected target, and one of wave `k` only on targets of the waves before `k`, so each wave can be built once the waves before it are. Without `--json` it is one line per target, `WAVE TARGET KIND TESTS...` (the wave, the label, the rule type and the tests its `tests` attribute names), and the notes go to stderr after a line saying how `.bzl` files were followed (`rule files: loads` or `rule files: unrecorded`). With `--json` it is one object, `{"trunk", "rule_files", "notes", "waves"}`, each target `{"target", "key", "kind", "tests"}`; `key` is null, as target keys are not computed yet.'),
+    table(
+      ['Flag', 'Meaning'],
+      ['`--paths PATH...`', 'the edited paths: every argument after it up to the next flag; required'],
+      ['`--needed-for TARGET`', 'keep only the affected targets `TARGET` needs: itself when it is affected, and those it depends on'],
+      ['`--json`', 'print one JSON object instead of one line per target'],
+    ),
+    p('`STORE` and `GRAPH` are those of `deps`.'),
     h2('Not yet in the command line'),
     ul(
       'Commands for Zig and C/C++: those rules are used with hand-written `BUCK` files today.',

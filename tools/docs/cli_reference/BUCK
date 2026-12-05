@@ -6,7 +6,7 @@
 # (src/fake_cli.zig) is the program the tests run it on; it is not shipped.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -105,23 +105,56 @@ zig_exe(
     ],
 )
 
+# The unit tests every cli_reference executable waits for: this one and each of a release below.
+_UNIT_TESTS = [
+    ":cli_unit",
+    ":help_unit",
+    ":page_unit",
+    ":reference_unit",
+    ":sandbox_unit",
+    ":scan_unit",
+    "buildrules//rules/pins:zig_next_version",
+]
+
 zig_exe(
     name = "cli_reference",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main.zig",
     imports = _SRCS,
     zig = _ZIG,
-    unit_tests = [
-        ":cli_unit",
-        ":help_unit",
-        ":page_unit",
-        ":reference_unit",
-        ":sandbox_unit",
-        ":scan_unit",
-        "buildrules//rules/pins:zig_next_version",
-    ],
+    unit_tests = _UNIT_TESTS,
     visibility = ["PUBLIC"],
 )
+
+# The executables of a release, one per release target (tools/docs/release.bzl puts each in //cli:release_binaries as `<target>/cli_reference`).
+# Each is :cli_reference (the same sources and unit tests) for another zig target triple, built on the linux execution platform (zig
+# cross-compiles a program that needs no SDK). The triple of each is written twice on purpose: here, and as the `expect` of its
+# zig_exe_target_test below, so a change to one alone is red. The linux-x86_64 one is the release's own build of the default triple.
+_CROSS = {
+    "linux_x86_64": "x86_64-linux-musl",
+    "linux_aarch64": "aarch64-linux-musl",
+    "macos_arm64": "aarch64-macos",
+}
+
+[
+    zig_exe(
+        name = "cli_reference_" + target_name,
+        exec_compatible_with = LINUX_X86_64,
+        src = "src/main.zig",
+        imports = _SRCS,
+        zig = _ZIG,
+        target = triple,
+        unit_tests = _UNIT_TESTS,
+        visibility = ["PUBLIC"],
+    )
+    for target_name, triple in _CROSS.items()
+]
+
+zig_exe_target_test(name = "linux_x86_64_is_x86_64_linux_musl", exe = ":cli_reference_linux_x86_64", expect = "x86_64-linux-musl", same_tests_as = ":cli_reference", visibility = ["PUBLIC"])
+
+zig_exe_target_test(name = "linux_aarch64_is_aarch64_linux_musl", exe = ":cli_reference_linux_aarch64", expect = "aarch64-linux-musl", same_tests_as = ":cli_reference", visibility = ["PUBLIC"])
+
+zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":cli_reference_macos_arm64", expect = "aarch64-macos", same_tests_as = ":cli_reference", visibility = ["PUBLIC"])
 
 # The built program end to end on the built fake: discovery writes src/testdata/discovered.page, a refused help is exit 1 and no page, bad
 # usage is exit 2.

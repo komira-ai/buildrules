@@ -2,6 +2,7 @@
 //! expressions, the output formats, the graph stored in an object store and the commands over it.
 
 test {
+    _ = @import("affected_test.zig");
     _ = @import("command_test.zig");
     _ = @import("eval_test.zig");
     _ = @import("output_test.zig");

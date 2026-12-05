@@ -1,7 +1,7 @@
 """The no-shell lint as a build action: the allow-list and every package's files in, a report out (ci/no_shell_check.zig)."""
 
 # A cell other than the root one lives in a directory of the repository.
-CELL_DIR = {"buildrules": "", "toolchains": "toolchains/", "crates": "examples/crates/", "gitcrates": "examples/gitcrates/", "rootcell": "ci/rootcell/"}
+CELL_DIR = {"buildrules": "", "toolchains": "toolchains/", "crates": "examples/crates/", "gitcrates": "examples/gitcrates/", "rootcell": "ci/rootcell/", "docs_consumer": "tests/docs_consumer/"}
 
 def _impl(ctx):
     out = ctx.actions.declare_output("no_shell_report.txt")

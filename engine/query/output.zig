@@ -261,19 +261,19 @@ fn list(w: *Writer, items: []const Value, open: []const u8, close: []const u8, s
 }
 
 /// serde_json's pretty printer: two spaces a level, `"key": value`, an empty array or object as `[]` or `{}`.
-const Json = struct {
+pub const Json = struct {
     w: *Writer,
     depth: usize = 0,
     /// Whether the open array or object has a member yet.
     first: bool = true,
 
-    fn open(j: *Json, c: u8) Writer.Error!void {
+    pub fn open(j: *Json, c: u8) Writer.Error!void {
         try j.w.writeByte(c);
         j.depth += 1;
         j.first = true;
     }
 
-    fn close(j: *Json, c: u8) Writer.Error!void {
+    pub fn close(j: *Json, c: u8) Writer.Error!void {
         j.depth -= 1;
         if (!j.first) try j.newline();
         try j.w.writeByte(c);
@@ -285,19 +285,19 @@ const Json = struct {
         try j.w.splatByteAll(' ', 2 * j.depth);
     }
 
-    fn item(j: *Json) Writer.Error!void {
+    pub fn item(j: *Json) Writer.Error!void {
         if (!j.first) try j.w.writeByte(',');
         try j.newline();
         j.first = false;
     }
 
-    fn key(j: *Json, k: []const u8) Writer.Error!void {
+    pub fn key(j: *Json, k: []const u8) Writer.Error!void {
         try j.item();
         try j.string(k);
         try j.w.writeAll(": ");
     }
 
-    fn string(j: *Json, s: []const u8) Writer.Error!void {
+    pub fn string(j: *Json, s: []const u8) Writer.Error!void {
         try j.w.writeByte('"');
         for (s) |c| switch (c) {
             '"' => try j.w.writeAll("\\\""),

@@ -12,9 +12,10 @@
 //!   release package --version V --target T --binary PATH --license PATH --out DIR --exec native|none   (binaries.zig: buildrules-cli-V-T.tar.gz)
 //!   release package-all --version V --bins DIR --license PATH --out DIR [--native T,T]   the three, from DIR/<target>/buildrules
 //!   release debs    --version V --bins DIR --channels PATH --packaging DIR --out DIR   the two .debs, from DIR/<target>/buildrules (`channels deb-package`)
+//!   release package-docs --version V --bins DIR --out DIR   the docs tools (docs.zig) as buildrules-docs-<tool>-V-<target> and buildrules-docs-V.pins.toml, from DIR/<target>/<tool>
 //!   release record  --tarball PATH --out DIR [--ran-binary PATH]   the sha256 of a tarball a user-beta leg ran (and the file it ran is the tarball's)
 //!   release tested  --dist DIR --tested DIR [--targets T,T]   the tarballs to attest are the ones the user beta ran, and each .deb holds its tarball's program
-//!   release sums    --dist DIR                      SHA256SUMS over the source archive, the three tarballs and the two .debs
+//!   release sums    --dist DIR                      SHA256SUMS over the source archive, the three tarballs, the two .debs and the docs files
 //!   release sign    --dist DIR [--cosign PATH] [--dry true|false]   a keyless cosign bundle per file (dry: the checks, no signing)
 //!
 //! Exit 0 when the step succeeded (`plan` also when it decided there is nothing to release), 1 when a check failed, 2 on a bad command line.
@@ -24,6 +25,10 @@ const bump = @import("bump.zig");
 const version = @import("version.zig");
 const page = @import("page.zig");
 const binaries = @import("binaries.zig");
+const assets = @import("assets.zig");
+const docs = @import("docs.zig");
+
+const bundle_suffix = assets.bundle_suffix;
 
 const Args = struct {
     names: []const []const u8,
@@ -136,6 +141,15 @@ fn readMatching(a: std.mem.Allocator, dir: []const u8, prefix: []const u8, suffi
     return out.toOwnedSlice(a);
 }
 
+/// The docs files of `dir` (`buildrules-docs-*`), with their bytes, by name; the signature bundles beside them are not docs files.
+fn readDocs(a: std.mem.Allocator, dir: []const u8) ![]cmds.Blob {
+    var all = std.ArrayList(cmds.Blob).empty;
+    for (try readMatching(a, dir, docs.prefix, "")) |b| {
+        if (!std.mem.endsWith(u8, b.name, bundle_suffix)) try all.append(a, b);
+    }
+    return all.toOwnedSlice(a);
+}
+
 /// A comma-separated list of targets.
 fn targetList(a: std.mem.Allocator, text: []const u8) ![]const []const u8 {
     var out = std.ArrayList([]const u8).empty;
@@ -150,7 +164,7 @@ pub fn main() !u8 {
     const a = arena.allocator();
     const argv = try std.process.argsAlloc(a);
     if (argv.len < 2) {
-        std.debug.print("usage: release plan|tag|archive|verify|publish|site|bump-check|bump-internal|package|package-all|debs|record|tested|sums|sign --flag value ...\n", .{});
+        std.debug.print("usage: release plan|tag|archive|verify|publish|site|bump-check|bump-internal|package|package-all|package-docs|debs|record|tested|sums|sign --flag value ...\n", .{});
         return 2;
     }
     var unused: u8 = 0;
@@ -232,12 +246,14 @@ fn run(a: std.mem.Allocator, io: cmds.Io, cmd: []const u8, rest: []const []const
             .rebuilt = try readMatching(a, try g.need("rebuilt"), "buildrules-cli-", ".tar.gz"),
             .debs = try readMatching(a, dist, "buildrules_", ".deb"),
             .rebuilt_debs = try readMatching(a, try g.need("rebuilt"), "buildrules_", ".deb"),
+            .docs = try readDocs(a, dist),
+            .rebuilt_docs = try readDocs(a, try g.need("rebuilt")),
             .dry = dry,
             .cosign = g.get("cosign") orelse "cosign",
         });
         for (f.items) |m| std.debug.print("release verify: {s}\n", .{m});
         if (f.items.len != 0) return 1;
-        say("release verify: {s} is the archive of {s}; checked: sums, checkout, {s}, reproduction of the archive, the three command-line tarballs and the two .debs, the .debs' program, the built program's version, file list, scrub\n", .{ name, g.get("sha").?, if (dry) "no attestations or signatures (dry run)" else "attestations and signatures" });
+        say("release verify: {s} is the archive of {s}; checked: sums, checkout, {s}, reproduction of the archive, the three command-line tarballs, the two .debs and the docs files, the .debs' program, the built program's version, file list, scrub\n", .{ name, g.get("sha").?, if (dry) "no attestations or signatures (dry run)" else "attestations and signatures" });
         return 0;
     }
     if (std.mem.eql(u8, cmd, "publish")) {
@@ -254,6 +270,7 @@ fn run(a: std.mem.Allocator, io: cmds.Io, cmd: []const u8, rest: []const []const
         const r = try cmds.publish(a, io, .{
             .tarballs = try readMatching(a, dist, "buildrules-cli-", ".tar.gz"),
             .debs = try readMatching(a, dist, "buildrules_", ".deb"),
+            .docs = try readDocs(a, dist),
             .bundles = try readMatching(a, dist, "", ".sigstore.json"),
             .root = try g.need("root"),
             .repo = try g.need("repo"),
@@ -345,6 +362,16 @@ fn run(a: std.mem.Allocator, io: cmds.Io, cmd: []const u8, rest: []const []const
             .native = try targetList(a, g.get("native") orelse "linux-x86_64"),
         }) catch |e| return failed("package-all", e);
         for (done) |p| say("release package-all: {s} {s}\n", .{ p.name, p.sha256 });
+        return 0;
+    }
+    if (std.mem.eql(u8, cmd, "package-docs")) {
+        const g = try parseArgs(a, rest, &.{ "version", "bins", "out" });
+        const done = binaries.packageDocs(a, .{
+            .version = try g.need("version"),
+            .bins = try g.need("bins"),
+            .out = try g.need("out"),
+        }) catch |e| return failed("package-docs", e);
+        for (done) |p| say("release package-docs: {s} {s}\n", .{ p.name, p.sha256 });
         return 0;
     }
     if (std.mem.eql(u8, cmd, "debs")) {
@@ -705,4 +732,190 @@ test "the targets of --targets and --native are comma lists, and tested --target
     const dir = try tmp.dir.realpathAlloc(a, ".");
     try t.expectEqual(@as(u8, 1), try run(a, io, "tested", &.{ "--dist", dir, "--tested", dir, "--targets", "macos-x86_64" }));
     try t.expectEqual(@as(u8, 1), try run(a, io, "package-all", &.{ "--version", "0.0.7", "--bins", dir, "--license", dir, "--out", dir, "--native", "linux-x86-64" }));
+}
+
+/// A `run` that records each command as one line, answers `git rev-parse` with `sha`, `gh api` of a release with a 404, and everything else with an empty success.
+const Recording = struct {
+    a: std.mem.Allocator,
+    sha: []const u8,
+    calls: std.ArrayList([]const u8) = .empty,
+
+    fn answer(ctx: *anyopaque, _: std.mem.Allocator, argv: []const []const u8) anyerror!cmds.Out {
+        const self: *Recording = @ptrCast(@alignCast(ctx));
+        const line = try std.mem.join(self.a, " ", argv);
+        try self.calls.append(self.a, line);
+        if (std.mem.indexOf(u8, line, "releases/tags/") != null) return .{ .code = 1, .stdout = "", .stderr = "gh: Not Found (HTTP 404)" };
+        if (std.mem.indexOf(u8, line, "rev-parse") != null) return .{ .code = 0, .stdout = try std.fmt.allocPrint(self.a, "{s}\n", .{self.sha}), .stderr = "" };
+        return .{ .code = 0, .stdout = "", .stderr = "" };
+    }
+
+    fn io(self: *Recording) cmds.Io {
+        return .{ .ctx = self, .run_fn = answer, .write_fn = realWrite };
+    }
+};
+
+test "package-docs through the command line: usage errors run nothing, a refused set exits 1 and writes nothing, a good one 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var unused_ctx: u8 = 0;
+    const io = cmds.Io{ .ctx = &unused_ctx, .run_fn = realRun, .write_fn = realWrite };
+    try t.expectError(error.Usage, run(a, io, "package-docs", &.{ "--version", "0.0.7" }));
+    try t.expectError(error.Usage, run(a, io, "package-docs", &.{ "--version", "0.0.7", "--bins", "b", "--out", "o", "--bogus", "x" }));
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realpathAlloc(a, ".");
+    const out = try join(a, base, "out");
+    const args = [_][]const u8{ "--version", "0.0.7", "--bins", try join(a, base, "bins"), "--out", out };
+    // no executables at all, a version that is no version: refusals (1), not crashes
+    try t.expectEqual(@as(u8, 1), try run(a, io, "package-docs", &args));
+    var bad_version = args;
+    bad_version[1] = "v0.0.7";
+    try t.expectEqual(@as(u8, 1), try run(a, io, "package-docs", &bad_version));
+    // the executables of the three targets, one with the header of another
+    var mach = [_]u8{0} ** 64;
+    @memcpy(mach[0..4], "\xcf\xfa\xed\xfe");
+    std.mem.writeInt(u32, mach[4..8], 0x0100000c, .little);
+    std.mem.writeInt(u32, mach[12..16], 2, .little);
+    var elf = [_]u8{0} ** 120;
+    @memcpy(elf[0..4], "\x7fELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    std.mem.writeInt(u16, elf[16..18], 2, .little);
+    std.mem.writeInt(u64, elf[32..40], 64, .little);
+    std.mem.writeInt(u16, elf[54..56], 56, .little);
+    std.mem.writeInt(u16, elf[56..58], 1, .little);
+    std.mem.writeInt(u32, elf[64..68], 1, .little);
+    for (binaries.targets) |tg| {
+        try tmp.dir.makePath(try std.fmt.allocPrint(a, "bins/{s}", .{tg}));
+        std.mem.writeInt(u16, elf[18..20], if (std.mem.eql(u8, tg, "linux-aarch64")) 183 else 62, .little);
+        for (docs.tools) |tool| try tmp.dir.writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "bins/{s}/{s}", .{ tg, tool }), .data = if (std.mem.eql(u8, tg, "macos-arm64")) @as([]const u8, &mach) else @as([]const u8, &elf) });
+    }
+    std.mem.writeInt(u16, elf[18..20], 62, .little);
+    try tmp.dir.writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "bins/linux-aarch64/{s}", .{docs.tools[0]}), .data = &elf });
+    try t.expectEqual(@as(u8, 1), try run(a, io, "package-docs", &args));
+    try t.expectError(error.FileNotFound, tmp.dir.statFile("out"));
+    std.mem.writeInt(u16, elf[18..20], 183, .little);
+    try tmp.dir.writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "bins/linux-aarch64/{s}", .{docs.tools[0]}), .data = &elf });
+    try t.expectEqual(@as(u8, 0), try run(a, io, "package-docs", &args));
+    for (try docs.expectedNames(a, "0.0.7")) |n| _ = try tmp.dir.statFile(try std.fmt.allocPrint(a, "out/{s}", .{n}));
+}
+
+test "readDocs reads the docs files of a directory by name, and not the bundles, the tarballs or the .debs beside them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = try docs.expectedNames(a, "0.0.7");
+    for (names) |n| {
+        try tmp.dir.writeFile(.{ .sub_path = n, .data = n });
+        try tmp.dir.writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "{s}.sigstore.json", .{n}), .data = "{}" });
+    }
+    try tmp.dir.writeFile(.{ .sub_path = "buildrules-cli-0.0.7-linux-x86_64.tar.gz", .data = "t" });
+    try tmp.dir.writeFile(.{ .sub_path = "buildrules_0.0.7_amd64.deb", .data = "d" });
+    try tmp.dir.writeFile(.{ .sub_path = "SHA256SUMS", .data = "s" });
+    const got = try readDocs(a, try tmp.dir.realpathAlloc(a, "."));
+    try t.expectEqual(names.len, got.len);
+    for (got) |b| {
+        try t.expect(docs.parse(b.name) != null);
+        try t.expectEqualStrings(b.name, b.bytes);
+    }
+    for (got[1..], 0..) |b, i| try t.expect(std.mem.lessThan(u8, got[i].name, b.name));
+}
+
+test "verify through the command line: a correct release with its docs files exits 0, and a rebuilt docs file that differs or is missing exits 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tar = @import("tar.zig");
+    const tar_bytes = try tar.build(a, &cmds.sample_tar_entries);
+    const r = try cmds.releaseOf(a, tar_bytes, "v0.0.1", "0.0.1");
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("dist");
+    try tmp.dir.makePath("rebuilt");
+    try tmp.dir.makePath("cli");
+    var dist_dir = try tmp.dir.openDir("dist", .{});
+    defer dist_dir.close();
+    var rebuilt_dir = try tmp.dir.openDir("rebuilt", .{});
+    defer rebuilt_dir.close();
+    try dist_dir.writeFile(.{ .sub_path = r.b.name, .data = r.b.archive });
+    try dist_dir.writeFile(.{ .sub_path = cmds.sums_name, .data = r.sums });
+    for ([_][]const cmds.Blob{ r.tarballs, r.debs, r.docs }) |blobs| {
+        for (blobs) |b| {
+            try dist_dir.writeFile(.{ .sub_path = b.name, .data = b.bytes });
+            try rebuilt_dir.writeFile(.{ .sub_path = b.name, .data = b.bytes });
+        }
+    }
+    try tmp.dir.writeFile(.{ .sub_path = "cli/buildrules", .data = cmds.cli_program });
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    const dist = try std.fmt.allocPrint(a, "{s}/dist", .{root});
+    const rebuilt = try std.fmt.allocPrint(a, "{s}/rebuilt", .{root});
+    const cli = try std.fmt.allocPrint(a, "{s}/cli/buildrules", .{root});
+    const flags = [_][]const u8{ "--root", "/w", "--repo", "o/n", "--tag", "v0.0.1", "--sha", cmds.sha_a, "--dist", dist, "--workflow", ".github/workflows/release.yml", "--cli", cli, "--rebuilt", rebuilt };
+    const rules = cmds.verifyRules(tar_bytes, cmds.tree_ok, cmds.ok(""), "tag\n", cmds.peeled_a);
+    for ([_][]const u8{ "true", "false" }) |dry| {
+        var fake = cmds.Fake{ .a = a, .rules = &rules };
+        try t.expectEqual(@as(u8, 0), try run(a, fake.io(), "verify", try withDry(a, &flags, dry)));
+        // the program was run once, as the command line named it
+        try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "{s} --version", .{cli})));
+        // attestations are asked for only on a real run, once for each of the files of the release
+        try t.expectEqual(if (std.mem.eql(u8, dry, "true")) @as(usize, 0) else 7 + docs.file_count, fake.count("gh attestation verify "));
+    }
+    // one rebuilt docs executable with other bytes (still a correct header): exit 1
+    const changed = "buildrules-docs-docblocks-0.0.1-linux-aarch64";
+    try rebuilt_dir.writeFile(.{ .sub_path = changed, .data = try cmds.exeOf(a, "linux-aarch64", "another build") });
+    var fake = cmds.Fake{ .a = a, .rules = &rules };
+    try t.expectEqual(@as(u8, 1), try run(a, fake.io(), "verify", try withDry(a, &flags, "true")));
+    // and a docs file the second build does not hold is a finding too
+    try rebuilt_dir.deleteFile(changed);
+    var fake2 = cmds.Fake{ .a = a, .rules = &rules };
+    try t.expectEqual(@as(u8, 1), try run(a, fake2.io(), "verify", try withDry(a, &flags, "true")));
+}
+
+test "publish takes the docs files of --dist into the release it creates, and the notes name them and the pins file" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const dist = try tmp.dir.realpathAlloc(a, ".");
+    const v = "0.0.7";
+    try tmp.dir.writeFile(.{ .sub_path = "buildrules-" ++ v ++ ".tar.gz", .data = "source archive" });
+    var released = std.ArrayList([]const u8).empty;
+    try released.append(a, "buildrules-" ++ v ++ ".tar.gz");
+    for (binaries.targets) |tg| try released.append(a, try binaries.assetName(a, v, tg));
+    for ([_][]const u8{ "amd64", "arm64" }) |arch| try released.append(a, try std.fmt.allocPrint(a, "buildrules_{s}_{s}.deb", .{ v, arch }));
+    try released.appendSlice(a, try docs.expectedNames(a, v));
+    for (released.items) |n| try tmp.dir.writeFile(.{ .sub_path = n, .data = n });
+    _ = try binaries.sums(a, dist);
+    try released.append(a, "SHA256SUMS");
+    for (released.items) |n| try tmp.dir.writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "{s}.sigstore.json", .{n}), .data = "{}" });
+    var rec = Recording{ .a = a, .sha = "e" ** 40 };
+    const args = [_][]const u8{ "--root", "/w", "--repo", "o/n", "--tag", "v" ++ v, "--sha", "e" ** 40, "--previous", "v0.0.6", "--dist", dist };
+    try t.expectEqual(@as(u8, 0), try run(a, rec.io(), "publish", &args));
+    // one `gh release create`, with every file of the release and its bundle, the docs files after the .debs and before SHA256SUMS
+    var creates: usize = 0;
+    for (rec.calls.items) |c| {
+        if (std.mem.indexOf(u8, c, "gh release create") == null) continue;
+        creates += 1;
+        const names = try docs.expectedNames(a, v);
+        for (names) |n| {
+            try t.expect(std.mem.indexOf(u8, c, try std.fmt.allocPrint(a, "{s}/{s} ", .{ dist, n })) != null);
+            try t.expect(std.mem.indexOf(u8, c, try std.fmt.allocPrint(a, "{s}/{s}.sigstore.json", .{ dist, n })) != null);
+        }
+        const first_docs = std.mem.indexOf(u8, c, names[0]).?;
+        try t.expect(std.mem.lastIndexOf(u8, c[0..first_docs], "buildrules_0.0.7_arm64.deb") != null);
+        try t.expect(first_docs < std.mem.indexOf(u8, c, "/SHA256SUMS ").?);
+    }
+    try t.expectEqual(@as(usize, 1), creates);
+    const notes = try tmp.dir.readFileAlloc(a, "notes.md", 1 << 20);
+    try t.expect(std.mem.indexOf(u8, notes, "buildrules-docs-docblocks-0.0.7-linux-aarch64 sha256 `") != null);
+    try t.expect(std.mem.indexOf(u8, notes, "buildrules-docs-0.0.7.pins.toml sha256 `") != null);
+    // a docs file missing from --dist is a refusal, and no release is created
+    try tmp.dir.deleteFile("buildrules-docs-0.0.7.pins.toml");
+    var again = Recording{ .a = a, .sha = "e" ** 40 };
+    try t.expectError(error.MissingDocs, run(a, again.io(), "publish", &args));
+    try t.expectEqual(@as(usize, 0), again.calls.items.len);
 }
