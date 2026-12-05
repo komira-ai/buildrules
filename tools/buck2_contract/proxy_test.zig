@@ -422,3 +422,64 @@ test "Flow: a source that was reset, and a sink that has gone, are Broken" {
     try sendAll(live.a, "x");
     try t.expectError(error.Broken, gone.step(live.b, dst.a));
 }
+
+// ---- waiting for the peer's acknowledgement --------------------------------------------------------------------------------------------------
+
+/// Reads one socket to its end on a thread of its own, and keeps what it got and how it ended.
+const Drainer = struct {
+    fd: posix.fd_t,
+    got: usize = 0,
+    ending: ?Ending = null,
+
+    fn run(self: *Drainer) void {
+        var buf: [64 * 1024]u8 = undefined;
+        while (true) {
+            const n = posix.recv(self.fd, &buf, 0) catch |e| {
+                self.ending = if (e == error.ConnectionResetByPeer) .reset else null;
+                return;
+            };
+            if (n == 0) {
+                self.ending = .eof;
+                return;
+            }
+            self.got += n;
+        }
+    }
+};
+
+test "waitAcked: with the send buffer full it returns once the reader has taken every byte, so a reset afterwards loses none of them" {
+    const p = try tcpPair();
+    defer posix.close(p.b);
+    // Written until the kernel takes no more: much of it is queued on the sender, not yet acknowledged.
+    var chunk: [64 * 1024]u8 = undefined;
+    @memset(&chunk, 'z');
+    var written: usize = 0;
+    while (true) {
+        const n = posix.send(p.a, &chunk, posix.MSG.NOSIGNAL | posix.MSG.DONTWAIT) catch |e| switch (e) {
+            error.WouldBlock => break,
+            else => return e,
+        };
+        written += n;
+    }
+    try t.expect(written > 0);
+    var drainer: Drainer = .{ .fd = p.b };
+    const th = try std.Thread.spawn(.{}, Drainer.run, .{&drainer});
+    proxy.waitAcked(p.a);
+    // A reset drops what is still queued to be sent; after waitAcked nothing is, and the reader has every byte before it reads the reset.
+    proxy.closeReset(p.a);
+    th.join();
+    try t.expectEqual(written, drainer.got);
+    try t.expectEqual(@as(?Ending, .reset), drainer.ending);
+}
+
+test "waitAcked: returns at once for a socket with nothing unacknowledged, and for a descriptor that is not a socket" {
+    const p = try tcpPair();
+    defer posix.close(p.a);
+    defer posix.close(p.b);
+    proxy.waitAcked(p.a);
+    const pipe = try posix.pipe();
+    defer posix.close(pipe[0]);
+    defer posix.close(pipe[1]);
+    try t.expectEqual(@as(usize, 1), try posix.write(pipe[1], "x"));
+    proxy.waitAcked(pipe[1]);
+}

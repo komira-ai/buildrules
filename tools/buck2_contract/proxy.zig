@@ -9,8 +9,9 @@
 //!   * `reset`: both sockets of the pair are closed with SO_LINGER on and a timeout of 0, so that each peer is sent an RST and reads `ECONNRESET`.
 //!   * `blackhole`: the pair stops reading and writing, both sockets stay open: each peer's writes are taken by the kernel until its buffers are full, and
 //!     nothing ever arrives, nor does any end of the connection. The sockets are closed by `stop`.
-//! Before either, the pair first forwards what has already arrived on either socket (until nothing more can be moved), so that an answer the upstream wrote
-//! before the fault was asked for is on the client's socket before it is cut. A later `fault` of a pair that was blackholed applies to it too (a reset then
+//! Before either, the pair first forwards what has already arrived on either socket (until nothing more can be moved), and waits until the client's kernel
+//! has acknowledged it (`waitAcked`), so that an answer the upstream wrote before the fault was asked for, and that had arrived, is in the client's receive
+//! queue before it is cut. An answer still on its way from the upstream is the upstream's to settle first (server.zig's `settle`). A later `fault` of a pair that was blackholed applies to it too (a reset then
 //! cuts it). A connection accepted after `fault` returned is forwarded normally.
 //!
 //! Generations: the proxy counts its faults, and a pair has the count at the moment it was accepted (0 before any fault). The upstream does not see the
@@ -19,7 +20,7 @@
 //! table before its pump starts, so no byte that an upstream has seen was forwarded by a pair that is not in it. The lookup is at call time, by the one that
 //! asks, not remembered at accept.
 //!
-//! Nothing here waits for a time. A caller that wants to know a connection has been accepted by the proxy uses `waitForPairs`.
+//! Nothing here waits for a time, beyond `waitAcked` looking again every millisecond for an acknowledgement. A caller that wants to know a connection has been accepted by the proxy uses `waitForPairs`.
 
 const std = @import("std");
 const posix = std.posix;
@@ -35,6 +36,19 @@ pub fn closeReset(fd: posix.fd_t) void {
     const linger: Linger = .{ .onoff = 1, .linger = 0 };
     posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.LINGER, std.mem.asBytes(&linger)) catch {};
     posix.close(fd);
+}
+
+/// Waits until the peer's kernel has acknowledged every byte written on `fd` (`SIOCOUTQ` is 0): what was written is then in the peer's receive queue, which
+/// a later RST does not discard, while bytes still queued to be sent are dropped by a close with SO_LINGER 0. A socket that cannot say (closed, already
+/// reset) has nothing to wait for. On loopback the acknowledgement comes as soon as the peer's kernel has the bytes, and the wait looks again every millisecond:
+/// it waits for that event, it is not a time something must take.
+pub fn waitAcked(fd: posix.fd_t) void {
+    while (true) {
+        var queued: c_int = 0;
+        const rc = std.os.linux.ioctl(fd, std.os.linux.SIOCOUTQ, @intFromPtr(&queued));
+        if (std.os.linux.E.init(rc) != .SUCCESS or queued <= 0) return;
+        std.Thread.sleep(std.time.ns_per_ms);
+    }
 }
 
 const chunk_len = 16 * 1024;
@@ -194,6 +208,8 @@ const Pair = struct {
                 self.resetSockets();
                 return true;
             };
+            // What was forwarded is on the client's side before the cut: a reset would drop what is still queued, and a parked pair never sends it.
+            waitAcked(self.client);
         }
         switch (mode) {
             .reset => {

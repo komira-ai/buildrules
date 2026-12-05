@@ -103,6 +103,23 @@ test "a connection that does not begin with the preface is ended" {
     try t.expectEqual(@as(u32, 0), echo.calls.load(.acquire));
 }
 
+test "settle returns once what was written on each connection has been acknowledged, and the connections go on serving" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var echo: Echo = .{};
+    const s = try server.Server.start(t.allocator, echo.handler());
+    defer s.stop();
+    var one = try kit.Client.connect(s.port());
+    defer one.close();
+    var two = try kit.Client.connect(s.port());
+    defer two.close();
+    try expectEchoed(try one.call(a, 1, "/a/One", "first"), "first", "/a/One");
+    try expectEchoed(try two.call(a, 1, "/a/Two", "second"), "second", "/a/Two");
+    s.settle();
+    try expectEchoed(try one.call(a, 3, "/a/After", "third"), "third", "/a/After");
+}
+
 test "a server with no connection starts and stops" {
     var echo: Echo = .{};
     const s = try server.Server.start(t.allocator, echo.handler());

@@ -270,7 +270,11 @@ pub const Service = struct {
             all.deinit(gpa);
         }
         for (self.ops.items) |op| {
-            for (op.paths) |p| try all.append(gpa, try gpa.dupe(u8, p));
+            for (op.paths) |p| {
+                // The room first, so a copy is never made that the list cannot take (and the errdefer would not free).
+                try all.ensureUnusedCapacity(gpa, 1);
+                all.appendAssumeCapacity(try gpa.dupe(u8, p));
+            }
         }
         return all.toOwnedSlice(gpa);
     }

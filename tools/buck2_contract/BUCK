@@ -53,7 +53,7 @@ _PARTS = {
     "h2": ["h2.zig", "hpack.zig"],
     "reapi": ["reapi.zig", "pb.zig", "h2.zig", "hpack.zig"],
     "proxy": ["proxy.zig"],
-    "server": ["server.zig", "h2.zig", "hpack.zig", "testkit.zig"],
+    "server": ["server.zig", "h2.zig", "hpack.zig", "proxy.zig", "testkit.zig"],
     "driver": _SRCS + _SUPPORT,
 }
 

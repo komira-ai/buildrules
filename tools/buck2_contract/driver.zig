@@ -412,12 +412,15 @@ pub fn runProcess(gpa: Allocator, spec: *const BuildSpec, echo: *std.Io.Writer) 
 // ---- the stand-in services -----------------------------------------------------------------------------------------------------------------
 
 const HookCtx = struct {
+    srv: *server_mod.Server,
     prox: *proxy_mod.Proxy,
     mode: proxy_mod.FaultMode,
 };
 
 fn hookRun(ctx: ?*anyopaque) u32 {
     const h: *HookCtx = @ptrCast(@alignCast(ctx.?));
+    // What the service has written is with the proxy before the proxy cuts: on loopback it may still be on its way.
+    h.srv.settle();
     return h.prox.fault(h.mode);
 }
 
@@ -447,7 +450,7 @@ pub const Rig = struct {
         errdefer self.srv.stop();
         self.prox = try proxy_mod.Proxy.start(gpa, net.Address.initIp4(.{ 127, 0, 0, 1 }, self.srv.port()));
         errdefer self.prox.stop();
-        self.hook = .{ .prox = self.prox, .mode = if (mode == .blackhole) .blackhole else .reset };
+        self.hook = .{ .srv = self.srv, .prox = self.prox, .mode = if (mode == .blackhole) .blackhole else .reset };
         self.svc.hook = .{ .ctx = &self.hook, .run = hookRun };
         self.svc.generation_of = .{ .ctx = self.prox, .get = generationOf };
         return self;

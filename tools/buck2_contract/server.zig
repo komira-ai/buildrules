@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const h2 = @import("h2.zig");
+const proxy = @import("proxy.zig");
 const posix = std.posix;
 const net = std.net;
 const Allocator = std.mem.Allocator;
@@ -40,8 +41,9 @@ pub const Server = struct {
     listen_port: u16,
     wake: [2]posix.fd_t,
     accept_thread: std.Thread,
-    /// Added to by the accept thread alone, until `stop` has joined it.
+    /// Added to by the accept thread alone, under `mutex`, until `stop` has joined it.
     entries: std.ArrayList(*Entry) = .empty,
+    mutex: std.Thread.Mutex = .{},
 
     /// Listens on 127.0.0.1 on a port the system chooses.
     pub fn start(gpa: Allocator, handler: h2.Handler) !*Server {
@@ -91,6 +93,14 @@ pub const Server = struct {
         self.gpa.destroy(self);
     }
 
+    /// Returns once every byte written so far on every connection has been acknowledged by its peer (proxy.zig's `waitAcked`): a proxy in front then has
+    /// all of it to forward. For the moment before a fault, from any thread.
+    pub fn settle(self: *Server) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        for (self.entries.items) |e| proxy.waitAcked(e.fd);
+    }
+
     fn acceptLoop(self: *Server) void {
         while (true) {
             var fds = [2]posix.pollfd{
@@ -118,7 +128,11 @@ pub const Server = struct {
         const io: h2.Io = .{ .ctx = entry, .read_fn = readFn, .write_fn = writeFn };
         entry.conn = try h2.Conn.create(self.gpa, io, self.handler, peer.getPort());
         errdefer entry.conn.destroy();
-        try self.entries.append(self.gpa, entry);
+        {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            try self.entries.append(self.gpa, entry);
+        }
         // From here on the entry is kept: a thread that cannot start leaves a connection nothing reads, which `stop` frees.
         entry.thread = std.Thread.spawn(.{}, connMain, .{entry}) catch {
             posix.shutdown(fd, .both) catch {};
