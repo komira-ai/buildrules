@@ -76,7 +76,7 @@ def _strip_of(p):
             return None
         if type(r) == "dict" and "Named" in r:
             return r["Named"]
-        if type(r) == "str":
+        if type(r) == "string":
             return r.lower()
     return False
 
