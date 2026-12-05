@@ -1,6 +1,7 @@
 //! The query commands of `buildrules`: `deps`, `rdeps`, `owners`, `targets` and `uquery`, each a query of Buck2's uquery language
 //! evaluated over the graph stored in an object store at one trunk (stored_graph.zig), and its answer written as `buck2 uquery` writes it
-//! (output.zig). The object store is the only thing a command reads: the program (cli/) opens it and hands it over.
+//! (output.zig); and `affected`, the targets an edit of a set of paths affects, in waves (affected.zig). The object store is the only thing a
+//! command reads, and `affected` asks the tree whether each path is in it: the program (cli/) opens both and hands them over.
 //!
 //! Each command is one query:
 //!
@@ -12,6 +13,9 @@
 //! | `targets PATTERN...` | `set("PATTERN" ...)` |
 //! | `uquery EXPR` | `EXPR` |
 //!
+//! `affected --paths PATH... [--needed-for TARGET]` is no query: it marks the targets of each path and walks `edges_rev` from them
+//! (affected.zig), and writes one line per target or, with `--json`, one object.
+//!
 //! A TARGET may name a sub-target (`//a:b[sub]`): the command reads the target, as the sub-targets of a target are not nodes of the graph.
 //! A relative path or target pattern is read from the root of the repository. Exit codes: 0 ok, 1 failed, 2 usage.
 
@@ -22,6 +26,7 @@ const graph = @import("graph.zig");
 const output = @import("output.zig");
 const stored = @import("stored_graph.zig");
 const query = @import("query.zig");
+const affected = @import("affected.zig");
 const Allocator = std.mem.Allocator;
 
 pub const exit_ok: u8 = 0;
@@ -29,7 +34,7 @@ pub const exit_fail: u8 = 1;
 pub const exit_usage: u8 = 2;
 
 /// The commands, in the order the usage lists them.
-pub const verbs = [_][]const u8{ "deps", "rdeps", "owners", "targets", "uquery" };
+pub const verbs = [_][]const u8{ "deps", "rdeps", "owners", "targets", "uquery", "affected" };
 
 pub const usage_text =
     \\usage: buildrules deps TARGET [--depth N] STORE GRAPH [--json] [--output-attribute REGEX]...
@@ -37,6 +42,7 @@ pub const usage_text =
     \\       buildrules owners PATH... STORE GRAPH [--json] [--output-attribute REGEX]...
     \\       buildrules targets PATTERN... STORE GRAPH [--json] [--output-attribute REGEX]...
     \\       buildrules uquery EXPR STORE GRAPH [--json] [--output-attribute REGEX]...
+    \\       buildrules affected --paths PATH... [--needed-for TARGET] STORE GRAPH [--json]
     \\
     \\STORE  --store DIR (a directory store) or --endpoint URL --bucket NAME (an S3 front; signed with
     \\       AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION when they are set)
@@ -49,6 +55,12 @@ pub const usage_text =
     \\owners   owner(fileset("PATH" ...)): the targets whose sources hold each PATH (from the root of the repository)
     \\targets  set("PATTERN" ...): the targets of each pattern
     \\uquery   EXPR, any expression of the uquery language
+    \\affected the targets an edit of each PATH (from the root of the repository) affects: a build file marks its
+    \\         package's targets; a .bzl file the targets of the packages whose build files load it, when the graph
+    \\         records loads; a path the tree lacks every target of the package above it; any other its owners; then
+    \\         every target that depends on a marked one. One line per target, wave by wave: the wave, the target,
+    \\         its rule type, its tests. Wave 0 depends on no affected target, wave k only on the waves before it.
+    \\         --needed-for keeps the affected targets TARGET needs. Notes go to stderr, or into the JSON.
     \\CELL is the repository's root cell; a TARGET may name a sub-target, and the command reads its target.
     \\--json prints a JSON array, or with --output-attribute (an attribute name regex; repeatable) an object
     \\from each target to its attributes.
@@ -65,6 +77,9 @@ pub const Io = struct {
     store: bg.graph.ObjectStore,
     /// The absolute path of the root of the repository, which an absolute path is relative to.
     project_root: []const u8 = "/",
+    /// The tree the repository's files are in, which `affected` asks whether a path is there (a deleted file is not); with none, every
+    /// path is taken as there.
+    tree: ?std.fs.Dir = null,
 };
 
 /// The flags of a command, after the store's (which the program reads).
@@ -78,6 +93,10 @@ const Flags = struct {
     depth: ?[]const u8 = null,
     universe: ?[]const u8 = null,
     json: bool = false,
+    /// `--paths` and the arguments after it up to the next flag.
+    paths: std.ArrayList([]const u8) = .empty,
+    paths_given: bool = false,
+    needed_for: ?[]const u8 = null,
 };
 
 /// Runs command `verb` (one of `verbs`) with the arguments after it.
@@ -123,6 +142,15 @@ fn isInteger(s: []const u8) bool {
     return true;
 }
 
+/// Whether `p` is a path from the root of the repository: parts separated by single `/`, none empty, `.` or `..`.
+fn isRepoPath(p: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, p, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+    }
+    return true;
+}
+
 /// What a flag reads into.
 const Slot = union(enum) { one: *?[]const u8, many: *std.ArrayList([]const u8) };
 
@@ -136,12 +164,19 @@ fn parse(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8, f: *F
         .{ "--depth", .{ .one = &f.depth } },
         .{ "--universe", .{ .one = &f.universe } },
         .{ "--output-attribute", .{ .many = &f.attributes } },
+        .{ "--needed-for", .{ .one = &f.needed_for } },
     };
     var i: usize = 0;
     args: while (i < argv.len) : (i += 1) {
         const arg = argv[i];
         if (std.mem.eql(u8, arg, "--json")) {
             f.json = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--paths")) {
+            if (f.paths_given) return usage(io, verb, &.{"--paths given twice"});
+            f.paths_given = true;
+            while (i + 1 < argv.len and !std.mem.startsWith(u8, argv[i + 1], "--")) : (i += 1) try f.paths.append(a, argv[i + 1]);
             continue;
         }
         if (!std.mem.startsWith(u8, arg, "--")) {
@@ -169,6 +204,18 @@ fn parse(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8, f: *F
     const takes_depth = std.mem.eql(u8, verb, "deps") or std.mem.eql(u8, verb, "rdeps");
     if (f.depth != null and !takes_depth) return usage(io, verb, &.{"--depth is a flag of deps and rdeps"});
     if (f.universe != null and !std.mem.eql(u8, verb, "rdeps")) return usage(io, verb, &.{"--universe is a flag of rdeps"});
+    const is_affected = std.mem.eql(u8, verb, "affected");
+    if (f.paths_given and !is_affected) return usage(io, verb, &.{"--paths is a flag of affected"});
+    if (f.needed_for != null and !is_affected) return usage(io, verb, &.{"--needed-for is a flag of affected"});
+    if (is_affected) {
+        if (f.attributes.items.len > 0) return usage(io, verb, &.{"--output-attribute is not a flag of affected"});
+        if (f.positional.items.len > 0) return usage(io, verb, &.{ "takes its paths after --paths, given ", f.positional.items[0] });
+        if (f.paths.items.len == 0) return usage(io, verb, &.{"no path given: --paths PATH..."});
+        for (f.paths.items) |p| {
+            if (!isRepoPath(p)) return usage(io, verb, &.{ p, " is not a path from the root of the repository" });
+        }
+        return null;
+    }
     if (f.depth) |d| {
         if (!isInteger(d)) return usage(io, verb, &.{ "--depth ", d, " is not a number of edges" });
     }
@@ -230,7 +277,8 @@ pub fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) A
         .{ .manifest = digestOf(s) orelse return usage(io, verb, &.{ "--at ", s, " is not a digest (64 hexadecimal digits)" }) }
     else
         .head;
-    const text = switch (try queryOf(io, a, verb, &f)) {
+    const is_affected = std.mem.eql(u8, verb, "affected");
+    const text = if (is_affected) "" else switch (try queryOf(io, a, verb, &f)) {
         .text => |t| t,
         .code => |c| return c,
     };
@@ -239,6 +287,14 @@ pub fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) A
     const cells = [_]labels.cells.Cell{.{ .name = cell, .path = "" }};
     const aliases = [_]labels.cells.Alias{.{ .name = cell, .cell = cell }};
     const resolver: labels.Resolver = .{ .root = cell, .cells = &cells, .aliases = &aliases, .ignore = .{} };
+    var needed_for: ?labels.Label = null;
+    if (f.needed_for) |x| {
+        var lf: labels.Failure = .{};
+        needed_for = resolver.label(a, withoutSub(x), .relative, .{ .cell = cell }, &lf) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidLabel => return usage(io, verb, &.{ "--needed-for ", x, " is not a target: ", lf.message }),
+        };
+    }
     var why: []const u8 = "";
     var view = stored.Stored.open(io.gpa, a, io.store, f.space, at, &resolver, &why) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -246,6 +302,7 @@ pub fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) A
         else => return fail(io, verb, &.{ "cannot read the graph of ", f.space, ": ", @errorName(err) }),
     };
     defer view.deinit();
+    if (is_affected) return runAffected(io, a, &f, &view, needed_for);
 
     var failure: graph.Failure = .{};
     const options: query.Options = .{ .view = view.view(), .resolver = &resolver, .project_root = io.project_root };
@@ -261,6 +318,37 @@ pub fn runIn(io: Io, a: Allocator, verb: []const u8, argv: []const []const u8) A
     };
     io.out.flush() catch return fail(io, verb, &.{"cannot write the answer"});
     return exit_ok;
+}
+
+/// `affected`: the answer for the paths of `f` on `view`, as one line per target with the notes on the error stream, or as JSON.
+fn runAffected(io: Io, a: Allocator, f: *const Flags, view: *stored.Stored, needed_for: ?labels.Label) Allocator.Error!u8 {
+    const verb = "affected";
+    const edits = try a.alloc(affected.Edit, f.paths.items.len);
+    for (f.paths.items, edits) |p, *e| e.* = .{ .path = p, .present = inTree(io.tree, p) };
+    var failure: graph.Failure = .{};
+    const answer = affected.affected(a, view, edits, needed_for, &failure) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.QueryFailed => return failed(io, verb, failure),
+    };
+    const written = if (f.json) affected.writeJson(a, io.out, answer) else affected.writeLines(a, io.out, answer);
+    written catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.WriteFailed => return fail(io, verb, &.{"cannot write the answer"}),
+    };
+    io.out.flush() catch return fail(io, verb, &.{"cannot write the answer"});
+    if (!f.json) {
+        say(io, verb, &.{ "rule files: ", @tagName(answer.rule_files) });
+        for (answer.notes) |n| say(io, verb, &.{ "note: ", n });
+    }
+    return exit_ok;
+}
+
+/// Whether the tree holds `path`: false only when it is not found there. A path the tree cannot be asked about is taken as there, and
+/// marks its owners.
+fn inTree(tree: ?std.fs.Dir, path: []const u8) bool {
+    const d = tree orelse return true;
+    d.access(path, .{}) catch |err| return err != error.FileNotFound;
+    return true;
 }
 
 /// The failure of a query: its chain, the outermost context first, on lines of their own.

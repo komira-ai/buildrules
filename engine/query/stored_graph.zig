@@ -9,6 +9,9 @@
 //!   `files` row that are targets of that package, in the package's order.
 //! - `byPattern`: a target's node row; a package's row; for a recursive pattern, one scan of the package rows of `attrs`.
 //!
+//! Beyond `GraphView`, for affected.zig: `packageTargets`, a package's row; `loaders`, one scan of table `loads` over a rule file's prefix,
+//! read when `loadsVersion` says the manifest lists that table (a producer that records no loads does not).
+//!
 //! `open` reads the head, or walks from the head down the parents of its manifests to the trunk asked for, or takes a manifest's digest,
 //! and refuses a manifest whose schema does not list one of the tables read (`attrs`, `edges_rev`, `files`, `targets`) at version 1, by
 //! the table's name. A read that fails, or a row that does not decode, is a failure of class `graph` naming the table.
@@ -75,6 +78,35 @@ pub const Stored = struct {
     /// The trunk of the manifest read.
     pub fn trunk(self: *const Stored) u64 {
         return self.reader.manifest().trunk;
+    }
+
+    /// The version at which the manifest's schema lists table `loads`, or null when it does not: the producer recorded no loads.
+    pub fn loadsVersion(self: *const Stored) ?u32 {
+        return gs.manifest.schemaVersion(self.reader.manifest(), "loads");
+    }
+
+    /// The files whose `load()` names the rule file `file`: one scan of table `loads` over its prefix, each value naming a loader. Read only
+    /// when `loadsVersion` is 1.
+    pub fn loaders(self: *Stored, a: Allocator, file: CellPath, failure: *Failure) Error![]const CellPath {
+        const text = try file.text(a);
+        const p = gt.edgePrefix(gt.edge_load, h64(text));
+        var buf: [gt.edge_prefix_len]u8 = undefined;
+        var s = self.reader.scan("loads", &p, gt.prefixEnd(&buf, &p)) catch |err| return readFailed(a, failure, "loads", err);
+        defer s.deinit();
+        var out: std.ArrayList(CellPath) = .empty;
+        while (s.next() catch |err| return readFailed(a, failure, "loads", err)) |e| {
+            const other = gt.decodeEdge(e.value) catch |err| return rowFailed(a, failure, "loads", text, err);
+            try out.append(a, try cellPathOf(a, try a.dupe(u8, other), failure));
+        }
+        return out.items;
+    }
+
+    /// The targets of the package `dir`, in its order; null when the graph has no package there.
+    pub fn packageTargets(self: *Stored, a: Allocator, dir: CellPath, failure: *Failure) Error!?[]const Label {
+        const p = try self.package(a, dir, failure) orelse return null;
+        var out: std.ArrayList(Label) = .empty;
+        try appendNames(a, &out, p);
+        return out.items;
     }
 
     pub fn view(self: *Stored) graph.GraphView {

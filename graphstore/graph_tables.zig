@@ -34,6 +34,10 @@ pub const schema = [_]mf.SchemaEntry{
 /// kinds a later producer tells apart.
 pub const edge_dep: u8 = 1;
 
+/// The edge kind of a row of table `loads` (docs/build-graph-tables.md): a file whose `load()` names a rule file. Not a table of `names`: a
+/// producer that records the loads of its build files lists `loads` in its manifest's schema, and Buck2's uquery output records none.
+pub const edge_load: u8 = 2;
+
 pub const edge_key_len = 17;
 pub const edge_prefix_len = 9;
 

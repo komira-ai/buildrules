@@ -1,5 +1,6 @@
-//! The query commands `deps`, `rdeps`, `owners`, `targets` and `uquery` (the engine's `query` module, engine/query/command.zig): this file
-//! opens the object store the graph is read from, and hands it to the command. The store is named by `--store DIR` (a directory store,
+//! The query commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected` (the engine's `query` module, engine/query/command.zig):
+//! this file opens the object store the graph is read from, and hands it to the command with the context's directory as the tree `affected`
+//! asks whether each path is in. The store is named by `--store DIR` (a directory store,
 //! opened under the context's directory) or by `--endpoint URL --bucket NAME` (an S3 front, over HTTP); exactly one of the two is given.
 //! Requests to the front are signed when `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are both set (with `AWS_REGION` when it is set),
 //! and go anonymous otherwise. Every other argument is the command's own.
@@ -96,14 +97,14 @@ pub fn runWith(io: Io, env: Env, verb: []const u8, argv: []const []const u8) u8 
         var dir = io.dir.openDir(path, .{}) catch |e| return fail(io, verb, &.{ "cannot open the store ", path, ": ", @errorName(e) });
         defer dir.close();
         var ds = bg.graph.DirStore.init(io.gpa, dir);
-        return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = ds.store(), .project_root = root }, verb, split.rest.items);
+        return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = ds.store(), .project_root = root, .tree = io.dir }, verb, split.rest.items);
     }
     const endpoint = split.endpoint orelse return usage(io, verb, &.{"give the store: --store DIR, or --endpoint URL --bucket NAME"});
     const bucket = split.bucket orelse return usage(io, verb, &.{"--endpoint needs --bucket"});
     var http = bg.graph.HttpStore.init(io.gpa, .{ .endpoint = endpoint, .bucket = bucket, .credentials = credentials(env) }) catch |e|
         return fail(io, verb, &.{ "cannot use the store ", endpoint, ": ", @errorName(e) });
     defer http.deinit();
-    return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = http.store(), .project_root = root }, verb, split.rest.items);
+    return command.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .store = http.store(), .project_root = root, .tree = io.dir }, verb, split.rest.items);
 }
 
 /// The credentials of the environment: null unless both the key id and the secret are set.

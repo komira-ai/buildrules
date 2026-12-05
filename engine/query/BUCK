@@ -9,6 +9,7 @@ engine_module(
         "//graphstore:buck2_graph",
     ],
     srcs = [
+        "affected.zig",
         "command.zig",
         "eval.zig",
         "functions.zig",
@@ -21,6 +22,7 @@ engine_module(
         "traverse.zig",
     ],
     test_srcs = [
+        "affected_test.zig",
         "command_test.zig",
         "eval_test.zig",
         # The graph and helpers the other test files read.

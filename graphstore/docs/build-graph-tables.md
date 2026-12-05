@@ -3,7 +3,8 @@
 A repository's build graph as five graph tables ([table-format.md](table-format.md)) in a space of an object store
 ([manifest-and-head.md](manifest-and-head.md)): `attrs`, `targets`, `edges`, `edges_rev` and `files`. Their first producer reads Buck2's graph of one
 commit (`from_buck2.zig`); `buildrules graph` writes them and checks them against Buck2 (`graph_cmd.zig`). The layouts are in
-`graph_tables.zig` and `attrs_table.zig`, the verifier in `verify.zig`.
+`graph_tables.zig` and `attrs_table.zig`, the verifier in `verify.zig`. A sixth table, `loads`, holds which files load which rule files; only
+a producer that records loads writes it (see `loads` below).
 
 ## Where the rows come from
 
@@ -175,6 +176,23 @@ extension, case included:
 
 Two different labels, or two different paths, with one h64 are refused (`error.HashCollision`, naming both and the h64): a key names one
 thing, and no table is written.
+
+### loads
+
+The loads of the build files and rule files: one row for each file and each rule file its `load()` statements name. Buck2's uquery output
+does not record loads, so the producer of this document writes no `loads` table and does not list it in the schema; a producer that records
+loads lists `loads` at version 1 in its manifest's schema, with or without rows. A reader tells the two apart by the schema: a manifest that
+does not list `loads` says nothing about which files load which.
+
+| | bytes | from |
+|---|---|---|
+| key | `0x02` (1) ‖ `h64(loaded)` (8) ‖ `h64(loader)` (8) | `0x02` is `edge_load` (`graph_tables.zig`); `loaded` is the rule file the `load()` names, `loader` the file the `load()` is in, each as `cell//path` |
+| value | `0x00`, then `loader` (string) | |
+
+A loader is a build file (`cell//dir/BUCK`, whose package is `cell//dir`) or another rule file. The files that load a rule file are one scan
+over the prefix `0x02 ‖ h64(loaded)`; the value names the loader, so the scan needs no second read. `buildrules affected` reads it
+(`engine/query/affected.zig`): a rule file marks every target of each package whose build file loads it, directly or through other rule
+files.
 
 ## The manifest
 
