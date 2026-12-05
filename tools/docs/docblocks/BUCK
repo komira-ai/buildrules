@@ -9,7 +9,7 @@
 # it needs with src/pages.zig, a lighter line reader of its own.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -119,13 +119,29 @@ zig_test(
 )
 
 # fence_in_list_and_quote_found, line_of_fence_is_page_line, fences_equal_cmark_gfm_code_blocks over the 20 pages of
-# src/testdata/corpus, and the table of pages that reaches every rule of fence.zig.
+# src/testdata/corpus (against the hand-written .blocks beside each; docsite's test of the same name holds the reader to cmark-gfm itself),
+# and the table of pages that reaches every rule of fence.zig.
 zig_test(
     name = "fence_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/fence_test.zig",
     imports = ["src/fence.zig"] + glob(["src/testdata/corpus/*"]),
     zig = _ZIG,
+)
+
+# The fence reader as a module, and the corpus it is checked on: docsite's fences_equal_cmark_gfm_code_blocks holds it to cmark-gfm's reading
+# of these pages (tools/docs/docsite/BUCK).
+zig_module(
+    name = "fence",
+    src = "src/fence.zig",
+    unit_tests = [":fence_unit"],
+    visibility = ["//tools/docs/docsite:"],
+)
+
+filegroup(
+    name = "corpus",
+    srcs = {f.split("/")[-1]: f for f in glob(["src/testdata/corpus/*.md"])},
+    visibility = ["//tools/docs/docsite:"],
 )
 
 # The inline Markdown the link check reads: code spans, link destinations and titles, autolinks, schemes, escapes, percent-decoding and

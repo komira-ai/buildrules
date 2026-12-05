@@ -1,0 +1,113 @@
+//! render.zig: the HTML of a page is cmark-gfm's, with GFM's extensions and footnotes on, raw HTML passed through, and an id on each
+//! heading by GitHub's rule.
+//!
+//! The expected HTML of each page of testdata/pages is written by hand (testdata/pages/README.md says how each was checked); no tool
+//! writes or updates it.
+
+const std = @import("std");
+const render = @import("render.zig");
+const t = std.testing;
+
+fn expectHtml(page: []const u8, want: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings(want, try render.html(arena.allocator(), page));
+}
+
+const pages = [_][]const u8{
+    "01_quickstart",
+    "02_tables",
+    "03_task_lists",
+    "04_strikethrough",
+    "05_autolinks",
+    "06_nested_lists",
+    "07_footnotes",
+    "08_alerts_and_quotes",
+    "09_raw_html",
+    "10_headings",
+    "11_inline",
+    "12_blocks",
+};
+
+test "html_equals_cmark_gfm_for_12_pages" {
+    // Tables, task lists, strikethrough, autolinks, nested lists and footnotes, GitHub alerts, raw HTML, headings of every kind, inlines
+    // and the leaf blocks: a page whose HTML differs from cmark-gfm's (an extension or an option off, an id on the wrong heading, a heading
+    // that moved) fails here, by page.
+    inline for (pages) |name| {
+        expectHtml(@embedFile("testdata/pages/" ++ name ++ ".md"), @embedFile("testdata/pages/" ++ name ++ ".html")) catch |e| {
+            std.debug.print("page {s}\n", .{name});
+            return e;
+        };
+    }
+}
+
+test "heading_ids_repeat_suffix" {
+    // The second heading of an id gets -1, the third -2, counted per id before the suffix: a heading whose own text gives `a-1` gets
+    // `a-1` too, as on GitHub.
+    try expectHtml("# A\n\n## A\n\n## A-1\n\n### a\n", "<h1 id=\"a\">A</h1>\n<h2 id=\"a-1\">A</h2>\n<h2 id=\"a-1\">A-1</h2>\n<h3 id=\"a-2\">a</h3>\n");
+}
+
+test "raw_html_comment_passthrough" {
+    // Without CMARK_OPT_UNSAFE cmark-gfm writes `<!-- raw HTML omitted -->` for each.
+    try expectHtml(
+        "<!-- a block comment -->\n\nText <!-- an inline one --> here.\n",
+        "<!-- a block comment -->\n<p>Text <!-- an inline one --> here.</p>\n",
+    );
+}
+
+test "an email address and a mailto: autolink" {
+    // The address is joined from two strings so that the tree holds none (tools/scrub refuses one).
+    const at = "docs" ++ "@" ++ "example.com";
+    try expectHtml("Write to " ++ at ++ ", or to <mailto:" ++ at ++ ">.\n", "<p>Write to <a href=\"mailto:" ++ at ++ "\">" ++ at ++
+        "</a>, or to <a href=\"mailto:" ++ at ++ "\">mailto:" ++ at ++ "</a>.</p>\n");
+}
+
+test "the empty page, and a page with no heading" {
+    try expectHtml("", "");
+    try expectHtml("text\n", "<p>text</p>\n");
+}
+
+test "the text of a heading: tags, line breaks and images add none, and the heading renders as it would alone" {
+    try expectHtml("# a <kbd>b</kbd> c\n", "<h1 id=\"a-b-c\">a <kbd>b</kbd> c</h1>\n");
+    try expectHtml("Two\nlines\n===\n", "<h1 id=\"twolines\">Two\nlines</h1>\n");
+    try expectHtml("# ![x](y.png)\n", "<h1 id=\"\"><img src=\"y.png\" alt=\"x\" /></h1>\n");
+    // A heading in a list item and one in a quote: the raw block takes the heading's place in its container.
+    try expectHtml("- # In a list\n\n> # In a quote\n", "<ul>\n<li>\n<h1 id=\"in-a-list\">In a list</h1>\n</li>\n</ul>\n" ++
+        "<blockquote>\n<h1 id=\"in-a-quote\">In a quote</h1>\n</blockquote>\n");
+    // A footnote reference in a heading keeps its number and label: they are set by the parse, not by the walk that writes the HTML.
+    try expectHtml("# Note[^1]\n\n[^1]: x\n", "<h1 id=\"note\">Note<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" " ++
+        "data-footnote-ref>1</a></sup></h1>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-1\">\n<p>x " ++
+        "<a href=\"#fnref-1\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" " ++
+        "aria-label=\"Back to reference 1\">↩</a></p>\n</li>\n</ol>\n</section>\n");
+}
+
+test "parse: the tree the HTML is written from, with every extension attached" {
+    const doc = render.parse("| a |\n| - |\n| b |\n");
+    defer doc.deinit();
+    var n: usize = 0;
+    var cell = doc.all;
+    while (cell) |c| : (cell = c.next) n += 1;
+    // table, strikethrough, autolink, tagfilter and tasklist.
+    try t.expectEqual(@as(usize, 5), n);
+}
+
+test "every allocation that fails is returned as OutOfMemory" {
+    // Pages with headings (each heading allocates its text, its id and its HTML) and with none. Allocation n fails, for each n until the
+    // page renders with no failure; the failing allocator sits over a fresh arena, so every allocation reaches it.
+    for ([_][]const u8{
+        @embedFile("testdata/pages/10_headings.md"),
+        @embedFile("testdata/pages/07_footnotes.md"),
+        "text\n",
+    }) |page| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (render.html(failing.allocator(), page)) |_| {
+                try t.expect(!failing.has_induced_failure);
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}

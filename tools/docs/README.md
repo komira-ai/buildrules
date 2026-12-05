@@ -1,14 +1,14 @@
 # tools/docs: the documentation tools
 
 The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are cli_reference; docblocks, of whose
-verbs `manifest`, `examples`, `digest` and `links` do their work; and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+verbs `manifest`, `examples`, `digest` and `links` do their work; docsite's `render`; and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
-| docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
+| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, and an id on each heading. Planned: renders the pages into the site: navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
@@ -300,6 +300,30 @@ refused as a dead anchor rather than accepted wrongly), a named character refere
 marker line (`- # x`). The lines of an HTML block are read as text, so a link written in one is checked though GitHub shows it as HTML; and
 a bare link after a `[` still open in its paragraph is not read.
 
+## docsite
+
+    buck2 build //tools/docs/docsite:docsite
+
+    docsite render --docs docs.toml --page docs/index.md --out index.html
+
+Writes the HTML of the body of one page to `--out`. `--docs` is the `docs.toml` of the tree, and its directory is where `--page` is named
+from (a relative path without `..`). The HTML is cmark-gfm's (`//third_party/cmark-gfm`, github/cmark-gfm 0.29.0.gfm.14, built as a static
+archive by the pinned zig and nothing else):
+
+- every GFM extension is on (tables, task lists, strikethrough, autolinks, the tag filter) and so are footnotes;
+- raw HTML is passed through, so a comment, `<details>` or `<kbd>` reaches the page; the tag filter writes `<script>`, `<style>`,
+  `<iframe>` and the other tags GitHub never passes as text;
+- a GitHub alert (`> [!NOTE]`) is the block quote cmark-gfm makes of it, neither refused nor restyled;
+- each heading gets an `id` by GitHub's rule: its text in lower case, every character but letters, digits, `_`, `-` and spaces taken
+  out, each space made a `-`, and a repeat suffixed `-1`, `-2`, ... (counted per id before the suffix, as GitHub counts). Letters and
+  punctuation outside ASCII are kept as they are (`src/slug.zig`).
+
+The HTML depends on the page's bytes alone: not on where the tree is, the order of the flags, the clock or the user. Exit status: 0 when
+the page was written, 2 on bad usage or a file that cannot be read or written; everything printed goes to stdout, and no environment
+variable is read. The expected HTML of its twelve fixture pages is written by hand (`docsite/src/testdata/pages/README.md` says how each
+was checked), and `fences_equal_cmark_gfm_code_blocks` holds docblocks' fence reader to the code blocks cmark-gfm finds on those pages and
+on docblocks' corpus.
+
 ## protodoc
 
     buck2 build //tools/docs/protodoc:protodoc_cli
@@ -310,7 +334,8 @@ a bare link after a `[` still open in its paragraph is not read.
     protodoc catalog
 
 The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
-root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc has no `.proto` parser.
+root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes,
+which the `proto_descriptors` rule (`rules/docs/README.md`) runs and keeps; protodoc has no `.proto` parser.
 
 - `src/wire.zig` reads the protobuf wire format with every bound checked: a varint of more than 10 bytes, a length or fixed value past the
   end of its message, a field number of 0 or above 2^29 - 1, a group wire type, and a message nested more than 32 deep are refused, each
