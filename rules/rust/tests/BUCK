@@ -375,6 +375,38 @@ refusal_test(
     visibility = ["PUBLIC"],
 )
 
+# The shape of each example workspace (rules/rust/shape.bzl) held against its full tree: the root's files and every member's `:sources`
+# (cargo_shape_tree_test.zig, with the check of rules/rust/cargo_shape_check.zig).
+zig_test(
+    name = "cargo_shape_tree",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cargo_shape_tree_test.zig",
+    deps = ["//rules/rust:cargo_shape_check"],
+    data = {
+        "crates/shape": "crates//:cargo_shape",
+        "crates/tree/Cargo.lock": "crates//:Cargo.lock",
+        "crates/tree/Cargo.toml": "crates//:Cargo.toml",
+        "crates/tree/crates/covdemo": "crates//crates/covdemo:sources",
+        "crates/tree/crates/hook": "crates//crates/hook:sources",
+        "crates/tree/crates/linked": "crates//crates/linked:sources",
+        "crates/tree/crates/linkuser": "crates//crates/linkuser:sources",
+        "crates/tree/crates/macros": "crates//crates/macros:sources",
+        "crates/tree/crates/pgdemo": "crates//crates/pgdemo:sources",
+        "crates/tree/crates/protos": "crates//crates/protos:sources",
+        "crates/tree/crates/selfdev": "crates//crates/selfdev:sources",
+        "crates/tree/crates/stamped": "crates//crates/stamped:sources",
+        "crates/tree/crates/zdemo": "crates//crates/zdemo:sources",
+        "crates/tree/rust-toolchain.toml": "crates//:rust-toolchain.toml",
+        "gitcrates/shape": "gitcrates//:cargo_shape",
+        "gitcrates/tree/Cargo.lock": "gitcrates//:Cargo.lock",
+        "gitcrates/tree/Cargo.toml": "gitcrates//:Cargo.toml",
+        "gitcrates/tree/crates/gdemo": "gitcrates//crates/gdemo:sources",
+        "gitcrates/tree/rust-toolchain.toml": "gitcrates//:rust-toolchain.toml",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
 # The sync of a stale workspace, end to end on the farm (sync_patch_roundtrip_test.zig): examples/gitcrates with a crates.io crate added to a
 # member's dependencies and to Cargo.lock, its generated files as they are (gitcrates//:stale_patch). The patch applies, the table check of
 # `buildrules check` passes on the result, and a second sync of the result offers nothing; the synced example itself offers nothing.
