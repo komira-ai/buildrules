@@ -1,6 +1,7 @@
 # npm from package-lock.json
 
-Status: design, not built. Nothing in this page is code yet.
+Status: design, being built. Step 1 of section 10 is built: `engine/npm_lock` reads package-lock.json and refuses every shape of
+section 3. The other steps are not code yet.
 
 The build engine reads `package-lock.json` directly. Each package's pin is the lockfile's own `integrity`. No tool
 computes a SHA-256 ahead of time, and no pin list is generated or checked in. The rules on this page are the

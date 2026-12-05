@@ -51,7 +51,7 @@ describe('CLI page against the command line', () => {
 
   test('every command in the usage text has a section', () => {
     const commands = [...main.matchAll(/^ {2}([a-z][a-z-]*) {2,}\S/gm)].map((m) => m[1]);
-    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'deps', 'graph', 'init', 'mojo', 'npm', 'owners', 'rdeps', 'rust-project', 'sync', 'targets', 'uquery']);
+    expect(commands.sort()).toEqual(['affected', 'autopin', 'cargo', 'check', 'deps', 'graph', 'init', 'mojo', 'npm', 'owners', 'rdeps', 'rust-project', 'sync', 'targets', 'uquery']);
     const headings = page('/cli/').blocks.filter((b) => b.kind === 'h2').map((b) => slug((b as { text: string }).text));
     for (const c of commands) expect(headings.some((h) => h === c || h.startsWith(`${c}-`))).toBe(true);
   });
@@ -91,10 +91,12 @@ describe('CLI page against the command line', () => {
         '--lib',
         '--list-sources',
         '--mopm',
+        '--needed-for',
         '--out',
         '--output-attribute',
         '--overrides',
         '--path',
+        '--paths',
         '--pins',
         '--plan',
         '--project',

@@ -5,11 +5,12 @@
 //!         Writes the HTML of the page (render.zig) to --out and prints nothing. --docs is the docs.toml of the tree the page is in: its
 //!         directory is the root the page is named from, so --page is a relative path from there that holds no `..`. --docs and --out are
 //!         paths from the working directory, relative or absolute. The HTML depends on the page's bytes alone: not on where the tree is,
-//!         the order of the flags, the clock or the user.
+//!         the order of the flags, the clock or the user. A diagram of the page that cannot be drawn (render.zig, diagram.zig) refuses
+//!         the page: its message is printed and nothing is written.
 //!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused.
-//! Everything goes to stdout. Exit status: 0 when the page was written; 2 on bad usage, a --docs or --page that cannot be read, or an --out
-//! that cannot be written. Every setting is a flag; no environment variable is read.
+//! Everything goes to stdout. Exit status: 0 when the page was written; 1 when a diagram of the page is refused; 2 on bad usage, a --docs
+//! or --page that cannot be read, or an --out that cannot be written. Every setting is a flag; no environment variable is read.
 //!
 //! `flags` is docblocks' flag parser (tools/docs/docblocks/src/cli.zig), the same grammar and the same messages.
 
@@ -97,7 +98,10 @@ fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Alloc
         error.OutOfMemory => |oom| return oom,
         else => return failed(alloc, "cannot read {s}: {s}", .{ page, @errorName(e) }),
     };
-    const html = try render.html(alloc, bytes);
+    const html = switch (try render.html(alloc, page, bytes)) {
+        .html => |h| h,
+        .refused => |why| return .{ .code = 1, .stdout = try std.fmt.allocPrint(alloc, "docsite: {s}\n", .{why}) },
+    };
     dir.writeFile(.{ .sub_path = out, .data = html }) catch |e| return failed(alloc, "cannot write {s}: {s}", .{ out, @errorName(e) });
     return .{ .code = 0, .stdout = "" };
 }

@@ -1,7 +1,7 @@
 # Cargo units: Rust crates built with no generated file in the tree
 
-Status: design. Nothing here is built yet, and this page changes no code. Section 5 is the order of work, section 6 the questions that
-need an answer before that work starts.
+Status: design. Of the order of work in section 5, task 2 is built (`cargo_shape`, section 3.3); nothing else is. Section 6 holds the
+questions that need an answer before the rest starts.
 
 The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build works those targets out from `Cargo.toml` and
 `Cargo.lock`, so no file that a tool derives from the tree is committed. That aim and the tree today disagree: `buildrules sync` writes
@@ -144,7 +144,9 @@ edit to code never runs it again.
 the files its target discovery looks at (`src/lib.rs`, `src/main.rs`, `src/bin/`, `tests/`, `examples/`, `benches/`, `build.rs`), and
 checks that an explicit `path` of a `[lib]`, `[[bin]]` or `[[test]]` exists. A Zig tool, run as an action over the root's files and the
 members' `:sources` (each member declares that filegroup today, `rules/rust/cargo.bzl:450`), copies those files and writes an empty file
-for each discovery name, into `shape/`. A workspace path package that is not a member is refused today ("every workspace package must
+for each discovery name, into `shape/` (`rules/rust/cargo_shape.zig`, which says which names, and the rule `cargo_shape` of
+`rules/rust/shape.bzl`; `examples/crates` and `examples/gitcrates` declare `:cargo_shape`, and `rules/rust/tests:cargo_shape_tree` holds
+each against its full tree). A workspace path package that is not a member is refused today ("every workspace package must
 be listed in `members`", `docs/contract.md` section 9), so the members' files are all there is.
 
 That cargo reads no other bytes is a fact of the pinned cargo, not a promise of cargo's: it is checked, not assumed. The test of task 3

@@ -180,6 +180,38 @@ seed_zig_module(
     visibility = ["//rules/rust/tests:"],
 )
 
+# cargo_shape (cargo_shape.zig, shape.bzl): the shape of a Cargo workspace, what `cargo --unit-graph` reads of it, its manifests read by the CLI's
+# TOML reader. The tests run the command on workspaces they write and hold each shape against its tree (cargo_shape_check.zig, which the end-to-end
+# test of the example workspaces in rules/rust/tests runs too). The entry point, cargo_shape_main.zig, only forwards the process to the library's
+# `run`; no test imports it, so it is not in `expect` below.
+seed_zig_test(
+    name = "cargo_shape_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cargo_shape_test.zig",
+    imports = ["cargo_shape.zig", "cargo_shape_check.zig"],
+    deps = ["//cli:toml"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+seed_zig_exe(
+    name = "cargo_shape",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cargo_shape_main.zig",
+    imports = ["cargo_shape.zig"],
+    deps = ["//cli:toml"],
+    unit_tests = [":cargo_shape_unit"],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# The check of a shape against its tree as a module, for the end-to-end test in rules/rust/tests: zig refuses a relative import across directories.
+seed_zig_module(
+    name = "cargo_shape_check",
+    src = "cargo_shape_check.zig",
+    unit_tests = [":cargo_shape_unit"],
+    visibility = ["//rules/rust/tests:"],
+)
+
 # Read by the buildrules.dev site tests (site/BUCK).
 export_file(
     name = "test_run.bzl",
@@ -212,6 +244,14 @@ zig_coverage(
     floor = "coverage_sync_patch_floor.txt",
     test_targets = [":sync_patch_unit"],
     expect = ["rules/rust/sync_patch.zig"],
+)
+
+# cargo_shape.zig and the check of its shapes, measured on their own and held at the 99% of new code.
+zig_coverage(
+    name = "coverage_cargo_shape",
+    floor = "coverage_cargo_shape_floor.txt",
+    test_targets = [":cargo_shape_unit"],
+    expect = ["rules/rust/cargo_shape.zig", "rules/rust/cargo_shape_check.zig"],
 )
 
 zig_coverage(

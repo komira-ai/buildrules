@@ -43,6 +43,7 @@ pub const usage_text =
     \\  owners   the targets whose sources hold each path, from a graph store
     \\  targets  the targets of each pattern, from a graph store
     \\  uquery   any expression of the uquery language over a graph store
+    \\  affected  the targets an edit of paths affects, in dependency waves with their tests, from a graph store
     \\  mojo    `mojo sync` / `mojo check`: mopm's unit graph of each Mojo package to buildrules.mojo.lock.bzl, and the offline gate
     \\  autopin  `autopin compute`: regenerate the pin tables of a Dependabot pull request from its package-lock.json (for CI, not for people)
     \\  rust-project  `rust-project develop`: build what rust-analyzer needs on the farm and write rust-project.json;
