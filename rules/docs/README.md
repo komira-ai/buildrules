@@ -1,12 +1,14 @@
 # docs
 
-The rules of the documentation tools (`tools/docs/README.md`). The examples of a repository's documentation are tested by the build, and
-the descriptor set of a repository's protobuf API is written by its own code. `defs.bzl` has three rules:
+The rules of the documentation tools (`tools/docs/README.md`). The examples of a repository's documentation are tested by the build,
+the descriptor set of a repository's protobuf API is written by its own code, and a repository runs the docblocks it pins. `defs.bzl`
+has these rules:
 
 | rule | what it does |
 |---|---|
 | `doc_examples` | lists example files (`srcs`) and runs a test program (`run`) over them as a build action. Its output, the marker `<name>.sha256`, holds the sha256 of the srcs and exists only if the run passed. |
 | `doc_examples_check` | fails the build with `example-untested` for each file under a root of `[examples]` in a `docs.toml` that no `doc_examples` target lists. |
+| `docs_check` | runs the docblocks a repository pins from a release, on a linux x86_64 execution platform, and writes its report. |
 | `proto_descriptors` | runs a repository's descriptor dump binary with an empty environment in an empty directory; its output is the `descriptors.binpb` the dump wrote, byte for byte. |
 
 The code blocks of this page are not run yet; they are marked `text`.
@@ -156,6 +158,26 @@ fn main() -> ExitCode {
 ```
 
 `env!("OUT_DIR")` is read when the crate is compiled, not when the dump runs.
+
+## docs_check
+
+A repository pins the docs tools of a release by the sha256 and size the release's pins file states (RELEASING.md, "The docs tools"), and
+names the docblocks download here:
+
+```text
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load("@buildrules//rules/docs:defs.bzl", "docs_check")
+load("@buildrules//rules/kpin:pins.bzl", "pin_kwargs")
+load(":pins.lock.bzl", "PINS")
+
+pinned_file(name = "docblocks", executable = True, **pin_kwargs(PINS, "docblocks", "linux-x86_64"))
+docs_check(name = "docs_check", docblocks = ":docblocks")
+```
+
+The check is one action on a linux x86_64 execution platform (the platform of the docblocks it runs): `docblocks selftest-pass --report
+<name>.json`, whose output is the report it writes, `{"refusals":[]}`. A docblocks that cannot run there, or exits other than 0, fails the
+build. `selftest-pass` is the verb of docblocks that needs no input; the verbs that read a repository's pages take its `docs.toml` and
+pages. `tests/docs_consumer` is a repository that loads this rule and builds it with this commit's docblocks.
 
 ## Tests
 

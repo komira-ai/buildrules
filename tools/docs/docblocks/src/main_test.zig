@@ -42,6 +42,18 @@ test "selftest_refuse_writes_the_exact_report_and_exits_1" {
         "\"message\":\"the refusal selftest-refuse writes\"}]}\n", try std.fs.cwd().readFileAlloc(a, out, 1 << 16));
 }
 
+test "selftest_pass_writes_an_empty_report_and_exits_0_end_to_end" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
+    const out = try std.fs.path.join(a, &.{ work, "pass.json" });
+    const got = try docblocks(a, &.{ "selftest-pass", "--report", out });
+    try t.expectEqual(@as(u8, 0), got.code);
+    try t.expectEqualStrings("", got.stdout);
+    try t.expectEqualStrings("{\"refusals\":[]}\n", try std.fs.cwd().readFileAlloc(a, out, 1 << 16));
+}
+
 test "the program exits 2 for a verb not implemented yet and for an unknown flag" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

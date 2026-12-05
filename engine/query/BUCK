@@ -3,12 +3,15 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # graphstore's build graph tables, which stored_graph.zig reads through its `GraphReader`.
+    # graphstore's build graph tables, which stored_graph.zig reads through its `GraphReader`, and the file tree `affected` asks whether
+    # each edited path is there.
     deps = [
         "//engine/labels:labels",
+        "//engine/tree:tree",
         "//graphstore:buck2_graph",
     ],
     srcs = [
+        "affected.zig",
         "command.zig",
         "eval.zig",
         "functions.zig",
@@ -21,6 +24,7 @@ engine_module(
         "traverse.zig",
     ],
     test_srcs = [
+        "affected_test.zig",
         "command_test.zig",
         "eval_test.zig",
         # The graph and helpers the other test files read.

@@ -1,0 +1,49 @@
+# The docs tools of buildrules 0.0.0, each pinned by its sha256 and size for every release target. Copy the tables into your pins.toml.
+
+[cli_reference]
+version = "0.0.0"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-cli_reference-{version}-{platform}"
+
+[cli_reference.platform.linux-aarch64]
+sha256 = "e99eb402a7157424200a43e88c858f5c80c9e6401c4760b1dd68ecf43478c515"
+size = 102512
+
+[cli_reference.platform.linux-x86_64]
+sha256 = "b7e6b06c884dfa70f6df62d7bf921a42a6b13b0e004dfa0af9ecb9a489e0caaa"
+size = 118056
+
+[cli_reference.platform.macos-arm64]
+sha256 = "fa2fa20e398ee788c5b8f7247861a953cdc696da93617858427c5a952b9ea52c"
+size = 145832
+
+[docblocks]
+version = "0.0.0"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-docblocks-{version}-{platform}"
+
+[docblocks.platform.linux-aarch64]
+sha256 = "d19277cf87bfab27e8bc40f75a8a26e656d73b0c65e254bf98680e7414bcfe7b"
+size = 291880
+
+[docblocks.platform.linux-x86_64]
+sha256 = "8021a9f10c6c43663849aacc3e2f3b8777feaa532e0968358b1a99d4b4fea8a0"
+size = 332440
+
+[docblocks.platform.macos-arm64]
+sha256 = "b5d14f8b56693571ebacba2770f8d78fb7e993df419242c1ddade30baff62726"
+size = 354808
+
+[protodoc]
+version = "0.0.0"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-protodoc-{version}-{platform}"
+
+[protodoc.platform.linux-aarch64]
+sha256 = "04e85c4949cee37e370b19acf0dff83df62e701c4aeccf9d40483948379ee60e"
+size = 222528
+
+[protodoc.platform.linux-x86_64]
+sha256 = "7a18af7d8b26967588abaa5a2497e55fe0f794283cc16ede29e31e347378f2db"
+size = 257736
+
+[protodoc.platform.macos-arm64]
+sha256 = "854da253b8a3b458714a61ffdfc46830c6bdf9b26a957b09ffb154762781c941"
+size = 280120

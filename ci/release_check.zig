@@ -15,7 +15,8 @@
 //!  - RELEASE_FREEZE is read in `plan` and nowhere else, and the plan is never a dry run (`--dry false`);
 //!  - the binaries: the stamped build of `//cli:release_binaries` and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
 //!    and checked against the tarball in `archive`, the second build in `verify` that must give the same tarballs, and `release-dist` as the one set of files
-//!    that `verify`, `publish` and `site` read;
+//!    that `verify`, `publish` and `site` read; the docs tools of the same directory packaged by `package-docs` after the tarballs and the .debs in `build-cli` and
+//!    again in `verify`, and attested by one `dist/buildrules-docs-*` pattern per target and one for the pins file (none matches a `.sigstore.json` bundle);
 //!  - `tap` (the Homebrew formula as a pull request in the tap): `contents: read`, the exact `if:` of `publish`, a wait for the plan, the tag, the publish and the tool, nothing
 //!    waiting for it, the environment `release`, the formula rendered by one exact command before any token exists, the release bot's token minted for the tap
 //!    repository alone in the second to last step (exact inputs) and given to the last step alone, and the arguments the tap's guard depends on;
@@ -160,6 +161,7 @@ const tool_runs = [_][2][]const u8{
     .{ "plan", "tool/release plan " },
     .{ "build-cli", "tool/release package-all " },
     .{ "build-cli", "tool/release debs " },
+    .{ "build-cli", "tool/release package-docs " },
     .{ "archive", "tool/release archive " },
     .{ "archive", "tool/release record " },
     .{ "archive", "tool/release tested " },
@@ -167,6 +169,7 @@ const tool_runs = [_][2][]const u8{
     .{ "attest", "tool/release sign " },
     .{ "verify", "tool/release package-all " },
     .{ "verify", "tool/release debs " },
+    .{ "verify", "tool/release package-docs " },
     .{ "verify", "tool/release verify " },
     .{ "tag", "tool/release tag " },
     .{ "site", "tool/release site " },
@@ -495,7 +498,8 @@ fn isVersionTarget(s: []const u8) bool {
 
 /// The one spelling of a cosign bundle's name: `<file>.sigstore.json` for exactly the files `release sign` signs (tools/release/binaries.zig): `SHA256SUMS`, the
 /// source archive `buildrules-<V>.tar.gz`, the three tarballs `buildrules-cli-<V>-<target>.tar.gz` and the two .debs `buildrules_<V>_<arch>.deb`, with `V` a version
-/// written out or as a variable and `<target>` one of the three release targets (`<arch>` amd64 or arm64) or a variable. Every word of the workflow that mentions `sigstore` (but the install of cosign, which is not a file) must be one
+/// written out or as a variable (`sign` also signs the docs files `buildrules-docs-*`, whose bundles no step of the workflow names, so no shape here
+/// accepts them) and `<target>` one of the three release targets (`<arch>` amd64 or arm64) or a variable. Every word of the workflow that mentions `sigstore` (but the install of cosign, which is not a file) must be one
 /// of those shapes, so a bundle a step uploads or verifies by another name (`.sigstore`, `.bundle`, `.sigstore.json.json`, a glob, a stem that is no release file)
 /// is not one `sign` wrote.
 pub fn sigstoreName(word: []const u8) bool {
@@ -922,8 +926,8 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         if (std.mem.count(u8, jt, cosign_action ++ "@") != 1) try add(a, &f, "the job `attest` does not install cosign (`sigstore/cosign-installer` once, before it signs)", .{});
         if (std.mem.indexOf(u8, jt, "tool/release sign --dist dist --dry false") == null) try add(a, &f, "the job `attest` does not sign (`tool/release sign --dist dist --dry false`)", .{});
         if (std.mem.indexOf(u8, jt, "--dry true") != null) try add(a, &f, "the job `attest` runs a dry signing", .{});
-        // the attested files are the archive, the tarballs, the .debs and SHA256SUMS: the subject glob names them all
-        if (std.mem.indexOf(u8, jt, "subject-path: |\ndist/buildrules-*.tar.gz\ndist/buildrules_*.deb\ndist/SHA256SUMS\n") == null) try add(a, &f, "the job `attest` does not attest `dist/buildrules-*.tar.gz` (the archive and the three tarballs), `dist/buildrules_*.deb` (the two .debs) and `dist/SHA256SUMS`", .{});
+        // the attested files are the archive, the tarballs, the .debs, the docs files and SHA256SUMS: the subject glob names them all
+        if (std.mem.indexOf(u8, jt, "subject-path: |\ndist/buildrules-*.tar.gz\ndist/buildrules_*.deb\ndist/buildrules-docs-*-linux-x86_64\ndist/buildrules-docs-*-linux-aarch64\ndist/buildrules-docs-*-macos-arm64\ndist/buildrules-docs-*.pins.toml\ndist/SHA256SUMS\n") == null) try add(a, &f, "the job `attest` does not attest `dist/buildrules-*.tar.gz` (the archive and the three tarballs), `dist/buildrules_*.deb` (the two .debs), `dist/buildrules-docs-*-<target>` for each target and `dist/buildrules-docs-*.pins.toml` (the docs files; a pattern that also matched the `.sigstore.json` bundles beside them would attest those) and `dist/SHA256SUMS`", .{});
         // sign comes before the attestation, and both before the upload of what verify and publish read
         const i_sign = std.mem.indexOf(u8, jt, "tool/release sign ");
         const i_att = std.mem.indexOf(u8, jt, "actions/attest-build-provenance@");
@@ -1093,9 +1097,15 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         if (!hasLineEnd(jt, "tool/release debs --version \"$NUMBER\" --bins cli-bins --channels tool/channels --packaging packaging/deb --out cli-dist"))
             try add(a, &f, "the job `build-cli` does not package the two .debs from the same binaries (`debs --version \"$NUMBER\" --bins cli-bins --channels tool/channels --packaging packaging/deb --out cli-dist`)", .{});
         if (std.mem.indexOf(u8, jt, "name: channel-tools\npath: tool\n") == null) try add(a, &f, "the job `build-cli` does not download the tools of the channels (`channel-tools`) into `tool`", .{});
+        if (!hasLineEnd(jt, "tool/release package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist"))
+            try add(a, &f, "the job `build-cli` does not package the docs tools and their pins file from the same binaries (`package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist`)", .{});
         const i_pkg = std.mem.indexOf(u8, jt, "tool/release package-all ");
         const i_deb = std.mem.indexOf(u8, jt, "tool/release debs ");
+        const i_docs = std.mem.indexOf(u8, jt, "tool/release package-docs ");
+        const i_upload = std.mem.indexOf(u8, jt, "name: release-cli-tarballs\n");
         if (i_pkg != null and i_deb != null and i_deb.? < i_pkg.?) try add(a, &f, "the job `build-cli` makes the .debs before the tarballs", .{});
+        if (i_docs != null and ((i_pkg != null and i_docs.? < i_pkg.?) or (i_deb != null and i_docs.? < i_deb.?))) try add(a, &f, "the job `build-cli` packages the docs tools before the tarballs and the .debs", .{});
+        if (i_docs != null and i_upload != null and i_docs.? > i_upload.?) try add(a, &f, "the job `build-cli` packages the docs tools after it uploads `release-cli-tarballs`, which then lacks them", .{});
         if (std.mem.indexOf(u8, jt, "name: release-cli-tarballs\npath: cli-dist\n") == null) try add(a, &f, "the job `build-cli` does not upload the three tarballs and the two .debs as the artifact `release-cli-tarballs`", .{});
         if (std.mem.indexOf(u8, jt, "name: release-cli-bin\npath: cli-bins/linux-x86_64/buildrules\n") == null) try add(a, &f, "the job `build-cli` does not upload the linux-x86_64 binary it packaged as the artifact `release-cli-bin`", .{});
         if (std.mem.indexOf(u8, jt, "name: release-cli-bins\npath: cli-bins\n") == null) try add(a, &f, "the job `build-cli` does not upload the directory of the three binaries it packaged as the artifact `release-cli-bins` (the native beta legs run two of them)", .{});
@@ -1131,9 +1141,13 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         if (!hasLineEnd(jt, "tool/release package-all --version \"$NUMBER\" --bins rebuilt-bins --license LICENSE --out rebuilt-dist --native linux-x86_64")) try add(a, &f, "the job `{s}` does not package the second build's three tarballs", .{name});
         if (!hasLineEnd(jt, "tool/release debs --version \"$NUMBER\" --bins rebuilt-bins --channels tool/channels --packaging packaging/deb --out rebuilt-dist")) try add(a, &f, "the job `{s}` does not package the second build's two .debs", .{name});
         if (std.mem.indexOf(u8, jt, "name: channel-tools\npath: tool\n") == null) try add(a, &f, "the job `{s}` does not download the tools of the channels (`channel-tools`) into `tool`", .{name});
+        if (!hasLineEnd(jt, "tool/release package-docs --version \"$NUMBER\" --bins rebuilt-bins --out rebuilt-dist")) try add(a, &f, "the job `{s}` does not package the second build's docs tools and their pins file", .{name});
         const i_second = std.mem.indexOf(u8, jt, "tool/release debs ");
+        const i_second_docs = std.mem.indexOf(u8, jt, "tool/release package-docs ");
         const i_verify = std.mem.indexOf(u8, jt, "tool/release verify ");
         if (i_second != null and i_verify != null and i_second.? > i_verify.?) try add(a, &f, "the job `{s}` verifies before it has made the second build's .debs", .{name});
+        if (i_second_docs != null and i_verify != null and i_second_docs.? > i_verify.?) try add(a, &f, "the job `{s}` verifies before it has made the second build's docs tools", .{name});
+        if (i_second_docs != null and i_second != null and i_second_docs.? < i_second.?) try add(a, &f, "the job `{s}` packages the second build's docs tools before its .debs", .{name});
         if (std.mem.indexOf(u8, jt, " --cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry ") == null) try add(a, &f, "the job `{s}` does not pass `--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist` to verify, so the shipped program's version and the second build are not checked", .{name});
         if (std.mem.indexOf(u8, jt, "name: release-dist") == null or std.mem.indexOf(u8, jt, "release-unsigned") != null) try add(a, &f, "the job `{s}` does not read `release-dist` (what attest made) alone", .{name});
     }
@@ -1388,6 +1402,8 @@ const fixture_wf =
     \\        run: tool/release package-all --version "$NUMBER" --bins cli-bins --license LICENSE --out cli-dist --native linux-x86_64
     \\      - name: Package the two .debs from the same binaries
     \\        run: tool/release debs --version "$NUMBER" --bins cli-bins --channels tool/channels --packaging packaging/deb --out cli-dist
+    \\      - name: Package the docs tools for the three targets, and their pins file
+    \\        run: tool/release package-docs --version "$NUMBER" --bins cli-bins --out cli-dist
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     \\        with:
     \\          name: release-cli-tarballs
@@ -1504,7 +1520,7 @@ const fixture_wf =
     \\        run: tool/release record --tarball "dist/buildrules-cli-$NUMBER-linux-x86_64.tar.gz" --ran-binary ran/buildrules --out tested
     \\      - name: Attest only the tarballs a user beta ran, and the .debs that hold their program
     \\        run: tool/release tested --dist dist --tested tested --targets linux-x86_64
-    \\      - name: SHA256SUMS over the archive, the three tarballs and the two .debs
+    \\      - name: SHA256SUMS over the archive, the three tarballs, the two .debs and the docs files
     \\        run: tool/release sums --dist dist
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     \\        with:
@@ -1535,14 +1551,18 @@ const fixture_wf =
     \\      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
     \\        with:
     \\          cosign-release: 'v3.0.6'
-    \\      - name: Sign the seven files, keyless
+    \\      - name: Sign the release files, keyless
     \\        run: tool/release sign --dist dist --dry false
-    \\      - name: Attest the archive, the three tarballs, the two .debs and SHA256SUMS
+    \\      - name: Attest the archive, the three tarballs, the two .debs, the docs files and SHA256SUMS
     \\        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
     \\        with:
     \\          subject-path: |
     \\            dist/buildrules-*.tar.gz
     \\            dist/buildrules_*.deb
+    \\            dist/buildrules-docs-*-linux-x86_64
+    \\            dist/buildrules-docs-*-linux-aarch64
+    \\            dist/buildrules-docs-*-macos-arm64
+    \\            dist/buildrules-docs-*.pins.toml
     \\            dist/SHA256SUMS
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     \\        with:
@@ -1595,7 +1615,9 @@ const fixture_wf =
     \\        run: tool/release package-all --version "$NUMBER" --bins rebuilt-bins --license LICENSE --out rebuilt-dist --native linux-x86_64
     \\      - name: Package the two .debs again
     \\        run: tool/release debs --version "$NUMBER" --bins rebuilt-bins --channels tool/channels --packaging packaging/deb --out rebuilt-dist
-    \\      - name: The archive, the tarballs and the .debs, their sums, the second build, file list and scrub, the command line's version, the attestations and the signatures
+    \\      - name: Package the docs tools again
+    \\        run: tool/release package-docs --version "$NUMBER" --bins rebuilt-bins --out rebuilt-dist
+    \\      - name: The archive, the tarballs, the .debs and the docs files, their sums, the second build, file list and scrub, the command line's version, the attestations and the signatures
     \\        run: tool/release verify --root "$GITHUB_WORKSPACE" --repo "$GITHUB_REPOSITORY" --tag "$TAG" --sha "$CANDIDATE" --dist dist --workflow .github/workflows/release.yml --cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry false
     \\
     \\  tag:
@@ -2922,6 +2944,14 @@ test "rule: the signature and the attestation are made in attest, once, in that 
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules_*.deb\n", ""), "`dist/buildrules_*.deb` (the two .debs)");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules_*.deb\n", "            dist/buildrules_0.0.1_amd64.deb\n"), "`dist/buildrules_*.deb` (the two .debs)");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/SHA256SUMS\n", ""), "does not attest `dist/buildrules-*.tar.gz`");
+    // the docs files (the executables and the pins file) are attested by their own glob
+    // Each docs line left out, a literal file name in place of a pattern, and the one pattern that would also attest the bundles `sign` wrote beside them.
+    for ([_][]const u8{ "-linux-x86_64", "-linux-aarch64", "-macos-arm64", ".pins.toml" }) |tail| {
+        const line = try std.fmt.allocPrint(a, "            dist/buildrules-docs-*{s}\n", .{tail});
+        try expectFinding(a, r, try mutateIn(a, r.wf, "attest", line, ""), "(the docs files;");
+    }
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-*-linux-x86_64\n", "            dist/buildrules-docs-docblocks-0.0.1-linux-x86_64\n"), "(the docs files;");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-*-linux-x86_64\n            dist/buildrules-docs-*-linux-aarch64\n            dist/buildrules-docs-*-macos-arm64\n            dist/buildrules-docs-*.pins.toml\n", "            dist/buildrules-docs-*\n"), "(the docs files;");
     // cosign is installed in attest, and sign comes before the attestation, and both before the upload
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, ""), "does not install cosign");
     // each install names the cosign release, and a different release, a dropped input or a leftover default each turn it red
@@ -2930,7 +2960,7 @@ test "rule: the signature and the attestation are made in attest, once, in that 
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, unnamed), "does not name `cosign-release: 'v3.0.6'`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "cosign-release: 'v3.0.6'", "cosign-release: 'v3.0.5'"), "does not name `cosign-release: 'v3.0.6'`");
     {
-        const sign_step = "      - name: Sign the seven files, keyless\n        run: tool/release sign --dist dist --dry false\n";
+        const sign_step = "      - name: Sign the release files, keyless\n        run: tool/release sign --dist dist --dry false\n";
         const moved = try mutateIn(a, r.wf, "attest", sign_step, "");
         const after = try mutateIn(a, moved, "attest", "      - uses: actions/upload-artifact@", sign_step ++ "      - uses: actions/upload-artifact@");
         try expectFinding(a, r, after, "does not sign, then attest, then upload `release-dist`");
@@ -2976,7 +3006,7 @@ test "rule: the binaries are built stamped, packaged, run by the beta, checked a
     try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "name: release-unsigned", "name: release-dist"), "does not upload `dist` as the artifact `release-unsigned`");
     {
         // sums before tested: the order of the tool is archive, record, tested, sums
-        const sums = "      - name: SHA256SUMS over the archive, the three tarballs and the two .debs\n        run: tool/release sums --dist dist\n";
+        const sums = "      - name: SHA256SUMS over the archive, the three tarballs, the two .debs and the docs files\n        run: tool/release sums --dist dist\n";
         const moved = try mutateIn(a, r.wf, "archive", sums, "");
         const before = try mutateIn(a, moved, "archive", "      - name: The tarball to attest holds the file the beta ran\n", sums ++ "      - name: The tarball to attest holds the file the beta ran\n");
         try expectFinding(a, r, before, "has no `tool/release sums ` after the step before it");
@@ -3466,4 +3496,44 @@ test "rule: the .debs are made in build-cli and again in verify, the tools of th
     try expectFinding(a, r, try mutateIn(a, r.wf, "tool", "            ./apt-publish\n", ""), "does not hand on the tools of the channels");
     try expectFinding(a, r, try mutateIn(a, r.wf, "tool", "          name: channel-tools\n", "          name: other\n"), "does not hand on the tools of the channels");
     try expectFinding(a, r, try mutateIn(a, r.wf, "tool", " -c buildrules_re.mode=local --out tap", " --out tap"), "does not pass `-c buildrules_re.mode=local`");
+}
+
+test "rule: the docs tools are packaged in build-cli and again in verify, after the tarballs and the .debs, and before the upload and the comparison" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const docs_step = "      - name: Package the docs tools for the three targets, and their pins file\n        run: tool/release package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist\n";
+    // build-cli: the step is there, from the stamped build, into the directory that is uploaded
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", docs_step, ""), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "package-docs --version \"$NUMBER\" --bins cli-bins", "package-docs --version \"$NUMBER\" --bins rebuilt-bins"), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist", "package-docs --version \"$NUMBER\" --bins cli-bins --out elsewhere"), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "package-docs --version \"$NUMBER\"", "package-docs --version \"$TAG\""), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "tool/release package-docs ", "echo package-docs "), "`build-cli` does not run `tool/release package-docs");
+    {
+        // before the tarballs and the .debs
+        const moved = try mutateIn(a, r.wf, "build-cli", docs_step, "");
+        const early = try mutateIn(a, moved, "build-cli", "      - name: Package the three tarballs\n", docs_step ++ "      - name: Package the three tarballs\n");
+        try expectFinding(a, r, early, "`build-cli` packages the docs tools before the tarballs and the .debs");
+        // after the upload of the directory they belong in
+        const upload = "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: release-cli-tarballs\n          path: cli-dist\n          retention-days: 7\n          if-no-files-found: error\n";
+        const without = try mutateIn(a, r.wf, "build-cli", docs_step, "");
+        const late = try mutateIn(a, without, "build-cli", upload, upload ++ docs_step);
+        try expectFinding(a, r, late, "`build-cli` packages the docs tools after it uploads `release-cli-tarballs`");
+    }
+    // verify: the second build's docs tools, from rebuilt-bins into rebuilt-dist, before it compares
+    const second = "      - name: Package the docs tools again\n        run: tool/release package-docs --version \"$NUMBER\" --bins rebuilt-bins --out rebuilt-dist\n";
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", second, ""), "`verify` does not package the second build's docs tools");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "package-docs --version \"$NUMBER\" --bins rebuilt-bins", "package-docs --version \"$NUMBER\" --bins cli-bins"), "`verify` does not package the second build's docs tools");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "package-docs --version \"$NUMBER\" --bins rebuilt-bins --out rebuilt-dist", "package-docs --version \"$NUMBER\" --bins rebuilt-bins --out cli-dist"), "`verify` does not package the second build's docs tools");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "tool/release package-docs ", "echo package-docs "), "`verify` does not run `tool/release package-docs");
+    {
+        const moved = try mutateIn(a, r.wf, "verify", second, "");
+        // after the verify step that compares them
+        const late = try mutateIn(a, moved, "verify", "--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry false\n", "--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry false\n" ++ second);
+        try expectFinding(a, r, late, "`verify` verifies before it has made the second build's docs tools");
+        // before the second build's .debs
+        const early = try mutateIn(a, moved, "verify", "      - name: Package the two .debs again\n", second ++ "      - name: Package the two .debs again\n");
+        try expectFinding(a, r, early, "`verify` packages the second build's docs tools before its .debs");
+    }
 }

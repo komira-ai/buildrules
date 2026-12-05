@@ -1,0 +1,23 @@
+# The `npm_lock` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
+# floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module(
+    srcs = [
+        "source.zig",
+        "sri.zig",
+    ],
+    test_srcs = [
+        "repo_test.zig",
+        "source_test.zig",
+        "sri_test.zig",
+    ],
+    data = {
+        # The package-lock.json of each npm package of this repository that the engine will build (docs/design/npm-from-package-lock.md,
+        # section 1), at its path; repo_test.zig reads each with no refusal.
+        "beta/mixed/web/package-lock.json": "//beta:mixed_web_package_lock",
+        "beta/node/web/package-lock.json": "//beta:node_web_package_lock",
+        "examples/node/package-lock.json": "//examples/node:package-lock.json",
+        "infra/site/package-lock.json": "//infra/site:package-lock.json",
+    },
+)
