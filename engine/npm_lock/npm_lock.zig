@@ -1,20 +1,25 @@
 //! The `npm_lock` module of the build engine (engine/README.md): a package-lock.json read, bytes in, values out
 //! (docs/design/npm-from-package-lock.md, section 3). `read` returns the entries of `packages` of a lockfileVersion 2 or 3 file, with the
 //! pin and registry path of every package to download, or every refusal of the file, each with its message. It reads no file: the caller
-//! hands it the bytes, and whether an npm-shrinkwrap.json is beside the lockfile.
+//! hands it the bytes, and whether an npm-shrinkwrap.json is beside the lockfile. `agree` holds a read lock to package.json and the package.json
+//! of each workspace member (section 7, check 1).
 //!
 //! - this file: what a read gives (`Lock`, `Entry`, `Download`) and `read`.
+//! - agree.zig: package.json against the root entry and the members' entries, and `overrides` against the entries.
 //! - sri.zig: an `integrity` to its pin, the strongest of its SHA-512, SHA-384 and SHA-256 hashes.
 //! - source.zig: the kind of a `resolved`, the registry layout of a tarball URL, and the paths of the file.
 
 const std = @import("std");
 const sri = @import("sri.zig");
 const source = @import("source.zig");
+const agreement = @import("agree.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 
 pub const Algo = sri.Algo;
 pub const Pin = sri.Pin;
+pub const Manifest = agreement.Manifest;
+pub const agree = agreement.agree;
 
 /// What an entry of `packages` is.
 pub const Kind = enum {
@@ -59,6 +64,9 @@ pub const Entry = struct {
     dependencies: []const Pair = &.{},
     optional_dependencies: []const Pair = &.{},
     peer_dependencies: []const Pair = &.{},
+    /// `devDependencies` and `bundleDependencies`, read of the root and of a member only (section 7).
+    dev_dependencies: []const Pair = &.{},
+    bundle_dependencies: []const []const u8 = &.{},
 };
 
 /// One package to download: a `name@version` of the registry and the paths it is installed at.
@@ -211,7 +219,7 @@ const Reader = struct {
         if (!f.ok) return null;
         if (path.len == 0) {
             e.name = name orelse "";
-            return e;
+            return try f.top(e);
         }
         const installed = source.nameOfPath(path) orelse {
             e.kind = .member;
@@ -222,7 +230,7 @@ const Reader = struct {
                 r.refuse(path, &.{ url, not_registry });
                 return null;
             }
-            return e;
+            return try f.top(e);
         };
         e.name = name orelse installed;
         if (!source.isPackageName(e.name)) {
@@ -331,6 +339,14 @@ const Fields = struct {
     path: []const u8,
     object: std.json.ObjectMap,
     ok: bool = true,
+
+    /// `e`, the root or a member, with the fields only those entries have read; null when one is refused.
+    fn top(f: *Fields, e: Entry) Allocator.Error!?Entry {
+        var out = e;
+        out.dev_dependencies = try f.map("devDependencies");
+        out.bundle_dependencies = try f.list("bundleDependencies");
+        return if (f.ok) out else null;
+    }
 
     fn wrong(f: *Fields, key: []const u8, what: []const u8) void {
         f.ok = false;
