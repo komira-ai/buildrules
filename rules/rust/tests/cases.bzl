@@ -3,8 +3,8 @@ the source-glob cases and of the unit-attribute cases (a BUCK file may not defin
 
 load("//cli/src/fixture:buildrules.lock.bzl", FIXTURE_PACKAGES = "PACKAGES", FIXTURE_RUSTC = "RUSTC", FIXTURE_UNITS = "UNITS")
 load("//rules/rust:cargo.bzl", "cargo_unit_attrs", "check_coverage_toolchain", "check_toolchain", "globs_for", "unit_deps")
-load("crates//:buildrules.lock.bzl", CRATES_PACKAGES = "PACKAGES", CRATES_UNITS = "UNITS")
-load("gitcrates//:buildrules.lock.bzl", GITCRATES_UNITS = "UNITS")
+load("@crates//:buildrules.lock.bzl", CRATES_PACKAGES = "PACKAGES", CRATES_UNITS = "UNITS")
+load("@gitcrates//:buildrules.lock.bzl", GITCRATES_UNITS = "UNITS")
 load("//rules/rust:fmt.bzl", "fmt_plan", "workspace_fmt_config")
 load("//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_VERSIONS")
 load("//rules/rust:refusal.bzl", "recording")
