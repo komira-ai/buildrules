@@ -3,11 +3,13 @@
 # (src/toml.zig) over the TOML parser of engine/toml, the verb `manifest`, which holds docs.toml to its schema (src/schema.zig) and to
 # the pages on disk (src/manifest.zig, src/pages.zig, src/proto.zig), and the verbs of the doc_examples rules (rules/docs/defs.bzl):
 # `examples` (every file under an example root is listed) and `digest` (the marker), src/examples.zig. `links` and `run` exit 2 as not
-# implemented; `selftest-refuse` writes one fixed refusal for the tests. The fence reader the `run` verb is to use (src/fence.zig,
-# src/info.zig, src/page.zig) is in place, and no verb calls it yet; `manifest` reads the fences it needs with src/pages.zig, a lighter line reader of its own.
+# implemented; `selftest-refuse` writes one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check`
+# (rules/docs/defs.bzl). The fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig) is in place, and no verb
+# calls it yet; `manifest` reads the fences it needs with src/pages.zig, a lighter line reader of its own.
+# It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -39,7 +41,7 @@ zig_test(
     zig = _ZIG,
 )
 
-# flags_unknown_refused_exit_2, the rest of the flag grammar's refusals (manifest's --page and --bind among them), the verbs, the exact
+# flags_unknown_refused_exit_2, selftest_pass_writes_an_empty_report_and_exits_0, the rest of the flag grammar's refusals (manifest's --page and --bind among them), the verbs, the exact
 # bytes of `selftest-refuse`, writeReport's exits, marker_only_when_clean, a file that cannot be read or written, and every allocation
 # failing on every path.
 zig_test(
@@ -110,13 +112,29 @@ zig_test(
 )
 
 # fence_in_list_and_quote_found, line_of_fence_is_page_line, fences_equal_cmark_gfm_code_blocks over the 20 pages of
-# src/testdata/corpus, and the table of pages that reaches every rule of fence.zig.
+# src/testdata/corpus (against the hand-written .blocks beside each; docsite's test of the same name holds the reader to cmark-gfm itself),
+# and the table of pages that reaches every rule of fence.zig.
 zig_test(
     name = "fence_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/fence_test.zig",
     imports = ["src/fence.zig"] + glob(["src/testdata/corpus/*"]),
     zig = _ZIG,
+)
+
+# The fence reader as a module, and the corpus it is checked on: docsite's fences_equal_cmark_gfm_code_blocks holds it to cmark-gfm's reading
+# of these pages (tools/docs/docsite/BUCK).
+zig_module(
+    name = "fence",
+    src = "src/fence.zig",
+    unit_tests = [":fence_unit"],
+    visibility = ["//tools/docs/docsite:"],
+)
+
+filegroup(
+    name = "corpus",
+    srcs = {f.split("/")[-1]: f for f in glob(["src/testdata/corpus/*.md"])},
+    visibility = ["//tools/docs/docsite:"],
 )
 
 # The info-string grammar: what parses, each refusal and its message, the near misses, the bounds of each value.
@@ -151,6 +169,22 @@ zig_test(
     zig = _ZIG,
 )
 
+# The unit tests every docblocks executable waits for: this one and each of a release below.
+_UNIT_TESTS = [
+    ":cli_unit",
+    ":examples_unit",
+    ":fence_unit",
+    ":info_unit",
+    ":manifest_unit",
+    ":page_unit",
+    ":pages_unit",
+    ":proto_unit",
+    ":report_unit",
+    ":schema_unit",
+    ":toml_unit",
+    "buildrules//rules/pins:zig_next_version",
+]
+
 zig_exe(
     name = "docblocks",
     exec_compatible_with = LINUX_X86_64,
@@ -158,24 +192,43 @@ zig_exe(
     imports = _SRCS,
     deps = [_TOML],
     zig = _ZIG,
-    unit_tests = [
-        ":cli_unit",
-        ":examples_unit",
-        ":fence_unit",
-        ":info_unit",
-        ":manifest_unit",
-        ":page_unit",
-        ":pages_unit",
-        ":proto_unit",
-        ":report_unit",
-        ":schema_unit",
-        ":toml_unit",
-        "buildrules//rules/pins:zig_next_version",
-    ],
+    unit_tests = _UNIT_TESTS,
     visibility = ["PUBLIC"],
 )
 
-# The built program end to end: selftest_refuse_writes_the_exact_report_and_exits_1, manifest_end_to_end (a clean run writes the marker,
+# The executables of a release, one per release target (tools/docs/release.bzl puts each in //cli:release_binaries as `<target>/docblocks`). Each is
+# the zig_exe above (the same sources, deps and unit tests) for another zig target triple, built on the linux execution platform (zig cross-compiles
+# a program that needs no SDK). The triple of each is written twice on purpose: here, and as the `expect` of its zig_exe_target_test below, so a change to one
+# alone is red. The linux-x86_64 one is the release's own build of the default triple.
+_CROSS = {
+    "linux_x86_64": "x86_64-linux-musl",
+    "linux_aarch64": "aarch64-linux-musl",
+    "macos_arm64": "aarch64-macos",
+}
+
+[
+    zig_exe(
+        name = "docblocks_" + name,
+        exec_compatible_with = LINUX_X86_64,
+        src = "src/main.zig",
+        imports = _SRCS,
+        deps = [_TOML],
+        zig = _ZIG,
+        target = triple,
+        unit_tests = _UNIT_TESTS,
+        visibility = ["PUBLIC"],
+    )
+    for name, triple in _CROSS.items()
+]
+
+zig_exe_target_test(name = "linux_x86_64_is_x86_64_linux_musl", exe = ":docblocks_linux_x86_64", expect = "x86_64-linux-musl", same_tests_as = ":docblocks", visibility = ["PUBLIC"])
+
+zig_exe_target_test(name = "linux_aarch64_is_aarch64_linux_musl", exe = ":docblocks_linux_aarch64", expect = "aarch64-linux-musl", same_tests_as = ":docblocks", visibility = ["PUBLIC"])
+
+zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":docblocks_macos_arm64", expect = "aarch64-macos", same_tests_as = ":docblocks", visibility = ["PUBLIC"])
+
+# The built program end to end: selftest_refuse_writes_the_exact_report_and_exits_1,
+# selftest_pass_writes_an_empty_report_and_exits_0_end_to_end, manifest_end_to_end (a clean run writes the marker,
 # a refused one the report and no marker), examples_end_to_end (an untested file is exit 1 and its line), digest_end_to_end (the marker
 # line), and exit 2 for a verb not implemented yet and for an unknown flag.
 zig_test(

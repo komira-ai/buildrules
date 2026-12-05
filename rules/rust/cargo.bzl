@@ -64,6 +64,7 @@ def _tname(uid):
     return uid.replace(":", "_")
 
 def _strip_of(p):
+    """The `strip` of a cargo profile as cargo_unit takes it: None for none, a name, or False for a value the table does not spell."""
     s = p["strip"]
     if s in (None, "none", "None"):
         return None
@@ -75,9 +76,9 @@ def _strip_of(p):
             return None
         if type(r) == "dict" and "Named" in r:
             return r["Named"]
-        if type(r) == "str":
+        if type(r) == "string":
             return r.lower()
-    fail("unrecognized strip value {}".format(s))
+    return False
 
 def _join(a, b):
     if not a or a == ".":
@@ -141,28 +142,55 @@ def unit_deps(u, units, label_of, refuse = fail):
         ids[key] = did
     return {"deps": deps, "link_deps": link_deps}
 
-def _edges_of(kw, u, units, ws, third_party, here):
-    """Sets the `deps` and `link_deps` of cargo_unit arguments `kw` from unit `u` (unit_deps; a refusal stops the load)."""
-    e = unit_deps(u, units, lambda did: _label(did, units, ws, third_party, here))
-    if e["deps"]:
-        kw["deps"] = e["deps"]
-    if e["link_deps"]:
-        kw["link_deps"] = e["link_deps"]
+def cargo_unit_attrs(uid, u, units, label_of, row = None, sources = None, src = None, rustc = None, twin = None, conf_dir = None, override = None, dropped = [], refuse = fail):
+    """The attributes of the `cargo_unit` of table unit `u` (id `uid`, `units` the table's units), but `name` and `visibility`: for a registry or
+    git unit what cli/src/buckgen.zig writes into the generated third-party package, for a member's unit what `cargo_package` declares. What a
+    member's `cargo_package()` line adds (extra_srcs, the test runs' data and Postgres, stamps, coverage) is the caller's.
 
-def _unit_args(uid, u, row, kind_globs):
+    Args:
+        label_of: a unit id -> the label of that unit: each value of `deps` and item of `link_deps` (`unit_deps`).
+        row: a member unit: the member's PACKAGES row; its check-cfg flags and `[lints.rust]` are the unit's `rustc_flags`.
+        sources: a member unit: globs relative to the member's directory -> the files they select; `srcs` is what it gives for `globs_for(u)`.
+        src: a registry or git unit: its `crate_src`.
+        rustc: the Rust version the unit names, or None for none.
+        twin: "lint" or "typecheck" for the unit's twin in that mode (`unit_mode` keeps the unit's own); for lint also the row's clippy
+            lints, its `deny_warnings` and `conf_dir`, the workspace's clippy.toml or None.
+        override: a registry unit's entry of overrides.json: its `cfgs` are added to the crate's units but its build script's, its
+            `native_deps` to a build of the crate.
+        dropped: ids of units an override dropped; an edge to one is left out.
+        refuse: called with the reason for what cargo_unit does not build (a profile or crate type not in v0, two dependencies under one
+            name); `fail`, the default, stops the load. Returns None after a refusal that did not stop.
+    """
     p = u["profile"]
     if str(p["lto"]) != "false":
-        fail("{}: lto={} is not in v0".format(uid, p["lto"]))
+        refuse("{}: lto={} is not in v0".format(uid, p["lto"]))
+        return None
     if p["codegen_backend"] != None:
-        fail("{}: codegen_backend {}".format(uid, p["codegen_backend"]))
+        refuse("{}: codegen_backend {}".format(uid, p["codegen_backend"]))
+        return None
     if p["rpath"] or p["incremental"] or p.get("split_debuginfo"):
-        fail("{}: rpath/incremental/split_debuginfo not supported".format(uid))
-    custom = u["target_kind"] == ["custom-build"]
+        refuse("{}: rpath/incremental/split_debuginfo not supported".format(uid))
+        return None
+    strip = _strip_of(p)
+    if strip == False:
+        refuse("{}: unrecognized strip value {}".format(uid, p["strip"]))
+        return None
     cts = u["crate_types"]
+    if not cts:
+        refuse("{}: no crate types".format(uid))
+        return None
+
+    # A dependency is built as the library cargo links: a package that also declares cdylib or staticlib has them in its unit, but dependents take the rlib.
     ct = "rlib" if ("rlib" in cts or "lib" in cts) else cts[0]
-    ctype = {"lib": "rlib", "rlib": "rlib", "proc-macro": "proc-macro", "bin": "bin"}.get(ct)
+    ctype = {"bin": "bin", "lib": "rlib", "proc-macro": "proc-macro", "rlib": "rlib"}.get(ct)
     if ctype == None:
-        fail("{}: crate type {} not in v0".format(uid, ct))
+        refuse("{}: crate type {} not in v0".format(uid, ct))
+        return None
+    edges = unit_deps(dict(u, deps = [d for d in u["deps"] if d[1] not in dropped]), units, label_of, refuse = refuse)
+    if edges == None:
+        return None
+    member = u["source"] == "path"
+    custom = u["target_kind"] == ["custom-build"]
     kw = dict(
         pkg = u["crate"],
         version = u["version"],
@@ -173,15 +201,22 @@ def _unit_args(uid, u, row, kind_globs):
         edition = u["edition"],
         root = u["crate_root"],
         crate_hash = uid.split(":")[1],
-        target_kind = u["target_kind"][0],
-        target_name = u["target_name"],
         opt_level = str(p["opt_level"]),
         debuginfo = str(p["debuginfo"]),
         debug_assertions = p["debug_assertions"],
         overflow_checks = p["overflow_checks"],
-        rustc_flags = list(row["check_cfg"]) + list(row["lints"]["rust"]),
-        visibility = ["PUBLIC"],
     )
+    if member:
+        kw["target_kind"] = u["target_kind"][0]
+        kw["target_name"] = u["target_name"]
+        kw["rustc_flags"] = list(row["check_cfg"]) + list(row["lints"]["rust"])
+        kw["srcs"] = sources(globs_for(u))
+    else:
+        # A registry or git crate's warnings are not the workspace's to fix, as under cargo (`--cap-lints`).
+        kw["cap_lints"] = True
+        kw["src"] = src
+        if u.get("subdir"):
+            kw["src_dir"] = u["subdir"]
     if custom:
         kw["build_script_name"] = u["target_name"].replace("-", "_")
     if u["mode"] == "run-custom-build" and u.get("links"):
@@ -189,18 +224,38 @@ def _unit_args(uid, u, row, kind_globs):
         kw["links"] = u["links"]
     if p["panic"] != "unwind":
         kw["panic"] = p["panic"]
-    if _strip_of(p):
-        kw["strip"] = _strip_of(p)
+    if strip:
+        kw["strip"] = strip
     if p["codegen_units"] != None:
         kw["codegen_units"] = str(p["codegen_units"])
-    if u["cfgs"]:
-        kw["cfgs"] = list(u["cfgs"])
-    kw["srcs"] = native.glob(kind_globs, exclude = _NOT_SOURCES)
+    cfgs = list(u["cfgs"]) + (list(override.get("cfgs", [])) if override and not custom else [])
+    if cfgs:
+        kw["cfgs"] = cfgs
+    if override and override.get("native_deps") and not custom and u["mode"] == "build":
+        kw["native_deps"] = list(override["native_deps"])
+    if edges["deps"]:
+        kw["deps"] = edges["deps"]
+    if edges["link_deps"]:
+        kw["link_deps"] = edges["link_deps"]
+    if rustc:
+        kw["rustc"] = rustc
+    if twin:
+        kw["mode"] = twin
+        kw["unit_mode"] = u["mode"]
+        if twin == "lint":
+            kw["lint_flags"] = list(row["lints"]["clippy"])
+            kw["deny_warnings"] = row["deny_warnings"]
+            if conf_dir:
+                kw["conf_dir"] = conf_dir
     return kw
 
 # Files of a package that no unit reads: the BUCK file, the manifest (the table holds what the compile needs from it, and `:check` its hash) and
 # cargo's own output directory.
 _NOT_SOURCES = ["BUCK", "Cargo.toml", "coverage_floor.txt", "target/**"]
+
+def _sources(globs):
+    """A member unit's `srcs` (`cargo_unit_attrs`): the package's files the globs select, but those no unit reads."""
+    return native.glob(globs, exclude = _NOT_SOURCES)
 
 def globs_for(u):
     """The globs, relative to the package directory, of the files table unit `u` of a member compiles from (its `srcs`; `_NOT_SOURCES` are left out).
@@ -332,23 +387,17 @@ def _coverage(name, row, mine, tests, units, ws, third_party, here, table, rustc
             u = mine[uid]
             if not ((instrumented(u) and uid in linked) or uid in tests):
                 continue
-            kw = _unit_args(uid, u, row, globs_for(u))
+            kw = cargo_unit_attrs(uid, u, units, cov_label, row = row, sources = _sources, rustc = rustc)
             if extra_srcs:
                 kw["extra_srcs"] = list(extra_srcs)
             if u["mode"] == "test":
                 kw["run_data"] = native.glob(["src/**", "tests/**", "build.rs"] + _outside_globs(mine))
                 if pg:
                     kw["postgres_url_env"] = pg["url_env"]
-            e = unit_deps(u, units, cov_label)
-            if e["deps"]:
-                kw["deps"] = e["deps"]
-            if e["link_deps"]:
-                kw["link_deps"] = e["link_deps"]
-            kw["rustc"] = rustc
             kw["coverage"] = True
             if not branches:
                 kw["coverage_branches"] = False
-            cargo_unit(name = _tname(uid) + "_cov", **kw)
+            cargo_unit(name = _tname(uid) + "_cov", visibility = ["PUBLIC"], **kw)
 
         # Members whose directory is inside this one's (the workspace root as a member holds the others): their sources are theirs.
         mine_path = row["path"]
@@ -455,10 +504,13 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
     # private Postgres, its URL in NAME (rules/postgres/README.md).
     pg = row.get("postgres")
 
+    def label_of(did):
+        return _label(did, units, ws, third_party, here)
+
     # 1. the member's units, one cargo_unit each (named by content id, as in third_party)
     for uid in sorted(mine):
         u = mine[uid]
-        kw = _unit_args(uid, u, row, globs_for(u))
+        kw = cargo_unit_attrs(uid, u, units, label_of, row = row, sources = _sources, rustc = rustc)
         if extra_srcs:
             kw["extra_srcs"] = list(extra_srcs)
         if u["mode"] == "test":
@@ -470,9 +522,7 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
                 kw["stamp_env"] = dict(stamp_env)
             if stamp_rustc_env:
                 kw["stamp_rustc_env"] = dict(stamp_rustc_env)
-        _edges_of(kw, u, units, ws, third_party, here)
-        kw["rustc"] = rustc
-        cargo_unit(name = _tname(uid), **kw)
+        cargo_unit(name = _tname(uid), visibility = ["PUBLIC"], **kw)
 
     def t(uid):
         return ":" + _tname(uid)
@@ -499,23 +549,13 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
     lint_ids = sorted([k for k in reach if k in mine and mine[k]["target_kind"] != ["custom-build"] and mine[k]["mode"] in ("build", "test")])
     for mode in ["lint", "typecheck"]:
         for uid in lint_ids:
-            u = mine[uid]
-            kw = _unit_args(uid, u, row, globs_for(u))
+            kw = cargo_unit_attrs(uid, mine[uid], units, label_of, row = row, sources = _sources, rustc = rustc, twin = mode, conf_dir = conf)
             if extra_srcs:
                 kw["extra_srcs"] = list(extra_srcs)
-            kw["mode"] = mode
-            kw["unit_mode"] = u["mode"]
-            if mode == "lint":
-                kw["lint_flags"] = list(row["lints"]["clippy"])
-                kw["deny_warnings"] = row["deny_warnings"]
-                if conf:
-                    kw["conf_dir"] = conf
-            _edges_of(kw, u, units, ws, third_party, here)
-            kw["rustc"] = rustc
-            cargo_unit(name = _tname(uid) + "_" + mode, **kw)
+            cargo_unit(name = _tname(uid) + "_" + mode, visibility = ["PUBLIC"], **kw)
             if mode == "lint":
                 # The same run as diagnostics, for an editor (`:flycheck`).
-                cargo_unit(name = _tname(uid) + "_flycheck", diag = True, **kw)
+                cargo_unit(name = _tname(uid) + "_flycheck", diag = True, visibility = ["PUBLIC"], **kw)
         _step(name = mode, deps = [t(r) + "_" + mode for r in lint_ids], check = chk, visibility = ["PUBLIC"])
     _flycheck_step(name = "flycheck", deps = [t(r) + "_flycheck" for r in lint_ids], check = chk, visibility = ["PUBLIC"])
 

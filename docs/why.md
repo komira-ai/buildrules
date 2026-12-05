@@ -476,14 +476,14 @@ described in `RELEASING.md`) runs these stages in order, each only if the previo
 |---|---|
 | gate | the whole tree (`//ci:all`) and the completeness check, in local mode on a runner |
 | plan | decides whether this commit is released and the version; creates nothing; the one place a repository variable can freeze every release |
-| build-cli | builds the command line for the three release targets from the tested commit with the planned version stamped in, and packages the three tarballs and, from the two Linux binaries, the two Debian packages |
+| build-cli | builds the command line for the three release targets from the tested commit with the planned version stamped in, and packages the three tarballs and, from the two Linux binaries, the two Debian packages, and the docs tools beside them as bare executables with their pins file |
 | beta | hello-world repositories per language, consuming the candidate commit as a user would and run with the linux x86_64 command line that build-cli built, each built twice in two directories |
 | gamma | the maintainers' own repositories built on the farm with the candidate; fails the release if no farm is configured |
-| archive | a deterministic source archive of the tested commit, the three tarballs (the one the beta ran is checked to hold the very file it ran), the two Debian packages (each checked to hold the program of the tarball of its architecture), and `SHA256SUMS` over the six files |
-| attest | a keyless signature and a GitHub build provenance attestation of each of the seven files |
-| verify | read-only: the sums match; the checkout is the tested commit; the attestations and signatures verify, pinned to this workflow, commit and `refs/heads/main`; rebuilding the archive, the three binaries and the two Debian packages gives the same bytes; the shipped program prints the release version; the file list equals the commit's tree; the public-repository scrub passes |
+| archive | a deterministic source archive of the tested commit, the three tarballs (the one the beta ran is checked to hold the very file it ran), the two Debian packages (each checked to hold the program of the tarball of its architecture), the docs files, and `SHA256SUMS` over those files |
+| attest | a keyless signature and a GitHub build provenance attestation of each file `SHA256SUMS` lists |
+| verify | read-only: the sums match; the checkout is the tested commit; the attestations and signatures verify, pinned to this workflow, commit and `refs/heads/main`; rebuilding the archive, the three binaries, the two Debian packages and the docs files gives the same bytes; the shipped program prints the release version; the file list equals the commit's tree; the public-repository scrub passes |
 | tag | the annotated tag, made only after everything is built, signed and verified |
-| publish | the GitHub release, from the verified files: fourteen in all |
+| publish | the GitHub release, from the verified files |
 | bump | after `publish`: opens a pull request, with auto-merge, in a downstream repository named by a repository variable, moving its `buildrules` submodule to the released commit; nothing waits for it, and a failed bump un-releases nothing |
 
 Two properties are deliberate:
@@ -510,10 +510,10 @@ existing tag plus one. An old run is never published after a newer one.
 
 What a release holds: `buildrules-<version>.tar.gz`, the command line as
 `buildrules-cli-<version>-<target>.tar.gz` for `linux-x86_64`, `linux-aarch64` and `macos-arm64`,
-`buildrules_<version>_<arch>.deb` for the two Linux ones, `SHA256SUMS` over those six files, a keyless
-signature and a build provenance attestation of each of those seven files, and notes. The archive is reproducible with one stated
+`buildrules_<version>_<arch>.deb` for the two Linux ones, the documentation tools as `buildrules-docs-<tool>-<version>-<target>` (bare executables) with their pins file `buildrules-docs-<version>.pins.toml`, `SHA256SUMS` over those files, a keyless
+signature and a build provenance attestation of each of those files, and notes. The archive is reproducible with one stated
 dependence: the tar bytes are git's, so the archive is made once and verified against a second build
-with the same git on the same runner. The three tarballs and the two Debian packages are built twice, on two runners, and must be the
+with the same git on the same runner. The three tarballs, the two Debian packages and the docs files are built twice, on two runners, and must be the
 same bytes. A consumer relies on the published file and its sha256, not on remaking it. The user beta
 runs the linux x86_64 program only; the other two are built from the same source behind the same
 tests and checked for their file header and their version, and are not yet run on their own

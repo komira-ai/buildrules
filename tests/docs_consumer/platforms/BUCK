@@ -1,0 +1,14 @@
+# The fixture's own target platform: the prelude's constraints only, as a repository with platforms of its own states them (README.md). Nothing
+# of buildrules' platforms is in it; the docs check's action names its execution platform itself (rules/docs/defs.bzl).
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+platform(
+    name = "host",
+    constraint_values = [
+        "prelude//os/constraints:linux",
+        "prelude//cpu/constraints:x86_64",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

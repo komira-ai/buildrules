@@ -1,0 +1,139 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("//rules/core:platform.bzl", "LINUX_X86_64")
+load("//rules/core:pinned_file.bzl", "pinned_file")
+load("//rules/cxx:archive.bzl", "archive_files")
+load("//rules/zig:zig.bzl", "zig_c_library")
+
+# github/cmark-gfm 0.29.0.gfm.14: GitHub's reference parser of GitHub Flavored Markdown, which the docs site renders pages with
+# (tools/docs/README.md, docsite). BSD-2-Clause, with the parts COPYING names under MIT; COPYING is staged beside the sources (:src).
+#
+# libcmark-gfm and libcmark-gfm-extensions, as one static archive built the way the archive's CMake build builds them (the
+# LIBRARY_SOURCES of src/CMakeLists.txt and extensions/CMakeLists.txt) without CMake, by the pinned zig and nothing else: no host compiler,
+# no re2c (the archive ships scanners.c and ext_scanners.c already generated from their .re files). What CMake's configure step writes is
+# done here: config.h and cmark-gfm_version.h are the archive's own templates with their placeholders filled in (:src, `templates`), and
+# cmark-gfm_export.h, which CMake's GenerateExportHeader writes, is include/cmark-gfm_export.h, written by hand for a static library.
+pinned_file(
+    name = "cmark-gfm-0.29.0.gfm.14.tar.gz",
+    url = "https://github.com/github/cmark-gfm/archive/refs/tags/0.29.0.gfm.14.tar.gz",
+    sha256 = "1c1acf50c5e9939e170b6e017ec06fcf94abeb383670b819d091a285b7ba11fe",
+    size_bytes = 300120,
+)
+
+# src/CMakeLists.txt, LIBRARY_SOURCES (scanners.re is the source of scanners.c, not compiled).
+_SRCS = [
+    "src/arena.c",
+    "src/blocks.c",
+    "src/buffer.c",
+    "src/cmark.c",
+    "src/cmark_ctype.c",
+    "src/commonmark.c",
+    "src/footnotes.c",
+    "src/houdini_href_e.c",
+    "src/houdini_html_e.c",
+    "src/houdini_html_u.c",
+    "src/html.c",
+    "src/inlines.c",
+    "src/iterator.c",
+    "src/latex.c",
+    "src/linked_list.c",
+    "src/man.c",
+    "src/map.c",
+    "src/node.c",
+    "src/plaintext.c",
+    "src/plugin.c",
+    "src/references.c",
+    "src/registry.c",
+    "src/render.c",
+    "src/scanners.c",
+    "src/syntax_extension.c",
+    "src/utf8.c",
+    "src/xml.c",
+]
+
+# extensions/CMakeLists.txt, LIBRARY_SOURCES.
+_EXTENSIONS = [
+    "extensions/autolink.c",
+    "extensions/core-extensions.c",
+    "extensions/ext_scanners.c",
+    "extensions/strikethrough.c",
+    "extensions/table.c",
+    "extensions/tagfilter.c",
+    "extensions/tasklist.c",
+]
+
+# Every header and included table the sources above include from the archive.
+_HEADERS = [
+    "extensions/autolink.h",
+    "extensions/cmark-gfm-core-extensions.h",
+    "extensions/ext_scanners.h",
+    "extensions/strikethrough.h",
+    "extensions/table.h",
+    "extensions/tagfilter.h",
+    "extensions/tasklist.h",
+    "src/buffer.h",
+    "src/case_fold_switch.inc",
+    "src/chunk.h",
+    "src/cmark-gfm-extension_api.h",
+    "src/cmark-gfm.h",
+    "src/cmark_ctype.h",
+    "src/entities.inc",
+    "src/footnotes.h",
+    "src/houdini.h",
+    "src/html.h",
+    "src/inlines.h",
+    "src/iterator.h",
+    "src/map.h",
+    "src/node.h",
+    "src/parser.h",
+    "src/plugin.h",
+    "src/references.h",
+    "src/registry.h",
+    "src/render.h",
+    "src/scanners.h",
+    "src/syntax_extension.h",
+    "src/utf8.h",
+]
+
+# The sources in one directory tree, as the archive lays them out: they include each other by relative name ("parser.h", <parser.h>), so
+# src/ and extensions/ are the include directories (`tree_dirs`). The two templates are configure_file's work: the top-level
+# CMakeLists.txt sets the version 0, 29, 0, gfm 14, and its checks find stdbool.h, __builtin_expect and __attribute__ on clang, which
+# zig's C compiler is.
+archive_files(
+    name = "src",
+    exec_compatible_with = LINUX_X86_64,
+    archive = ":cmark-gfm-0.29.0.gfm.14.tar.gz",
+    files = ["COPYING"] + _SRCS + _EXTENSIONS + _HEADERS,
+    strip_prefix = "cmark-gfm-0.29.0.gfm.14",
+    one_tree = True,
+    tree_dirs = ["extensions", "src"],
+    templates = {
+        "src/cmark-gfm_version.h": "src/cmark-gfm_version.h.in",
+        "src/config.h": "src/config.h.in",
+    },
+    substitutions = {
+        "#cmakedefine HAVE_STDBOOL_H": "#define HAVE_STDBOOL_H",
+        "#cmakedefine HAVE___ATTRIBUTE__": "#define HAVE___ATTRIBUTE__",
+        "#cmakedefine HAVE___BUILTIN_EXPECT": "#define HAVE___BUILTIN_EXPECT",
+        "@PROJECT_VERSION_GFM@": "14",
+        "@PROJECT_VERSION_MAJOR@": "0",
+        "@PROJECT_VERSION_MINOR@": "29",
+        "@PROJECT_VERSION_PATCH@": "0",
+    },
+)
+
+# The static archive, for the zig target of the Zig tools that link it (rules/zig/zig.bzl, `zig_c_library`): a `zig_module` names it in
+# `c_libs`, and every zig_exe and zig_test that imports the module links it. Built -OReleaseFast, CMake's Release (-O3) without zig's C
+# undefined-behaviour checks, whose runtime a static archive does not carry.
+zig_c_library(
+    name = "cmark-gfm",
+    srcs = [":src[{}]".format(f) for f in _SRCS + _EXTENSIONS],
+    include_dirs = [
+        "include",
+        ":src[extensions]",
+        ":src[src]",
+    ],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

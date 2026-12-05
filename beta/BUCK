@@ -33,4 +33,17 @@ export_file(
     visibility = ["//site:"],
 )
 
+# Read by the tests of the engine's package-lock.json reader (engine/npm_lock/repo_test.zig), which read the lockfile of each npm package of the repository.
+export_file(
+    name = "mixed_web_package_lock",
+    src = "mixed/web/package-lock.json",
+    visibility = ["//engine/npm_lock:"],
+)
+
+export_file(
+    name = "node_web_package_lock",
+    src = "node/web/package-lock.json",
+    visibility = ["//engine/npm_lock:"],
+)
+
 scrub_files()
