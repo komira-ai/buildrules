@@ -259,10 +259,11 @@ a list when it matches none of the list's `!name` entries and, if the list has p
 
 A platform with no row is refused by name: `npm_modules: the target platform <p> has no npm os, cpu and libc`. An
 entry the platform excludes is left out when it is `optional`, and refused when it is not: `needs <field> <list>
-and is not optional`. As npm does, the entries reachable only through a left-out entry go too: the engine follows
+and is not optional`. The root, the members and the links to them are not checked and always stay, as npm installs
+them on every platform. As npm does, the entries reachable only through a left-out entry go too: the engine follows
 each entry's dependency maps, resolved the way Node resolves them, and the packages below a package's directory. An
-entry reached from a left-out entry stays when the root, a member or a kept entry depends on it. The links to the
-members always stay, as npm links every member.
+entry reached from a left-out entry stays when the root, a member or a kept entry depends on it, or when nothing
+depends on it and the package it is below stays.
 The downloads and unpacks of all entries are declared once. A platform builds only the ones it chooses. Two
 platforms build two trees over shared unpacks.
 

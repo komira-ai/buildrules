@@ -3,11 +3,12 @@
 //!
 //! - A value matches a list when it matches none of the list's `!name` items and, if the list has plain names, one of them; a list that is
 //!   `["any"]` matches every value, as in npm. `libc` is checked on Linux only.
-//! - An entry the platform excludes is left out when it is `optional`, and refused when it is not.
+//! - A package from a tarball (a registry or bundled entry) the platform excludes is left out when it is `optional`, and refused when it is
+//!   not. The root, the workspace members and the links to them are not checked and never left out: npm installs them on every platform.
 //! - The entries reachable only through left-out entries go too. An edge goes from an entry to each name of its dependency maps, resolved
 //!   as Node resolves it from the entry's path (its own `node_modules`, then each directory above it), and from a package from a tarball to
-//!   each package below its directory. An entry reached from a left-out entry is left out unless an entry that is kept has an edge to it.
-//!   The root, the workspace members and the links to them are never left out this way: npm links every member.
+//!   each package below its directory. An entry reached from a left-out entry is left out unless an entry that is kept depends on it, or,
+//!   for an entry nothing depends on, the package it is below is kept.
 
 const std = @import("std");
 const npm = @import("npm_lock.zig");
@@ -53,12 +54,13 @@ pub fn choose(a: Allocator, lock: npm.Lock, platform_name: []const u8) Allocator
     const fixed = try a.alloc(bool, entries.len);
     const out = try a.alloc(bool, entries.len);
     for (entries, fixed) |e, *f| {
+        f.* = false;
+        if (!downloaded(e.kind)) continue;
         const fields = [_]struct { name: []const u8, list: []const []const u8, value: ?[]const u8 }{
             .{ .name = "os", .list = e.os_list, .value = platform.system },
             .{ .name = "cpu", .list = e.cpu_list, .value = platform.cpu },
             .{ .name = "libc", .list = e.libc_list, .value = platform.libc },
         };
-        f.* = false;
         for (fields) |field| {
             const value = field.value orelse continue;
             if (matches(value, field.list)) continue;
@@ -70,6 +72,12 @@ pub fn choose(a: Allocator, lock: npm.Lock, platform_name: []const u8) Allocator
     @memcpy(out, fixed);
 
     const edges = try edgesOf(a, entries);
+    // Whether an entry has an edge from a dependency map: then only a dependency keeps it, not the package it is below.
+    const depended = try a.alloc(bool, entries.len);
+    @memset(depended, false);
+    for (edges) |edge| {
+        if (!edge.below) depended[edge.to] = true;
+    }
     // The entries reached from the left-out ones.
     var changed = true;
     while (changed) {
@@ -81,12 +89,12 @@ pub fn choose(a: Allocator, lock: npm.Lock, platform_name: []const u8) Allocator
             }
         }
     }
-    // Then each reached entry that a kept entry has an edge to is kept, until none is.
+    // Then each reached entry that a kept entry depends on, or that nothing depends on and is below a kept package, is kept, until none is.
     changed = true;
     while (changed) {
         changed = false;
         for (edges) |edge| {
-            if (out[edge.to] and !fixed[edge.to] and !out[edge.from]) {
+            if (out[edge.to] and !fixed[edge.to] and !out[edge.from] and !(edge.below and depended[edge.to])) {
                 out[edge.to] = false;
                 changed = true;
             }
@@ -127,7 +135,12 @@ fn downloaded(kind: npm.Kind) bool {
     return kind == .registry or kind == .bundled;
 }
 
-const Edge = struct { from: usize, to: usize };
+const Edge = struct {
+    from: usize,
+    to: usize,
+    /// From a package to a package below its directory, not from a dependency map.
+    below: bool = false,
+};
 
 /// The edges between the entries: from each entry to the entry each name of its dependency maps resolves to (a name that resolves to none
 /// gives no edge), and from each package from a tarball to each package directly below its directory.
@@ -143,7 +156,7 @@ fn edgesOf(a: Allocator, entries: []const npm.Entry) Allocator.Error![]const Edg
         }
         if (std.mem.lastIndexOf(u8, e.path, "/node_modules/")) |end| {
             const parent = at.get(e.path[0..end]) orelse continue;
-            if (downloaded(entries[parent].kind)) try edges.append(a, .{ .from = parent, .to = i });
+            if (downloaded(entries[parent].kind)) try edges.append(a, .{ .from = parent, .to = i, .below = true });
         }
     }
     return edges.items;

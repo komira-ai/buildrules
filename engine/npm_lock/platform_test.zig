@@ -123,20 +123,17 @@ test "libc is not checked on darwin: an entry that needs musl is chosen there, o
 }
 
 test "an excluded entry that is not optional is refused, once per field it fails, every refusal of the file together" {
-    const lockfile = v3(
-        \\"": {"name": "app", "version": "1.0.0", "os": ["win32"]},
-    ++ pkg("node_modules/darwin-only", "\"os\": [\"darwin\"]") ++ "," ++
+    const lockfile = v3(root ++
+        pkg("node_modules/darwin-only", "\"os\": [\"darwin\"]") ++ "," ++
         opt("node_modules/optional-darwin", "\"os\": [\"darwin\"]") ++ "," ++
         pkg("node_modules/arm-musl", "\"os\": [\"linux\"], \"cpu\": [\"arm64\", \"!x64\"], \"libc\": [\"musl\"]") ++ "," ++
         pkg("node_modules/plain", ""));
     try expectRefused(lockfile, "linux-x86_64", &.{
-        "package-lock.json: packages[\"\"]: needs os [\"win32\"] and is not optional",
         "package-lock.json: packages[\"node_modules/darwin-only\"]: needs os [\"darwin\"] and is not optional",
         "package-lock.json: packages[\"node_modules/arm-musl\"]: needs cpu [\"arm64\", \"!x64\"] and is not optional",
         "package-lock.json: packages[\"node_modules/arm-musl\"]: needs libc [\"musl\"] and is not optional",
     });
     try expectRefused(lockfile, "macos-arm64", &.{
-        "package-lock.json: packages[\"\"]: needs os [\"win32\"] and is not optional",
         "package-lock.json: packages[\"node_modules/arm-musl\"]: needs os [\"linux\"] and is not optional",
     });
 }
@@ -201,11 +198,66 @@ test "a dependency resolves as Node resolves it: the left-out entry's own node_m
     });
 }
 
-test "a name a left-out entry depends on that resolves to no entry, and a cycle of left-out entries, are read" {
+test "a name a left-out entry depends on that resolves to no entry, and a cycle of left-out entries, leave out only those entries" {
     const lockfile = v3(root ++
         opt("node_modules/gone", "\"os\": [\"darwin\"], \"dependencies\": {\"absent\": \"1\", \"cycle\": \"1\", \"gone\": \"1\"}") ++ "," ++
         opt("node_modules/cycle", "\"peerDependencies\": {\"gone\": \"1\"}"));
     try expectChosen(lockfile, "linux-arm64", &.{""});
+}
+
+test "the root, a member and a link to it are not held to os, cpu and libc, optional or not, and stay" {
+    const lockfile = v3(
+        \\"": {"name": "app", "version": "1.0.0", "os": ["win32"], "cpu": ["ia32"]},
+        \\"packages/m": {"name": "m", "optional": true, "os": ["win32"]},
+        \\"node_modules/m": {"resolved": "packages/m", "link": true, "optional": true, "libc": ["musl"]}
+    );
+    try expectChosen(lockfile, "linux-x86_64", &.{ "", "packages/m", "node_modules/m" });
+    try expectChosen(lockfile, "macos-arm64", &.{ "", "packages/m", "node_modules/m" });
+}
+
+test "a kept package does not keep a package below it that only a left-out entry depends on; one nothing depends on stays with it" {
+    const lockfile = v3(
+        \\"": {"name": "app", "version": "1.0.0", "dependencies": {"p": "1"}},
+    ++ pkg("node_modules/p", "\"optionalDependencies\": {\"x\": \"1\"}") ++ "," ++
+        opt("node_modules/p/node_modules/x", "\"os\": [\"darwin\"], \"dependencies\": {\"c\": \"1\"}") ++ "," ++
+        opt("node_modules/p/node_modules/c", "") ++ "," ++
+        pkg("node_modules/p/node_modules/unlisted", "") ++ "," ++
+        // Below the left-out x with nothing depending on it: it goes with x. Below r, which gone reaches and q keeps: it stays with r.
+        opt("node_modules/p/node_modules/x/node_modules/below-x", "") ++ "," ++
+        pkg("node_modules/q", "\"dependencies\": {\"r\": \"1\"}") ++ "," ++
+        opt("node_modules/gone", "\"os\": [\"darwin\"], \"dependencies\": {\"r\": \"1\"}") ++ "," ++
+        pkg("node_modules/r", "") ++ "," ++
+        pkg("node_modules/r/node_modules/unlisted", ""));
+    try expectChosen(lockfile, "linux-x86_64", &.{
+        "",
+        "node_modules/p",
+        "node_modules/p/node_modules/unlisted",
+        "node_modules/q",
+        "node_modules/r",
+        "node_modules/r/node_modules/unlisted",
+    });
+}
+
+test "a name resolves at the nearest directory above that has it, scoped names included, and a member's maps keep what they resolve to" {
+    const lockfile = v3(root ++
+        opt("node_modules/@s/gone", "\"os\": [\"darwin\"], \"dependencies\": {\"@s/dep\": \"1\"}") ++ "," ++
+        opt("node_modules/@s/gone/node_modules/@s/dep", "\"dependencies\": {\"z\": \"1\"}") ++ "," ++
+        // z is not below dep, so Node finds it one directory up, below @s/gone; the top-level z stays.
+        opt("node_modules/@s/gone/node_modules/z", "") ++ "," ++
+        pkg("node_modules/z", "") ++ "," ++
+        pkg("node_modules/@s/dep", "") ++ "," ++
+        \\"packages/m": {"name": "m", "dependencies": {"kept-by-member": "1"}, "devDependencies": {"dev-of-member": "1"}},
+    ++ opt("node_modules/gone2", "\"cpu\": [\"ia32\"], \"dependencies\": {\"kept-by-member\": \"1\", \"dev-of-member\": \"1\"}") ++ "," ++
+        pkg("node_modules/kept-by-member", "") ++ "," ++
+        pkg("node_modules/dev-of-member", ""));
+    try expectChosen(lockfile, "linux-arm64", &.{
+        "",
+        "node_modules/z",
+        "node_modules/@s/dep",
+        "packages/m",
+        "node_modules/kept-by-member",
+        "node_modules/dev-of-member",
+    });
 }
 
 test "a platform that has no row is refused by name" {
