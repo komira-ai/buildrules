@@ -19,3 +19,7 @@ Text ends the list.
 	```sh
 	in the item: a tab is four columns
 	```
+
+>	```sh
+>	  quoted, the tab taken in part
+>	```
