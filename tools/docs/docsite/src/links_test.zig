@@ -109,7 +109,7 @@ test "a page at the root of the tree resolves from the root" {
 }
 
 test "every allocation that fails is returned as OutOfMemory" {
-    for ([_][]const u8{ "sub/b.md#x", "../examples/a", "javascript:x", "nowhere", "my%20page.md", "../../x" }) |dest| {
+    for ([_][]const u8{ "sub/b.md#x", "../examples/a", "javascript:x", "a1:x", "nowhere", "my%20page.md", "a%zz", "%zz", "../../x", "..", "./a.md?q#y" }) |dest| {
         var n: usize = 0;
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -121,4 +121,25 @@ test "every allocation that fails is returned as OutOfMemory" {
             } else |err| try t.expectEqual(error.OutOfMemory, err);
         }
     }
+}
+
+test "a scheme may hold digits and + - . after its first letter" {
+    try expectEscape("docs/a.md", "a1:x", "has the scheme `a1:`; a link of a page is https:, mailto: or relative to the page");
+    try expectEscape("docs/a.md", "x-1.2+3:y", "has the scheme `x-1.2+3:`; a link of a page is https:, mailto: or relative to the page");
+    try expectEscape("docs/a.md", "a-b:y", "has the scheme `a-b:`; a link of a page is https:, mailto: or relative to the page");
+    try expectEscape("docs/a.md", "a.b:y", "has the scheme `a.b:`; a link of a page is https:, mailto: or relative to the page");
+}
+
+test "percent escapes: a bad first digit, a bad second digit, upper case digits, and one that ends the path (decoded)" {
+    try expectEscape("docs/a.md", "%zz", "names `docs/%zz`, which is not a page of the site nor under an example root of docs.toml");
+    try expectEscape("docs/a.md", "%z1", "names `docs/%z1`, which is not a page of the site nor under an example root of docs.toml");
+    try expectPage("docs/a.md", "sub/b%2E%6D%64", "/docs/sub/b/");
+    try expectPage("docs/a.md", "sub%2Fb.md", "/docs/sub/b/");
+    try expectEscape("docs/a.md", "a%20", "names `docs/a `, which is not a page of the site nor under an example root of docs.toml");
+}
+
+test "a query after the anchor's # belongs to the anchor" {
+    try expectPage("docs/a.md", "a.md#y?z", "/docs/a/#y?z");
+    try expectPage("docs/a.md", "a.md?q?r#y", "/docs/a/#y");
+    try expectExample("docs/a.md", "../examples/x?q#y", "examples/x", "/examples/examples/x#y");
 }

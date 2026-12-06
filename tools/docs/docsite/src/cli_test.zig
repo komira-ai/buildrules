@@ -146,7 +146,7 @@ test "render: a page that cannot be read, an --out that cannot be made or writte
     try t.expectEqualStrings("docsite: cannot write out/index.html: IsDir\n", got.stdout);
 }
 
-test "every allocation that fails is returned as OutOfMemory" {
+test "every allocation that fails is returned as OutOfMemory, whether or not a buffer can grow in place" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try tree(tmp.dir, ".");
@@ -161,6 +161,11 @@ test "every allocation that fails is returned as OutOfMemory" {
         &.{ "docsite", "render", "--docs", "docs.toml", "--out", "docs/a.md" },
         &.{ "docsite", "render", "--docs", "docs.toml" },
         &.{ "docsite", "render", "--docs=", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "escape.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "schema.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--out=" },
+        &.{ "docsite", "render", "--out", "out" },
+        &.{ "docsite", "render", "--bogus=x" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--bogus", "x" },
         &.{ "docsite", "render", "--docs" },
         &.{ "docsite", "render", "--docs", "a", "--docs", "b" },
@@ -168,15 +173,61 @@ test "every allocation that fails is returned as OutOfMemory" {
         &.{ "docsite", "publish" },
         &.{"docsite"},
     }) |argv| {
-        var n: usize = 0;
-        while (true) : (n += 1) {
-            var arena = std.heap.ArenaAllocator.init(t.allocator);
-            defer arena.deinit();
-            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
-                try t.expect(!failing.has_induced_failure);
-                break;
-            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        // resize_fail_index 0 refuses every in-place growth, so a buffer that grows allocates a new one, and that allocation can fail.
+        for ([_]usize{ std.math.maxInt(usize), 0 }) |resize_fail| {
+            var n: usize = 0;
+            while (true) : (n += 1) {
+                var arena = std.heap.ArenaAllocator.init(t.allocator);
+                defer arena.deinit();
+                var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = resize_fail });
+                if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
+                    try t.expect(!failing.has_induced_failure);
+                    break;
+                } else |err| try t.expectEqual(error.OutOfMemory, err);
+            }
         }
+    }
+}
+
+test "two refusals whose lines are of every length print both, and each allocation of the printing that fails is OutOfMemory" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("docs");
+    try tmp.dir.writeFile(.{ .sub_path = "docs/a.md", .data = "# A\n" });
+    const bad = "# Bad\n\n```diagram\nalt: A.\nnode c 3 0 \"C\" \"c\"\n```\n";
+    var pad_b: [110]u8 = undefined;
+    var pad_c: [110]u8 = undefined;
+    @memset(&pad_b, 'b');
+    @memset(&pad_c, 'c');
+    var k: usize = 1;
+    while (k <= pad_b.len) : (k += 1) {
+        var b_buf: [128]u8 = undefined;
+        var c_buf: [128]u8 = undefined;
+        var toml: [1024]u8 = undefined;
+        const b = try std.fmt.bufPrint(&b_buf, "docs/{s}.md", .{pad_b[0..k]});
+        const c = try std.fmt.bufPrint(&c_buf, "docs/{s}.md", .{pad_c[0..k]});
+        try tmp.dir.writeFile(.{ .sub_path = b, .data = bad });
+        try tmp.dir.writeFile(.{ .sub_path = c, .data = bad });
+        try tmp.dir.writeFile(.{ .sub_path = "docs.toml", .data = try std.fmt.bufPrint(&toml, head ++
+            "home = \"docs/a.md\"\n[pages]\nroots = [\"docs\"]\n[[section]]\nname = \"S\"\npages = [\"docs/a.md\", \"{s}\", \"{s}\"]\n", .{ b, c }) });
+        const argv = [_][]const u8{ "docsite", "render", "--docs", "docs.toml", "--out", "out" };
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var counting = t.FailingAllocator.init(arena.allocator(), .{ .resize_fail_index = 0 });
+        const got = try cli.run(counting.allocator(), tmp.dir, &argv);
+        try t.expectEqual(@as(u8, 1), got.code);
+        try t.expectEqual(@as(usize, 2), std.mem.count(u8, got.stdout, "\n"));
+        try t.expect(std.mem.startsWith(u8, got.stdout, "docsite: diagram: docs/"));
+        // The printing is the last of the run: every one of its allocations is among the last few.
+        const total = counting.alloc_index;
+        var n = total -| 8;
+        while (n < total) : (n += 1) {
+            var again = std.heap.ArenaAllocator.init(t.allocator);
+            defer again.deinit();
+            var failing = t.FailingAllocator.init(again.allocator(), .{ .fail_index = n, .resize_fail_index = 0 });
+            try t.expectError(error.OutOfMemory, cli.run(failing.allocator(), tmp.dir, &argv));
+        }
+        try tmp.dir.deleteFile(b);
+        try tmp.dir.deleteFile(c);
     }
 }

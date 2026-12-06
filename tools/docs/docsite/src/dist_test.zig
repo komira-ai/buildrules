@@ -306,6 +306,18 @@ test "a page with no H1, a diagram that cannot be drawn, and a page the policy b
     });
 }
 
+test "the refusals of several pages are listed together, in the order of the pages, and nothing is written" {
+    var r = try Run.init();
+    defer r.deinit();
+    try r.tree.writeFile(.{ .sub_path = "docs/install.md", .data = "# Install\n\nSee [x](/x/).\n" });
+    try r.tree.writeFile(.{ .sub_path = "docs/faq.md", .data = "## FAQ\n" });
+    const got = (try r.render()).refused;
+    try t.expectEqual(@as(usize, 2), got.len);
+    try t.expectEqualStrings("link-escape: docs/install.md:3: `/x/` starts with `/`; a link of a page is relative to the page", got[0]);
+    try t.expectEqualStrings("page-h1: docs/faq.md: has no H1, the title the page is listed by", got[1]);
+    try t.expectEqual(@as(usize, 0), (try r.files()).len);
+}
+
 /// A way the fixture's files cannot be read or written, and the message it fails with ("" for the asset directory, named by the hash).
 const Failure = struct { setup: *const fn (*Run) anyerror!void, want: []const u8, wrote: bool };
 

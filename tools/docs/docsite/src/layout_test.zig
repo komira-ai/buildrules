@@ -71,3 +71,86 @@ test "every allocation that fails is returned as OutOfMemory" {
         } else |err| try t.expectEqual(error.OutOfMemory, err);
     }
 }
+
+/// An allocator whose `fail_at`th allocation fails and which never grows a block in place, so every growth of the output is one
+/// allocation the loop below can fail.
+const Flaky = struct {
+    backing: std.mem.Allocator,
+    fail_at: usize,
+    calls: usize = 0,
+    failed: bool = false,
+
+    fn allocator(self: *Flaky) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const self: *Flaky = @ptrCast(@alignCast(ctx));
+        const i = self.calls;
+        self.calls += 1;
+        if (i == self.fail_at) {
+            self.failed = true;
+            return null;
+        }
+        return self.backing.rawAlloc(len, alignment, ra);
+    }
+
+    fn resize(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) bool {
+        return false;
+    }
+
+    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
+        return null;
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        const self: *Flaky = @ptrCast(@alignCast(ctx));
+        self.backing.rawFree(memory, alignment, ra);
+    }
+};
+
+test "the output failing to grow at any byte of the document is returned as OutOfMemory" {
+    // The output grows geometrically, so a failing growth falls on a different write as the text before it gets longer: lengthening
+    // the language by one byte at a time makes every write of the document, every escape and every encoded byte in turn the one
+    // that finds the buffer full.
+    var pad: usize = 0;
+    while (pad < 1200) : (pad += 1) {
+        const lang = try t.allocator.alloc(u8, pad);
+        defer t.allocator.free(lang);
+        @memset(lang, 'x');
+        var p = page;
+        p.lang = lang;
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var flaky: Flaky = .{ .backing = arena.allocator(), .fail_at = n };
+            if (layout.write(flaky.allocator(), p)) |doc| {
+                try t.expect(!flaky.failed);
+                try t.expect(std.mem.endsWith(u8, doc, "</main>\n</div>\n</body>\n</html>\n"));
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}
+
+test "a page without navigation, a section without pages and empty texts are written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var p = page;
+    p.lang = "";
+    p.site = "";
+    p.title = "";
+    p.assets = "";
+    p.raw_url = "";
+    p.body = "";
+    p.nav = &.{};
+    const none = try layout.write(arena.allocator(), p);
+    try t.expect(std.mem.indexOf(u8, none, "<title></title>\n<link rel=\"stylesheet\" href=\"/assets//theme.css\">\n") != null);
+    try t.expect(std.mem.indexOf(u8, none, "<a class=\"brand\" href=\"/\"></a>") != null);
+    try t.expect(std.mem.indexOf(u8, none, "aria-label=\"Documentation\">\n</nav>\n<main>\n</main>\n") != null);
+
+    p.nav = &.{.{ .name = "", .items = &.{} }};
+    const empty_section = try layout.write(arena.allocator(), p);
+    try t.expect(std.mem.indexOf(u8, empty_section, "<p class=\"nav-section\"></p>\n<ul>\n</ul>\n</nav>\n") != null);
+}

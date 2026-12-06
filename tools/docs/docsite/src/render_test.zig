@@ -260,3 +260,29 @@ test "ignoreReason: the attribute after the language, and each way it is not the
         try t.expect(render.ignoreReason(info) == null);
     }
 }
+
+test "every allocation that fails while the note of a not-run block grows is returned as OutOfMemory, for reasons of each length" {
+    // The note is written into a buffer that grows as it fills: with a reason of each length from 0 to 160 (a mix of plain and escaped
+    // characters) the buffer is full at the reason's text, at each escape and at the end of the note in turn, so the allocation that
+    // fails is each of those writes in turn.
+    var scratch = std.heap.ArenaAllocator.init(t.allocator);
+    defer scratch.deinit();
+    const mix = "x&<>\"y";
+    var len: usize = 0;
+    while (len <= 160) : (len += 1) {
+        const reason = try scratch.allocator().alloc(u8, len);
+        for (reason, 0..) |*c, i| c.* = mix[i % mix.len];
+        const page = try std.mem.concat(scratch.allocator(), u8, &.{ "```py ignore (", reason, ")\nx\n```\n" });
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (render.html(failing.allocator(), "p.md", page, null)) |got| {
+                try t.expect(!failing.has_induced_failure);
+                try t.expect(std.mem.startsWith(u8, got.page.html, "<p class=\"not-run\">Not run by the build: "));
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}

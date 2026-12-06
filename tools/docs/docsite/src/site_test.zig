@@ -85,6 +85,41 @@ test "a docs.toml that is not TOML, or that its schema refuses, is unusable: the
     )).unusable);
 }
 
+test "a docs.toml with no section and no example loads a site of the home page alone" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try load(&arena, head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n")).site;
+    try t.expectEqual(@as(usize, 1), got.links.pages.len);
+    try t.expectEqualStrings("d/h.md", got.links.pages[0].path);
+    try t.expectEqualStrings("/", got.links.pages[0].url);
+    try t.expectEqual(@as(usize, 0), got.sections.len);
+    try t.expectEqual(@as(usize, 0), got.links.examples.len);
+}
+
+test "a section listing only the home page, and a page listed by two sections, are one page each" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try load(&arena, head ++
+        \\home = "d/h.md"
+        \\[pages]
+        \\roots = ["d"]
+        \\[[section]]
+        \\name = "S"
+        \\pages = ["d/h.md"]
+        \\[[section]]
+        \\name = "T"
+        \\pages = ["d/x.md"]
+        \\[[section]]
+        \\name = "U"
+        \\pages = ["d/x.md", "d/h.md"]
+        \\
+    )).site;
+    try t.expectEqual(@as(usize, 2), got.links.pages.len);
+    try t.expectEqualSlices(usize, &.{0}, got.sections[0].pages);
+    try t.expectEqualSlices(usize, &.{1}, got.sections[1].pages);
+    try t.expectEqualSlices(usize, &.{ 1, 0 }, got.sections[2].pages);
+}
+
 test "urlOf, rawUrlOf and fileOf" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -105,6 +140,9 @@ test "every allocation that fails is returned as OutOfMemory" {
         head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[examples]\nroots = [\"e\"]\n[[section]]\nname = \"S\"\npages = [\"d/h.md\", \"d/x.md\"]\n",
         head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/x.md\", \"d/x/index.md\"]\n",
         head ++ "[pages]\nroots = [\"d\"]\n",
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n",
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/h.md\"]\n[[section]]\nname = \"T\"\npages = [\"d/x.md\", \"d/x/index.md\", \"d/x/README.md\", \"h.md\"]\n",
+        head ++ "home = \"index.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/index.md\", \"d/README.md\"]\n",
         "name\n",
     }) |src| {
         var n: usize = 0;
