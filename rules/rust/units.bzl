@@ -5,6 +5,7 @@
     :graph_<member>_<verb>   the pinned cargo's `--unit-graph` of one member and verb, with no network      -> <package>.<verb>.json
     :units                   `buildrules cargo units` over every graph                                      -> units.json
     ..._linux_arm64, ..._macos_arm64   the same graphs and units.json for the other release platforms
+    :units_check             linux-x86_64's units.json against the committed table (buildrules.lock.bzl), by unit id -> units_check.txt
 
 `<member>` is the last component of the member's directory, `<verb>` one of build, test and release (`cargo build`, `cargo test`, `cargo build
 --release`). Each graph is one action, so they run in parallel: cargo unifies features over the packages it is asked for, so `-p <member>`
@@ -26,6 +27,11 @@ with the packages laid out from the sources, the pinned cargo and rustc of the w
 the copy's path replaced by a fixed token, so the same inputs give the same bytes wherever the action runs. :units runs `buildrules cargo
 units` (cli/src/cargo_units.zig) over every graph, in a copy laid out the same way; it compares the members the build file lists with
 Cargo.toml's [workspace] members and refuses a difference, naming both lists (question 4 of the design).
+
+:units_check (units_check.zig) is the check of section 4 of the design while Buck2 builds the crates from the committed table: the units.json
+of linux-x86_64 (`:units`, the table's target) and buildrules.lock.bzl name the same unit ids with the same bodies, and the same members, verbs and roots. A stale table, or a generator that
+writes a unit other than the table's, fails it, each difference by unit id (or by member and verb). It is declared when the root package has
+the table.
 
 The record of the git archives and the overrides are in the workspace's third_party/buildrules today (its `:files`), the package
 `buildrules sync` writes; nothing here writes a file into the repository. A graph and :units each have a second output, `work/`, the
@@ -198,6 +204,27 @@ _cargo_units = rule(
     },
 )
 
+def _units_check_impl(ctx):
+    out = ctx.actions.declare_output("units_check.txt")
+    ctx.actions.run(
+        cmd_args(ctx.attrs._units_check[RunInfo], "--units", _dir_of(ctx.attrs.units), "--table", ctx.attrs.table, "--out", out.as_output()),
+        category = "units_check",
+        identifier = ctx.label.name,
+    )
+    return [DefaultInfo(default_output = out)]
+
+_units_check = rule(
+    impl = _units_check_impl,
+    doc = "units.json held against the committed table: the same unit ids and bodies, and the same roots per member and verb; red naming each difference.",
+    attrs = {
+        # The committed table, buildrules.lock.bzl.
+        "table": attrs.source(),
+        # `:units`.
+        "units": attrs.dep(),
+        "_units_check": attrs.exec_dep(default = "buildrules//rules/rust:units_check", providers = [RunInfo]),
+    },
+)
+
 def cargo_sources(name, lock, third_party = None, **kwargs):
     _cargo_sources(
         name = name,
@@ -265,8 +292,9 @@ def units_plan(members, refuse = fail):
     }
 
 def cargo_units_targets(ws, here, members, rustc):
-    """`:cargo_shape`, `:cargo_sources`, the graph targets and the units.json of each release platform of the workspace whose root package is
-    `ws` (cell-relative); `here(f)` is the path of the root's file `f` in the package calling this. Called by `cargo_workspace(members = ...)`."""
+    """`:cargo_shape`, `:cargo_sources`, the graph targets, the units.json of each release platform and (when the root has the table)
+    `:units_check` of the workspace whose root package is `ws` (cell-relative); `here(f)` is the path of the root's file `f` in the package
+    calling this. Called by `cargo_workspace(members = ...)`."""
 
     def label(path, target):
         return "//" + (ws + "/" + path if ws else path) + ":" + target
@@ -303,6 +331,14 @@ def cargo_units_targets(ws, here, members, rustc):
             sources = ":cargo_sources",
             target = u["target"],
             third_party = third_party,
+            exec_compatible_with = LINUX_X86_64,
+            visibility = ["PUBLIC"],
+        )
+    if native.glob([here("buildrules.lock.bzl")]):
+        _units_check(
+            name = "units_check",
+            table = here("buildrules.lock.bzl"),
+            units = ":units",
             exec_compatible_with = LINUX_X86_64,
             visibility = ["PUBLIC"],
         )
