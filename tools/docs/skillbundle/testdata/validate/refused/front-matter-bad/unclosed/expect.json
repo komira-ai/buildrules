@@ -1,0 +1,1 @@
+{"refusals":[{"file":"pdf/SKILL.md","line":1,"code":"front-matter-bad","message":"the front matter is never closed by a line `---`"}]}
