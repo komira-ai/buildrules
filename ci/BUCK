@@ -32,6 +32,7 @@ _RUST = [
 group(name = "rust_default", deps = _RUST + [
     "//rules/rust:rustc_launch_unit",
     "//rules/rust:crt_static_test",
+    "//rules/rust/tests:cargo_graphs_shape",
     "//rules/rust/tests:cargo_shape_tree",
     "//rules/rust/tests:sync_patch_roundtrip",
     "//examples/zig:hello_zig",
@@ -69,6 +70,9 @@ group(name = "refusals", deps = [
     "//rules/rust/tests:edges_keep_a_compiles_script_run_and_binaries_as_deps",
     "//rules/rust/tests:globs_give_a_target_the_top_directory_of_its_root",
     "//rules/rust/tests:globs_of_the_conventional_layouts",
+    "//rules/rust/tests:graph_names_name_each_member_and_verb",
+    "//rules/rust/tests:graph_names_refuse_a_glob",
+    "//rules/rust/tests:graph_names_refuse_two_members_of_one_name",
     "//rules/rust/tests:unit_attrs_apply_an_override",
     "//rules/rust/tests:unit_attrs_of_a_lint_twin_with_policy",
     "//rules/rust/tests:unit_attrs_of_every_fixture_unit",
@@ -1097,6 +1101,7 @@ _PACKAGES = [
     "//site:scrub_files",
     "//starlark/cmd:scrub_files",
     "//starlark/conformance:scrub_files",
+    "//starlark/eval:scrub_files",
     "//starlark/syntax:scrub_files",
     "//starlark:scrub_files",
     "toolchains//:scrub_files",
@@ -1260,6 +1265,7 @@ group(name = "floors", deps = [
     "//rules/blackbox:coverage_floor",
     "//starlark/cmd:coverage_floor",
     "//starlark/conformance:coverage_floor",
+    "//starlark/eval:coverage_floor",
     "//starlark/syntax:coverage_floor",
     "//tools/bootstrap:coverage_floor",
     "//tools/buck2_contract:coverage_floor",
@@ -1399,10 +1405,12 @@ group(name = "all", deps = [
     "//starlark/conformance:run_goldens",
     "//infra/site:test",
     "//infra/site:typecheck",
+    "//starlark/conformance:run_starlark",
     "//starlark/conformance:run_stub",
     "//starlark/conformance:run_syntax",
     "//starlark/conformance:runner",
     "//starlark/conformance:tests",
+    "//starlark/eval:tests",
     "//tools/scrub:scrub",
     "//tools/bootstrap:unpack",
     "//tools/bootstrap:unpack_linux_x86_64",
@@ -1624,7 +1632,8 @@ zig_test(
 )
 
 # engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm, and no Zig
-# file of engine/ but its tests and engine/tree/dir_tree.zig names the parts of the standard library that reach files (engine/README.md):
+# file of engine/ but its tests and three exact files (engine/tree/dir_tree.zig, engine/sandbox/os.zig, engine/sandbox/fixture/escape.zig)
+# names the parts of the standard library that reach files (engine/README.md):
 # ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. Each rule is
 # also tested against an inline text.
 zig_test(

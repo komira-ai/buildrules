@@ -59,6 +59,7 @@ load(":refusal.bzl", "recording")
 load(":rust_analyzer.bzl", "rust_analyzer_inputs")
 load(":select.bzl", "has_llvm_tools", "llvm_tools_for", "rust_version_for", "toolchain_for")
 load(":sync.bzl", "cargo_sync")
+load(":units.bzl", "cargo_units_targets")
 
 def _tname(uid):
     return uid.replace(":", "_")
@@ -588,11 +589,15 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
     for act, steps in row["actions"].items():
         _step(name = act, deps = [":" + s for s in steps], visibility = ["PUBLIC"])
 
-def cargo_workspace(path = ".", table = None):
+def cargo_workspace(path = ".", table = None, members = None):
     """The workspace root package: `:check`, the clippy.toml export, `:rustfmt_config`, and one aggregate target per step (`:coverage`: every
     member's measurement; a member's floor is its own `:coverage_floor`) and per action.
 
     Every member listed in the table must have its own package (`<root>/<member path>/BUCK` calling `cargo_package`).
+
+    `members`: the entries of Cargo.toml's [workspace] members, each a member's directory. Given, the package also has the targets that make
+    the units in the build (units.bzl): `:cargo_shape`, `:cargo_sources`, `:graph_<member>_<verb>` and `:units`, which refuses members that
+    are not Cargo.toml's. Nothing builds from them yet; the members' targets still read the table.
     """
     if table == None:
         fail("cargo_workspace: `table` is required")
@@ -614,6 +619,8 @@ def cargo_workspace(path = ".", table = None):
     names.append(_join(ws, "Cargo.lock"))
     _check(name = "check", files = files, hashes = hashes, names = names, note = stale_note("//" + ws + ":sync_patch"), visibility = ["PUBLIC"])
     _sync_patch(path, ws, table)
+    if members != None:
+        cargo_units_targets(ws, lambda f: _join(path, f) if path not in ("", ".") else f, members, table["RUSTC"])
     here = native.package_name()
     third_party = "//" + _join(ws, "third_party/buildrules")
     rust_analyzer_inputs(

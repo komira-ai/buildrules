@@ -20,7 +20,7 @@ fn readWork(a: Allocator, name: []const u8) ![]const u8 {
 }
 
 /// The vendored goldens the driver runs, as paths in the work directory (`<dir>/<name>`), sorted by directory and name: every file of
-/// `def/`, `fstring/`, `grammar/` and `syntax/` but the one excluded_syntax.tsv names (`fstring/undeclared_variable`, a resolver error).
+/// `def/`, `fstring/`, `grammar/` and `syntax/`.
 fn goldenPaths(a: Allocator) ![]const []const u8 {
     var paths: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "def", "fstring", "grammar", "syntax" }) |d| {
@@ -29,7 +29,7 @@ fn goldenPaths(a: Allocator) ![]const []const u8 {
         var names: std.ArrayList([]const u8) = .empty;
         var it = dir.iterate();
         while (try it.next()) |e| {
-            if (!std.mem.eql(u8, e.name, "undeclared_variable.err.golden.md")) try names.append(a, try a.dupe(u8, e.name));
+            try names.append(a, try a.dupe(u8, e.name));
         }
         std.mem.sort([]const u8, names.items, {}, lessThan);
         for (names.items) |n| try paths.append(a, try std.fs.path.join(a, &.{ d, n }));

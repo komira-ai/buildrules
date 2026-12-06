@@ -2,10 +2,12 @@
 //! (docs/design/npm-from-package-lock.md, section 3). `read` returns the entries of `packages` of a lockfileVersion 2 or 3 file, with the
 //! pin and registry path of every package to download, or every refusal of the file, each with its message. It reads no file: the caller
 //! hands it the bytes, and whether an npm-shrinkwrap.json is beside the lockfile. `agree` holds a read lock to package.json and the package.json
-//! of each workspace member (section 7, check 1).
+//! of each workspace member (section 7, check 1). `choose` gives the entries of a read lock that one target platform installs (section 4,
+//! Platforms).
 //!
 //! - this file: what a read gives (`Lock`, `Entry`, `Download`) and `read`.
 //! - agree.zig: package.json against the root entry and the members' entries, and `overrides` against the entries.
+//! - platform.zig: `choose`, the platform choice by each entry's `os`, `cpu` and `libc`.
 //! - sri.zig: an `integrity` to its pin, the strongest of its SHA-512, SHA-384 and SHA-256 hashes.
 //! - source.zig: the kind of a `resolved`, the registry layout of a tarball URL, and the paths of the file.
 
@@ -13,6 +15,7 @@ const std = @import("std");
 const sri = @import("sri.zig");
 const source = @import("source.zig");
 const agreement = @import("agree.zig");
+const platform = @import("platform.zig");
 const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 
@@ -20,6 +23,8 @@ pub const Algo = sri.Algo;
 pub const Pin = sri.Pin;
 pub const Manifest = agreement.Manifest;
 pub const agree = agreement.agree;
+pub const Choice = platform.Choice;
+pub const choose = platform.choose;
 
 /// What an entry of `packages` is.
 pub const Kind = enum {

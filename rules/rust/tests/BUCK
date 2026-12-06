@@ -5,9 +5,10 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # //examples/unpinned/crates/app:unpinned_rustc_is_refused.
 load("//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST", "RUST_VERSIONS")
 load("//rules/core:platform.bzl", "LINUX_X86_64")
-load("//rules/rust:refusal.bzl", "refusal_test")
+load("//rules/rust:refusal.bzl", "refusal_test", "refuses")
 load("//rules/zig:zig.bzl", "zig_test")
 load("//rules/rust:fmt.bzl", "workspace_config_candidates")
+load("//rules/rust:units.bzl", "cargo_graph", "graph_names")
 load(
     ":cases.bzl",
     "MID_EDITION",
@@ -404,6 +405,69 @@ zig_test(
         "gitcrates/tree/rust-toolchain.toml": "gitcrates//:rust-toolchain.toml",
     },
     zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# The unit graphs of the example workspaces made over their shape, held equal byte for byte to the graphs made over their whole tree, for every
+# member and verb (cargo_graphs_shape_test.zig, docs/design/cargo-units.md section 3.3): `<cell>//:graph_<member>_<verb>` (rules/rust/units.bzl)
+# over `<cell>//:cargo_shape`, and `:<cell>_tree_graph_<member>_<verb>` over the copy of the workspace `<cell>//:sync` starts from (its
+# `[workspace]`: the root's files, every member's `:sources` and third_party/buildrules), against the same `<cell>//:cargo_sources`. Each cell's
+# `:units` is built from its graphs too.
+_GRAPH_CELLS = {
+    "crates": ["crates/covdemo", "crates/hook", "crates/linked", "crates/linkuser", "crates/macros", "crates/pgdemo", "crates/protos", "crates/selfdev", "crates/stamped", "crates/zdemo"],
+    "gitcrates": ["crates/gdemo"],
+}
+
+[
+    cargo_graph(
+        name = cell + "_tree_" + name,
+        # the Rust of both examples' rust-toolchain.toml: the cargo whose reading of the shape this holds
+        rustc = "1.95.0",
+        shape = cell + "//:sync[workspace]",
+        sources = cell + "//:cargo_sources",
+        member = member,
+        verb = verb,
+    )
+    for cell, members in _GRAPH_CELLS.items()
+    for name, (member, verb) in graph_names(members).items()
+]
+
+zig_test(
+    name = "cargo_graphs_shape",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cargo_graphs_shape_test.zig",
+    data = {
+        path: target
+        for cell, members in _GRAPH_CELLS.items()
+        for name in graph_names(members)
+        for path, target in [
+            (cell + "/shape/" + name, cell + "//:" + name),
+            (cell + "/tree/" + name, ":" + cell + "_tree_" + name),
+            (cell + "/units.json", cell + "//:units"),
+        ]
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# The graph targets of `cargo_workspace(members = ...)` (units.bzl, `graph_names`): one per member and verb, named after the last component of the
+# member's directory. A glob is refused (a target per member is declared when the build file is read), and so are two members whose
+# directories end in the same name, naming both.
+refuses("graph_names_refuse_a_glob", graph_names, [["crates/a", "crates/*"]], ["the member crates/* is a glob"])
+
+refuses("graph_names_refuse_two_members_of_one_name", graph_names, [["a/x", "b/x"]], ["the members a/x and b/x both end in x"])
+
+refusal_test(
+    name = "graph_names_name_each_member_and_verb",
+    refusals = same("graph_names", graph_names(["crates/a", "tools/b/"]), {
+        "graph_a_build": ("crates/a", "build"),
+        "graph_a_release": ("crates/a", "release"),
+        "graph_a_test": ("crates/a", "test"),
+        "graph_b_build": ("tools/b/", "build"),
+        "graph_b_release": ("tools/b/", "release"),
+        "graph_b_test": ("tools/b/", "test"),
+    }),
+    none = True,
     visibility = ["PUBLIC"],
 )
 

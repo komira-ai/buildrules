@@ -1,7 +1,9 @@
 # Cargo units: Rust crates built with no generated file in the tree
 
-Status: design. Of the order of work in section 5, task 2 is built (`cargo_shape`, section 3.3); nothing else is. Section 6 holds the
-questions that need an answer before the rest starts.
+Status: design. Of the order of work in section 5, tasks 1 to 3 are built (`buildrules cargo units`; `cargo_shape`, section 3.3; and
+`:cargo_sources`, the graph targets and `:units` of `cargo_workspace(members = [...])` in the two example cells, sections 3.1, 3.2 and 3.4,
+with the test of section 3.3, `rules/rust/tests:cargo_graphs_shape`); nothing else is. Section 6 holds the questions that need an answer
+before the rest starts.
 
 The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build works those targets out from `Cargo.toml` and
 `Cargo.lock`, so no file that a tool derives from the tree is committed. That aim and the tree today disagree: `buildrules sync` writes

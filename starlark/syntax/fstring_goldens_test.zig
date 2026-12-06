@@ -1,6 +1,6 @@
 //! starlark-rust's f-string error goldens (starlark/src/tests/fstring/golden), one test each: the program of upstream's test
-//! (golden.zig `fstring_cases`) parsed and its error rendered for `assert.bzl`, byte for byte. `undeclared_variable` is a resolver
-//! error, not the parser's, and is not run (conformance/excluded_syntax.tsv). The data is the vendored goldens at `fstring/` of the work
+//! (golden.zig `fstring_cases`) parsed, and resolved when it parses, and its error rendered for `assert.bzl`, byte for byte
+//! (`undeclared_variable` is the resolver's error, the others the parser's). The data is the vendored goldens at `fstring/` of the work
 //! directory.
 
 const kit = @import("testkit.zig");
@@ -39,4 +39,8 @@ test "invalid_format" {
 
 test "not_enabled" {
     try kit.expectParserGolden("fstring", "not_enabled.err.golden.md");
+}
+
+test "undeclared_variable" {
+    try kit.expectParserGolden("fstring", "undeclared_variable.err.golden.md");
 }

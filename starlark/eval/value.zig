@@ -1,0 +1,575 @@
+//! Starlark values: what an expression evaluates to, and the operations every kind of value shares (its type name, truth, equality,
+//! hashing, ordering, `str` and `repr`, freezing).
+//!
+//! A value is a `Value`, a tagged union: `None`, booleans, integers (int.zig), floats and strings are held inline (a string is a slice of
+//! bytes that never changes); tuples are slices of values; lists, dicts and sets are objects that can change until they are frozen;
+//! functions, builtins, methods bound to their receiver, structs and ranges are objects that never change. Every object lives in the arena
+//! of the module that made it (heap.zig) and is never freed before the evaluation ends, so a value is copied freely.
+//!
+//! Where starlark-rust and the Starlark spec differ, this follows starlark-rust (the commit starlark/conformance/data/PINS.tsv pins):
+//!
+//! - `1 == 1.0` and `hash(1) == hash(1.0)`: an int and a float are equal when they are the same number, and equal numbers hash alike (a
+//!   float that is a whole number hashes as that int). `True` is not a number: `True == 1` is false and `True` and `1` are different keys.
+//! - Strings are sequences of Unicode code points, not bytes: `len`, indexes and slices count code points.
+//! - Functions, builtins and bound methods are equal and hash only by identity.
+//!
+//! An operation that fails sets the evaluator's failure (interp.zig, `Eval.fail`) and returns `error.Starlark`.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const syntax = @import("starlark_syntax");
+const int = @import("int.zig");
+const interp = @import("interp.zig");
+const types = @import("types.zig");
+
+pub const Int = int.Int;
+pub const Eval = interp.Eval;
+pub const Error = interp.Error;
+
+pub const Value = union(enum) {
+    none,
+    bool: bool,
+    int: Int,
+    float: f64,
+    string: []const u8,
+    tuple: []const Value,
+    list: *List,
+    dict: *Dict,
+    set: *Set,
+    function: *Function,
+    builtin: *const Builtin,
+    bound: *const Bound,
+    structure: *const Struct,
+    range: *const Range,
+    /// A type that is only a type (`typing.Any`); a type annotation reads it (types.zig).
+    type: *const types.Type,
+
+    pub const @"true": Value = .{ .bool = true };
+    pub const @"false": Value = .{ .bool = false };
+
+    pub fn of(v: i64) Value {
+        return .{ .int = int.fromI64(v) };
+    }
+
+    /// The name `type(v)` gives.
+    pub fn typeName(v: Value) []const u8 {
+        return switch (v) {
+            .none => "NoneType",
+            .bool => "bool",
+            .int => "int",
+            .float => "float",
+            .string => "string",
+            .tuple => "tuple",
+            .list => "list",
+            .dict => "dict",
+            .set => "set",
+            .function, .builtin, .bound => "function",
+            .structure => "struct",
+            .range => "range",
+            .type => "type",
+        };
+    }
+
+    /// Truth: false for `None`, `False`, zero, empty strings and collections; true for everything else.
+    pub fn truth(v: Value) bool {
+        return switch (v) {
+            .none => false,
+            .bool => |b| b,
+            .int => |i| int.sign(i) != 0,
+            .float => |f| f != 0,
+            .string => |s| s.len != 0,
+            .tuple => |t| t.len != 0,
+            .list => |l| l.items.items.len != 0,
+            .dict => |d| d.map.count() != 0,
+            .set => |s| s.map.count() != 0,
+            .range => |r| r.len() != 0,
+            .function, .builtin, .bound, .structure, .type => true,
+        };
+    }
+};
+
+/// A list: its items, whether it is frozen, and how many iterations over it are running (it cannot change while one is).
+pub const List = struct {
+    items: std.ArrayList(Value) = .empty,
+    frozen: bool = false,
+    iterating: u32 = 0,
+
+    /// The error of a change to this list, if it cannot change now: `what` names the change (`append to`, `assign to element of`).
+    pub fn checkMutable(l: *const List, ev: *Eval, what: []const u8) Error!void {
+        if (l.frozen) return ev.fail("cannot {} frozen list", &.{.{ .s = what }});
+        if (l.iterating != 0) return ev.fail("cannot {} list during iteration", &.{.{ .s = what }});
+    }
+};
+
+/// A key of a dict or a set, with its hash.
+pub const Key = struct {
+    value: Value,
+    hash: u32,
+};
+
+pub const KeyContext = struct {
+    pub fn hash(_: KeyContext, k: Key) u32 {
+        return k.hash;
+    }
+    pub fn eql(_: KeyContext, a: Key, b: Key, _: usize) bool {
+        return a.hash == b.hash and keyEql(a.value, b.value);
+    }
+};
+
+pub const Map = std.ArrayHashMapUnmanaged(Key, Value, KeyContext, false);
+pub const KeySet = std.ArrayHashMapUnmanaged(Key, void, KeyContext, false);
+
+/// A dict: its entries in the order they were first inserted.
+pub const Dict = struct {
+    map: Map = .empty,
+    frozen: bool = false,
+    iterating: u32 = 0,
+
+    pub fn checkMutable(d: *const Dict, ev: *Eval, what: []const u8) Error!void {
+        if (d.frozen) return ev.fail("cannot {} frozen hash table", &.{.{ .s = what }});
+        if (d.iterating != 0) return ev.fail("cannot {} hash table during iteration", &.{.{ .s = what }});
+    }
+
+    pub fn get(d: *const Dict, ev: *Eval, key: Value) Error!?Value {
+        const k = try keyOf(ev, key);
+        return d.map.get(k);
+    }
+
+    /// Sets `key` to `value`: a new key goes last, a key already there keeps its place.
+    pub fn put(d: *Dict, ev: *Eval, key: Value, value: Value) Error!void {
+        try d.checkMutable(ev, "insert into");
+        const k = try keyOf(ev, key);
+        try d.map.put(ev.arena, k, value);
+    }
+};
+
+/// A set: its elements in the order they were first inserted. Only built (`set(...)`) here; its methods are the builtins' (starlark/README.md).
+pub const Set = struct {
+    map: KeySet = .empty,
+    frozen: bool = false,
+    iterating: u32 = 0,
+};
+
+/// A function made by `def` or `lambda`.
+pub const Function = struct {
+    name: []const u8,
+    code: *const interp.Code,
+    /// The default of each parameter (null for a parameter without one), evaluated once, when the `def` ran.
+    defaults: []const ?Value,
+    /// The parameter types and the return type, when the dialect checks annotations; null for an unannotated one.
+    param_types: []const ?*const types.Type,
+    return_type: ?*const types.Type,
+    /// The frame of the function the `def` ran in, whose variables this function can read (null at the top level of a module).
+    env: ?*interp.Frame,
+    module: *interp.Module,
+    frozen: bool = false,
+};
+
+/// A named argument: its name and value.
+pub const Named = struct { name: []const u8, value: Value };
+
+/// The arguments of a call to a builtin, after `*args` and `**kwargs` are spread.
+pub const Args = struct {
+    positional: []const Value,
+    named: []const Named = &.{},
+
+    /// The error of a call with named arguments to a builtin that takes none.
+    pub fn noNamed(a: Args, ev: *Eval, name: []const u8) Error!void {
+        if (a.named.len != 0) return ev.fail("{}: unexpected keyword argument \"{}\"", &.{ .{ .s = name }, .{ .s = a.named[0].name } });
+    }
+
+    /// The error of a call with other than `min..max` positional arguments (and no named ones).
+    pub fn count(a: Args, ev: *Eval, name: []const u8, min: usize, max: usize) Error!void {
+        try a.noNamed(ev, name);
+        if (a.positional.len < min) return ev.fail("{}: missing argument", &.{.{ .s = name }});
+        if (a.positional.len > max) return ev.fail("{}: got {} arguments, want at most {}", &.{ .{ .s = name }, .{ .u = a.positional.len }, .{ .u = max } });
+    }
+};
+
+/// A function written in Zig. `self` is the receiver of a method (`"".upper`), else null.
+pub const Builtin = struct {
+    name: []const u8,
+    call: *const fn (ev: *Eval, self: ?Value, args: Args) Error!Value,
+    /// The type a type annotation naming this builtin means (`int`, `str`, `list`, ...), if any.
+    as_type: ?*const types.Type = null,
+};
+
+/// A method of a value, bound to it: `"abc".upper`.
+pub const Bound = struct {
+    receiver: Value,
+    method: *const Builtin,
+};
+
+/// A struct: names and values, in the order of the call that made it.
+pub const Struct = struct {
+    names: []const []const u8,
+    values: []const Value,
+
+    pub fn field(s: *const Struct, name: []const u8) ?Value {
+        for (s.names, s.values) |n, v| {
+            if (std.mem.eql(u8, n, name)) return v;
+        }
+        return null;
+    }
+};
+
+/// `range(start, stop, step)`: step is never 0.
+pub const Range = struct {
+    start: i64,
+    stop: i64,
+    step: i64,
+
+    pub fn len(r: Range) u64 {
+        const span: i128 = @as(i128, r.stop) - r.start;
+        if (r.step > 0) return if (span <= 0) 0 else @intCast(@divFloor(span - 1, r.step) + 1);
+        return if (span >= 0) 0 else @intCast(@divFloor(-span - 1, -@as(i128, r.step)) + 1);
+    }
+
+    pub fn at(r: Range, i: u64) i64 {
+        return @intCast(@as(i128, r.start) + @as(i128, @intCast(i)) * r.step);
+    }
+};
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Hashing and keys.
+
+/// `v` as a key of a dict or a set, with its hash; an error for a value that is not hashable (a list, a dict, a set, or a tuple or struct
+/// holding one).
+pub fn keyOf(ev: *Eval, v: Value) Error!Key {
+    return .{ .value = v, .hash = @truncate(try hashOf(ev, v)) };
+}
+
+/// The hash of a hashable value; `unhashable type: <type>` otherwise.
+pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
+    return switch (v) {
+        .none => 0x9e3779b97f4a7c15,
+        .bool => |b| if (b) 0x51 else 0x50,
+        .int => |i| int.hash(i),
+        .float => |f| floatHash(f),
+        .string => |s| std.hash.Wyhash.hash(1, s),
+        .tuple => |t| {
+            var h: u64 = 0x345678;
+            for (t) |x| h = (h ^ try hashOf(ev, x)) *% 1000003;
+            return h ^ t.len;
+        },
+        .structure => |s| {
+            var h: u64 = 0x5717;
+            for (s.names, s.values) |n, x| h = (h ^ std.hash.Wyhash.hash(2, n) ^ try hashOf(ev, x)) *% 1000003;
+            return h;
+        },
+        .function, .builtin, .bound, .range, .type => switch (v) {
+            .function => |p| std.hash.int(@intFromPtr(p)),
+            .builtin => |p| std.hash.int(@intFromPtr(p)),
+            .bound => |p| std.hash.int(@intFromPtr(p)),
+            .range => |r| std.hash.Wyhash.hash(3, std.mem.asBytes(r)),
+            else => std.hash.int(@intFromPtr(v.type)),
+        },
+        .list, .dict, .set => ev.fail("unhashable type: {}", &.{.{ .t = v }}),
+    };
+}
+
+/// A float's hash: a whole number hashes as the int it equals, so `1.0` and `1` are the same key.
+fn floatHash(f: f64) u64 {
+    if (std.math.isFinite(f) and @trunc(f) == f) return int.hashWhole(f);
+    return std.hash.Wyhash.hash(4, std.mem.asBytes(&f));
+}
+
+/// Equality of two hashable values (keys): never fails, as a hashable value holds no list, dict or set and so no cycle.
+pub fn keyEql(a: Value, b: Value) bool {
+    if (scalarEql(a, b)) |e| return e;
+    // A tuple or a struct: no other container is hashable.
+    return switch (a) {
+        .tuple => |x| switch (b) {
+            .tuple => |y| x.len == y.len and for (x, y) |p, q| {
+                if (!keyEql(p, q)) break false;
+            } else true,
+            else => false,
+        },
+        else => switch (b) {
+            .structure => |y| a.structure.names.len == y.names.len and for (a.structure.names, y.names, a.structure.values, y.values) |n, m, p, q| {
+                if (!std.mem.eql(u8, n, m) or !keyEql(p, q)) break false;
+            } else true,
+            else => false,
+        },
+    };
+}
+
+/// Equality of two values that are not containers: null when either is a tuple, list, dict, set or struct.
+fn scalarEql(a: Value, b: Value) ?bool {
+    return switch (a) {
+        .none => b == .none,
+        .bool => |x| b == .bool and b.bool == x,
+        .int => |x| switch (b) {
+            .int => |y| int.eql(x, y),
+            .float => |y| !std.math.isNan(y) and int.orderFloat(x, y) == .eq,
+            else => false,
+        },
+        .float => |x| switch (b) {
+            .float => |y| x == y,
+            .int => |y| !std.math.isNan(x) and int.orderFloat(y, x) == .eq,
+            else => false,
+        },
+        .string => |x| b == .string and std.mem.eql(u8, x, b.string),
+        .function => |x| b == .function and b.function == x,
+        .builtin => |x| b == .builtin and b.builtin == x,
+        .bound => |x| b == .bound and b.bound == x,
+        .range => |x| b == .range and rangeEql(x.*, b.range.*),
+        .type => |x| b == .type and b.type == x,
+        .tuple, .list, .dict, .set, .structure => null,
+    };
+}
+
+fn rangeEql(a: Range, b: Range) bool {
+    const n = a.len();
+    if (n != b.len()) return false;
+    if (n == 0) return true;
+    return a.start == b.start and (n == 1 or a.step == b.step);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Equality and ordering.
+
+/// How deep `equals`, `compare` and `writeRepr` go into nested containers before they stop: a list that holds itself is refused, not
+/// followed forever.
+pub const max_nesting = 1000;
+
+/// `a == b`.
+pub fn equals(ev: *Eval, a: Value, b: Value) Error!bool {
+    return equalsAt(ev, a, b, 0);
+}
+
+fn equalsAt(ev: *Eval, a: Value, b: Value, depth: usize) Error!bool {
+    if (scalarEql(a, b)) |e| return e;
+    if (depth == max_nesting) return ev.fail("comparison exceeds the maximum nesting of {}", &.{.{ .u = max_nesting }});
+    switch (a) {
+        .tuple => |x| return b == .tuple and try sliceEql(ev, x, b.tuple, depth),
+        .list => |x| return b == .list and (x == b.list or try sliceEql(ev, x.items.items, b.list.items.items, depth)),
+        .dict => |x| {
+            if (b != .dict) return false;
+            const y = b.dict;
+            if (x == y) return true;
+            if (x.map.count() != y.map.count()) return false;
+            for (x.map.keys(), x.map.values()) |k, v| {
+                const w = y.map.get(k) orelse return false;
+                if (!try equalsAt(ev, v, w, depth + 1)) return false;
+            }
+            return true;
+        },
+        .set => |x| {
+            if (b != .set) return false;
+            if (x.map.count() != b.set.map.count()) return false;
+            for (x.map.keys()) |k| if (!b.set.map.contains(k)) return false;
+            return true;
+        },
+        else => {
+            // A struct: scalarEql gives null for nothing else.
+            if (b != .structure) return false;
+            const x = a.structure;
+            const y = b.structure;
+            if (x.names.len != y.names.len) return false;
+            for (x.names, y.names, x.values, y.values) |n, m, p, q| {
+                if (!std.mem.eql(u8, n, m) or !try equalsAt(ev, p, q, depth + 1)) return false;
+            }
+            return true;
+        },
+    }
+}
+
+fn sliceEql(ev: *Eval, x: []const Value, y: []const Value, depth: usize) Error!bool {
+    if (x.len != y.len) return false;
+    for (x, y) |p, q| {
+        if (!try equalsAt(ev, p, q, depth + 1)) return false;
+    }
+    return true;
+}
+
+/// The order of `a` and `b` for `<`, `<=`, `>` and `>=` (`op` names the operator in the error): numbers by value, strings by their
+/// bytes (so by code point), booleans with `False < True`, tuples and lists element by element. Any other pair is an error, and so is a
+/// NaN, which is unordered (the comparison is then false, not an error: `ordered` is false).
+pub fn compare(ev: *Eval, a: Value, b: Value, op: []const u8) Error!?std.math.Order {
+    return compareAt(ev, a, b, op, 0);
+}
+
+fn compareAt(ev: *Eval, a: Value, b: Value, op: []const u8, depth: usize) Error!?std.math.Order {
+    if (depth == max_nesting) return ev.fail("comparison exceeds the maximum nesting of {}", &.{.{ .u = max_nesting }});
+    switch (a) {
+        .int => |x| switch (b) {
+            .int => |y| return int.order(x, y),
+            .float => |y| return if (std.math.isNan(y)) null else int.orderFloat(x, y),
+            else => {},
+        },
+        .float => |x| switch (b) {
+            .float => |y| return if (std.math.isNan(x) or std.math.isNan(y)) null else std.math.order(x, y),
+            .int => |y| return if (std.math.isNan(x)) null else int.orderFloat(y, x).invert(),
+            else => {},
+        },
+        .string => |x| if (b == .string) return std.mem.order(u8, x, b.string),
+        .bool => |x| if (b == .bool) return std.math.order(@intFromBool(x), @intFromBool(b.bool)),
+        .tuple => |x| if (b == .tuple) return compareSlices(ev, x, b.tuple, op, depth),
+        .list => |x| if (b == .list) return compareSlices(ev, x.items.items, b.list.items.items, op, depth),
+        else => {},
+    }
+    return ev.fail("Operation `{}` not supported for types `{}` and `{}`", &.{ .{ .s = op }, .{ .t = a }, .{ .t = b } });
+}
+
+fn compareSlices(ev: *Eval, x: []const Value, y: []const Value, op: []const u8, depth: usize) Error!?std.math.Order {
+    for (x[0..@min(x.len, y.len)], y[0..@min(x.len, y.len)]) |p, q| {
+        if (try equalsAt(ev, p, q, depth + 1)) continue;
+        return compareAt(ev, p, q, op, depth + 1);
+    }
+    return std.math.order(x.len, y.len);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// str and repr.
+
+/// `str(v)`: a string is itself, anything else its `repr`.
+pub fn toStr(ev: *Eval, v: Value) Error![]const u8 {
+    if (v == .string) return v.string;
+    return toRepr(ev, v);
+}
+
+/// `repr(v)`.
+pub fn toRepr(ev: *Eval, v: Value) Error![]const u8 {
+    var out: Writer.Allocating = .init(ev.arena);
+    writeRepr(&out.writer, v, 0) catch return ev.oom();
+    return out.written();
+}
+
+/// Writes `str(v)`.
+pub fn writeStr(w: *Writer, v: Value) Writer.Error!void {
+    if (v == .string) return w.writeAll(v.string);
+    return writeRepr(w, v, 0);
+}
+
+/// Writes `repr(v)`. A container met again inside itself, or nested past `max_nesting`, is written `...` (`[[...]]` for a list that
+/// holds itself).
+pub fn writeRepr(w: *Writer, v: Value, depth: usize) Writer.Error!void {
+    if (depth == max_nesting) return w.writeAll("...");
+    switch (v) {
+        .none => try w.writeAll("None"),
+        .bool => |b| try w.writeAll(if (b) "True" else "False"),
+        .int => |i| try int.format(i, w),
+        .float => |f| try writeFloat(w, f),
+        .string => |s| try writeQuoted(w, s),
+        .tuple => |t| {
+            try w.writeByte('(');
+            try writeItems(w, t, depth);
+            if (t.len == 1) try w.writeByte(',');
+            try w.writeByte(')');
+        },
+        .list => |l| {
+            if (l.iterating == std.math.maxInt(u32)) return w.writeAll("[...]");
+            try w.writeByte('[');
+            // Marks the list as being written, so a list inside itself is written `[...]`.
+            const saved = l.iterating;
+            l.iterating = std.math.maxInt(u32);
+            defer l.iterating = saved;
+            try writeItems(w, l.items.items, depth);
+            try w.writeByte(']');
+        },
+        .dict => |d| {
+            if (d.iterating == std.math.maxInt(u32)) return w.writeAll("{...}");
+            const saved = d.iterating;
+            d.iterating = std.math.maxInt(u32);
+            defer d.iterating = saved;
+            try w.writeByte('{');
+            for (d.map.keys(), d.map.values(), 0..) |k, x, i| {
+                if (i != 0) try w.writeAll(", ");
+                try writeRepr(w, k.value, depth + 1);
+                try w.writeAll(": ");
+                try writeRepr(w, x, depth + 1);
+            }
+            try w.writeByte('}');
+        },
+        .set => |s| {
+            try w.writeAll("set([");
+            for (s.map.keys(), 0..) |k, i| {
+                if (i != 0) try w.writeAll(", ");
+                try writeRepr(w, k.value, depth + 1);
+            }
+            try w.writeAll("])");
+        },
+        .function => |f| try w.print("<function {s}>", .{f.name}),
+        .builtin => |b| try w.print("<built-in function {s}>", .{b.name}),
+        .bound => |b| try w.print("<built-in method {s} of {s} value>", .{ b.method.name, b.receiver.typeName() }),
+        .structure => |s| {
+            try w.writeAll("struct(");
+            for (s.names, s.values, 0..) |n, x, i| {
+                if (i != 0) try w.writeAll(", ");
+                try w.print("{s}=", .{n});
+                try writeRepr(w, x, depth + 1);
+            }
+            try w.writeByte(')');
+        },
+        .range => |r| {
+            try w.print("range({d}, {d}", .{ r.start, r.stop });
+            if (r.step != 1) try w.print(", {d}", .{r.step});
+            try w.writeByte(')');
+        },
+        .type => |t| try t.format(w),
+    }
+}
+
+fn writeItems(w: *Writer, xs: []const Value, depth: usize) Writer.Error!void {
+    for (xs, 0..) |x, i| {
+        if (i != 0) try w.writeAll(", ");
+        try writeRepr(w, x, depth + 1);
+    }
+}
+
+/// A float as starlark-rust writes one: a whole number with `.0`, `+inf`, `-inf` and `nan`, an exponent past 1e16.
+pub fn writeFloat(w: *Writer, f: f64) Writer.Error!void {
+    if (std.math.isNan(f)) return w.writeAll("nan");
+    if (std.math.isInf(f)) return w.writeAll(if (f > 0) "+inf" else "-inf");
+    if (f < 0 or (f == 0 and std.math.signbit(f))) try w.writeByte('-');
+    try syntax.ast.writeFloatDebug(w, @abs(f));
+}
+
+/// A string in double quotes, as starlark-rust's `repr` writes it: `\"`, `\\`, `\n`, `\r`, `\t`, other control characters as `\x..`.
+pub fn writeQuoted(w: *Writer, s: []const u8) Writer.Error!void {
+    try w.writeByte('"');
+    for (s) |c| switch (c) {
+        '"' => try w.writeAll("\\\""),
+        '\\' => try w.writeAll("\\\\"),
+        '\n' => try w.writeAll("\\n"),
+        '\r' => try w.writeAll("\\r"),
+        '\t' => try w.writeAll("\\t"),
+        0...8, 11, 12, 14...31, 127 => try w.print("\\x{x:0>2}", .{c}),
+        else => try w.writeByte(c),
+    };
+    try w.writeByte('"');
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Freezing.
+
+/// Freezes `v` and everything it holds: a frozen list, dict or set refuses every change. A function's defaults and the variables it can
+/// read are frozen with it.
+pub fn freeze(v: Value) void {
+    switch (v) {
+        .tuple => |t| for (t) |x| freeze(x),
+        .list => |l| if (!l.frozen) {
+            l.frozen = true;
+            for (l.items.items) |x| freeze(x);
+        },
+        .dict => |d| if (!d.frozen) {
+            d.frozen = true;
+            for (d.map.keys(), d.map.values()) |k, x| {
+                freeze(k.value);
+                freeze(x);
+            }
+        },
+        .set => |s| s.frozen = true,
+        .structure => |s| for (s.values) |x| freeze(x),
+        .bound => |b| freeze(b.receiver),
+        .function => |f| if (!f.frozen) {
+            f.frozen = true;
+            for (f.defaults) |d| if (d) |x| freeze(x);
+            var env = f.env;
+            while (env) |e| : (env = e.parent) e.freeze();
+        },
+        .none, .bool, .int, .float, .string, .builtin, .range, .type => {},
+    }
+}

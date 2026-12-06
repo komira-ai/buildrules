@@ -1,13 +1,13 @@
 # tools/docs: the documentation tools
 
 The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are cli_reference; docblocks, of whose
-verbs `manifest` does its work; docsite's `render`; and protodoc's `check`, `pages` and `catalog`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+verbs `manifest`, `examples`, `digest` and `links` do their work; docsite's `render`; and protodoc's `check`, `pages` and `catalog`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
@@ -57,13 +57,14 @@ as one kind of program does, good or bad.
 
     buck2 build //tools/docs/docblocks:docblocks
 
-Its verbs: `manifest` (below); `examples` and `digest` (below), which the doc_examples rules run (rules/docs/README.md); `links` and
-`run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`, which writes a report of one fixed
+Its verbs: `manifest` and `links` (below); `examples` and `digest` (below), which the doc_examples rules run (rules/docs/README.md);
+`run`, which prints that it is not implemented and exits 2; and `selftest-refuse --report FILE`, which writes a report of one fixed
 refusal and exits 1 and exists for the tool's own tests. `selftest-pass --report FILE` writes the report of no refusal,
 `{"refusals":[]}`, and exits 0; it exists for the same tests and for `docs_check` (rules/docs/defs.bzl), which runs it to show that the
 docblocks a repository pins runs where the build's actions run.
 
-The fence reader `run` is to use is in place, though no verb calls it yet. `src/fence.zig` finds the fenced code blocks of a page as a
+The fence reader `run` is to use is in place: `links` uses its first part (`src/scan.zig` skips the fenced blocks `src/fence.zig` finds),
+and no verb calls the rest yet. `src/fence.zig` finds the fenced code blocks of a page as a
 CommonMark reader does, in list items and quotes too, each with the page line of its opening fence. `src/info.zig` reads an info string:
 
     info = lang *( SP attr )
@@ -256,6 +257,50 @@ refusal. It writes the report to `--report` and no marker. `digest` writes to `-
 each fed as a page is to the marker of `manifest` (the kind `src`, the path, the length, the bytes), as 64 hex digits and a newline, and
 prints nothing: the marker of a doc_examples target. Each `--file`, `--listed` and `--src` is a relative path of the tree given once, and
 `--docs` too; a `--src` that cannot be read and an `--out` that cannot be written are exit 2.
+
+### docblocks links
+
+    docblocks links --docs docs.toml --report FILE [--page FILE...] [--example-root DIR...]
+
+Checks every link and anchor of the `--page` files (`src/linkcheck.zig`), as GitHub resolves them, so that a page works both on GitHub and
+on the site. Nothing is fetched: the build has no network, so an external link is listed in the report, not checked.
+
+1. `docs.toml` must pass its schema (`docblocks manifest` reports why when it does not; `links` exits 2). The `--example-root` directories
+   are its `[examples] roots`, both ways (exit 2 when they differ).
+2. The links of a page are found outside code (`src/scan.zig`): inline links and images, link reference definitions, autolinks and GFM bare
+   links (`https://...`, `http://...`, `www.`), each at the line its destination starts on. Fenced and indented code, code spans and HTML
+   comments are not read.
+3. The anchors of a page are its headings' anchors as GitHub makes them (`src/slug.zig`): the heading's text as it renders (a code span's
+   text, a link's text, no image, no HTML), in lower case, every character dropped but letters, marks, digits, `_`, `-` and spaces, each space
+   `-`; a repeat gets `-1`, then `-2`, the first that no heading of the page has yet. ``## The `--page` flag`` is `#the---page-flag`.
+4. Each link, by its destination:
+
+| destination | what it must be | code |
+|---|---|---|
+| `https:`, `mailto:` | nothing: a row of the report's `listed` array, not a refusal | `link-external-listed` |
+| `http:`, or a bare `www.` link (GitHub makes it http:) | refused: an external link is https: | `link-http` |
+| any other scheme, `//host`, a path from `/` | refused: a link is relative to its page | `link-escape` |
+| a relative path that climbs above the repository | refused | `link-escape` |
+| `#anchor` | an anchor of the page | `anchor-dead` |
+| a page given (`--page`) | that page; its `#anchor` one of the page's | `anchor-dead` |
+| a path under an example root | a file or directory there; `#anchor` on its Markdown file one of its headings', on any other file a line, `#L<n>` or `#L<n>-L<m>`; a directory has none | `link-dead`, `anchor-dead` |
+| a Markdown path, or a path under a `[pages]` root, that is no page | refused | `link-dead` |
+| any other path | refused: it leaves the site, which carries the pages and the example files | `link-escape` |
+
+A path is percent-decoded and its `?query` dropped before it is resolved against the page's directory; an anchor is percent-decoded and
+compared exactly. The report is the one above with a second array, `listed`, of the same keys and order:
+
+    {"refusals":[],"listed":[{"file":"docs/a.md","line":9,"code":"link-external-listed","message":"https://example.com/"}]}
+
+The rows of `listed` are not refusals: they are not printed and do not change the exit status. A page or example file that cannot be read
+is exit 2. Each code has a fixture in `docblocks/testdata/links/<name>/`: a repository and the report it gives, `expect.json`, written by
+hand.
+
+What the anchors do not model: Unicode case and categories past the tables of `src/slug.zig` (Latin, Greek, Cyrillic, Armenian, Georgian,
+full-width Latin, and the punctuation and symbol blocks it names; a capital of any other script is kept as it is, so a link to it is
+refused as a dead anchor rather than accepted wrongly), a named character reference to a letter (`&eacute;`), and a heading on a list item's
+marker line (`- # x`). The lines of an HTML block are read as text, so a link written in one is checked though GitHub shows it as HTML; and
+a bare link after a `[` still open in its paragraph is not read.
 
 ## docsite
 

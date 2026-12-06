@@ -129,7 +129,7 @@ test "digest: the kind, path, length and bytes of each src in order, so a change
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
-    "       docblocks links\n" ++
+    "       docblocks links --docs FILE --report FILE [--page FILE...] [--example-root DIR...]\n" ++
     "       docblocks run\n" ++
     "       docblocks selftest-refuse --report FILE\n" ++
     "       docblocks selftest-pass --report FILE\n";
