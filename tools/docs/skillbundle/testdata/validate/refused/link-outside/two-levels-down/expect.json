@@ -1,0 +1,1 @@
+{"refusals":[{"file":"pdf/SKILL.md","line":10,"code":"link-outside","message":"`references/forms/fields.md`: more than one level down; a link points at references/<file>, examples/<file> or references/<directory>/index.md"}]}

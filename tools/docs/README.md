@@ -1,7 +1,7 @@
 # tools/docs: the documentation tools
 
-The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are cli_reference; docblocks, of whose
-verbs `manifest`, `examples`, `digest` and `links` do their work; docsite's `render`; and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. The table says of each what it does
+now and what is planned. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
@@ -11,7 +11,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
-| skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
+| skillbundle | Now: `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's, writes the JSON refusal report and exits 1 when it holds a refusal. Planned: `assemble`, which writes the bundle and its tarball from `docs.toml` and the pages. | `tools/docs/skillbundle/` (not in a release yet) |
 
 ## cli_reference
 
@@ -513,6 +513,63 @@ fixture is validated against the pinned meta-schema of `https://json-schema.org/
 documents as that address serves them, each held to its sha256 by a test; `LICENSE-json-schema-spec` beside them is their licence) by the
 validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
 and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.
+
+## skillbundle
+
+    buck2 build //tools/docs/skillbundle:skillbundle
+
+    skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE
+
+Holds a skill bundle to the Agent Skills specification and to the rules of the design: DIR is the bundle directory (`.../<name>`, holding
+`SKILL.md`, `references/` and `examples/`), `--tarball` its tarball, and `--tarball-again` the tarball a second build of the same inputs
+wrote, so that two builds giving equal bytes is checked on what the build made. The report is docblocks' (one line of JSON, sorted by file,
+line, code and message); its files are named from the bundle's name (`pdf/SKILL.md`, `pdf/references/forms.md`) and the tarball by the
+last part of its path. Exit status: 0 with no refusal, 1 with one, 2 on bad usage, an input that cannot be read (a directory that cannot be
+listed or holds a symbolic link, a file that cannot be read) or a report that cannot be written. Every setting is a flag; no environment
+variable is read.
+
+`src/frontmatter.zig` reads the front matter: the YAML between a first line `---` and the next, as far as a skill needs it. The keys are
+the specification's (`name`, `description`, `license`, `compatibility`, `allowed-tools`, `metadata`); a value is plain, `"double-quoted"`
+or `'single-quoted'`, and `metadata` is one map of `key: value` lines two spaces in. A plain value a YAML reader would read as something
+other than that text (one holding `: ` or ` #`, ending in `:`, starting with an indicator, or reading as a null, a boolean or a number,
+such as `y`, `no`, `1.5` or `1:20`; a version such as `1.0.0` is text) is refused, so the validator and a YAML reader never see two different values. Lengths are counted in characters (code
+points), not bytes.
+
+`src/links.zig` finds the links of the body: inline links and images and link reference definitions, none inside fenced code or a code
+span. A destination that is empty, an anchor, or has a scheme (`https:`, `mailto:`) is left alone. Any other is a path in the bundle,
+percent-decoded, its `#` fragment and `?` query dropped, and it may only be `references/<file>`, `examples/<file>`, or
+`references/<directory>/index.md`, the index of the API pages; the specification keeps references one level deep.
+
+`src/tarball.zig` inflates the tarball (the gzip trailer compared with the bytes it gave) and reads it as ustar with every bound checked:
+the checksum of each header, the magic, octal fields, a size past the end, the two zero blocks and nothing but zeros after them. It takes
+files and directories only.
+
+| code | refused |
+|---|---|
+| `body-long` | a body (the text after the front matter) of more than 400 lines |
+| `compatibility-bad` | a `compatibility` that is empty or has more than 500 characters |
+| `description-bad` | a `description` that is absent, empty or has more than 1,024 characters |
+| `front-matter-bad` | a SKILL.md that does not start with its front matter, one never closed, a line not `key: value`, a key the specification does not have or one given twice, a `metadata` that is not a map of lines two spaces in, a value YAML would read as something else, a quote never closed or with text after it, an escape other than `\"`, `\\`, `\n` and `\t`, a control character, text that is not UTF-8 |
+| `link-dead` | a link to `references/<file>`, `examples/<file>` or `references/<directory>/index.md` that is not a file of the bundle |
+| `link-outside` | a link to any other path: one level further down, outside the bundle (`..`), absolute, not under `references/` or `examples/`, or with a `%` not followed by two hex digits |
+| `name-bad` | a `name` that is absent, empty, longer than 64 characters, holds a character other than `a-z`, `0-9` and `-`, starts or ends with `-`, or holds `--` |
+| `name-dir-mismatch` | a valid `name` that is not the name of the bundle's directory |
+| `skill-md-missing` | a bundle without `SKILL.md` |
+| `tarball-nondeterministic` | a second build's tarball whose bytes differ from the first's, and in the tarball each entry with a time, owner or group other than 0, a user or group name, a mode other than 0644 or 0755 (0755 for a directory), or a name not after the one before it in byte order |
+| `tarball-tree` | a tarball that does not unpack to the directory byte for byte: not gzip, a broken stream or trailer, not ustar, an entry not below `<name>/`, of another type or there twice, a file whose bytes differ from the directory's, a file or directory the directory lacks, a file of the directory it lacks |
+| `use-when-copy` | the body of SKILL.md, or any other `.md` file of the bundle, holding the `description` whole (white space compared as one space): the front matter is its one home |
+
+Each code has its cases in `skillbundle/testdata/validate/refused/<code>/<case>/`: a bundle directory with one defect and `expect.json`,
+the report it gives, written by hand; a test fails when a code has no directory or no case, or a directory is no code. The tests write each
+case's two tarballs from the bundle directory as the assembler is to write them (`src/kit_test.zig`), or from `tar/<name>/` and
+`again/<name>/` beside it when the case has them, with the time in `mtime` when it has one; no tarball is checked in. Among the cases are
+the names `PDF-Processing`, `-pdf`, `pdf--x`, one of 65 characters and one that is not its directory's; a description absent, empty and of
+1,025 characters; a compatibility of 501 characters; a body of 401 lines; a link to an absent file and one two levels down; two builds
+that differ, and entries with a time; a text page holding the description. `skillbundle/testdata/validate/accepted/` holds bundles that
+must give no refusal, among them the tierstore bundle of the design's worked example.
+
+The reference validator of the specification, `skills-ref validate`, is not part of any check here: a person runs it once on the first real
+bundle and records its result.
 
 ## In a release
 
