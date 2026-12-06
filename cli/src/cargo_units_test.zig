@@ -3,6 +3,7 @@
 //! other units are written; what cannot be read stops the run with the path.
 
 const std = @import("std");
+const cargo_graph = @import("cargo_graph.zig");
 const cargo_units = @import("cargo_units.zig");
 const git_archive = @import("git_archive.zig");
 const kit = @import("testkit.zig");
@@ -670,4 +671,119 @@ test "cargo units: a refused unit is exit 0 and counted; a graph cargo did not w
     try t.expectEqual(@as(u8, 1), r.code);
     try t.expectEqualStrings("buildrules: unitgen: hello:test: the unit graph is not JSON: SyntaxError\n", r.err);
     try t.expect(!h.has("units.json"));
+}
+
+// ---- several directories of graphs, the members of the build file, and the graphs of `cargo graph` -----------------------------------
+
+test "cargo units: the graphs of several --graphs are read together, as one directory's; one member and verb in two of them is refused naming the file" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const p = try fixture(h);
+    var r = h.run(&.{ "cargo", "units", "--graphs", p.graphs, "--shape", p.shape, "--pins", p.pins, "--out", "one.json" });
+    try t.expectEqual(@as(u8, 0), r.code);
+    try h.tmp.dir.makePath("split");
+    try h.tmp.dir.rename("graphs/hello.test.json", "split/hello.test.json");
+    try h.tmp.dir.rename("graphs/hello.release.json", "split/hello.release.json");
+    r = h.run(&.{ "cargo", "units", "--graphs", p.graphs, "--graphs", "split", "--shape", p.shape, "--pins", p.pins, "--out", "two.json" });
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expectEqualStrings(h.read("one.json"), h.read("two.json"));
+    try h.put("split/hello.build.json", h.read("graphs/hello.build.json"));
+    r = h.run(&.{ "cargo", "units", "--graphs", p.graphs, "--graphs", "split", "--shape", p.shape, "--pins", p.pins, "--out", "three.json" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("buildrules: cargo units: split/hello.build.json: a second graph of hello for build\n", r.err);
+    try t.expect(!h.has("three.json"));
+}
+
+test "cargo units: --member lists the members of Cargo.toml's [workspace], in any order; a member more, a member less or another member is exit 1 naming both lists" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const p = try fixture(h);
+    const a = h.a();
+    try h.put("shape/Cargo.toml", try std.mem.replaceOwned(u8, a, h.read("shape/Cargo.toml"), "members = [\"crates/hello\"]", "members = [\"crates/hello\", \"crates/*\"]"));
+    const argv = [_][]const u8{ "cargo", "units", "--graphs", p.graphs, "--shape", p.shape, "--pins", p.pins, "--out", "units.json" };
+    var r = h.run(&(argv ++ [_][]const u8{ "--member", "crates/*", "--member", "crates/hello" }));
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    try h.tmp.dir.deleteFile("units.json");
+    const Case = struct { members: []const []const u8, listed: []const u8 };
+    const cases = [_]Case{
+        .{ .members = &.{ "--member", "crates/hello" }, .listed = "crates/hello" },
+        .{ .members = &.{ "--member", "crates/hello", "--member", "crates/*", "--member", "crates/new" }, .listed = "crates/hello, crates/*, crates/new" },
+        .{ .members = &.{ "--member", "crates/hello", "--member", "crates/other" }, .listed = "crates/hello, crates/other" },
+    };
+    for (cases) |c| {
+        r = h.run(try std.mem.concat(a, []const u8, &.{ &argv, c.members }));
+        try t.expectEqual(@as(u8, 1), r.code);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "buildrules: cargo units: the members of the build file ({s}) are not the members of Cargo.toml's [workspace] (crates/hello, crates/*): list the same entries in both\n", .{c.listed}), r.err);
+        try t.expect(!h.has("units.json"));
+    }
+    // a shape with no Cargo.toml has no members to compare with
+    try h.tmp.dir.deleteFile("shape/Cargo.toml");
+    r = h.run(&(argv ++ [_][]const u8{ "--member", "crates/hello" }));
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "buildrules: cargo units: {s}/Cargo.toml is missing: the members are compared with its [workspace] members\n", .{p.shape}), r.err);
+}
+
+test "cargo units --sources: graphs that name their root by the token of `cargo graph` give, in a copy of the shape laid out in --work, the units.json of graphs made in place; --work is left empty" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const p = try fixture(h);
+    const a = h.a();
+    var r = h.run(&.{ "cargo", "units", "--graphs", p.graphs, "--shape", p.shape, "--pins", p.pins, "--out", "in_place.json" });
+    try t.expectEqual(@as(u8, 0), r.code);
+    for ([_][]const u8{ "build", "test", "release" }) |v| {
+        const name = try std.fmt.allocPrint(a, "hello.{s}.json", .{v});
+        const text = h.read(try std.fmt.allocPrint(a, "graphs/{s}", .{name}));
+        try h.put(try std.fmt.allocPrint(a, "tokened/{s}", .{name}), try std.mem.replaceOwned(u8, a, text, p.shape, cargo_graph.root_token));
+    }
+    try h.tmp.dir.makePath("sources");
+    const staged = [_][]const u8{ "cargo", "units", "--graphs", "tokened", "--shape", "shape", "--pins", p.pins, "--sources", "sources", "--work", "work", "--member", "crates/hello", "--out", "units.json" };
+    r = h.run(&staged);
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expectEqualStrings(h.read("in_place.json"), h.read("units.json"));
+    var work = try h.tmp.dir.openDir("work", .{ .iterate = true });
+    defer work.close();
+    var it = work.iterate();
+    try t.expect((try it.next()) == null);
+
+    // --third-party is laid out at third_party/buildrules: its overrides.json is read when --overrides is not given, and named in its refusal
+    try h.put("tp/overrides.json", "{\"crates\": {\"ghost 1.0.0\": {\"why\": \"x\"}}}");
+    r = h.run(&(staged ++ [_][]const u8{ "--third-party", "tp" }));
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("buildrules: buckgen: override ghost 1.0.0: no unit of the table is that crate (a version bump left it behind?)\n", r.err);
+    try h.put("given.json", "{\"crates\": {}}");
+    r = h.run(&(staged ++ [_][]const u8{ "--third-party", "tp", "--overrides", "given.json" }));
+    try t.expectEqual(@as(u8, 0), r.code);
+    try h.put("tp/overrides.json", "[]");
+    r = h.run(&(staged ++ [_][]const u8{ "--third-party", "tp" }));
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("buildrules: buckgen: third_party/buildrules/overrides.json: the top level is {\"crates\": {...}}\n", r.err);
+
+    // what the copy cannot be laid out from is refused by name
+    r = h.run(&.{ "cargo", "units", "--graphs", "tokened", "--shape", "shape", "--pins", p.pins, "--sources", "nowhere", "--work", "work", "--out", "units.json" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("buildrules: cannot open --sources nowhere: FileNotFound\n", r.err);
+}
+
+test "cargo units: --sources and --work go together, and --third-party with them; a --member with no value is a usage error" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const p = try fixture(h);
+    const base = [_][]const u8{ "cargo", "units", "--graphs", p.graphs, "--shape", p.shape, "--pins", p.pins, "--out", "units.json" };
+    const together = "buildrules: cargo units: --sources and --work go together, and --third-party with them\n";
+    const cases = [_]struct { extra: []const []const u8, err: []const u8 }{
+        .{ .extra = &.{ "--sources", "s" }, .err = together },
+        .{ .extra = &.{ "--work", "w" }, .err = together },
+        .{ .extra = &.{ "--third-party", "tp" }, .err = together },
+        .{ .extra = &.{ "--third-party", "tp", "--work", "w" }, .err = together },
+        .{ .extra = &.{"--member"}, .err = "buildrules: cargo units: --member needs a value\n" },
+    };
+    for (cases) |c| {
+        const r = h.run(try std.mem.concat(h.a(), []const u8, &.{ &base, c.extra }));
+        try t.expectEqual(@as(u8, 2), r.code);
+        try t.expect(std.mem.startsWith(u8, r.err, c.err));
+        try t.expect(!h.has("units.json"));
+    }
 }

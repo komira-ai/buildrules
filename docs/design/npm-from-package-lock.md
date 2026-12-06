@@ -1,7 +1,8 @@
 # npm from package-lock.json
 
-Status: design, being built. Step 1 of section 10 is built: `engine/npm_lock` reads package-lock.json and refuses every shape of
-section 3. The other steps are not code yet.
+Status: design, being built. Steps 1 to 3 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses every
+shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
+Platforms). The other steps are not code yet.
 
 The build engine reads `package-lock.json` directly. Each package's pin is the lockfile's own `integrity`. No tool
 computes a SHA-256 ahead of time, and no pin list is generated or checked in. The rules on this page are the
@@ -103,8 +104,8 @@ makes the engine evaluate that package again, and nothing else.
 From the lockfile it takes, for each entry of `packages`: the path key, `name`, `version`, `resolved`,
 `integrity`, `link`, `inBundle`, `optional`, `os`, `cpu`, `libc`, `hasInstallScript`, `bin`, and the entry's
 dependency maps (`dependencies`, `optionalDependencies`, `peerDependencies`). Section 3 says what each one does.
-Of the root entry and the members' entries it also takes `devDependencies` and `bundleDependencies`, for the
-agreement check (section 7). No other field is read.
+Of the root entry and the members' entries it also takes `devDependencies`, for the agreement check (section 7)
+and the platform choice (section 4), and `bundleDependencies`, for the agreement check. No other field is read.
 
 From package.json, and from the package.json of each workspace member, it takes the four dependency maps
 (`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), `bundleDependencies` (or
@@ -192,7 +193,7 @@ entry. All refusals of one file are reported together.
 | `resolved` `git+ssh:`, `git+https:`, `github:` (a git dependency) | refused: `is a git dependency (<resolved>); only registry packages are downloaded. Publish it to the registry` |
 | `optional` | read for the platform choice (section 4) |
 | `dev`, `devOptional`, `peer` | not read: the tree holds every entry `npm ci` installs by default, which includes them |
-| `dependencies`, `optionalDependencies`, `peerDependencies` of an entry | read to find what is reachable only through an excluded optional entry (section 4) |
+| `dependencies`, `optionalDependencies`, `peerDependencies` of an entry, and `devDependencies` of the root and the members | read to find what is reachable only through an excluded optional entry (section 4) |
 | `os`, `cpu`, `libc` | read for the platform choice (section 4) |
 | `hasInstallScript: true` | read for the script choice (section 5) |
 | `hasShrinkwrap: true` (the package ships its own npm-shrinkwrap.json) | read like any other entry. npm 7 to 11 load a dependency's shrinkwrap into the tree under that package while they build it (`loadVirtual({ root: node })` in arborist's `build-ideal-tree.js`), so its packages are written to package-lock.json at their paths. npm 12 no longer reads a dependency's shrinkwrap and resolves its dependencies like any others. Either way the lockfile lists every package |
@@ -249,8 +250,8 @@ Targets in one BUCK package share the tree by depending on `:modules`.
 ### Platforms
 
 Entries with `os`, `cpu` or `libc` are chosen per target platform, at analysis, with npm's rules: a value matches
-a list when it matches none of the list's `!name` entries and, if the list has plain names, one of them; `libc` is
-checked on Linux only. The platforms of this repository map to npm's names:
+a list when it matches none of the list's `!name` entries and, if the list has plain names, one of them; a list that is
+`["any"]` matches every value; `libc` is checked on Linux only. The platforms of this repository map to npm's names:
 
 | platform | `os` | `cpu` | `libc` |
 |---|---|---|---|
@@ -260,8 +261,11 @@ checked on Linux only. The platforms of this repository map to npm's names:
 
 A platform with no row is refused by name: `npm_modules: the target platform <p> has no npm os, cpu and libc`. An
 entry the platform excludes is left out when it is `optional`, and refused when it is not: `needs <field> <list>
-and is not optional`. As npm does, the entries reachable only through a left-out entry go too: the engine follows
-each entry's dependency maps, resolved the way Node resolves them, from the root, the members and every kept entry.
+and is not optional`. The root, the members and the links to them are not checked and always stay, as npm installs
+them on every platform. As npm does, the entries reachable only through a left-out entry go too: the engine follows
+each entry's dependency maps, resolved the way Node resolves them, and the packages below a package's directory. An
+entry reached from a left-out entry stays when the root, a member or a kept entry depends on it, or when nothing
+depends on it and the package it is below stays.
 The downloads and unpacks of all entries are declared once. A platform builds only the ones it chooses. Two
 platforms build two trees over shared unpacks.
 

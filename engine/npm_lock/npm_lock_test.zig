@@ -1,13 +1,15 @@
 //! The tests of the `npm_lock` module: one fixture per row of the tables of docs/design/npm-from-package-lock.md, section 3, each read
 //! with `read` and held to the entries it gives or to every refusal, message for message (this file); the integrity reader on its own
 //! (sri_test.zig); the paths and URLs of source.zig (source_test.zig); the package-lock.json of each npm package of this repository
-//! read with no refusal (repo_test.zig); and package.json held to the lockfile, section 7 (agree_test.zig).
+//! read with no refusal (repo_test.zig); package.json held to the lockfile, section 7 (agree_test.zig); and the platform choice of
+//! section 4 (platform_test.zig).
 
 const std = @import("std");
 const npm = @import("npm_lock.zig");
 const t = std.testing;
 
 test {
+    _ = @import("platform_test.zig");
     _ = @import("sri_test.zig");
     _ = @import("source_test.zig");
     _ = @import("repo_test.zig");
@@ -113,7 +115,7 @@ test "a lockfileVersion 2 file reads the same entries as version 3: packages onl
 
 // ---- Each kind of entry ----------------------------------------------------------------------------------------------------------------
 
-test "the root and a workspace member are read for their dependency maps and download nothing" {
+test "the root and a workspace member are read for their four dependency maps and download nothing" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const lock = try readLock(arena.allocator(), v3(
@@ -130,6 +132,7 @@ test "the root and a workspace member are read for their dependency maps and dow
     try t.expectEqualDeep(@as([]const npm.Pair, &.{.{ .key = "a", .value = "^1.0.0" }}), root.dependencies);
     try t.expectEqualDeep(@as([]const npm.Pair, &.{.{ .key = "o", .value = "1.0.0" }}), root.optional_dependencies);
     try t.expectEqualDeep(@as([]const npm.Pair, &.{.{ .key = "p", .value = ">=1" }}), root.peer_dependencies);
+    try t.expectEqualDeep(@as([]const npm.Pair, &.{.{ .key = "jest", .value = "^29.7.0" }}), root.dev_dependencies);
     try t.expect(root.pin == null);
     const member = try entryAt(lock, "packages/lib");
     try t.expectEqual(npm.Kind.member, member.kind);

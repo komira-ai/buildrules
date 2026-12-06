@@ -1,3 +1,7 @@
 # The scripts of data/eval_go that pass against the interpreter, one name per line: the ratchet of the conformance runner (README.md). The runner
 # fails when a script listed here fails, and when a script passes that is not listed here: the change that makes a script pass adds its line.
-# Empty: no interpreter passes a script yet.
+assign.star
+bool.star
+control.star
+function.star
+tuple.star

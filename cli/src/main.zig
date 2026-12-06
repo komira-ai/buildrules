@@ -29,7 +29,8 @@ pub const usage_text =
     \\          and a virtual Cargo workspace into a repository
     \\  cargo   `cargo new PATH` / `cargo init [PATH]` / `cargo adopt [PATH...]`: a Cargo package the build
     \\          knows about (BUCK file, [package.metadata.buildrules], a workspace member);
-    \\          `cargo units`: units.json from cargo's unit graphs (for the build rules, not for people)
+    \\          `cargo graph`: a member's unit graph, made in a build action with no network, and `cargo units`:
+    \\          units.json from those graphs (both for the build rules, not for people)
     \\  sync    cargo's files to the generated table (buildrules.lock.bzl), the macro wrapper
     \\          (buildrules.bzl) and third_party/buildrules; runs the pinned cargo and the generator
     \\  npm     `npm sync [PATH...]` / `npm check [PATH...]`: package.json and package-lock.json to the generated

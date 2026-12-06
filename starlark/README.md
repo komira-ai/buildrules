@@ -1,12 +1,13 @@
 # starlark
 
-A Zig port of the Starlark interpreter Buck2 runs, built a layer at a time against starlark-rust's own tests. The first two layers are the lexer and the parser.
+A Zig port of the Starlark interpreter Buck2 runs, built a layer at a time against starlark-rust's own tests. The first three layers are the lexer, the parser and the evaluator of the core language.
 
 | Package | What it is |
 |---|---|
 | `syntax/` | The lexer (`lexer.zig`), its tokens (`token.zig`), the token listing of upstream's goldens (`listing.zig`), the parser (`parser.zig`), its tree (`ast.zig`) and its checks (`validate.zig`), the error renderer (`diagnostic.zig`) and the dialects (`dialect.zig`), as the module `starlark_syntax`. |
 | `conformance/` | Conformance data and its counters: the runner of starlark-rust's evaluation scripts (`data/eval_go`, `conformance/README.md`), held to `expected_pass.txt`; the golden driver (`golden.zig`) of its lexer, grammar, def and f-string goldens (`data/syntax`, `data/grammar`, `data/def`, `data/fstring`), held to `expected_goldens.txt`; and the runner's `--mode syntax`, which parses its corpus of real-world files (`data/parse`). All are pinned in `data/PINS.tsv`. |
-| `cmd/` | The `starlark` program: `starlark lex --dialect D FILE` and `starlark parse --dialect D FILE`. |
+| `eval/` | The evaluator (`interp.zig` and the files of "The evaluator"), as the module `starlark_eval`. |
+| `cmd/` | The `starlark` program: `starlark lex --dialect D FILE`, `starlark parse --dialect D FILE` and `starlark run --dialect D FILE`. |
 
 ## Conformance data
 
@@ -97,9 +98,9 @@ tokens, and the parser refuses it, as upstream's does ("Your Starlark dialect mu
 `conformance/data` holds four kinds of starlark-rust golden, copied byte for byte at the commit `data/PINS.tsv` pins: the lexer's (`syntax/`,
 from `starlark_syntax/src/lexer_tests`), the grammar's (`grammar/`, from `starlark_syntax/src/syntax/grammar_tests`), the parameters'
 (`def/`, from `starlark_syntax/src/syntax/def_tests`) and the f-strings' (`fstring/`, from `starlark/src/tests/fstring/golden`). They are
-source data: never regenerated, never edited. A golden the code cannot pass yet is left out of `expected_goldens.txt`, never changed to pass;
-a golden that is not the parser's to pass (`fstring/undeclared_variable`, a resolver error) is listed in `conformance/excluded_syntax.tsv`
-and not run.
+source data: never regenerated, never edited. A golden the code cannot pass yet is left out of `expected_goldens.txt`, never changed to pass.
+The one golden that is not the parser's (`fstring/undeclared_variable`, a name not found) is the resolver's: the driver resolves an
+f-string program that parses against the evaluator's universe (`eval/`).
 
 The golden driver tells the kinds apart by their directory. A lexer golden is split into its programs; each is lexed, and the golden written
 again from the lexer's output (the token listing, or the rendered error). A grammar golden's programs are parsed in the dialect of their
@@ -146,8 +147,7 @@ first error noted on the way, else the first error of the module's checks.
 - Some of the corpus files are pinned and not copied: the repository's scrub check refuses a byte of each (a date, an address, a home
   path), and a vendored file is copied byte for byte or not at all. `conformance/excluded_syntax.tsv` names them and why; the corpus counter
   counts the files copied.
-- Only the parser's errors are run: the evaluator's f-string golden (`undeclared_variable`) is not, and `enable_load_reexport` is read by
-  no code here (it is the resolver's).
+- `enable_load_reexport` is read by no code of the parser: the evaluator's loader reads it (`eval/module.zig`).
 - Comments are dropped; upstream keeps their spans for its lint suppressions, which this port does not have.
 
 ### The corpus
@@ -157,7 +157,75 @@ first error noted on the way, else the first error of the module's checks.
 one line per file and `parse N/M`; `buck2 build //starlark/conformance:run_syntax --out -` prints it for `//starlark/cmd:starlark`, and the PR
 check prints it in its log. The build fails unless every file parses.
 
-## Tests of the lexer and the parser
+## The evaluator
+
+`eval/` is the module `starlark_eval`. It runs the core of the language: values, assignment, functions and calls, control flow,
+comprehensions, freezing, `load` and type annotations checked at run time. `starlark run --dialect D [--module-dir DIR] [--max-steps N]
+[--max-memory BYTES] FILE` evaluates a file with it. The conformance runner gives starlark-rust's evaluation scripts to that command
+(`//starlark/conformance:run_starlark`). `conformance/expected_pass.txt` lists the scripts that pass.
+
+| File | What it is |
+|---|---|
+| `value.zig` | The values (None, bool, int, float, string, tuple, list, dict, set, struct, function, builtin), with equality, hashing, ordering, `repr` and `str`, and freezing |
+| `int.zig` | Integers of any size: an i64, else a `std.math.big.int` |
+| `heap.zig` | The memory budget, and the allocators that count against it |
+| `resolve.zig` | Name resolution: module, function and comprehension scopes, as starlark-rust's `scope.rs` resolves them |
+| `interp.zig` | Statements and expressions, the step counter and the limits |
+| `call.zig` | Arguments bound to parameters: positional-only, ordinary, `*args`, keyword-only and `**kwargs` |
+| `ops.zig` | Operators, `in`, indexes and slices, unpacking, `%` and f-strings |
+| `types.zig` | Type annotations, compiled and checked at run time |
+| `module.zig` | The session: modules, `load`, freezing at the end of a module, and errors rendered as starlark-rust renders them |
+| `builtins.zig`, `methods.zig` | The universe and the methods this layer needs |
+
+### Values, as starlark-rust has them
+
+- `1 == 1.0`, and equal numbers hash alike, so `1` and `1.0` are one dict key. `True` is not a number: `True != 1`, and they are two keys.
+  Upstream's `Value::equals` and `get_hash` behave the same way; the spec does not say. An int compares exactly with a float, even past
+  2^53.
+- Dicts keep insertion order. Functions are equal only to themselves.
+- Strings are indexed and sliced by code point. `len` counts code points. Strings are not iterable; `.elems()` gives the characters.
+- An error text is starlark-go's where a conformance script checks it, else starlark-rust's. Both are quoted in the tests.
+
+### Freezing and limits
+
+A module is frozen when its evaluation ends. The values another module loads from it never change. A frozen list or dict refuses every
+change. So does a list or dict while a `for` loop or a comprehension iterates over it.
+
+`Limits` has three bounds. `max_steps` counts each statement, each loop or comprehension iteration, and each call. `max_bytes` counts the
+bytes each allocation from a module's arena, the session's own arena (its modules and its table of loaded ones) or a frame asks for; a free gives the bytes back. Past either one, the evaluation stops with
+`evaluation stopped: the step limit (N) was exceeded` or `... the memory limit (N bytes) was exceeded`. `catch` and the other Starlark
+code cannot intercept these. `max_depth` (500) bounds nested calls.
+
+### Types
+
+In a dialect whose types are enabled (`bzl`), annotations are checked when the program runs:
+
+- a parameter's annotation when the function is called, and against its default when the `def` runs;
+- a return annotation when the function returns;
+- an annotated assignment's annotation when the value is assigned.
+
+The types are `int`, `str`, `bool`, `float`, `None`, `list[T]`, `dict[K, V]`, `tuple` (also `tuple[A, B]` and `tuple[T, ...]`),
+`A | B` (so `T | None` is an optional), `typing.Any` and `typing.Callable`. A host type, such as a record or an enum, is a `Custom` type:
+a name and a test of a value. The failure names the value, its type, the annotation and the parameter, in starlark-rust's words:
+``Value `1` of type `int` does not match the type annotation `str` for argument `x` ``.
+
+None of starlark-rust's static type checks is made:
+
+- no type inference;
+- no check of a call against the function's signature before the program runs;
+- no check that an annotated variable is not later assigned another type;
+- no check of the attributes of a value of a known type.
+
+A wrong type is found only when the code that has it runs.
+
+### Deliberate differences from upstream
+
+- `assert` is a reserved word in starlark-rust, so `conformance/asserts.star` exports only `asserts` and `freeze`.
+- An annotated assignment that fails says `for return type`, as upstream does.
+- A refused `T[...]` annotation is named by the text of its expression, not by the value it evaluates to.
+- `len` of a range with more than 2^63 - 1 elements is a big int, not an overflow.
+
+## Tests
 
 The runner's tests are in `conformance/README.md`. One test program per scenario, each asserting exact bytes:
 
@@ -174,7 +242,7 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/syntax:corpus_unit` | every corpus file parses in `bzl`; each with its first `(`, `[`, `{` or `=` made a `)` fails at that byte |
 | `//starlark/syntax:def_goldens_unit` | each def golden (`def f(a=1, b)`, `*` as the last parameter, ...), and the parameter lists upstream accepts |
 | `//starlark/syntax:display_unit` | the tree as upstream displays it: upstream's grammar tests, the precedence of every operator, spans, escapes |
-| `//starlark/syntax:fstring_goldens_unit` | each f-string golden the parser runs |
+| `//starlark/syntax:fstring_goldens_unit` | each f-string golden: the parser's errors, and the resolver's for `undeclared_variable` |
 | `//starlark/syntax:gates_unit` | the dialect gates: the `lambda`, `ellipsis`, `top_level_def`, `top_level_statements` and four def goldens, and each gate's other side |
 | `//starlark/syntax:grammar_goldens_unit` | each grammar golden but the gates |
 | `//starlark/syntax:parse_failures_unit` | short programs that hold every construct, with each allocation failing and in a writer too short for them; every prefix of a program |
@@ -182,6 +250,28 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/conformance:golden_unit` | the driver: every golden of each kind passes, a golden edited by one character fails, malformed goldens, the diff and the ratchet |
 | `//starlark/conformance:syntax_unit` | `--mode syntax`: the report, a file that does not parse, the command line, data that is wrong, and `excluded_syntax.tsv` against the pins |
 | `//starlark/cmd:cli_unit` | the `starlark lex` and `starlark parse` commands |
+| `//starlark/cmd:run_unit` | `starlark run`: output, a rendered error, `--module-dir`, its loader and the harness's `catch`, `matches` and `_freeze`, the limit flags, usage errors, out of memory, an unwritable output |
+| `//starlark/eval:annotations_unit` | each type an annotation names, on parameters, `*args`, `**kwargs`, returns and assignments; the exact failure message; each refused annotation |
+| `//starlark/eval:bigint_unit` | integers past 2^64 in programs: arithmetic, bit operations, comparison with floats, formatting |
+| `//starlark/eval:builtins_unit` | each builtin of the universe, what it accepts and what it refuses |
+| `//starlark/eval:calls_unit` | arguments bound to each kind of parameter, `*args` and `**kwargs` spread, and each call error |
+| `//starlark/eval:comprehension_unit` | comprehension scoping: no leak, no clobbering, the first iterable read outside |
+| `//starlark/eval:control_unit` | `if`, `for` with `break` and `continue`, `return`, and loops over each iterable |
+| `//starlark/eval:defaults_unit` | a default evaluated once, when the `def` runs, and shared by every call |
+| `//starlark/eval:equality_unit` | the hash and equality of `1`, `1.0` and `True`, and the equality and ordering of every kind of value |
+| `//starlark/eval:frozen_unit` | a loaded module's values refuse mutation; a list or dict refuses it while iterated |
+| `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |
+| `//starlark/eval:int_unit` | the integer module: small and big arithmetic, division, bit operations, comparison, hashing, formatting |
+| `//starlark/eval:limits_unit` | the step limit stops a long `for` loop, the memory limit stops a growing list, the depth limit stops a runaway recursion |
+| `//starlark/eval:loads_unit` | `load`: modules found, evaluated once, names bound; each way a load fails, including `NAME not found in module` |
+| `//starlark/eval:operators_unit` | arithmetic, sequences, `in`, indexes and slices, augmented assignment, and each operator's type error |
+| `//starlark/eval:propagation_unit` | an error in each part of a statement or an expression stops it; a name that is nowhere refused wherever resolution reads one; an annotation with a part that is not a type |
+| `//starlark/eval:recursion_unit` | direct and mutual recursion |
+| `//starlark/eval:render_unit` | errors rendered with the file, line, column, source line and carets |
+| `//starlark/eval:scoping_unit` | globals, locals and builtins; `local variable referenced before assignment`; a name that is nowhere, with its suggestion |
+| `//starlark/eval:strings_unit` | `%` formatting, f-strings, `str.format` and the string and list methods, with their errors |
+| `//starlark/eval:unpack_unit` | `too few values to unpack`, `too many values to unpack`, `got int in sequence assignment` |
+| `//starlark/eval:writers_unit` | `repr` and `str` of every kind of value, every kind of type, an error message and a rendered error, each in a writer too short for it |
 
-`//starlark/syntax:all_unit` runs the lexer's and the parser's tests as one program, for the coverage figure. Each package's `coverage_floor.txt` holds its
+`//starlark/syntax:all_unit` runs the lexer's and the parser's tests as one program, for the coverage figure, and `//starlark/eval:all_unit` runs the evaluator's. Every program an evaluator test runs is run again once for each allocation it makes, with that one refused (`eval/testkit.zig`). Each package's `coverage_floor.txt` holds its
 coverage.

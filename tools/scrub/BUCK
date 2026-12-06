@@ -206,6 +206,7 @@ scrub_test(
     "//site:scrub_files",
     "//starlark/cmd:scrub_files",
     "//starlark/conformance:scrub_files",
+    "//starlark/eval:scrub_files",
     "//starlark/syntax:scrub_files",
     "//starlark:scrub_files",
     "//third_party/aws-lc:scrub_files",

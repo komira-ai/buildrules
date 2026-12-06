@@ -147,7 +147,8 @@ pub const Manifest = struct {
     /// The runner of every language, of `[code]` and of every section: the key is the language, the value the binding.
     runners: []const Pair = &.{},
     api: ?Api = null,
-    /// The roots of `[examples]`: every file under one is listed by a doc_examples target (examples.zig).
+    /// The roots of `[examples]`: every file under one is listed by a doc_examples target (examples.zig), and a page may link to a file
+    /// under one (linkcheck.zig).
     examples: []const Text = &.{},
 };
 
