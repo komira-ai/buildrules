@@ -26,7 +26,7 @@
 //!     [[binding]] name, kind          both required
 //!     [code] timeout_secs (1 to 3600), runner = { <lang> = "<binding>" }, skip = { <lang> = "<reason>" }
 //!                                     a reason is one line of 8 to 160 characters                    skip-reason-bad
-//!     [examples] roots                relative paths (the example rule reports example-untested)
+//!     [examples] roots                relative paths (`docblocks examples` reports example-untested, examples.zig)
 //!     [api] protos, cli, [api.mcp] server_name and instructions, [api.excluded] "<Service>/<Method>" = "<reason>"
 //!                                     each proto a relative path                                     api-proto-missing
 //!
@@ -147,6 +147,8 @@ pub const Manifest = struct {
     /// The runner of every language, of `[code]` and of every section: the key is the language, the value the binding.
     runners: []const Pair = &.{},
     api: ?Api = null,
+    /// The roots of `[examples]`: every file under one is listed by a doc_examples target (examples.zig).
+    examples: []const Text = &.{},
 };
 
 fn eql(a: []const u8, b: []const u8) bool {
@@ -484,7 +486,7 @@ pub fn decode(f: *Found, file: []const u8, root: *const toml.Table) Allocator.Er
         } else if (eql(key, "code")) {
             if (try d.table(v, line, "", key)) |t| try decodeCode(d, t, &runners);
         } else if (eql(key, "examples")) {
-            if (try d.table(v, line, "", key)) |t| try decodeExamples(d, t);
+            if (try d.table(v, line, "", key)) |t| m.examples = try decodeExamples(d, t);
         } else if (eql(key, "api")) {
             if (try d.table(v, line, "", key)) |t| m.api = try decodeApi(d, t);
         } else {
@@ -649,14 +651,16 @@ fn decodeCode(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allocat
     }
 }
 
-fn decodeExamples(d: D, t: *const toml.Table) Allocator.Error!void {
+fn decodeExamples(d: D, t: *const toml.Table) Allocator.Error![]const Text {
+    var roots: []const Text = &.{};
     for (t.keys.items, t.values.items, t.lines.items) |key, v, line| {
         if (eql(key, "roots")) {
-            _ = try d.paths(v, line, "examples.", key, .@"type");
+            roots = try d.paths(v, line, "examples.", key, .@"type");
         } else {
             try d.unknown(line, "examples.", key);
         }
     }
+    return roots;
 }
 
 fn decodeApi(d: D, t: *const toml.Table) Allocator.Error!Api {

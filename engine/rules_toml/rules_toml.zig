@@ -6,12 +6,18 @@
 //!   refuses a read of a key the file does not declare; `configKeysDigest`, the digest of the declared keys and their values that a target
 //!   key includes.
 //! - load.zig: `load`, the text of the file to `Rules`, each malformed shape refused with a `Refusal` that names its file, line and key.
+//! - tree_digest.zig: `treeDigest`, the digest of the tree of an external cell, and `verifyTree`, which refuses a tree whose digest is not
+//!   the `sha256` the cell's entry pins.
 
 const std = @import("std");
 const loader = @import("load.zig");
+const tree_digest = @import("tree_digest.zig");
 const Allocator = std.mem.Allocator;
 
 pub const load = loader.load;
+pub const TreeFile = tree_digest.File;
+pub const treeDigest = tree_digest.treeDigest;
+pub const verifyTree = tree_digest.verifyTree;
 
 /// The class of a fault.
 pub const Class = enum {
@@ -42,6 +48,10 @@ pub const Class = enum {
     duplicate_name,
     /// A name that names nothing: an alias of no cell, an execution platform or a detector's platform not in [platforms].
     unknown_name,
+    /// The tree of an external cell holds a path that no line of its digest can name: a path with a newline or a backslash.
+    tree_path,
+    /// The tree of an external cell is not the tree its `sha256` pins: a file added, removed or changed.
+    tree_digest_mismatch,
 };
 
 pub const Refusal = struct {
@@ -77,9 +87,14 @@ pub const ExternalCell = struct {
     git: []const u8,
     /// 40 lowercase hexadecimal digits.
     commit: []const u8,
-    /// The SHA-256 of the unpacked tree of the commit: 64 lowercase hexadecimal digits.
+    /// The directory of the commit that is the cell, a path; empty for the root of the commit (no `subdir`, or `subdir = "."`).
+    subdir: []const u8 = "",
+    /// The digest (`treeDigest`) of the cell's tree, the commit unpacked and `subdir` of it: 64 lowercase hexadecimal digits.
     sha256: []const u8,
+    /// The line of the entry's table.
     line: u32,
+    /// The line of its `sha256`, where a refusal of the tree points.
+    sha256_line: u32,
 };
 
 /// An entry `name = "target"`: a cell alias (the target is a cell, an external cell or an alias), a platform or a toolchain (the target

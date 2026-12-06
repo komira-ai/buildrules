@@ -16,6 +16,7 @@ const tar = @import("tar.zig");
 const assets = @import("assets.zig");
 const binhdr = @import("binhdr");
 const debfile = @import("debs.zig");
+const docs = @import("docs.zig");
 const page = @import("page.zig");
 const scrub = @import("scrub_lib");
 
@@ -229,8 +230,8 @@ pub const CompleteOpts = struct {
     sha: []const u8,
 };
 
-/// True when the GitHub release of `o.tag` holds all fourteen files of a release (the archive, the three tarballs, the two .debs, SHA256SUMS and a bundle for each
-/// of those seven) with the digests this commit's build must produce, so a run for the commit has nothing left to build or publish. The expected digests are:
+/// True when the GitHub release of `o.tag` holds all the files of a release (the archive, the three tarballs, the two .debs, the docs files, SHA256SUMS and a bundle
+/// for each of those) with the digests this commit's build must produce, so a run for the commit has nothing left to build or publish. The expected digests are:
 /// the archive's, rebuilt here from the commit (`archive` is deterministic); SHA256SUMS's, the sha256 of the SHA256SUMS the release holds; the tarballs' and the
 /// .debs', the lines of that SHA256SUMS (the build is deterministic, which publish relies on when it refuses a different file). The comparison is
 /// `assets.publishPlan`, the one publish uses, and only `.nothing` counts: a release with one file missing, one digest different or one digest unreported is
@@ -249,13 +250,14 @@ pub fn releaseComplete(a: std.mem.Allocator, io: Io, o: CompleteOpts) !bool {
     if (downloaded.code != 0 or downloaded.stdout.len == 0) return false;
     const sums = downloaded.stdout;
 
-    // The seven files that SHA256SUMS or the digest of its own bytes vouches for, then the bundle of each.
+    // The files that SHA256SUMS or the digest of its own bytes vouches for, then the bundle of each.
     const n_cli = binhdr.targets.len;
-    var names: [n_cli + debfile.debs.len + 2][]const u8 = undefined;
+    var names: [n_cli + debfile.debs.len + docs.file_count + 2][]const u8 = undefined;
     var ours: [2 * names.len]assets.File = undefined;
     names[0] = built.name;
     for (binhdr.targets, 0..) |tg, i| names[1 + i] = try cliName(a, number, tg);
     for (debfile.debs, 0..) |d, i| names[1 + n_cli + i] = try debfile.name(a, number, d.arch);
+    for (try docs.expectedNames(a, number), 0..) |n, i| names[1 + n_cli + debfile.debs.len + i] = n;
     names[names.len - 1] = sums_name;
     const sums_hex = assets.sha256Hex(sums);
     for (names[0 .. names.len - 1], 0..) |n, i| {
@@ -514,7 +516,7 @@ pub const VerifyOpts = struct {
     dist: []const u8,
     archive_name: []const u8,
     archive: []const u8,
-    /// The SHA256SUMS of the source archive, the three command-line tarballs and the two .debs.
+    /// The SHA256SUMS of the source archive, the three command-line tarballs, the two .debs and the docs files.
     sums: []const u8,
     /// The workflow that signed the attestations, `.github/workflows/release.yml`.
     workflow: []const u8,
@@ -530,6 +532,10 @@ pub const VerifyOpts = struct {
     /// The two .debs of `dist` (`buildrules_<V>_<arch>.deb`), exactly as they are to be published, and the same two made again from the second build.
     debs: []const Blob = &.{},
     rebuilt_debs: []const Blob = &.{},
+    /// The docs files of `dist` (`buildrules-docs-*`, docs.zig: an executable for each docs tool and target, and the pins file), exactly as they are to be
+    /// published, and the same files made again from the second build.
+    docs: []const Blob = &.{},
+    rebuilt_docs: []const Blob = &.{},
     /// The dry run (the release workflow no longer asks for it: no pull request runs the pipeline): nothing is signed or attested there, so the signatures and attestations are not checked. Everything else is.
     dry: bool = false,
     cosign: []const u8 = "cosign",
@@ -574,11 +580,23 @@ pub fn verify(a: std.mem.Allocator, io: Io, o: VerifyOpts) !assets.Findings {
     }
     if (o.debs.len != want_debs.items.len) try assets.add(a, &f, "dist holds {d} .debs, not {d}", .{ o.debs.len, want_debs.items.len });
 
-    // 1. the archive, the tarballs and the .debs are the files SHA256SUMS lists, each once, in name order.
+    // 0c. and the docs files are the set of this version (an executable for each docs tool and target, and the pins file), once each, and nothing else.
+    const want_docs = try docs.expectedNames(a, number);
+    for (want_docs) |n| {
+        var count: usize = 0;
+        for (o.docs) |b| {
+            if (std.mem.eql(u8, b.name, n)) count += 1;
+        }
+        if (count != 1) try assets.add(a, &f, "dist holds {d} files named {s}, not one", .{ count, n });
+    }
+    if (o.docs.len != want_docs.len) try assets.add(a, &f, "dist holds {d} docs files, not {d}", .{ o.docs.len, want_docs.len });
+
+    // 1. the archive, the tarballs, the .debs and the docs files are the files SHA256SUMS lists, each once, in name order.
     var listed = std.ArrayList(Blob).empty;
     try listed.append(a, .{ .name = o.archive_name, .bytes = o.archive });
     try listed.appendSlice(a, o.tarballs);
     try listed.appendSlice(a, o.debs);
+    try listed.appendSlice(a, o.docs);
     assets.checkSumsFiles(o.sums, listed.items) catch |e| try assets.add(a, &f, "SHA256SUMS does not match the release files: {s}", .{@errorName(e)});
 
     // 2. the checkout is the commit being released (no tag exists yet: it is made after this).
@@ -591,6 +609,7 @@ pub fn verify(a: std.mem.Allocator, io: Io, o: VerifyOpts) !assets.Findings {
     try signed.append(a, o.archive_name);
     try signed.appendSlice(a, want_tarballs.items);
     try signed.appendSlice(a, want_debs.items);
+    try signed.appendSlice(a, want_docs);
     try signed.append(a, sums_name);
     if (!o.dry) {
         const signer = try std.fmt.allocPrint(a, "{s}/{s}", .{ o.repo, o.workflow });
@@ -662,6 +681,33 @@ pub fn verify(a: std.mem.Allocator, io: Io, o: VerifyOpts) !assets.Findings {
         }
     }
     if (o.rebuilt_debs.len != want_debs.items.len) try assets.add(a, &f, "the second build holds {d} .debs, not {d}", .{ o.rebuilt_debs.len, want_debs.items.len });
+    for (want_docs) |n| {
+        const shipped = blobNamed(o.docs, n) orelse continue;
+        const again = blobNamed(o.rebuilt_docs, n) orelse {
+            try assets.add(a, &f, "the second build holds no {s}: it cannot be compared", .{n});
+            continue;
+        };
+        if (!std.mem.eql(u8, shipped.bytes, again.bytes)) {
+            const was = assets.sha256Hex(shipped.bytes);
+            const now = assets.sha256Hex(again.bytes);
+            try assets.add(a, &f, "{s} does not reproduce: a second build from the commit gives sha256 {s}, the release has {s}", .{ n, &now, &was });
+        }
+    }
+    if (o.rebuilt_docs.len != want_docs.len) try assets.add(a, &f, "the second build holds {d} docs files, not {d}", .{ o.rebuilt_docs.len, want_docs.len });
+
+    // 5c. each docs executable has the file header of its target, and the pins file is the one these executables give.
+    for (want_docs) |n| {
+        const file = blobNamed(o.docs, n) orelse continue;
+        if (docs.headerProblem(n, file.bytes)) |why| try assets.add(a, &f, "{s} is not the executable of its target: {s}", .{ n, why });
+    }
+    if (blobNamed(o.docs, want_docs[want_docs.len - 1])) |pins| {
+        if (docs.pinsText(a, number, o.docs)) |want_pins| {
+            if (!std.mem.eql(u8, pins.bytes, want_pins)) try assets.add(a, &f, "{s} is not the pins of the docs executables of dist: it must be exactly the text `release package-docs` writes from them", .{pins.name});
+        } else |e| switch (e) {
+            error.OutOfMemory => return e,
+            else => try assets.add(a, &f, "{s} cannot be checked against the docs executables of dist: {s}", .{ pins.name, @errorName(e) }),
+        }
+    }
 
     // 5b. each .deb is the package of its version and architecture and holds the very program of the tarball of its target.
     for (debfile.debs) |d| {
@@ -752,15 +798,17 @@ pub const PublishOpts = struct {
     tarballs: []const Blob = &.{},
     /// The two .debs of `dist`.
     debs: []const Blob = &.{},
-    /// The `<file>.sigstore.json` of each of the seven files above (the archive, the three tarballs, the two .debs and SHA256SUMS).
+    /// The docs files of `dist` (docs.zig): an executable for each docs tool and target, and the pins file.
+    docs: []const Blob = &.{},
+    /// The `<file>.sigstore.json` of each of the files above (the archive, the three tarballs, the two .debs, the docs files and SHA256SUMS).
     bundles: []const Blob = &.{},
 };
 
 pub const PublishResult = enum { created, uploaded, unchanged };
 
-/// The files a release holds, in the order they are listed: the source archive, the three tarballs (target order), the two .debs (architecture order), SHA256SUMS,
-/// then the signature bundle of each of those seven. A tarball, a .deb or a bundle that is missing, empty or not expected is an error: a release is made of
-/// exactly these fourteen files.
+/// The files a release holds, in the order they are listed: the source archive, the three tarballs (target order), the two .debs (architecture order), the docs
+/// files (executables by tool, then target, then the pins file), SHA256SUMS, then the signature bundle of each of those. A tarball, a .deb, a docs file or a
+/// bundle that is missing, empty or not expected is an error: a release is made of exactly these files.
 fn releaseFiles(a: std.mem.Allocator, o: PublishOpts, number: []const u8) ![]Blob {
     var out = std.ArrayList(Blob).empty;
     try out.append(a, .{ .name = o.archive_name, .bytes = o.archive });
@@ -774,6 +822,9 @@ fn releaseFiles(a: std.mem.Allocator, o: PublishOpts, number: []const u8) ![]Blo
         try out.append(a, blobNamed(o.debs, n) orelse return error.MissingDeb);
     }
     if (o.debs.len != debfile.debs.len) return error.StrayDeb;
+    const want_docs = try docs.expectedNames(a, number);
+    for (want_docs) |n| try out.append(a, blobNamed(o.docs, n) orelse return error.MissingDocs);
+    if (o.docs.len != want_docs.len) return error.StrayDocs;
     try out.append(a, .{ .name = sums_name, .bytes = o.sums });
     const payload = out.items.len;
     // by index: appending to `out` moves its items
@@ -787,14 +838,15 @@ fn releaseFiles(a: std.mem.Allocator, o: PublishOpts, number: []const u8) ![]Blo
     return out.toOwnedSlice(a);
 }
 
-/// Creates the release of the tag with the archive, the three command-line tarballs, the two .debs, SHA256SUMS, a signature bundle for each of them and the notes, or adds
+/// Creates the release of the tag with the archive, the three command-line tarballs, the two .debs, the docs files, SHA256SUMS, a signature bundle for each of them and the notes, or adds
 /// the files an existing release lacks, or does nothing. A release that already holds a file with other bytes fails the job and changes nothing: no asset
 /// is replaced.
 pub fn publish(a: std.mem.Allocator, io: Io, o: PublishOpts) !PublishResult {
     const v = version.parseTag(o.tag) orelse return error.BadTag;
     const number = try version.numberText(a, v);
     const files = try releaseFiles(a, o, number);
-    const payload_files = 1 + binhdr.targets.len + debfile.debs.len;
+    const payload_files = 1 + binhdr.targets.len + debfile.debs.len + docs.file_count;
+    const docs_at = 1 + binhdr.targets.len + debfile.debs.len;
     try assets.checkSumsFiles(o.sums, files[0..payload_files]);
 
     const peeled = try must(io, a, &.{ "git", "-C", o.root, "rev-parse", "--verify", try std.fmt.allocPrint(a, "refs/tags/{s}^{{commit}}", .{o.tag}) });
@@ -846,7 +898,9 @@ pub fn publish(a: std.mem.Allocator, io: Io, o: PublishOpts) !PublishResult {
             var bins = std.ArrayList(assets.Binary).empty;
             for (files[1 .. 1 + binhdr.targets.len], ours[1 .. 1 + binhdr.targets.len]) |b, h| try bins.append(a, .{ .name = b.name, .sha256 = h.sha256 });
             var packages = std.ArrayList(assets.Binary).empty;
-            for (files[1 + binhdr.targets.len .. payload_files], ours[1 + binhdr.targets.len .. payload_files]) |b, h| try packages.append(a, .{ .name = b.name, .sha256 = h.sha256 });
+            for (files[1 + binhdr.targets.len .. docs_at], ours[1 + binhdr.targets.len .. docs_at]) |b, h| try packages.append(a, .{ .name = b.name, .sha256 = h.sha256 });
+            var docs_files = std.ArrayList(assets.Binary).empty;
+            for (files[docs_at .. payload_files - 1], ours[docs_at .. payload_files - 1]) |b, h| try docs_files.append(a, .{ .name = b.name, .sha256 = h.sha256 });
             const text = try assets.notes(a, .{
                 .number = number,
                 .tag = o.tag,
@@ -858,6 +912,8 @@ pub fn publish(a: std.mem.Allocator, io: Io, o: PublishOpts) !PublishResult {
                 .archive_sha256 = ours[0].sha256,
                 .binaries = bins.items,
                 .debs = packages.items,
+                .docs = docs_files.items,
+                .docs_pins = .{ .name = files[payload_files - 1].name, .sha256 = ours[payload_files - 1].sha256 },
             });
             try io.write(o.notes_path, text);
             var argv = std.ArrayList([]const u8).empty;
@@ -882,12 +938,14 @@ pub fn publish(a: std.mem.Allocator, io: Io, o: PublishOpts) !PublishResult {
 const t = std.testing;
 const debs_sample = @import("debs_test.zig");
 
-const sha_a = "a" ** 40;
+pub const sha_a = "a" ** 40;
 const sha_b = "b" ** 40;
 const sha_c = "c" ** 40;
 
+// The `pub` declarations of the test helpers below are for the tests of release.zig.
+
 /// A fake `Io`: the first rule whose needle occurs in the command line answers; a command no rule answers fails the test.
-const Fake = struct {
+pub const Fake = struct {
     a: std.mem.Allocator,
     rules: []const Rule,
     calls: std.ArrayList([]const u8) = .empty,
@@ -896,7 +954,7 @@ const Fake = struct {
     flaky_n: usize = 0,
     flaky_out: Out = .{ .code = 0, .stdout = "", .stderr = "" },
 
-    const Rule = struct { needle: []const u8, out: Out = .{ .code = 0, .stdout = "", .stderr = "" } };
+    pub const Rule = struct { needle: []const u8, out: Out = .{ .code = 0, .stdout = "", .stderr = "" } };
 
     fn run(ctx: *anyopaque, a: std.mem.Allocator, argv: []const []const u8) anyerror!Out {
         const self: *Fake = @ptrCast(@alignCast(ctx));
@@ -918,11 +976,11 @@ const Fake = struct {
         try self.files.append(self.a, try std.fmt.allocPrint(self.a, "{s}\n{s}", .{ path, bytes }));
     }
 
-    fn io(self: *Fake) Io {
+    pub fn io(self: *Fake) Io {
         return .{ .ctx = self, .run_fn = run, .write_fn = write };
     }
 
-    fn count(self: *const Fake, needle: []const u8) usize {
+    pub fn count(self: *const Fake, needle: []const u8) usize {
         var n: usize = 0;
         for (self.calls.items) |c| {
             if (std.mem.indexOf(u8, c, needle) != null) n += 1;
@@ -931,7 +989,7 @@ const Fake = struct {
     }
 };
 
-fn ok(stdout: []const u8) Out {
+pub fn ok(stdout: []const u8) Out {
     return .{ .code = 0, .stdout = stdout, .stderr = "" };
 }
 
@@ -1276,7 +1334,7 @@ fn withDigest(a: std.mem.Allocator, listed: []const Listed, i: usize, digest: ?[
     return copy;
 }
 
-test "plan: a release that holds all fourteen files with the digests of its SHA256SUMS is complete, and nothing is changed" {
+test "plan: a release that holds every file with the digests of its SHA256SUMS is complete, and nothing is changed" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1296,11 +1354,11 @@ test "plan: a release that lacks a file, holds another digest or reports none is
     const c = try publishCase(a);
     const all = try allListed(a, c);
     var wrongly: usize = 0;
-    // any one of the fourteen files missing, and a run that died after the first four uploads
+    // any one of the files missing, and a run that died after the first four uploads
     for (0..all.len) |i| wrongly += @intFromBool(completeWith(a, without(a, all, i), c.r.sums));
     wrongly += @intFromBool(completeWith(a, all[0..4], c.r.sums));
     wrongly += @intFromBool(completeWith(a, &.{}, c.r.sums));
-    // each of the seven files held with other bytes than the commit builds (the archive) or the release's SHA256SUMS lists (the others, SHA256SUMS itself against its own bytes)
+    // each of the files held with other bytes than the commit builds (the archive) or the release's SHA256SUMS lists (the others, SHA256SUMS itself against its own bytes)
     for (all, 0..) |l, i| {
         if (!std.mem.endsWith(u8, l.name, assets.bundle_suffix)) wrongly += @intFromBool(completeWith(a, withDigest(a, all, i, "0" ** 64), c.r.sums));
     }
@@ -1314,9 +1372,16 @@ test "plan: a release that lacks a file, holds another digest or reports none is
     const archive_hex = assets.sha256Hex(c.r.b.archive);
     const other_sums = std.mem.replaceOwned(u8, a, c.r.sums, &archive_hex, "f" ** 64) catch @panic("out of memory");
     wrongly += @intFromBool(std.mem.eql(u8, other_sums, c.r.sums));
-    wrongly += @intFromBool(completeWith(a, withDigest(a, withDigest(a, all, 0, "f" ** 64), 6, &assets.sha256Hex(other_sums)), other_sums));
+    const sums_at = 6 + docs.file_count; // the place of SHA256SUMS among the files held, after the archive, the tarballs, the .debs and the docs files
+    wrongly += @intFromBool(completeWith(a, withDigest(a, withDigest(a, all, 0, "f" ** 64), sums_at, &assets.sha256Hex(other_sums)), other_sums));
+    // a SHA256SUMS that lists no line for a docs file (it is the one the release holds, so its own digest is right) is not complete
+    for (c.r.docs) |d| {
+        const cut = std.mem.replaceOwned(u8, a, c.r.sums, try std.fmt.allocPrint(a, "{s}  {s}\n", .{ &assets.sha256Hex(d.bytes), d.name }), "") catch @panic("out of memory");
+        wrongly += @intFromBool(std.mem.eql(u8, cut, c.r.sums));
+        wrongly += @intFromBool(completeWith(a, withDigest(a, all, sums_at, &assets.sha256Hex(cut)), cut));
+    }
     // a bundle held with other bytes is the same file signed again: the release stays complete
-    try t.expect(wrongly == 0 and completeWith(a, withDigest(a, all, 7, "1" ** 64), c.r.sums));
+    try t.expect(wrongly == 0 and completeWith(a, withDigest(a, all, sums_at + 1, "1" ** 64), c.r.sums));
 }
 
 test "plan: no release, no answer from GitHub or a git that fails is not complete, and the plan still goes on" {
@@ -1452,7 +1517,7 @@ test "plan --dry: the next version for any commit, read-only, whatever the freez
     try t.expectEqualStrings("", first.previous);
 }
 
-const sample_tar_entries = [_]tar.Entry{
+pub const sample_tar_entries = [_]tar.Entry{
     .{ .name = "buildrules-0.0.1/", .kind = .dir, .data = "" },
     .{ .name = "buildrules-0.0.1/BUCK", .kind = .file, .data = "load(\"x\")\n" },
     .{ .name = "buildrules-0.0.1/rules/zig.bzl", .kind = .file, .data = "def f(): pass\n" },
@@ -1496,7 +1561,7 @@ test "the archive command takes only a release tag" {
 }
 
 const cli_path = "cli/buildrules";
-const cli_program = "the linux-x86_64 program";
+pub const cli_program = "the linux-x86_64 program";
 
 /// The three command-line tarballs of release `number`: each holds `buildrules-cli-<number>-<target>/{buildrules,LICENSE}`, the program being `cli_program`
 /// for linux-x86_64 and the target's own name for the others.
@@ -1525,24 +1590,69 @@ fn cliDebs(a: std.mem.Allocator, number: []const u8) ![]Blob {
     return out.items;
 }
 
-/// A release's files: the source archive (built through a fake git), the three tarballs, the two .debs and the SHA256SUMS of those six.
-const Release = struct { b: Built, tarballs: []Blob, debs: []Blob, sums: []const u8 };
+/// A correct executable of `target` (the file header binhdr.zig requires of it) ending in `tail`.
+pub fn exeOf(a: std.mem.Allocator, target: []const u8, tail: []const u8) ![]u8 {
+    if (std.mem.eql(u8, target, "macos-arm64")) {
+        var m = [_]u8{0} ** 64;
+        @memcpy(m[0..4], "\xcf\xfa\xed\xfe");
+        std.mem.writeInt(u32, m[4..8], 0x0100000c, .little);
+        std.mem.writeInt(u32, m[12..16], 2, .little);
+        return std.mem.concat(a, u8, &.{ &m, tail });
+    }
+    var b = [_]u8{0} ** (64 + 56);
+    @memcpy(b[0..4], "\x7fELF");
+    b[4] = 2;
+    b[5] = 1;
+    std.mem.writeInt(u16, b[16..18], 2, .little);
+    std.mem.writeInt(u16, b[18..20], if (std.mem.eql(u8, target, "linux-x86_64")) 62 else 183, .little);
+    std.mem.writeInt(u64, b[32..40], 64, .little);
+    std.mem.writeInt(u16, b[54..56], 56, .little);
+    std.mem.writeInt(u16, b[56..58], 1, .little);
+    std.mem.writeInt(u32, b[64..68], 1, .little);
+    return std.mem.concat(a, u8, &.{ &b, tail });
+}
 
-fn releaseOf(a: std.mem.Allocator, tar_bytes: []const u8, tag: []const u8, number: []const u8) !Release {
+/// The docs set of release `number`: an executable for each docs tool and target, in the order of `docs.expectedNames` (each of its target's header, its own
+/// name as the rest), and the pins file of those executables.
+fn docsFiles(a: std.mem.Allocator, number: []const u8) ![]Blob {
+    var out = std.ArrayList(Blob).empty;
+    for (docs.tools) |tool| {
+        for (binhdr.targets) |tg| {
+            const n = try docs.exeName(a, tool, number, tg);
+            try out.append(a, .{ .name = n, .bytes = try exeOf(a, tg, n) });
+        }
+    }
+    try out.append(a, .{ .name = try docs.pinsName(a, number), .bytes = try docs.pinsText(a, number, out.items) });
+    return out.items;
+}
+
+/// `docs_files` with the pins file made again from its executables (after a test changed one).
+fn withPins(a: std.mem.Allocator, number: []const u8, docs_files: []const Blob) ![]Blob {
+    const out = try a.dupe(Blob, docs_files);
+    out[out.len - 1].bytes = try docs.pinsText(a, number, out[0 .. out.len - 1]);
+    return out;
+}
+
+/// The SHA256SUMS of the release files given in four parts.
+fn sumsOf(a: std.mem.Allocator, archive_blob: Blob, tarballs: []const Blob, package_files: []const Blob, docs_files: []const Blob) ![]u8 {
+    return assets.formatSumsFiles(a, try std.mem.concat(a, Blob, &.{ &.{archive_blob}, tarballs, package_files, docs_files }));
+}
+
+/// A release's files: the source archive (built through a fake git), the three tarballs, the two .debs, the docs files and the SHA256SUMS of those.
+pub const Release = struct { b: Built, tarballs: []Blob, debs: []Blob, docs: []Blob, sums: []const u8 };
+
+pub fn releaseOf(a: std.mem.Allocator, tar_bytes: []const u8, tag: []const u8, number: []const u8) !Release {
     const rules = [_]Fake.Rule{.{ .needle = " archive ", .out = ok(tar_bytes) }};
     var fake = Fake{ .a = a, .rules = &rules };
     const b = try archive(a, fake.io(), "/w", tag, sha_a);
     const tarballs = try cliTarballs(a, number);
     const package_files = try cliDebs(a, number);
-    var listed = std.ArrayList(Blob).empty;
-    try listed.append(a, .{ .name = b.name, .bytes = b.archive });
-    try listed.appendSlice(a, tarballs);
-    try listed.appendSlice(a, package_files);
-    return .{ .b = b, .tarballs = tarballs, .debs = package_files, .sums = try assets.formatSumsFiles(a, listed.items) };
+    const docs_files = try docsFiles(a, number);
+    return .{ .b = b, .tarballs = tarballs, .debs = package_files, .docs = docs_files, .sums = try sumsOf(a, .{ .name = b.name, .bytes = b.archive }, tarballs, package_files, docs_files) };
 }
 
 /// What `git`, `gh` and `cosign` answer to verify: `cosign` answers `cosign_says`.
-fn verifyRules(tar_bytes: []const u8, tree: []const u8, attest: Out, kind: []const u8, peeled: []const u8) [7]Fake.Rule {
+pub fn verifyRules(tar_bytes: []const u8, tree: []const u8, attest: Out, kind: []const u8, peeled: []const u8) [7]Fake.Rule {
     return verifyRulesCli(tar_bytes, tree, attest, kind, peeled, ok("buildrules 0.0.1\n"));
 }
 
@@ -1573,8 +1683,8 @@ fn expectClean(f: assets.Findings) !void {
     try t.expectEqual(@as(usize, 0), f.items.len);
 }
 
-const tree_ok = "BUCK\x00rules/zig.bzl\x00";
-const peeled_a = sha_a ++ "\n";
+pub const tree_ok = "BUCK\x00rules/zig.bzl\x00";
+pub const peeled_a = sha_a ++ "\n";
 
 /// The options of a correct verify of `r`: the second build is the first.
 fn opts(r: Release) VerifyOpts {
@@ -1594,6 +1704,8 @@ fn opts(r: Release) VerifyOpts {
         .rebuilt = r.tarballs,
         .debs = r.debs,
         .rebuilt_debs = r.debs,
+        .docs = r.docs,
+        .rebuilt_docs = r.docs,
     };
 }
 
@@ -1606,14 +1718,16 @@ test "verify: a correct release has no finding, and every check was made on ever
     var fake = Fake{ .a = a, .rules = &rules };
     const r = try releaseOf(a, tar_bytes, "v0.0.1", "0.0.1");
     try expectClean(try verify(a, fake.io(), opts(r)));
-    // all seven files are attested, pinned to the workflow, the commit twice (signer and source) and main
-    try t.expectEqual(@as(usize, 7), fake.count("gh attestation verify dist/"));
+    // all the files are attested, pinned to the workflow, the commit twice (signer and source) and main
+    try t.expectEqual(@as(usize, 7 + docs.file_count), fake.count("gh attestation verify dist/"));
     try t.expectEqual(@as(usize, 1), fake.count("verify dist/buildrules-0.0.1.tar.gz --repo o/n --signer-workflow o/n/.github/workflows/release.yml --signer-digest " ++ sha_a ++ " --source-digest " ++ sha_a ++ " --source-ref refs/heads/main --deny-self-hosted-runners"));
     try t.expectEqual(@as(usize, 1), fake.count("verify dist/SHA256SUMS "));
     for (binhdr.targets) |tg| try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "verify dist/buildrules-cli-0.0.1-{s}.tar.gz ", .{tg})));
     for (debfile.debs) |d| try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "verify dist/buildrules_0.0.1_{s}.deb ", .{d.arch})));
-    // and signed: cosign checks each of the seven against the workflow's identity, the commit, the trigger and the repository
-    try t.expectEqual(@as(usize, 7), fake.count("cosign verify-blob --bundle dist/"));
+    for (r.docs) |d| try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "verify dist/{s} ", .{d.name})));
+    // and signed: cosign checks each of them against the workflow's identity, the commit, the trigger and the repository
+    try t.expectEqual(@as(usize, 7 + docs.file_count), fake.count("cosign verify-blob --bundle dist/"));
+    for (r.docs) |d| try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "cosign verify-blob --bundle dist/{s}.sigstore.json --certificate-identity https://github.com/o/n/.github/workflows/release.yml@refs/heads/main ", .{d.name})));
     for (debfile.debs) |d| try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "cosign verify-blob --bundle dist/buildrules_0.0.1_{s}.deb.sigstore.json --certificate-identity https://github.com/o/n/.github/workflows/release.yml@refs/heads/main ", .{d.arch})));
     try t.expectEqual(@as(usize, 1), fake.count("cosign verify-blob --bundle dist/buildrules-0.0.1.tar.gz.sigstore.json --certificate-identity https://github.com/o/n/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-sha " ++ sha_a ++ " --certificate-github-workflow-trigger push --certificate-github-workflow-repository o/n dist/buildrules-0.0.1.tar.gz"));
     try t.expectEqual(@as(usize, 1), fake.count("--bundle dist/SHA256SUMS.sigstore.json "));
@@ -1735,7 +1849,7 @@ test "verify --dry checks everything but the signatures and attestations, which 
     for (real.items) |m| {
         if (std.mem.indexOf(u8, m, "does not verify") != null) n += 1;
     }
-    try t.expectEqual(@as(usize, 7), n);
+    try t.expectEqual(@as(usize, 7 + docs.file_count), n);
 }
 
 test "verify defect: each defect is a finding" {
@@ -1748,7 +1862,7 @@ test "verify defect: each defect is a finding" {
 
     // SHA256SUMS: another digest for the archive or a tarball, another name, a missing line, a line twice, the one-line file of the old releases
     var o = opts(r);
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = r.b.name, .bytes = "other bytes" }, r.tarballs[0], r.tarballs[1], r.tarballs[2], r.debs[0], r.debs[1] });
+    o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = "other bytes" }, &.{ r.tarballs[0], r.tarballs[1], r.tarballs[2] }, &.{ r.debs[0], r.debs[1] }, r.docs);
     var fake = Fake{ .a = a, .rules = &good };
     try expectFinding(try verify(a, fake.io(), o), "SHA256SUMS does not match the release files: WrongDigest");
     o = opts(r);
@@ -1772,7 +1886,7 @@ test "verify defect: each defect is a finding" {
     fake = Fake{ .a = a, .rules = &other };
     try expectFinding(try verify(a, fake.io(), opts(r)), "the checkout is not commit " ++ sha_a);
 
-    // an attestation does not verify: each of the seven files is checked
+    // an attestation does not verify: each of the files is checked
     const bad_attest = verifyRules(tar_bytes, tree_ok, fail(1, "no matching attestations"), "tag\n", peeled_a);
     fake = Fake{ .a = a, .rules = &bad_attest };
     const f_att = try verify(a, fake.io(), opts(r));
@@ -1780,6 +1894,7 @@ test "verify defect: each defect is a finding" {
     try expectFinding(f_att, "attestation of SHA256SUMS does not verify");
     for (binhdr.targets) |tg| try expectFinding(f_att, try std.fmt.allocPrint(a, "attestation of buildrules-cli-0.0.1-{s}.tar.gz does not verify", .{tg}));
     for (debfile.debs) |d| try expectFinding(f_att, try std.fmt.allocPrint(a, "attestation of buildrules_0.0.1_{s}.deb does not verify", .{d.arch}));
+    for (r.docs) |d| try expectFinding(f_att, try std.fmt.allocPrint(a, "attestation of {s} does not verify", .{d.name}));
 
     // a signature does not verify (a bundle of another identity, another commit, or none)
     var bad_sig = good;
@@ -1790,6 +1905,7 @@ test "verify defect: each defect is a finding" {
     try expectFinding(f_sig, "the signature of SHA256SUMS does not verify");
     try expectFinding(f_sig, "the signature of buildrules-cli-0.0.1-linux-aarch64.tar.gz does not verify");
     try expectFinding(f_sig, "the signature of buildrules_0.0.1_arm64.deb does not verify");
+    for (r.docs) |d| try expectFinding(f_sig, try std.fmt.allocPrint(a, "the signature of {s} does not verify", .{d.name}));
 
     // the source archive is not what the commit builds (another tar, so other bytes)
     const tar2 = try tar.build(a, sample_tar_entries[0..2]);
@@ -1817,7 +1933,7 @@ test "verify defect: each defect is a finding" {
     // not a gzip file
     o = opts(r);
     o.archive = "not gzip at all";
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = r.b.name, .bytes = o.archive }, r.tarballs[0], r.tarballs[1], r.tarballs[2], r.debs[0], r.debs[1] });
+    o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = o.archive }, &.{ r.tarballs[0], r.tarballs[1], r.tarballs[2] }, &.{ r.debs[0], r.debs[1] }, r.docs);
     fake = Fake{ .a = a, .rules = &good };
     try expectFinding(try verify(a, fake.io(), o), "not a gzip file");
 
@@ -1903,7 +2019,7 @@ test "verify: the program that printed the version is the very file the linux-x8
     o = opts(r);
     o.tarballs = tb;
     o.rebuilt = tb;
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = r.b.name, .bytes = r.b.archive }, tb[0], tb[1], tb[2], r.debs[0], r.debs[1] });
+    o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, &.{ tb[0], tb[1], tb[2] }, &.{ r.debs[0], r.debs[1] }, r.docs);
     try expectFinding(try verify(a, fake.io(), o), "holds no readable `buildrules`: NoBinaryInTarball");
 }
 
@@ -1958,7 +2074,7 @@ test "verify: the .debs are the two of this version, once each, reproduce, and h
     o = opts(r);
     o.debs = other;
     o.rebuilt_debs = other;
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs[0], r.tarballs[1], r.tarballs[2], other[0], other[1] });
+    o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, &.{ r.tarballs[0], r.tarballs[1], r.tarballs[2] }, &.{ other[0], other[1] }, r.docs);
     const f_other = try verify(a, fake.io(), o);
     try expectFinding(f_other, "buildrules_0.0.1_amd64.deb is not the package of the `buildrules` inside buildrules-cli-0.0.1-linux-x86_64.tar.gz: WrongBinary");
     try t.expectEqual(@as(usize, 1), f_other.items.len);
@@ -1968,7 +2084,7 @@ test "verify: the .debs are the two of this version, once each, reproduce, and h
     o = opts(r);
     o.debs = mislabelled;
     o.rebuilt_debs = mislabelled;
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs[0], r.tarballs[1], r.tarballs[2], mislabelled[0], mislabelled[1] });
+    o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, &.{ r.tarballs[0], r.tarballs[1], r.tarballs[2] }, &.{ mislabelled[0], mislabelled[1] }, r.docs);
     try expectFinding(try verify(a, fake.io(), o), "buildrules_0.0.1_arm64.deb is not the package of the `buildrules` inside buildrules-cli-0.0.1-linux-aarch64.tar.gz: WrongControl");
     // a file named like a .deb that is not one
     var junk = try a.dupe(Blob, r.debs);
@@ -1976,7 +2092,7 @@ test "verify: the .debs are the two of this version, once each, reproduce, and h
     o = opts(r);
     o.debs = junk;
     o.rebuilt_debs = junk;
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs[0], r.tarballs[1], r.tarballs[2], junk[0], junk[1] });
+    o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, &.{ r.tarballs[0], r.tarballs[1], r.tarballs[2] }, &.{ junk[0], junk[1] }, r.docs);
     try expectFinding(try verify(a, fake.io(), o), "is not the package of the `buildrules` inside buildrules-cli-0.0.1-linux-x86_64.tar.gz: NotADeb");
     // a tarball with no readable program: named once for the tarball, and the .deb is skipped, not blamed
     const empty_tar = try gz.gzip(a, try tar.build(a, &.{.{ .name = "buildrules-cli-0.0.1-linux-aarch64/LICENSE", .kind = .file, .data = "l" }}));
@@ -1985,10 +2101,148 @@ test "verify: the .debs are the two of this version, once each, reproduce, and h
     o = opts(r);
     o.tarballs = tb;
     o.rebuilt = tb;
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = r.b.name, .bytes = r.b.archive }, tb[0], tb[1], tb[2], r.debs[0], r.debs[1] });
+    o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, &.{ tb[0], tb[1], tb[2] }, &.{ r.debs[0], r.debs[1] }, r.docs);
     const f_empty = try verify(a, fake.io(), o);
     try expectFinding(f_empty, "buildrules-cli-0.0.1-linux-aarch64.tar.gz holds no readable `buildrules`: NoBinaryInTarball");
     try t.expectEqual(@as(usize, 1), f_empty.items.len);
+}
+
+test "verify: the docs files are the set of this version, once each, reproduce, and are listed, attested and signed like the rest" {
+    // The defects: a release without one of its docs files, with last release's, or with a docs file the second build does not give.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tar_bytes = try tar.build(a, &sample_tar_entries);
+    const good = verifyRules(tar_bytes, tree_ok, ok(""), "tag\n", peeled_a);
+    var fake = Fake{ .a = a, .rules = &good };
+    const r = try releaseOf(a, tar_bytes, "v0.0.1", "0.0.1");
+    try expectClean(try verify(a, fake.io(), opts(r)));
+
+    // a second build that differs in one docs file: named, with both digests, and nothing else
+    for (r.docs, 0..) |d, i| {
+        const rebuilt = try a.dupe(Blob, r.docs);
+        rebuilt[i].bytes = "bytes of a build that is not reproducible";
+        var o = opts(r);
+        o.rebuilt_docs = rebuilt;
+        const f = try verify(a, fake.io(), o);
+        try expectFinding(f, try std.fmt.allocPrint(a, "{s} does not reproduce: a second build from the commit gives sha256 ", .{d.name}));
+        try t.expectEqual(@as(usize, 1), f.items.len);
+    }
+    // a second build with a docs file missing, or with a stray one
+    var o = opts(r);
+    o.rebuilt_docs = r.docs[1..];
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "the second build holds no {s}: it cannot be compared", .{r.docs[0].name}));
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "the second build holds {d} docs files, not {d}", .{ r.docs.len - 1, r.docs.len }));
+    o = opts(r);
+    o.rebuilt_docs = try std.mem.concat(a, Blob, &.{ r.docs, &.{.{ .name = "buildrules-docs-extra", .bytes = "x" }} });
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "the second build holds {d} docs files, not {d}", .{ r.docs.len + 1, r.docs.len }));
+
+    // dist: a docs file missing (SHA256SUMS lists a file dist does not hold), one twice, a stray one, the whole set of another version, no docs file at all
+    for (r.docs, 0..) |d, i| {
+        o = opts(r);
+        o.docs = try std.mem.concat(a, Blob, &.{ r.docs[0..i], r.docs[i + 1 ..] });
+        const f = try verify(a, fake.io(), o);
+        try expectFinding(f, try std.fmt.allocPrint(a, "dist holds 0 files named {s}, not one", .{d.name}));
+        try expectFinding(f, try std.fmt.allocPrint(a, "dist holds {d} docs files, not {d}", .{ r.docs.len - 1, r.docs.len }));
+        try expectFinding(f, "SHA256SUMS does not match the release files: WrongName");
+    }
+    o = opts(r);
+    o.docs = try std.mem.concat(a, Blob, &.{ r.docs, r.docs[0..1] });
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "dist holds 2 files named {s}, not one", .{r.docs[0].name}));
+    o = opts(r);
+    o.docs = try std.mem.concat(a, Blob, &.{ r.docs, &.{.{ .name = "buildrules-docs-extra", .bytes = "x" }} });
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "dist holds {d} docs files, not {d}", .{ r.docs.len + 1, r.docs.len }));
+    const old = try docsFiles(a, "0.0.0");
+    o = opts(r);
+    o.docs = old;
+    o.rebuilt_docs = old;
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "dist holds 0 files named {s}, not one", .{r.docs[0].name}));
+    o = opts(r);
+    o.docs = &.{};
+    o.rebuilt_docs = &.{};
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "dist holds 0 docs files, not {d}", .{r.docs.len}));
+
+    // a docs file that SHA256SUMS lists with another digest
+    const changed = try a.dupe(Blob, r.docs);
+    changed[1].bytes = "changed after the sums were written";
+    o = opts(r);
+    o.docs = changed;
+    o.rebuilt_docs = changed;
+    try expectFinding(try verify(a, fake.io(), o), "SHA256SUMS does not match the release files: WrongDigest");
+}
+
+test "verify: each docs executable has the header of its target, and the pins file is the one its executables give" {
+    // The defects: the arm64 program shipped under the x86_64 name, a script, and a pins file that pins other files than the release holds.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tar_bytes = try tar.build(a, &sample_tar_entries);
+    const good = verifyRules(tar_bytes, tree_ok, ok(""), "tag\n", peeled_a);
+    var fake = Fake{ .a = a, .rules = &good };
+    const r = try releaseOf(a, tar_bytes, "v0.0.1", "0.0.1");
+    const exes = r.docs.len - 1;
+    for (0..exes) |i| {
+        // the executable of another target, a dynamic ELF, a script and nothing: the second build, the pins and the sums all agree with it, so only the header is wrong
+        const target = docs.parse(r.docs[i].name).?.exe.target;
+        const wrong_ones = [_][]const u8{
+            try exeOf(a, if (std.mem.eql(u8, target, "macos-arm64")) "linux-x86_64" else "macos-arm64", "x"),
+            "echo a line of text and not an executable of any target at all, however long the line is, a script in all but its first line\n",
+            "",
+        };
+        for (wrong_ones) |bytes| {
+            const swapped = try a.dupe(Blob, r.docs);
+            swapped[i].bytes = bytes;
+            const set = try withPins(a, "0.0.1", swapped);
+            var o = opts(r);
+            o.docs = set;
+            o.rebuilt_docs = set;
+            o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs, r.debs, set);
+            const f = try verify(a, fake.io(), o);
+            try expectFinding(f, try std.fmt.allocPrint(a, "{s} is not the executable of its target: ", .{r.docs[i].name}));
+            try t.expectEqual(@as(usize, 1), f.items.len);
+        }
+    }
+    // a pins file that is not the text of the executables: a comment added, the final newline cut, another version's, the empty file
+    const pins_i = r.docs.len - 1;
+    const cases = [_][]const u8{
+        try std.mem.concat(a, u8, &.{ r.docs[pins_i].bytes, "# a comment nobody wrote\n" }),
+        r.docs[pins_i].bytes[0 .. r.docs[pins_i].bytes.len - 1],
+        try std.mem.replaceOwned(u8, a, r.docs[pins_i].bytes, "0.0.1", "0.0.2"),
+        "",
+    };
+    for (cases) |bad| {
+        const set = try a.dupe(Blob, r.docs);
+        set[pins_i].bytes = bad;
+        var o = opts(r);
+        o.docs = set;
+        o.rebuilt_docs = set;
+        o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs, r.debs, set);
+        const f = try verify(a, fake.io(), o);
+        try expectFinding(f, try std.fmt.allocPrint(a, "{s} is not the pins of the docs executables of dist", .{r.docs[pins_i].name}));
+        try t.expectEqual(@as(usize, 1), f.items.len);
+    }
+    // an executable changed and the pins file left as it was: the pins no longer match
+    for (0..exes) |i| {
+        const set = try a.dupe(Blob, r.docs);
+        set[i].bytes = try std.mem.concat(a, u8, &.{ r.docs[i].bytes, "more" });
+        var o = opts(r);
+        o.docs = set;
+        o.rebuilt_docs = set;
+        o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs, r.debs, set);
+        const f = try verify(a, fake.io(), o);
+        try expectFinding(f, "is not the pins of the docs executables of dist");
+        try t.expectEqual(@as(usize, 1), f.items.len);
+    }
+    // an executable missing: the pins file cannot be checked, and the missing file is named too
+    var o = opts(r);
+    o.docs = r.docs[1..];
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "{s} cannot be checked against the docs executables of dist: MissingDocsFile", .{r.docs[pins_i].name}));
+    // no pins file: named by the count, and there is nothing to compare
+    o = opts(r);
+    o.docs = r.docs[0..pins_i];
+    const f_none = try verify(a, fake.io(), o);
+    try expectFinding(f_none, try std.fmt.allocPrint(a, "dist holds 0 files named {s}, not one", .{r.docs[pins_i].name}));
+    for (f_none.items) |m| try t.expect(std.mem.indexOf(u8, m, "is not the pins") == null);
 }
 
 test "verify runs the scrub on the archive's contents" {
@@ -2018,11 +2272,12 @@ const Case = struct { r: Release, o: PublishOpts, bundles: []Blob };
 fn publishCase(a: std.mem.Allocator) !Case {
     const tar_bytes = try tar.build(a, &sample_tar_entries);
     const r = try releaseOf(a, tar_bytes, "v0.0.2", "0.0.2");
-    // the seven files, in order, and a bundle for each
+    // the files, in order, and a bundle for each
     var names = std.ArrayList([]const u8).empty;
     try names.append(a, r.b.name);
     for (r.tarballs) |tb| try names.append(a, tb.name);
     for (r.debs) |d| try names.append(a, d.name);
+    for (r.docs) |d| try names.append(a, d.name);
     try names.append(a, sums_name);
     var bundles = std.ArrayList(Blob).empty;
     for (names.items) |n| try bundles.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}.sigstore.json", .{n}), .bytes = try std.fmt.allocPrint(a, "{{\"bundle\": \"{s}\"}}", .{n}) });
@@ -2039,17 +2294,35 @@ fn publishCase(a: std.mem.Allocator) !Case {
         .notes_path = "dist/notes.md",
         .tarballs = r.tarballs,
         .debs = r.debs,
+        .docs = r.docs,
         .bundles = bundles.items,
     } };
 }
 
-/// The fourteen paths `gh release create` is given, in order.
-const fourteen = "dist/buildrules-0.0.2.tar.gz dist/buildrules-cli-0.0.2-linux-x86_64.tar.gz dist/buildrules-cli-0.0.2-linux-aarch64.tar.gz dist/buildrules-cli-0.0.2-macos-arm64.tar.gz " ++
-    "dist/buildrules_0.0.2_amd64.deb dist/buildrules_0.0.2_arm64.deb dist/SHA256SUMS " ++
-    "dist/buildrules-0.0.2.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-linux-x86_64.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-linux-aarch64.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-macos-arm64.tar.gz.sigstore.json " ++
-    "dist/buildrules_0.0.2_amd64.deb.sigstore.json dist/buildrules_0.0.2_arm64.deb.sigstore.json dist/SHA256SUMS.sigstore.json";
+/// The paths `gh release create` is given, in order: the archive, the three tarballs, the two .debs, the docs files (the executables by tool and target, then
+/// the pins file) and SHA256SUMS, then the bundle of each of them. The docs names are the ones docs.zig spells for the version.
+fn createdPaths(a: std.mem.Allocator) ![]const u8 {
+    const before_docs = "dist/buildrules-0.0.2.tar.gz dist/buildrules-cli-0.0.2-linux-x86_64.tar.gz dist/buildrules-cli-0.0.2-linux-aarch64.tar.gz dist/buildrules-cli-0.0.2-macos-arm64.tar.gz " ++
+        "dist/buildrules_0.0.2_amd64.deb dist/buildrules_0.0.2_arm64.deb";
+    const bundles_before_docs = "dist/buildrules-0.0.2.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-linux-x86_64.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-linux-aarch64.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-macos-arm64.tar.gz.sigstore.json " ++
+        "dist/buildrules_0.0.2_amd64.deb.sigstore.json dist/buildrules_0.0.2_arm64.deb.sigstore.json";
+    var out = std.ArrayList(u8).empty;
+    try out.appendSlice(a, before_docs);
+    for (try docs.expectedNames(a, "0.0.2")) |n| try out.print(a, " dist/{s}", .{n});
+    try out.appendSlice(a, " dist/SHA256SUMS " ++ bundles_before_docs);
+    for (try docs.expectedNames(a, "0.0.2")) |n| try out.print(a, " dist/{s}.sigstore.json", .{n});
+    try out.appendSlice(a, " dist/SHA256SUMS.sigstore.json");
+    return out.items;
+}
 
-test "publish: with no release yet, one is created with all fourteen files, the notes and a verified tag" {
+/// `dist/<name>` for each of `listed`, joined by spaces: the argv of `gh release upload` for the files a release lacks.
+fn uploadPaths(a: std.mem.Allocator, listed: []const Listed) ![]const u8 {
+    var out = std.ArrayList(u8).empty;
+    for (listed, 0..) |l, i| try out.print(a, "{s}dist/{s}", .{ if (i == 0) "" else " ", l.name });
+    return out.items;
+}
+
+test "publish: with no release yet, one is created with all its files, the notes and a verified tag" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2062,7 +2335,7 @@ test "publish: with no release yet, one is created with all fourteen files, the 
         .{ .needle = "release create" },
     } };
     try t.expectEqual(PublishResult.created, try publish(a, fake.io(), c.o));
-    try t.expectEqual(@as(usize, 1), fake.count("gh release create v0.0.2 " ++ fourteen ++ " --repo o/n --verify-tag --title buildrules 0.0.2 --notes-file dist/notes.md --latest"));
+    try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "gh release create v0.0.2 {s} --repo o/n --verify-tag --title buildrules 0.0.2 --notes-file dist/notes.md --latest", .{try createdPaths(a)})));
     try t.expectEqual(@as(usize, 1), fake.count("refs/tags/v0.0.1..refs/tags/v0.0.2"));
     try t.expectEqual(@as(usize, 1), fake.files.items.len);
     try t.expect(std.mem.startsWith(u8, fake.files.items[0], "dist/notes.md\n"));
@@ -2073,6 +2346,9 @@ test "publish: with no release yet, one is created with all fourteen files, the 
     const hd = assets.sha256Hex(c.r.debs[1].bytes);
     try t.expect(std.mem.indexOf(u8, fake.files.items[0], try std.fmt.allocPrint(a, "buildrules_0.0.2_arm64.deb sha256 `{s}`", .{&hd})) != null);
     try t.expect(std.mem.indexOf(u8, fake.files.items[0], "as a Debian package") != null);
+    // and the docs executables and the pins file, each with its sha256
+    for (c.r.docs) |d| try t.expect(std.mem.indexOf(u8, fake.files.items[0], try std.fmt.allocPrint(a, "/v0.0.2/{s} sha256 `{s}`\n", .{ d.name, &assets.sha256Hex(d.bytes) })) != null);
+    try t.expect(std.mem.indexOf(u8, fake.files.items[0], "the documentation tools") != null and std.mem.indexOf(u8, fake.files.items[0], "the pins of those executables") != null);
     // never a replacement
     try t.expectEqual(@as(usize, 0), fake.count("clobber"));
 }
@@ -2108,13 +2384,14 @@ fn releaseJson(a: std.mem.Allocator, listed: []const Listed) ![]u8 {
     return s.toOwnedSlice(a);
 }
 
-/// What the release of `c` holds when every file is there with the right bytes, in the order of `fourteen`.
+/// What the release of `c` holds when every file is there with the right bytes, in the order `createdPaths` lists them.
 fn allListed(a: std.mem.Allocator, c: Case) ![]Listed {
     var out = std.ArrayList(Listed).empty;
     var payload = std.ArrayList(Blob).empty;
     try payload.append(a, .{ .name = c.r.b.name, .bytes = c.r.b.archive });
     try payload.appendSlice(a, c.r.tarballs);
     try payload.appendSlice(a, c.r.debs);
+    try payload.appendSlice(a, c.r.docs);
     try payload.append(a, .{ .name = sums_name, .bytes = c.r.sums });
     for (payload.items) |p| try out.append(a, .{ .name = p.name, .digest = try a.dupe(u8, &assets.sha256Hex(p.bytes)) });
     for (c.bundles) |b| try out.append(a, .{ .name = b.name, .digest = try a.dupe(u8, &assets.sha256Hex(b.bytes)) });
@@ -2128,7 +2405,7 @@ test "publish: a re-run changes nothing, adds only the missing files, and refuse
     const c = try publishCase(a);
     const all = try allListed(a, c);
 
-    // all fourteen there, same bytes: no call that writes
+    // all of them there, same bytes: no call that writes
     var fake = Fake{ .a = a, .rules = &.{
         .{ .needle = "rev-parse", .out = ok(peeled_a) },
         .{ .needle = "releases/tags/v0.0.2", .out = ok(try releaseJson(a, all)) },
@@ -2138,7 +2415,7 @@ test "publish: a re-run changes nothing, adds only the missing files, and refuse
     try t.expectEqual(@as(usize, 0), fake.count("release upload"));
     try t.expectEqual(@as(usize, 0), fake.files.items.len);
 
-    // a run that died between uploads: the .debs, the sums file and every bundle are missing, and only they are added, never with --clobber
+    // a run that died between uploads: the .debs, the docs files, the sums file and every bundle are missing, and only they are added, never with --clobber
     const part = try releaseJson(a, all[0..4]);
     fake = Fake{ .a = a, .rules = &.{
         .{ .needle = "rev-parse", .out = ok(peeled_a) },
@@ -2146,10 +2423,11 @@ test "publish: a re-run changes nothing, adds only the missing files, and refuse
         .{ .needle = "release upload" },
     } };
     try t.expectEqual(PublishResult.uploaded, try publish(a, fake.io(), c.o));
-    try t.expectEqual(@as(usize, 1), fake.count("gh release upload v0.0.2 dist/buildrules_0.0.2_amd64.deb dist/buildrules_0.0.2_arm64.deb dist/SHA256SUMS dist/buildrules-0.0.2.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-linux-x86_64.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-linux-aarch64.tar.gz.sigstore.json dist/buildrules-cli-0.0.2-macos-arm64.tar.gz.sigstore.json dist/buildrules_0.0.2_amd64.deb.sigstore.json dist/buildrules_0.0.2_arm64.deb.sigstore.json dist/SHA256SUMS.sigstore.json --repo o/n"));
+    try t.expectEqual(@as(usize, 1), fake.count(try std.fmt.allocPrint(a, "gh release upload v0.0.2 {s} --repo o/n", .{try uploadPaths(a, all[4..])})));
+    try t.expectEqual(@as(usize, 1), fake.count("gh release upload v0.0.2 dist/buildrules_0.0.2_amd64.deb dist/buildrules_0.0.2_arm64.deb dist/buildrules-docs-"));
     try t.expectEqual(@as(usize, 0), fake.count("clobber"));
 
-    // any one of the seven files there with other bytes: the job fails, nothing is uploaded or created, and a new signing of it does not excuse that
+    // any one of the files there with other bytes: the job fails, nothing is uploaded or created, and a new signing of it does not excuse that
     for (0..all.len) |i| {
         if (std.mem.endsWith(u8, all[i].name, assets.bundle_suffix)) continue;
         for ([_]bool{ false, true }) |and_its_bundle| {
@@ -2170,7 +2448,7 @@ test "publish: a re-run changes nothing, adds only the missing files, and refuse
         }
     }
 
-    // the re-run of a released commit (v0.0.11): the seven files are the same bytes and every one of the seven bundles is a new signing of them. The release is
+    // the re-run of a released commit (v0.0.11): the files are the same bytes and every one of the bundles is a new signing of them. The release is
     // intact, so nothing is created, uploaded or replaced, and the job ends green; one bundle at a time and all together
     for (0..all.len + 1) |i| {
         const resigned = try a.dupe(Listed, all);
@@ -2207,7 +2485,7 @@ test "publish: refuses before any release call when the files, the tag or the AP
     o.sums = try assets.formatSums(a, c.r.b.name, c.r.b.archive);
     try t.expectError(error.MissingLine, publish(a, fake.io(), o));
     o = c.o;
-    o.sums = try assets.formatSumsFiles(a, &.{ .{ .name = c.r.b.name, .bytes = "other" }, c.r.tarballs[0], c.r.tarballs[1], c.r.tarballs[2], c.r.debs[0], c.r.debs[1] });
+    o.sums = try sumsOf(a, .{ .name = c.r.b.name, .bytes = "other" }, &.{ c.r.tarballs[0], c.r.tarballs[1], c.r.tarballs[2] }, &.{ c.r.debs[0], c.r.debs[1] }, c.r.docs);
     try t.expectError(error.WrongDigest, publish(a, fake.io(), o));
     // a SHA256SUMS written before the .debs were in the release lists none of them
     o = c.o;
@@ -2227,11 +2505,31 @@ test "publish: refuses before any release call when the files, the tag or the AP
     o = c.o;
     o.debs = try std.mem.concat(a, Blob, &.{ c.r.debs, &.{.{ .name = "buildrules_0.0.2_i386.deb", .bytes = "x" }} });
     try t.expectError(error.StrayDeb, publish(a, fake.io(), o));
+    // a docs file is missing (the executable of any target, or the pins file), or another one is there
+    for (0..c.r.docs.len) |i| {
+        o = c.o;
+        o.docs = try std.mem.concat(a, Blob, &.{ c.r.docs[0..i], c.r.docs[i + 1 ..] });
+        try t.expectError(error.MissingDocs, publish(a, fake.io(), o));
+    }
+    o = c.o;
+    o.docs = &.{};
+    try t.expectError(error.MissingDocs, publish(a, fake.io(), o));
+    o = c.o;
+    o.docs = try std.mem.concat(a, Blob, &.{ c.r.docs, &.{.{ .name = "buildrules-docs-docblocks-0.0.2-linux-riscv", .bytes = "x" }} });
+    try t.expectError(error.StrayDocs, publish(a, fake.io(), o));
+    // a docs file of last release's version is no docs file of this one
+    o = c.o;
+    o.docs = try docsFiles(a, "0.0.1");
+    try t.expectError(error.MissingDocs, publish(a, fake.io(), o));
+    // a SHA256SUMS written before the docs files were in the release lists none of them
+    o = c.o;
+    o.sums = try sumsOf(a, .{ .name = c.r.b.name, .bytes = c.r.b.archive }, c.r.tarballs, c.r.debs, &.{});
+    try t.expectError(error.MissingLine, publish(a, fake.io(), o));
     o = c.o;
     o.bundles = c.bundles[1..];
     try t.expectError(error.MissingBundle, publish(a, fake.io(), o));
     var hollow = try a.dupe(Blob, c.bundles);
-    hollow[6].bytes = "";
+    hollow[hollow.len - 1].bytes = "";
     o = c.o;
     o.bundles = hollow;
     try t.expectError(error.MissingBundle, publish(a, fake.io(), o));
@@ -2297,7 +2595,7 @@ test "publish: a release is never created below one that exists, however the job
     const all = try allListed(a, c);
     fake = Fake{ .a = a, .rules = &.{
         .{ .needle = "rev-parse", .out = ok(peeled_a) },
-        .{ .needle = "releases/tags/v0.0.2", .out = ok(try releaseJson(a, all[0..13])) },
+        .{ .needle = "releases/tags/v0.0.2", .out = ok(try releaseJson(a, all[0 .. all.len - 1])) },
         .{ .needle = "release upload" },
     } };
     try t.expectEqual(PublishResult.uploaded, try publish(a, fake.io(), c.o));

@@ -1,23 +1,67 @@
 # tools/docs: the documentation tools
 
-Five Zig programs, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are docblocks, of whose
-verbs `manifest` does its work, and protodoc's `check`, `pages` and `catalog`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are cli_reference; docblocks, of whose
+verbs `manifest` does its work; docsite's `render`; and protodoc's `check`, `pages` and `catalog`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
 |---|---|---|
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
-| docsite | Planned: renders the pages into the site: HTML, navigation, highlighting, diagrams, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not added yet) |
-| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
+| cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; reads the code blocks of a page, their info strings and output fences, or its refusals (no verb calls that reader yet). Planned: `links` (checks every relative link and anchor) and `run` (runs the code blocks of a page and compares their output with the page); today each exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
+
+## cli_reference
+
+    buck2 build //tools/docs/cli_reference:cli_reference
+    cli_reference --exe FILE --name NAME --scratch DIR --out FILE [--command WORDS]...
+
+A program's `--help` is the one source of its command reference: cli_reference runs `FILE <words> --help` for each command and writes the
+page to `--out`, an H1 (`# NAME command reference`), then each command as an H2 of NAME and its words and its help, byte for byte, in a
+`text` fence (a longer fence when the help holds one). Nothing it writes goes into the source tree.
+
+Each help runs twice (`src/sandbox.zig`), each run apart from the machine: an environment of `LC_ALL=C` and `NO_COLOR=1` and nothing else, a
+new empty directory `DIR/<n>` of its own as the working directory, and a closed stdin; stdout and stderr are read up to 1 MiB each. A help is
+refused, and no page is written, when (`src/reference.zig`, `src/scan.zig`):
+
+| code | the help |
+|---|---|
+| `help-long` | printed more than 1 MiB to stdout or stderr (the process is killed) |
+| `help-exit` | exited other than 0, or was ended by a signal |
+| `help-stderr` | wrote anything to stderr |
+| `help-differs` | the second run ended otherwise, or printed or wrote other bytes, than the first (a time, a process id, a directory) |
+| `help-empty` | printed nothing |
+| `help-utf8` | is not UTF-8 |
+| `help-escape` | holds an escape byte (a colour or a cursor move) |
+| `help-hex` | holds 40 hex digits or more in a row (a commit or a hash) |
+| `help-path` | holds an absolute path: a `/` that starts a word and a letter, digit, `_` or `.` after it (`https://host/x` and `a/b` are not) |
+| `commands-layout` | has a `Commands:` block discovery cannot read |
+| `commands-deep` | lists a command more than 8 words deep |
+| `commands-many` | lists a command past the 256th of the program |
+
+With `--command` (any number of times; `--command ""` is the program itself, `--command "remote add"` a command of two words) the commands
+are those, in that order. With none, they are discovered: the program's own help first, then each command its `Commands:` block lists, and
+theirs, depth first in the order listed. The block is clap's (version 4, `src/help.zig`): it starts at the line `Commands:` and ends at the
+next line that does not start with a space; a line of two spaces and a name starts a command, a line of three spaces or more continues its
+description, and clap's own `help` is left out. A layout other than that is refused, not read as fewer commands;
+`golden_discovery_of_clap_help` holds the reading to clap's short and long help, written by hand in `src/testdata/`.
+
+Each refusal is printed as `<command> --help: <code>: <message>`. Exit status: 0 and nothing printed when the page is written; 1 when a help
+is refused; 2 on bad usage, a command given twice, a program that cannot be found or run, or a directory or page that cannot be made. Every
+setting is a flag; no environment variable is read. The tests run it on `src/fake_cli.zig`, a program whose commands each answer `--help`
+as one kind of program does, good or bad.
 
 ## docblocks
 
     buck2 build //tools/docs/docblocks:docblocks
 
-Its verbs: `manifest` (below); `links` and `run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`,
-which writes a report of one fixed refusal and exits 1 and exists for the tool's own tests.
+Its verbs: `manifest` (below); `examples` and `digest` (below), which the doc_examples rules run (rules/docs/README.md); `links` and
+`run`, which print that they are not implemented and exit 2; and `selftest-refuse --report FILE`, which writes a report of one fixed
+refusal and exits 1 and exists for the tool's own tests. `selftest-pass --report FILE` writes the report of no refusal,
+`{"refusals":[]}`, and exits 0; it exists for the same tests and for `docs_check` (rules/docs/defs.bzl), which runs it to show that the
+docblocks a repository pins runs where the build's actions run.
 
 The fence reader `run` is to use is in place, though no verb calls it yet. `src/fence.zig` finds the fenced code blocks of a page as a
 CommonMark reader does, in list items and quotes too, each with the page line of its opening fence. `src/info.zig` reads an info string:
@@ -138,7 +182,7 @@ path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name giv
     skip = { mojo = "A reason of 8 to 160 characters." }
 
     [examples]
-    roots = ["examples"]               # the example rule reports example-untested
+    roots = ["examples"]               # relative paths; docblocks examples reports example-untested
 
     [api]
     protos = ["proto/demo.proto"]
@@ -194,6 +238,103 @@ Each code has a fixture in `docblocks/testdata/manifest/refused/<code>/`: a repo
 `expect.json`, written by hand; a test fails when a code has no directory or a directory is no code. `docblocks/testdata/manifest/accepted/`
 holds the manifests of six repositories that must give no refusal.
 
+### docblocks examples and docblocks digest
+
+    docblocks examples --docs docs.toml --report FILE [--file FILE...] [--listed FILE...]
+    docblocks digest --out FILE --src FILE...
+
+`examples` (`src/examples.zig`) holds the roots of `[examples]` to the files the doc_examples targets list: each `--file` (the build globs
+the roots) under a root that is not a `--listed` (the srcs of every target) is refused at its line 1:
+
+| code | refused |
+|---|---|
+| `example-untested` | a file under a root of `[examples]` that no doc_examples target lists |
+
+Only names are compared; the verb reads `docs.toml` and no other file. `docs.toml` is read and decoded as `manifest` reads it, and its
+refusals (the codes above) are in the report too. A `--file` under no root is not judged, and a `--listed` that is not a `--file` is no
+refusal. It writes the report to `--report` and no marker. `digest` writes to `--out` the sha256 of the `--src` files, sorted by path and
+each fed as a page is to the marker of `manifest` (the kind `src`, the path, the length, the bytes), as 64 hex digits and a newline, and
+prints nothing: the marker of a doc_examples target. Each `--file`, `--listed` and `--src` is a relative path of the tree given once, and
+`--docs` too; a `--src` that cannot be read and an `--out` that cannot be written are exit 2.
+
+## docsite
+
+    buck2 build //tools/docs/docsite:docsite
+
+    docsite render --docs docs.toml --page docs/index.md --out index.html
+
+Writes the HTML of the body of one page to `--out`. `--docs` is the `docs.toml` of the tree, and its directory is where `--page` is named
+from (a relative path without `..`). The HTML is cmark-gfm's (`//third_party/cmark-gfm`, github/cmark-gfm 0.29.0.gfm.14, built as a static
+archive by the pinned zig and nothing else):
+
+- every GFM extension is on (tables, task lists, strikethrough, autolinks, the tag filter) and so are footnotes;
+- raw HTML is passed through, so a comment, `<details>` or `<kbd>` reaches the page; the tag filter writes `<script>`, `<style>`,
+  `<iframe>` and the other tags GitHub never passes as text;
+- a GitHub alert (`> [!NOTE]`) is the block quote cmark-gfm makes of it, neither refused nor restyled;
+- each heading gets an `id` by GitHub's rule: its text in lower case, every character but letters, digits, `_`, `-` and spaces taken
+  out, each space made a `-`, and a repeat suffixed `-1`, `-2`, ... (counted per id before the suffix, as GitHub counts). Letters and
+  punctuation outside ASCII are kept as they are (`src/slug.zig`);
+- a fenced block whose language is `diagram` is drawn as an inline SVG in a `<figure>`, with its caption (`src/diagram.zig`, below).
+
+The HTML depends on the page's bytes alone: not on where the tree is, the order of the flags, the clock or the user. Exit status: 0 when
+the page was written, 1 when a diagram of the page cannot be drawn (its message is printed, nothing is written), 2 on bad usage or a file
+that cannot be read or written; everything printed goes to stdout, and no environment
+variable is read. The expected HTML of its twelve fixture pages is written by hand (`docsite/src/testdata/pages/README.md` says how each
+was checked), and `fences_equal_cmark_gfm_code_blocks` holds docblocks' fence reader to the code blocks cmark-gfm finds on those pages and
+on docblocks' corpus.
+
+### Diagrams
+
+A ```` ```diagram ```` block is a small description of boxes on a grid and arrows between them:
+
+    alt: <one sentence that says what the picture shows; the caption under the picture, which a screen reader reads>
+    node <id> <column 0-2> <row, in halves> "<label>" "<second line>" [plain|main|hot|remote|ghost]
+    edge <from> <to> "<label>" [both] [dashed]
+
+`src/diagram.zig` is the port of the TypeScript that draws the diagrams of the tierstore site (`crates/tierstore/site/tools/diagram.ts`):
+the same description, the same refusals with the same messages, and the same bytes out, an SVG with no script, style attribute or id whose
+look is CSS classes (`diagram`, `diagram-icon`, `diagram-scroll`, `diagram-hint`, `diagram-svg`, `dg-node`, `dg-<kind>`, `dg-edge`,
+`dg-edge-dashed`, `dg-line`, `dg-dashed`, `dg-head`, `dg-name`, `dg-sub`, `dg-edge-label`) of a style sheet docsite does not write yet. A box off the grid (three columns, rows from 0 to 100 in halves), a name used twice, two boxes on one place, an
+arrow to nothing or to its own box, or words too long for their place (11 characters for a label, 15 for a second line, 10 for an arrow's
+label, counted in UTF-16 units as the TypeScript counts them) refuses the page. The colour pairs those classes are to be drawn with, a table copied
+by hand from the tierstore site's style sheet (`diagram.theme`), are held to 4.5:1 by `diagram.belowContrast`. The Markdown is not changed: a raw copy of the page, and GitHub, show the block as its text. The expected HTML of
+the tierstore site's three diagrams is the TypeScript's output, copied by hand (`docsite/src/testdata/diagrams/README.md`).
+
+### The highlighter
+
+`docsite/highlight/highlight.zig` writes a code block as HTML: its text, with `&`, `<`, `>` and `"` escaped as cmark-gfm escapes them, and
+each token in a `<span class="hl-KIND">`. The language is the first word of the block's info string:
+
+| info string | language |
+|---|---|
+| `sh`, `bash`, `shell` | sh |
+| `toml`, `json`, `python`, `rust`, `zig`, `mojo`, `sql`, `proto`, `typescript` | the language of that name |
+
+Any other info string, or none, gives the escaped text with no span. Each language has a tokenizer of its own, a file of plain Zig with no
+regular expression (`highlight/<language>.zig`, sh's being `shell.zig`; mojo.zig reads with python.zig's rules and Mojo's words), written with the scanner of
+`highlight/scan.zig`. The kinds of span:
+
+| class | what |
+|---|---|
+| `hl-keyword` | a keyword (in SQL, in any case) |
+| `hl-type` | a built-in type, and a capitalised name in the languages that write types so (`HashMap`, not `MAX`) |
+| `hl-string` | a string or a character, its quotes and prefix included |
+| `hl-number` | a number; in TOML a date or time too |
+| `hl-comment` | a comment |
+| `hl-literal` | `true`, `false`, `null`, `None` and the like |
+| `hl-key` | a key of TOML or JSON, and a TOML table header |
+| `hl-variable` | a parameter of sh (`$x`, `${x}`, `$?`) |
+| `hl-meta` | a decorator, an attribute, a macro's name, a builtin, a lifetime |
+
+With the tags taken out and the four entities read back, the HTML is the block byte for byte: a string or comment never closed runs to the
+end of its line or of the block, and a NUL, a CR LF or bytes that are not UTF-8 are kept as they are (`strip_spans_equals_input` holds this
+over every sample and a 100-line text made to break each tokenizer). The output depends on the block and its info string alone.
+
+The colours of the kinds are written by hand in `highlight/theme/light.css` and `highlight/theme/dark.css`, each with the background and
+text colour of a code block of the site (`site/static/site.css`). `highlight/contrast.zig` reads such a file, refusing any rule, property or
+colour form it does not expect, and `contrast_ratio_at_least_4_5` holds every colour of both files to a contrast ratio of at least 4.5:1 on
+its background, by WCAG 2's definitions.
+
 ## protodoc
 
     buck2 build //tools/docs/protodoc:protodoc_cli
@@ -205,7 +346,8 @@ holds the manifests of six repositories that must give no refusal.
                      [--secret-option N] [--cli-style hk|call]
 
 The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
-root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes; protodoc has no `.proto` parser.
+root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes,
+which the `proto_descriptors` rule (`rules/docs/README.md`) runs and keeps; protodoc has no `.proto` parser.
 
 - `src/wire.zig` reads the protobuf wire format with every bound checked: a varint of more than 10 bytes, a length or fixed value past the
   end of its message, a field number of 0 or above 2^29 - 1, a group wire type, and a message nested more than 32 deep are refused, each
@@ -398,3 +540,13 @@ fixture is validated against the pinned meta-schema of `https://json-schema.org/
 documents as that address serves them, each held to its sha256 by a test; `LICENSE-json-schema-spec` beside them is their licence) by the
 validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
 and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.
+
+## In a release
+
+Every release ships each docs tool that is a program as one static executable per release target, `buildrules-docs-<tool>-<version>-<target>`,
+and a pins file, `buildrules-docs-<version>.pins.toml`, that states the sha256 and size of each (RELEASING.md, "The docs tools"). The tools a
+release ships are listed in `release.bzl` (the executables `//cli:release_binaries` puts beside the command line) and in the release tool's set
+(tools/release/docs.zig). A tool ships once it is a program: its row in the table above names its directory, without "(not added yet)"
+(nothing there), "(no program yet)" (a library so far) or "(not in a release yet)" (a program not built for every release target yet:
+docsite, whose cmark-gfm is built for one target). `//tools/docs:release_set_lists_every_docs_tool` is red when such a tool is missing
+from either list, or from the directory of any release target, and when either holds a tool that is not one. tests/docs_consumer is a repository with such a pins file that builds its docs check with this commit's docblocks, the bytes its pins file states.

@@ -9,19 +9,22 @@
 //!  - the token: `permissions: {}` at the top, every job states its own, and a write scope only where it belongs: `contents: write` in the job
 //!    `publish` (and nowhere else; `tag` holds `contents: read` and writes with the release bot's token, minted by one step with exact inputs and used by the tag step alone), `id-token: write` and `attestations: write` in `attest` (and `id-token` in `gamma`, in the calls of `beta` and `blackbox`, for the farm, and in the `apt-deploy-*` jobs, for the cloud role), each of
 //!    `attest`, `verify`, `tag`, `publish` and `bump` under its exact `if:` (a push to main, not a fork, a commit the plan released) so that no pull request signs, attests, tags or publishes, and every `: write` of the file accounted for by a job's permissions block;
-//!  - the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, with no job before the tag waiting for it (a failure
-//!    before the tag leaves no tag behind), a release made only when the plan released, and no status function (`always()`, `failure()`, `cancelled()`) or
-//!    `continue-on-error` that would let a job run or pass after a red one;
+//!  - the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, with `blackbox` after the plan and the archive waiting
+//!    for it, and with no job before the tag (`blackbox` among them) waiting for the tag or the publish (a failure before the tag leaves no tag behind), a release
+//!    made only when the plan released, and no status function (`always()`, `failure()`, `cancelled()`) or `continue-on-error` that would let a job run or pass
+//!    after a red one;
 //!  - RELEASE_FREEZE is read in `plan` and nowhere else, and the plan is never a dry run (`--dry false`);
 //!  - the binaries: the stamped build of `//cli:release_binaries` and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
 //!    and checked against the tarball in `archive`, the second build in `verify` that must give the same tarballs, and `release-dist` as the one set of files
-//!    that `verify`, `publish` and `site` read;
+//!    that `verify`, `publish` and `site` read; the docs tools of the same directory packaged by `package-docs` after the tarballs and the .debs in `build-cli` and
+//!    again in `verify`, and attested by one `dist/buildrules-docs-*` pattern per target and one for the pins file (none matches a `.sigstore.json` bundle);
 //!  - `tap` (the Homebrew formula as a pull request in the tap): `contents: read`, the exact `if:` of `publish`, a wait for the plan, the tag, the publish and the tool, nothing
 //!    waiting for it, the environment `release`, the formula rendered by one exact command before any token exists, the release bot's token minted for the tap
 //!    repository alone in the second to last step (exact inputs) and given to the last step alone, and the arguments the tap's guard depends on;
-//!  - `blackbox` (the black-box tests on the farm, with the release's macOS command line as the candidate): the call of blackbox.yml, `contents: read` and
-//!    `id-token: write` alone, the exact `if:` of `publish`, a wait for the plan, the tag and the publish, the number the tag job settled and `release-dist` as its
-//!    inputs, and nothing waiting for it;
+//!  - `blackbox` (the black-box tests on the farm, which gate the release): the call of blackbox.yml, `contents: read` and `id-token: write` alone, the exact
+//!    `if:` of `beta` and `gamma` (a commit the plan released and whose release is not complete), a wait for the plan and for nothing after it, the planned
+//!    number as its one input (the command lines under test are built with it stamped in; nothing published exists yet), and the archive waiting for it, so a
+//!    red run ends the release before anything is archived, signed or tagged;
 //!  - the apt repository (`apt-deploy-read`, `apt-index`, `apt-deploy-write`, in three attempts): the signing key (environment `apt-signing`, secrets `APT_GPG_*`) is read
 //!    by the `apt-index` jobs alone, in the signing step, and the cloud role (environment `apt-publish`, `id-token: write`, `APT_PUBLISH_ROLE_ARN`) by the
 //!    `apt-deploy-*` jobs alone, so no job holds both; every step that reads, signs or writes is behind the gate that makes a job without the settings end
@@ -60,9 +63,11 @@ const released_clause = "needs.plan.outputs.released == 'true'";
 const ci_call = "./.github/workflows/ci.yml";
 const beta_call = "./.github/workflows/beta.yml";
 const blackbox_call = "./.github/workflows/blackbox.yml";
-/// What the call of blackbox.yml is given: the number the tag job settled, and the verified files.
-const blackbox_with = "\nwith:\nnumber: ${{ needs.tag.outputs.number }}\ndist: release-dist";
-const blackbox_needs = [_][]const u8{ "plan", "tag", "publish" };
+/// What the call of blackbox.yml is given: the number the plan chose, and nothing else. The tag does not exist yet, so the number is not the tag job's, and no
+/// published file is passed.
+const blackbox_with = "\nwith:\nnumber: ${{ needs.plan.outputs.number }}";
+/// What `blackbox` waits for: the plan alone. It runs beside the builds, and the archive waits for it.
+const blackbox_needs = [_][]const u8{"plan"};
 /// The farm-connect action, checked out of the repository a variable names at the commit another names, then used from the checkout.
 const farm_action = "./farm-action/.github/actions/farm-connect";
 const tool_target = "//tools/release:release";
@@ -75,7 +80,7 @@ const channel_targets = [_][2][]const u8{
 };
 
 /// The jobs, and the job each one must wait for (`needs`): gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish
-/// (tool beside gate; site after tag and verify).
+/// (tool beside gate; blackbox after the plan, and the archive waits for it; site after tag and verify).
 const order = [_][2][]const u8{
     .{ "plan", "gate" },
     .{ "plan", "tool" },
@@ -86,10 +91,12 @@ const order = [_][2][]const u8{
     .{ "gamma", "plan" },
     .{ "gamma", "beta" },
     .{ "gamma", "tool" },
+    .{ "blackbox", "plan" },
     .{ "archive", "plan" },
     .{ "archive", "build-cli" },
     .{ "archive", "beta" },
     .{ "archive", "gamma" },
+    .{ "archive", "blackbox" },
     .{ "archive", "tool" },
     .{ "attest", "plan" },
     .{ "attest", "archive" },
@@ -108,9 +115,6 @@ const order = [_][2][]const u8{
     .{ "tap", "tag" },
     .{ "tap", "publish" },
     .{ "tap", "tool" },
-    .{ "blackbox", "plan" },
-    .{ "blackbox", "tag" },
-    .{ "blackbox", "publish" },
     .{ "apt-deploy-read", "plan" },
     .{ "apt-deploy-read", "tag" },
     .{ "apt-deploy-read", "publish" },
@@ -128,7 +132,7 @@ const order = [_][2][]const u8{
     .{ "apt-deploy-write-3", "apt-index-3" },
 };
 /// The jobs that run before the tag exists: none of them may wait for it, or a failure there could not be told from one after the tag.
-const before_tag = [_][]const u8{ "gate", "tool", "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify" };
+const before_tag = [_][]const u8{ "gate", "tool", "plan", "build-cli", "beta", "gamma", "blackbox", "archive", "attest", "verify" };
 const all_jobs = [_][]const u8{
     "gate", "tool", "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify", "tag", "site", "publish", "bump", "tap",
     "blackbox",
@@ -160,6 +164,7 @@ const tool_runs = [_][2][]const u8{
     .{ "plan", "tool/release plan " },
     .{ "build-cli", "tool/release package-all " },
     .{ "build-cli", "tool/release debs " },
+    .{ "build-cli", "tool/release package-docs " },
     .{ "archive", "tool/release archive " },
     .{ "archive", "tool/release record " },
     .{ "archive", "tool/release tested " },
@@ -167,6 +172,7 @@ const tool_runs = [_][2][]const u8{
     .{ "attest", "tool/release sign " },
     .{ "verify", "tool/release package-all " },
     .{ "verify", "tool/release debs " },
+    .{ "verify", "tool/release package-docs " },
     .{ "verify", "tool/release verify " },
     .{ "tag", "tool/release tag " },
     .{ "site", "tool/release site " },
@@ -495,7 +501,8 @@ fn isVersionTarget(s: []const u8) bool {
 
 /// The one spelling of a cosign bundle's name: `<file>.sigstore.json` for exactly the files `release sign` signs (tools/release/binaries.zig): `SHA256SUMS`, the
 /// source archive `buildrules-<V>.tar.gz`, the three tarballs `buildrules-cli-<V>-<target>.tar.gz` and the two .debs `buildrules_<V>_<arch>.deb`, with `V` a version
-/// written out or as a variable and `<target>` one of the three release targets (`<arch>` amd64 or arm64) or a variable. Every word of the workflow that mentions `sigstore` (but the install of cosign, which is not a file) must be one
+/// written out or as a variable (`sign` also signs the docs files `buildrules-docs-*`, whose bundles no step of the workflow names, so no shape here
+/// accepts them) and `<target>` one of the three release targets (`<arch>` amd64 or arm64) or a variable. Every word of the workflow that mentions `sigstore` (but the install of cosign, which is not a file) must be one
 /// of those shapes, so a bundle a step uploads or verifies by another name (`.sigstore`, `.bundle`, `.sigstore.json.json`, a glob, a stem that is no release file)
 /// is not one `sign` wrote.
 pub fn sigstoreName(word: []const u8) bool {
@@ -861,19 +868,20 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     for (jobs) |*j| {
         if (hasNeed(j, "bump")) try add(a, &f, "the job `{s}` waits for `bump`: nothing may, a failed bump un-releases nothing", .{j.name});
         if (hasNeed(j, "tap")) try add(a, &f, "the job `{s}` waits for `tap`: nothing may, a failed tap un-releases nothing", .{j.name});
-        if (hasNeed(j, "blackbox")) try add(a, &f, "the job `{s}` waits for `blackbox`: nothing may, a red black-box run un-releases nothing", .{j.name});
     }
-    // blackbox: the call of blackbox.yml after publish, with the release's number and verified files, read access and the farm job's token only.
+    // blackbox: the call of blackbox.yml before the archive, with the planned number, read access and the farm job's token only. The archive waits for it (the
+    // order table above), so a red run, or a repository with no farm (blackbox.yml fails then), ends the release before anything is archived, signed or tagged.
     if (jobNamed(jobs, "blackbox")) |j| {
         if (j.uses == null or !std.mem.eql(u8, j.uses.?, blackbox_call)) try add(a, &f, "the job `blackbox` does not call {s}", .{blackbox_call});
         if (j.perms.items.len != 2 or permLevel(j, "contents") == null or !std.mem.eql(u8, permLevel(j, "contents").?, "read") or permLevel(j, "id-token") == null or !std.mem.eql(u8, permLevel(j, "id-token").?, "write"))
             try add(a, &f, "the job `blackbox` is not `contents: read` and `id-token: write` alone", .{});
-        if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, publish_if)) try add(a, &f, "the job `blackbox` is not under its exact `if:` ({s})", .{publish_if});
+        if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, released_if)) try add(a, &f, "the job `blackbox` is not under the `if:` {s} alone: it would be skipped for a commit the plan released, or run for one whose release is complete", .{released_if});
         for (blackbox_needs) |need| {
-            if (!hasNeed(j, need)) try add(a, &f, "the job `blackbox` does not wait for `{s}` (it tests the files the release published, once they are published)", .{need});
+            if (!hasNeed(j, need)) try add(a, &f, "the job `blackbox` does not wait for `{s}` (it tests the version the plan chose)", .{need});
         }
+        if (j.needs.items.len != blackbox_needs.len) try add(a, &f, "the job `blackbox` waits for a job other than the plan: it runs before the archive, the tag and the publish, and waits for none of them", .{});
         const jt = try j.text(a);
-        if (!std.mem.endsWith(u8, jt, blackbox_with)) try add(a, &f, "the job `blackbox` does not give blackbox.yml the number the tag job settled and the verified files (`with: number: ${{{{ needs.tag.outputs.number }}}}`, `dist: release-dist`)", .{});
+        if (!std.mem.endsWith(u8, jt, blackbox_with)) try add(a, &f, "the job `blackbox` does not give blackbox.yml the number the plan chose and nothing else (`with: number: ${{{{ needs.plan.outputs.number }}}}`): the tag does not exist yet, and no published file does", .{});
     }
     // The race of two pushes that plan the same number: the tag job (alone in its concurrency group) settles it, and what comes after takes the tag from its outputs.
     if (jobNamed(jobs, "tag")) |_| {
@@ -922,8 +930,8 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         if (std.mem.count(u8, jt, cosign_action ++ "@") != 1) try add(a, &f, "the job `attest` does not install cosign (`sigstore/cosign-installer` once, before it signs)", .{});
         if (std.mem.indexOf(u8, jt, "tool/release sign --dist dist --dry false") == null) try add(a, &f, "the job `attest` does not sign (`tool/release sign --dist dist --dry false`)", .{});
         if (std.mem.indexOf(u8, jt, "--dry true") != null) try add(a, &f, "the job `attest` runs a dry signing", .{});
-        // the attested files are the archive, the tarballs, the .debs and SHA256SUMS: the subject glob names them all
-        if (std.mem.indexOf(u8, jt, "subject-path: |\ndist/buildrules-*.tar.gz\ndist/buildrules_*.deb\ndist/SHA256SUMS\n") == null) try add(a, &f, "the job `attest` does not attest `dist/buildrules-*.tar.gz` (the archive and the three tarballs), `dist/buildrules_*.deb` (the two .debs) and `dist/SHA256SUMS`", .{});
+        // the attested files are the archive, the tarballs, the .debs, the docs files and SHA256SUMS: the subject glob names them all
+        if (std.mem.indexOf(u8, jt, "subject-path: |\ndist/buildrules-*.tar.gz\ndist/buildrules_*.deb\ndist/buildrules-docs-*-linux-x86_64\ndist/buildrules-docs-*-linux-aarch64\ndist/buildrules-docs-*-macos-arm64\ndist/buildrules-docs-*.pins.toml\ndist/SHA256SUMS\n") == null) try add(a, &f, "the job `attest` does not attest `dist/buildrules-*.tar.gz` (the archive and the three tarballs), `dist/buildrules_*.deb` (the two .debs), `dist/buildrules-docs-*-<target>` for each target and `dist/buildrules-docs-*.pins.toml` (the docs files; a pattern that also matched the `.sigstore.json` bundles beside them would attest those) and `dist/SHA256SUMS`", .{});
         // sign comes before the attestation, and both before the upload of what verify and publish read
         const i_sign = std.mem.indexOf(u8, jt, "tool/release sign ");
         const i_att = std.mem.indexOf(u8, jt, "actions/attest-build-provenance@");
@@ -974,8 +982,8 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
             if (j.if_expr == null or std.mem.indexOf(u8, j.if_expr.?, released_clause) == null) try add(a, &f, "the job `{s}` runs even when the plan released nothing (its `if:` lacks `{s}`)", .{ name, released_clause });
         }
     }
-    // beta and gamma run for a released commit only, with that `if:` alone: once the plan has decided, nothing else skips them.
-    for ([_][]const u8{ "build-cli", "beta", "gamma", "archive" }) |name| {
+    // beta, gamma and blackbox run for a released commit only, with that `if:` alone: once the plan has decided, nothing else skips them.
+    for ([_][]const u8{ "build-cli", "beta", "gamma", "blackbox", "archive" }) |name| {
         if (jobNamed(jobs, name)) |j| {
             if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, released_if)) try add(a, &f, "the job `{s}` is not under the `if:` {s} alone: the stage can be skipped for a commit the plan released", .{ name, released_if });
         }
@@ -983,7 +991,8 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
     if (jobNamed(jobs, "publish")) |j| {
         if (j.if_expr == null or std.mem.indexOf(u8, j.if_expr.?, released_clause) == null) try add(a, &f, "the job `publish` runs even when the plan released nothing", .{});
     }
-    // Nothing before the tag waits for it: the tag is made after the archive is verified, so a failure up to there leaves no tag behind.
+    // Nothing before the tag waits for it: the tag is made after the archive is verified, so a failure up to there leaves no tag behind. `blackbox` is among them:
+    // it gates the release, so it never waits for the tag or the publish it gates.
     for (before_tag) |name| {
         if (jobNamed(jobs, name)) |j| {
             if (hasNeed(j, "tag") or hasNeed(j, "publish")) try add(a, &f, "the job `{s}` waits for `tag` or `publish`: the tag is made after the archive is verified, not before", .{name});
@@ -1093,9 +1102,15 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         if (!hasLineEnd(jt, "tool/release debs --version \"$NUMBER\" --bins cli-bins --channels tool/channels --packaging packaging/deb --out cli-dist"))
             try add(a, &f, "the job `build-cli` does not package the two .debs from the same binaries (`debs --version \"$NUMBER\" --bins cli-bins --channels tool/channels --packaging packaging/deb --out cli-dist`)", .{});
         if (std.mem.indexOf(u8, jt, "name: channel-tools\npath: tool\n") == null) try add(a, &f, "the job `build-cli` does not download the tools of the channels (`channel-tools`) into `tool`", .{});
+        if (!hasLineEnd(jt, "tool/release package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist"))
+            try add(a, &f, "the job `build-cli` does not package the docs tools and their pins file from the same binaries (`package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist`)", .{});
         const i_pkg = std.mem.indexOf(u8, jt, "tool/release package-all ");
         const i_deb = std.mem.indexOf(u8, jt, "tool/release debs ");
+        const i_docs = std.mem.indexOf(u8, jt, "tool/release package-docs ");
+        const i_upload = std.mem.indexOf(u8, jt, "name: release-cli-tarballs\n");
         if (i_pkg != null and i_deb != null and i_deb.? < i_pkg.?) try add(a, &f, "the job `build-cli` makes the .debs before the tarballs", .{});
+        if (i_docs != null and ((i_pkg != null and i_docs.? < i_pkg.?) or (i_deb != null and i_docs.? < i_deb.?))) try add(a, &f, "the job `build-cli` packages the docs tools before the tarballs and the .debs", .{});
+        if (i_docs != null and i_upload != null and i_docs.? > i_upload.?) try add(a, &f, "the job `build-cli` packages the docs tools after it uploads `release-cli-tarballs`, which then lacks them", .{});
         if (std.mem.indexOf(u8, jt, "name: release-cli-tarballs\npath: cli-dist\n") == null) try add(a, &f, "the job `build-cli` does not upload the three tarballs and the two .debs as the artifact `release-cli-tarballs`", .{});
         if (std.mem.indexOf(u8, jt, "name: release-cli-bin\npath: cli-bins/linux-x86_64/buildrules\n") == null) try add(a, &f, "the job `build-cli` does not upload the linux-x86_64 binary it packaged as the artifact `release-cli-bin`", .{});
         if (std.mem.indexOf(u8, jt, "name: release-cli-bins\npath: cli-bins\n") == null) try add(a, &f, "the job `build-cli` does not upload the directory of the three binaries it packaged as the artifact `release-cli-bins` (the native beta legs run two of them)", .{});
@@ -1131,9 +1146,13 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         if (!hasLineEnd(jt, "tool/release package-all --version \"$NUMBER\" --bins rebuilt-bins --license LICENSE --out rebuilt-dist --native linux-x86_64")) try add(a, &f, "the job `{s}` does not package the second build's three tarballs", .{name});
         if (!hasLineEnd(jt, "tool/release debs --version \"$NUMBER\" --bins rebuilt-bins --channels tool/channels --packaging packaging/deb --out rebuilt-dist")) try add(a, &f, "the job `{s}` does not package the second build's two .debs", .{name});
         if (std.mem.indexOf(u8, jt, "name: channel-tools\npath: tool\n") == null) try add(a, &f, "the job `{s}` does not download the tools of the channels (`channel-tools`) into `tool`", .{name});
+        if (!hasLineEnd(jt, "tool/release package-docs --version \"$NUMBER\" --bins rebuilt-bins --out rebuilt-dist")) try add(a, &f, "the job `{s}` does not package the second build's docs tools and their pins file", .{name});
         const i_second = std.mem.indexOf(u8, jt, "tool/release debs ");
+        const i_second_docs = std.mem.indexOf(u8, jt, "tool/release package-docs ");
         const i_verify = std.mem.indexOf(u8, jt, "tool/release verify ");
         if (i_second != null and i_verify != null and i_second.? > i_verify.?) try add(a, &f, "the job `{s}` verifies before it has made the second build's .debs", .{name});
+        if (i_second_docs != null and i_verify != null and i_second_docs.? > i_verify.?) try add(a, &f, "the job `{s}` verifies before it has made the second build's docs tools", .{name});
+        if (i_second_docs != null and i_second != null and i_second_docs.? < i_second.?) try add(a, &f, "the job `{s}` packages the second build's docs tools before its .debs", .{name});
         if (std.mem.indexOf(u8, jt, " --cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry ") == null) try add(a, &f, "the job `{s}` does not pass `--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist` to verify, so the shipped program's version and the second build are not checked", .{name});
         if (std.mem.indexOf(u8, jt, "name: release-dist") == null or std.mem.indexOf(u8, jt, "release-unsigned") != null) try add(a, &f, "the job `{s}` does not read `release-dist` (what attest made) alone", .{name});
     }
@@ -1388,6 +1407,8 @@ const fixture_wf =
     \\        run: tool/release package-all --version "$NUMBER" --bins cli-bins --license LICENSE --out cli-dist --native linux-x86_64
     \\      - name: Package the two .debs from the same binaries
     \\        run: tool/release debs --version "$NUMBER" --bins cli-bins --channels tool/channels --packaging packaging/deb --out cli-dist
+    \\      - name: Package the docs tools for the three targets, and their pins file
+    \\        run: tool/release package-docs --version "$NUMBER" --bins cli-bins --out cli-dist
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     \\        with:
     \\          name: release-cli-tarballs
@@ -1469,8 +1490,18 @@ const fixture_wf =
     \\      - name: Build our repositories with the candidate on the farm
     \\        run: tool/stage gamma --work "$RUNNER_TEMP/gamma" --candidate "$CANDIDATE" --repos "$GAMMA_REPOS" --targets "$GAMMA_TARGETS" --buck2 "$GITHUB_WORKSPACE/tool/buck2" --farm-config "$HOME/.buckconfig.d/farm.buckconfig"
     \\
+    \\  blackbox:
+    \\    needs: [plan]
+    \\    if: ${{ needs.plan.outputs.released == 'true' && needs.plan.outputs.complete != 'true' }}
+    \\    permissions:
+    \\      contents: read
+    \\      id-token: write
+    \\    uses: ./.github/workflows/blackbox.yml
+    \\    with:
+    \\      number: ${{ needs.plan.outputs.number }}
+    \\
     \\  archive:
-    \\    needs: [plan, build-cli, beta, gamma, tool]
+    \\    needs: [plan, build-cli, beta, gamma, blackbox, tool]
     \\    if: ${{ needs.plan.outputs.released == 'true' && needs.plan.outputs.complete != 'true' }}
     \\    runs-on: ubuntu-latest
     \\    timeout-minutes: 15
@@ -1504,7 +1535,7 @@ const fixture_wf =
     \\        run: tool/release record --tarball "dist/buildrules-cli-$NUMBER-linux-x86_64.tar.gz" --ran-binary ran/buildrules --out tested
     \\      - name: Attest only the tarballs a user beta ran, and the .debs that hold their program
     \\        run: tool/release tested --dist dist --tested tested --targets linux-x86_64
-    \\      - name: SHA256SUMS over the archive, the three tarballs and the two .debs
+    \\      - name: SHA256SUMS over the archive, the three tarballs, the two .debs and the docs files
     \\        run: tool/release sums --dist dist
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     \\        with:
@@ -1535,14 +1566,18 @@ const fixture_wf =
     \\      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
     \\        with:
     \\          cosign-release: 'v3.0.6'
-    \\      - name: Sign the seven files, keyless
+    \\      - name: Sign the release files, keyless
     \\        run: tool/release sign --dist dist --dry false
-    \\      - name: Attest the archive, the three tarballs, the two .debs and SHA256SUMS
+    \\      - name: Attest the archive, the three tarballs, the two .debs, the docs files and SHA256SUMS
     \\        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
     \\        with:
     \\          subject-path: |
     \\            dist/buildrules-*.tar.gz
     \\            dist/buildrules_*.deb
+    \\            dist/buildrules-docs-*-linux-x86_64
+    \\            dist/buildrules-docs-*-linux-aarch64
+    \\            dist/buildrules-docs-*-macos-arm64
+    \\            dist/buildrules-docs-*.pins.toml
     \\            dist/SHA256SUMS
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     \\        with:
@@ -1595,7 +1630,9 @@ const fixture_wf =
     \\        run: tool/release package-all --version "$NUMBER" --bins rebuilt-bins --license LICENSE --out rebuilt-dist --native linux-x86_64
     \\      - name: Package the two .debs again
     \\        run: tool/release debs --version "$NUMBER" --bins rebuilt-bins --channels tool/channels --packaging packaging/deb --out rebuilt-dist
-    \\      - name: The archive, the tarballs and the .debs, their sums, the second build, file list and scrub, the command line's version, the attestations and the signatures
+    \\      - name: Package the docs tools again
+    \\        run: tool/release package-docs --version "$NUMBER" --bins rebuilt-bins --out rebuilt-dist
+    \\      - name: The archive, the tarballs, the .debs and the docs files, their sums, the second build, file list and scrub, the command line's version, the attestations and the signatures
     \\        run: tool/release verify --root "$GITHUB_WORKSPACE" --repo "$GITHUB_REPOSITORY" --tag "$TAG" --sha "$CANDIDATE" --dist dist --workflow .github/workflows/release.yml --cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry false
     \\
     \\  tag:
@@ -1768,17 +1805,6 @@ const fixture_wf =
     \\        env:
     \\          GH_TOKEN: ${{ steps.tap_bot.outputs.token }}
     \\        run: tool/tap --repo "$GITHUB_REPOSITORY" --version "$NUMBER" --formula-file tap/buildrules.rb --tap-repo "$OWNER/homebrew-tap" --formula buildrules --asset buildrules-cli --workdir "$RUNNER_TEMP/tap-clone"
-    \\
-    \\  blackbox:
-    \\    needs: [plan, tag, publish]
-    \\    if: ${{ needs.plan.outputs.released == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.tag.outputs.superseded != 'true' }}
-    \\    permissions:
-    \\      contents: read
-    \\      id-token: write
-    \\    uses: ./.github/workflows/blackbox.yml
-    \\    with:
-    \\      number: ${{ needs.tag.outputs.number }}
-    \\      dist: release-dist
     \\
     \\  apt-deploy-read:
     \\    needs: [plan, tag, publish, tool]
@@ -2317,7 +2343,10 @@ test "the jobs are parsed as the rules read them" {
     try t.expectEqual(all_jobs.len, jobs.len);
     const bb = jobNamed(jobs, "blackbox").?;
     try t.expectEqualStrings(blackbox_call, bb.uses.?);
-    try t.expectEqualStrings(publish_if, bb.if_expr.?);
+    try t.expectEqualStrings(released_if, bb.if_expr.?);
+    try t.expectEqual(@as(usize, 1), bb.needs.items.len);
+    try t.expect(hasNeed(bb, "plan"));
+    try t.expect(hasNeed(jobNamed(jobs, "archive").?, "blackbox"));
     const bp = jobNamed(jobs, "bump").?;
     try t.expect(hasNeed(bp, "plan") and hasNeed(bp, "tag") and hasNeed(bp, "publish") and hasNeed(bp, "tool"));
     try t.expectEqualStrings(publish_if, bp.if_expr.?);
@@ -2576,7 +2605,7 @@ test "rule: tag and publish run under their exact if" {
     try expectFinding(a, r, try mutateIn(a, r.wf, "publish", "    if: ${{ needs.plan.outputs.released == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.tag.outputs.superseded != 'true' }}\n", ""), exact_pub);
 }
 
-test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, and nothing before the tag waits for it" {
+test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> attest -> verify -> tag -> publish, blackbox before the archive, and nothing before the tag waits for it" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -2591,7 +2620,8 @@ test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> a
     try expectFinding(a, r, try mutateIn(a, r.wf, "gamma", "needs: [plan, beta, tool]", "needs: [plan, tool]"), "`gamma` does not wait for `beta`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "gamma", "needs: [plan, beta, tool]", "needs: [plan, beta]"), "`gamma` does not wait for `tool`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "gamma", "needs: [plan, beta, tool]", "needs: [beta, tool]"), "`gamma` does not wait for `plan`");
-    const archive_needs = [_][]const u8{ "plan", "build-cli", "beta", "gamma", "tool" };
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "needs: [plan]", "needs: [tool]"), "`blackbox` does not wait for `plan`");
+    const archive_needs = [_][]const u8{ "plan", "build-cli", "beta", "gamma", "blackbox", "tool" };
     for (archive_needs) |dep| {
         var list = std.ArrayList(u8).init(a);
         try list.appendSlice("needs: [");
@@ -2604,7 +2634,7 @@ test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> a
         }
         try list.appendSlice("]");
         const want = try std.fmt.allocPrint(a, "`archive` does not wait for `{s}`", .{dep});
-        try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, tool]", list.items), want);
+        try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, blackbox, tool]", list.items), want);
     }
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "needs: [plan, archive, tool]", "needs: [plan, tool]"), "`attest` does not wait for `archive`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "needs: [plan, attest, tool]", "needs: [plan, tool]"), "`verify` does not wait for `attest`");
@@ -2616,7 +2646,7 @@ test "rule: the order gate -> plan -> build-cli -> beta -> gamma -> archive -> a
     try expectFinding(a, r, try mutateIn(a, r.wf, "site", "needs: [plan, tag, verify, tool]", "needs: [plan, verify, tool]"), "`site` does not wait for `tag`");
     // nothing before the tag waits for it: a failure there must leave no tag
     const waits = "waits for `tag` or `publish`";
-    for ([_][]const u8{ "plan", "build-cli", "beta", "gamma", "archive", "attest", "verify" }) |name| {
+    for ([_][]const u8{ "plan", "build-cli", "beta", "gamma", "blackbox", "archive", "attest", "verify" }) |name| {
         const header = try std.fmt.allocPrint(a, "\n  {s}:\n    needs: [", .{name});
         const at = std.mem.indexOf(u8, r.wf, header) orelse return error.DefectDidNotApply;
         const inner = at + header.len;
@@ -2678,7 +2708,7 @@ test "rule: beta is a call of beta.yml with the command line build-cli built, th
     try expectFinding(a, r, try mutate(a, r.wf, "uses: ./.github/workflows/beta.yml", "uses: ./.github/workflows/beta2.yml"), "not pinned");
 }
 
-test "rule: blackbox is a call of blackbox.yml after publish, with the settled number and the verified files, the farm job's token and nothing else, and nothing waits for it" {
+test "rule: blackbox is a call of blackbox.yml after the plan and before the archive, with the planned number, the farm job's token and nothing else, and the archive waits for it" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -2690,17 +2720,25 @@ test "rule: blackbox is a call of blackbox.yml after publish, with the settled n
     try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      id-token: write\n", ""), "`blackbox` is not `contents: read` and `id-token: write` alone");
     try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      id-token: write\n", "      id-token: write\n      packages: read\n"), "`blackbox` is not `contents: read` and `id-token: write` alone");
     try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      contents: read\n", "      contents: write\n"), "job `blackbox` holds `contents: write`");
-    // after publish, for a release that was published, and not for a superseded run
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ publish_if ++ "\n", "    if: " ++ tag_if ++ "\n"), "`blackbox` is not under its exact `if:`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ publish_if ++ "\n", ""), "`blackbox` is not under its exact `if:`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan, tag, publish]\n", "    needs: [plan, tag]\n"), "`blackbox` does not wait for `publish`");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan, tag, publish]\n", "    needs: [plan, publish]\n"), "`blackbox` does not wait for `tag`");
-    // the number the tag job settled (not the plan's), and the verified files (not the unsigned ones)
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "needs.tag.outputs.number", "needs.plan.outputs.number"), "`blackbox` does not give blackbox.yml the number");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      dist: release-dist\n", "      dist: release-unsigned\n"), "`blackbox` does not give blackbox.yml the number");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    with:\n      number: ${{ needs.tag.outputs.number }}\n      dist: release-dist\n", ""), "`blackbox` does not give blackbox.yml the number");
-    // nothing waits for it
-    try expectFinding(a, r, try mutateIn(a, r.wf, "apt-deploy-read", "    needs: [plan, tag, publish, tool]\n", "    needs: [plan, tag, publish, tool, blackbox]\n"), "waits for `blackbox`");
+    // for a commit the plan released and whose release is not complete, and under no other condition: not the publish's (it would never run before the tag), not the
+    // tag's, not none (a complete release has nothing to test), and not a condition on the farm's variables, which would let a farm-less repository skip it
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", "    if: " ++ publish_if ++ "\n"), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", "    if: " ++ tag_if ++ "\n"), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", ""), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    if: " ++ released_if ++ "\n", "    if: ${{ vars.FARM_ADDRESS != '' }}\n"), "`blackbox` is not under the `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", " && needs.plan.outputs.complete != 'true'", ""), "`blackbox` is not under the `if:`");
+    // the plan alone: a wait for the tag or the publish is a wait for what it gates, and any other wait delays the farm run
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, tag]\n"), "`blackbox` waits for `tag` or `publish`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, publish]\n"), "`blackbox` waits for `tag` or `publish`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, tag, publish]\n"), "`blackbox` waits for a job other than the plan");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [plan, tool]\n"), "`blackbox` waits for a job other than the plan");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    needs: [plan]\n", "    needs: [tool]\n"), "`blackbox` does not wait for `plan`");
+    // the planned number (the tag job's output does not exist yet), and no other input: nothing published is passed
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "needs.plan.outputs.number", "needs.tag.outputs.number"), "`blackbox` does not give blackbox.yml the number");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "      number: ${{ needs.plan.outputs.number }}\n", "      number: ${{ needs.plan.outputs.number }}\n      dist: release-dist\n"), "`blackbox` does not give blackbox.yml the number");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "blackbox", "    with:\n      number: ${{ needs.plan.outputs.number }}\n", ""), "`blackbox` does not give blackbox.yml the number");
+    // the archive, and so the attestation, the verification, the tag and the publish, cannot start without a green black-box run
+    try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, blackbox, tool]", "needs: [plan, build-cli, beta, gamma, tool]"), "`archive` does not wait for `blackbox`");
 }
 
 test "rule: gamma holds the farm's token and no more, runs for a released commit only, and checks the action it uses before it uses it" {
@@ -2922,6 +2960,14 @@ test "rule: the signature and the attestation are made in attest, once, in that 
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules_*.deb\n", ""), "`dist/buildrules_*.deb` (the two .debs)");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules_*.deb\n", "            dist/buildrules_0.0.1_amd64.deb\n"), "`dist/buildrules_*.deb` (the two .debs)");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/SHA256SUMS\n", ""), "does not attest `dist/buildrules-*.tar.gz`");
+    // the docs files (the executables and the pins file) are attested by their own glob
+    // Each docs line left out, a literal file name in place of a pattern, and the one pattern that would also attest the bundles `sign` wrote beside them.
+    for ([_][]const u8{ "-linux-x86_64", "-linux-aarch64", "-macos-arm64", ".pins.toml" }) |tail| {
+        const line = try std.fmt.allocPrint(a, "            dist/buildrules-docs-*{s}\n", .{tail});
+        try expectFinding(a, r, try mutateIn(a, r.wf, "attest", line, ""), "(the docs files;");
+    }
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-*-linux-x86_64\n", "            dist/buildrules-docs-docblocks-0.0.1-linux-x86_64\n"), "(the docs files;");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-*-linux-x86_64\n            dist/buildrules-docs-*-linux-aarch64\n            dist/buildrules-docs-*-macos-arm64\n            dist/buildrules-docs-*.pins.toml\n", "            dist/buildrules-docs-*\n"), "(the docs files;");
     // cosign is installed in attest, and sign comes before the attestation, and both before the upload
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, ""), "does not install cosign");
     // each install names the cosign release, and a different release, a dropped input or a leftover default each turn it red
@@ -2930,7 +2976,7 @@ test "rule: the signature and the attestation are made in attest, once, in that 
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, unnamed), "does not name `cosign-release: 'v3.0.6'`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "cosign-release: 'v3.0.6'", "cosign-release: 'v3.0.5'"), "does not name `cosign-release: 'v3.0.6'`");
     {
-        const sign_step = "      - name: Sign the seven files, keyless\n        run: tool/release sign --dist dist --dry false\n";
+        const sign_step = "      - name: Sign the release files, keyless\n        run: tool/release sign --dist dist --dry false\n";
         const moved = try mutateIn(a, r.wf, "attest", sign_step, "");
         const after = try mutateIn(a, moved, "attest", "      - uses: actions/upload-artifact@", sign_step ++ "      - uses: actions/upload-artifact@");
         try expectFinding(a, r, after, "does not sign, then attest, then upload `release-dist`");
@@ -2976,7 +3022,7 @@ test "rule: the binaries are built stamped, packaged, run by the beta, checked a
     try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "name: release-unsigned", "name: release-dist"), "does not upload `dist` as the artifact `release-unsigned`");
     {
         // sums before tested: the order of the tool is archive, record, tested, sums
-        const sums = "      - name: SHA256SUMS over the archive, the three tarballs and the two .debs\n        run: tool/release sums --dist dist\n";
+        const sums = "      - name: SHA256SUMS over the archive, the three tarballs, the two .debs and the docs files\n        run: tool/release sums --dist dist\n";
         const moved = try mutateIn(a, r.wf, "archive", sums, "");
         const before = try mutateIn(a, moved, "archive", "      - name: The tarball to attest holds the file the beta ran\n", sums ++ "      - name: The tarball to attest holds the file the beta ran\n");
         try expectFinding(a, r, before, "has no `tool/release sums ` after the step before it");
@@ -3011,12 +3057,12 @@ test "rule: a complete release is not built again, and the stages after the buil
     try expectFinding(a, r, try mutateIn(a, r.wf, "plan", " --repo \"$GITHUB_REPOSITORY\" ", " "), "`plan` is not told the repository");
     try expectFinding(a, r, try mutateIn(a, r.wf, "plan", "          GH_TOKEN: ${{ github.token }}\n", ""), "`plan` has no `GH_TOKEN");
     // the four stages that build or test the commit are skipped for a complete release, under that `if:` alone
-    for ([_][]const u8{ "build-cli", "beta", "gamma", "archive" }) |name| {
+    for ([_][]const u8{ "build-cli", "beta", "gamma", "blackbox", "archive" }) |name| {
         try expectFinding(a, r, try mutateIn(a, r.wf, name, " && needs.plan.outputs.complete != 'true'", ""), "is not under the `if:`");
         try expectFinding(a, r, try mutateIn(a, r.wf, name, "needs.plan.outputs.complete != 'true'", "needs.plan.outputs.complete == 'true'"), "is not under the `if:`");
     }
     // and nothing after them can run without them: each waits for the one before, and none carries a status function that would run it anyway
-    try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, tool]", "needs: [plan, tool]"), "the job `archive` does not wait for");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "archive", "needs: [plan, build-cli, beta, gamma, blackbox, tool]", "needs: [plan, tool]"), "the job `archive` does not wait for");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "needs: [plan, archive, tool]", "needs: [plan, tool]"), "the job `attest` does not wait for `archive`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "publish", "needs.plan.outputs.released == 'true' &&", "always() && needs.plan.outputs.released == 'true' &&"), "`always()`");
 }
@@ -3466,4 +3512,44 @@ test "rule: the .debs are made in build-cli and again in verify, the tools of th
     try expectFinding(a, r, try mutateIn(a, r.wf, "tool", "            ./apt-publish\n", ""), "does not hand on the tools of the channels");
     try expectFinding(a, r, try mutateIn(a, r.wf, "tool", "          name: channel-tools\n", "          name: other\n"), "does not hand on the tools of the channels");
     try expectFinding(a, r, try mutateIn(a, r.wf, "tool", " -c buildrules_re.mode=local --out tap", " --out tap"), "does not pass `-c buildrules_re.mode=local`");
+}
+
+test "rule: the docs tools are packaged in build-cli and again in verify, after the tarballs and the .debs, and before the upload and the comparison" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const docs_step = "      - name: Package the docs tools for the three targets, and their pins file\n        run: tool/release package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist\n";
+    // build-cli: the step is there, from the stamped build, into the directory that is uploaded
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", docs_step, ""), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "package-docs --version \"$NUMBER\" --bins cli-bins", "package-docs --version \"$NUMBER\" --bins rebuilt-bins"), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "package-docs --version \"$NUMBER\" --bins cli-bins --out cli-dist", "package-docs --version \"$NUMBER\" --bins cli-bins --out elsewhere"), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "package-docs --version \"$NUMBER\"", "package-docs --version \"$TAG\""), "`build-cli` does not package the docs tools and their pins file");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "build-cli", "tool/release package-docs ", "echo package-docs "), "`build-cli` does not run `tool/release package-docs");
+    {
+        // before the tarballs and the .debs
+        const moved = try mutateIn(a, r.wf, "build-cli", docs_step, "");
+        const early = try mutateIn(a, moved, "build-cli", "      - name: Package the three tarballs\n", docs_step ++ "      - name: Package the three tarballs\n");
+        try expectFinding(a, r, early, "`build-cli` packages the docs tools before the tarballs and the .debs");
+        // after the upload of the directory they belong in
+        const upload = "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: release-cli-tarballs\n          path: cli-dist\n          retention-days: 7\n          if-no-files-found: error\n";
+        const without = try mutateIn(a, r.wf, "build-cli", docs_step, "");
+        const late = try mutateIn(a, without, "build-cli", upload, upload ++ docs_step);
+        try expectFinding(a, r, late, "`build-cli` packages the docs tools after it uploads `release-cli-tarballs`");
+    }
+    // verify: the second build's docs tools, from rebuilt-bins into rebuilt-dist, before it compares
+    const second = "      - name: Package the docs tools again\n        run: tool/release package-docs --version \"$NUMBER\" --bins rebuilt-bins --out rebuilt-dist\n";
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", second, ""), "`verify` does not package the second build's docs tools");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "package-docs --version \"$NUMBER\" --bins rebuilt-bins", "package-docs --version \"$NUMBER\" --bins cli-bins"), "`verify` does not package the second build's docs tools");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "package-docs --version \"$NUMBER\" --bins rebuilt-bins --out rebuilt-dist", "package-docs --version \"$NUMBER\" --bins rebuilt-bins --out cli-dist"), "`verify` does not package the second build's docs tools");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "verify", "tool/release package-docs ", "echo package-docs "), "`verify` does not run `tool/release package-docs");
+    {
+        const moved = try mutateIn(a, r.wf, "verify", second, "");
+        // after the verify step that compares them
+        const late = try mutateIn(a, moved, "verify", "--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry false\n", "--cli rebuilt-bins/linux-x86_64/buildrules --rebuilt rebuilt-dist --dry false\n" ++ second);
+        try expectFinding(a, r, late, "`verify` verifies before it has made the second build's docs tools");
+        // before the second build's .debs
+        const early = try mutateIn(a, moved, "verify", "      - name: Package the two .debs again\n", second ++ "      - name: Package the two .debs again\n");
+        try expectFinding(a, r, early, "`verify` packages the second build's docs tools before its .debs");
+    }
 }

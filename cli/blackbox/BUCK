@@ -1,12 +1,24 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
-# The release's command line as a black-box test on a farm's Mac (rules/blackbox/README.md, "A Mac job"): the macOS arm64 tarball a release published,
-# downloaded by its pin, unpacked onto a fresh root as an account no earlier black-box run used, and its first commands run by the driver
-# (release_driver.zig). `buck2 test` runs it on the farm; `.github/workflows/blackbox.yml` runs it daily (the pin) and after each release (the release's
-# own tarball, by the candidate keys `-c blackbox.buildrules_cli_macos_arm64_url/_sha256/_size`). Incompatible while no Mac workers are configured.
+# The release's command line as black-box tests on a farm (rules/blackbox/README.md): the command line this build produces, for macOS arm64 and for linux
+# x86_64, put onto a fresh root as the package a release ships it in and run by the driver (release_driver.zig) as its first commands. The packages are
+# built here, in the same build as the tests, from `//cli:buildrules_macos_arm64` and `//cli:buildrules_linux_x86_64`; no published file is downloaded.
+# The release workflow builds the tests with `-c buildrules.release_version=N`, so the command line they run says N, the version the release will
+# publish (.github/workflows/release.yml, the `blackbox` job, which runs before the release is tagged). Any other build says `<MAJOR.MINOR>-dev` (cli/version.bzl).
+# `buck2 test` runs them on the farm, and `.github/workflows/blackbox.yml` runs them daily and before each release. The Mac test is incompatible while no
+# Mac workers are configured.
 load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+load("@buildrules//rules/blackbox/toy:defs.bzl", "toy_package")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe")
 
-# The driver is a fixture of the test, as the toy's driver is (rules/blackbox/toy): it runs only as a farm Mac job, where it has no coverage run, so this
+# The base the farm's Linux jobs run in: the digest of //rules/blackbox/tests (UBUNTU there).
+_UBUNTU = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b"
+
+# The version in the name of the package's directory, `buildrules-cli-<version>-<target>`: the release version this build is stamped with (the key
+# //cli:version_zig reads), or `dev` when it is not. A BUCK file cannot read the VERSION file, which `<MAJOR.MINOR>-dev` comes from, so the driver
+# holds a `dev` directory to a command line that says `<MAJOR>.<MINOR>-dev`, and any other version to exactly that version.
+_VERSION = read_config("buildrules", "release_version", "") or "dev"
+
+# The driver is a fixture of the tests, as the toy's driver is (rules/blackbox/toy): it runs only as a farm job, where it has no coverage run, so this
 # package has no coverage target. What it asserts are the command line's own messages, which cli/src's unit tests hold.
 zig_exe(
     name = "release_driver_macos_aarch64",
@@ -16,18 +28,45 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
+zig_exe(
+    name = "release_driver_linux_x86_64",
+    src = "release_driver.zig",
+    target = "x86_64-linux-musl",
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# The command line as the archive a Mac job puts onto its root, and as the Debian package a Linux job does: the same directory a release's archive
+# holds, `buildrules-cli-<version>-<target>/buildrules`.
+toy_package(
+    name = "release_macos_arm64_tar_gz",
+    path = "buildrules-cli-{}-macos-arm64/buildrules".format(_VERSION),
+    program = "//cli:buildrules_macos_arm64",
+    tar_gz = True,
+    visibility = ["PUBLIC"],
+)
+
+toy_package(
+    name = "release_linux_x86_64_deb",
+    path = "buildrules-cli-{}-linux-x86_64/buildrules".format(_VERSION),
+    program = "//cli:buildrules_linux_x86_64",
+    visibility = ["PUBLIC"],
+)
+
 blackbox_test(
     name = "release_macos_arm64",
     platform = "macos-arm64",
-    packages = [
-        {
-            "url": "https://github.com/komira-ai/buildrules/releases/download/v0.0.88/buildrules-cli-0.0.88-macos-arm64.tar.gz",
-            "sha256": "dff89c141290122680c97e08a9c310d073527713175c4e6d03b308f84f0f2aa6",
-            "size": 1105686,
-            "candidate": "buildrules_cli_macos_arm64",
-        },
-    ],
+    packages = [":release_macos_arm64_tar_gz"],
     driver = ":release_driver_macos_aarch64",
+    labels = ["blackbox-scheduled"],
+    visibility = ["PUBLIC"],
+)
+
+blackbox_test(
+    name = "release_linux_x86_64",
+    image = _UBUNTU,
+    packages = [":release_linux_x86_64_deb"],
+    driver = ":release_driver_linux_x86_64",
     labels = ["blackbox-scheduled"],
     visibility = ["PUBLIC"],
 )

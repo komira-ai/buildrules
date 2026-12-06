@@ -2,4 +2,25 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    # The object store interface the records are read through.
+    deps = ["//graphstore:graph"],
+    srcs = [
+        "input_tree.zig",
+        "tstr.zig",
+        "tstree.zig",
+    ],
+    test_srcs = [
+        "input_tree_test.zig",
+        "kit_test.zig",
+        "tstr_test.zig",
+        "tstree_test.zig",
+        "vectors_test.zig",
+    ],
+    # The golden files of the formats' upstream, copied unchanged (third_party/tree_vectors/README.md); vectors_test.zig reads them.
+    data = {
+        "vectors/tree_list_v2.bin": "//third_party/tree_vectors:tree_list_v2.bin",
+        "vectors/tree_record_v1_child.bin": "//third_party/tree_vectors:tree_record_v1_child.bin",
+        "vectors/tree_record_v1_root.bin": "//third_party/tree_vectors:tree_record_v1_root.bin",
+    },
+)

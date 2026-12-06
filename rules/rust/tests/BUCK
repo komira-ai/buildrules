@@ -8,7 +8,32 @@ load("//rules/core:platform.bzl", "LINUX_X86_64")
 load("//rules/rust:refusal.bzl", "refusal_test")
 load("//rules/zig:zig.bzl", "zig_test")
 load("//rules/rust:fmt.bzl", "workspace_config_candidates")
-load(":cases.bzl", "MID_EDITION", "NEW_EDITION", "OLD_EDITION", "coverage_refused", "edge_refusals", "edge_unit", "edges_mismatch", "fmt_plan_mismatch", "fmt_refusals", "globs_mismatch", "refused", "same", "table", "unit", "ws_config_of")
+load(
+    ":cases.bzl",
+    "MID_EDITION",
+    "NEW_EDITION",
+    "OLD_EDITION",
+    "coverage_refused",
+    "crates_member_mismatch",
+    "edge_mismatch",
+    "edge_refusals",
+    "edge_unit",
+    "edges_mismatch",
+    "fixture_mismatch",
+    "fixture_twin_mismatch",
+    "fmt_plan_mismatch",
+    "fmt_refusals",
+    "globs_mismatch",
+    "lint_policy_mismatch",
+    "override_mismatch",
+    "refused",
+    "refused_mismatch",
+    "registry_mismatch",
+    "same",
+    "table",
+    "unit",
+    "ws_config_of",
+)
 
 # A pinned version with the hashes the pins file has: accepted.
 refusal_test(name = "pinned_is_accepted", refusals = refused(table(RUST_DEFAULT, "builtin")), none = True, visibility = ["PUBLIC"])
@@ -172,6 +197,36 @@ refusal_test(
     visibility = ["PUBLIC"],
 )
 
+# ---- the attributes of a unit's cargo_unit (rules/rust/cargo.bzl, `cargo_unit_attrs`) ------------------------------------------------------------------
+# One function maps a table unit to the attributes of its cargo_unit: what cli/src/buckgen.zig writes for a registry or git unit and what `cargo_package`
+# declares for a member's unit. Each case wants the attributes that unit's cargo_unit call has today (cases.bzl says where each was read from).
+
+# Every unit of cli/src/fixture's table, as crates/hello's `cargo_package` declares it.
+refusal_test(name = "unit_attrs_of_every_fixture_unit", refusals = fixture_mismatch(), none = True, visibility = ["PUBLIC"])
+
+# The `_lint` and `_typecheck` twins of the fixture's checked units: the unit in that mode, its own mode as `unit_mode`, the lint policy for lint.
+refusal_test(name = "unit_attrs_of_the_fixture_lint_and_typecheck_twins", refusals = fixture_twin_mismatch(), none = True, visibility = ["PUBLIC"])
+
+# Member units of examples/crates with dependencies by extern name, link_deps from a member's and a registry crate's runs, and `links`.
+refusal_test(name = "unit_attrs_of_member_units_with_deps_and_links", refusals = crates_member_mismatch(), none = True, visibility = ["PUBLIC"])
+
+# A lint twin under a row with `[lints]` and a workspace clippy.toml: rust lints after the check-cfg flags, the clippy lints, deny_warnings, conf_dir.
+refusal_test(name = "unit_attrs_of_a_lint_twin_with_policy", refusals = lint_policy_mismatch(), none = True, visibility = ["PUBLIC"])
+
+# Registry and git units of examples/gitcrates and examples/crates, each as written in the cell's third_party/buildrules/BUCK: an exec-side library with a
+# strip, a git proc-macro in a subdirectory of its repository, a git library at the top of one, a script run with link_deps, a script run with links.
+refusal_test(name = "unit_attrs_of_registry_and_git_units", refusals = registry_mismatch(), none = True, visibility = ["PUBLIC"])
+
+# An override: the library loses the edge to a dropped build script and gains the override's cfgs and native archives; the script's compile gains neither.
+refusal_test(name = "unit_attrs_apply_an_override", refusals = override_mismatch(), none = True, visibility = ["PUBLIC"])
+
+# Every spelling of strip, panic and codegen-units the table has, and the crate types that become one cargo_unit crate type.
+refusal_test(name = "unit_attrs_of_profile_values_and_crate_types", refusals = edge_mismatch(), none = True, visibility = ["PUBLIC"])
+
+# What cargo_unit cannot build is refused once, by unit id, and gives no attributes: lto, a codegen backend, rpath, incremental, split debuginfo, an unknown
+# strip, a crate type not in v0, no crate type, two dependencies under one name.
+refusal_test(name = "unit_attrs_refuse_what_v0_does_not_build", refusals = refused_mismatch(), none = True, visibility = ["PUBLIC"])
+
 # ---- :fmt (rules/rust/fmt.bzl): which roots, editions and config rustfmt is given, and what is refused ------------------------------------------------
 
 # The table's roots, each once (a library and its test binary share src/lib.rs), sorted, under the edition of their unit; a bin with an edition of its own
@@ -317,6 +372,38 @@ refusal_test(
         "rustfmt.toml",
     ]),
     none = True,
+    visibility = ["PUBLIC"],
+)
+
+# The shape of each example workspace (rules/rust/shape.bzl) held against its full tree: the root's files and every member's `:sources`
+# (cargo_shape_tree_test.zig, with the check of rules/rust/cargo_shape_check.zig).
+zig_test(
+    name = "cargo_shape_tree",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cargo_shape_tree_test.zig",
+    deps = ["//rules/rust:cargo_shape_check"],
+    data = {
+        "crates/shape": "crates//:cargo_shape",
+        "crates/tree/Cargo.lock": "crates//:Cargo.lock",
+        "crates/tree/Cargo.toml": "crates//:Cargo.toml",
+        "crates/tree/crates/covdemo": "crates//crates/covdemo:sources",
+        "crates/tree/crates/hook": "crates//crates/hook:sources",
+        "crates/tree/crates/linked": "crates//crates/linked:sources",
+        "crates/tree/crates/linkuser": "crates//crates/linkuser:sources",
+        "crates/tree/crates/macros": "crates//crates/macros:sources",
+        "crates/tree/crates/pgdemo": "crates//crates/pgdemo:sources",
+        "crates/tree/crates/protos": "crates//crates/protos:sources",
+        "crates/tree/crates/selfdev": "crates//crates/selfdev:sources",
+        "crates/tree/crates/stamped": "crates//crates/stamped:sources",
+        "crates/tree/crates/zdemo": "crates//crates/zdemo:sources",
+        "crates/tree/rust-toolchain.toml": "crates//:rust-toolchain.toml",
+        "gitcrates/shape": "gitcrates//:cargo_shape",
+        "gitcrates/tree/Cargo.lock": "gitcrates//:Cargo.lock",
+        "gitcrates/tree/Cargo.toml": "gitcrates//:Cargo.toml",
+        "gitcrates/tree/crates/gdemo": "gitcrates//crates/gdemo:sources",
+        "gitcrates/tree/rust-toolchain.toml": "gitcrates//:rust-toolchain.toml",
+    },
+    zig = "buildrules//rules/pins:zig_next",
     visibility = ["PUBLIC"],
 )
 

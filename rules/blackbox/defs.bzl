@@ -4,7 +4,7 @@
 the image by digest, the packages (the service under test and every fake the test wants, each a pinned download or a package built in the same build),
 the driver, the program run once the packages are on the image (a binary target, or with `driver_in_package` a program one of the packages ships),
 the devices its job is asked for (`fuse`: `/dev/fuse`, checks.bzl `DEVICES`), the platform it runs on (checks.bzl `PLATFORMS`), labels a selection
-finds it by (`blackbox-scheduled`: run daily and after each release, README.md), and what a Mac job is asked for beyond what every Mac job has
+finds it by (`blackbox-scheduled`: run daily and in each release before it is archived, README.md), and what a Mac job is asked for beyond what every Mac job has
 (`loopback`: Unix sockets, `mount`: a mount below the job's directory, checks.bzl `ACCESS`). The run is `blackbox_run run` (run.zig): it checks every pinned package, unpacks each
 package's files over the job's root in the order given, and runs the driver with that root as its one argument. Starting the service and the fakes,
 pointing one at the other, driving them and stopping them is the driver's. The test is the driver's status: a driver that fails is a red `buck2 test`.
@@ -173,7 +173,7 @@ def blackbox_test(name, image = None, packages = None, driver = None, devices = 
     ships (relative, as the package names it), run the same way. `devices` names the devices the job is asked for (`DEVICES` of checks.bzl: `fuse`),
     each by its properties on the test's executor; none by default. `platform` is where it runs (`PLATFORMS` of checks.bzl): `linux-x86_64` (the
     default) or `macos-arm64`, which takes no `image` and no `devices`, a release's tar archives as its packages and a driver built for macOS. `labels`
-    are what a selection finds the test by (`blackbox-scheduled`: daily and after each release). `access` names what a Mac job is asked for beyond
+    are what a selection finds the test by (`blackbox-scheduled`: daily and in each release before it is archived). `access` names what a Mac job is asked for beyond
     what every Mac job has (`ACCESS` of checks.bzl: `loopback`, `mount`), each by the properties its `[buildrules_re]` key holds, on the test's
     executor; none by default, refused on linux-x86_64."""
     who = "//{}:{}".format(native.package_name(), name)

@@ -1,0 +1,36 @@
+# A repository that is not buildrules and consumes its docs tools (README.md): it loads the docs rules from the `buildrules` cell, pins docblocks
+# in its own pins file (pins.toml) and builds its docs check with the docblocks that file pins.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/docs:defs.bzl", "docs_check")
+load("@buildrules//rules/zig:zig.bzl", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The docblocks the next release ships for linux-x86_64 is this commit's build of it (docs tools carry no version stamp), so this fixture runs that
+# build where a repository runs its `pinned_file` of the release's asset; the test below holds pins.toml to its bytes.
+_DOCBLOCKS = "buildrules//tools/docs/docblocks:docblocks_linux_x86_64"
+
+docs_check(
+    name = "docs_check",
+    docblocks = _DOCBLOCKS,
+    visibility = ["buildrules//ci:"],
+)
+
+# consumer_fixture_pins_docblocks_and_builds_docs_check: pins.toml is, byte for byte, the pins file `release package-docs` writes (tools/release/docs.zig,
+# `pinsText`) for the docs tools this commit builds for every release target (//cli:release_binaries), at the version pins.toml states; the docblocks
+# :docs_check ran is the linux-x86_64 one of those; and :docs_check, built, wrote the report of no refusal.
+zig_test(
+    name = "consumer_fixture_pins_docblocks_and_builds_docs_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "consumer_test.zig",
+    deps = ["buildrules//tools/release:docs", "buildrules//tools/release:binhdr"],
+    data = {
+        "docblocks": _DOCBLOCKS,
+        "docs_check.json": ":docs_check",
+        "pins.toml": "pins.toml",
+        "release_binaries": "buildrules//cli:release_binaries",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["buildrules//ci:"],
+)
+
+scrub_files()

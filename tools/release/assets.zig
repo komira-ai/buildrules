@@ -265,6 +265,9 @@ pub const NotesArgs = struct {
     binaries: []const Binary = &.{},
     /// The Debian packages of the release, with their sha256, in the order to show.
     debs: []const Binary = &.{},
+    /// The docs executables of the release (one per docs tool and target), with their sha256, in the order to show, and the pins file that lists them.
+    docs: []const Binary = &.{},
+    docs_pins: ?Binary = null,
 };
 
 pub const Binary = struct { name: []const u8, sha256: []const u8 };
@@ -294,6 +297,14 @@ pub fn notes(a: std.mem.Allocator, n: NotesArgs) ![]u8 {
     if (n.debs.len != 0) {
         try out.print(a, "- the command line as a Debian package, one static package per architecture (`buildrules` in `/usr/bin`):\n", .{});
         for (n.debs) |b| try out.print(a, "  - https://github.com/{s}/releases/download/{s}/{s} sha256 `{s}`\n", .{ n.repo, n.tag, b.name, b.sha256 });
+    }
+    if (n.docs.len != 0) {
+        try out.print(a, "- the documentation tools, one static executable per tool and platform (bare files, no archive):\n", .{});
+        for (n.docs) |b| try out.print(a, "  - https://github.com/{s}/releases/download/{s}/{s} sha256 `{s}`\n", .{ n.repo, n.tag, b.name, b.sha256 });
+    }
+    if (n.docs_pins) |b| {
+        try out.print(a, "- the pins of those executables, one table per tool with each platform's sha256 and size, to copy into a pins.toml:\n", .{});
+        try out.print(a, "  - https://github.com/{s}/releases/download/{s}/{s} sha256 `{s}`\n", .{ n.repo, n.tag, b.name, b.sha256 });
     }
     try out.print(a, "- SHA256SUMS lists every file above; each file and SHA256SUMS carries a build provenance attestation (`gh attestation verify {s} --repo {s}`)", .{ n.archive, n.repo });
     if (n.binaries.len != 0) try out.print(a, " and a keyless signature `<file>.sigstore.json` (`cosign verify-blob --bundle {s}.sigstore.json --certificate-identity https://github.com/{s}/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com {s}`)", .{ n.archive, n.repo, n.archive });
@@ -606,4 +617,28 @@ test "the notes list the command-line tarballs and how to verify them" {
     // without binaries (the earlier releases' shape) the section is not written
     const plain = try notes(a, .{ .number = "0.0.1", .tag = "v0.0.1", .repo = "o/n", .sha = "s", .previous = null, .subjects = &.{}, .archive = "a", .archive_sha256 = "h" });
     try t.expect(std.mem.indexOf(u8, plain, "the command line") == null);
+}
+
+test "the notes list the docs executables and name the pins file, and write neither when the release has none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try notes(a, .{
+        .number = "0.0.2",
+        .tag = "v0.0.2",
+        .repo = "owner/name",
+        .sha = "0123456789abcdef0123456789abcdef01234567",
+        .previous = "v0.0.1",
+        .subjects = &.{"x"},
+        .archive = "buildrules-0.0.2.tar.gz",
+        .archive_sha256 = "ab" ** 32,
+        .docs = &.{ .{ .name = "buildrules-docs-docblocks-0.0.2-linux-x86_64", .sha256 = "cd" ** 32 }, .{ .name = "buildrules-docs-docblocks-0.0.2-macos-arm64", .sha256 = "ef" ** 32 } },
+        .docs_pins = .{ .name = "buildrules-docs-0.0.2.pins.toml", .sha256 = "12" ** 32 },
+    });
+    try t.expect(std.mem.indexOf(u8, text, "- the documentation tools, one static executable per tool and platform (bare files, no archive):\n  - https://github.com/owner/name/releases/download/v0.0.2/buildrules-docs-docblocks-0.0.2-linux-x86_64 sha256 `" ++ "cd" ** 32 ++ "`\n") != null);
+    try t.expect(std.mem.indexOf(u8, text, "buildrules-docs-docblocks-0.0.2-macos-arm64 sha256 `" ++ "ef" ** 32 ++ "`\n") != null);
+    try t.expect(std.mem.indexOf(u8, text, "- the pins of those executables, one table per tool with each platform's sha256 and size, to copy into a pins.toml:\n  - https://github.com/owner/name/releases/download/v0.0.2/buildrules-docs-0.0.2.pins.toml sha256 `" ++ "12" ** 32 ++ "`\n- SHA256SUMS lists every file above;") != null);
+    // the earlier releases' shape has neither section
+    const plain = try notes(a, .{ .number = "0.0.1", .tag = "v0.0.1", .repo = "o/n", .sha = "s", .previous = null, .subjects = &.{}, .archive = "a", .archive_sha256 = "h" });
+    try t.expect(std.mem.indexOf(u8, plain, "documentation tools") == null and std.mem.indexOf(u8, plain, "pins") == null);
 }

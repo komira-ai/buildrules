@@ -1,0 +1,99 @@
+# rules/docs (README.md): `proto_descriptors`, the rule that runs a repository's descriptor dump binary with an empty environment in an empty
+# directory and keeps the descriptors.binpb it writes, and its action, proto_descriptors_run, a Zig program built behind its unit tests.
+# The doc_examples rules (defs.bzl, README.md) have their fixtures in tests/.
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
+load(":checks.bzl", "check_dump")
+load(":defs.bzl", "proto_descriptors")
+
+# Zig 0.15 code (std.Io, ArrayList.empty): built with the pinned zig_next, behind the check that the pin is that release.
+_ZIG = "buildrules//rules/pins:zig_next"
+_ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
+
+# The fixture dump binary (dump_fixture.zig), once per behaviour: the runner gives it no environment, so its name says what it does.
+_BEHAVIOURS = [
+    "args",
+    "bytes",
+    "cwd",
+    "empty",
+    "env",
+    "exit3",
+    "extra",
+    "kill",
+    "none",
+    "outdir",
+    "outlink",
+    "rmdir",
+]
+
+[
+    zig_exe(
+        name = "dump_" + b,
+        src = "dump_fixture.zig",
+        zig = _ZIG,
+    )
+    for b in _BEHAVIOURS
+]
+
+# The runner in-process (proto_descriptors_run_test.zig), over every behaviour of the fixture, each by its absolute path as DUMP_<BEHAVIOUR>.
+zig_test(
+    name = "run_unit",
+    src = "proto_descriptors_run_test.zig",
+    imports = ["dump_fixture.zig", "proto_descriptors_run.zig"],
+    exec_tools = {"DUMP_" + b.upper(): ":dump_" + b for b in _BEHAVIOURS},
+    zig = _ZIG,
+)
+
+# The action of the rule, built only when its unit tests passed.
+zig_exe(
+    name = "proto_descriptors_run",
+    src = "proto_descriptors_run.zig",
+    unit_tests = [":run_unit", _ZIG_VERSION],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The coverage of the runner (rules/coverage/README.md, "Zig coverage") and the floor it is held to. dump_fixture.zig is test code: the
+# tests import it for `bytes`, and its `main` runs in the fixture's own process, so it is not in `expect`. `main` of the runner is
+# compiled into no unit test (rule_e2e runs it, through buck2).
+zig_coverage(
+    test_targets = [":run_unit"],
+    expect = ["rules/docs/proto_descriptors_run.zig"],
+)
+
+# The rule end to end (rule_test.zig): proto_descriptors targets over the fixture, built by buck2 like any user's, and read back.
+_E2E = [
+    "args",
+    "bytes",
+    "cwd",
+    "empty",
+    "env",
+]
+
+[
+    proto_descriptors(
+        name = b + "_set",
+        dump = ":dump_" + b,
+    )
+    for b in _E2E
+]
+
+zig_test(
+    name = "rule_e2e",
+    src = "rule_test.zig",
+    imports = ["dump_fixture.zig"],
+    env_tools = {b.upper() + "_SET": ":" + b + "_set" for b in _E2E},
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The refusal of the rule's analysis (checks.bzl), as analysis tests (rules/rust/refusal.bzl).
+accepts("dump_with_one_output_is_accepted", check_dump, ["//app:descriptors", "//app:dump", 1])
+
+refuses("dump_with_no_output_is_refused", check_dump, ["//app:descriptors", "//app:dump", 0], ["//app:descriptors: dump //app:dump has 0 default outputs", "its one default output"])
+
+refuses("dump_with_two_outputs_is_refused", check_dump, ["//app:descriptors", "//app:dump", 2], ["has 2 default outputs"])
+
+scrub_files()

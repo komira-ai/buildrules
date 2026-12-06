@@ -2,4 +2,35 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = [
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+    ],
+    srcs = [
+        "dir_tree.zig",
+        "external.zig",
+        "glob.zig",
+        "loader.zig",
+        "mem_tree.zig",
+        "recording.zig",
+    ],
+    test_srcs = [
+        # Buck2's glob cases, transcribed by hand; cases_test.zig reads them.
+        "cases.tsv",
+        "cases_test.zig",
+        "dir_tree_test.zig",
+        "external_test.zig",
+        "glob_test.zig",
+        "kit_test.zig",
+        "loader_test.zig",
+        "recording_test.zig",
+        "upstream_test.zig",
+    ],
+    data = {
+        # This repository's RULES.toml and the archive of the commit its external cell `prelude` pins, unpacked (engine/rules_toml/BUCK);
+        # upstream_test.zig mounts the prelude of it.
+        "RULES.toml": "//:RULES.toml",
+        "buck2": "//engine/rules_toml:buck2",
+    },
+)

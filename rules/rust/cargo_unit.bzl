@@ -16,6 +16,9 @@ the per-crate cache. Nothing in a key names the workspace member being edited.
                           `-D warnings`. The output is the metadata file; a type or borrow error fails the action, a clippy
                           warning does not (a rustc lint fails it only if the unit's `rustc_flags`, the member's `[lints.rust]`, deny it).
 
+A unit in mode build that is an `rlib` or a `proc-macro` (not a build script's compiler) has a `[graph]` sub-target (rules/graph/README.md): the index of its `.rs` files, or of the unpacked
+registry or git package, and its `public.syms`.
+
 Every compile (every mode but run-custom-build) is given `CARGO`, the pinned cargo of the unit's toolchain, made absolute by the launcher, as cargo
 names itself to every crate it compiles; the run of a test is given it too. The cargo directory is an input of both.
 
@@ -43,6 +46,7 @@ The build-script contract (decision.md 6.1) is implemented by `bs_runner.zig`; t
 """
 
 load("//rules:isa.bzl", "required_isa", "rustc_isa_flags", "test_exec_compatible_with")
+load("//rules/graph:graph.bzl", "GRAPH_ATTRS", "graph_sub_targets")
 load(":providers.bzl", "BuildScriptInfo", "RustCrateInfo", "RustToolchainInfo", "TestUnitInfo")
 load(":select.bzl", "toolchain_for")
 load(":test_run.bzl", "cov_run", "test_run")
@@ -333,6 +337,19 @@ exec "$BB" env "$@"
 
 # ---- mode build ------------------------------------------------------------------
 
+def _graph(ctx):
+    """The `[graph]` of a library (`rlib` or `proc-macro`; a binary, another crate type and a build script's compiler have none): a member's own `.rs` files, or the `.rs` files of the
+    unpacked registry or git package (`--src-tree`, named `<package>-<version>`), with the `public.syms` of the dependencies that are crates."""
+    if ctx.attrs.crate_type not in ["rlib", "proc-macro"] or ctx.attrs.build_script_name:
+        return {}
+    srcs = [f for f in ctx.attrs.srcs if f.short_path.endswith(".rs")]
+    trees = []
+    if ctx.attrs.src:
+        tree = _file(ctx.attrs.src)
+        trees.append((ctx.attrs.pkg + "-" + ctx.attrs.version, cmd_args(tree, "/", ctx.attrs.src_dir, delimiter = "") if ctx.attrs.src_dir else tree))
+    deps = [dep for name, dep in ctx.attrs.deps.items() if BuildScriptInfo not in dep and not name.startswith("bin:")]
+    return graph_sub_targets(ctx, "rust", srcs, deps, trees)
+
 def _build_impl(ctx):
     crate_type = ctx.attrs.crate_type
     name = ctx.attrs.build_script_name or ctx.attrs.crate_name
@@ -349,7 +366,7 @@ def _build_impl(ctx):
         if BuildScriptInfo in dep:
             bs = dep[BuildScriptInfo]
     return [
-        DefaultInfo(default_output = out),
+        DefaultInfo(default_output = out, sub_targets = _graph(ctx)),
         RustCrateInfo(crate_name = name, lib = out, closure = closure, is_proc_macro = (crate_type == "proc-macro"), natives = _natives(ctx), build_script = bs, src = _file(ctx.attrs.src) if ctx.attrs.src else None, extra_srcs = [x.short_path for x in ctx.attrs.extra_srcs]),
     ]
 
@@ -516,7 +533,7 @@ def _impl(ctx):
 
 _cargo_unit = rule(
     impl = _impl,
-    attrs = {
+    attrs = dict({
         "build_script_name": attrs.option(attrs.string(), default = None),
         "cap_lints": attrs.bool(default = False),
         "cfgs": attrs.list(attrs.string(), default = []),
@@ -570,7 +587,7 @@ _cargo_unit = rule(
         "version": attrs.string(),
         "toolchain": attrs.exec_dep(default = _TOOLCHAIN, providers = [RustToolchainInfo]),
         "_rustc_diag": attrs.exec_dep(default = "buildrules//rules/rust:rustc_diag", providers = [RunInfo]),
-    },
+    }, **GRAPH_ATTRS),
 )
 
 def cargo_unit(name, rustc = None, **kwargs):

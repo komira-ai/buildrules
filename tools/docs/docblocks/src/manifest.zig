@@ -69,13 +69,13 @@ fn eql(a: []const u8, b: []const u8) bool {
 }
 
 /// Whether `path` is `dir` or lies under it.
-fn under(path: []const u8, dir: []const u8) bool {
+pub fn under(path: []const u8, dir: []const u8) bool {
     return eql(path, dir) or (std.mem.startsWith(u8, path, dir) and path.len > dir.len and path[dir.len] == '/');
 }
 
 /// Adds `bytes`, the file `path` of `kind`, to the digest: the kind, the path and the length frame each file, so that no two inputs
 /// give the same stream.
-fn feed(hash: *Sha256, kind: []const u8, path: []const u8, bytes: []const u8) void {
+pub fn feed(hash: *Sha256, kind: []const u8, path: []const u8, bytes: []const u8) void {
     var len: [8]u8 = undefined;
     std.mem.writeInt(u64, &len, bytes.len, .little);
     hash.update(kind);
@@ -86,9 +86,11 @@ fn feed(hash: *Sha256, kind: []const u8, path: []const u8, bytes: []const u8) vo
     hash.update(bytes);
 }
 
-const Read = union(enum) { bytes: []const u8, failed: anyerror };
+/// A file read whole (at most `max_file` bytes), or the error that stopped the read.
+pub const Read = union(enum) { bytes: []const u8, failed: anyerror };
 
-fn readFile(arena: Allocator, dir: std.fs.Dir, path: []const u8) Allocator.Error!Read {
+/// Reads `path` from `dir`; only a failed allocation is an error, any other failure is returned as `.failed`.
+pub fn readFile(arena: Allocator, dir: std.fs.Dir, path: []const u8) Allocator.Error!Read {
     const bytes = dir.readFileAlloc(arena, path, max_file) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
         else => return .{ .failed = e },

@@ -1,0 +1,9 @@
+«comment:# Build the site.»
+set -eu
+«keyword:for» f «keyword:in» docs/*.md; «keyword:do»
+  «keyword:if» [ -f «string:"$f"» ]; «keyword:then»
+    echo «string:"page: ${f%.md}"» «string:'raw $x'» > out.txt «number:2»>&«number:1»
+  «keyword:fi»
+«keyword:done»
+«keyword:export» PATH=«variable:$HOME»/bin:«variable:$PATH»
+«keyword:exit» «variable:$?»
