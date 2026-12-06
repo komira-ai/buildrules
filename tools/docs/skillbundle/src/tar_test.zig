@@ -1,10 +1,12 @@
 //! tar.zig: where a long path is split between the prefix and name fields and when it cannot be; the exact bytes of a ustar header, field
-//! by field, its checksum and the padding and end of an archive; entries in path order with the mode of a directory, a program and any other
-//! file; a path given twice or too long refused; the gzip member's exact header and footer, one stored block and several, read back by the
-//! library's own inflate; `read` giving back what `archive` wrote and refusing each corrupt archive; and every allocation failing.
+//! by field, its checksum and the padding and end of an archive; entries in path order with the mode of a directory, a program and any
+//! other file; a path given twice or too long refused; the gzip member's exact header and footer, one stored block and several, read back
+//! by the library's own inflate; what `archive` and `gzip` write read back by `skillbundle validate`'s reader (tarball.zig) and held by it
+//! to what two builds must agree on; and every allocation failing.
 
 const std = @import("std");
 const tar = @import("tar.zig");
+const tarball = @import("tarball.zig");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -74,10 +76,8 @@ test "the header of a file is ustar, field by field, with its checksum, then the
     try t.expectEqual(@as(u8, '0'), h[156]);
     try t.expect(std.mem.allEqual(u8, h[157..257], 0));
     try t.expectEqualStrings("ustar\x0000", h[257..265]);
-    try t.expectEqualStrings("root", h[265..269]);
-    try t.expect(std.mem.allEqual(u8, h[269..297], 0));
-    try t.expectEqualStrings("root", h[297..301]);
-    try t.expect(std.mem.allEqual(u8, h[301..329], 0));
+    // No user or group name: validate's `stable` refuses one.
+    try t.expect(std.mem.allEqual(u8, h[265..329], 0));
     try t.expectEqualStrings("0000000\x00", h[329..337]);
     try t.expectEqualStrings("0000000\x00", h[337..345]);
     try t.expect(std.mem.allEqual(u8, h[345..512], 0));
@@ -90,29 +90,51 @@ test "entries are in path order; a directory and a program are 0755, any other f
     defer arena.deinit();
     const a = arena.allocator();
     const block = try repeat(a, 'z', 512);
-    const got = try tar.read(a, try tar.archive(a, &.{
+    const got = try entries(a, try tar.archive(a, &.{
         .{ .path = "s/run", .data = "x", .exec = true },
         .{ .path = "s/", .exec = false },
         .{ .path = "s/a.md", .data = block },
     }));
     try t.expectEqual(@as(usize, 3), got.len);
-    try t.expectEqualStrings("s/", got[0].path);
-    try t.expectEqual(@as(u8, '5'), got[0].kind);
+    try t.expectEqualStrings("s", got[0].name);
+    try t.expectEqual(tarball.Kind.dir, got[0].kind);
     try t.expectEqual(@as(u64, 0o755), got[0].mode);
-    try t.expectEqualStrings("s/a.md", got[1].path);
-    try t.expectEqual(@as(u8, '0'), got[1].kind);
+    try t.expectEqualStrings("s/a.md", got[1].name);
+    try t.expectEqual(tarball.Kind.file, got[1].kind);
     try t.expectEqual(@as(u64, 0o644), got[1].mode);
-    try t.expectEqualStrings(block, got[1].data);
-    try t.expectEqualStrings("s/run", got[2].path);
+    try t.expectEqualStrings(block, got[1].bytes);
+    try t.expectEqualStrings("s/run", got[2].name);
     try t.expectEqual(@as(u64, 0o755), got[2].mode);
-    try t.expectEqualStrings("x", got[2].data);
+    try t.expectEqualStrings("x", got[2].bytes);
     for (got) |m| {
         try t.expectEqual(@as(u64, 0), m.uid);
         try t.expectEqual(@as(u64, 0), m.gid);
         try t.expectEqual(@as(u64, 0), m.mtime);
-        try t.expectEqualStrings("root", m.uname);
-        try t.expectEqualStrings("root", m.gname);
+        try t.expectEqualStrings("", m.uname);
+        try t.expectEqualStrings("", m.gname);
     }
+    // What validate holds a tarball to so that two builds agree: nothing to report.
+    var findings: tarball.Findings = .empty;
+    try tarball.stable(a, &findings, got);
+    try t.expectEqual(@as(usize, 0), findings.items.len);
+}
+
+test "a directory is ordered by its name without the closing slash: a/b/ before a/b-c, as validate holds the names" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try entries(a, try tar.archive(a, &.{
+        .{ .path = "s/b/x", .data = "x" },
+        .{ .path = "s/b-c", .data = "c" },
+        .{ .path = "s/b/" },
+        .{ .path = "s/" },
+    }));
+    var names: std.ArrayList(u8) = .empty;
+    for (got) |e| try names.print(a, "{s}\n", .{e.name});
+    try t.expectEqualStrings("s\ns/b\ns/b-c\ns/b/x\n", names.items);
+    var findings: tarball.Findings = .empty;
+    try tarball.stable(a, &findings, got);
+    try t.expectEqual(@as(usize, 0), findings.items.len);
 }
 
 test "the same entries in another order give the same bytes" {
@@ -129,6 +151,8 @@ test "a path given twice and a path no split fits are refused" {
     defer arena.deinit();
     const a = arena.allocator();
     try t.expectError(error.DuplicatePath, tar.archive(a, &.{ .{ .path = "a" }, .{ .path = "b" }, .{ .path = "a" } }));
+    // A file and a directory of one name are one name twice.
+    try t.expectError(error.DuplicatePath, tar.archive(a, &.{ .{ .path = "a/" }, .{ .path = "a", .data = "1" } }));
     try t.expectError(error.PathTooLong, tar.archive(a, &.{.{ .path = try repeat(a, 'x', 101) }}));
 }
 
@@ -140,18 +164,32 @@ test "a long path is written split and read back whole" {
     const bytes = try tar.archive(a, &.{.{ .path = long, .data = "d" }});
     try t.expectEqualStrings(long[121..], bytes[0..80]);
     try t.expectEqualStrings(long[0..120], bytes[345..465]);
-    const got = try tar.read(a, bytes);
+    const got = try entries(a, bytes);
     try t.expectEqual(@as(usize, 1), got.len);
-    try t.expectEqualStrings(long, got[0].path);
-    try t.expectEqualStrings("d", got[0].data);
+    try t.expectEqualStrings(long, got[0].name);
+    try t.expectEqualStrings("d", got[0].bytes);
 }
 
-/// `gz` inflated by the library's own reader.
-fn gunzip(a: Allocator, gz: []const u8) ![]u8 {
-    var in: std.Io.Reader = .fixed(gz);
-    var buf: [std.compress.flate.max_window_len]u8 = undefined;
-    var d: std.compress.flate.Decompress = .init(&in, .gzip, &buf);
-    return d.reader.allocRemaining(a, .unlimited);
+/// The entries of the archive `bytes`, as validate's reader (tarball.zig) reads them; it refuses what it cannot read.
+fn entries(a: Allocator, bytes: []const u8) ![]const tarball.Entry {
+    return switch (try tarball.parse(a, bytes)) {
+        .entries => |e| e,
+        .bad => |why| {
+            std.debug.print("tarball.parse: {s}\n", .{why});
+            return error.TestUnexpectedResult;
+        },
+    };
+}
+
+/// `gz` inflated by validate's reader (tarball.zig: the library's own inflate, then the trailer compared with the bytes it gave).
+fn gunzip(a: Allocator, gz: []const u8) ![]const u8 {
+    return switch (try tarball.gunzip(a, gz)) {
+        .tar => |bytes| bytes,
+        .bad => |why| {
+            std.debug.print("tarball.gunzip: {s}\n", .{why});
+            return error.TestUnexpectedResult;
+        },
+    };
 }
 
 test "the gzip header holds no time and no name and says the system is unknown; the footer is the CRC-32 and the size" {
@@ -198,59 +236,12 @@ test "input past 65535 bytes is several stored blocks, the last one final, and r
     try t.expectEqualSlices(u8, got, try tar.gzip(a, src));
 }
 
-/// `bytes` with the checksum of the header at `at` made right again, after a test changed the header.
-fn resum(bytes: []u8, at: usize) void {
-    const h = bytes[at .. at + 512];
-    _ = std.fmt.bufPrint(h[148..156], "{o:0>6}\x00 ", .{checksum(h)}) catch unreachable;
-}
-
-test "read refuses a bad checksum, a bad magic, a field that is no octal number, a member past the end and an archive with no end" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const good = try tar.archive(a, &.{.{ .path = "f", .data = "abc" }});
-    try t.expectEqual(@as(usize, 1), (try tar.read(a, good)).len);
-
-    const sum = try a.dupe(u8, good);
-    sum[0] = 'g';
-    try t.expectError(error.Corrupt, tar.read(a, sum));
-
-    const magic = try a.dupe(u8, good);
-    magic[257] = 'x';
-    resum(magic, 0);
-    try t.expectError(error.Corrupt, tar.read(a, magic));
-
-    const mode = try a.dupe(u8, good);
-    mode[100] = '9';
-    resum(mode, 0);
-    try t.expectError(error.Corrupt, tar.read(a, mode));
-
-    const past = try a.dupe(u8, good[0..1024]);
-    @memcpy(past[124..136], "00000002000\x00");
-    resum(past, 0);
-    try t.expectError(error.Corrupt, tar.read(a, past));
-
-    try t.expectError(error.Corrupt, tar.read(a, good[0..1024]));
-    try t.expectError(error.Corrupt, tar.read(a, ""));
-}
-
-test "read stops at the first zero block" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const good = try tar.archive(a, &.{.{ .path = "f", .data = "abc" }});
-    const more = try std.mem.concat(a, u8, &.{ good, try repeat(a, 'j', 512) });
-    try t.expectEqual(@as(usize, 1), (try tar.read(a, more)).len);
-    try t.expectEqual(@as(usize, 0), (try tar.read(a, good[1024..])).len);
-}
-
 fn allocating(alloc: Allocator) !void {
     var arena = std.heap.ArenaAllocator.init(alloc);
     defer arena.deinit();
     const a = arena.allocator();
     const long = try std.mem.concat(a, u8, &.{ try repeat(a, 'p', 120), "/", try repeat(a, 'n', 80) });
     const bytes = try tar.archive(a, &.{ .{ .path = "b", .data = "2" }, .{ .path = long, .data = "1" } });
-    _ = try tar.read(a, bytes);
     _ = try tar.gzip(a, bytes);
 }
 

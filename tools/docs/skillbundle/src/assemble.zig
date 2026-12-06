@@ -9,7 +9,8 @@
 //!     - `https:`, `mailto:` or any other scheme, a bare link or an autolink: left as it is (`docblocks links` holds them);
 //!     - `#anchor`: left as it is; the text is SKILL.md's body, so its anchors are SKILL.md's;
 //!     - a path from `/`, or one that climbs above the repository: `skill-link-outside`;
-//!     - the text page itself: `SKILL.md`;
+//!     - the text page itself: its `#anchor`, or `#` when it has none (the text is SKILL.md's body; `skillbundle validate` takes no link
+//!       to SKILL.md);
 //!     - a page given (`--page`): copied to `references/<basename>`;
 //!     - a path under an example root: a file there is copied to `examples/<basename>` with its mode (0755 when anyone may run it, else
 //!       0644); a path that is no file there is `link-dead` (a directory too: a skill copies files); a file there that cannot be read
@@ -24,10 +25,13 @@
 //!     `[api] protos`, is `skill-include-bad`. `--cli` is given exactly when `cli` is included and allowed, `--api` exactly when `api` is:
 //!     else the run stops.
 //!  4. SKILL.md: front matter of `name`, `description` (`use_when`), `license`, `compatibility` when there is one and `metadata.source`
-//!     (`repo`) when there is one; a blank line; the body; then `## Reference`, a bullet for each file directly in `references/` and for
-//!     `references/api/index.md`, in path order: the page's H1, linked, and the first sentence of its first paragraph.
-//!  5. The tree is held to what an agent and the tarball take: two sources at one path in `references/`, a SKILL.md over 500 lines and a
-//!     path the tarball cannot hold are `skill-invalid`.
+//!     (`repo`) when there is one, each as text.zig's `scalar` writes it; a blank line; the body; then `## Reference`, a bullet for each
+//!     file directly in `references/` and for `references/api/index.md`, in path order: the page's H1, linked, and the first sentence of
+//!     its first paragraph.
+//!  5. The tree is held to what this tool writes and the tarball can take: two sources at one path in `references/`, a value of the front
+//!     matter holding a control character no escape writes, a body of more lines than `skillbundle validate` takes
+//!     (validate.max_body_lines) and a path the tarball cannot hold are `skill-invalid`. What else validate refuses (a name or
+//!     description it does not take, the description written in a page) is the text's, and validate reports it.
 //!
 //! A refusal names the file and line it stands at: the text page and the link's line, or docs.toml and the `include` entry's line. Any
 //! refusal means no bundle. Everything is in path order, so equal inputs give an equal bundle.
@@ -36,6 +40,7 @@ const std = @import("std");
 const lib = @import("docblocks_lib");
 const text = @import("text.zig");
 const tar = @import("tar.zig");
+const validate = @import("validate.zig");
 const schema = lib.schema;
 const scan = lib.scan;
 const md = lib.markdown;
@@ -88,9 +93,6 @@ pub const Result = union(enum) {
 
 /// The longest file read.
 pub const max_file = 16 * 1024 * 1024;
-
-/// The most lines SKILL.md may have (the Agent Skills specification asks for fewer than 500 in the body).
-pub const max_lines = 500;
 
 /// The path of the list of the API pages in the bundle.
 pub const api_index = "references/api/index.md";
@@ -285,10 +287,12 @@ const Asm = struct {
         return null;
     }
 
-    fn rewrite(c: *Asm, l: scan.Link, to: []const u8) Allocator.Error!void {
+    /// The destination of `l` made `to` with its `#...` kept; with `to` null (a link to the text page itself), the `#...` alone, or `#`.
+    fn rewrite(c: *Asm, l: scan.Link, to: ?[]const u8) Allocator.Error!void {
         const raw = c.page[l.at..l.end];
         const suffix = if (std.mem.indexOfScalar(u8, raw, '#')) |h| raw[h..] else "";
-        const with = try std.mem.concat(c.arena, u8, &.{ try text.encodePath(c.arena, to), suffix });
+        const path = if (to) |p| try text.encodePath(c.arena, p) else "";
+        const with = if (path.len == 0 and suffix.len == 0) "#" else try std.mem.concat(c.arena, u8, &.{ path, suffix });
         try c.edits.append(c.arena, .{ .at = l.at, .end = l.end, .with = with });
     }
 
@@ -308,7 +312,7 @@ const Asm = struct {
         const target = (try lib.linkcheck.resolve(a, c.text_path, path)) orelse {
             return c.refuse(at, .@"skill-link-outside", std.fmt.allocPrint(a, "the link `{s}` climbs above the repository", .{show}));
         };
-        if (eql(target, c.text_path)) return c.rewrite(l, "SKILL.md");
+        if (eql(target, c.text_path)) return c.rewrite(l, null);
         if (c.isPage(target)) {
             if (try c.reference(target, at)) |to| try c.rewrite(l, to);
             return;
@@ -418,16 +422,31 @@ const Asm = struct {
     }
 };
 
-/// The front matter of SKILL.md, its closing `---` line and the blank line after it.
-fn frontMatter(a: Allocator, m: schema.Manifest, skill: schema.Skill) Allocator.Error![]const u8 {
+const Front = union(enum) {
+    /// The front matter, its closing `---` line and the blank line after it.
+    text: []const u8,
+    /// The docs.toml key of a value text.zig's `scalar` cannot write, and its line.
+    bad: struct { key: []const u8, line: u32 },
+};
+
+/// The front matter of SKILL.md.
+fn frontMatter(a: Allocator, m: schema.Manifest, skill: schema.Skill) Allocator.Error!Front {
+    const fields = [_]struct { key: []const u8, toml: []const u8, value: ?schema.Text }{
+        .{ .key = "name", .toml = "skill.name", .value = skill.name.? },
+        .{ .key = "description", .toml = "skill.use_when", .value = skill.use_when.? },
+        .{ .key = "license", .toml = "license", .value = m.license.? },
+        .{ .key = "compatibility", .toml = "skill.compatibility", .value = skill.compatibility },
+        .{ .key = "metadata:\n  source", .toml = "repo", .value = m.repo },
+    };
     var out: std.ArrayList(u8) = .empty;
-    try out.print(a, "---\nname: {s}\ndescription: {s}\nlicense: {s}\n", .{
-        try text.scalar(a, skill.name.?.text), try text.scalar(a, skill.use_when.?.text), try text.scalar(a, m.license.?.text),
-    });
-    if (skill.compatibility) |x| try out.print(a, "compatibility: {s}\n", .{try text.scalar(a, x.text)});
-    if (m.repo) |x| try out.print(a, "metadata:\n  source: {s}\n", .{try text.scalar(a, x.text)});
+    try out.appendSlice(a, "---\n");
+    for (fields) |f| {
+        const v = f.value orelse continue;
+        const yaml = (try text.scalar(a, v.text)) orelse return .{ .bad = .{ .key = f.toml, .line = v.line } };
+        try out.print(a, "{s}: {s}\n", .{ f.key, yaml });
+    }
     try out.appendSlice(a, "---\n\n");
-    return out.items;
+    return .{ .text = out.items };
 }
 
 /// Assembles the skill of `input`, each file read from `dir`.
@@ -466,11 +485,20 @@ pub fn run(arena: Allocator, dir: std.fs.Dir, input: Input) Allocator.Error!Resu
     if (input.api) |p| try c.apiPages(p, in.api.?);
     if (c.failed) |why| return .{ .failed = why };
     const name = skill.name.?.text;
-    const skill_md = try std.mem.concat(arena, u8, &.{ try frontMatter(arena, m, skill), try c.body() });
-    const lines = std.mem.count(u8, skill_md, "\n");
-    if (lines > max_lines) try c.refuse(.{ .file = text_path, .line = 1 }, .@"skill-invalid", std.fmt.allocPrint(arena, "SKILL.md would have {d} lines; a skill has at " ++
-        "most {d}: shorten the text page or include fewer pages", .{ lines, max_lines }));
-    try c.files.append(arena, .{ .path = "SKILL.md", .data = skill_md });
+    const front = switch (try frontMatter(arena, m, skill)) {
+        .text => |x| x,
+        .bad => |b| blk: {
+            try c.refuse(.{ .file = input.docs, .line = b.line }, .@"skill-invalid", std.fmt.allocPrint(arena, "`{s}` holds a control character other than a tab " ++
+                "and a newline, which the front matter of SKILL.md has no escape for", .{b.key}));
+            break :blk "";
+        },
+    };
+    const body = try c.body();
+    // The body as `skillbundle validate` counts it: the text after the closing `---` line, the blank line under it included.
+    const lines = validate.lineCount(body) + 1;
+    if (lines > validate.max_body_lines) try c.refuse(.{ .file = text_path, .line = 1 }, .@"skill-invalid", std.fmt.allocPrint(arena, "the body of SKILL.md would " ++
+        "have {d} lines; a skill has at most {d}: shorten the text page or include fewer pages", .{ lines, validate.max_body_lines }));
+    try c.files.append(arena, .{ .path = "SKILL.md", .data = try std.mem.concat(arena, u8, &.{ front, body }) });
     var paths: std.ArrayList([]const u8) = .empty;
     try paths.appendSlice(arena, try dirsOf(arena, name, c.files.items));
     for (c.files.items) |file| try paths.append(arena, try std.mem.concat(arena, u8, &.{ name, "/", file.path }));

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The tarball of a skill: a ustar archive in a gzip member, the same bytes for the same entries on every machine. Pure: no I/O.
 //!
-//! `archive` sorts the entries by path; each header has owner and group 0 (names `root`), modification time 0, mode 0755 for a directory
-//! and an executable file and 0644 for any other file. A path longer than the 100-byte name field is split at a `/` into the 155-byte
-//! prefix field and the name (`split`); a path no split fits is refused (`error.PathTooLong`), as is a path given twice. The archive ends
-//! with two zero blocks.
+//! `archive` sorts the entries by name (a directory's without its closing `/`); each header has owner and group 0 with no user or group
+//! name, modification time 0, mode 0755 for a directory and an executable file and 0644 for any other file. A path longer than the 100-byte
+//! name field is split at a `/` into the 155-byte prefix field and the name (`split`); a path no split fits is refused
+//! (`error.PathTooLong`), as is a name given twice (a file or a directory). The archive ends with two zero blocks.
 //!
 //! `gzip` writes deflate's stored blocks (RFC 1951, 3.2.4) in a gzip member (RFC 1952) whose header holds no time, no file name and the
 //! operating system "unknown" (255): any gzip reader reads it, and nothing in it depends on the machine. The pinned Zig's library has
 //! no deflate compressor (its `Compress` is not written yet), so nothing is compressed; a skill is a few small text files.
 //!
-//! `read` reads an archive back into its members: the tests unpack the tarball with it.
+//! What `skillbundle validate` holds a tarball to (tarball.zig: `unpacksTo` and `stable`) is what this writes; tarball.zig is also the
+//! reader the tests unpack it with.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -40,11 +41,18 @@ pub fn split(path: []const u8) ?struct { prefix: []const u8, name: []const u8 } 
     return null;
 }
 
-fn lessThan(_: void, a: Entry, b: Entry) bool {
-    return std.mem.lessThan(u8, a.path, b.path);
+/// The name of `e` in the archive's order: its path without a directory's closing `/`, as a reader names the entry. Sorted so, a
+/// directory `a/b/` comes before a file `a/b-c`, as `skillbundle validate` (tarball.zig, `stable`) holds the names; with its `/` it would
+/// come after (`-` is below `/`).
+fn entryName(e: Entry) []const u8 {
+    return std.mem.trimRight(u8, e.path, "/");
 }
 
-/// `n` in octal, `width - 1` digits with leading zeros, then a NUL, at `field`.
+fn lessThan(_: void, a: Entry, b: Entry) bool {
+    return std.mem.lessThan(u8, entryName(a), entryName(b));
+}
+
+/// `n` in octal into `buf`: `buf.len - 1` digits with leading zeros, then a NUL.
 fn octal(buf: []u8, n: u64) void {
     var v = n;
     var k = buf.len - 1;
@@ -68,8 +76,6 @@ fn header(e: Entry, prefix: []const u8, name: []const u8) [512]u8 {
     h[156] = if (dir) '5' else '0';
     @memcpy(h[257..263], "ustar\x00");
     @memcpy(h[263..265], "00");
-    @memcpy(h[265..269], "root");
-    @memcpy(h[297..301], "root");
     octal(h[329..337], 0);
     octal(h[337..345], 0);
     @memcpy(h[345 .. 345 + prefix.len], prefix);
@@ -82,13 +88,13 @@ fn header(e: Entry, prefix: []const u8, name: []const u8) [512]u8 {
     return h;
 }
 
-/// The ustar archive of `entries`, in path order.
+/// The ustar archive of `entries`, in the order of their names (`entryName`); a name given twice, as a file or a directory, is refused.
 pub fn archive(a: Allocator, entries: []const Entry) Error![]u8 {
     const sorted = try a.dupe(Entry, entries);
     std.mem.sort(Entry, sorted, {}, lessThan);
     var out: std.ArrayList(u8) = .empty;
     for (sorted, 0..) |e, i| {
-        if (i > 0 and std.mem.eql(u8, sorted[i - 1].path, e.path)) return error.DuplicatePath;
+        if (i > 0 and std.mem.eql(u8, entryName(sorted[i - 1]), entryName(e))) return error.DuplicatePath;
         const fields = split(e.path) orelse return error.PathTooLong;
         try out.appendSlice(a, &header(e, fields.prefix, fields.name));
         try out.appendSlice(a, e.data);
@@ -124,63 +130,4 @@ pub fn gzip(a: Allocator, bytes: []const u8) Allocator.Error![]u8 {
     std.mem.writeInt(u32, tail[4..8], @truncate(bytes.len), .little);
     try out.appendSlice(a, &tail);
     return out.items;
-}
-
-/// A member of an archive as `read` finds it.
-pub const Member = struct {
-    path: []const u8,
-    /// `0` for a file, `5` for a directory.
-    kind: u8,
-    mode: u64,
-    uid: u64,
-    gid: u64,
-    mtime: u64,
-    uname: []const u8,
-    gname: []const u8,
-    data: []const u8,
-};
-
-pub const ReadError = error{Corrupt} || Allocator.Error;
-
-fn field(h: []const u8) []const u8 {
-    return h[0 .. std.mem.indexOfScalar(u8, h, 0) orelse h.len];
-}
-
-fn parseOctal(h: []const u8) ReadError!u64 {
-    return std.fmt.parseInt(u64, field(h), 8) catch error.Corrupt;
-}
-
-/// The members of the ustar archive `bytes`, in its order, up to the first zero block; `error.Corrupt` for a header whose checksum, magic
-/// or numbers do not read, or a member past the end. A reader for what `archive` writes, for its tests and the tools' own.
-pub fn read(a: Allocator, bytes: []const u8) ReadError![]Member {
-    var out: std.ArrayList(Member) = .empty;
-    var k: usize = 0;
-    while (k + 512 <= bytes.len) {
-        const h = bytes[k .. k + 512];
-        if (std.mem.allEqual(u8, h, 0)) return out.items;
-        var copy: [512]u8 = h[0..512].*;
-        @memset(copy[148..156], ' ');
-        var sum: u64 = 0;
-        for (copy) |c| sum += c;
-        if (sum != try parseOctal(h[148..155]) or !std.mem.eql(u8, h[257..263], "ustar\x00")) return error.Corrupt;
-        const size: usize = std.math.cast(usize, try parseOctal(h[124..136])) orelse return error.Corrupt;
-        const prefix = field(h[345..500]);
-        const name = field(h[0..100]);
-        const path = if (prefix.len == 0) name else try std.mem.concat(a, u8, &.{ prefix, "/", name });
-        k += 512;
-        if (size > bytes.len - k) return error.Corrupt;
-        try out.append(a, .{
-            .path = path,
-            .kind = h[156],
-            .mode = try parseOctal(h[100..108]),
-            .uid = try parseOctal(h[108..116]),
-            .gid = try parseOctal(h[116..124]),
-            .mtime = try parseOctal(h[136..148]),
-            .uname = field(h[265..297]),
-            .gname = field(h[297..329]),
-            .data = bytes[k .. k + size],
-        });
-        k += (size + 511) / 512 * 512;
-    }
-    return error.Corrupt;
 }

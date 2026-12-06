@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
 //! skillbundle: the entry point. It hands the arguments to cli.zig, prints what that returns and exits with its status; nothing else, so
-//! every behaviour is in cli.zig and assemble.zig, where the unit tests reach it. main_test.zig runs this program end to end. A failure of
-//! its own (memory, or standard output closed) is exit 2, never 1, which means a refusal.
+//! every behaviour is in cli.zig and the files it uses, where the unit tests reach it. main_test.zig runs this program end to end. A
+//! failure of its own (memory, or standard output closed) is exit 2, never 1, which means a refusal.
 
 const std = @import("std");
 const cli = @import("cli.zig");

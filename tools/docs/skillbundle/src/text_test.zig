@@ -1,17 +1,19 @@
 //! text.zig: a front matter value written plain only when it reads back as itself, and quoted with its escapes for each rule that makes it
-//! not; a path as a link destination, each byte outside the kept set as `%XX`; the text of a link with `\`, `[` and `]` escaped; the title of
-//! a page and the first sentence of its first paragraph, each boundary of what is a paragraph and where a sentence ends; and every
-//! allocation failing.
+//! not, or refused for a control character no escape writes; every value it writes read back as itself by `skillbundle validate`'s reader
+//! (frontmatter.zig); a path as a link destination, each byte outside the kept set as `%XX`; the text of a link with `\`, `[` and `]`
+//! escaped; the title of a page and the first sentence of its first paragraph, each boundary of what is a paragraph and where a sentence
+//! ends; and every allocation failing.
 
 const std = @import("std");
 const text = @import("text.zig");
+const frontmatter = @import("frontmatter.zig");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
 fn expectScalar(want: []const u8, s: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    try t.expectEqualStrings(want, try text.scalar(arena.allocator(), s));
+    try t.expectEqualStrings(want, (try text.scalar(arena.allocator(), s)).?);
 }
 
 test "a value that reads back as itself is written plain" {
@@ -35,8 +37,8 @@ test "a value plain would read otherwise is double-quoted" {
     try expectScalar("\"x:\"", "x:");
     try expectScalar("\"key: value\"", "key: value");
     try expectScalar("\"x #y\"", "x #y");
-    try expectScalar("\"a\\x09b\"", "a\tb");
-    try expectScalar("\"a\\x7Fb\"", "a\x7fb");
+    try expectScalar("\"a\\tb\"", "a\tb");
+    try expectScalar("\"a\\nb\"", "a\nb");
     try expectScalar("\"a: \\\"q\\\" \\\\ z\"", "a: \"q\" \\ z");
 }
 
@@ -44,10 +46,56 @@ test "each word a YAML reader takes as a boolean or null is quoted, in any case"
     for ([_][]const u8{ "true", "False", "YES", "no", "On", "off", "y", "N", "null", "~" }) |w| {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        const got = try text.scalar(arena.allocator(), w);
+        const got = (try text.scalar(arena.allocator(), w)).?;
         try t.expectEqual(w.len + 2, got.len);
         try t.expectEqual(@as(u8, '"'), got[0]);
         try t.expectEqualStrings(w, got[1 .. got.len - 1]);
+    }
+}
+
+test "a control character other than a tab and a newline has no escape a front matter reads, and is no value" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "a\x00b", "a\rb", "a\x1bb", "a\x7fb", "\x01", "key: \x1f" }) |s| {
+        errdefer std.debug.print("value: {any}\n", .{s});
+        try t.expect((try text.scalar(a, s)) == null);
+    }
+}
+
+/// What `skillbundle validate` reads back from `written`, the value of a line `key: <written>`.
+fn readBack(a: Allocator, written: []const u8) ![]const u8 {
+    return switch (try frontmatter.scalar(a, try std.mem.concat(a, u8, &.{ " ", written }))) {
+        .ok => |v| v,
+        .bad => |why| {
+            std.debug.print("{s}: {s}\n", .{ written, why });
+            return error.TestUnexpectedResult;
+        },
+    };
+}
+
+test "every value written, plain or quoted, is read back as itself by validate's front matter reader" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var values: std.ArrayList([]const u8) = .empty;
+    try values.appendSlice(a, &.{
+        "tierstore", "Apache-2.0", "MIT OR Apache-2.0", "https://github.com/example/tierstore", "a:b and c#d", "\xc3\xa9t\xc3\xa9", "nothing",
+        "", "1 node", "-x", "[x]", " x", "x ", "x:", "key: value", "x #y", "a\tb", "a\nb", "a: \"q\" \\ z", "1.0", "1.0.0", "0x1f",
+        ".inf", "+1", "-", "?", ":", "1:20", "'q'", "\"q\"", "x\\", "Use it. Then: run it  # twice", "\t", "\n",
+        "true", "False", "YES", "no", "On", "off", "y", "N", "null", "~", "Null", "TRUE",
+    });
+    // Each printable ASCII byte alone, first, last, after a space and after `: `.
+    var c: u8 = 0x20;
+    while (c < 0x7f) : (c += 1) {
+        const one = [_]u8{c};
+        for ([_][]const []const u8{ &.{&one}, &.{ &one, "x" }, &.{ "x", &one }, &.{ "x ", &one }, &.{ "x: ", &one } }) |parts| {
+            try values.append(a, try std.mem.concat(a, u8, parts));
+        }
+    }
+    for (values.items) |v| {
+        errdefer std.debug.print("value: {any}\n", .{v});
+        try t.expectEqualStrings(v, try readBack(a, (try text.scalar(a, v)).?));
     }
 }
 
@@ -115,6 +163,27 @@ test "no sentence: no H1, nothing after it, or a first block that is no paragrap
     }
 }
 
+test "the first sentence writes each inline link and image as its text, so no link reaches SKILL.md; code spans and escapes are kept" {
+    try expectSentence("Pick a shape; see the keys.", "# T\n\nPick a shape; see [the keys](configuration.md). More.\n");
+    // A `.` in a destination ends nothing; an image is its alt text; a link in a link's text goes too; nested parentheses close the destination.
+    try expectSentence("Read the guide and logo now.", "# T\n\nRead [the guide](../docs/a.b.md) and ![logo](x.svg) now.\n");
+    try expectSentence("See shape here.", "# T\n\nSee [![shape](s.png)](big.png) here.\n");
+    try expectSentence("Call f now.", "# T\n\nCall [f](https://example.org/f_(x)) now.\n");
+    // Not links: a code span, an escaped `[`, brackets with no `(` after, a `[` or `(` never closed, a bare `!`.
+    try expectSentence("Write `[a](b)` here.", "# T\n\nWrite `[a](b)` here.\n");
+    // A run of backticks no run closes is no code span: the link after it is a link.
+    try expectSentence("Ticks `` open a end.", "# T\n\nTicks `` open [a](b) end.\n");
+    try expectSentence("Keep \\[a](b) and [c] [d]e.", "# T\n\nKeep \\[a](b) and [c] [d]e.\n");
+    try expectSentence("Open [a and ok.", "# T\n\nOpen [a and ok.\n");
+    try expectSentence("Open [a](b and ok.", "# T\n\nOpen [a](b and ok.\n");
+    try expectSentence("Wow!", "# T\n\nWow! Then.\n");
+    try expectSentence("A ![x] b.", "# T\n\nA ![x] b.\n");
+    // An escaped `]` or `)` closes nothing; the escape stays in the text.
+    try expectSentence("Escaped a\\] is a.", "# T\n\nEscaped [a\\]](b\\)) is [a](c).\n");
+    try expectSentence("End [x]", "# T\n\nEnd [x]\n");
+    try expectSentence("Bang!", "# T\n\nBang!\n");
+}
+
 fn allocating(alloc: Allocator) !void {
     var arena = std.heap.ArenaAllocator.init(alloc);
     defer arena.deinit();
@@ -123,6 +192,7 @@ fn allocating(alloc: Allocator) !void {
     _ = try text.encodePath(a, "a b");
     _ = try text.linkText(a, "[x]");
     _ = try text.firstSentence(a, "# T\n\nOne\ntwo. Three.\n");
+    _ = try text.firstSentence(a, "# T\n\nA [b [x](y)](c) `d` \\e ![f](g).\n");
 }
 
 test "every allocation that fails is returned as OutOfMemory" {

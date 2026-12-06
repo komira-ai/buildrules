@@ -25,18 +25,24 @@ fn plain(s: []const u8) bool {
     return true;
 }
 
-/// `s` as a YAML scalar on one line: plain when it reads back as itself (`plain`), else double-quoted with `\` and `"` escaped and each
-/// control character as `\xNN`.
-pub fn scalar(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+/// `s` as a YAML scalar on one line: plain when it reads back as itself (`plain`), else double-quoted with `\`, `"`, a newline and a tab
+/// escaped (`\\`, `\"`, `\n`, `\t`), the escapes `skillbundle validate` reads (frontmatter.zig). Null when `s` holds any other control
+/// character: no escape of those is read, and a control character is not written raw.
+pub fn scalar(a: Allocator, s: []const u8) Allocator.Error!?[]const u8 {
     if (plain(s)) return s;
     var out: std.ArrayList(u8) = .empty;
     try out.append(a, '"');
     for (s) |c| {
-        if (c == '\\' or c == '"') {
-            try out.append(a, '\\');
-            try out.append(a, c);
+        const escaped: ?u8 = switch (c) {
+            '\\', '"' => c,
+            '\n' => 'n',
+            '\t' => 't',
+            else => null,
+        };
+        if (escaped) |e| {
+            try out.appendSlice(a, &[_]u8{ '\\', e });
         } else if (c < 0x20 or c == 0x7f) {
-            try out.print(a, "\\x{X:0>2}", .{c});
+            return null;
         } else {
             try out.append(a, c);
         }
@@ -94,7 +100,8 @@ pub fn title(page: []const u8) ?[]const u8 {
 /// The first sentence of the page's first paragraph after its H1: the paragraph's lines joined by a space, up to and with the first `.`,
 /// `?` or `!` that ends it or is followed by a space. Null when the page has no H1 on its first line, no block after it, or the block may
 /// be no paragraph: it is indented, or its first character could start another block (`#`, `` ` ``, `~`, `|`, `>`, `-`, `*`, `+`, `<` or
-/// a digit). A paragraph that starts so is passed over rather than guessed at.
+/// a digit). A paragraph that starts so is passed over rather than guessed at. Each inline link and image of the paragraph is written as
+/// its text alone (`withoutLinks`) before the sentence is cut, so a `.` in a destination ends nothing.
 pub fn firstSentence(a: Allocator, page: []const u8) Allocator.Error!?[]const u8 {
     if (title(page) == null) return null;
     var it = lines(page);
@@ -114,10 +121,72 @@ pub fn firstSentence(a: Allocator, page: []const u8) Allocator.Error!?[]const u8
         }
         try para.appendSlice(a, line);
     }
-    const p = para.items;
-    if (p.len == 0) return null;
+    if (para.items.len == 0) return null;
+    const p = try withoutLinks(a, para.items);
     for (p, 0..) |c, i| {
         if ((c == '.' or c == '?' or c == '!') and (i + 1 == p.len or p[i + 1] == ' ')) return p[0 .. i + 1];
     }
     return p;
+}
+
+/// `s` with each inline link and image, `[text](dest)` and `![text](dest)`, written as its text alone (itself without links), and each
+/// code span and `\`-escaped byte kept as it is. The first sentence of a reference page goes into SKILL.md's `## Reference`, where a
+/// link written relative to that page would point nowhere, and `skillbundle validate` would refuse it.
+fn withoutLinks(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < s.len) {
+        const c = s[i];
+        if (c == '\\' and i + 1 < s.len) {
+            try out.appendSlice(a, s[i .. i + 2]);
+            i += 2;
+            continue;
+        }
+        if (c == '`') {
+            var run: usize = 1;
+            while (i + run < s.len and s[i + run] == '`') run += 1;
+            const end = if (std.mem.indexOfPos(u8, s, i + run, s[i .. i + run])) |close| close + run else i + run;
+            try out.appendSlice(a, s[i..end]);
+            i = end;
+            continue;
+        }
+        const open: ?usize = if (c == '[') i else if (c == '!' and i + 1 < s.len and s[i + 1] == '[') i + 1 else null;
+        if (open) |o| {
+            if (inlineLink(s, o)) |l| {
+                try out.appendSlice(a, try withoutLinks(a, l.text));
+                i = l.end;
+                continue;
+            }
+        }
+        try out.append(a, c);
+        i += 1;
+    }
+    return out.items;
+}
+
+const Inline = struct { text: []const u8, end: usize };
+
+/// The text of the inline link whose `[` is at `open`, and the index past its `)`; null when `[` is not one.
+fn inlineLink(s: []const u8, open: usize) ?Inline {
+    const close = matching(s, open, '[', ']') orelse return null;
+    if (close + 1 == s.len or s[close + 1] != '(') return null;
+    const end = matching(s, close + 1, '(', ')') orelse return null;
+    return .{ .text = s[open + 1 .. close], .end = end + 1 };
+}
+
+/// The index of the `right` that closes the `left` at `at`, nested pairs and `\`-escaped bytes passed over; null when none does.
+fn matching(s: []const u8, at: usize, left: u8, right: u8) ?usize {
+    var depth: usize = 0;
+    var i = at;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '\\') {
+            i += 1;
+        } else if (s[i] == left) {
+            depth += 1;
+        } else if (s[i] == right) {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return null;
 }
