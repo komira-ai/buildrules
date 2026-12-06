@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs/index.md","line":3,"code":"link-escape","message":"the link `../../README.md` climbs above the repository"},{"file":"docs/sub/deep.md","line":3,"code":"link-escape","message":"the link `../../../x.md` climbs above the repository"}],"listed":[]}

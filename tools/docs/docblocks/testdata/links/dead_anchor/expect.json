@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs/index.md","line":3,"code":"anchor-dead","message":"the link `#nowhere`: `docs/index.md` has no heading whose anchor is `#nowhere`"},{"file":"docs/index.md","line":3,"code":"anchor-dead","message":"the link `guide.md#missing`: `docs/guide.md` has no heading whose anchor is `#missing`"}],"listed":[]}

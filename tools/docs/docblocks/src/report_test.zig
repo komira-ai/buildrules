@@ -107,3 +107,64 @@ test "report: text that is not UTF-8 is not written, in any of file, code or mes
     var bad_message = [_]Refusal{r("docs/a.md", 1, "c", "cut \xc3")};
     try t.expectError(error.InvalidUtf8, report.render(a, &bad_message));
 }
+
+test "renderListed: both arrays empty is the two empty arrays, in that order" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var none = [_]Refusal{};
+    var also_none = [_]Refusal{};
+    try t.expectEqualStrings("{\"refusals\":[],\"listed\":[]}\n", try report.renderListed(arena.allocator(), &none, &also_none));
+}
+
+test "renderListed: the rows of both arrays are sorted, each by itself, and the caller's slices are left in that order" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var refusals = [_]Refusal{
+        r("docs/b.md", 1, "c", "m1"),
+        r("docs/a.md", 2, "c", "m2"),
+    };
+    var listed = [_]Refusal{
+        r("docs/z.md", 5, "link-external-listed", "https://example.com/z"),
+        r("docs/a.md", 9, "link-external-listed", "https://example.com/9"),
+        r("docs/a.md", 2, "link-external-listed", "https://example.org/2"),
+    };
+    const bytes = try report.renderListed(arena.allocator(), &refusals, &listed);
+    try t.expectEqualStrings("{\"refusals\":[" ++
+        "{\"file\":\"docs/a.md\",\"line\":2,\"code\":\"c\",\"message\":\"m2\"}," ++
+        "{\"file\":\"docs/b.md\",\"line\":1,\"code\":\"c\",\"message\":\"m1\"}]," ++
+        "\"listed\":[" ++
+        "{\"file\":\"docs/a.md\",\"line\":2,\"code\":\"link-external-listed\",\"message\":\"https://example.org/2\"}," ++
+        "{\"file\":\"docs/a.md\",\"line\":9,\"code\":\"link-external-listed\",\"message\":\"https://example.com/9\"}," ++
+        "{\"file\":\"docs/z.md\",\"line\":5,\"code\":\"link-external-listed\",\"message\":\"https://example.com/z\"}]}\n", bytes);
+    try t.expectEqualStrings("docs/a.md", refusals[0].file);
+    try t.expectEqualStrings("docs/b.md", refusals[1].file);
+    try t.expectEqual(@as(u32, 2), listed[0].line);
+    try t.expectEqual(@as(u32, 9), listed[1].line);
+    try t.expectEqualStrings("docs/z.md", listed[2].file);
+}
+
+test "renderListed: an absolute path in a row of either array is refused, and so is text that is not UTF-8" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fine = [_]Refusal{r("docs/a.md", 1, "c", "m")};
+    var none = [_]Refusal{};
+    var abs_listed = [_]Refusal{r("/abs/docs/a.md", 1, "link-external-listed", "https://example.com")};
+    try t.expectError(error.AbsolutePath, report.renderListed(a, &fine, &abs_listed));
+    var abs_refusal = [_]Refusal{r("/abs/docs/a.md", 1, "c", "m")};
+    try t.expectError(error.AbsolutePath, report.renderListed(a, &abs_refusal, &none));
+    var bad_listed = [_]Refusal{r("docs/a.md", 1, "link-external-listed", "https://example.com/\xff")};
+    try t.expectError(error.InvalidUtf8, report.renderListed(a, &fine, &bad_listed));
+    var bad_refusal = [_]Refusal{r("docs/a.md", 1, "c", "cut \xc3")};
+    try t.expectError(error.InvalidUtf8, report.renderListed(a, &bad_refusal, &none));
+}
+
+test "renderListed and lines: an allocation that fails is returned, for the report with `listed` and for the lines" {
+    var refusals = [_]Refusal{r("a", 1, "c", "m")};
+    var listed = [_]Refusal{r("a", 2, "link-external-listed", "https://example.com")};
+    try t.expectError(error.OutOfMemory, report.renderListed(t.failing_allocator, &refusals, &listed));
+    try t.expectError(error.OutOfMemory, report.lines(t.failing_allocator, &listed));
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings("a:2:link-external-listed: https://example.com\n", try report.lines(arena.allocator(), &listed));
+}
