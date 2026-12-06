@@ -1378,7 +1378,6 @@ group(name = "all", deps = [
     ":floors",
     ":docs_check",
     ":engine_names_check",
-    "//engine/sandbox:escape_macos",
     "//engine:modules",
     "//engine:tests",
     "//cli:buildrules",
