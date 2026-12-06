@@ -504,6 +504,7 @@ test "capture: a name or a link target that is not UTF-8 is refused by its path"
     {
         var tmp = scratch();
         defer tmp.cleanup();
+        try kit.expectOutsideCwd(tmp.dir);
         try kit.write(tmp.dir, "d/ok", "fine", 0o644);
         try kit.write(tmp.dir, "d/bad\xff", "name", 0o644);
         var m: kit.MemStore = .{ .a = a };
@@ -521,6 +522,24 @@ test "capture: a name or a link target that is not UTF-8 is refused by its path"
         try t.expectError(error.Unrecordable, captureDir(a, t.allocator, m.store(), tmp.dir, .{}, &refusal));
         try t.expectEqualStrings("link", refusal.path);
     }
+}
+
+test "kit: a path is below a directory when it is the directory or under it, not when it only shares a prefix" {
+    try t.expect(kit.below("/w/p", "/w/p"));
+    try t.expect(kit.below("/w/p", "/w/p/.zig-cache/tmp/x"));
+    try t.expect(kit.below("/", "/tmp/x"));
+    try t.expect(!kit.below("/w/p", "/w/pq"));
+    try t.expect(!kit.below("/w/p", "/w"));
+    try t.expect(!kit.below("/w/p", "/tmp/x"));
+}
+
+test "kit: a scratch directory below the working directory is refused as a place for a name that is not UTF-8" {
+    var tmp = scratch();
+    defer tmp.cleanup();
+    try t.expectError(error.InsideWorkingDirectory, kit.expectOutsideCwd(tmp.dir));
+    var cwd = try std.fs.cwd().openDir(".", .{});
+    defer cwd.close();
+    try t.expectError(error.InsideWorkingDirectory, kit.expectOutsideCwd(cwd));
 }
 
 test "capture: a store that fails a question or a write is refused by the key, and a key written meanwhile is as good" {
