@@ -3,6 +3,9 @@
 
 pub const int = @import("int.zig");
 pub const value = @import("value.zig");
+pub const args = @import("args.zig");
+pub const float = @import("float.zig");
+pub const format = @import("format.zig");
 pub const heap = @import("heap.zig");
 pub const resolve = @import("resolve.zig");
 pub const interp = @import("interp.zig");

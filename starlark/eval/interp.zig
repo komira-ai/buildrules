@@ -20,6 +20,7 @@ const value = @import("value.zig");
 const Value = value.Value;
 const resolve = @import("resolve.zig");
 const ops = @import("ops.zig");
+const format = @import("format.zig");
 const call = @import("call.zig");
 const types = @import("types.zig");
 const module_ = @import("module.zig");
@@ -368,7 +369,7 @@ pub const Eval = struct {
             .fstring => |f| {
                 const args = try ev.arena.alloc(Value, f.expressions.len);
                 for (f.expressions, args) |x, *a| a.* = try ev.eval(x);
-                return .{ .string = try ops.format(ev, f.format.text, args) };
+                return .{ .string = try format.format(ev, f.format.text, args) };
             },
         }
     }

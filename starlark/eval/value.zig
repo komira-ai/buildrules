@@ -22,6 +22,7 @@ const syntax = @import("starlark_syntax");
 const int = @import("int.zig");
 const interp = @import("interp.zig");
 const types = @import("types.zig");
+const float = @import("float.zig");
 
 pub const Int = int.Int;
 pub const Eval = interp.Eval;
@@ -519,12 +520,9 @@ fn writeItems(w: *Writer, xs: []const Value, depth: usize) Writer.Error!void {
     }
 }
 
-/// A float as starlark-rust writes one: a whole number with `.0`, `+inf`, `-inf` and `nan`, an exponent past 1e16.
+/// A float as starlark-rust writes one (float.zig).
 pub fn writeFloat(w: *Writer, f: f64) Writer.Error!void {
-    if (std.math.isNan(f)) return w.writeAll("nan");
-    if (std.math.isInf(f)) return w.writeAll(if (f > 0) "+inf" else "-inf");
-    if (f < 0 or (f == 0 and std.math.signbit(f))) try w.writeByte('-');
-    try syntax.ast.writeFloatDebug(w, @abs(f));
+    return float.writeCompact(w, f);
 }
 
 /// A string in double quotes, as starlark-rust's `repr` writes it: `\"`, `\\`, `\n`, `\r`, `\t`, other control characters as `\x..`.

@@ -13,6 +13,7 @@ const int = @import("int.zig");
 const interp = @import("interp.zig");
 const ops = @import("ops.zig");
 const types = @import("types.zig");
+const float = @import("float.zig");
 const resolve = @import("resolve.zig");
 const Eval = interp.Eval;
 const Error = interp.Error;
@@ -25,7 +26,7 @@ const b_bool = builtin("bool", boolFn, &types.bool);
 const b_chr = builtin("chr", chrFn, null);
 const b_dict = builtin("dict", dictFn, &types.dict);
 const b_fail = builtin("fail", failFn, null);
-const b_float = builtin("float", floatFn, &types.float);
+const b_float = builtin("float", float.floatFn, &types.float);
 const b_int = builtin("int", intFn, &types.int);
 const b_len = builtin("len", lenFn, null);
 const b_list = builtin("list", listFn, &types.list);
@@ -143,17 +144,6 @@ fn failFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
         value.writeStr(&out.writer, x) catch return ev.oom();
     }
     return ev.fail("{}", &.{.{ .s = out.written() }});
-}
-
-/// `float(x=0.0)`: a float, an int converted, or a bool as 0.0 or 1.0.
-fn floatFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    const x = try optional(ev, "float", args) orelse return .{ .float = 0 };
-    return switch (x) {
-        .float => x,
-        .bool => |b| .{ .float = if (b) 1 else 0 },
-        .int => |i| .{ .float = int.toFloat(i) orelse return ev.fail("int too large to convert to float", &.{}) },
-        else => ev.fail("float: got {}, want int or float", &.{.{ .t = x }}),
-    };
 }
 
 /// `int(x=0)`: an int, a float truncated toward zero, or a bool as 0 or 1.
