@@ -166,6 +166,7 @@ scrub_test(
     "//packaging/deb:scrub_files",
     "//platforms/exec:scrub_files",
     "//platforms:scrub_files",
+    "//proto/buildrules/mcp:scrub_files",
     "//rules/affected/tests:scrub_files",
     "//rules/affected:scrub_files",
     "//rules/core/tests:scrub_files",

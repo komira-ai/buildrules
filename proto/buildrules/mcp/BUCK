@@ -1,0 +1,17 @@
+# proto/buildrules/mcp: the method option `(buildrules.mcp.access)` (options.proto), which says what a method may do when an agent calls
+# it as an MCP tool; `protodoc catalog` (tools/docs/protodoc) reads it as extension 50300 of MethodOptions. Each repository whose protos
+# use it holds a byte-for-byte copy and tests the same sha256; :options_hash holds this file to it.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+zig_test(
+    name = "options_hash",
+    exec_compatible_with = LINUX_X86_64,
+    src = "options_hash_test.zig",
+    imports = ["options.proto"],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
+scrub_files()

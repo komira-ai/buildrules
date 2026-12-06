@@ -9,7 +9,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
-| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
+| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
 | skillbundle | Now: `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's, writes the JSON refusal report and exits 1 when it holds a refusal. Planned: `assemble`, which writes the bundle and its tarball from `docs.toml` and the pages. | `tools/docs/skillbundle/` (not in a release yet) |
 
@@ -387,7 +387,8 @@ its background, by WCAG 2's definitions.
     protodoc check --descriptors FILE [--out DIR] [--service pkg.Service]... [--require-comments]
                    [--allow-undocumented FILE] [--max-page-lines 1200] [--cli-style hk|call|none]
     protodoc pages --descriptors FILE --out DIR [the flags of check]
-    protodoc catalog
+    protodoc catalog --descriptors FILE --server NAME --out FILE [--service pkg.Service]... [--exclude Service/Method]...
+                     [--secret-option N] [--cli-style hk|call]
 
 The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
 root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes,
@@ -436,8 +437,9 @@ Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two pages
 page with one anchor (`A.B` and `AB`, or a type named `Types`), a service, method or package name that is not a protobuf identifier (a page
 path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
 not list, and each name that file lists that is not such an element (the list only shrinks). `check` writes nothing; `pages` writes nothing
-when anything is refused. Exit 2: bad usage, a file that cannot be read or written, and `catalog`. A page that cannot be written ends the
-run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own, fresh for each run.
+when anything is refused. Exit 2: bad usage (a flag of one verb given to another, too), and a file that cannot be read or written. A page
+that cannot be written ends the run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own,
+fresh for each run.
 
 The golden page `src/testdata/releases_converge.md` is written by hand from the reference design's example, and the page of hostkeeper's
 `Releases.Converge`, from a set written in code as a compiler describes the real `operator.proto` (`src/converge_test.zig`), must equal it
@@ -447,6 +449,76 @@ The tests write their descriptor sets in code with a small encoder (`src/encode_
 compiler output is checked in. The counts of the set in `src/set_test.zig` (2 files, 2 services, 5 methods, 12 fields, 3 enums) are written
 by hand and compared with the decoded pool. Nothing in the output depends on the machine or the run: no time, no path, and the index is a
 hash map used only for lookups, never walked.
+
+### The access option and protodoc catalog
+
+`proto/buildrules/mcp/options.proto` declares the method option `(buildrules.mcp.access)`, extension 50300 of `MethodOptions` (50300 to
+50309 are kept for the options of `buildrules.mcp`), of the enum `Access`: `ACCESS_UNSPECIFIED` 0, `ACCESS_READ` 1, `ACCESS_WRITE` 2,
+`ACCESS_HIDDEN` 3. A repository whose protos use it copies the file byte for byte to the same path and holds the copy to its sha256 with a
+test of its own, as `//proto/buildrules/mcp:options_hash` holds this one:
+
+    084d7ea26cf47a0107b481971c0493dadcc1904888b0311ee6fa0c1685732530  proto/buildrules/mcp/options.proto
+
+`protodoc catalog` (`src/catalog.zig`) writes the MCP tool catalog of the services `--service` names (every service of the set when none
+is) to `--out`, making its directory when there is none, and prints `protodoc: wrote FILE, tools: N`. The catalog is one JSON document, two
+spaces to a level, and a newline:
+
+    {
+      "schema": 1,
+      "server": "<--server>",
+      "tools": [
+        {
+          "name": "releases_converge",
+          "method": "hostkeeper.operator.v1.Releases/Converge",
+          "access": "read",
+          "argv": ["releases", "converge"],
+          "description": "How far a service's hosts are from its desired version. Changes nothing. ...",
+          "inputSchema": { "$schema": "https://json-schema.org/draft/2020-12/schema", ... },
+          "outputSchema": { ... },
+          "annotations": { "readOnlyHint": true }
+        }
+      ]
+    }
+
+(the arrays and objects of a real catalog are written one item to a line; `src/testdata/releases_converge.catalog.json` is the whole
+catalog of `Releases.Converge`, written by hand). A tool's keys, in this order:
+
+| key | what it holds |
+|---|---|
+| `name` | `<service>_<method>` in snake case (`SetDesired` is `set_desired`, `MDMStatus` is `mdm_status`) |
+| `method` | `<package>.<Service>/<Method>` |
+| `access` | `read` or `write` |
+| `argv` | the words of the call after the program: `--cli-style hk` (the default) `["<service>", "<method>"]` in kebab case, `call` `["call", "<package>.<Service>/<Method>"]` |
+| `description` | the method's comment, as `src/comments.zig` gives it |
+| `inputSchema`, `outputSchema` | the JSON Schema of the request and the reply (`src/schema.zig`, below) |
+| `annotations` | read: `readOnlyHint: true`. Write: `readOnlyHint: false`, `destructiveHint: true`, and `idempotentHint`, true only when protobuf's `idempotency_level` is `IDEMPOTENT` or `NO_SIDE_EFFECTS` |
+
+Idempotent says a second call does nothing more, not that the first destroys nothing: it is `idempotentHint` and never makes
+`destructiveHint` false. A method that is `ACCESS_WRITE` and says nothing more gets the hints MCP gives a tool that may destroy, and the
+server serves write tools only when it is started with writes allowed. The tools are sorted by name; nothing in the catalog depends on the
+machine or the run.
+
+Each method of the services listed is a tool (`ACCESS_READ`, `ACCESS_WRITE`), left out (`ACCESS_HIDDEN`), or excluded with
+`--exclude <Service>/<Method>` (the keys of docs.toml's `[api.excluded]`; the service's own name, without its package). Refused, exit 1,
+one line each, `protodoc: <element>: <why>`, sorted, and nothing written:
+
+- a method with no access class, `ACCESS_UNSPECIFIED`, or a value of the option that the enum does not define;
+- a stream, a method whose request or reply reaches a field marked secret (`--secret-option`, the number of the bool extension of
+  `FieldOptions` that marks one; hostkeeper's `(hostkeeper.secret)` is 50000) and one whose request or reply is not a JSON object (a
+  `google.protobuf.Timestamp`, a wrapper): each is `ACCESS_HIDDEN` or excluded, and the line names the reason (`secret_field`,
+  `not_an_object`). A call held open and a method that acts on every host at once with no hook are classified `ACCESS_HIDDEN` by the
+  repository that declares them: no descriptor says so;
+- a method with no comment, a comment over 4,096 characters (Unicode code points) or not UTF-8, and a comment that names a secret field (its
+  name or JSON name as a whole word, case ignored), holds a private key, or an address: a URL (`://`), an IPv4 address, `localhost`;
+- a class the comment disagrees with: `ACCESS_READ` whose comment does not say `Changes nothing` (white space between the words read as
+  one space), `ACCESS_WRITE` whose comment does. The check reports; a person decides whether the class or the comment is wrong;
+- a tool name over 100 characters or holding a character other than `A-Z`, `a-z`, `0-9`, `_` and `-`, and two methods of one tool name;
+- an `--exclude` that is no method of the services listed (the list only shrinks);
+- an `idempotency_level` that protobuf does not define.
+
+A request or reply whose schema cannot be written (two fields of one JSON name, say) is exit 1 with the error's name. `--server` is 1 to 64
+of `a-z`, `0-9` and `-`, with no `-` at either end or twice, as docs.toml's names; `--secret-option` is a field number, 1 to 536,870,911;
+`--cli-style none` is refused, as a tool needs a command line.
 
 ### JSON Schema of a message
 

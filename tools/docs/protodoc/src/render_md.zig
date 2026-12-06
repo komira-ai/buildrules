@@ -106,7 +106,18 @@ pub fn jsonName(alloc: Allocator, name: []const u8) Allocator.Error![]u8 {
 
 /// `name` in kebab case, as a CLI writes a service or method: `SetDesired` is `set-desired`, `MDMStatus` is `mdm-status`.
 pub fn kebab(alloc: Allocator, name: []const u8) Allocator.Error![]u8 {
-    // At most one `-` before each letter.
+    return separated(alloc, name, '-');
+}
+
+/// `name` in snake case, as a tool name writes a service or method: `SetDesired` is `set_desired`, `MDMStatus` is `mdm_status`.
+pub fn snake(alloc: Allocator, name: []const u8) Allocator.Error![]u8 {
+    return separated(alloc, name, '_');
+}
+
+/// `name` lower-cased with `sep` where a word starts: before an upper-case letter that follows a lower-case letter or a digit, and
+/// before the last of a run of upper-case letters when a lower-case one follows it.
+fn separated(alloc: Allocator, name: []const u8, sep: u8) Allocator.Error![]u8 {
+    // At most one separator before each letter.
     const out = try alloc.alloc(u8, 2 * name.len);
     var n: usize = 0;
     for (name, 0..) |c, i| {
@@ -114,7 +125,7 @@ pub fn kebab(alloc: Allocator, name: []const u8) Allocator.Error![]u8 {
             const prev = name[i - 1];
             const next_lower = i + 1 < name.len and std.ascii.isLower(name[i + 1]);
             if (std.ascii.isLower(prev) or std.ascii.isDigit(prev) or (std.ascii.isUpper(prev) and next_lower)) {
-                out[n] = '-';
+                out[n] = sep;
                 n += 1;
             }
         }
