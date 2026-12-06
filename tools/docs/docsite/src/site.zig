@@ -64,7 +64,7 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
     const home = m.home.?.text;
     var pages = std.ArrayList(links.Page).empty;
     var refused = std.ArrayList([]const u8).empty;
-    try add(alloc, &pages, &refused, home, home);
+    _ = try add(alloc, &pages, &refused, home, home);
     const sections = try alloc.alloc(Section, m.sections.len);
     for (m.sections, sections) |s, *out| {
         const at = try alloc.alloc(usize, s.pages.len);

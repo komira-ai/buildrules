@@ -111,7 +111,7 @@ test "every allocation that fails is returned as OutOfMemory" {
         "```diagram\nnode c 0 0 \"C\" \"c\"\n```\n",
         link_page,
         "[x](/abs) and [y](../../out)\n",
-        "```sh ignore (a reason)\nx\n```\n",
+        "```py ignore (a reason)\nx\n```\n",
     }) |page| {
         var n: usize = 0;
         while (true) : (n += 1) {
@@ -245,18 +245,18 @@ test "the title is the text of the first H1" {
 
 test "ignore_reason_shown" {
     // A block with `ignore (reason)` gets the note before it, its reason escaped; a block without, or with a malformed one, does not.
-    try expectHtml("```sh ignore (needs a <host> & a \"network\")\ncurl x\n```\n", "<p class=\"not-run\">Not run by the build: " ++
-        "needs a &lt;host&gt; &amp; a &quot;network&quot;</p>\n<pre><code class=\"language-sh\">curl x\n</code></pre>\n");
+    try expectHtml("```py ignore (needs a <host> & a \"network\")\ncurl x\n```\n", "<p class=\"not-run\">Not run by the build: " ++
+        "needs a &lt;host&gt; &amp; a &quot;network&quot;</p>\n<pre><code class=\"language-py\">curl x\n</code></pre>\n");
     try expectHtml("- item\n\n  ```py exit=1\tignore\t(in a list)\n  x\n  ```\n", "<ul>\n<li>\n<p>item</p>\n<p class=\"not-run\">" ++
         "Not run by the build: in a list</p>\n<pre><code class=\"language-py\">x\n</code></pre>\n</li>\n</ul>\n");
-    try expectHtml("```sh\nx\n```\n", "<pre><code class=\"language-sh\">x\n</code></pre>\n");
+    try expectHtml("```py\nx\n```\n", "<pre><code class=\"language-py\">x\n</code></pre>\n");
 }
 
 test "ignoreReason: the attribute after the language, and each way it is not there" {
-    try t.expectEqualStrings("a reason", render.ignoreReason("sh ignore (a reason)").?);
-    try t.expectEqualStrings("x", render.ignoreReason("sh no_run ignore  (x) exit=1").?);
-    try t.expectEqualStrings("", render.ignoreReason("sh ignore ()").?);
-    for ([_][]const u8{ "", "sh", "ignore (x)", "sh ignore", "sh ignore x", "sh ignore (x", "sh ignored (x)", "sh ignore(x)" }) |info| {
+    try t.expectEqualStrings("a reason", render.ignoreReason("py ignore (a reason)").?);
+    try t.expectEqualStrings("x", render.ignoreReason("py no_run ignore  (x) exit=1").?);
+    try t.expectEqualStrings("", render.ignoreReason("py ignore ()").?);
+    for ([_][]const u8{ "", "py", "ignore (x)", "py ignore", "py ignore x", "py ignore (x", "py ignored (x)", "py ignore(x)" }) |info| {
         try t.expect(render.ignoreReason(info) == null);
     }
 }
