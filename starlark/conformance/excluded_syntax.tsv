@@ -19,4 +19,3 @@
 -	starlark_syntax/src/syntax/testcases.rs:196	parse/vars.star: not copied; scrub [email address] (mailing list addresses)
 -	starlark_syntax/src/syntax/testcases.rs:197	parse/version.star: not copied; scrub [date before the cutoff] (a version)
 -	starlark_syntax/src/syntax/testcases.rs:203	parse/workspace.star: not copied; scrub [date before the cutoff] (artifact versions)
-fstring/undeclared_variable.err.golden.md	starlark/src/tests/fstring.rs:354	a resolver error (`Variable ... not found`), not a parse error: the evaluator's golden, not run by the golden driver
