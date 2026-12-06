@@ -1,6 +1,7 @@
 //! The `tree` module of the build engine (engine/README.md): the read-only file tree the interpreter reads through, and `glob()` over it.
 //! The engine reads a file of a repository only through a `Tree` (//ci:engine_names_check holds that rule: dir_tree.zig is the one
-//! file of engine/ outside the tests that calls the operating system's file functions).
+//! file of engine/ outside the tests that reads a repository's files from the operating system; the sandbox's kernel seam and the program
+//! its tests run are the only other files that may name those parts of the standard library).
 //!
 //! - this file: `Tree` (read, list, stat, digest), what its calls answer (`Entry`, `Stat`, `Digest`), how a call fails (`Failure`,
 //!   `Class`, `Error`), and the digests a recording keeps of a listing and of a stat (`listingDigest`, `statDigest`).
