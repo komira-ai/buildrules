@@ -502,7 +502,7 @@ test "capture: a name or a link target that is not UTF-8 is refused by its path"
     defer arena.deinit();
     const a = arena.allocator();
     {
-        var tmp = scratch();
+        var tmp = try kit.outsideScratch();
         defer tmp.cleanup();
         try kit.expectOutsideCwd(tmp.dir);
         try kit.write(tmp.dir, "d/ok", "fine", 0o644);
@@ -540,6 +540,35 @@ test "kit: a scratch directory below the working directory is refused as a place
     var cwd = try std.fs.cwd().openDir(".", .{});
     defer cwd.close();
     try t.expectError(error.InsideWorkingDirectory, kit.expectOutsideCwd(cwd));
+}
+
+test "kit: an outside scratch directory is outside the working directory, and its cleanup removes a name that is not UTF-8 in it" {
+    var tmp = try kit.outsideScratch();
+    var cleaned = false;
+    defer if (!cleaned) tmp.cleanup();
+    try kit.expectOutsideCwd(tmp.dir);
+    try kit.write(tmp.dir, "d/bad\xff", "name", 0o644);
+    var parent = try std.fs.openDirAbsolute(kit.system_tmp, .{});
+    defer parent.close();
+    const name = tmp.sub_path;
+    try parent.access(&name, .{});
+    cleaned = true;
+    tmp.cleanup();
+    try t.expectError(error.FileNotFound, parent.access(&name, .{}));
+}
+
+test "kit: a scratch directory is refused in a parent that is missing or is a file" {
+    var tmp = try kit.outsideScratch();
+    defer tmp.cleanup();
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    const missing = try std.fs.path.join(t.allocator, &.{ base, "missing" });
+    defer t.allocator.free(missing);
+    try t.expectError(error.FileNotFound, kit.scratchIn(missing));
+    try kit.write(tmp.dir, "file", "", 0o644);
+    const file = try std.fs.path.join(t.allocator, &.{ base, "file" });
+    defer t.allocator.free(file);
+    try t.expectError(error.NotDir, kit.scratchIn(file));
 }
 
 test "capture: a store that fails a question or a write is refused by the key, and a key written meanwhile is as good" {
