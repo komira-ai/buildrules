@@ -1,0 +1,154 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+# The buck2 re-attach contract (README.md): when the connection between buck2 and its remote-execution service is cut while actions run, the buck2 this
+# repository pins must ask for each running operation again over a new connection (`WaitExecution`) and finish the build with the actions' results. A driver
+# runs the pinned buck2 against a stand-in service behind a TCP proxy that cuts the connections, as a black-box test on the farm (rules/blackbox/README.md).
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+load("@buildrules//rules/blackbox/toy:defs.bzl", "toy_package")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+_ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
+
+# The base the farm's Linux jobs run in: the digest of //rules/blackbox/tests (UBUNTU there).
+_UBUNTU = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b"
+
+# The buck2 under test is the one tools/buck2 pins: the same url, SHA-256 and size (pin_test.zig holds the two together), as the zstd file the release is
+# published as. The driver decompresses it (driver.zig), so the package carries it as it is.
+pinned_file(
+    name = "buck2_zst",
+    url = "https://github.com/facebook/buck2/releases/download/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst",
+    sha256 = "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89",
+    size_bytes = 39587698,
+    executable = True,
+    visibility = ["PUBLIC"],
+)
+
+# The package a test puts onto the farm's image: the file at the path the driver reads it from.
+toy_package(
+    name = "buck2_deb",
+    path = "usr/lib/buck2-contract/buck2.zst",
+    program = ":buck2_zst",
+    visibility = ["PUBLIC"],
+)
+
+# The sources of the driver and its services, and what each part's cases need besides its own source.
+_SRCS = [
+    "pb.zig",
+    "hpack.zig",
+    "h2.zig",
+    "reapi.zig",
+    "proxy.zig",
+    "server.zig",
+    "driver.zig",
+]
+
+# What driver.zig embeds (`@embedFile`): not a source, so not in `expect`.
+_EMBEDDED = ["roots.pem"]
+
+# The mains only forward to driver.zig and are compiled into no unit test; the support file of the cases that use sockets is not a source of the package.
+_SUPPORT = ["testkit.zig"]
+
+_PARTS = {
+    "pb": ["pb.zig"],
+    "hpack": ["hpack.zig"],
+    "h2": ["h2.zig", "h2_more_test.zig", "hpack.zig"],
+    "reapi": ["reapi.zig", "pb.zig", "h2.zig", "hpack.zig", "reapi_more_test.zig"],
+    "proxy": ["proxy.zig"],
+    "server": ["server.zig", "h2.zig", "hpack.zig", "proxy.zig", "testkit.zig"],
+    "driver": _SRCS + _SUPPORT + _EMBEDDED + ["driver_more_test.zig"],
+}
+
+# The programs the cases of the driver run: the toolbox (rules/toolbox), which only echoes, reads, sleeps or has a status.
+_TOOLS = {"TOOLBOX": "buildrules//rules/toolbox:toolbox"}
+
+# The pin of buck2 in this file is the pin of tools/buck2: the cases read both.
+_PIN_DATA = {
+    "tools/buck2": "//:buck2.pin",
+    "tools/buck2_contract/BUCK": "BUCK",
+}
+
+[
+    zig_test(
+        name = name + "_unit",
+        src = name + "_test.zig",
+        imports = imports,
+        env_tools = _TOOLS if name == "driver" else {},
+        zig = _ZIG,
+    )
+    for name, imports in _PARTS.items()
+]
+
+zig_test(
+    name = "pin_unit",
+    src = "pin_test.zig",
+    data = _PIN_DATA,
+    zig = _ZIG,
+)
+
+# All the cases in one test program, on which the coverage is measured (a block one part's cases run and another's do not is counted once).
+zig_test(
+    name = "all_unit",
+    src = "all_test.zig",
+    imports = _SRCS + _SUPPORT + _EMBEDDED + [name + "_test.zig" for name in _PARTS] + ["driver_more_test.zig", "h2_more_test.zig", "pin_test.zig", "reapi_more_test.zig"],
+    data = _PIN_DATA,
+    env_tools = _TOOLS,
+    zig = _ZIG,
+)
+
+_UNIT_TESTS = [":" + name + "_unit" for name in _PARTS] + [":pin_unit", _ZIG_VERSION]
+
+# The three drivers, one for each scenario: the runner gives a driver only the root, so the scenario is the executable. Each is built only when the unit
+# tests passed, and for the farm's linux image.
+[
+    zig_exe(
+        name = "driver_" + scenario,
+        src = "driver_" + scenario + ".zig",
+        imports = _SRCS + _EMBEDDED,
+        target = "x86_64-linux-musl",
+        unit_tests = _UNIT_TESTS,
+        zig = _ZIG,
+        visibility = ["PUBLIC"],
+    )
+    for scenario in ["healthy", "reset", "blackhole"]
+]
+
+# The control: the pinned buck2 on the stand-in with no fault. It needs no re-attach, so it is expected green on the pinned buck2 and any later one; it runs
+# daily and before each release with the other black-box tests.
+blackbox_test(
+    name = "buck2_reattach_contract_control",
+    image = _UBUNTU,
+    packages = [":buck2_deb"],
+    driver = ":driver_healthy",
+    labels = ["blackbox-scheduled"],
+    visibility = ["PUBLIC"],
+)
+
+# The two faults, with four operations in flight: every connection to the service is reset, and every connection to it goes silent while new ones are
+# still accepted. Both are expected red on the buck2 tools/buck2 pins (upstream 2026-09-15), which does not ask for an operation again after its connection is
+# lost: they are not labelled `blackbox-scheduled`, so the daily run and the release gate do not wait for something not given yet (rules/blackbox/README.md,
+# "Daily and before each release"). The label is added in the change that pins a buck2 that re-attaches.
+blackbox_test(
+    name = "buck2_reattach_contract_reset",
+    image = _UBUNTU,
+    packages = [":buck2_deb"],
+    driver = ":driver_reset",
+    visibility = ["PUBLIC"],
+)
+
+blackbox_test(
+    name = "buck2_reattach_contract_blackhole",
+    image = _UBUNTU,
+    packages = [":buck2_deb"],
+    driver = ":driver_blackhole",
+    visibility = ["PUBLIC"],
+)
+
+# The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to.
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = ["tools/buck2_contract/" + f for f in _SRCS],
+)
+
+scrub_files()

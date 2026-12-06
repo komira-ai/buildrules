@@ -686,8 +686,8 @@ zig_test(
 )
 
 # The release workflow (.github/workflows/release.yml, RELEASING.md): actionlint accepts it (above), and ci/release_check.zig holds it to its write
-# scopes and their exact conditions, the order publish <- verify <- archive <- tag <- gamma <- beta <- gate, pinned actions and local mode. It reuses the rules of
-# workflow_check.zig and injects a defect for each of its own.
+# scopes and their exact conditions, the order publish <- verify <- archive <- tag <- gamma <- beta <- gate with the black-box tests (blackbox) before the archive, pinned
+# actions and local mode. It reuses the rules of workflow_check.zig and injects a defect for each of its own.
 zig_test(
     name = "release_check",
     exec_compatible_with = LINUX_X86_64,
@@ -703,7 +703,7 @@ zig_test(
 )
 
 # The beta workflow (.github/workflows/beta.yml, RELEASING.md): actionlint accepts it (above), and ci/stages_check.zig holds it to its triggers, its token (the farm
-# leg's `id-token` alone), the legs (the languages of beta/, the planned Mojo, arm and macos jobs, the farm job that runs only with FARM_ADDRESS), local mode, and
+# leg's `id-token` alone), the legs (the languages of beta/, the planned Mojo, arm and macos jobs, the farm job, which is never skipped), local mode, and
 # the pinned farm-connect action. It reuses the rules of workflow_check.zig and the job parser of release_check.zig, and injects a defect for each of its own.
 zig_test(
     name = "stages_check",
@@ -820,11 +820,11 @@ zig_test(
     },
 )
 
-# The blackbox workflow (.github/workflows/blackbox.yml, RELEASING.md "Black-box tests on a schedule and after a release"): actionlint accepts it (above), and
-# ci/blackbox_check.zig holds it to a daily schedule, a manual run and release.yml's call (with the release's number and artifact) and nothing else, a token that reads the
+# The blackbox workflow (.github/workflows/blackbox.yml, RELEASING.md "Black-box tests on a schedule and before each release"): actionlint accepts it (above), and
+# ci/blackbox_check.zig holds it to a daily schedule, a manual run and release.yml's call (with the release's planned number) and nothing else, a token that reads the
 # contents with the id-token in the farm job alone, hosted linux runners, the pinned buck2 in local mode for the stage tool, the farm joined at FARM_CONNECT_REF with the macOS
-# worker set, the jobs under the exact conditions of the variables, and `stage blackbox` run with the pins, or with the release's macOS command line as the candidate. Each of
-# its rules is tested against an edited copy of the file that breaks it.
+# worker set, the jobs under the exact conditions of the variables (the one for a farm-less configuration fails, it never skips), and `stage blackbox` run with the pins, or with the
+# release's version stamped in. Each of its rules is tested against an edited copy of the file that breaks it.
 zig_test(
     name = "blackbox_check",
     exec_compatible_with = LINUX_X86_64,
@@ -1100,6 +1100,7 @@ _PACKAGES = [
     "//starlark:scrub_files",
     "toolchains//:scrub_files",
     "//tools/bootstrap:scrub_files",
+    "//tools/buck2_contract:scrub_files",
     "//tools/channels:scrub_files",
     "//tools/deploy:scrub_files",
     "//tools/docs/cli_reference:scrub_files",
@@ -1260,6 +1261,7 @@ group(name = "floors", deps = [
     "//starlark/conformance:coverage_floor",
     "//starlark/syntax:coverage_floor",
     "//tools/bootstrap:coverage_floor",
+    "//tools/buck2_contract:coverage_floor",
     "//tools/channels:coverage_floor",
     "//tools/deploy:coverage_floor",
     "//tools/docs/cli_reference:coverage_floor",
@@ -1493,6 +1495,18 @@ group(name = "all", deps = [
     "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
     "//rules/blackbox/tests:toy_driver_in_package",
+    # The release's command line as a Linux black-box test, built in the same build (cli/blackbox).
+    "//cli/blackbox:release_driver_linux_x86_64",
+    "//cli/blackbox:release_linux_x86_64",
+    "//cli/blackbox:release_linux_x86_64_deb",
+    # The buck2 re-attach contract (tools/buck2_contract): the drivers, the package of the pinned buck2 and the three black-box tests.
+    "//tools/buck2_contract:buck2_deb",
+    "//tools/buck2_contract:buck2_reattach_contract_blackhole",
+    "//tools/buck2_contract:buck2_reattach_contract_control",
+    "//tools/buck2_contract:buck2_reattach_contract_reset",
+    "//tools/buck2_contract:driver_blackhole",
+    "//tools/buck2_contract:driver_healthy",
+    "//tools/buck2_contract:driver_reset",
     # The toy NFS server of the Mac test of loopback and a mount (//rules/blackbox/tests:nfs_macos), its protocol and the program, run on linux.
     "//rules/blackbox/toy:toy_nfs_exe_test",
     "//rules/blackbox/toy:toy_nfs_unit",
@@ -1506,7 +1520,7 @@ group(name = "all", deps = [
     "//rules/blackbox/toy:toy_nfs_macos_tar_gz",
     "//rules/blackbox/toy:toy_service_macos_tar_gz",
     "//cli/blackbox:release_driver_macos_aarch64",
-    "//cli/blackbox:release_macos_arm64.package0",
+    "//cli/blackbox:release_macos_arm64_tar_gz",
     "//ci/blackbox_candidate:released_package",
     "//rules/toolbox:linux_aarch64_is_aarch64_linux_musl",
     "//rules/toolbox:macos_arm64_is_aarch64_macos",

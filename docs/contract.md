@@ -1331,7 +1331,7 @@ program a service's own macOS build makes, is pinned as a package beside the ser
 `loopback` (Unix sockets below the job's directory) and `mount` (a mount strictly below the job's directory,
 such as an NFS export served on 127.0.0.1); macOS only, each by the platform properties of its `[buildrules_re]` key (`macos_loopback_properties`,
 `macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
-what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily and after each release). The refusals
+what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily, and in each release before it is archived, where a red run stops the release). The refusals
 are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
 `devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no
 image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed), each naming the target.
