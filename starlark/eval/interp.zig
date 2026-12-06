@@ -321,6 +321,7 @@ pub const Eval = struct {
                 for (entries) |en| {
                     const k = try ev.eval(en.key);
                     const v = try ev.eval(en.value);
+                    if (try d.get(ev, k) != null) return ev.fail("duplicate key: {}", &.{.{ .v = k }});
                     try d.put(ev, k, v);
                 }
                 return .{ .dict = d };

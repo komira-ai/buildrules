@@ -16,6 +16,19 @@ test "the step limit stops a long for loop, at exactly the step past the limit" 
     try t.expectEqual(@as(u64, 1001), r.steps);
 }
 
+test "all and any count a step for each item they take, so the step limit stops them on a long iterable" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A range gives its items without allocating, so only the step limit stops `all` on a long one; `any` stops at the first true item, so
+    // its long iterable is a list of false ones.
+    for ([_][]const u8{ "all(range(1, 1 << 62))", "any([0] * 5000)" }) |src| {
+        const r = try kit.run(a, src, .{ .limits = .{ .max_steps = 1000 }, .sweep = false });
+        try t.expectEqual(@as(?kit.eval.interp.Error, error.StepLimit), r.err);
+        try t.expectEqual(@as(u64, 1001), r.steps);
+    }
+}
+
 test "steps count statements, loop and comprehension iterations and calls; each limit below the count stops the program" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

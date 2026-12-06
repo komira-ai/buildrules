@@ -5,12 +5,14 @@
 //! - `<f>: unexpected keyword argument "x"`: a name that no parameter taking names has;
 //! - `<f>: got multiple values for parameter "x"`: a parameter given both by position and by name;
 //! - `<f>: missing argument for x`: a required parameter not given;
-//! - `<f>: for parameter x: got T, want W`: an argument of the wrong type (`wrongType`).
+//! - `<f>: for parameter x: got T, want W`: an argument of the wrong type (`wrongType`);
+//! - `Integer value is too big to fit in i32: N`: an int argument past 32 bits where upstream takes an `i32` (`int32`).
 
 const std = @import("std");
 const value = @import("value.zig");
 const Value = value.Value;
 const Args = value.Args;
+const int = @import("int.zig");
 const interp = @import("interp.zig");
 const Eval = interp.Eval;
 const Error = interp.Error;
@@ -57,4 +59,12 @@ fn positionalCount(params: []const Param) usize {
 /// The error of an argument `v` of the parameter `param` of `func` that is not a `want`.
 pub fn wrongType(ev: *Eval, func: []const u8, param: []const u8, v: Value, want: []const u8) Error {
     return ev.fail("{}: for parameter {}: got {}, want {}", &.{ .{ .s = func }, .{ .s = param }, .{ .t = v }, .{ .s = want } });
+}
+
+/// The int `v` of the parameter `param` of `func` as upstream's `i32` parameters take it: anything but an int is a wrong type (`want`
+/// names what the parameter takes), an int past 32 bits is upstream's `Integer value is too big to fit in i32: N`.
+pub fn int32(ev: *Eval, func: []const u8, param: []const u8, v: Value, want: []const u8) Error!i32 {
+    if (v != .int) return wrongType(ev, func, param, v, want);
+    const n = int.toI64(v.int) orelse std.math.maxInt(i64);
+    return std.math.cast(i32, n) orelse ev.fail("Integer value is too big to fit in i32: {}", &.{.{ .v = v }});
 }

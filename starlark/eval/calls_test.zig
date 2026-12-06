@@ -80,9 +80,9 @@ test "only functions, builtins and methods can be called" {
 
 test "a builtin refuses named arguments it does not take, and the wrong count of positional ones" {
     try kit.expectError("len(x = 1)", "len: unexpected keyword argument \"x\"");
-    try kit.expectError("len()", "len: missing argument");
+    try kit.expectError("len()", "len: missing argument for a");
     try kit.expectError("len(1, 2)", "len: got 2 arguments, want at most 1");
-    try kit.expectError("repr()", "repr: missing argument");
+    try kit.expectError("repr()", "repr: missing argument for a");
     try kit.expectError("range(1, 2, 3, 4)", "range: got 4 arguments, want at most 3");
 }
 
@@ -144,4 +144,12 @@ test "a call missing many arguments names each of them" {
 test "a function whose frame a nested function reads, called with the wrong arguments, fails as any other" {
     try kit.expectError("def f(x):\n    return lambda: x\nf()", "function f missing 1 argument (x)");
     try kit.expectError("def f(x):\n    return lambda: x\nf(1, 2)", "function f accepts at most 1 positional arguments (2 given)");
+}
+
+test "a builtin or a bound method given a name by a name and by ** fails naming itself and the argument" {
+    try kit.expectError("dict(a = 1, **{'a': 2})", "dict: duplicate keyword arg: \"a\"");
+    try kit.expectError("dict({'b': 3}, a = 4, **dict(a = 5))", "dict: duplicate keyword arg: \"a\"");
+    try kit.expectError("[].append(1, x = 1, **{'x': 2})", "append: duplicate keyword arg: \"x\"");
+    try kit.expectError("def f(a):\n    pass\nf(a = 1, **{'a': 2})", "function f got multiple values for parameter \"a\"");
+    try kit.expectRuns("assert_eq(dict(a = 1, **{'b': 2}), {'a': 1, 'b': 2})");
 }

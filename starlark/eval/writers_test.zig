@@ -30,6 +30,7 @@ const program =
     \\    (), (1,), (1, 2), [], [1, [2]], {}, {"a": 1, "b": [2]}, set(), set([1, 2]),
     \\    range(3), range(1, 10, 2), struct(), struct(a = 1, b = "x"),
     \\    len, "".upper, lambda: 1, typing.Any, typing.Callable,
+    \\    -1.5e300, 1e-07, range(1, 10),
     \\]
     \\looped = []
     \\looped.append(looped)
@@ -78,7 +79,7 @@ test "repr and str of every kind of value fail in a writer too short for them" {
         "{\"a\": 1, \"b\": [2]}",
         "set([])",
         "set([1, 2])",
-        "range(0, 3)",
+        "range(3)",
         "range(1, 10, 2)",
         "struct()",
         "struct(a=1, b=\"x\")",
@@ -87,6 +88,9 @@ test "repr and str of every kind of value fail in a writer too short for them" {
         "<function lambda>",
         "typing.Any",
         "typing.Callable",
+        "-1.5e+300",
+        "1e-07",
+        "range(1, 10)",
     };
     try t.expectEqual(want.len, values.list.items.items.len);
     for (values.list.items.items, want) |v, w| try expectEachLength(w, Of{ .v = v }, Of.repr);

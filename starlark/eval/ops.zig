@@ -72,9 +72,16 @@ pub const Iter = struct {
     }
 };
 
-/// Starts an iteration over `v`; for a value that cannot be iterated, the error `<what>: got <type>, want iterable` (without `<what>: `
-/// when `what` is null).
+/// Starts an iteration over `v`; for a value that cannot be iterated, the error `<what>: got <type>, want iterable`, or `<type> value is
+/// not iterable` when `what` is null (a `for` loop or a comprehension, as starlark-go words it).
 pub fn iterate(ev: *Eval, v: Value, what: ?[]const u8) Error!Iter {
+    if (iterator(v)) |it| return it;
+    if (what) |w| return ev.fail("{}: got {}, want iterable", &.{ .{ .s = w }, .{ .t = v } });
+    return ev.fail("{} value is not iterable", &.{.{ .t = v }});
+}
+
+/// An iterator over `v`, as `iterate` gives it, or null when `v` cannot be iterated over.
+pub fn iterator(v: Value) ?Iter {
     switch (v) {
         .tuple => |t| return .{ .over = .{ .slice = t } },
         .list => |l| {
@@ -90,10 +97,7 @@ pub fn iterate(ev: *Eval, v: Value, what: ?[]const u8) Error!Iter {
             return .{ .over = .{ .set = s } };
         },
         .range => |r| return .{ .over = .{ .range = r.* } },
-        else => {
-            if (what) |w| return ev.fail("{}: got {}, want iterable", &.{ .{ .s = w }, .{ .t = v } });
-            return ev.fail("got {}, want iterable", &.{.{ .t = v }});
-        },
+        else => return null,
     }
 }
 
@@ -141,7 +145,7 @@ pub fn unary(ev: *Eval, op: Unary, v: Value) Error!Value {
         .plus => "+",
         .bit_not => "~",
     };
-    return ev.fail("Operation `{}` not supported on type `{}`", &.{ .{ .s = text }, .{ .t = v } });
+    return ev.fail("unknown unary op: {} {}", &.{ .{ .s = text }, .{ .t = v } });
 }
 
 /// `lhs op rhs` for every operator but `and` and `or`, which interp.zig evaluates lazily.
@@ -150,7 +154,7 @@ pub fn binary(ev: *Eval, op: ast.BinOp, lhs: Value, rhs: Value) Error!Value {
         .equal => return .{ .bool = try value.equals(ev, lhs, rhs) },
         .not_equal => return .{ .bool = !try value.equals(ev, lhs, rhs) },
         .less, .greater, .less_or_equal, .greater_or_equal => {
-            const order = try value.compare(ev, lhs, rhs, std.mem.trim(u8, op.text(), " ")) orelse return Value.false;
+            const order = try value.compare(ev, lhs, rhs, std.mem.trim(u8, op.text(), " "));
             return .{ .bool = switch (op) {
                 .less => order == .lt,
                 .greater => order == .gt,
@@ -158,8 +162,8 @@ pub fn binary(ev: *Eval, op: ast.BinOp, lhs: Value, rhs: Value) Error!Value {
                 else => order != .lt,
             } };
         },
-        .in => return .{ .bool = try contains(ev, rhs, lhs) },
-        .not_in => return .{ .bool = !try contains(ev, rhs, lhs) },
+        .in => return .{ .bool = try containsOp(ev, rhs, lhs, "in") },
+        .not_in => return .{ .bool = !try containsOp(ev, rhs, lhs, "not in") },
         else => {},
     }
     if (lhs == .int and rhs == .int) return intOp(ev, op, lhs.int, rhs.int);
@@ -185,7 +189,7 @@ pub fn binary(ev: *Eval, op: ast.BinOp, lhs: Value, rhs: Value) Error!Value {
     }
     if (lhs == .set) if (try set_methods.binary(ev, op, lhs.set, rhs)) |v| return v;
     if (lhs == .dict) if (try dict_methods.binary(ev, op, lhs.dict, rhs)) |v| return v;
-    return ev.fail("Operation `{}` not supported for types `{}` and `{}`", &.{ .{ .s = std.mem.trim(u8, op.text(), " ") }, .{ .t = lhs }, .{ .t = rhs } });
+    return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = lhs }, .{ .s = std.mem.trim(u8, op.text(), " ") }, .{ .t = rhs } });
 }
 
 fn number(v: Value) bool {
@@ -253,8 +257,16 @@ fn floatOp(ev: *Eval, op: ast.BinOp, lhs: Value, rhs: Value) Error!?Value {
         .multiply => .{ .float = x * y },
         .divide => try divide(ev, x, y),
         .floor_divide => if (y == 0) ev.fail("floored division by zero", &.{}) else .{ .float = @floor(x / y) },
-        else => if (y == 0) ev.fail("floating-point modulo by zero", &.{}) else .{ .float = x - y * @floor(x / y) },
+        else => if (y == 0) ev.fail("floating-point modulo by zero", &.{}) else .{ .float = percent(x, y) },
     };
+}
+
+/// `x % y` for floats, as upstream's `StarlarkFloat::percent_impl`: the remainder of the division truncated toward zero, moved by `y`
+/// when its sign is not `y`'s (so it has `y`'s sign), and `0.0` when it is zero. A NaN remainder stays NaN.
+fn percent(x: f64, y: f64) f64 {
+    const r = @rem(x, y);
+    if (r == 0) return 0;
+    return if (std.math.isNan(r) or std.math.signbit(r) != std.math.signbit(y)) r + y else r;
 }
 
 /// `seq * n`: `seq` repeated `n` times; empty for `n <= 0`.
@@ -317,6 +329,11 @@ pub fn augmented(ev: *Eval, old: Value, op: ast.AssignOp, rhs: Value) Error!Valu
 
 /// `x in container`.
 pub fn contains(ev: *Eval, container: Value, x: Value) Error!bool {
+    return containsOp(ev, container, x, "in");
+}
+
+/// `x in container`, or `x not in container` when `op` is `not in`, which names the operator in the error of a container that has no `in`.
+fn containsOp(ev: *Eval, container: Value, x: Value, op: []const u8) Error!bool {
     switch (container) {
         .tuple => |t| return containsIn(ev, t, x),
         .list => |l| return containsIn(ev, l.items.items, x),
@@ -327,8 +344,9 @@ pub fn contains(ev: *Eval, container: Value, x: Value) Error!bool {
             return std.mem.indexOf(u8, s, x.string) != null;
         },
         .range => |r| {
-            // starlark-rust: anything but an int is simply not in a range (go.rs, test_in_range).
-            const i = (if (x == .int) int.toI64(x.int) else null) orelse return false;
+            // starlark-rust: anything but a number is simply not in a range (go.rs, test_in_range), and a float that is a whole number
+            // counts as that int (range_type.rs, `is_in`).
+            const i = wholeI64(x) orelse return false;
             const n = r.len();
             if (n == 0) return false;
             const offset = @as(i128, i) - r.start;
@@ -336,8 +354,17 @@ pub fn contains(ev: *Eval, container: Value, x: Value) Error!bool {
             const k = @divTrunc(offset, r.step);
             return k >= 0 and k < n;
         },
-        else => return ev.fail("Operation `in` not supported for types `{}` and `{}`", &.{ .{ .t = x }, .{ .t = container } }),
+        else => return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = x }, .{ .s = op }, .{ .t = container } }),
     }
+}
+
+/// The i64 a value is as a number: an int that fits, or a float that is a whole number that fits; null for anything else.
+fn wholeI64(x: Value) ?i64 {
+    return switch (x) {
+        .int => |i| int.toI64(i),
+        .float => |f| if (@trunc(f) == f and f >= -0x1p63 and f < 0x1p63) @as(i64, @intFromFloat(f)) else null,
+        else => null,
+    };
 }
 
 fn containsIn(ev: *Eval, xs: []const Value, x: Value) Error!bool {
@@ -348,28 +375,35 @@ fn containsIn(ev: *Eval, xs: []const Value, x: Value) Error!bool {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Indexes, slices and fields.
 
-/// The index `i` of a sequence of `len` items: negative counts from the end. `Index `i` is out of bound` otherwise.
-fn indexOf(ev: *Eval, i: Value, len: usize) Error!usize {
-    if (i != .int) return ev.fail("Indices must be integers, not {}", &.{.{ .t = i }});
-    const n = int.toI64(i.int) orelse return ev.fail("Index `{}` is out of bound", &.{.{ .v = i }});
+/// The index `i` of `object`, a sequence of `len` items: negative counts from the end. An index that is not an int is the error
+/// `<type> index: got <index type>, want int`; one past the ends is `index <i> out of range: empty <type>` for an empty sequence and
+/// `<type> index <i> out of range [-<len>:<len - 1>]` otherwise (starlark-go's `outOfRange`).
+fn indexOf(ev: *Eval, object: Value, i: Value, len: usize) Error!usize {
+    if (i != .int) return ev.fail("{} index: got {}, want int", &.{ .{ .t = object }, .{ .t = i } });
+    const n = int.toI64(i.int) orelse return outOfRange(ev, object, i, len);
     const at = if (n < 0) @as(i128, n) + len else n;
-    if (at < 0 or at >= len) return ev.fail("Index `{}` is out of bound", &.{.{ .v = i }});
+    if (at < 0 or at >= len) return outOfRange(ev, object, i, len);
     return @intCast(at);
+}
+
+fn outOfRange(ev: *Eval, object: Value, i: Value, len: usize) Error {
+    if (len == 0) return ev.fail("index {} out of range: empty {}", &.{ .{ .v = i }, .{ .t = object } });
+    return ev.fail("{} index {} out of range [-{}:{}]", &.{ .{ .t = object }, .{ .v = i }, .{ .u = len }, .{ .u = len - 1 } });
 }
 
 /// `object[index]`.
 pub fn getIndex(ev: *Eval, object: Value, index: Value) Error!Value {
     switch (object) {
-        .tuple => |t| return t[try indexOf(ev, index, t.len)],
-        .list => |l| return l.items.items[try indexOf(ev, index, l.items.items.len)],
+        .tuple => |t| return t[try indexOf(ev, object, index, t.len)],
+        .list => |l| return l.items.items[try indexOf(ev, object, index, l.items.items.len)],
         .string => |s| {
-            const at = try indexOf(ev, index, syntax.token.charCount(s));
+            const at = try indexOf(ev, object, index, syntax.token.charCount(s));
             const rest = s[charOffset(s, at)..];
             return .{ .string = rest[0..syntax.token.charLen(rest)] };
         },
-        .range => |r| return Value.of(r.at(try indexOf(ev, index, @intCast(r.len())))),
-        .dict => |d| return try d.get(ev, index) orelse ev.fail("Key `{}` was not found", &.{.{ .v = index }}),
-        else => return ev.fail("Operation `[]` not supported on type `{}`", &.{.{ .t = object }}),
+        .range => |r| return Value.of(r.at(try indexOf(ev, object, index, @intCast(r.len())))),
+        .dict => |d| return try d.get(ev, index) orelse ev.fail("key {} not in dict", &.{.{ .v = index }}),
+        else => return ev.fail("unhandled index operation {}[{}]", &.{ .{ .t = object }, .{ .t = index } }),
     }
 }
 
@@ -385,7 +419,7 @@ pub fn setIndex(ev: *Eval, object: Value, index: Value, v: Value) Error!void {
     switch (object) {
         .list => |l| {
             try l.checkMutable(ev, "assign to element of");
-            l.items.items[try indexOf(ev, index, l.items.items.len)] = v;
+            l.items.items[try indexOf(ev, object, index, l.items.items.len)] = v;
         },
         .dict => |d| try d.put(ev, index, v),
         else => return ev.fail("Operation `[]=` not supported on type `{}`", &.{.{ .t = object }}),
@@ -393,26 +427,28 @@ pub fn setIndex(ev: *Eval, object: Value, index: Value, v: Value) Error!void {
 }
 
 /// A bound of a slice: an int, or None for the default.
-fn sliceBound(ev: *Eval, v: Value, default: i64, len: i64, step_positive: bool) Error!i64 {
+fn sliceBound(ev: *Eval, v: Value, default: i128, len: i128, step_positive: bool) Error!i128 {
     if (v == .none) return default;
     if (v != .int) return ev.fail("Slice indices must be integers or None, not {}", &.{.{ .t = v }});
     // A bound past the ends is clamped (`-1` past the start for a negative step).
-    const lo: i64 = if (step_positive) 0 else -1;
-    const hi: i64 = if (step_positive) len else len - 1;
+    const lo: i128 = if (step_positive) 0 else -1;
+    const hi: i128 = if (step_positive) len else len - 1;
     const n = int.toI64(v.int) orelse return if (int.sign(v.int) < 0) lo else hi;
-    const at = if (n < 0) n +| len else n;
+    const at: i128 = if (n < 0) @as(i128, n) + len else n;
     return std.math.clamp(at, lo, hi);
 }
 
-/// `object[start:stop:step]` for a string, a tuple or a list (Python's rules for the bounds).
+/// `object[start:stop:step]` for a string, a tuple, a list or a range (Python's rules for the bounds). A slice of a range is a range
+/// that holds the picked numbers, as upstream's `Range::slice` makes it.
 pub fn slice(ev: *Eval, object: Value, start: Value, stop: Value, stride: Value) Error!Value {
-    const len: i64 = switch (object) {
-        .string => |s| @intCast(syntax.token.charCount(s)),
-        .tuple => |t| @intCast(t.len),
-        .list => |l| @intCast(l.items.items.len),
+    const len: i128 = switch (object) {
+        .string => |s| syntax.token.charCount(s),
+        .tuple => |t| t.len,
+        .list => |l| l.items.items.len,
+        .range => |r| r.len(),
         else => return ev.fail("Operation `[::]` not supported on type `{}`", &.{.{ .t = object }}),
     };
-    var step: i64 = 1;
+    var step: i128 = 1;
     if (stride != .none) {
         if (stride != .int) return ev.fail("Slice indices must be integers or None, not {}", &.{.{ .t = stride }});
         step = int.toI64(stride.int) orelse if (int.sign(stride.int) < 0) -len - 1 else len + 1;
@@ -421,6 +457,7 @@ pub fn slice(ev: *Eval, object: Value, start: Value, stop: Value, stride: Value)
     const positive = step > 0;
     const from = try sliceBound(ev, start, if (positive) 0 else len - 1, len, positive);
     const to = try sliceBound(ev, stop, if (positive) len else -1, len, positive);
+    if (object == .range) return sliceRange(ev, object.range.*, from, to, step);
     var picked: std.ArrayList(usize) = .empty;
     var i = from;
     while (if (positive) i < to else i > to) : (i += step) try picked.append(ev.arena, @intCast(i));
@@ -444,6 +481,36 @@ pub fn slice(ev: *Eval, object: Value, start: Value, stop: Value, stride: Value)
             return .{ .list = l };
         },
     }
+}
+
+/// The range of the numbers `r[from:to:step]` picks (positions already clamped): none is `range(0)`, one is that number and the next
+/// (the previous at the top of the ints), more is from the first to one step past the last.
+fn sliceRange(ev: *Eval, r: value.Range, from: i128, to: i128, step: i128) Error!Value {
+    const count: i128 = if (step > 0)
+        (if (to > from) @divFloor(to - from - 1, step) + 1 else 0)
+    else
+        (if (from > to) @divFloor(from - to - 1, -step) + 1 else 0);
+    var out: value.Range = .{ .start = 0, .stop = 0, .step = 1 };
+    if (count != 0) {
+        // Each number it picks is one of `r`'s, so it fits.
+        const first: i64 = @intCast(r.start + from * r.step);
+        const last: i64 = @intCast(r.start + (from + (count - 1) * step) * r.step);
+        out = if (count == 1)
+            (if (last < std.math.maxInt(i64)) .{ .start = last, .stop = last + 1, .step = 1 } else .{ .start = last, .stop = last - 1, .step = -1 })
+        else multi: {
+            // One past the last can be past the ints when the last is the smallest or the largest.
+            const by = step * r.step;
+            const stop = @as(i128, last) + @as(i128, if (by > 0) 1 else -1);
+            break :multi .{ .start = first, .stop = try fitsI64(ev, stop), .step = try fitsI64(ev, by) };
+        };
+    }
+    const result = try ev.arena.create(value.Range);
+    result.* = out;
+    return .{ .range = result };
+}
+
+fn fitsI64(ev: *Eval, n: i128) Error!i64 {
+    return std.math.cast(i64, n) orelse ev.fail("Integer overflow", &.{});
 }
 
 /// `object.name`: a field of a struct, or a method of the value bound to it.

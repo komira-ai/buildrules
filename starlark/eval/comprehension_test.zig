@@ -33,7 +33,7 @@ test "the first iterable is read outside the block: a variable of the same name 
 test "clauses nest left to right, with if clauses filtering, and a dict comprehension keeps the last value of a key" {
     try kit.expectRuns(
         \\assert_eq([(a, b) for a in [1, 2] if a > 1 for b in "xy".elems()], [(2, "x"), (2, "y")])
-        \\assert_fails(lambda: [c for c in "xy"], "got string, want iterable")
+        \\assert_fails(lambda: [c for c in "xy"], "string value is not iterable")
         \\assert_eq([a for a in range(10) if a % 2 if a > 4], [5, 7, 9])
         \\assert_eq({k % 2: k for k in range(5)}, {0: 4, 1: 3})
         \\assert_eq([[a for a in range(b)] for b in range(3)], [[], [0], [0, 1]])
@@ -59,6 +59,6 @@ test "a nested function reads a comprehension variable of the function around it
 }
 
 test "a comprehension over a value that is not iterable fails with its type" {
-    try kit.expectError("[x for x in 1]", "got int, want iterable");
+    try kit.expectError("[x for x in 1]", "int value is not iterable");
     try kit.expectError("{x: 1 for x in [[1]]}", "unhashable type: list");
 }

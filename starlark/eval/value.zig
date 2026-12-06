@@ -11,7 +11,10 @@
 //! - `1 == 1.0` and `hash(1) == hash(1.0)`: an int and a float are equal when they are the same number, and equal numbers hash alike (a
 //!   float that is a whole number hashes as that int). `True` is not a number: `True == 1` is false and `True` and `1` are different keys.
 //! - Strings are sequences of Unicode code points, not bytes: `len`, indexes and slices count code points.
-//! - Functions, builtins and bound methods are equal and hash only by identity.
+//! - Functions, builtins and bound methods are equal and hash only by identity. A range is equal to a range that holds the same numbers,
+//!   and is not hashable.
+//! - Every NaN equals every NaN, is greater than every other number (infinity too), and hashes alike (starlark-rust's `float.rs`,
+//!   `compare_impl`, and `num/value.rs`, `get_hash_64`); `0.0` and `-0.0` are equal and hash alike.
 //!
 //! An operation that fails sets the evaluator's failure (interp.zig, `Eval.fail`) and returns `error.Starlark`.
 
@@ -241,7 +244,7 @@ pub fn keyOf(ev: *Eval, v: Value) Error!Key {
     return .{ .value = v, .hash = @truncate(try hashOf(ev, v)) };
 }
 
-/// The hash of a hashable value; `unhashable type: <type>` otherwise.
+/// The hash of a hashable value; `unhashable: range` for a range and `unhashable type: <type>` for any other value that is not hashable.
 pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
     return switch (v) {
         .none => 0x9e3779b97f4a7c15,
@@ -259,19 +262,21 @@ pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
             for (s.names, s.values) |n, x| h = (h ^ std.hash.Wyhash.hash(2, n) ^ try hashOf(ev, x)) *% 1000003;
             return h;
         },
-        .function, .builtin, .bound, .range, .type => switch (v) {
+        .function, .builtin, .bound, .type => switch (v) {
             .function => |p| std.hash.int(@intFromPtr(p)),
             .builtin => |p| std.hash.int(@intFromPtr(p)),
             .bound => |p| std.hash.int(@intFromPtr(p)),
-            .range => |r| std.hash.Wyhash.hash(3, std.mem.asBytes(r)),
             else => std.hash.int(@intFromPtr(v.type)),
         },
+        .range => ev.fail("unhashable: range", &.{}),
         .list, .dict, .set => ev.fail("unhashable type: {}", &.{.{ .t = v }}),
     };
 }
 
-/// A float's hash: a whole number hashes as the int it equals, so `1.0` and `1` are the same key.
+/// A float's hash: a whole number hashes as the int it equals, so `1.0` and `1` are the same key (and `-0.0` and `0.0`); every NaN hashes
+/// alike (starlark-rust's `get_hash_64`).
 fn floatHash(f: f64) u64 {
+    if (std.math.isNan(f)) return 0x7ff8000000000000;
     if (std.math.isFinite(f) and @trunc(f) == f) return int.hashWhole(f);
     return std.hash.Wyhash.hash(4, std.mem.asBytes(&f));
 }
@@ -307,7 +312,7 @@ fn scalarEql(a: Value, b: Value) ?bool {
             else => false,
         },
         .float => |x| switch (b) {
-            .float => |y| x == y,
+            .float => |y| x == y or (std.math.isNan(x) and std.math.isNan(y)),
             .int => |y| !std.math.isNan(x) and int.orderFloat(y, x) == .eq,
             else => false,
         },
@@ -335,6 +340,8 @@ fn rangeEql(a: Range, b: Range) bool {
 /// followed forever.
 pub const max_nesting = 1000;
 
+const too_deep = "comparison exceeded maximum recursion depth";
+
 /// `a == b`.
 pub fn equals(ev: *Eval, a: Value, b: Value) Error!bool {
     return equalsAt(ev, a, b, 0);
@@ -342,14 +349,13 @@ pub fn equals(ev: *Eval, a: Value, b: Value) Error!bool {
 
 fn equalsAt(ev: *Eval, a: Value, b: Value, depth: usize) Error!bool {
     if (scalarEql(a, b)) |e| return e;
-    if (depth == max_nesting) return ev.fail("comparison exceeds the maximum nesting of {}", &.{.{ .u = max_nesting }});
+    if (depth == max_nesting) return ev.fail(too_deep, &.{});
     switch (a) {
         .tuple => |x| return b == .tuple and try sliceEql(ev, x, b.tuple, depth),
-        .list => |x| return b == .list and (x == b.list or try sliceEql(ev, x.items.items, b.list.items.items, depth)),
+        .list => |x| return b == .list and try sliceEql(ev, x.items.items, b.list.items.items, depth),
         .dict => |x| {
             if (b != .dict) return false;
             const y = b.dict;
-            if (x == y) return true;
             if (x.map.count() != y.map.count()) return false;
             for (x.map.keys(), x.map.values()) |k, v| {
                 const w = y.map.get(k) orelse return false;
@@ -385,24 +391,24 @@ fn sliceEql(ev: *Eval, x: []const Value, y: []const Value, depth: usize) Error!b
     return true;
 }
 
-/// The order of `a` and `b` for `<`, `<=`, `>` and `>=` (`op` names the operator in the error): numbers by value, strings by their
-/// bytes (so by code point), booleans with `False < True`, tuples and lists element by element. Any other pair is an error, and so is a
-/// NaN, which is unordered (the comparison is then false, not an error: `ordered` is false).
-pub fn compare(ev: *Eval, a: Value, b: Value, op: []const u8) Error!?std.math.Order {
+/// The order of `a` and `b` for `<`, `<=`, `>` and `>=` (`op` names the operator in the error): numbers by value (a NaN is equal to a NaN
+/// and greater than every other number), strings by their bytes (so by code point), booleans with `False < True`, tuples and lists
+/// element by element. Any other pair is the error `<type> <op> <type> not implemented`.
+pub fn compare(ev: *Eval, a: Value, b: Value, op: []const u8) Error!std.math.Order {
     return compareAt(ev, a, b, op, 0);
 }
 
-fn compareAt(ev: *Eval, a: Value, b: Value, op: []const u8, depth: usize) Error!?std.math.Order {
-    if (depth == max_nesting) return ev.fail("comparison exceeds the maximum nesting of {}", &.{.{ .u = max_nesting }});
+fn compareAt(ev: *Eval, a: Value, b: Value, op: []const u8, depth: usize) Error!std.math.Order {
+    if (depth == max_nesting) return ev.fail(too_deep, &.{});
     switch (a) {
         .int => |x| switch (b) {
             .int => |y| return int.order(x, y),
-            .float => |y| return if (std.math.isNan(y)) null else int.orderFloat(x, y),
+            .float => |y| return if (std.math.isNan(y)) .lt else int.orderFloat(x, y),
             else => {},
         },
         .float => |x| switch (b) {
-            .float => |y| return if (std.math.isNan(x) or std.math.isNan(y)) null else std.math.order(x, y),
-            .int => |y| return if (std.math.isNan(x)) null else int.orderFloat(y, x).invert(),
+            .float => |y| return floatOrder(x, y),
+            .int => |y| return if (std.math.isNan(x)) .gt else int.orderFloat(y, x).invert(),
             else => {},
         },
         .string => |x| if (b == .string) return std.mem.order(u8, x, b.string),
@@ -411,10 +417,16 @@ fn compareAt(ev: *Eval, a: Value, b: Value, op: []const u8, depth: usize) Error!
         .list => |x| if (b == .list) return compareSlices(ev, x.items.items, b.list.items.items, op, depth),
         else => {},
     }
-    return ev.fail("Operation `{}` not supported for types `{}` and `{}`", &.{ .{ .s = op }, .{ .t = a }, .{ .t = b } });
+    return ev.fail("{} {} {} not implemented", &.{ .{ .t = a }, .{ .s = op }, .{ .t = b } });
 }
 
-fn compareSlices(ev: *Eval, x: []const Value, y: []const Value, op: []const u8, depth: usize) Error!?std.math.Order {
+/// The order of two floats, a NaN being equal to a NaN and greater than every other float (upstream `StarlarkFloat::compare_impl`).
+fn floatOrder(a: f64, b: f64) std.math.Order {
+    if (std.math.isNan(a) or std.math.isNan(b)) return std.math.order(@intFromBool(std.math.isNan(a)), @intFromBool(std.math.isNan(b)));
+    return std.math.order(a, b);
+}
+
+fn compareSlices(ev: *Eval, x: []const Value, y: []const Value, op: []const u8, depth: usize) Error!std.math.Order {
     for (x[0..@min(x.len, y.len)], y[0..@min(x.len, y.len)]) |p, q| {
         if (try equalsAt(ev, p, q, depth + 1)) continue;
         return compareAt(ev, p, q, op, depth + 1);
@@ -504,9 +516,16 @@ pub fn writeRepr(w: *Writer, v: Value, depth: usize) Writer.Error!void {
             }
             try w.writeByte(')');
         },
+        // As upstream's `Display` for a range writes it: the start only when it is not 0, the step only when it is not 1.
         .range => |r| {
-            try w.print("range({d}, {d}", .{ r.start, r.stop });
-            if (r.step != 1) try w.print(", {d}", .{r.step});
+            try w.writeAll("range(");
+            if (r.step != 1) {
+                try w.print("{d}, {d}, {d}", .{ r.start, r.stop, r.step });
+            } else if (r.start != 0) {
+                try w.print("{d}, {d}", .{ r.start, r.stop });
+            } else {
+                try w.print("{d}", .{r.stop});
+            }
             try w.writeByte(')');
         },
         .type => |t| try t.format(w),

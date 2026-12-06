@@ -5,12 +5,13 @@
 //!   \x    a backslash before ASCII punctuation: that character, as itself (`\.`, `\$`, `\\`, `\*`)
 //!   .     any one character (one UTF-8 sequence, or one byte that starts none, as Go counts an invalid byte)
 //!   .*    any run of characters, the empty one included
-//!   ^     first in the pattern: the match starts at the start of the line
-//!   $     last in the pattern: the match ends at the end of the line
+//!   ^     first in a branch: the branch's match starts at the start of the line
+//!   $     last in a branch: the branch's match ends at the end of the line
+//!   a|b   branches: the pattern matches where any one of them does (`set | list` is `set ` or ` list`, as in Go)
 //!
-//! Anything else (`*` after anything but `.`, `+`, `?`, `|`, `(`, `)`, `[`, `]`, `{`, `}`, a `^` that is not first, a `$` that is not last,
-//! a backslash before a letter, a digit, a space or nothing) is refused, so a pattern this cannot match the way Go does never passes or fails a
-//! chunk silently. A pattern is searched for, as Go's `MatchString` does: it may match anywhere in the line.
+//! Anything else (`*` after anything but `.`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, a `^` that is not first in its branch, a `$` that is
+//! not last in its branch, a backslash before a letter, a digit, a space or nothing) is refused, so a pattern this cannot match the way Go does
+//! never passes or fails a chunk silently. A pattern is searched for, as Go's `MatchString` does: it may match anywhere in the line.
 
 const std = @import("std");
 
@@ -23,19 +24,31 @@ pub const Atom = union(enum) {
     any_run,
 };
 
-pub const Pattern = struct {
+/// One branch of a pattern: its atoms, and whether `^` and `$` anchor it.
+pub const Branch = struct {
     at_start: bool = false,
     at_end: bool = false,
     atoms: []const Atom,
 
-    /// Whether the pattern matches somewhere in `line`, a text without a newline.
-    pub fn matchesLine(p: Pattern, line: []const u8) bool {
+    /// Whether the branch matches somewhere in `line`, a text without a newline.
+    fn matchesLine(b: Branch, line: []const u8) bool {
         var i: usize = 0;
         while (true) {
-            if (here(p.atoms, line[i..], p.at_end)) return true;
-            if (p.at_start or i == line.len) return false;
+            if (here(b.atoms, line[i..], b.at_end)) return true;
+            if (b.at_start or i == line.len) return false;
             i += charLen(line[i..]);
         }
+    }
+};
+
+pub const Pattern = struct {
+    /// The branches, in the order written; one when the pattern has no `|`.
+    branches: []const Branch,
+
+    /// Whether the pattern matches somewhere in `line`, a text without a newline: whether one of its branches does.
+    pub fn matchesLine(p: Pattern, line: []const u8) bool {
+        for (p.branches) |b| if (b.matchesLine(line)) return true;
+        return false;
     }
 
     /// Whether the pattern matches somewhere in a line of `text` (split at each newline, a carriage return before it left out).
@@ -78,18 +91,44 @@ pub const CompileError = error{ OutOfMemory, Unsupported };
 
 /// The pattern `src` spells. On `Unsupported`, `bad` is the offset in `src` of the first character outside the subset.
 pub fn compile(a: std.mem.Allocator, src: []const u8, bad: *usize) CompileError!Pattern {
-    var p = Pattern{ .atoms = &.{} };
-    var atoms: std.ArrayList(Atom) = .empty;
-    var i: usize = 0;
-    if (src.len != 0 and src[0] == '^') {
-        p.at_start = true;
-        i = 1;
+    var branches: std.ArrayList(Branch) = .empty;
+    var start: usize = 0;
+    while (true) {
+        const end = branchEnd(src, start);
+        try branches.append(a, try compileBranch(a, src, start, end, bad));
+        if (end == src.len) break;
+        start = end + 1;
     }
-    while (i < src.len) {
+    return .{ .branches = try branches.toOwnedSlice(a) };
+}
+
+/// Where the branch that starts at `start` ends: the offset of the next `|` that no backslash escapes, or the end of `src`.
+fn branchEnd(src: []const u8, start: usize) usize {
+    var i = start;
+    while (i < src.len) : (i += 1) {
+        if (src[i] == '\\') {
+            i += 1;
+        } else if (src[i] == '|') {
+            return i;
+        }
+    }
+    return src.len;
+}
+
+/// The branch `src[start..end]`; `bad` as in `compile`, an offset in the whole of `src`.
+fn compileBranch(a: std.mem.Allocator, src: []const u8, start: usize, end: usize, bad: *usize) CompileError!Branch {
+    var b = Branch{ .atoms = &.{} };
+    var atoms: std.ArrayList(Atom) = .empty;
+    var i = start;
+    if (i < end and src[i] == '^') {
+        b.at_start = true;
+        i += 1;
+    }
+    while (i < end) {
         const c = src[i];
         switch (c) {
             '\\' => {
-                if (i + 1 == src.len or !escapable(src[i + 1])) {
+                if (i + 1 == end or !escapable(src[i + 1])) {
                     bad.* = i;
                     return error.Unsupported;
                 }
@@ -97,7 +136,7 @@ pub fn compile(a: std.mem.Allocator, src: []const u8, bad: *usize) CompileError!
                 i += 2;
             },
             '.' => {
-                if (i + 1 < src.len and src[i + 1] == '*') {
+                if (i + 1 < end and src[i + 1] == '*') {
                     try atoms.append(a, .any_run);
                     i += 2;
                 } else {
@@ -106,14 +145,14 @@ pub fn compile(a: std.mem.Allocator, src: []const u8, bad: *usize) CompileError!
                 }
             },
             '$' => {
-                if (i + 1 != src.len) {
+                if (i + 1 != end) {
                     bad.* = i;
                     return error.Unsupported;
                 }
-                p.at_end = true;
+                b.at_end = true;
                 i += 1;
             },
-            '^', '*', '+', '?', '|', '(', ')', '[', ']', '{', '}' => {
+            '^', '*', '+', '?', '(', ')', '[', ']', '{', '}' => {
                 bad.* = i;
                 return error.Unsupported;
             },
@@ -123,8 +162,8 @@ pub fn compile(a: std.mem.Allocator, src: []const u8, bad: *usize) CompileError!
             },
         }
     }
-    p.atoms = try atoms.toOwnedSlice(a);
-    return p;
+    b.atoms = try atoms.toOwnedSlice(a);
+    return b;
 }
 
 /// ASCII punctuation: what Go's syntax lets a backslash stand before as the character itself.

@@ -168,21 +168,34 @@ comprehensions, freezing, `load` and type annotations checked at run time. `star
 |---|---|
 | `value.zig` | The values (None, bool, int, float, string, tuple, list, dict, set, struct, function, builtin), with equality, hashing, ordering, `repr` and `str`, and freezing |
 | `int.zig` | Integers of any size: an i64, else a `std.math.big.int` |
+| `float.zig` | Floats written (`str`, `repr`, `%e`, `%f`, `%g`) and read (`float(x)`), as starlark-rust's `float.rs` |
 | `heap.zig` | The memory budget, and the allocators that count against it |
 | `resolve.zig` | Name resolution: module, function and comprehension scopes, as starlark-rust's `scope.rs` resolves them |
 | `interp.zig` | Statements and expressions, the step counter and the limits |
 | `call.zig` | Arguments bound to parameters: positional-only, ordinary, `*args`, keyword-only and `**kwargs` |
-| `ops.zig` | Operators, `in`, indexes and slices, unpacking, `%` and f-strings |
+| `args.zig` | The arguments of a builtin bound to its parameters (by position, by name, or either), and the errors they share |
+| `ops.zig` | Operators, `in`, indexes and slices, fields and methods, iteration and unpacking |
+| `format.zig` | `%` and the format of f-strings and `str.format` |
 | `types.zig` | Type annotations, compiled and checked at run time |
 | `module.zig` | The session: modules, `load`, freezing at the end of a module, and errors rendered as starlark-rust renders them |
-| `builtins.zig`, `methods.zig` | The universe and the methods this layer needs |
+| `builtins.zig` | The universe: the constants, the types and starlark-rust's global functions |
+| `methods.zig` | The methods of a value's type, found by name (`x.name`) and listed (`dir(x)`) |
+| `str_methods.zig`, `list_methods.zig`, `dict_methods.zig`, `set_methods.zig` | The methods of strings, lists, dicts and sets, and the operators of dicts and sets |
 
 ### Values, as starlark-rust has them
 
 - `1 == 1.0`, and equal numbers hash alike, so `1` and `1.0` are one dict key. `True` is not a number: `True != 1`, and they are two keys.
   Upstream's `Value::equals` and `get_hash` behave the same way; the spec does not say. An int compares exactly with a float, even past
   2^53.
-- Dicts keep insertion order. Functions are equal only to themselves.
+- A NaN is equal to every NaN and greater than every other number, `+inf` included, and every NaN is one dict key (upstream's
+  `StarlarkFloat::compare_impl` and `get_hash_64`); `0.0 == -0.0`.
+- Floats are written as upstream's `write_compact` writes them: the shortest digits that read back the same, `1e+06` past five digits of
+  exponent either way, a whole number with `.0`, `+inf`, `-inf` and `nan`.
+- Dicts and sets keep insertion order. A dict literal that repeats a key fails (`duplicate key: "a"`); a comprehension overwrites.
+  Functions are equal only to themselves.
+- Equality compares a list or a dict with itself element by element, so a list that holds itself fails `comparison exceeded maximum
+  recursion depth` (misc.star); `repr` writes it `[...]`.
+- A range is unhashable; a slice of a range is a range; a float that is a whole number is `in` a range as that int.
 - Strings are indexed and sliced by code point. `len` counts code points. Strings are not iterable; `.elems()` gives the characters.
 - An error text is starlark-go's where a conformance script checks it, else starlark-rust's. Both are quoted in the tests.
 
@@ -224,6 +237,7 @@ A wrong type is found only when the code that has it runs.
 - An annotated assignment that fails says `for return type`, as upstream does.
 - A refused `T[...]` annotation is named by the text of its expression, not by the value it evaluates to.
 - `len` of a range with more than 2^63 - 1 elements is a big int, not an overflow.
+- The case methods (`lower`, `upper`, `title`, `capitalize`) and the class predicates (`isalpha`, `isupper`, ...) use the Unicode tables `eval/str_methods.zig` holds (the case mappings of the Latin, Greek, Cyrillic, Armenian and fullwidth Latin letters, and the letter and number ranges it lists), not the full Unicode database that Rust's `char` methods use; a character outside those tables keeps its case and is neither a letter nor a number.
 
 ## Tests
 
@@ -252,13 +266,16 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/cmd:cli_unit` | the `starlark lex` and `starlark parse` commands |
 | `//starlark/cmd:run_unit` | `starlark run`: output, a rendered error, `--module-dir`, its loader and the harness's `catch`, `matches` and `_freeze`, the limit flags, usage errors, out of memory, an unwritable output |
 | `//starlark/eval:annotations_unit` | each type an annotation names, on parameters, `*args`, `**kwargs`, returns and assignments; the exact failure message; each refused annotation |
+| `//starlark/eval:args_unit` | arguments bound by position and by name, positional-only and named-only parameters, and each binding error |
 | `//starlark/eval:bigint_unit` | integers past 2^64 in programs: arithmetic, bit operations, comparison with floats, formatting |
 | `//starlark/eval:builtins_unit` | each builtin of the universe, what it accepts and what it refuses |
 | `//starlark/eval:calls_unit` | arguments bound to each kind of parameter, `*args` and `**kwargs` spread, and each call error |
+| `//starlark/eval:collections_unit` | the methods of lists, dicts and sets, the operators of dicts and sets, and each refused on a frozen value or during iteration |
 | `//starlark/eval:comprehension_unit` | comprehension scoping: no leak, no clobbering, the first iterable read outside |
 | `//starlark/eval:control_unit` | `if`, `for` with `break` and `continue`, `return`, and loops over each iterable |
 | `//starlark/eval:defaults_unit` | a default evaluated once, when the `def` runs, and shared by every call |
-| `//starlark/eval:equality_unit` | the hash and equality of `1`, `1.0` and `True`, and the equality and ordering of every kind of value |
+| `//starlark/eval:equality_unit` | the hash and equality of `1`, `1.0` and `True`, NaN, cycles, duplicate dict-literal keys, and the equality and ordering of every kind of value |
+| `//starlark/eval:float_unit` | floats written by `str`, `%e`, `%f` and `%g`, and read by `float(x)`, with each refused text |
 | `//starlark/eval:frozen_unit` | a loaded module's values refuse mutation; a list or dict refuses it while iterated |
 | `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |
 | `//starlark/eval:int_unit` | the integer module: small and big arithmetic, division, bit operations, comparison, hashing, formatting |
@@ -269,7 +286,8 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/eval:recursion_unit` | direct and mutual recursion |
 | `//starlark/eval:render_unit` | errors rendered with the file, line, column, source line and carets |
 | `//starlark/eval:scoping_unit` | globals, locals and builtins; `local variable referenced before assignment`; a name that is nowhere, with its suggestion |
-| `//starlark/eval:strings_unit` | `%` formatting, f-strings, `str.format` and the string and list methods, with their errors |
+| `//starlark/eval:str_methods_unit` | every method of strings, with its parameters, its bounds and its errors |
+| `//starlark/eval:strings_unit` | `%` formatting, f-strings and `str.format`, with their errors |
 | `//starlark/eval:unpack_unit` | `too few values to unpack`, `too many values to unpack`, `got int in sequence assignment` |
 | `//starlark/eval:writers_unit` | `repr` and `str` of every kind of value, every kind of type, an error message and a rendered error, each in a writer too short for it |
 

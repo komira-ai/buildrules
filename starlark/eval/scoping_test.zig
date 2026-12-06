@@ -70,7 +70,7 @@ test "didYouMean and levenshtein: distances in characters, the first nearest win
 test "Predeclared.find: a binary search of the sorted names" {
     const p = eval.builtins.universe;
     try t.expectEqual(@as(?u32, 0), p.find("False"));
-    try t.expectEqual(@as(?u32, @intCast(p.names.len - 1)), p.find("typing"));
+    try t.expectEqual(@as(?u32, @intCast(p.names.len - 1)), p.find("zip"));
     try t.expectEqual(@as(?u32, null), p.find("A"));
     try t.expectEqual(@as(?u32, null), p.find("zzz"));
     try t.expectEqual(@as(?u32, null), p.find("lem"));

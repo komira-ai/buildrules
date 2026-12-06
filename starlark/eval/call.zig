@@ -4,7 +4,8 @@
 //! `**kwargs` last (validate.zig). Binding follows Python's rules for the parameter kinds `def` has: positional-only (before `/`),
 //! ordinary, `*args`, keyword-only (after `*` or `*args`) and `**kwargs`. The errors are starlark-go's texts (function.star checks
 //! them): `function f missing 1 argument (mm)`, `function f got multiple values for parameter "mm"`, `function f got an unexpected keyword
-//! argument "z"`, `function f accepts at most 2 positional arguments (3 given)`.
+//! argument "z"`, `function f accepts at most 2 positional arguments (3 given)`. A builtin or a bound method given a name by the `**`
+//! argument that a named argument already gave fails `<name>: duplicate keyword arg: "<arg>"` (starlark-go's `dict.star`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -65,6 +66,7 @@ pub fn callExpr(ev: *Eval, c: ast.Expr.Call) Error!Value {
         .named => |n| try named.append(ev.gpa, .{ .name = n.name.text, .value = try ev.eval(n.value) }),
         .args, .kwargs => {},
     };
+    const explicit = named.items.len;
     for (c.args) |a| switch (a.node) {
         .args => |x| {
             const xs = try ops.items(ev, try ev.eval(x), "argument after *");
@@ -75,12 +77,27 @@ pub fn callExpr(ev: *Eval, c: ast.Expr.Call) Error!Value {
             if (d != .dict) return ev.fail("argument after ** must be a dict, not {}", &.{.{ .t = d }});
             for (d.dict.map.keys(), d.dict.map.values()) |k, v| {
                 if (k.value != .string) return ev.fail("keywords must be strings, not {}", &.{.{ .t = k.value }});
+                if (builtinName(callee)) |name| {
+                    for (named.items[0..explicit]) |n| {
+                        if (!std.mem.eql(u8, n.name, k.value.string)) continue;
+                        return ev.fail("{}: duplicate keyword arg: {}", &.{ .{ .s = name }, .{ .v = k.value } });
+                    }
+                }
                 try named.append(ev.gpa, .{ .name = k.value.string, .value = v });
             }
         },
         .positional, .named => {},
     };
     return callValue(ev, callee, .{ .positional = positional.items, .named = named.items });
+}
+
+/// The name of a builtin or of a bound method; null for any other callee.
+fn builtinName(callee: Value) ?[]const u8 {
+    return switch (callee) {
+        .builtin => |b| b.name,
+        .bound => |b| b.method.name,
+        else => null,
+    };
 }
 
 /// Calls `callee` with `args`. `args` is only read during the call: a builtin that keeps an argument list copies it.
