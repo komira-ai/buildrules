@@ -30,8 +30,13 @@ test "an error in a part of an expression stops the expression" {
     try kit.expectError("f = lambda x = 1 // 0: x", zero);
     try kit.expectError("-(1 // 0)", zero);
     try kit.expectError("+(1 // 0)", zero);
+    try kit.expectError("~(1 // 0)", zero);
+    try kit.expectError("not (1 // 0)", zero);
     try kit.expectError("def f():\n    s = f\"{y}\"\n    y = 1\nf()", "local variable y referenced before assignment");
     try kit.expectError("{1: 1 // 0 for x in [1]}", zero);
+    try kit.expectError("{1 // 0: 1 for x in [1]}", zero);
+    try kit.expectError("range(3)[5]", "Index `5` is out of bound");
+    try kit.expectError("\"a\"[5]", "Index `5` is out of bound");
     try kit.expectError("[x for x in [1] if 1 // 0]", zero);
     try kit.expectError("[] in set()", "unhashable type: list");
     try kit.expectError("\"%d\" % 1e400", "cannot convert float +inf to integer");
@@ -106,6 +111,24 @@ test "resolution refuses a name that is nowhere, wherever it is" {
         "1 if True else undefined_name",
         "[1 for x in [[0]] for x[undefined_name] in []]",
         "def f() -> undefined_name:\n    pass",
+        "def f(x: list[undefined_name]):\n    pass",
+        "def f(x: undefined_name[int]):\n    pass",
+        "undefined_name[0, 1]",
+        "undefined_name[0:]",
+        "undefined_name.a",
+        "undefined_name()",
+        "len(undefined_name)",
+        "len(x = undefined_name)",
+        "{undefined_name: 1}",
+        "{1: undefined_name}",
+        "undefined_name + 1",
+        "1 + undefined_name",
+        "not undefined_name",
+        "-undefined_name",
+        "(undefined_name, 1)",
+        "lambda: undefined_name",
+        "[undefined_name for x in []]",
+        "{x: undefined_name for x in []}",
     };
     for (programs) |p| try kit.expectError(p, nowhere);
     try kit.expectRuns("assert_eq([x for x in [[1]] for x in x], [1])");
@@ -123,6 +146,7 @@ test "an annotation whose part is not a type is refused, wherever the part is" {
         "def f(x: tuple[bad, ...]):\n    pass",
         "def f(x: tuple[int, bad]):\n    pass",
         "def f(x: bad[int]):\n    pass",
+        "def f(x: bad[int, int]):\n    pass",
         "def f(x: [bad, int]):\n    pass",
         "def f(x: [int, bad]):\n    pass",
         "def f(x: (int, bad)):\n    pass",

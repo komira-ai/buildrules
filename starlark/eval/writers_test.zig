@@ -140,6 +140,15 @@ test "a rendered error, of each kind, fails in a writer too short for it" {
     try expectRenderEachLength("x = [1] * 1000", .{ .max_bytes = 100 }, "error: evaluation stopped: the memory limit (100 bytes) was exceeded\n");
 }
 
+test "a rendered failure with no location, and running out of memory, fail in a writer too short for them" {
+    var session: eval.module.Session = undefined;
+    session.init(t.allocator, .{ .dialect = kit.Dialect.bzl });
+    defer session.deinit();
+    session.ev.failure = .{ .message = "no place" };
+    try expectEachLength("error: no place\n", Rendered{ .session = &session, .err = error.Starlark }, Rendered.write);
+    try expectEachLength("error: out of memory\n", Rendered{ .session = &session, .err = error.OutOfMemory }, Rendered.write);
+}
+
 const Type = eval.types.Type;
 
 fn anyValue(_: Value) bool {
