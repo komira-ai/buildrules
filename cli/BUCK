@@ -79,6 +79,7 @@ _TESTS = [
     "autopin_table",
     "autopin_zip",
     "cargo_cmd",
+    "cargo_graph",
     "cargo_units",
     "cargo_walk",
     "buckgen",
