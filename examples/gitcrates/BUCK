@@ -13,11 +13,15 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The sync runs on the farm with no network (rules/rust/sync.bzl): the crates.io packages are downloaded by the sha256 Cargo.lock records, the
 # commit as GitHub's archive by the sha256 and size third_party/buildrules/git_archives.tsv records, and cargo reads them in place of crates.io
 # and of a clone of the repository.
-load("@buildrules//rules/rust:shape.bzl", "cargo_shape")
 load("@buildrules//rules/rust:sync.bzl", "cargo_sync")
 load("//:buildrules.bzl", "cargo_workspace")
 
-cargo_workspace(path = ".")
+# With `members` (Cargo.toml's [workspace] members), cargo_workspace also declares the targets that make the units in the build
+# (rules/rust/units.bzl): `:cargo_shape`, what `cargo --unit-graph` reads of the workspace (rules/rust/tests:cargo_shape_tree holds it against the
+# tree); `:cargo_sources`, the packages Cargo.lock pins and the commits' archives, downloaded by hash; `:graph_gdemo_<verb>`, cargo's unit graph
+# for build, test and release, made on the farm with no network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole
+# tree); and `:units`, units.json from them. Nothing builds from them yet: gdemo's targets read the committed table.
+cargo_workspace(path = ".", members = ["crates/gdemo"])
 
 [
     cargo_sync(
@@ -30,15 +34,6 @@ cargo_workspace(path = ".")
     )
     for name, check in [("sync", False), ("sync_check", True)]
 ]
-
-# What `cargo --unit-graph` reads of the workspace (rules/rust/shape.bzl): the manifests, Cargo.lock and rust-toolchain.toml, and an empty file for
-# each name cargo's target discovery looks at (rules/rust/tests:cargo_shape_tree holds it against the tree).
-cargo_shape(
-    name = "cargo_shape",
-    srcs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] + glob([".cargo/config", ".cargo/config.toml"]),
-    deps = ["//crates/gdemo:sources"],
-    visibility = ["PUBLIC"],
-)
 
 # The stale case of `:sync_patch`, for rules/rust/tests:sync_patch_roundtrip: this workspace as a pull request that adds a crates.io crate (fnv) to
 # gdemo's dependencies and to Cargo.lock leaves it, with the generated files as they are. stale/ holds the edited files, each put at its path
