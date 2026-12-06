@@ -1,23 +1,24 @@
-//! The blackbox workflow (.github/workflows/blackbox.yml) is what its header says it is: every day, by hand, and when release.yml calls it after a release
-//! (never on a pull request or a push), on a linux runner, it joins the farm with its macOS workers and `stage blackbox` runs the tests labelled
-//! `blackbox-scheduled` there; while those workers are not configured it tests nothing and says so. A pure function of the text, so each rule is tested
-//! against an edited copy of the file as well as against the real files (the zig_test's `data`, under BUILDRULES_TEST_WORK). The rules shared with the other
-//! workflows are workflow_check.zig's.
+//! The blackbox workflow (.github/workflows/blackbox.yml) is what its header says it is: every day, by hand, and when release.yml calls it before the archive of a
+//! release (never on a pull request or a push), on a linux runner, it joins the farm with its macOS workers and `stage blackbox` runs the tests labelled
+//! `blackbox-scheduled` there; while the farm or those workers are not configured it tests nothing and FAILS, naming the variables, so that no release is made
+//! untested and no day's run is quietly green. A pure function of the text, so each rule is tested against an edited copy of the file as well as against the real
+//! files (the zig_test's `data`, under BUILDRULES_TEST_WORK). The rules shared with the other workflows are workflow_check.zig's.
 //!
 //! What the rules catch:
-//!  - a trigger that a change can start: the triggers are exactly `schedule` (one daily cron), `workflow_dispatch` and `workflow_call` (with the two string
-//!    inputs `number` and `dist`, both required), and the file never names a pull request or a push;
+//!  - a trigger that a change can start: the triggers are exactly `schedule` (one daily cron), `workflow_dispatch` and `workflow_call` (with the one string input
+//!    `number`, required), and the file never names a pull request or a push;
 //!  - a token with more than it needs: `contents: read` at the top, `id-token: write` in the farm job alone (the farm's network trusts that token), no secret, no
 //!    environment;
 //!  - a runner that is not hosted linux x86_64, an action not pinned by commit or not GitHub's own, a buck2 that is not the release pinned in tools/buck2, a
 //!    buck2 command of this file outside local mode (the tests are the stage tool's, on the farm; nothing is tested on the runner);
 //!  - the farm joined some other way: the farm-connect action checked out of the repository and commit FARM_CONNECT_REPO and FARM_CONNECT_REF name, its own
 //!    directory alone, checked by `stage action-ref` before it runs, given the macOS worker set and host identities;
-//!  - the two runs: `stage blackbox` with the pins exactly when no release number is given, and, exactly when one is, the release's files downloaded from the
-//!    calling run and `stage blackbox` with the release's macOS command line as the candidate, from the release's own download URL;
+//!  - the two runs: `stage blackbox` with the pins exactly when no release number is given, and, exactly when one is, `stage blackbox` told the release's number
+//!    (`--release-version "$NUMBER"`), so the command lines under test are the ones built in the same build with that version stamped in; no artifact is
+//!    downloaded and no candidate or release address is passed, because nothing published is needed before the release;
 //!  - a step that is not one command (a `run:` block, or commands joined by `&&`, `||`, `;` or a pipe);
-//!  - the switch: the farm job runs exactly when its four variables are set, the other job exactly when one is not, and that one says so with a notice and
-//!    builds nothing.
+//!  - the switch: the farm job runs exactly when its four variables are set, the other job exactly when one is not, and that one says so with an error and then
+//!    fails, in two steps with no condition of their own, and builds nothing: a farm-less configuration never skips.
 const std = @import("std");
 const wc = @import("workflow_check.zig");
 const rc = @import("release_check.zig");
@@ -32,28 +33,25 @@ const farm_action = "./farm-action/.github/actions/farm-connect";
 /// The four variables the farm job needs, set and not set.
 const configured = "${{ vars.FARM_ADDRESS != '' && vars.FARM_CONNECT_REF != '' && vars.FARM_DARWIN_ARM64_PROPERTIES != '' && vars.FARM_DARWIN_MACOS_HOSTS != '' }}";
 const not_configured = "${{ vars.FARM_ADDRESS == '' || vars.FARM_CONNECT_REF == '' || vars.FARM_DARWIN_ARM64_PROPERTIES == '' || vars.FARM_DARWIN_MACOS_HOSTS == '' }}";
-/// The two runs: the pins (every day, by hand), and the release's files (called by release.yml with the number it published).
+/// The two runs: the pins (every day, by hand), and the release's number (called by release.yml with the number it planned).
 const daily_if = "        if: ${{ inputs.number == '' }}\n";
 const release_if = "        if: ${{ inputs.number != '' }}\n";
 
-/// The inputs of the call, as release.yml gives them.
+/// The input of the call, as release.yml gives it.
 const call_inputs =
     "  workflow_call:\n" ++
     "    inputs:\n" ++
     "      number:\n" ++
-    "        description: the version release.yml published (MAJOR.MINOR.PATCH); its macOS command line is the candidate\n" ++
+    "        description: the version release.yml planned (MAJOR.MINOR.PATCH); the tests run the command lines built with it stamped in\n" ++
     "        type: string\n" ++
-    "        required: true\n" ++
-    "      dist:\n" ++
-    "        description: the artifact of the calling run that holds the published files\n" ++
-    "        type: string\n" ++
-    "        required: true\n";
+    "        required: true\n\n";
 
-/// The stage command of both runs, and what only the release's run adds.
+/// The stage command of both runs, and what only the release's run adds: the version the command lines under test are stamped with.
 const stage_run = "run: '\"$RUNNER_TEMP/stage\" blackbox --root \"$GITHUB_WORKSPACE\" --buck2 \"$GITHUB_WORKSPACE/buck2\" --farm-config \"$HOME/.buckconfig.d/farm.buckconfig\" --summary \"$GITHUB_STEP_SUMMARY\"";
-const candidate_args = " --candidate \"buildrules_cli_macos_arm64=dist/buildrules-cli-$NUMBER-macos-arm64.tar.gz\" --release-url \"https://github.com/$GITHUB_REPOSITORY/releases/download/v$NUMBER\"'";
-const download = "uses: actions/download-artifact@";
-const download_with = "        with:\n          name: ${{ inputs.dist }}\n          path: dist";
+const release_args = " --release-version \"$NUMBER\"'";
+/// The step that tells what is wrong, and the step that fails the job; no other step of `not_configured` is allowed.
+const error_notice = "::error title=blackbox::";
+const fail_line = "        run: exit 1";
 
 fn has(hay: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, hay, needle) != null;
@@ -166,7 +164,11 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8) !Findi
         if (n != 5 or !daily) try add(a, &f, "{s}: the cron `{s}` is not daily (day of month, month and day of week must be `*`)", .{ file, cron });
         if (std.mem.count(u8, wf, "- cron: ") != 1) try add(a, &f, "{s}: the schedule has other than one cron", .{file});
     }
-    if (!has(wf, call_inputs)) try add(a, &f, "{s}: the call does not take exactly the inputs `number` and `dist`, each a required string, as release.yml gives them", .{file});
+    if (!has(wf, call_inputs)) try add(a, &f, "{s}: the call does not take exactly the one input `number`, a required string, as release.yml gives it", .{file});
+    // Nothing published is needed before a release: no artifact is downloaded, no candidate or release address is passed.
+    for ([_][]const u8{ "download-artifact", "--candidate", "--release-url", "inputs.dist" }) |bad| {
+        if (has(wf, bad)) try add(a, &f, "{s}: `{s}` is present: before a release nothing published exists, the tests run the command lines built with the planned version", .{ file, bad });
+    }
 
     // The token: the contents at the top; the id-token in the farm job alone.
     if (!has(wf, "\npermissions:\n  contents: read\n\n")) try add(a, &f, "{s}: the top-level permissions are not `contents: read` alone", .{file});
@@ -182,7 +184,22 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8) !Findi
         const jt = jobBlock(wf, "not_configured");
         if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, not_configured)) try add(a, &f, "{s}: the job `not_configured` does not run exactly when one of the four variables is empty (`if: {s}`)", .{ file, not_configured });
         if (rc.permLevel(j, "id-token") != null) try add(a, &f, "{s}: the job `not_configured` holds an id-token", .{file});
-        if ((try stepsWith(a, jt, "::notice title=blackbox::")).len != 1) try add(a, &f, "{s}: the job `not_configured` does not say in one notice that nothing was tested", .{file});
+        // A farm-less configuration fails: one step says what is not set (an error, not a notice), the next one fails the job, and neither has a condition that
+        // could skip it.
+        const nc_steps = try steps(a, jt);
+        const says = try stepsWith(a, jt, error_notice);
+        // The failing step is the one whose last line is `run: exit 1` (a step's text ends where the next one begins, with no newline).
+        var fails_list = std.ArrayList([]const u8).init(a);
+        for (nc_steps) |st| {
+            if (std.mem.endsWith(u8, std.mem.trimRight(u8, st, "\n"), fail_line)) try fails_list.append(st);
+        }
+        const fails = fails_list.items;
+        if (says.len != 1) try add(a, &f, "{s}: the job `not_configured` does not say in one `::error title=blackbox::` step that nothing was tested", .{file});
+        if (fails.len != 1) try add(a, &f, "{s}: the job `not_configured` has no step `run: exit 1` that fails it", .{file});
+        if (says.len == 1 and fails.len == 1 and (nc_steps.len != 2 or !std.mem.eql(u8, nc_steps[0], says[0]) or !std.mem.eql(u8, nc_steps[1], fails[0])))
+            try add(a, &f, "{s}: the job `not_configured` is not exactly the step that says what is not set and then the step that fails", .{file});
+        if (has(jt, "::notice") or has(jt, "::warning")) try add(a, &f, "{s}: the job `not_configured` only notices: a farm-less configuration must fail, not skip", .{file});
+        if (has(jt, "        if:") or has(jt, "continue-on-error")) try add(a, &f, "{s}: a step of the job `not_configured` has a condition that could skip the failure", .{file});
         if (has(jt, "./buck2") or has(jt, "stage\"")) try add(a, &f, "{s}: the job `not_configured` builds or tests something", .{file});
     } else try add(a, &f, "{s}: the job `not_configured` is missing", .{file});
 
@@ -191,28 +208,25 @@ pub fn check(a: std.mem.Allocator, raw: []const u8, dotslash: []const u8) !Findi
         if (j.if_expr == null or !std.mem.eql(u8, j.if_expr.?, configured)) try add(a, &f, "{s}: the job `blackbox` does not run exactly when the four variables are set (`if: {s}`)", .{ file, configured });
         const idt = rc.permLevel(j, "id-token");
         if (idt == null or !std.mem.eql(u8, idt.?, "write")) try add(a, &f, "{s}: the job `blackbox` does not hold `id-token: write`, which joining the farm's network needs", .{file});
-        // the farm is joined as farm-macos.yml joins it, then the pins' run, then the release's files and the release's run, in this order
+        // the farm is joined as farm-macos.yml joins it, then the pins' run, then the release's run, in this order
         const markers = [_][]const u8{
             "--out \"$RUNNER_TEMP/stage\" //tools/stage:stage\n",
             "repository: ${{ vars.FARM_CONNECT_REPO }}\n          ref: ${{ vars.FARM_CONNECT_REF }}\n          path: farm-action\n          sparse-checkout: .github/actions/farm-connect\n          sparse-checkout-cone-mode: false\n",
             "\"$RUNNER_TEMP/stage\" action-ref --dir farm-action --ref \"$CONNECT_REF\"",
             "uses: " ++ farm_action ++ "\n",
             daily_if ++ "        " ++ stage_run ++ "'\n",
-            release_if ++ "        " ++ download,
-            release_if ++ "        " ++ stage_run ++ candidate_args ++ "\n",
+            release_if ++ "        " ++ stage_run ++ release_args ++ "\n",
         };
         var at: usize = 0;
         for (markers) |m| {
             const i = std.mem.indexOfPos(u8, jt, at, m);
             if (i == null) {
-                try add(a, &f, "{s}: the job `blackbox` has no `{s}` after the step before it (order: the stage tool, the checkout of the action's directory alone, action-ref, farm-connect, the run with the pins when no number is given, the release's files and the run with its candidate when one is)", .{ file, std.mem.trimRight(u8, m, "\n") });
+                try add(a, &f, "{s}: the job `blackbox` has no `{s}` after the step before it (order: the stage tool, the checkout of the action's directory alone, action-ref, farm-connect, the run with the pins when no number is given, the run with the release's version when one is)", .{ file, std.mem.trimRight(u8, m, "\n") });
                 break;
             }
             at = i.?;
         }
-        if ((try stepsWith(a, jt, "\"$RUNNER_TEMP/stage\" blackbox ")).len != 2) try add(a, &f, "{s}: the job `blackbox` does not run `stage blackbox` exactly twice, once with the pins and once with the release's candidate", .{file});
-        const dl = try stepsWith(a, jt, download);
-        if (dl.len != 1 or !has(dl[0], download_with)) try add(a, &f, "{s}: the job `blackbox` does not download the calling run's artifact `inputs.dist` into `dist` in one step", .{file});
+        if ((try stepsWith(a, jt, "\"$RUNNER_TEMP/stage\" blackbox ")).len != 2) try add(a, &f, "{s}: the job `blackbox` does not run `stage blackbox` exactly twice, once with the pins and once with the release's version", .{file});
         if (!has(jt, "      CONNECT_REF: ${{ vars.FARM_CONNECT_REF }}\n")) try add(a, &f, "{s}: the job `blackbox` does not give action-ref the commit FARM_CONNECT_REF names", .{file});
         if (!has(jt, "      NUMBER: ${{ inputs.number }}\n")) try add(a, &f, "{s}: the job `blackbox` does not give the release's run the number release.yml passed (`NUMBER: ${{{{ inputs.number }}}}`)", .{file});
         for ([_][]const u8{
@@ -283,16 +297,18 @@ test "the parsers are not blind: the real file has the triggers, the jobs and th
     try t.expectEqual(@as(usize, 3), (try rc.triggers(a, wf)).len);
     try t.expectEqual(@as(usize, 2), (try rc.parseJobs(a, wf)).len);
     const nc = jobBlock(wf, "not_configured");
-    try t.expectEqual(@as(usize, 1), (try steps(a, nc)).len);
+    try t.expectEqual(@as(usize, 2), (try steps(a, nc)).len);
+    try t.expectEqual(@as(usize, 1), (try stepsWith(a, nc, error_notice)).len);
+    try t.expectEqual(@as(usize, 1), (try stepsWith(a, nc, fail_line ++ "\n")).len);
     const bb = jobBlock(wf, "blackbox");
     try t.expect(std.mem.startsWith(u8, bb, "\n  blackbox:\n"));
     try t.expectEqual(@as(usize, 2), (try stepsWith(a, bb, "\"$RUNNER_TEMP/stage\" blackbox ")).len);
-    try t.expectEqual(@as(usize, 1), (try stepsWith(a, bb, candidate_args)).len);
+    try t.expectEqual(@as(usize, 1), (try stepsWith(a, bb, release_args)).len);
     try t.expectEqualStrings("", jobBlock(wf, "none"));
     try t.expectEqual(@as(usize, 0), (try steps(a, "    runs-on: ubuntu-latest\n")).len);
 }
 
-test "a trigger a change can start, a schedule that is not one daily cron, or the call's inputs changed, is found" {
+test "a trigger a change can start, a schedule that is not one daily cron, or a call's input other than the one `number`, is found" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -307,8 +323,9 @@ test "a trigger a change can start, a schedule that is not one daily cron, or th
     try expectDefect(a, r, "    - cron: \"23 6 * * *\"", "    - cron: \"23 6 * * 1\"", "is not daily");
     try expectDefect(a, r, "    - cron: \"23 6 * * *\"", "    - cron: \"23 6 * *\"", "is not daily");
     try expectDefect(a, r, "    - cron: \"23 6 * * *\"\n", "    - cron: \"23 6 * * *\"\n    - cron: \"23 18 * * *\"\n", "other than one cron");
-    try expectDefect(a, r, "        type: string\n        required: true\n      dist:", "        type: string\n        required: false\n      dist:", "inputs `number` and `dist`");
-    try expectDefect(a, r, "      dist:\n", "      artifact:\n", "inputs `number` and `dist`");
+    try expectDefect(a, r, "        type: string\n        required: true\n\npermissions", "        type: string\n        required: false\n\npermissions", "the one input `number`");
+    try expectDefect(a, r, "      number:\n", "      version:\n", "the one input `number`");
+    try expectDefect(a, r, "        type: string\n        required: true\n\npermissions", "        type: string\n        required: true\n      dist:\n        type: string\n        required: true\n\npermissions", "the one input `number`");
 }
 
 test "a token with more than it needs, or a farm job without its id-token, is found" {
@@ -332,22 +349,39 @@ test "a runner that is not hosted linux x86_64, an action not pinned or not allo
     const r = try real(a);
     try expectDefect(a, r, "    runs-on: ubuntu-latest\n    timeout-minutes: 120\n", "    runs-on: macos-15\n    timeout-minutes: 120\n", "macos-15");
     try expectDefect(a, r, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v7", "not pinned to a full commit");
-    try expectDefect(a, r, "uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", "uses: someone/download@9000827ccba6bdab643e8b6fd33ac0654aef8333", "is not allowed");
+    try expectDefect(a, r, "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "uses: someone/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "is not allowed");
     try expectDefect(a, r, "uses: " ++ farm_action ++ "\n", "uses: ./other/farm-connect\n", "not pinned to a full commit");
     try expectDefect(a, r, "        with:\n          persist-credentials: false\n", "", "keeps its credentials");
     try expectDefect(a, r, "    timeout-minutes: 120\n", "    timeout-minutes: 120\n    continue-on-error: true\n", "`continue-on-error` is set");
     try expectFinding(a, r, "name: x\n", "no `uses:` line found");
 }
 
-test "the switch: either job under another condition, the notice gone, a test on the runner, or a job renamed or added, is found" {
+test "the switch: either job under another condition, a farm-less configuration that does not fail, a test on the runner, or a job renamed or added, is found" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = try real(a);
     try expectDefect(a, r, "    if: " ++ configured ++ "\n", "    if: ${{ vars.FARM_ADDRESS != '' }}\n", "does not run exactly when the four variables are set");
     try expectDefect(a, r, "    if: " ++ not_configured ++ "\n", "", "does not run exactly when one of the four variables is empty");
-    try expectDefect(a, r, "::notice title=blackbox::", "::warning title=blackbox::", "does not say in one notice");
-    try expectDefect(a, r, "      - name: the farm's macOS workers are not configured\n", "      - run: ./buck2 test --console simple -c buildrules_re.mode=local //rules/blackbox/tests:toy\n      - name: the farm's macOS workers are not configured\n", "`not_configured` builds or tests something");
+    try expectDefect(a, r, "::error title=blackbox::", "::warning title=blackbox::", "does not say in one `::error title=blackbox::` step");
+    try expectDefect(a, r, "      - name: the farm's workers are not configured\n", "      - run: ./buck2 test --console simple -c buildrules_re.mode=local //rules/blackbox/tests:toy\n      - name: the farm's workers are not configured\n", "`not_configured` builds or tests something");
+    // a farm-less configuration fails: a job that only notices (the notice and no failing step), or only errors, or whose failing step can be skipped, is found
+    const fail_step = "      - name: and the job fails\n        run: exit 1\n";
+    try expectDefect(a, r, fail_step, "", "has no step `run: exit 1`");
+    try expectDefect(a, r, "::error title=blackbox::", "::notice title=blackbox::", "only notices");
+    try expectDefect(a, r, "::error title=blackbox::", "::notice title=blackbox::", "does not say in one `::error title=blackbox::` step");
+    try expectDefect(a, r, "        run: exit 1\n", "        run: exit 0\n", "has no step `run: exit 1`");
+    try expectDefect(a, r, "        run: exit 1\n", "        run: exit 10\n", "has no step `run: exit 1`");
+    try expectDefect(a, r, fail_step, "      - name: and the job fails\n        if: ${{ vars.MACOS_ON_FARM == 'true' }}\n        run: exit 1\n", "has a condition that could skip the failure");
+    try expectDefect(a, r, "      - name: the farm's workers are not configured\n", "      - name: the farm's workers are not configured\n        if: ${{ github.event_name == 'schedule' }}\n", "has a condition that could skip the failure");
+    try expectDefect(a, r, "        run: exit 1\n", "        run: exit 1\n        continue-on-error: true\n", "`continue-on-error` is set");
+    try expectDefect(a, r, "        run: exit 1\n", "        run: exit 1\n      - name: and then it says it is fine\n        run: echo fine\n", "is not exactly the step that says what is not set and then the step that fails");
+    // the failing step before the one that says why
+    const says_at = std.mem.indexOf(u8, r.wf, "      - name: the farm's workers are not configured\n").?;
+    const fails_at = std.mem.indexOf(u8, r.wf, fail_step).?;
+    const end_at = std.mem.indexOf(u8, r.wf, "\n  blackbox:\n").?;
+    const reordered = try std.mem.concat(a, u8, &.{ r.wf[0..says_at], r.wf[fails_at..end_at], r.wf[says_at..fails_at], r.wf[end_at..] });
+    try expectFinding(a, r, reordered, "is not exactly the step that says what is not set and then the step that fails");
     try expectDefect(a, r, "\n  not_configured:\n", "\n  unconfigured:\n", "the job `not_configured` is missing");
     try expectDefect(a, r, "\n  blackbox:\n", "\n  tests:\n", "the job `blackbox` is missing");
     try expectDefect(a, r, "\njobs:\n", "\njobs:\n  other:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - run: true\n", "not exactly `not_configured` and `blackbox`");
@@ -374,26 +408,30 @@ test "the farm joined another way, or the stage tool not given what it needs, is
     try expectFinding(a, r, swapped, "uses: " ++ farm_action);
 }
 
-test "the two runs: the pins when no number is given, the release's files and its macOS command line as the candidate when one is" {
+test "the two runs: the pins when no number is given, the release's version stamped in when one is, and nothing downloaded or passed as a candidate" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = try real(a);
-    // the pins' run under another condition, or with a candidate
+    // the pins' run under another condition, or with a version or a candidate
     try expectDefect(a, r, daily_if, "", "if: ${{ inputs.number == '' }}");
     try expectDefect(a, r, daily_if, release_if, "if: ${{ inputs.number == '' }}");
     try expectDefect(a, r, "--summary \"$GITHUB_STEP_SUMMARY\"'\n", "--summary \"$GITHUB_STEP_SUMMARY\" --candidate x=y'\n", "if: ${{ inputs.number == '' }}");
-    // the release's run without its condition, its candidate, or its URL; the download of another artifact or into another directory
-    try expectDefect(a, r, release_if ++ "        run:", "        run:", "--candidate \"buildrules_cli_macos_arm64");
-    try expectDefect(a, r, "--candidate \"buildrules_cli_macos_arm64=dist/", "--candidate \"buildrules_cli_macos_arm64=elsewhere/", "--candidate \"buildrules_cli_macos_arm64");
-    try expectDefect(a, r, "releases/download/v$NUMBER", "releases/latest/download", "--candidate \"buildrules_cli_macos_arm64");
-    try expectDefect(a, r, release_if ++ "        uses: actions/download-artifact@", "        uses: actions/download-artifact@", "uses: actions/download-artifact@");
-    try expectDefect(a, r, "          name: ${{ inputs.dist }}\n", "          name: release-dist\n", "does not download the calling run's artifact");
-    try expectDefect(a, r, "          path: dist\n", "          path: release\n", "does not download the calling run's artifact");
+    try expectDefect(a, r, "--summary \"$GITHUB_STEP_SUMMARY\"'\n", "--summary \"$GITHUB_STEP_SUMMARY\" --release-version 1.2.3'\n", "if: ${{ inputs.number == '' }}");
+    // the release's run without its condition, its version, or with another one
+    try expectDefect(a, r, release_if ++ "        run:", "        run:", "--release-version \"$NUMBER\"");
+    try expectDefect(a, r, " --release-version \"$NUMBER\"'", "'", "--release-version \"$NUMBER\"");
+    try expectDefect(a, r, "--release-version \"$NUMBER\"", "--release-version 0.0.1", "--release-version \"$NUMBER\"");
+    try expectDefect(a, r, "--release-version \"$NUMBER\"", "--release-version \"$GITHUB_RUN_NUMBER\"", "--release-version \"$NUMBER\"");
     try expectDefect(a, r, "      NUMBER: ${{ inputs.number }}\n", "      NUMBER: 0.0.1\n", "does not give the release's run the number");
+    // a candidate or a release address, a download of the published files, or the old `dist` input: nothing published exists before the release
+    try expectDefect(a, r, " --release-version \"$NUMBER\"'", " --release-version \"$NUMBER\" --candidate x=y'", "`--candidate` is present");
+    try expectDefect(a, r, " --release-version \"$NUMBER\"'", " --release-version \"$NUMBER\" --release-url https://example.invalid'", "`--release-url` is present");
+    try expectDefect(a, r, "\n      # Before a release", "\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: release-dist\n          path: dist\n      # Before a release", "`download-artifact` is present");
+    try expectDefect(a, r, "      NUMBER: ${{ inputs.number }}\n", "      NUMBER: ${{ inputs.number }}\n      DIST: ${{ inputs.dist }}\n", "`inputs.dist` is present");
     // a third run, or one of the two gone
     try expectDefect(a, r, "\n      # Every day, and by hand", "\n      - run: '\"$RUNNER_TEMP/stage\" blackbox --root x'\n      # Every day, and by hand", "exactly twice");
-    const last = std.mem.indexOf(u8, r.wf, "      - name: The blackbox-scheduled tests, run on the farm with the release's macOS command line").?;
+    const last = std.mem.indexOf(u8, r.wf, "      - name: The blackbox-scheduled tests, run on the farm with the release's version stamped in").?;
     try expectFinding(a, r, r.wf[0..last], "exactly twice");
 }
 

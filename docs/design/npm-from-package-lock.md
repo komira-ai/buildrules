@@ -103,10 +103,12 @@ makes the engine evaluate that package again, and nothing else.
 From the lockfile it takes, for each entry of `packages`: the path key, `name`, `version`, `resolved`,
 `integrity`, `link`, `inBundle`, `optional`, `os`, `cpu`, `libc`, `hasInstallScript`, `bin`, and the entry's
 dependency maps (`dependencies`, `optionalDependencies`, `peerDependencies`). Section 3 says what each one does.
-No other field is read.
+Of the root entry and the members' entries it also takes `devDependencies` and `bundleDependencies`, for the
+agreement check (section 7). No other field is read.
 
 From package.json, and from the package.json of each workspace member, it takes the four dependency maps
-(`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), `workspaces`, and `scripts`.
+(`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), `bundleDependencies` (or
+`bundledDependencies`), `workspaces`, and `scripts`; and from the root's alone, `overrides` (section 7).
 
 ### The pin of a package
 
@@ -382,7 +384,9 @@ Two checks, each needed by the engine on its own:
    npm does not record `overrides` in the lockfile, so they cannot be compared with it. They are checked against
    the entries instead. An override of a name to an exact version (`"overrides": {"semver": "7.6.3"}`) requires
    every entry of that name to have that version: `overrides sets semver to 7.6.3, and node_modules/x/node_modules/
-   semver is 7.5.0; run npm install`. Any other shape (a range, a nested override, `$name`, an `npm:` alias) is
+   semver is 7.5.0; run npm install`. An entry's name here is the one it is installed under (the path after its
+   last `node_modules/`), as npm matches an override to a dependency by that name. A bundled entry is not held to
+   it, since npm takes its files from its parent's tarball, where an override does not reach. Any other shape (a range, a nested override, `$name`, an `npm:` alias) is
    refused by name, since checking it needs a semver reader: `overrides["<key>"] is not an exact version; these
    rules check only exact-version overrides`. No package of the repository has `overrides`.
 2. **The bytes are the locked bytes.** The pin check of each download (section 6), on every fetch.

@@ -207,7 +207,8 @@ The fields of today's table, as JSON, under one schema number:
   "units":     { "<crate>-<version>:<10 hex>": { ...a UNITS body... } },
   "refused":   { "<crate>-<version>:<10 hex>": "<the refusal, as the generator words it>" },
   "sources":   { "<crate>-<version>": { "url": "...", "sha256": "..." },
-                 "<repo>@<commit>":   { "url": "...", "sha256": "...", "size": 0, "top": "..." } }
+                 "<repo>@<commit>":   { "url": "...", "sha256": "...", "size": 0, "top": "..." } },
+  "overrides": { "<crate> <version>": { ...the entry of the overrides file... } }
 }
 ```
 
