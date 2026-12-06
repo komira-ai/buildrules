@@ -28,7 +28,7 @@ pub const pages = [_][]const u8{
 /// Every file of the tree: docs.toml, the pages, the example files.
 pub const files = [_]File{file("docs.toml")} ++ blk: {
     var out: [pages.len]File = undefined;
-    inline for (pages, &out) |p, *f| f.* = file(p);
+    for (pages, &out) |p, *f| f.* = file(p);
     break :blk out;
 } ++ [_]File{ file("examples/logo.svg"), file("examples/site.toml") };
 
