@@ -207,7 +207,9 @@ const Asm = struct {
     }
 
     fn fail(c: *Asm, message: Allocator.Error![]u8) Allocator.Error!void {
-        if (c.failed == null) c.failed = try message;
+        // The message is taken before the first-wins test: an allocation that failed making a later message is returned, not dropped.
+        const m = try message;
+        if (c.failed == null) c.failed = m;
     }
 
     fn isPage(c: *const Asm, path: []const u8) bool {
