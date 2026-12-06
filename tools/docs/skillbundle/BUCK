@@ -1,0 +1,114 @@
+# tools/docs/skillbundle: the tool that assembles a repository's skill (tools/docs/README.md): `skillbundle assemble` reads docs.toml and
+# the hand-written text page of its `[skill]` with docblocks' reader (//tools/docs/docblocks:docblocks_lib), copies the pages and example
+# files the page links and the reference pages `include` names, rewrites each link to its place in the bundle and writes SKILL.md with
+# its front matter and `## Reference` list (src/assemble.zig, src/text.zig), then the tree and a byte-deterministic tarball of it
+# (src/tar.zig) under --out, and the refusal report (src/cli.zig). The bundle is an output only: nothing is written into the repository.
+# Zig, built and tested as build actions on linux x86_64; not in a release yet.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "src/assemble.zig",
+    "src/cli.zig",
+    "src/tar.zig",
+    "src/text.zig",
+]
+
+_LIB = "//tools/docs/docblocks:docblocks_lib"
+
+# The fixture repository of the design's worked example 3 and the tree it must give, written by hand (testdata/assemble/tierstore), as
+# `assemble/` of BUILDRULES_TEST_WORK.
+_DATA = {"assemble": "testdata/assemble"}
+
+# The YAML of a front matter value (plain or quoted), a path as a link destination, the text of a link, and the title and first sentence of
+# a page, each with its boundaries.
+zig_test(
+    name = "text_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/text_test.zig",
+    imports = ["src/text.zig"],
+    zig = _ZIG,
+)
+
+# The exact bytes of a ustar header, the split of a long path, the refusals, the gzip member read back by the library's own inflate, and
+# read on every corrupt archive.
+zig_test(
+    name = "tar_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/tar_test.zig",
+    imports = ["src/tar.zig"],
+    zig = _ZIG,
+)
+
+# golden_bundle_for_tierstore_example, tarball_equal_bytes_two_builds, links_rewritten_both_kinds, include_cli_without_api_cli_fails,
+# link_outside_roots_fails, two_examples_same_basename_fails, and each other refusal, each run that stops, `include` of pages and API
+# pages, and every allocation failing.
+zig_test(
+    name = "assemble_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/assemble_test.zig",
+    imports = _SRCS,
+    deps = [_LIB],
+    data = _DATA,
+    zig = _ZIG,
+)
+
+# The flag grammar and each refusal of it, the report and the bundle written, a refused run writing no bundle, the exits 2, and files that
+# cannot be written.
+zig_test(
+    name = "cli_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_test.zig",
+    imports = _SRCS,
+    deps = [_LIB],
+    data = _DATA,
+    zig = _ZIG,
+)
+
+_UNIT_TESTS = [
+    ":assemble_unit",
+    ":cli_unit",
+    ":tar_unit",
+    ":text_unit",
+    "buildrules//rules/pins:zig_next_version",
+]
+
+zig_exe(
+    name = "skillbundle",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    deps = [_LIB],
+    zig = _ZIG,
+    unit_tests = _UNIT_TESTS,
+    visibility = ["PUBLIC"],
+)
+
+# The built program end to end on the fixture: the tree and tarball written, a refused run exit 1 and its report, bad usage exit 2.
+zig_test(
+    name = "skillbundle_driver",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main_test.zig",
+    exec_tools = {"SKILLBUNDLE": ":skillbundle"},
+    data = _DATA,
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+# The coverage of the tool's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig is left out: it
+# only hands the arguments to cli.zig and prints the outcome, and :skillbundle_driver runs it.
+zig_coverage(
+    test_targets = [
+        ":assemble_unit",
+        ":cli_unit",
+        ":tar_unit",
+        ":text_unit",
+    ],
+    expect = ["tools/docs/skillbundle/" + f for f in _SRCS],
+)
+
+scrub_files()

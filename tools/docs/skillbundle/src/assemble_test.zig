@@ -1,0 +1,653 @@
+//! assemble.zig: the bundle of the design's worked example 3 against the tree written by hand, the tarball's bytes over two builds and
+//! read back, each kind of link rewritten, each refusal code, each run that stops, `include` of pages, of the command reference and of API
+//! pages, the front matter's values, and every allocation failing.
+//!
+//! The golden fixture is testdata/assemble/tierstore (tools/docs/skillbundle/BUCK copies the directory to `assemble/` of
+//! BUILDRULES_TEST_WORK, the directory the build rule hands a test; skillbundle itself reads no environment variable): a repository, and
+//! `expect/tierstore/`, the bundle it must give, written by hand. Every other case is a small repository the test writes into a directory
+//! of its own (`std.testing.tmpDir`), from a docs.toml whose lines are numbered below (`head`).
+
+const std = @import("std");
+const lib = @import("docblocks_lib");
+const assemble = @import("assemble.zig");
+const tar = @import("tar.zig");
+const report = lib.report;
+const t = std.testing;
+const Allocator = std.mem.Allocator;
+
+fn lessThan(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.lessThan(u8, x, y);
+}
+
+/// The golden fixture's directory.
+fn fixture(a: Allocator) !std.fs.Dir {
+    const w = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
+    return std.fs.cwd().openDir(try std.fs.path.join(a, &.{ w, "assemble", "tierstore" }), .{ .iterate = true });
+}
+
+/// The input of the golden fixture.
+const golden: assemble.Input = .{
+    .docs = "docs.toml",
+    .pages = &.{ "docs/configuration.md", "docs/configure.md", "docs/index.md" },
+    .example_roots = &.{"examples"},
+    .cli = "build/cli.md",
+};
+
+/// The docs.toml of a small repository, up to and with its `[skill]` table; a test adds the lines of its skill from line 22 on, then any
+/// table of its own. Line 18 is `[skill]`.
+const head =
+    \\schema = 1
+    \\name = "demo"
+    \\summary = "A demo tool that shows one thing."
+    \\license = "Apache-2.0"
+    \\lang = "en"
+    \\home = "docs/index.md"
+    \\
+    \\[pages]
+    \\roots = ["docs", "skills", "more"]
+    \\
+    \\[[section]]
+    \\name = "Start"
+    \\pages = ["docs/index.md"]
+    \\
+    \\[examples]
+    \\roots = ["examples"]
+    \\
+    \\[skill]
+    \\name = "demo"
+    \\use_when = "Running the demo from a script."
+    \\text = "skills/demo/skill.md"
+    \\
+;
+
+const text_path = "skills/demo/skill.md";
+
+/// A file of a small repository: its path and bytes.
+const F = struct { []const u8, []const u8 };
+
+fn put(dir: std.fs.Dir, path: []const u8, data: []const u8) !void {
+    if (std.fs.path.dirnamePosix(path)) |parent| try dir.makePath(parent);
+    try dir.writeFile(.{ .sub_path = path, .data = data });
+}
+
+/// A directory holding `files`, and `docs.toml` of `head` and `tail`.
+fn repo(a: Allocator, tail: []const u8, files: []const F) !t.TmpDir {
+    var tmp = t.tmpDir(.{ .iterate = true });
+    errdefer tmp.cleanup();
+    try put(tmp.dir, "docs.toml", try std.mem.concat(a, u8, &.{ head, tail }));
+    for (files) |f| try put(tmp.dir, f[0], f[1]);
+    return tmp;
+}
+
+/// The input of a small repository: its pages and its example root.
+fn small(pages: []const []const u8) assemble.Input {
+    return .{ .docs = "docs.toml", .pages = pages, .example_roots = &.{"examples"} };
+}
+
+fn bundleOf(r: assemble.Result) !assemble.Bundle {
+    switch (r) {
+        .bundle => |b| return b,
+        .refused => |x| {
+            for (x) |f| std.debug.print("{s}:{d}:{s}: {s}\n", .{ f.file, f.line, f.code, f.message });
+            return error.Refused;
+        },
+        .failed => |why| {
+            std.debug.print("failed: {s}\n", .{why});
+            return error.Failed;
+        },
+    }
+}
+
+/// The refusals of `r` as the report prints them, sorted.
+fn refusalsOf(a: Allocator, r: assemble.Result) ![]const u8 {
+    switch (r) {
+        .refused => |x| {
+            std.mem.sort(report.Refusal, x, {}, report.before);
+            return report.lines(a, x);
+        },
+        .bundle => return error.NotRefused,
+        .failed => |why| {
+            std.debug.print("failed: {s}\n", .{why});
+            return error.Failed;
+        },
+    }
+}
+
+fn failedOf(r: assemble.Result) ![]const u8 {
+    return switch (r) {
+        .failed => |why| why,
+        else => error.NotFailed,
+    };
+}
+
+fn fileOf(b: assemble.Bundle, path: []const u8) !assemble.File {
+    for (b.files) |f| {
+        if (std.mem.eql(u8, f.path, path)) return f;
+    }
+    std.debug.print("no {s} in the bundle\n", .{path});
+    return error.Missing;
+}
+
+fn pathsOf(a: Allocator, b: assemble.Bundle) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (b.files) |f| try out.print(a, "{s}\n", .{f.path});
+    return out.items;
+}
+
+test "golden_bundle_for_tierstore_example" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try fixture(a);
+    defer dir.close();
+    const b = try bundleOf(try assemble.run(a, dir, golden));
+    try t.expectEqualStrings("tierstore", b.name);
+    var expect = try dir.openDir("expect/tierstore", .{ .iterate = true });
+    defer expect.close();
+    var want: std.ArrayList([]const u8) = .empty;
+    var walker = try expect.walk(a);
+    defer walker.deinit();
+    while (try walker.next()) |e| {
+        if (e.kind != .directory) try want.append(a, try a.dupe(u8, e.path));
+    }
+    std.mem.sort([]const u8, want.items, {}, lessThan);
+    var listed: std.ArrayList(u8) = .empty;
+    for (want.items) |p| try listed.print(a, "{s}\n", .{p});
+    try t.expectEqualStrings(listed.items, try pathsOf(a, b));
+    for (b.files, want.items) |f, p| try t.expectEqualStrings(try expect.readFileAlloc(a, p, 1 << 20), f.data);
+}
+
+/// The golden bundle's tarball, built from an arena of its own.
+fn goldenTarball(a: Allocator) ![]u8 {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var dir = try fixture(arena.allocator());
+    defer dir.close();
+    const b = try bundleOf(try assemble.run(arena.allocator(), dir, golden));
+    return a.dupe(u8, try assemble.tarball(arena.allocator(), b));
+}
+
+fn gunzip(a: Allocator, gz: []const u8) ![]u8 {
+    var in: std.Io.Reader = .fixed(gz);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var d: std.compress.flate.Decompress = .init(&in, .gzip, &window);
+    return d.reader.allocRemaining(a, .unlimited);
+}
+
+test "tarball_equal_bytes_two_builds" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one = try goldenTarball(a);
+    const two = try goldenTarball(a);
+    try t.expectEqualSlices(u8, one, two);
+    // The tarball unpacks to the tree: a directory entry for the bundle and each directory in it, a file entry for each file, in path
+    // order, every one owned by 0 with time 0.
+    var dir = try fixture(a);
+    defer dir.close();
+    const b = try bundleOf(try assemble.run(a, dir, golden));
+    const members = try tar.read(a, try gunzip(a, one));
+    var got: std.ArrayList(u8) = .empty;
+    for (members) |m| {
+        try got.print(a, "{s} {c} {o}\n", .{ m.path, m.kind, m.mode });
+        try t.expectEqual(@as(u64, 0), m.uid);
+        try t.expectEqual(@as(u64, 0), m.gid);
+        try t.expectEqual(@as(u64, 0), m.mtime);
+        if (m.kind == '0') try t.expectEqualStrings((try fileOf(b, m.path["tierstore/".len..])).data, m.data);
+    }
+    try t.expectEqualStrings(
+        \\tierstore/ 5 755
+        \\tierstore/SKILL.md 0 644
+        \\tierstore/examples/ 5 755
+        \\tierstore/examples/expected.txt 0 644
+        \\tierstore/examples/tierstore.toml 0 644
+        \\tierstore/references/ 5 755
+        \\tierstore/references/cli.md 0 644
+        \\tierstore/references/configuration.md 0 644
+        \\tierstore/references/configure.md 0 644
+        \\
+    , got.items);
+}
+
+test "links_rewritten_both_kinds" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{
+        .{ text_path,
+            \\# Demo
+            \\
+            \\See [the file](../../examples/one/demo.toml#L2) and [the page](../../docs/guide.md#start-here).
+            \\An image ![shape](<../../examples/one/my shape.svg>) and a [reference][r].
+            \\[Back](skill.md) [top](#demo) [site](https://example.org/x) <https://example.org/y>
+            \\The file again: [demo](../../examples/one/demo.toml).
+            \\
+            \\[r]: ../../docs/guide.md?plain=1 "Guide"
+            \\
+        },
+        .{ "examples/one/demo.toml", "a = 1\nb = 2\n" },
+        .{ "examples/one/my shape.svg", "<svg/>\n" },
+        .{ "docs/guide.md", "# Guide\n\nHow to use the demo. More text.\n\n## Start here\n" },
+    });
+    defer tmp.cleanup();
+    const b = try bundleOf(try assemble.run(a, tmp.dir, small(&.{ "docs/guide.md", "docs/index.md" })));
+    try t.expectEqualStrings("SKILL.md\nexamples/demo.toml\nexamples/my shape.svg\nreferences/guide.md\n", try pathsOf(a, b));
+    try t.expectEqualStrings(
+        \\---
+        \\name: demo
+        \\description: Running the demo from a script.
+        \\license: Apache-2.0
+        \\---
+        \\
+        \\# Demo
+        \\
+        \\See [the file](examples/demo.toml#L2) and [the page](references/guide.md#start-here).
+        \\An image ![shape](<examples/my%20shape.svg>) and a [reference][r].
+        \\[Back](SKILL.md) [top](#demo) [site](https://example.org/x) <https://example.org/y>
+        \\The file again: [demo](examples/demo.toml).
+        \\
+        \\[r]: references/guide.md "Guide"
+        \\
+        \\## Reference
+        \\
+        \\- [Guide](references/guide.md): How to use the demo.
+        \\
+    , (try fileOf(b, "SKILL.md")).data);
+    try t.expectEqualStrings("a = 1\nb = 2\n", (try fileOf(b, "examples/demo.toml")).data);
+    try t.expectEqualStrings("# Guide\n\nHow to use the demo. More text.\n\n## Start here\n", (try fileOf(b, "references/guide.md")).data);
+}
+
+test "include_cli_without_api_cli_fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"cli\"]\n", &.{.{ text_path, "# Demo\n" }});
+    defer tmp.cleanup();
+    try t.expectEqualStrings("docs.toml:22:skill-include-bad: `skill.include` names `cli`, and `[api]` has no `cli`: there is no command reference to include\n", try refusalsOf(a, try assemble.run(a, tmp.dir, small(&.{}))));
+    // An `[api]` with protos and no cli is no better.
+    var tmp2 = try repo(a, "include = [\"cli\"]\n\n[api]\nprotos = [\"proto/demo.proto\"]\n", &.{.{ text_path, "# Demo\n" }});
+    defer tmp2.cleanup();
+    try t.expectEqualStrings("docs.toml:22:skill-include-bad: `skill.include` names `cli`, and `[api]` has no `cli`: there is no command reference to include\n", try refusalsOf(a, try assemble.run(a, tmp2.dir, small(&.{}))));
+}
+
+test "include of api with no protos, and of what is neither a word nor a page given, fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"api\", \"docs/nope.md\"]\n", &.{.{ text_path, "# Demo\n" }});
+    defer tmp.cleanup();
+    try t.expectEqualStrings("docs.toml:22:skill-include-bad: `skill.include` names `api`, and `[api]` has no `protos`: there are no API pages to include\n" ++
+        "docs.toml:22:skill-include-bad: `skill.include` names `docs/nope.md`, which is not `cli`, `api` or a page given\n", try refusalsOf(a, try assemble.run(a, tmp.dir, small(&.{}))));
+    var tmp2 = try repo(a, "include = [\"api\"]\n\n[api]\ncli = \"demo\"\n", &.{.{ text_path, "# Demo\n" }});
+    defer tmp2.cleanup();
+    try t.expectEqualStrings("docs.toml:22:skill-include-bad: `skill.include` names `api`, and `[api]` has no `protos`: there are no API pages to include\n", try refusalsOf(a, try assemble.run(a, tmp2.dir, small(&.{}))));
+}
+
+test "link_outside_roots_fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{
+        .{ text_path, "# Demo\n\n[licence](../../LICENSE)\n[abs](/docs/index.md)\n[up](../../../up.md)\n" },
+        .{ "LICENSE", "terms\n" },
+    });
+    defer tmp.cleanup();
+    try t.expectEqualStrings(text_path ++ ":3:skill-link-outside: the link `../../LICENSE` names `LICENSE`, which is under neither a page root nor an example root, so the " ++
+        "bundle cannot carry it\n" ++
+        text_path ++ ":4:skill-link-outside: the link `/docs/index.md` is absolute; a link of the skill is relative to its text page\n" ++
+        text_path ++ ":5:skill-link-outside: the link `../../../up.md` climbs above the repository\n", try refusalsOf(a, try assemble.run(a, tmp.dir, small(&.{"docs/index.md"}))));
+}
+
+test "two_examples_same_basename_fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{
+        .{ text_path, "# Demo\n\n[one](../../examples/one/demo.toml) [two](../../examples/two/demo.toml)\n" },
+        .{ "examples/one/demo.toml", "a = 1\n" },
+        .{ "examples/two/demo.toml", "a = 2\n" },
+    });
+    defer tmp.cleanup();
+    try t.expectEqualStrings(text_path ++ ":3:skill-example-twice: `examples/one/demo.toml` and `examples/two/demo.toml` would both be `examples/demo.toml` in the bundle\n", try refusalsOf(a, try assemble.run(a, tmp.dir, small(&.{}))));
+}
+
+test "a link to no file of the example root, to a directory there, or to no page given is link-dead" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{
+        .{ text_path, "# Demo\n\n[gone](../../examples/gone.toml)\n[dir](../../examples/one)\n[page](../../docs/other.md)\n[pic](../../docs/pic.png)\n[md](../../notes.md)\n" },
+        .{ "examples/one/demo.toml", "a = 1\n" },
+        .{ "docs/other.md", "# Other\n" },
+        .{ "docs/pic.png", "png\n" },
+    });
+    defer tmp.cleanup();
+    try t.expectEqualStrings(text_path ++ ":3:link-dead: the link `../../examples/gone.toml` names `examples/gone.toml`, which is not a file of the example root\n" ++
+        text_path ++ ":4:link-dead: the link `../../examples/one` names the directory `examples/one`; a skill copies files, so link each file it needs\n" ++
+        text_path ++ ":5:link-dead: the link `../../docs/other.md` names `docs/other.md`, which is not a page\n" ++
+        text_path ++ ":6:link-dead: the link `../../docs/pic.png` names `docs/pic.png`, which is not a page\n" ++
+        text_path ++ ":7:link-dead: the link `../../notes.md` names `notes.md`, which is not a page\n", try refusalsOf(a, try assemble.run(a, tmp.dir, small(&.{"docs/index.md"}))));
+}
+
+test "a link whose decoded path is not UTF-8 is refused with a message that is, so the report can be written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{.{ text_path, "# Demo\n\n[bad](../../docs/%FF.md)\n" }});
+    defer tmp.cleanup();
+    const got = try refusalsOf(a, try assemble.run(a, tmp.dir, small(&.{})));
+    try t.expectEqualStrings(text_path ++ ":3:link-dead: the link `../../docs/%FF.md` names `docs/\u{FFFD}.md`, which is not a page\n", got);
+    try t.expect(std.unicode.utf8ValidateSlice(got));
+}
+
+test "two pages of one basename, and a page named cli.md beside the command reference, are skill-invalid" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"docs/cli.md\", \"cli\"]\n\n[api]\ncli = \"demo\"\n", &.{
+        .{ text_path, "# Demo\n\n[a](../../docs/a.md) [b](../../more/a.md)\n" },
+        .{ "docs/a.md", "# A\n" },
+        .{ "more/a.md", "# Other A\n" },
+        .{ "docs/cli.md", "# Not the reference\n" },
+        .{ "build/cli.md", "# demo command reference\n" },
+    });
+    defer tmp.cleanup();
+    var input = small(&.{ "docs/a.md", "docs/cli.md", "more/a.md" });
+    input.cli = "build/cli.md";
+    try t.expectEqualStrings("docs.toml:22:skill-invalid: `docs/cli.md` and `build/cli.md` would both be `references/cli.md` in the bundle\n" ++
+        text_path ++ ":3:skill-invalid: `docs/a.md` and `more/a.md` would both be `references/a.md` in the bundle\n", try refusalsOf(a, try assemble.run(a, tmp.dir, input)));
+}
+
+test "include copies pages once, the command reference and the API pages with their index, and lists each in Reference" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a,
+        \\include = ["docs/keys.md", "docs/guide.md", "cli", "api"]
+        \\compatibility = "Needs: a demo binary on PATH."
+        \\
+        \\[api]
+        \\cli = "demo"
+        \\protos = ["proto/demo.proto"]
+        \\
+    , &.{
+        .{ text_path, "# Demo\n\nRead [the guide](../../docs/guide.md) and [the API](../../docs/guide.md#api)." },
+        .{ "docs/guide.md", "# Guide\n\nHow to use the demo.\n" },
+        .{ "docs/keys.md", "# Keys [all]\n\n| key | default |\n" },
+        .{ "build/cli.md", "# demo command reference\n\nEach command of `demo` and the help it prints with `--help`.\n" },
+        .{ "build/api/Demo.md", "# Demo\n\n`demo.v1.Demo` runs the demo.\n" },
+        .{ "build/api/Demo/Run.md", "# Demo.Run\n\nRuns it once.\n" },
+        .{ "build/api/notes", "no heading\n" },
+    });
+    defer tmp.cleanup();
+    var input = small(&.{ "docs/guide.md", "docs/keys.md" });
+    input.cli = "build/cli.md";
+    input.api = "build/api";
+    const b = try bundleOf(try assemble.run(a, tmp.dir, input));
+    try t.expectEqualStrings("SKILL.md\nreferences/api/Demo.md\nreferences/api/Demo/Run.md\nreferences/api/index.md\nreferences/api/notes\n" ++
+        "references/cli.md\nreferences/guide.md\nreferences/keys.md\n", try pathsOf(a, b));
+    try t.expectEqualStrings(
+        \\# API reference
+        \\
+        \\The pages of the API, one for each service and method.
+        \\
+        \\- [Demo](Demo.md)
+        \\- [Demo.Run](Demo/Run.md)
+        \\- [notes](notes)
+        \\
+    , (try fileOf(b, "references/api/index.md")).data);
+    try t.expectEqualStrings(
+        \\---
+        \\name: demo
+        \\description: Running the demo from a script.
+        \\license: Apache-2.0
+        \\compatibility: "Needs: a demo binary on PATH."
+        \\---
+        \\
+        \\# Demo
+        \\
+        \\Read [the guide](references/guide.md) and [the API](references/guide.md#api).
+        \\
+        \\## Reference
+        \\
+        \\- [API reference](references/api/index.md): The pages of the API, one for each service and method.
+        \\- [demo command reference](references/cli.md): Each command of `demo` and the help it prints with `--help`.
+        \\- [Guide](references/guide.md): How to use the demo.
+        \\- [Keys \[all\]](references/keys.md)
+        \\
+    , (try fileOf(b, "SKILL.md")).data);
+}
+
+test "an API directory that holds index.md already is skill-invalid" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"api\"]\n\n[api]\nprotos = [\"proto/demo.proto\"]\n", &.{
+        .{ text_path, "# Demo\n" },
+        .{ "build/api/index.md", "# Index\n" },
+    });
+    defer tmp.cleanup();
+    var input = small(&.{});
+    input.api = "build/api";
+    try t.expectEqualStrings("docs.toml:22:skill-invalid: `build/api/index.md` and `the index of the API pages` would both be `references/api/index.md` in the bundle\n", try refusalsOf(a, try assemble.run(a, tmp.dir, input)));
+}
+
+test "the front matter: a repo is metadata.source, a value that would not read back is quoted, a text with no links has no Reference" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const toml =
+        \\schema = 1
+        \\name = "demo"
+        \\summary = "A demo tool that shows one thing."
+        \\repo = "https://github.com/example/demo"
+        \\license = "MIT OR Apache-2.0"
+        \\lang = "en"
+        \\home = "docs/index.md"
+        \\
+        \\[pages]
+        \\roots = ["docs"]
+        \\
+        \\[skill]
+        \\name = "demo"
+        \\use_when = "Use when: the \"demo\" runs # always."
+        \\text = "docs/skill.md"
+        \\compatibility = "Linux"
+        \\
+    ;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try put(tmp.dir, "docs.toml", toml);
+    try put(tmp.dir, "docs/skill.md", "# Demo\n\nNo links, and no last line ending.");
+    const b = try bundleOf(try assemble.run(a, tmp.dir, .{ .docs = "docs.toml" }));
+    try t.expectEqualStrings(
+        \\---
+        \\name: demo
+        \\description: "Use when: the \"demo\" runs # always."
+        \\license: MIT OR Apache-2.0
+        \\compatibility: Linux
+        \\metadata:
+        \\  source: https://github.com/example/demo
+        \\---
+        \\
+        \\# Demo
+        \\
+        \\No links, and no last line ending.
+        \\
+    , (try fileOf(b, "SKILL.md")).data);
+}
+
+test "an example file anyone may run keeps mode 0755 in the bundle and the tarball; any other is 0644" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{
+        .{ text_path, "# Demo\n\n[run](../../examples/run) [data](../../examples/data.toml)\n" },
+        .{ "examples/data.toml", "a = 1\n" },
+    });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "examples/run", .data = "demo --check\n", .flags = .{ .mode = 0o755 } });
+    const b = try bundleOf(try assemble.run(a, tmp.dir, small(&.{})));
+    try t.expect((try fileOf(b, "examples/run")).exec);
+    try t.expect(!(try fileOf(b, "examples/data.toml")).exec);
+    var modes: std.ArrayList(u8) = .empty;
+    for (try tar.read(a, try gunzip(a, try assemble.tarball(a, b)))) |m| try modes.print(a, "{s} {o}\n", .{ m.path, m.mode });
+    try t.expectEqualStrings("demo/ 755\ndemo/SKILL.md 644\ndemo/examples/ 755\ndemo/examples/data.toml 644\ndemo/examples/run 755\n", modes.items);
+}
+
+test "a SKILL.md over 500 lines, and a path too long for the tarball, are skill-invalid" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var long: std.ArrayList(u8) = .empty;
+    try long.appendSlice(a, "# Demo\n");
+    for (0..495) |_| try long.appendSlice(a, "x\n");
+    const name = "n" ** 120;
+    try long.appendSlice(a, "[long](../../examples/" ++ name ++ ")\n");
+    var tmp = try repo(a, "", &.{
+        .{ text_path, long.items },
+        .{ "examples/" ++ name, "a\n" },
+    });
+    defer tmp.cleanup();
+    try t.expectEqualStrings("docs.toml:18:skill-invalid: the bundle path `demo/examples/" ++ name ++ "` is too long for the tarball: at most 100 bytes after its last " ++
+        "`/` and 155 before it\n" ++
+        text_path ++ ":1:skill-invalid: SKILL.md would have 503 lines; a skill has at most 500: shorten the text page or include fewer pages\n", try refusalsOf(a, try assemble.run(a, tmp.dir, small(&.{}))));
+}
+
+test "a run stops, with no report, on a docs.toml it cannot read or decode, no [skill], other example roots, or a file it cannot read" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var empty = t.tmpDir(.{});
+    defer empty.cleanup();
+    try t.expectEqualStrings("cannot read --docs docs.toml: FileNotFound", try failedOf(try assemble.run(a, empty.dir, small(&.{}))));
+    try put(empty.dir, "docs.toml", "schema = = 1\n");
+    try t.expectEqualStrings("docs.toml does not pass its schema; `docblocks manifest` reports why", try failedOf(try assemble.run(a, empty.dir, small(&.{}))));
+    try put(empty.dir, "docs.toml", "schema = 2\n");
+    try t.expectEqualStrings("docs.toml does not pass its schema; `docblocks manifest` reports why", try failedOf(try assemble.run(a, empty.dir, small(&.{}))));
+    const no_skill = head[0..std.mem.indexOf(u8, head, "[skill]").?];
+    try put(empty.dir, "docs.toml", no_skill);
+    try t.expectEqualStrings("docs.toml has no `[skill]`: there is no skill to assemble", try failedOf(try assemble.run(a, empty.dir, small(&.{}))));
+    try put(empty.dir, "docs.toml", head);
+    try t.expectEqualStrings("--example-root other is not one of the `[examples] roots` of docs.toml", try failedOf(try assemble.run(a, empty.dir, .{ .docs = "docs.toml", .example_roots = &.{"other"} })));
+    try t.expectEqualStrings("cannot read the skill text skills/demo/skill.md: FileNotFound", try failedOf(try assemble.run(a, empty.dir, small(&.{}))));
+    try put(empty.dir, text_path, "# Demo\n\n[a](../../docs/a.md)\n");
+    try t.expectEqualStrings("cannot read --page docs/a.md: FileNotFound", try failedOf(try assemble.run(a, empty.dir, small(&.{"docs/a.md"}))));
+}
+
+test "--cli and --api are given exactly when the skill includes them, and are read" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"cli\", \"api\"]\n\n[api]\ncli = \"demo\"\nprotos = [\"proto/demo.proto\"]\n", &.{.{ text_path, "# Demo\n" }});
+    defer tmp.cleanup();
+    var input = small(&.{});
+    try t.expectEqualStrings("the skill includes `cli`; give the command reference as --cli", try failedOf(try assemble.run(a, tmp.dir, input)));
+    input.cli = "build/cli.md";
+    try t.expectEqualStrings("the skill includes `api`; give the directory of the API pages as --api", try failedOf(try assemble.run(a, tmp.dir, input)));
+    input.api = "build/api";
+    try t.expectEqualStrings("cannot read --cli build/cli.md: FileNotFound", try failedOf(try assemble.run(a, tmp.dir, input)));
+    try put(tmp.dir, "build/cli.md", "# demo command reference\n");
+    try t.expectEqualStrings("cannot read --api build/api: FileNotFound", try failedOf(try assemble.run(a, tmp.dir, input)));
+    var none = try repo(a, "", &.{.{ text_path, "# Demo\n" }});
+    defer none.cleanup();
+    try t.expectEqualStrings("--cli is given, and the skill does not include `cli` (or `[api]` has no `cli`)", try failedOf(try assemble.run(a, none.dir, .{ .docs = "docs.toml", .example_roots = &.{"examples"}, .cli = "build/cli.md" })));
+    try t.expectEqualStrings("--api is given, and the skill does not include `api` (or `[api]` has no `protos`)", try failedOf(try assemble.run(a, none.dir, .{ .docs = "docs.toml", .example_roots = &.{"examples"}, .api = "build/api" })));
+}
+
+test "an API page that cannot be read stops the run" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"api\"]\n\n[api]\nprotos = [\"proto/demo.proto\"]\n", &.{.{ text_path, "# Demo\n" }});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("build/api");
+    try tmp.dir.symLink("../../missing.md", "build/api/Gone.md", .{});
+    var input = small(&.{});
+    input.api = "build/api";
+    try t.expectEqualStrings("cannot read --api build/api/Gone.md: FileNotFound", try failedOf(try assemble.run(a, tmp.dir, input)));
+}
+
+test "an example file that cannot be read stops the run" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{.{ text_path, "# Demo\n\n[big](../../examples/big.bin)\n" }});
+    defer tmp.cleanup();
+    // A sparse file past the longest file read: it takes no space, and reading it is FileTooBig.
+    try tmp.dir.makePath("examples");
+    var big = try tmp.dir.createFile("examples/big.bin", .{});
+    try big.setEndPos(assemble.max_file + 1);
+    big.close();
+    try t.expectEqualStrings("cannot read the example file examples/big.bin: FileTooBig", try failedOf(try assemble.run(a, tmp.dir, small(&.{}))));
+}
+
+test "a directory of the API pages whose name the tarball cannot hold is skill-invalid" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const long = "d" ** 120;
+    var tmp = try repo(a, "include = [\"api\"]\n\n[api]\nprotos = [\"proto/demo.proto\"]\n", &.{
+        .{ text_path, "# Demo\n" },
+        .{ "build/api/" ++ long ++ "/One.md", "# One\n" },
+        .{ "build/api/" ++ long ++ "/Two.md", "# Two\n" },
+    });
+    defer tmp.cleanup();
+    var input = small(&.{});
+    input.api = "build/api";
+    // The files split into the prefix and name fields; their directory, `<long>/` in the name field, does not, and is refused once.
+    try t.expectEqualStrings("docs.toml:18:skill-invalid: the bundle path `demo/references/api/" ++ long ++ "/` is too long for the tarball: at most 100 " ++
+        "bytes after its last `/` and 155 before it\n", try refusalsOf(a, try assemble.run(a, tmp.dir, input)));
+}
+
+/// The include, command reference and API case of this file, run under `alloc`.
+fn includeWith(alloc: Allocator, dir: std.fs.Dir) !void {
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    var input = small(&.{ "docs/guide.md", "docs/keys.md" });
+    input.cli = "build/cli.md";
+    input.api = "build/api";
+    switch (try assemble.run(arena.allocator(), dir, input)) {
+        .bundle => |b| _ = try assemble.tarball(arena.allocator(), b),
+        else => return error.NotBundle,
+    }
+}
+
+test "every allocation that fails on the way of include, the command reference and the API pages is returned as OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = try repo(arena.allocator(),
+        \\include = ["docs/keys.md", "cli", "api"]
+        \\
+        \\[api]
+        \\cli = "demo"
+        \\protos = ["proto/demo.proto"]
+        \\
+    , &.{
+        .{ text_path, "# Demo\n\nRead [the guide](../../docs/guide.md) and [run](../../examples/run.toml).\n" },
+        .{ "docs/guide.md", "# Guide\n\nHow to use the demo.\n" },
+        .{ "docs/keys.md", "# Keys\n\nEvery key.\n" },
+        .{ "examples/run.toml", "a = 1\n" },
+        .{ "build/cli.md", "# demo command reference\n\nEach command.\n" },
+        .{ "build/api/Demo/Run.md", "# Demo.Run\n\nRuns it once.\n" },
+    });
+    defer tmp.cleanup();
+    try t.checkAllAllocationFailures(t.allocator, includeWith, .{tmp.dir});
+}
+
+fn goldenWith(alloc: Allocator, dir: std.fs.Dir) !void {
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    switch (try assemble.run(arena.allocator(), dir, golden)) {
+        .bundle => |b| _ = try assemble.tarball(arena.allocator(), b),
+        else => return error.NotBundle,
+    }
+}
+
+test "every allocation that fails is returned as OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var dir = try fixture(arena.allocator());
+    defer dir.close();
+    try t.checkAllAllocationFailures(t.allocator, goldenWith, .{dir});
+}

@@ -113,9 +113,11 @@ pub const Binding = struct { name: Text, kind: Text };
 pub const Skill = struct {
     /// The line of `[skill]`.
     line: u32,
+    name: ?Text = null,
     use_when: ?Text = null,
     text: ?Text = null,
     include: []const Text = &.{},
+    compatibility: ?Text = null,
     /// The line of `mcp = true`, when it is.
     mcp: ?u32 = null,
 };
@@ -137,7 +139,10 @@ pub const Api = struct {
 
 /// What docs.toml says, less every value `decode` refused.
 pub const Manifest = struct {
+    name: ?Text = null,
     summary: ?Text = null,
+    license: ?Text = null,
+    repo: ?Text = null,
     home: ?Text = null,
     roots: []const Text = &.{},
     exclude: []const Text = &.{},
@@ -431,7 +436,7 @@ pub fn decode(f: *Found, file: []const u8, root: *const toml.Table) Allocator.Er
         } else if (eql(key, "name")) {
             seen.name = true;
             if (try d.string(v, line, "", key)) |s| {
-                if (!nameOk(s.text)) try d.refuse(line, .@"name-bad", std.fmt.allocPrint(d.f.arena, "`name` is `{s}`; a name is 1 to 64 of a-z, 0-9 and `-`, with no `-` " ++
+                if (nameOk(s.text)) m.name = s else try d.refuse(line, .@"name-bad", std.fmt.allocPrint(d.f.arena, "`name` is `{s}`; a name is 1 to 64 of a-z, 0-9 and `-`, with no `-` " ++
                     "at either end or two in a row", .{s.text}));
             }
         } else if (eql(key, "summary")) {
@@ -450,13 +455,13 @@ pub fn decode(f: *Found, file: []const u8, root: *const toml.Table) Allocator.Er
             }
         } else if (eql(key, "repo")) {
             if (try d.string(v, line, "", key)) |s| {
-                if (!repoOk(s.text)) try d.refuse(line, .@"repo-bad", std.fmt.allocPrint(d.f.arena, "`repo` is `{s}`; a repository is `https://<host>/<owner>/<name>`, " ++
+                if (repoOk(s.text)) m.repo = s else try d.refuse(line, .@"repo-bad", std.fmt.allocPrint(d.f.arena, "`repo` is `{s}`; a repository is `https://<host>/<owner>/<name>`, " ++
                     "with no trailing `/` or `.git`", .{s.text}));
             }
         } else if (eql(key, "license")) {
             seen.license = true;
             if (try d.string(v, line, "", key)) |s| {
-                if (!licenseOk(s.text)) try d.refuse(line, .@"license-bad", std.fmt.allocPrint(d.f.arena, "`license` is `{s}`; a license is SPDX ids joined by `AND`, " ++
+                if (licenseOk(s.text)) m.license = s else try d.refuse(line, .@"license-bad", std.fmt.allocPrint(d.f.arena, "`license` is `{s}`; a license is SPDX ids joined by `AND`, " ++
                     "`OR` or `WITH`, such as `Apache-2.0` or `MIT OR Apache-2.0`", .{s.text}));
             }
         } else if (eql(key, "lang")) {
@@ -585,7 +590,7 @@ fn decodeSkill(d: D, t: *const toml.Table) Allocator.Error!Skill {
     for (t.keys.items, t.values.items, t.lines.items) |key, v, line| {
         if (eql(key, "name")) {
             if (try d.string(v, line, "skill.", key)) |s| {
-                if (!nameOk(s.text)) try d.refuse(line, .@"skill-name-bad", std.fmt.allocPrint(d.f.arena, "`skill.name` is `{s}`; a skill name is 1 to 64 of a-z, 0-9 " ++
+                if (nameOk(s.text)) skill.name = s else try d.refuse(line, .@"skill-name-bad", std.fmt.allocPrint(d.f.arena, "`skill.name` is `{s}`; a skill name is 1 to 64 of a-z, 0-9 " ++
                     "and `-`, with no `-` at either end or two in a row", .{s.text}));
             }
         } else if (eql(key, "use_when")) {
@@ -602,7 +607,7 @@ fn decodeSkill(d: D, t: *const toml.Table) Allocator.Error!Skill {
             skill.include = try d.strings(v, line, "skill.", key);
         } else if (eql(key, "compatibility")) {
             if (try d.string(v, line, "skill.", key)) |s| {
-                if (!oneLine(s.text, 1, 500)) try d.refuse(line, .@"skill-compat-bad", std.fmt.allocPrint(d.f.arena, "`skill.compatibility` is not one line of 1 to 500 characters", .{}));
+                if (oneLine(s.text, 1, 500)) skill.compatibility = s else try d.refuse(line, .@"skill-compat-bad", std.fmt.allocPrint(d.f.arena, "`skill.compatibility` is not one line of 1 to 500 characters", .{}));
             }
         } else if (eql(key, "mcp")) {
             if (try d.boolean(v, line, "skill.", key)) |b| {

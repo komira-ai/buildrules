@@ -1,0 +1,6 @@
+listen = "127.0.0.1:9000"
+
+[hot_store]
+kind = "dir"
+path = "/srv/fast/tierstore"
+budget = "200GiB"

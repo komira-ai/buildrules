@@ -1,7 +1,7 @@
 # tools/docs: the documentation tools
 
 The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are cli_reference; docblocks, of whose
-verbs `manifest`, `examples`, `digest` and `links` do their work; docsite's `render`; and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+verbs `manifest`, `examples`, `digest` and `links` do their work; docsite's `render`; protodoc's `check` and `pages`; and skillbundle's `assemble`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
@@ -11,7 +11,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
-| skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
+| skillbundle | Now: `assemble` writes a skill directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes. Planned: `validate`, which holds a bundle to the Agent Skills rules. | `tools/docs/skillbundle/` (not in a release yet) |
 
 ## cli_reference
 
@@ -513,6 +513,40 @@ fixture is validated against the pinned meta-schema of `https://json-schema.org/
 documents as that address serves them, each held to its sha256 by a test; `LICENSE-json-schema-spec` beside them is their licence) by the
 validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
 and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.
+
+## skillbundle
+
+    buck2 build //tools/docs/skillbundle:skillbundle
+    skillbundle assemble --docs FILE --out DIR --report FILE [--page FILE...] [--example-root DIR...] [--cli FILE] [--api DIR]
+
+The skill of a repository is written by hand as a normal page, the `text` of `[skill]` in `docs.toml`; its blocks run and its links
+resolve in the repository like any page's. `assemble` makes from it the bundle an agent installs, an output only (`src/assemble.zig`):
+
+- `--out DIR/<name>/SKILL.md`: front matter of `name`, `description` (the skill's `use_when`), `license`, `compatibility` (when set) and
+  `metadata.source` (the repository's `repo`, when set), each plain YAML or double-quoted when plain would read back otherwise; then the
+  text page with each link to a page or an example file rewritten to its place in the bundle (`../../examples/x/tierstore.toml` becomes
+  `examples/tierstore.toml`, `../../docs/configure.md` becomes `references/configure.md`, an anchor kept); then `## Reference`, a bullet for
+  each file directly in `references/` and for `references/api/index.md`: the page's H1, linked, and the first sentence of its first paragraph.
+- `examples/<basename>`: each example file the text links, its mode kept (0755 when anyone may run it, else 0644).
+- `references/<basename>`: each page (`--page`) the text links or `include` names; `references/cli.md`, the command reference (`--cli`),
+  when `include` has `cli`; `references/api/<path>`, each API page (`--api`, protodoc's `pages` output), and `references/api/index.md`, a
+  list of them, when `include` has `api`.
+- `--out DIR/<name>.tar.gz`: the tree in one gzip'd ustar archive (`src/tar.zig`): entries in path order, owner and group 0, mode 0755 or
+  0644, time 0, and a gzip header with no time or name, so equal inputs give equal bytes. The pinned Zig has no deflate compressor yet, so
+  the gzip member holds stored blocks.
+
+`--page` names the pages a link may reach, `--example-root` the `[examples] roots` (both ways, as `links`); `--cli` is given exactly when
+the skill includes `cli`, `--api` exactly when it includes `api`. A docs.toml that does not pass its schema or has no `[skill]`, a flag that
+disagrees with it, and a file given or an example file linked that is there and cannot be read are exit 2. Each refusal is a row of the report (as docblocks writes it), and any
+refusal means no bundle, exit 1:
+
+| code | the skill |
+|---|---|
+| `skill-link-outside` | links an absolute path, a path above the repository, or a file under neither a `[pages]` root nor an example root |
+| `link-dead` | links a path under an example root that is not a file there (a directory too), or a Markdown path or a path under a `[pages]` root that is no page given |
+| `skill-invalid` | would be a tree an agent or the tarball cannot take: two sources at one path in `references/`, a SKILL.md over 500 lines, a path too long for the tarball |
+| `skill-include-bad` | includes `cli` with no `[api] cli`, `api` with no `[api] protos`, or something that is neither those nor a page given |
+| `skill-example-twice` | links two example files of one basename |
 
 ## In a release
 

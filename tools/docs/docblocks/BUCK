@@ -7,7 +7,7 @@
 # `selftest-refuse` writes one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check`
 # (rules/docs/defs.bzl). The fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig) is in place: `links` calls
 # src/fence.zig (through src/scan.zig), and no verb calls the rest yet; `manifest` reads the fences it needs with src/pages.zig, a lighter
-# line reader of its own.
+# line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module, :docblocks_lib, for skillbundle.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
@@ -221,6 +221,27 @@ _UNIT_TESTS = [
     "buildrules//rules/pins:zig_next_version",
 ]
 
+# lib_unit: the names of the module below are the files they say.
+zig_test(
+    name = "lib_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/lib_test.zig",
+    imports = _PROGRAM + ["src/lib.zig"],
+    deps = [_TOML],
+    zig = _ZIG,
+)
+
+# The reader of docs.toml, pages and links as one module (src/lib.zig), for the docs tools that read a repository's documents as docblocks
+# does: skillbundle (tools/docs/skillbundle/BUCK).
+zig_module(
+    name = "docblocks_lib",
+    src = "src/lib.zig",
+    imports = _PROGRAM,
+    deps = [_TOML],
+    unit_tests = _UNIT_TESTS + [":lib_unit"],
+    visibility = ["//tools/docs/skillbundle:"],
+)
+
 zig_exe(
     name = "docblocks",
     exec_compatible_with = LINUX_X86_64,
@@ -299,7 +320,8 @@ zig_test(
 )
 
 # The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
-# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it.
+# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it. src/lib.zig is left out
+# too: it holds no code, only the names of the module :docblocks_lib, and :lib_unit holds it.
 zig_coverage(
     test_targets = [
         ":cli_unit",

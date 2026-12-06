@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The text skillbundle writes: a value of the front matter as YAML (`scalar`), a path as a link destination (`encodePath`), and the title
+//! and first sentence of a page for the `## Reference` list (`title`, `firstSentence`). Pure: no I/O.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+/// The words a YAML reader (1.1 or 1.2) takes as a boolean or null when they stand alone, in lower case.
+const special = [_][]const u8{ "true", "false", "yes", "no", "on", "off", "y", "n", "null", "~" };
+
+/// Whether `s` reads back as itself when written plain: not empty, no space at either end, no control character, a first byte that is
+/// a letter or a byte of a UTF-8 character past ASCII (no indicator, digit or sign: so no number), no `: ` or ` #` in it, no `:` at its end,
+/// and not one of `special`.
+fn plain(s: []const u8) bool {
+    if (s.len == 0) return false;
+    if (!std.ascii.isAlphabetic(s[0]) and s[0] < 0x80) return false;
+    if (s[s.len - 1] == ' ' or s[s.len - 1] == ':') return false;
+    for (s) |c| {
+        if (c < 0x20 or c == 0x7f) return false;
+    }
+    if (std.mem.indexOf(u8, s, ": ") != null or std.mem.indexOf(u8, s, " #") != null) return false;
+    for (special) |w| {
+        if (std.ascii.eqlIgnoreCase(s, w)) return false;
+    }
+    return true;
+}
+
+/// `s` as a YAML scalar on one line: plain when it reads back as itself (`plain`), else double-quoted with `\` and `"` escaped and each
+/// control character as `\xNN`.
+pub fn scalar(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    if (plain(s)) return s;
+    var out: std.ArrayList(u8) = .empty;
+    try out.append(a, '"');
+    for (s) |c| {
+        if (c == '\\' or c == '"') {
+            try out.append(a, '\\');
+            try out.append(a, c);
+        } else if (c < 0x20 or c == 0x7f) {
+            try out.print(a, "\\x{X:0>2}", .{c});
+        } else {
+            try out.append(a, c);
+        }
+    }
+    try out.append(a, '"');
+    return out.items;
+}
+
+/// `path` as a link destination: each byte but an ASCII letter, a digit, `-`, `.`, `_`, `~` and `/` as `%XX`, so a space, a parenthesis
+/// or a `#` in a file name stays part of the path.
+pub fn encodePath(a: Allocator, path: []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (path) |c| {
+        if (std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "-._~/", c) != null) {
+            try out.append(a, c);
+        } else {
+            try out.print(a, "%{X:0>2}", .{c});
+        }
+    }
+    return out.items;
+}
+
+/// `s` as the text of a link: each `\\`, `[` and `]` escaped, so the text ends where the link's does.
+pub fn linkText(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (s) |c| {
+        if (c == '\\' or c == '[' or c == ']') try out.append(a, '\\');
+        try out.append(a, c);
+    }
+    return out.items;
+}
+
+/// The lines of `page`, a line ending ("\n" or "\r\n") taken off each.
+fn lines(page: []const u8) std.mem.SplitIterator(u8, .scalar) {
+    return std.mem.splitScalar(u8, page, '\n');
+}
+
+fn trimmed(line: []const u8) []const u8 {
+    return std.mem.trim(u8, line, " \t\r");
+}
+
+/// The text of the page's H1 when its first line is one (`# Title`, its closing `#` marks taken off), or null.
+pub fn title(page: []const u8) ?[]const u8 {
+    var it = lines(page);
+    const first = trimmed(it.first());
+    if (!std.mem.startsWith(u8, first, "# ")) return null;
+    // A closing run of `#` is no part of the title when it is all of it or follows a space or tab (CommonMark): `# C#` is `C#`.
+    var text = std.mem.trim(u8, first[2..], " \t");
+    const hashes = text.len - std.mem.trimRight(u8, text, "#").len;
+    if (hashes == text.len) return null;
+    if (hashes > 0 and (text[text.len - hashes - 1] == ' ' or text[text.len - hashes - 1] == '\t')) text = std.mem.trimRight(u8, text[0 .. text.len - hashes], " \t");
+    return text;
+}
+
+/// The first sentence of the page's first paragraph after its H1: the paragraph's lines joined by a space, up to and with the first `.`,
+/// `?` or `!` that ends it or is followed by a space. Null when the page has no H1 on its first line, no block after it, or the block may
+/// be no paragraph: it is indented, or its first character could start another block (`#`, `` ` ``, `~`, `|`, `>`, `-`, `*`, `+`, `<` or
+/// a digit). A paragraph that starts so is passed over rather than guessed at.
+pub fn firstSentence(a: Allocator, page: []const u8) Allocator.Error!?[]const u8 {
+    if (title(page) == null) return null;
+    var it = lines(page);
+    _ = it.first();
+    var para: std.ArrayList(u8) = .empty;
+    while (it.next()) |raw| {
+        const line = trimmed(raw);
+        if (line.len == 0) {
+            if (para.items.len > 0) break;
+            continue;
+        }
+        if (para.items.len == 0) {
+            if (std.mem.startsWith(u8, raw, "    ") or std.mem.startsWith(u8, raw, "\t")) return null;
+            if (std.mem.indexOfScalar(u8, "#`~|>-*+<", line[0]) != null or std.ascii.isDigit(line[0])) return null;
+        } else {
+            try para.append(a, ' ');
+        }
+        try para.appendSlice(a, line);
+    }
+    const p = para.items;
+    if (p.len == 0) return null;
+    for (p, 0..) |c, i| {
+        if ((c == '.' or c == '?' or c == '!') and (i + 1 == p.len or p[i + 1] == ' ')) return p[0 .. i + 1];
+    }
+    return p;
+}
