@@ -88,19 +88,27 @@ fn header(e: Entry, prefix: []const u8, name: []const u8) [512]u8 {
     return h;
 }
 
+/// The zero bytes that fill data of `n` bytes to a whole block.
+fn padding(n: usize) usize {
+    return (512 - n % 512) % 512;
+}
+
 /// The ustar archive of `entries`, in the order of their names (`entryName`); a name given twice, as a file or a directory, is refused.
 pub fn archive(a: Allocator, entries: []const Entry) Error![]u8 {
     const sorted = try a.dupe(Entry, entries);
     std.mem.sort(Entry, sorted, {}, lessThan);
-    var out: std.ArrayList(u8) = .empty;
+    // The archive's size is known before it is written: one allocation holds it.
+    var size: usize = 1024;
+    for (sorted) |e| size += 512 + e.data.len + padding(e.data.len);
+    var out = try std.ArrayList(u8).initCapacity(a, size);
     for (sorted, 0..) |e, i| {
         if (i > 0 and std.mem.eql(u8, entryName(sorted[i - 1]), entryName(e))) return error.DuplicatePath;
         const fields = split(e.path) orelse return error.PathTooLong;
-        try out.appendSlice(a, &header(e, fields.prefix, fields.name));
-        try out.appendSlice(a, e.data);
-        try out.appendNTimes(a, 0, (512 - e.data.len % 512) % 512);
+        out.appendSliceAssumeCapacity(&header(e, fields.prefix, fields.name));
+        out.appendSliceAssumeCapacity(e.data);
+        out.appendNTimesAssumeCapacity(0, padding(e.data.len));
     }
-    try out.appendNTimes(a, 0, 1024);
+    out.appendNTimesAssumeCapacity(0, 1024);
     return out.items;
 }
 
@@ -109,9 +117,11 @@ const max_block = 65535;
 
 /// `bytes` as one gzip member of stored deflate blocks.
 pub fn gzip(a: Allocator, bytes: []const u8) Allocator.Error![]u8 {
-    var out: std.ArrayList(u8) = .empty;
+    // The member's size is known before it is written: the header, a 5-byte head for each block (one at least), the bytes, the trailer.
+    const blocks = @max(1, (bytes.len + max_block - 1) / max_block);
+    var out = try std.ArrayList(u8).initCapacity(a, 10 + 5 * blocks + bytes.len + 8);
     // ID1 ID2, deflate, no flags, time 0, no extra flags, operating system unknown.
-    try out.appendSlice(a, &.{ 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff });
+    out.appendSliceAssumeCapacity(&.{ 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff });
     var k: usize = 0;
     while (true) {
         const n = @min(max_block, bytes.len - k);
@@ -120,14 +130,14 @@ pub fn gzip(a: Allocator, bytes: []const u8) Allocator.Error![]u8 {
         head[0] = @intFromBool(last);
         std.mem.writeInt(u16, head[1..3], @intCast(n), .little);
         std.mem.writeInt(u16, head[3..5], ~@as(u16, @intCast(n)), .little);
-        try out.appendSlice(a, &head);
-        try out.appendSlice(a, bytes[k .. k + n]);
+        out.appendSliceAssumeCapacity(&head);
+        out.appendSliceAssumeCapacity(bytes[k .. k + n]);
         k += n;
         if (last) break;
     }
     var tail: [8]u8 = undefined;
     std.mem.writeInt(u32, tail[0..4], std.hash.Crc32.hash(bytes), .little);
     std.mem.writeInt(u32, tail[4..8], @truncate(bytes.len), .little);
-    try out.appendSlice(a, &tail);
+    out.appendSliceAssumeCapacity(&tail);
     return out.items;
 }

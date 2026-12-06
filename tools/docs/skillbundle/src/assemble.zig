@@ -397,15 +397,19 @@ const Asm = struct {
     fn body(c: *Asm) Allocator.Error![]const u8 {
         const a = c.arena;
         std.mem.sort(Edit, c.edits.items, {}, editBefore);
-        var out: std.ArrayList(u8) = .empty;
+        // The page with its edits made and a closing newline is held by one allocation, its size known first. The edits do not
+        // overlap, so what they take out is at most the page and the sum never goes below zero.
+        var size = c.page.len + 1;
+        for (c.edits.items) |e| size = size + e.with.len - (e.end - e.at);
+        var out = try std.ArrayList(u8).initCapacity(a, size);
         var k: usize = 0;
         for (c.edits.items) |e| {
-            try out.appendSlice(a, c.page[k..e.at]);
-            try out.appendSlice(a, e.with);
+            out.appendSliceAssumeCapacity(c.page[k..e.at]);
+            out.appendSliceAssumeCapacity(e.with);
             k = e.end;
         }
-        try out.appendSlice(a, c.page[k..]);
-        if (out.items.len > 0 and out.items[out.items.len - 1] != '\n') try out.append(a, '\n');
+        out.appendSliceAssumeCapacity(c.page[k..]);
+        if (out.items.len > 0 and out.items[out.items.len - 1] != '\n') out.appendAssumeCapacity('\n');
         var refs: std.ArrayList(File) = .empty;
         for (c.files.items) |f| {
             if (!std.mem.startsWith(u8, f.path, "references/")) continue;

@@ -179,21 +179,26 @@ fn betweenRuns() void {
 
 /// `assemble.run` on `input` in `dir`, after a sweep of the same run with its n-th allocation failing, for n = 0, 1, ... until a run
 /// allocates no more than n times: each run before returns error.OutOfMemory, never a result (a result after a failed allocation
-/// swallowed it). So each test's path is also each allocation on it failing.
+/// swallowed it). So each test's path is also each allocation on it failing. No allocation is grown in place (`resize_fail_index` 0, as
+/// kit_test.zig's `everyGrowthFails`): each growth of a list is an allocation of its own, failed in its turn.
 fn run(a: Allocator, dir: std.fs.Dir, input: assemble.Input) !assemble.Result {
     var n: usize = 0;
     while (true) : (n += 1) {
         defer betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = 0 });
         if (assemble.run(failing.allocator(), dir, input)) |_| {
             if (failing.has_induced_failure) {
                 std.debug.print("allocation {d} failed and the run gave a result\n", .{n});
                 return error.SwallowedOutOfMemory;
             }
             break;
-        } else |e| try t.expectEqual(error.OutOfMemory, e);
+        } else |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            // An OutOfMemory no failed allocation caused (a refused resize taken as one) would fail every run: it fails the test.
+            try t.expect(failing.has_induced_failure);
+        }
     }
     return assemble.run(a, dir, input);
 }
@@ -412,12 +417,13 @@ test "two_examples_same_basename_fails" {
     try t.expectEqualStrings(text_path ++ ":3:skill-example-twice: `examples/one/demo.toml` and `examples/two/demo.toml` would both be `examples/demo.toml` in the bundle\n", try refusalsOf(a, try run(a, tmp.dir, small(&.{}))));
 }
 
-test "a link to no file of the example root, to a directory there, or to no page given is link-dead" {
+test "a link to no file of the example root, to a directory there or the root itself, or to no page given is link-dead" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = try repo(a, "", &.{
-        .{ text_path, "# Demo\n\n[gone](../../examples/gone.toml)\n[dir](../../examples/one)\n[page](../../docs/other.md)\n[pic](../../docs/pic.png)\n[md](../../notes.md)\n" },
+        .{ text_path, "# Demo\n\n[gone](../../examples/gone.toml)\n[dir](../../examples/one)\n[page](../../docs/other.md)\n[pic](../../docs/pic.png)\n[md](../../notes.md)\n" ++
+            "[root](../../examples)\n" },
         .{ "examples/one/demo.toml", "a = 1\n" },
         .{ "docs/other.md", "# Other\n" },
         .{ "docs/pic.png", "png\n" },
@@ -427,17 +433,32 @@ test "a link to no file of the example root, to a directory there, or to no page
         text_path ++ ":4:link-dead: the link `../../examples/one` names the directory `examples/one`; a skill copies files, so link each file it needs\n" ++
         text_path ++ ":5:link-dead: the link `../../docs/other.md` names `docs/other.md`, which is not a page\n" ++
         text_path ++ ":6:link-dead: the link `../../docs/pic.png` names `docs/pic.png`, which is not a page\n" ++
-        text_path ++ ":7:link-dead: the link `../../notes.md` names `notes.md`, which is not a page\n", try refusalsOf(a, try run(a, tmp.dir, small(&.{"docs/index.md"}))));
+        text_path ++ ":7:link-dead: the link `../../notes.md` names `notes.md`, which is not a page\n" ++
+        text_path ++ ":8:link-dead: the link `../../examples` names the directory `examples`; a skill copies files, so link each file it needs\n", try refusalsOf(a, try run(a, tmp.dir, small(&.{"docs/index.md"}))));
 }
 
-test "a link whose decoded path is not UTF-8 is refused with a message that is, so the report can be written" {
+test "a link or a path that is not UTF-8 is refused with a message that is, whichever the refusal, so the report can be written" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var tmp = try repo(a, "", &.{.{ text_path, "# Demo\n\n[bad](../../docs/%FF.md)\n" }});
+    // Line 3 is not UTF-8 once decoded, line 4 as written (a raw byte 0xFF); line 5 is under no root; line 6 is no file of the example
+    // root and line 7 a directory there; line 8 links two example files of one basename.
+    var tmp = try repo(a, "", &.{
+        .{ text_path, "# Demo\n\n[bad](../../docs/%FF.md)\n[raw](../../docs/\xff.md)\n[out](../../%FF.txt)\n[gone](../../examples/%FF.bin)\n" ++
+            "[dir](../../examples/%FF)\n[one](../../examples/one/%FF.toml) [two](../../examples/two/%FF.toml)\n" },
+        .{ "examples/\xff/a.toml", "a = 1\n" },
+        .{ "examples/one/\xff.toml", "a = 1\n" },
+        .{ "examples/two/\xff.toml", "a = 2\n" },
+    });
     defer tmp.cleanup();
     const got = try refusalsOf(a, try run(a, tmp.dir, small(&.{})));
-    try t.expectEqualStrings(text_path ++ ":3:link-dead: the link `../../docs/%FF.md` names `docs/\u{FFFD}.md`, which is not a page\n", got);
+    try t.expectEqualStrings(text_path ++ ":3:link-dead: the link `../../docs/%FF.md` names `docs/\u{FFFD}.md`, which is not a page\n" ++
+        text_path ++ ":4:link-dead: the link `../../docs/\u{FFFD}.md` names `docs/\u{FFFD}.md`, which is not a page\n" ++
+        text_path ++ ":5:skill-link-outside: the link `../../%FF.txt` names `\u{FFFD}.txt`, which is under neither a page root nor an example root, so the " ++
+        "bundle cannot carry it\n" ++
+        text_path ++ ":6:link-dead: the link `../../examples/%FF.bin` names `examples/\u{FFFD}.bin`, which is not a file of the example root\n" ++
+        text_path ++ ":7:link-dead: the link `../../examples/%FF` names the directory `examples/\u{FFFD}`; a skill copies files, so link each file it needs\n" ++
+        text_path ++ ":8:skill-example-twice: `examples/one/\u{FFFD}.toml` and `examples/two/\u{FFFD}.toml` would both be `examples/\u{FFFD}.toml` in the bundle\n", got);
     try t.expect(std.unicode.utf8ValidateSlice(got));
 }
 
@@ -519,6 +540,78 @@ test "include copies pages once, the command reference and the API pages with th
     , (try fileOf(b, "SKILL.md")).data);
     // validate takes it: `references/api/index.md` is the one link one level further down it allows, and the API pages are only files.
     try t.expectEqualStrings("", try validated(a, tmp.dir, input));
+}
+
+test "a page with no H1 on its first line, at the top of the repository, is listed in Reference by its file name, with no sentence" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"plain.md\"]\n", &.{
+        .{ text_path, "# Demo\n" },
+        .{ "plain.md", "Just text.\n" },
+    });
+    defer tmp.cleanup();
+    const b = try bundleOf(try run(a, tmp.dir, small(&.{"plain.md"})));
+    try t.expectEqualStrings("---\nname: demo\ndescription: Running the demo from a script.\nlicense: Apache-2.0\n---\n\n# Demo\n\n## Reference\n\n" ++
+        "- [plain.md](references/plain.md)\n", (try fileOf(b, "SKILL.md")).data);
+}
+
+test "an empty text page gives a SKILL.md of the front matter alone" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "", &.{.{ text_path, "" }});
+    defer tmp.cleanup();
+    const b = try bundleOf(try run(a, tmp.dir, small(&.{})));
+    try t.expectEqualStrings("---\nname: demo\ndescription: Running the demo from a script.\nlicense: Apache-2.0\n---\n\n", (try fileOf(b, "SKILL.md")).data);
+}
+
+test "an API directory of three pages: each is copied and the index lists them in path order" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"api\"]\n\n[api]\nprotos = [\"proto/demo.proto\"]\n", &.{
+        .{ text_path, "# Demo\n" },
+        .{ "build/api/C.md", "# C\n" },
+        .{ "build/api/A.md", "# A\n" },
+        .{ "build/api/B.md", "# B\n" },
+    });
+    defer tmp.cleanup();
+    var input = small(&.{});
+    input.api = "build/api";
+    const b = try bundleOf(try run(a, tmp.dir, input));
+    try t.expectEqualStrings("SKILL.md\nreferences/api/A.md\nreferences/api/B.md\nreferences/api/C.md\nreferences/api/index.md\n", try pathsOf(a, b));
+    try t.expectEqualStrings("# API reference\n\nThe pages of the API, one for each service and method.\n\n- [A](A.md)\n- [B](B.md)\n- [C](C.md)\n",
+        (try fileOf(b, "references/api/index.md")).data);
+}
+
+test "the Reference list is the same after a text page of any length up to some hundreds of bytes, each allocation on the way failing in turn" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try repo(a, "include = [\"docs/a.md\", \"docs/b.md\", \"docs/c.md\", \"docs/d.md\"]\n", &.{
+        .{ "docs/a.md", "# Page A\n\nA sentence about A that runs for a while.\n" },
+        .{ "docs/b.md", "# Page B\n\nA sentence about B that runs for a while.\n" },
+        .{ "docs/c.md", "# Page C\n\nA sentence about C that runs for a while.\n" },
+        .{ "docs/d.md", "# Page D\n\nA sentence about D that runs for a while.\n" },
+    });
+    defer tmp.cleanup();
+    const list = "\n## Reference\n\n" ++
+        "- [Page A](references/a.md): A sentence about A that runs for a while.\n" ++
+        "- [Page B](references/b.md): A sentence about B that runs for a while.\n" ++
+        "- [Page C](references/c.md): A sentence about C that runs for a while.\n" ++
+        "- [Page D](references/d.md): A sentence about D that runs for a while.\n";
+    // The body is written into a list as long as the edited page, and the Reference list grows it: as the page grows a byte at a time,
+    // the growth falls on each append of an entry (its link, its sentence, its newline), and `run` fails each growth.
+    for (0..200) |pad| {
+        const filler = try a.alloc(u8, pad);
+        @memset(filler, 'x');
+        const page = try std.mem.concat(a, u8, &.{ "# Demo\n\n", filler, "\n" });
+        try put(tmp.dir, text_path, page);
+        const b = try bundleOf(try run(a, tmp.dir, small(&.{ "docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md" })));
+        const skill = (try fileOf(b, "SKILL.md")).data;
+        try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ page, list }), skill[std.mem.indexOf(u8, skill, "# Demo\n").?..]);
+    }
 }
 
 test "an API directory that holds index.md already is skill-invalid" {
@@ -644,6 +737,14 @@ test "a path too long for the tarball is skill-invalid" {
     defer tmp.cleanup();
     try t.expectEqualStrings("docs.toml:18:skill-invalid: the bundle path `demo/examples/" ++ name ++ "` is too long for the tarball: at most 100 bytes after its last " ++
         "`/` and 155 before it\n", try refusalsOf(a, try run(a, tmp.dir, small(&.{}))));
+    // A path that is not UTF-8 is shown with U+FFFD for the byte, so the report can be written.
+    var raw = try repo(a, "", &.{
+        .{ text_path, "# Demo\n\n[long](../../examples/%FF" ++ name ++ ")\n" },
+        .{ "examples/\xff" ++ name, "a\n" },
+    });
+    defer raw.cleanup();
+    try t.expectEqualStrings("docs.toml:18:skill-invalid: the bundle path `demo/examples/\u{FFFD}" ++ name ++ "` is too long for the tarball: at most 100 bytes after " ++
+        "its last `/` and 155 before it\n", try refusalsOf(a, try run(a, raw.dir, small(&.{}))));
 }
 
 test "a run stops, with no report, on a docs.toml it cannot read or decode, no [skill], other example roots, or a file it cannot read" {
