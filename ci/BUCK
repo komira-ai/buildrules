@@ -34,6 +34,7 @@ group(name = "rust_default", deps = _RUST + [
     "//rules/rust:crt_static_test",
     "//rules/rust/tests:cargo_graphs_shape",
     "//rules/rust/tests:cargo_shape_tree",
+    "//rules/rust/tests:rust_project_units",
     "//rules/rust/tests:sync_patch_roundtrip",
     "//examples/zig:hello_zig",
     "//examples/zig:hello_unit",

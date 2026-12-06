@@ -30,8 +30,9 @@ _PATHS = [
 # With `members`, cargo_workspace also declares (rules/rust/units.bzl): `:cargo_shape`, what `cargo --unit-graph` reads of the workspace (an
 # edit to code leaves it the same bytes; rules/rust/tests:cargo_shape_tree holds it against the tree); `:cargo_sources`, the packages Cargo.lock
 # pins, downloaded by hash; `:graph_<member>_<verb>`, cargo's unit graph of each member for build, test and release, made on the farm with no
-# network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole tree); and `:units`, units.json from them. Nothing
-# builds from them yet: the members' targets read the committed table.
+# network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole tree); and `:units`, units.json from them.
+# `:rust_analyzer_inputs` carries units.json, which `buildrules rust-project develop` reads in place of the table (rules/rust/tests:rust_project_units
+# holds the two equal); the members' targets read the committed table.
 cargo_workspace(path = ".", members = _PATHS)
 
 # The members' files (a glob of this package cannot cross into a member's package).
