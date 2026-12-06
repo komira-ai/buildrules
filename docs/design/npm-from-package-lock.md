@@ -1,7 +1,8 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 and 3 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses every
-shape of section 3, and chooses the entries of a target platform (section 4, Platforms). The other steps are not code yet.
+Status: design, being built. Steps 1 to 3 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses every
+shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
+Platforms). The other steps are not code yet.
 
 The build engine reads `package-lock.json` directly. Each package's pin is the lockfile's own `integrity`. No tool
 computes a SHA-256 ahead of time, and no pin list is generated or checked in. The rules on this page are the
@@ -102,12 +103,13 @@ makes the engine evaluate that package again, and nothing else.
 
 From the lockfile it takes, for each entry of `packages`: the path key, `name`, `version`, `resolved`,
 `integrity`, `link`, `inBundle`, `optional`, `os`, `cpu`, `libc`, `hasInstallScript`, `bin`, and the entry's
-dependency maps (`dependencies`, `optionalDependencies`, `peerDependencies`, and `devDependencies`, which npm records for the root
-and the members). Section 3 says what each one does.
-No other field is read.
+dependency maps (`dependencies`, `optionalDependencies`, `peerDependencies`). Section 3 says what each one does.
+Of the root entry and the members' entries it also takes `devDependencies`, for the agreement check (section 7)
+and the platform choice (section 4), and `bundleDependencies`, for the agreement check. No other field is read.
 
 From package.json, and from the package.json of each workspace member, it takes the four dependency maps
-(`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), `workspaces`, and `scripts`.
+(`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), `bundleDependencies` (or
+`bundledDependencies`), `workspaces`, and `scripts`; and from the root's alone, `overrides` (section 7).
 
 ### The pin of a package
 
@@ -191,7 +193,7 @@ entry. All refusals of one file are reported together.
 | `resolved` `git+ssh:`, `git+https:`, `github:` (a git dependency) | refused: `is a git dependency (<resolved>); only registry packages are downloaded. Publish it to the registry` |
 | `optional` | read for the platform choice (section 4) |
 | `dev`, `devOptional`, `peer` | not read: the tree holds every entry `npm ci` installs by default, which includes them |
-| `dependencies`, `optionalDependencies`, `peerDependencies`, `devDependencies` of an entry | read to find what is reachable only through an excluded optional entry (section 4) |
+| `dependencies`, `optionalDependencies`, `peerDependencies` of an entry, and `devDependencies` of the root and the members | read to find what is reachable only through an excluded optional entry (section 4) |
 | `os`, `cpu`, `libc` | read for the platform choice (section 4) |
 | `hasInstallScript: true` | read for the script choice (section 5) |
 | `hasShrinkwrap: true` (the package ships its own npm-shrinkwrap.json) | read like any other entry. npm 7 to 11 load a dependency's shrinkwrap into the tree under that package while they build it (`loadVirtual({ root: node })` in arborist's `build-ideal-tree.js`), so its packages are written to package-lock.json at their paths. npm 12 no longer reads a dependency's shrinkwrap and resolves its dependencies like any others. Either way the lockfile lists every package |
@@ -386,7 +388,9 @@ Two checks, each needed by the engine on its own:
    npm does not record `overrides` in the lockfile, so they cannot be compared with it. They are checked against
    the entries instead. An override of a name to an exact version (`"overrides": {"semver": "7.6.3"}`) requires
    every entry of that name to have that version: `overrides sets semver to 7.6.3, and node_modules/x/node_modules/
-   semver is 7.5.0; run npm install`. Any other shape (a range, a nested override, `$name`, an `npm:` alias) is
+   semver is 7.5.0; run npm install`. An entry's name here is the one it is installed under (the path after its
+   last `node_modules/`), as npm matches an override to a dependency by that name. A bundled entry is not held to
+   it, since npm takes its files from its parent's tarball, where an override does not reach. Any other shape (a range, a nested override, `$name`, an `npm:` alias) is
    refused by name, since checking it needs a semver reader: `overrides["<key>"] is not an exact version; these
    rules check only exact-version overrides`. No package of the repository has `overrides`.
 2. **The bytes are the locked bytes.** The pin check of each download (section 6), on every fetch.

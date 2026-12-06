@@ -1,7 +1,8 @@
 //! The tests of the `npm_lock` module: one fixture per row of the tables of docs/design/npm-from-package-lock.md, section 3, each read
 //! with `read` and held to the entries it gives or to every refusal, message for message (this file); the integrity reader on its own
 //! (sri_test.zig); the paths and URLs of source.zig (source_test.zig); the package-lock.json of each npm package of this repository
-//! read with no refusal (repo_test.zig); and the platform choice of section 4 (platform_test.zig).
+//! read with no refusal (repo_test.zig); package.json held to the lockfile, section 7 (agree_test.zig); and the platform choice of
+//! section 4 (platform_test.zig).
 
 const std = @import("std");
 const npm = @import("npm_lock.zig");
@@ -12,6 +13,7 @@ test {
     _ = @import("sri_test.zig");
     _ = @import("source_test.zig");
     _ = @import("repo_test.zig");
+    _ = @import("agree_test.zig");
 }
 
 // Integrities of real bytes: the SHA-512, SHA-384, SHA-256 and SHA-1 of "a" and of "b".
@@ -591,8 +593,8 @@ test "the fields an entry reads: optional, hasInstallScript, os, cpu, libc, bin 
 
 /// A file with an entry of every kind, and one with every refusal of an entry.
 const every_kind = v3(
-    \\"": {"name": "app", "version": "1.0.0", "dependencies": {"a": "1.0.0"}},
-    \\"packages/lib": {"name": "lib", "os": "linux", "cpu": ["x64"]},
+    \\"": {"name": "app", "version": "1.0.0", "dependencies": {"a": "1.0.0"}, "devDependencies": {"j": "1"}, "bundleDependencies": ["a"]},
+    \\"packages/lib": {"name": "lib", "os": "linux", "cpu": ["x64"], "devDependencies": {"t": "1"}, "bundleDependencies": "t"},
     \\"node_modules/lib": {"resolved": "./packages/x/../lib", "link": true},
     \\"node_modules/@s/a": {"version": "1.0.0", "resolved": "https://r.example/@s%2Fa/-/a-1.0.0.tgz", "integrity": "
 ++ a1 ++ " " ++ a512 ++
