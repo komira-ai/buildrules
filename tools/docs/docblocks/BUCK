@@ -50,6 +50,14 @@ zig_test(
     zig = _ZIG,
 )
 
+# The report as a module of its own, `docs_report`, welded to its tests: the other docs tools (tools/docs/skillbundle) write the same report.
+zig_module(
+    name = "docs_report",
+    src = "src/report.zig",
+    unit_tests = [":report_unit"],
+    visibility = ["PUBLIC"],
+)
+
 # flags_unknown_refused_exit_2, selftest_pass_writes_an_empty_report_and_exits_0, the rest of the flag grammar's refusals (the list flags
 # of manifest, examples, digest and links among them), the verbs, the exact bytes of `selftest-refuse`, writeReport's exits,
 # marker_only_when_clean, a file that cannot be read or written, and every allocation failing on every path.

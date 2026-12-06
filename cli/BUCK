@@ -80,6 +80,7 @@ _TESTS = [
     "autopin_zip",
     "cargo_cmd",
     "cargo_graph",
+    "cargo_platforms",
     "cargo_units",
     "cargo_walk",
     "buckgen",
@@ -224,6 +225,15 @@ zig_module(
     src = "src/toml.zig",
     imports = ["src/val.zig"],
     unit_tests = [":toml_unit", ":val_unit"],
+    visibility = ["//rules/rust:"],
+)
+
+# The value type and the reader of a table's literals (val.zig) as a module, for a tool of rules/rust that reads a committed table
+# (units_check), so the repository has one reader of buildrules.lock.bzl.
+zig_module(
+    name = "val",
+    src = "src/val.zig",
+    unit_tests = [":val_unit"],
     visibility = ["//rules/rust:"],
 )
 

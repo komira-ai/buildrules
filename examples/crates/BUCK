@@ -7,6 +7,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 #   buck2 build //:sync_check            red unless the generated files are what `buildrules sync` writes now (on the farm, no network)
 #   buck2 build //:sync --out .         regenerate after a change to a Cargo.toml or Cargo.lock: writes the files the sync changed (on the farm)
 #   buck2 build //:sync_patch --out D   the same sync as a verdict and a patch (every cargo_workspace has it); here the verdict is `none`
+#   buck2 build //:units_check           red unless units.json, made in the build, has the committed table's units and roots (rules/rust/units.bzl)
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/rust:sync.bzl", "cargo_sync")
 load("@buildrules//rules/zig:zig.bzl", "zig_test")
@@ -30,8 +31,8 @@ _PATHS = [
 # With `members`, cargo_workspace also declares (rules/rust/units.bzl): `:cargo_shape`, what `cargo --unit-graph` reads of the workspace (an
 # edit to code leaves it the same bytes; rules/rust/tests:cargo_shape_tree holds it against the tree); `:cargo_sources`, the packages Cargo.lock
 # pins, downloaded by hash; `:graph_<member>_<verb>`, cargo's unit graph of each member for build, test and release, made on the farm with no
-# network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole tree); and `:units`, units.json from them. Nothing
-# builds from them yet: the members' targets read the committed table.
+# network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole tree); `:units`, units.json from them; and
+# `:units_check`, units.json held to the committed table by unit id. Nothing builds from them yet: the members' targets read the committed table.
 cargo_workspace(path = ".", members = _PATHS)
 
 # The members' files (a glob of this package cannot cross into a member's package).

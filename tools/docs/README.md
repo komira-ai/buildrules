@@ -1,7 +1,7 @@
 # tools/docs: the documentation tools
 
-The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. So far there are cli_reference; docblocks, of whose
-verbs `manifest`, `examples`, `digest` and `links` do their work; docsite's `render`; and protodoc's `check` and `pages`; the rest of this table is the plan. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
+The Zig programs below, built by the pinned Zig of `rules/pins` like the rest of this repository's tools. The table says of each what it does
+now and what is planned. The documentation they work on is hand-written (`README.md`, `docs/*.md` and a `docs.toml`
 manifest); what they are to generate goes to `buck-out` and to the site or release outputs, not into the source tree.
 
 | tool | what it does | where it lives |
@@ -9,9 +9,9 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the style sheets under the hash of their bytes; and the example files the pages link to. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); the raw twins, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
-| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping. Planned: `catalog`, the tool list of the MCP server; today it exits 2 as not implemented. | `tools/docs/protodoc/` |
+| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
-| skillbundle | Planned: assembles a skill directory and its tarball from `docs.toml` and the pages, and validates it against the Agent Skills rules. | `tools/docs/skillbundle/` (not added yet) |
+| skillbundle | Now: `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's, writes the JSON refusal report and exits 1 when it holds a refusal. Planned: `assemble`, which writes the bundle and its tarball from `docs.toml` and the pages. | `tools/docs/skillbundle/` (not in a release yet) |
 
 ## cli_reference
 
@@ -429,7 +429,8 @@ its background, by WCAG 2's definitions.
     protodoc check --descriptors FILE [--out DIR] [--service pkg.Service]... [--require-comments]
                    [--allow-undocumented FILE] [--max-page-lines 1200] [--cli-style hk|call|none]
     protodoc pages --descriptors FILE --out DIR [the flags of check]
-    protodoc catalog
+    protodoc catalog --descriptors FILE --server NAME --out FILE [--service pkg.Service]... [--exclude Service/Method]...
+                     [--secret-option N] [--cli-style hk|call]
 
 The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
 root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes,
@@ -478,8 +479,9 @@ Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two pages
 page with one anchor (`A.B` and `AB`, or a type named `Types`), a service, method or package name that is not a protobuf identifier (a page
 path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
 not list, and each name that file lists that is not such an element (the list only shrinks). `check` writes nothing; `pages` writes nothing
-when anything is refused. Exit 2: bad usage, a file that cannot be read or written, and `catalog`. A page that cannot be written ends the
-run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own, fresh for each run.
+when anything is refused. Exit 2: bad usage (a flag of one verb given to another, too), and a file that cannot be read or written. A page
+that cannot be written ends the run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own,
+fresh for each run.
 
 The golden page `src/testdata/releases_converge.md` is written by hand from the reference design's example, and the page of hostkeeper's
 `Releases.Converge`, from a set written in code as a compiler describes the real `operator.proto` (`src/converge_test.zig`), must equal it
@@ -489,6 +491,76 @@ The tests write their descriptor sets in code with a small encoder (`src/encode_
 compiler output is checked in. The counts of the set in `src/set_test.zig` (2 files, 2 services, 5 methods, 12 fields, 3 enums) are written
 by hand and compared with the decoded pool. Nothing in the output depends on the machine or the run: no time, no path, and the index is a
 hash map used only for lookups, never walked.
+
+### The access option and protodoc catalog
+
+`proto/buildrules/mcp/options.proto` declares the method option `(buildrules.mcp.access)`, extension 50300 of `MethodOptions` (50300 to
+50309 are kept for the options of `buildrules.mcp`), of the enum `Access`: `ACCESS_UNSPECIFIED` 0, `ACCESS_READ` 1, `ACCESS_WRITE` 2,
+`ACCESS_HIDDEN` 3. A repository whose protos use it copies the file byte for byte to the same path and holds the copy to its sha256 with a
+test of its own, as `//proto/buildrules/mcp:options_hash` holds this one:
+
+    084d7ea26cf47a0107b481971c0493dadcc1904888b0311ee6fa0c1685732530  proto/buildrules/mcp/options.proto
+
+`protodoc catalog` (`src/catalog.zig`) writes the MCP tool catalog of the services `--service` names (every service of the set when none
+is) to `--out`, making its directory when there is none, and prints `protodoc: wrote FILE, tools: N`. The catalog is one JSON document, two
+spaces to a level, and a newline:
+
+    {
+      "schema": 1,
+      "server": "<--server>",
+      "tools": [
+        {
+          "name": "releases_converge",
+          "method": "hostkeeper.operator.v1.Releases/Converge",
+          "access": "read",
+          "argv": ["releases", "converge"],
+          "description": "How far a service's hosts are from its desired version. Changes nothing. ...",
+          "inputSchema": { "$schema": "https://json-schema.org/draft/2020-12/schema", ... },
+          "outputSchema": { ... },
+          "annotations": { "readOnlyHint": true }
+        }
+      ]
+    }
+
+(the arrays and objects of a real catalog are written one item to a line; `src/testdata/releases_converge.catalog.json` is the whole
+catalog of `Releases.Converge`, written by hand). A tool's keys, in this order:
+
+| key | what it holds |
+|---|---|
+| `name` | `<service>_<method>` in snake case (`SetDesired` is `set_desired`, `MDMStatus` is `mdm_status`) |
+| `method` | `<package>.<Service>/<Method>` |
+| `access` | `read` or `write` |
+| `argv` | the words of the call after the program: `--cli-style hk` (the default) `["<service>", "<method>"]` in kebab case, `call` `["call", "<package>.<Service>/<Method>"]` |
+| `description` | the method's comment, as `src/comments.zig` gives it |
+| `inputSchema`, `outputSchema` | the JSON Schema of the request and the reply (`src/schema.zig`, below) |
+| `annotations` | read: `readOnlyHint: true`. Write: `readOnlyHint: false`, `destructiveHint: true`, and `idempotentHint`, true only when protobuf's `idempotency_level` is `IDEMPOTENT` or `NO_SIDE_EFFECTS` |
+
+Idempotent says a second call does nothing more, not that the first destroys nothing: it is `idempotentHint` and never makes
+`destructiveHint` false. A method that is `ACCESS_WRITE` and says nothing more gets the hints MCP gives a tool that may destroy, and the
+server serves write tools only when it is started with writes allowed. The tools are sorted by name; nothing in the catalog depends on the
+machine or the run.
+
+Each method of the services listed is a tool (`ACCESS_READ`, `ACCESS_WRITE`), left out (`ACCESS_HIDDEN`), or excluded with
+`--exclude <Service>/<Method>` (the keys of docs.toml's `[api.excluded]`; the service's own name, without its package). Refused, exit 1,
+one line each, `protodoc: <element>: <why>`, sorted, and nothing written:
+
+- a method with no access class, `ACCESS_UNSPECIFIED`, or a value of the option that the enum does not define;
+- a stream, a method whose request or reply reaches a field marked secret (`--secret-option`, the number of the bool extension of
+  `FieldOptions` that marks one; hostkeeper's `(hostkeeper.secret)` is 50000) and one whose request or reply is not a JSON object (a
+  `google.protobuf.Timestamp`, a wrapper): each is `ACCESS_HIDDEN` or excluded, and the line names the reason (`secret_field`,
+  `not_an_object`). A call held open and a method that acts on every host at once with no hook are classified `ACCESS_HIDDEN` by the
+  repository that declares them: no descriptor says so;
+- a method with no comment, a comment over 4,096 characters (Unicode code points) or not UTF-8, and a comment that names a secret field (its
+  name or JSON name as a whole word, case ignored), holds a private key, or an address: a URL (`://`), an IPv4 address, `localhost`;
+- a class the comment disagrees with: `ACCESS_READ` whose comment does not say `Changes nothing` (white space between the words read as
+  one space), `ACCESS_WRITE` whose comment does. The check reports; a person decides whether the class or the comment is wrong;
+- a tool name over 100 characters or holding a character other than `A-Z`, `a-z`, `0-9`, `_` and `-`, and two methods of one tool name;
+- an `--exclude` that is no method of the services listed (the list only shrinks);
+- an `idempotency_level` that protobuf does not define.
+
+A request or reply whose schema cannot be written (two fields of one JSON name, say) is exit 1 with the error's name. `--server` is 1 to 64
+of `a-z`, `0-9` and `-`, with no `-` at either end or twice, as docs.toml's names; `--secret-option` is a field number, 1 to 536,870,911;
+`--cli-style none` is refused, as a tool needs a command line.
 
 ### JSON Schema of a message
 
@@ -555,6 +627,63 @@ fixture is validated against the pinned meta-schema of `https://json-schema.org/
 documents as that address serves them, each held to its sha256 by a test; `LICENSE-json-schema-spec` beside them is their licence) by the
 validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
 and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.
+
+## skillbundle
+
+    buck2 build //tools/docs/skillbundle:skillbundle
+
+    skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE
+
+Holds a skill bundle to the Agent Skills specification and to the rules of the design: DIR is the bundle directory (`.../<name>`, holding
+`SKILL.md`, `references/` and `examples/`), `--tarball` its tarball, and `--tarball-again` the tarball a second build of the same inputs
+wrote, so that two builds giving equal bytes is checked on what the build made. The report is docblocks' (one line of JSON, sorted by file,
+line, code and message); its files are named from the bundle's name (`pdf/SKILL.md`, `pdf/references/forms.md`) and the tarball by the
+last part of its path. Exit status: 0 with no refusal, 1 with one, 2 on bad usage, an input that cannot be read (a directory that cannot be
+listed or holds a symbolic link, a file that cannot be read) or a report that cannot be written. Every setting is a flag; no environment
+variable is read.
+
+`src/frontmatter.zig` reads the front matter: the YAML between a first line `---` and the next, as far as a skill needs it. The keys are
+the specification's (`name`, `description`, `license`, `compatibility`, `allowed-tools`, `metadata`); a value is plain, `"double-quoted"`
+or `'single-quoted'`, and `metadata` is one map of `key: value` lines two spaces in. A plain value a YAML reader would read as something
+other than that text (one holding `: ` or ` #`, ending in `:`, starting with an indicator, or reading as a null, a boolean or a number,
+such as `y`, `no`, `1.5` or `1:20`; a version such as `1.0.0` is text) is refused, so the validator and a YAML reader never see two different values. Lengths are counted in characters (code
+points), not bytes.
+
+`src/links.zig` finds the links of the body: inline links and images and link reference definitions, none inside fenced code or a code
+span. A destination that is empty, an anchor, or has a scheme (`https:`, `mailto:`) is left alone. Any other is a path in the bundle,
+percent-decoded, its `#` fragment and `?` query dropped, and it may only be `references/<file>`, `examples/<file>`, or
+`references/<directory>/index.md`, the index of the API pages; the specification keeps references one level deep.
+
+`src/tarball.zig` inflates the tarball (the gzip trailer compared with the bytes it gave) and reads it as ustar with every bound checked:
+the checksum of each header, the magic, octal fields, a size past the end, the two zero blocks and nothing but zeros after them. It takes
+files and directories only.
+
+| code | refused |
+|---|---|
+| `body-long` | a body (the text after the front matter) of more than 400 lines |
+| `compatibility-bad` | a `compatibility` that is empty or has more than 500 characters |
+| `description-bad` | a `description` that is absent, empty or has more than 1,024 characters |
+| `front-matter-bad` | a SKILL.md that does not start with its front matter, one never closed, a line not `key: value`, a key the specification does not have or one given twice, a `metadata` that is not a map of lines two spaces in, a value YAML would read as something else, a quote never closed or with text after it, an escape other than `\"`, `\\`, `\n` and `\t`, a control character, text that is not UTF-8 |
+| `link-dead` | a link to `references/<file>`, `examples/<file>` or `references/<directory>/index.md` that is not a file of the bundle |
+| `link-outside` | a link to any other path: one level further down, outside the bundle (`..`), absolute, not under `references/` or `examples/`, or with a `%` not followed by two hex digits |
+| `name-bad` | a `name` that is absent, empty, longer than 64 characters, holds a character other than `a-z`, `0-9` and `-`, starts or ends with `-`, or holds `--` |
+| `name-dir-mismatch` | a valid `name` that is not the name of the bundle's directory |
+| `skill-md-missing` | a bundle without `SKILL.md` |
+| `tarball-nondeterministic` | a second build's tarball whose bytes differ from the first's, and in the tarball each entry with a time, owner or group other than 0, a user or group name, a mode other than 0644 or 0755 (0755 for a directory), or a name not after the one before it in byte order |
+| `tarball-tree` | a tarball that does not unpack to the directory byte for byte: not gzip, a broken stream or trailer, not ustar, an entry not below `<name>/`, of another type or there twice, a file whose bytes differ from the directory's, a file or directory the directory lacks, a file of the directory it lacks |
+| `use-when-copy` | the body of SKILL.md, or any other `.md` file of the bundle, holding the `description` whole (white space compared as one space): the front matter is its one home |
+
+Each code has its cases in `skillbundle/testdata/validate/refused/<code>/<case>/`: a bundle directory with one defect and `expect.json`,
+the report it gives, written by hand; a test fails when a code has no directory or no case, or a directory is no code. The tests write each
+case's two tarballs from the bundle directory as the assembler is to write them (`src/kit_test.zig`), or from `tar/<name>/` and
+`again/<name>/` beside it when the case has them, with the time in `mtime` when it has one; no tarball is checked in. Among the cases are
+the names `PDF-Processing`, `-pdf`, `pdf--x`, one of 65 characters and one that is not its directory's; a description absent, empty and of
+1,025 characters; a compatibility of 501 characters; a body of 401 lines; a link to an absent file and one two levels down; two builds
+that differ, and entries with a time; a text page holding the description. `skillbundle/testdata/validate/accepted/` holds bundles that
+must give no refusal, among them the tierstore bundle of the design's worked example.
+
+The reference validator of the specification, `skills-ref validate`, is not part of any check here: a person runs it once on the first real
+bundle and records its result.
 
 ## In a release
 

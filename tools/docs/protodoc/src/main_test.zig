@@ -42,14 +42,21 @@ test "pages_writes_the_golden_converge_page_and_exits_0" {
     try t.expectEqual(@as(u8, 1), check.code);
 }
 
-test "the program exits 2 for catalog, not implemented yet, and for an unknown flag" {
+test "catalog_writes_the_golden_converge_catalog_and_exits_0; an unknown flag is exit 2" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
-    const catalog = try protodoc(a, work, &.{"catalog"});
-    try t.expectEqual(@as(u8, 2), catalog.code);
-    try t.expectEqualStrings("protodoc: catalog is not implemented\n", catalog.stdout);
+    var dir = try std.fs.cwd().openDir(work, .{});
+    defer dir.close();
+    try dir.writeFile(.{ .sub_path = "catalog_set.binpb", .data = try C.bytes(a) });
+    const got = try protodoc(a, work, &.{ "catalog", "--descriptors", "catalog_set.binpb", "--server", "hostkeeper", "--out", "mcp/catalog.json" });
+    try t.expectEqualStrings("protodoc: wrote mcp/catalog.json, tools: 1\n", got.stdout);
+    try t.expectEqual(@as(u8, 0), got.code);
+    try t.expectEqualStrings(@embedFile("testdata/releases_converge.catalog.json"), try dir.readFileAlloc(a, "mcp/catalog.json", 1 << 20));
+    const refused = try protodoc(a, work, &.{ "catalog", "--descriptors", "catalog_set.binpb", "--server", "hostkeeper", "--out", "gone.json", "--exclude", "Releases/Gone" });
+    try t.expectEqual(@as(u8, 1), refused.code);
+    try t.expectEqualStrings("protodoc: Releases/Gone: excluded, but it is no method of the services listed\n", refused.stdout);
     const flag = try protodoc(a, work, &.{ "check", "--bogus", "x" });
     try t.expectEqual(@as(u8, 2), flag.code);
     try t.expect(std.mem.startsWith(u8, flag.stdout, "protodoc: unknown flag --bogus\nusage: protodoc check "));
