@@ -9,6 +9,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 #   buck2 build //:sync_check            red unless the generated files are what `buildrules sync` writes now (on the farm, no network)
 #   buck2 build //:sync --out .         regenerate after a change to a Cargo.toml or Cargo.lock: writes the files the sync changed (on the farm)
 #   buck2 build //:sync_patch --out D   the same sync as a verdict and a patch (every cargo_workspace has it); here the verdict is `none`
+#   buck2 build //:units_check           red unless units.json, made in the build, has the committed table's units and roots (rules/rust/units.bzl)
 #
 # The sync runs on the farm with no network (rules/rust/sync.bzl): the crates.io packages are downloaded by the sha256 Cargo.lock records, the
 # commit as GitHub's archive by the sha256 and size third_party/buildrules/git_archives.tsv records, and cargo reads them in place of crates.io
@@ -20,7 +21,8 @@ load("//:buildrules.bzl", "cargo_workspace")
 # (rules/rust/units.bzl): `:cargo_shape`, what `cargo --unit-graph` reads of the workspace (rules/rust/tests:cargo_shape_tree holds it against the
 # tree); `:cargo_sources`, the packages Cargo.lock pins and the commits' archives, downloaded by hash; `:graph_gdemo_<verb>`, cargo's unit graph
 # for build, test and release, made on the farm with no network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole
-# tree); and `:units`, units.json from them. Nothing builds from them yet: gdemo's targets read the committed table.
+# tree); `:units`, units.json from them; and `:units_check`, units.json held to the committed table by unit id. Nothing builds from them yet:
+# gdemo's targets read the committed table.
 cargo_workspace(path = ".", members = ["crates/gdemo"])
 
 [

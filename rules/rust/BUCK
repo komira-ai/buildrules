@@ -213,7 +213,8 @@ seed_zig_module(
 )
 
 # units_check (units_check.zig, units.bzl): a workspace's units.json held against its committed table by unit id, the `:units_check` of
-# cargo_workspace(members = [...]); the table is read by the CLI's reader of its literals.
+# cargo_workspace(members = [...]); the table is read by the CLI's reader of its literals. The entry point, units_check_main.zig, only forwards
+# the process to the library's `run`; no test imports it, so it is not in `expect` below.
 seed_zig_test(
     name = "units_check_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -221,6 +222,17 @@ seed_zig_test(
     imports = ["units_check.zig"],
     deps = ["//cli:val"],
     zig = "buildrules//rules/pins:zig_next",
+)
+
+seed_zig_exe(
+    name = "units_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "units_check_main.zig",
+    imports = ["units_check.zig"],
+    deps = ["//cli:val"],
+    unit_tests = [":units_check_unit"],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
 )
 
 # Read by the buildrules.dev site tests (site/BUCK).
@@ -263,6 +275,14 @@ zig_coverage(
     floor = "coverage_cargo_shape_floor.txt",
     test_targets = [":cargo_shape_unit"],
     expect = ["rules/rust/cargo_shape.zig", "rules/rust/cargo_shape_check.zig"],
+)
+
+# units_check.zig, measured on its own and held at the 99% of new code.
+zig_coverage(
+    name = "coverage_units_check",
+    floor = "coverage_units_check_floor.txt",
+    test_targets = [":units_check_unit"],
+    expect = ["rules/rust/units_check.zig"],
 )
 
 zig_coverage(

@@ -1,8 +1,9 @@
 # Cargo units: Rust crates built with no generated file in the tree
 
-Status: design. Of the order of work in section 5, tasks 1 to 3 are built (`buildrules cargo units`; `cargo_shape`, section 3.3; and
+Status: design. Of the order of work in section 5, tasks 1 to 4 are built (`buildrules cargo units`; `cargo_shape`, section 3.3;
 `:cargo_sources`, the graph targets and `:units` of `cargo_workspace(members = [...])` in the two example cells, sections 3.1, 3.2 and 3.4,
-with the test of section 3.3, `rules/rust/tests:cargo_graphs_shape`); nothing else is. Section 6 holds the questions that need an answer
+with the test of section 3.3, `rules/rust/tests:cargo_graphs_shape`; and `:units_check`, section 4, check 1, `rules/rust/units_check.zig`);
+nothing else is. Section 6 holds the questions that need an answer
 before the rest starts.
 
 The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build works those targets out from `Cargo.toml` and
