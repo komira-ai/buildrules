@@ -1,21 +1,23 @@
 //! render.zig: the HTML of a page is cmark-gfm's, with GFM's extensions and footnotes on, raw HTML passed through, an id on each
-//! heading by GitHub's rule, and each diagram block its figure.
+//! heading by GitHub's rule, and each diagram block its figure; its title is its first H1; given the site, each link goes to its URL
+//! there or refuses the page; and a block the build does not run says why.
 //!
 //! The expected HTML of each page of testdata/pages is written by hand (testdata/pages/README.md says how each was checked); no tool
 //! writes or updates it.
 
 const std = @import("std");
 const cmark = @import("cmark");
+const links = @import("links.zig");
 const render = @import("render.zig");
 const t = std.testing;
 
 fn expectHtml(page: []const u8, want: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    switch (try render.html(arena.allocator(), "p.md", page)) {
-        .html => |got| try t.expectEqualStrings(want, got),
+    switch (try render.html(arena.allocator(), "p.md", page, null)) {
+        .page => |got| try t.expectEqualStrings(want, got.html),
         .refused => |why| {
-            std.debug.print("refused: {s}\n", .{why});
+            for (why) |w| std.debug.print("refused: {s}\n", .{w});
             return error.Refused;
         },
     }
@@ -107,13 +109,16 @@ test "every allocation that fails is returned as OutOfMemory" {
         "text\n",
         diagram_page,
         "```diagram\nnode c 0 0 \"C\" \"c\"\n```\n",
+        link_page,
+        "[x](/abs) and [y](../../out)\n",
+        "```sh ignore (a reason)\nx\n```\n",
     }) |page| {
         var n: usize = 0;
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (render.html(failing.allocator(), "p.md", page)) |_| {
+            if (render.html(failing.allocator(), "docs/a.md", page, site)) |_| {
                 try t.expect(!failing.has_induced_failure);
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);
@@ -136,7 +141,7 @@ test "a diagram block is its figure, where the block was" {
     defer arena.deinit();
     for ([_][]const u8{ "diagram title", "diagram\tx", "diagram{x}" }) |info| {
         const page = try std.mem.concat(arena.allocator(), u8, &.{ "```", info, "\n", small, "```\n" });
-        const got = (try render.html(arena.allocator(), "p.md", page)).html;
+        const got = (try render.html(arena.allocator(), "p.md", page, null)).page.html;
         try t.expect(std.mem.startsWith(u8, got, "<figure class=\"diagram\">\n"));
     }
     try expectHtml("```diagrams\n" ++ small ++ "```\n", "<pre><code class=\"language-diagrams\">alt: A.\nnode a 0 0 &quot;A&quot; &quot;a&quot;\n" ++
@@ -158,9 +163,9 @@ test "diagram_text_for_raw_twin" {
     try t.expectEqualStrings(try std.mem.concat(arena.allocator(), u8, &.{
         "<h1>Example</h1>\n<pre><code class=\"language-diagram\">", shown, "</code></pre>\n<p>After.</p>\n",
     }), std.mem.span(github));
-    const site = (try render.html(arena.allocator(), "p.md", diagram_page)).html;
-    try t.expect(std.mem.indexOf(u8, site, "language-diagram") == null);
-    try t.expect(std.mem.indexOf(u8, site, "<figcaption>Clients send S3 requests to tierstore.") != null);
+    const html = (try render.html(arena.allocator(), "p.md", diagram_page, null)).page.html;
+    try t.expect(std.mem.indexOf(u8, html, "language-diagram") == null);
+    try t.expect(std.mem.indexOf(u8, html, "<figcaption>Clients send S3 requests to tierstore.") != null);
 }
 
 test "a diagram that cannot be drawn refuses the page, named" {
@@ -168,5 +173,90 @@ test "a diagram that cannot be drawn refuses the page, named" {
     defer arena.deinit();
     // The first block draws; the second has no alt line.
     const page = "```diagram\n" ++ diagram_block ++ "```\n\n```diagram\nnode c 0 0 \"C\" \"c\"\n```\n";
-    try t.expectEqualStrings("diagram: docs/a.md: no alt line", (try render.html(arena.allocator(), "docs/a.md", page)).refused);
+    const why = (try render.html(arena.allocator(), "docs/a.md", page, null)).refused;
+    try t.expectEqual(@as(usize, 1), why.len);
+    try t.expectEqualStrings("diagram: docs/a.md: no alt line", why[0]);
+}
+
+/// A site of three pages and an example root, for the pages below.
+const site: links.Site = .{
+    .pages = &.{
+        .{ .path = "docs/index.md", .url = "/" },
+        .{ .path = "docs/a.md", .url = "/docs/a/" },
+        .{ .path = "docs/b.md", .url = "/docs/b/" },
+    },
+    .examples = &.{"examples"},
+};
+
+/// A page linking to a page, an anchor of a page, itself, an example file twice, an image under the example root, an external
+/// page and an anchor of its own, one in a heading.
+const link_page =
+    \\# Links [to b](b.md)
+    \\
+    \\[home](index.md), [b's anchor](b.md#x), [self](#links-to-b), [twice](../examples/c.toml#L2) and
+    \\[again](../examples/c.toml), ![pic](../examples/p.svg), [out](https://example.com/b.md).
+    \\
+    \\[ref]: index.md
+    \\A [reference][ref].
+    \\
+;
+
+fn renderSite(arena: *std.heap.ArenaAllocator, page: []const u8) !render.Html {
+    return render.html(arena.allocator(), "docs/a.md", page, site);
+}
+
+test "given the site, each link goes to its URL there, in a heading too, and each example file reached is listed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try renderSite(&arena, link_page)).page;
+    try t.expectEqualStrings("<h1 id=\"links-to-b\">Links <a href=\"/docs/b/\">to b</a></h1>\n" ++
+        "<p><a href=\"/\">home</a>, <a href=\"/docs/b/#x\">b's anchor</a>, <a href=\"#links-to-b\">self</a>, " ++
+        "<a href=\"/examples/examples/c.toml#L2\">twice</a> and\n<a href=\"/examples/examples/c.toml\">again</a>, " ++
+        "<img src=\"/examples/examples/p.svg\" alt=\"pic\" />, <a href=\"https://example.com/b.md\">out</a>.</p>\n" ++
+        "<p>A <a href=\"/\">reference</a>.</p>\n", got.html);
+    try t.expectEqual(@as(usize, 3), got.examples.len);
+    try t.expectEqualStrings("examples/c.toml", got.examples[0]);
+    try t.expectEqualStrings("examples/c.toml", got.examples[1]);
+    try t.expectEqualStrings("examples/p.svg", got.examples[2]);
+    try t.expectEqualStrings("Links to b", got.title.?);
+}
+
+test "a link that leaves dist refuses the page, link-escape, at the link's line, each one" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const why = (try renderSite(&arena, "# A\n\nSee\n[x](/abs) and\n[y](../../out) and [ok](b.md).\n\n```diagram\nnode c 0 0 \"C\" \"c\"\n```\n")).refused;
+    try t.expectEqual(@as(usize, 3), why.len);
+    try t.expectEqualStrings("link-escape: docs/a.md:4: `/abs` starts with `/`; a link of a page is relative to the page", why[0]);
+    try t.expectEqualStrings("link-escape: docs/a.md:5: `../../out` climbs above the tree of docs.toml", why[1]);
+    try t.expectEqualStrings("diagram: docs/a.md: no alt line", why[2]);
+}
+
+test "the title is the text of the first H1" {
+    // The title is the text of the first H1, as its id is made from: not an H2 before it, not a second H1, not the markup.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("The `x` tool", (try render.html(a, "p.md", "## Before\n\n# The \\`x\\` tool\n\n# Second\n", null)).page.title.?);
+    try t.expectEqualStrings("The x *tool*", (try render.html(a, "p.md", "The `x` \\*tool\\*\n===\n", null)).page.title.?);
+    try t.expectEqualStrings("Install the cli", (try render.html(a, "p.md", "# Install *the* `cli`\n", null)).page.title.?);
+    try t.expect((try render.html(a, "p.md", "## No H1\n\ntext\n", null)).page.title == null);
+    try t.expect((try render.html(a, "p.md", "", null)).page.title == null);
+}
+
+test "ignore_reason_shown" {
+    // A block with `ignore (reason)` gets the note before it, its reason escaped; a block without, or with a malformed one, does not.
+    try expectHtml("```sh ignore (needs a <host> & a \"network\")\ncurl x\n```\n", "<p class=\"not-run\">Not run by the build: " ++
+        "needs a &lt;host&gt; &amp; a &quot;network&quot;</p>\n<pre><code class=\"language-sh\">curl x\n</code></pre>\n");
+    try expectHtml("- item\n\n  ```py exit=1\tignore\t(in a list)\n  x\n  ```\n", "<ul>\n<li>\n<p>item</p>\n<p class=\"not-run\">" ++
+        "Not run by the build: in a list</p>\n<pre><code class=\"language-py\">x\n</code></pre>\n</li>\n</ul>\n");
+    try expectHtml("```sh\nx\n```\n", "<pre><code class=\"language-sh\">x\n</code></pre>\n");
+}
+
+test "ignoreReason: the attribute after the language, and each way it is not there" {
+    try t.expectEqualStrings("a reason", render.ignoreReason("sh ignore (a reason)").?);
+    try t.expectEqualStrings("x", render.ignoreReason("sh no_run ignore  (x) exit=1").?);
+    try t.expectEqualStrings("", render.ignoreReason("sh ignore ()").?);
+    for ([_][]const u8{ "", "sh", "ignore (x)", "sh ignore", "sh ignore x", "sh ignore (x", "sh ignored (x)", "sh ignore(x)" }) |info| {
+        try t.expect(render.ignoreReason(info) == null);
+    }
 }

@@ -1,0 +1,425 @@
+//! dist.zig, on the fixture site of twelve pages (testdata/site/README.md): the files written, the navigation, title and raw-twin link of
+//! every page, links and example files, the note of a block the build does not run, the Content-Security-Policy check; each refusal of
+//! the site, which writes nothing; each file that cannot be read or written; and every allocation failing.
+
+const std = @import("std");
+const assets = @import("assets");
+const csp = @import("csp.zig");
+const dist = @import("dist.zig");
+const fixture = @import("fixture_test.zig");
+const site = @import("site.zig");
+const t = std.testing;
+
+/// A scratch directory holding the fixture site under `tree/` and the site written under `out/`.
+const Run = struct {
+    tmp: t.TmpDir,
+    arena: std.heap.ArenaAllocator,
+    tree: std.fs.Dir,
+    out: std.fs.Dir,
+
+    fn init() !Run {
+        var tmp = t.tmpDir(.{ .iterate = true });
+        errdefer tmp.cleanup();
+        var tree = try tmp.dir.makeOpenPath("tree", .{});
+        errdefer tree.close();
+        try fixture.write(tree);
+        return .{ .tmp = tmp, .arena = .init(t.allocator), .tree = tree, .out = try tmp.dir.makeOpenPath("out", .{ .iterate = true }) };
+    }
+
+    fn deinit(r: *Run) void {
+        r.out.close();
+        r.tree.close();
+        r.arena.deinit();
+        r.tmp.cleanup();
+    }
+
+    /// Renders the tree into `out/`.
+    fn render(r: *Run) !dist.Outcome {
+        const a = r.arena.allocator();
+        const src = try r.tree.readFileAlloc(a, "docs.toml", 1 << 20);
+        return dist.write(a, (try site.load(a, "docs.toml", src)).site, r.tree, r.out, "out");
+    }
+
+    fn read(r: *Run, path: []const u8) ![]u8 {
+        return r.out.readFileAlloc(r.arena.allocator(), path, 1 << 20);
+    }
+
+    /// Every file under `out/`, by path, in order.
+    fn files(r: *Run) ![]const []const u8 {
+        const a = r.arena.allocator();
+        var walker = try r.out.walk(a);
+        defer walker.deinit();
+        var out = std.ArrayList([]const u8).empty;
+        while (try walker.next()) |e| {
+            if (e.kind == .file) try out.append(a, try a.dupe(u8, e.path));
+        }
+        std.mem.sort([]const u8, out.items, {}, struct {
+            fn lt(_: void, x: []const u8, y: []const u8) bool {
+                return std.mem.lessThan(u8, x, y);
+            }
+        }.lt);
+        return out.items;
+    }
+};
+
+/// Each page of the fixture: its file in dist, its title, its raw twin.
+const pages = [_][3][]const u8{
+    .{ "index.html", "Fixture docs", "/index.md" },
+    .{ "docs/quickstart/index.html", "Quickstart", "/docs/quickstart.md" },
+    .{ "docs/install/index.html", "Install", "/docs/install.md" },
+    .{ "docs/guide/index.html", "Guides", "/docs/guide.md" },
+    .{ "docs/guide/links/index.html", "Links", "/docs/guide/links.md" },
+    .{ "docs/guide/examples/index.html", "Examples", "/docs/guide/examples.md" },
+    .{ "docs/guide/blocks/index.html", "Blocks", "/docs/guide/blocks.md" },
+    .{ "docs/guide/diagrams/index.html", "Diagrams", "/docs/guide/diagrams.md" },
+    .{ "docs/reference/flags/index.html", "Flags", "/docs/reference/flags.md" },
+    .{ "docs/reference/codes/index.html", "Codes", "/docs/reference/codes.md" },
+    .{ "docs/reference/output/index.html", "Output", "/docs/reference/output.md" },
+    .{ "docs/faq/index.html", "FAQ", "/docs/faq.md" },
+};
+
+/// The navigation of every page, written by hand from the fixture's docs.toml: its sections and pages in the order listed there (not
+/// the order of their names), each page by its H1. A page's own link is marked `aria-current="page"`.
+const nav =
+    \\<nav class="docs-nav" aria-label="Documentation">
+    \\<p class="nav-section">Start here</p>
+    \\<ul>
+    \\<li><a href="/">Fixture docs</a></li>
+    \\<li><a href="/docs/quickstart/">Quickstart</a></li>
+    \\<li><a href="/docs/install/">Install</a></li>
+    \\</ul>
+    \\<p class="nav-section">Guides</p>
+    \\<ul>
+    \\<li><a href="/docs/guide/">Guides</a></li>
+    \\<li><a href="/docs/guide/links/">Links</a></li>
+    \\<li><a href="/docs/guide/examples/">Examples</a></li>
+    \\<li><a href="/docs/guide/blocks/">Blocks</a></li>
+    \\<li><a href="/docs/guide/diagrams/">Diagrams</a></li>
+    \\</ul>
+    \\<p class="nav-section">Look up</p>
+    \\<ul>
+    \\<li><a href="/docs/reference/flags/">Flags</a></li>
+    \\<li><a href="/docs/reference/codes/">Codes</a></li>
+    \\<li><a href="/docs/reference/output/">Output</a></li>
+    \\<li><a href="/docs/faq/">FAQ</a></li>
+    \\</ul>
+    \\</nav>
+    \\
+;
+
+fn expectContains(html: []const u8, part: []const u8) !void {
+    if (std.mem.indexOf(u8, html, part) == null) {
+        std.debug.print("missing: {s}\n", .{part});
+        return error.Missing;
+    }
+}
+
+test "the site is every page, the style sheets under their hash, and each example file linked, once" {
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const hash = assets.hashOf(&assets.files);
+    const a = r.arena.allocator();
+    const want = [_][]const u8{
+        try std.mem.concat(a, u8, &.{ "assets/", &hash, "/site.css" }),
+        try std.mem.concat(a, u8, &.{ "assets/", &hash, "/theme.css" }),
+        "docs/faq/index.html",
+        "docs/guide/blocks/index.html",
+        "docs/guide/diagrams/index.html",
+        "docs/guide/examples/index.html",
+        "docs/guide/index.html",
+        "docs/guide/links/index.html",
+        "docs/install/index.html",
+        "docs/quickstart/index.html",
+        "docs/reference/codes/index.html",
+        "docs/reference/flags/index.html",
+        "docs/reference/output/index.html",
+        "examples/examples/logo.svg",
+        "examples/examples/site.toml",
+        "index.html",
+    };
+    const got = try r.files();
+    try t.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try t.expectEqualStrings(w, g);
+    for (assets.files) |f| try t.expectEqualStrings(f.bytes, try r.read(try std.mem.concat(a, u8, &.{ "assets/", &hash, "/", f.name })));
+    for (pages) |p| {
+        const html = try r.read(p[0]);
+        for ([_][]const u8{ "theme.css", "site.css" }) |sheet| {
+            try expectContains(html, try std.mem.concat(a, u8, &.{ "<link rel=\"stylesheet\" href=\"/assets/", &hash, "/", sheet, "\">\n" }));
+        }
+    }
+}
+
+test "nav_order_is_manifest_order" {
+    // Every page carries the same navigation, sections and pages in the order of docs.toml, and marks its own link.
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const a = r.arena.allocator();
+    for (pages, fixture.pages) |p, path| {
+        const url = try site.urlOf(a, "docs/index.md", path);
+        const mine = try std.mem.concat(a, u8, &.{ "<a href=\"", url, "\">" });
+        const marked = try std.mem.concat(a, u8, &.{ "<a href=\"", url, "\" aria-current=\"page\">" });
+        try t.expectEqual(@as(usize, 1), std.mem.count(u8, nav, mine));
+        const want = try std.mem.replaceOwned(u8, a, nav, mine, marked);
+        const html = try r.read(p[0]);
+        const start = std.mem.indexOf(u8, html, "<nav ") orelse return error.NoNav;
+        const end = (std.mem.indexOf(u8, html, "</nav>\n") orelse return error.NoNav) + "</nav>\n".len;
+        try t.expectEqualStrings(want, html[start..end]);
+    }
+}
+
+test "title_is_h1" {
+    // The <title> of every page is the text of its H1, and the H1 is the first thing in <main>.
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const a = r.arena.allocator();
+    for (pages) |p| {
+        const html = try r.read(p[0]);
+        try t.expectEqual(@as(usize, 1), std.mem.count(u8, html, "<title>"));
+        try expectContains(html, try std.mem.concat(a, u8, &.{ "<title>", p[1], "</title>\n" }));
+        try expectContains(html, "<main>\n<h1 id=\"");
+        try expectContains(html, try std.mem.concat(a, u8, &.{ "\">", p[1], "</h1>\n" }));
+    }
+}
+
+test "alternate_link_present_for_each_page" {
+    // Each page names its raw twin, once: its URL without the trailing `/` and with `.md`, `/index.md` for the home page.
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const a = r.arena.allocator();
+    for (pages) |p| {
+        const html = try r.read(p[0]);
+        try t.expectEqual(@as(usize, 1), std.mem.count(u8, html, "rel=\"alternate\""));
+        try expectContains(html, try std.mem.concat(a, u8, &.{ "<link rel=\"alternate\" type=\"text/markdown\" href=\"", p[2], "\">\n" }));
+    }
+}
+
+test "a link to a page is its URL, in every form a page writes one" {
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const home = try r.read("index.html");
+    for ([_][]const u8{ "/docs/quickstart/#first-page", "/docs/install/", "/docs/guide/", "/docs/reference/flags/" }) |u| {
+        try expectContains(home, try std.mem.concat(r.arena.allocator(), u8, &.{ "href=\"", u, "\"" }));
+    }
+    try expectContains(try r.read("docs/install/index.html"), "<a href=\"/\">the home page</a>");
+    try expectContains(try r.read("docs/guide/index.html"), "<a href=\"/docs/guide/blocks/\">blocks</a>");
+    try expectContains(try r.read("docs/guide/index.html"), "<a href=\"/docs/guide/diagrams/#a-diagram\">diagrams</a>");
+    const links = try r.read("docs/guide/links/index.html");
+    for ([_][]const u8{
+        "<a href=\"/docs/faq/\">the FAQ</a>",
+        "<a href=\"/docs/faq/#why\">a heading of the FAQ</a>",
+        "<a href=\"#links\">this page</a>",
+        "<a href=\"/docs/guide/links/\">itself</a>",
+        "<a href=\"/docs/guide/links/#links\">with a query</a>",
+        "<a href=\"https://spec.commonmark.org/\">the spec</a>",
+        "<a href=\"https://example.com/a\">https://example.com/a</a>",
+        "<a href=\"/docs/reference/codes/\">codes</a>",
+    }) |part| try expectContains(links, part);
+}
+
+test "example_link_rewritten" {
+    // A link or an image of a file under the example root is /examples/<its path>, and the file is copied there, byte for byte, once.
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const examples = try r.read("docs/guide/examples/index.html");
+    try expectContains(examples, "<a href=\"/examples/examples/site.toml#L2\">configuration</a>");
+    try expectContains(examples, "<a href=\"/examples/examples/logo.svg\">logo</a>");
+    try expectContains(examples, "<img src=\"/examples/examples/logo.svg\" alt=\"The logo\" />");
+    try expectContains(try r.read("docs/quickstart/index.html"), "<a href=\"/examples/examples/site.toml\">site.toml</a>");
+    try t.expectEqualStrings(try r.tree.readFileAlloc(r.arena.allocator(), "examples/site.toml", 1 << 20), try r.read("examples/examples/site.toml"));
+    try t.expectEqualStrings(try r.tree.readFileAlloc(r.arena.allocator(), "examples/logo.svg", 1 << 20), try r.read("examples/examples/logo.svg"));
+}
+
+test "a block the build does not run says why, its reason escaped; a block it runs says nothing" {
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const blocks = try r.read("docs/guide/blocks/index.html");
+    try expectContains(blocks, "<p class=\"not-run\">Not run by the build: needs a &lt;host&gt; &amp; a &quot;network&quot;</p>\n" ++
+        "<pre><code class=\"language-sh\">curl https://example.com/\n</code></pre>\n");
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, blocks, "not-run"));
+    try expectContains(try r.read("docs/quickstart/index.html"), "<p class=\"not-run\">Not run by the build: shows a file the build does not read</p>\n");
+}
+
+test "no_inline_script_or_style_in_output" {
+    // No page of the site holds a script, a style element, a style attribute or an event attribute, and its policy allows only 'self'.
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    for (try r.files()) |f| {
+        if (!std.mem.endsWith(u8, f, ".html")) continue;
+        const html = try r.read(f);
+        try t.expect(csp.check(html) == null);
+        const lower = try std.ascii.allocLowerString(r.arena.allocator(), html);
+        for ([_][]const u8{ "<script", "<style", " style=", " onclick", " onload", " onerror", "javascript:" }) |bad| {
+            try t.expect(std.mem.indexOf(u8, lower, bad) == null);
+        }
+        try expectContains(html, "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; base-uri 'self'; form-action 'self'\">\n");
+    }
+    // The diagram is drawn inline, with classes and no style.
+    try expectContains(try r.read("docs/guide/diagrams/index.html"), "<figure class=\"diagram\">");
+}
+
+/// The fixture with `page` replaced by `bytes`, rendered: its refusals. Nothing is written.
+fn refusedWith(page: []const u8, bytes: []const u8) ![]const []const u8 {
+    var r = try Run.init();
+    defer r.deinit();
+    try r.tree.writeFile(.{ .sub_path = page, .data = bytes });
+    const got = (try r.render()).refused;
+    try t.expectEqual(@as(usize, 0), (try r.files()).len);
+    const out = try t.allocator.alloc([]const u8, got.len);
+    for (got, out) |g, *o| o.* = try t.allocator.dupe(u8, g);
+    return out;
+}
+
+fn expectRefused(page: []const u8, bytes: []const u8, want: []const []const u8) !void {
+    const got = try refusedWith(page, bytes);
+    defer {
+        for (got) |g| t.allocator.free(g);
+        t.allocator.free(got);
+    }
+    try t.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try t.expectEqualStrings(w, g);
+}
+
+test "link_escape_refused" {
+    // A link that leaves dist refuses the site, with the page, line and link; nothing is written.
+    try expectRefused("docs/faq.md", "# FAQ\n\nSee [the readme](../README.md)\nand [the root](/x/).\n", &.{
+        "link-escape: docs/faq.md:3: `../README.md` names `README.md`, which is not a page of the site nor under an example root of docs.toml",
+        "link-escape: docs/faq.md:4: `/x/` starts with `/`; a link of a page is relative to the page",
+    });
+}
+
+test "a page with no H1, a diagram that cannot be drawn, and a page the policy blocks are refused, each" {
+    try expectRefused("docs/faq.md", "## FAQ\n", &.{"page-h1: docs/faq.md: has no H1, the title the page is listed by"});
+    try expectRefused("docs/faq.md", "# FAQ\n\n```diagram\nnode c 0 0 \"C\" \"c\"\n```\n", &.{"diagram: docs/faq.md: no alt line"});
+    try expectRefused("docs/faq.md", "# FAQ\n\nPress <kbd style=\"x\">C</kbd>.\n\n<details onclick=\"y\">\n<summary>s</summary>\n</details>\n", &.{
+        "csp-inline: docs/faq.md: line 41 of its HTML holds a style attribute (`style`), which the Content-Security-Policy of the site blocks",
+    });
+    try expectRefused("docs/faq.md", "# FAQ\n\n<a href=\"javascript:x()\">x</a>\n", &.{
+        "csp-inline: docs/faq.md: line 41 of its HTML holds a javascript: URL (`href`), which the Content-Security-Policy of the site blocks",
+    });
+}
+
+/// A way the fixture's files cannot be read or written, and the message it fails with ("" for the asset directory, named by the hash).
+const Failure = struct { setup: *const fn (*Run) anyerror!void, want: []const u8, wrote: bool };
+
+const failures = [_]Failure{
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.tree.deleteFile("docs/faq.md");
+        }
+    }.f, .want = "cannot read docs/faq.md: FileNotFound", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.tree.deleteFile("examples/logo.svg");
+        }
+    }.f, .want = "cannot read examples/logo.svg: FileNotFound", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.tree.makePath("examples/deep");
+            try r.tree.writeFile(.{ .sub_path = "docs/faq.md", .data = "# FAQ\n\nThe [directory](../examples/deep).\n" });
+        }
+    }.f, .want = "cannot read examples/deep: not a file", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("index.html");
+        }
+    }.f, .want = "cannot write out/index.html: IsDir", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.writeFile(.{ .sub_path = "docs", .data = "" });
+        }
+    }.f, .want = "cannot write out/docs/quickstart/index.html: NotDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.writeFile(.{ .sub_path = "assets", .data = "" });
+        }
+    }.f, .want = "", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.writeFile(.{ .sub_path = "examples", .data = "" });
+        }
+    }.f, .want = "cannot write out/examples/examples/logo.svg: NotDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("examples/examples/logo.svg");
+        }
+    }.f, .want = "cannot copy examples/logo.svg to out/examples/examples/logo.svg: IsDir", .wrote = true },
+};
+
+test "a page or example file that cannot be read is failed before anything is written; a file that cannot be written, named" {
+    for (failures) |c| {
+        var r = try Run.init();
+        defer r.deinit();
+        try c.setup(&r);
+        const got = (try r.render()).failed;
+        if (c.want.len == 0) {
+            // The asset directory's name is the hash.
+            try t.expect(std.mem.startsWith(u8, got, "cannot write out/assets/"));
+            try t.expect(std.mem.endsWith(u8, got, "/site.css: NotDir"));
+        } else try t.expectEqualStrings(c.want, got);
+        // A file that cannot be read is found before any page is written.
+        if (!c.wrote) try t.expectError(error.FileNotFound, r.out.access("docs", .{}));
+    }
+}
+
+test "every allocation that fails on the way to a file that cannot be read or written is returned as OutOfMemory" {
+    // One tree per failure; what an earlier, failed run wrote into `out` is what a later run writes again before the failure.
+    for (failures) |c| {
+        var r = try Run.init();
+        defer r.deinit();
+        try c.setup(&r);
+        const src = try r.tree.readFileAlloc(r.arena.allocator(), "docs.toml", 1 << 20);
+        const s = (try site.load(r.arena.allocator(), "docs.toml", src)).site;
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (dist.write(failing.allocator(), s, r.tree, r.out, "out")) |got| {
+                try t.expect(!failing.has_induced_failure);
+                _ = got.failed;
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}
+
+test "every allocation that fails is returned as OutOfMemory" {
+    // A site of two pages, one of them linking to an example file, and one that refuses.
+    for ([_][]const u8{
+        "# Home\n\nSee [b](b.md) and [the file](../examples/site.toml).\n",
+        "# Home\n\n[x](/x)\n",
+        "Home\n",
+        "# Home\n\n<b style=\"x\">x</b>\n",
+    }) |home| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var tmp = t.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.makePath("docs");
+            try tmp.dir.makePath("examples");
+            try tmp.dir.writeFile(.{ .sub_path = "docs/index.md", .data = home });
+            try tmp.dir.writeFile(.{ .sub_path = "docs/b.md", .data = "# B\n" });
+            try tmp.dir.writeFile(.{ .sub_path = "examples/site.toml", .data = "x = 1\n" });
+            var out = try tmp.dir.makeOpenPath("out", .{});
+            defer out.close();
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            const s = (try site.load(arena.allocator(), "docs.toml", "schema = 1\nname = \"d\"\nsummary = \"D.\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
+                "home = \"docs/index.md\"\n[pages]\nroots = [\"docs\"]\n[examples]\nroots = [\"examples\"]\n[[section]]\nname = \"S\"\n" ++
+                "pages = [\"docs/index.md\", \"docs/b.md\"]\n")).site;
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (dist.write(failing.allocator(), s, tmp.dir, out, "out")) |_| {
+                try t.expect(!failing.has_induced_failure);
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}

@@ -1,0 +1,128 @@
+//! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, a docs.toml that is not
+//! TOML or that its schema refuses, and every allocation failing.
+
+const std = @import("std");
+const site = @import("site.zig");
+const t = std.testing;
+
+const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"Apache-2.0\"\nlang = \"en-GB\"\n";
+
+fn load(arena: *std.heap.ArenaAllocator, src: []const u8) !site.Loaded {
+    return site.load(arena.allocator(), "docs.toml", src);
+}
+
+test "the pages are the home page, then each section's in the order of docs.toml, each once" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try load(&arena, head ++
+        \\home = "docs/start.md"
+        \\[pages]
+        \\roots = ["docs"]
+        \\[examples]
+        \\roots = ["examples", "more/ex"]
+        \\[[section]]
+        \\name = "Use"
+        \\pages = ["docs/z.md", "docs/start.md", "docs/a/index.md"]
+        \\[[section]]
+        \\name = "Also"
+        \\pages = ["docs/b/README.md", "docs/a.b.md"]
+        \\
+    )).site;
+    try t.expectEqualStrings("demo", got.name);
+    try t.expectEqualStrings("en-GB", got.lang);
+    const want = [_][2][]const u8{
+        .{ "docs/start.md", "/" },
+        .{ "docs/z.md", "/docs/z/" },
+        .{ "docs/a/index.md", "/docs/a/" },
+        .{ "docs/b/README.md", "/docs/b/" },
+        .{ "docs/a.b.md", "/docs/a.b/" },
+    };
+    try t.expectEqual(want.len, got.links.pages.len);
+    for (want, got.links.pages) |w, p| {
+        try t.expectEqualStrings(w[0], p.path);
+        try t.expectEqualStrings(w[1], p.url);
+    }
+    try t.expectEqual(@as(usize, 2), got.sections.len);
+    try t.expectEqualStrings("Use", got.sections[0].name);
+    try t.expectEqualSlices(usize, &.{ 1, 0, 2 }, got.sections[0].pages);
+    try t.expectEqualStrings("Also", got.sections[1].name);
+    try t.expectEqualSlices(usize, &.{ 3, 4 }, got.sections[1].pages);
+    try t.expectEqual(@as(usize, 2), got.links.examples.len);
+    try t.expectEqualStrings("examples", got.links.examples[0]);
+    try t.expectEqualStrings("more/ex", got.links.examples[1]);
+}
+
+test "two pages at one URL are refused, page-url-twice, each pair once" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try load(&arena, head ++
+        \\home = "docs/start.md"
+        \\[pages]
+        \\roots = ["docs", "index.md"]
+        \\[[section]]
+        \\name = "Use"
+        \\pages = ["docs/x.md", "docs/x/index.md", "index.md", "docs/x/README.md"]
+        \\
+    )).refused;
+    try t.expectEqual(@as(usize, 4), got.len);
+    try t.expectEqualStrings("page-url-twice: docs/x.md and docs/x/index.md are both at /docs/x/", got[0]);
+    try t.expectEqualStrings("page-url-twice: docs/start.md and index.md are both at /", got[1]);
+    try t.expectEqualStrings("page-url-twice: docs/x.md and docs/x/README.md are both at /docs/x/", got[2]);
+    try t.expectEqualStrings("page-url-twice: docs/x/index.md and docs/x/README.md are both at /docs/x/", got[3]);
+}
+
+test "a docs.toml that is not TOML, or that its schema refuses, is unusable: the first fault" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings("docs.toml:2: not TOML: expected `=` after a key", (try load(&arena, "schema = 1\nname\n")).unusable);
+    try t.expectEqualStrings("docs.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)", (try load(&arena, head ++
+        \\[pages]
+        \\roots = ["docs"]
+        \\[[section]]
+        \\name = "Use"
+        \\pages = ["docs/a.md"]
+        \\
+    )).unusable);
+}
+
+test "urlOf, rawUrlOf and fileOf" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("/", try site.urlOf(a, "docs/h.md", "docs/h.md"));
+    try t.expectEqualStrings("/docs/x/", try site.urlOf(a, "docs/h.md", "docs/x.md"));
+    try t.expectEqualStrings("/docs/", try site.urlOf(a, "docs/h.md", "docs/index.md"));
+    try t.expectEqualStrings("/", try site.urlOf(a, "docs/h.md", "README.md"));
+    try t.expectEqualStrings("/x.txt/", try site.urlOf(a, "docs/h.md", "x.txt"));
+    try t.expectEqualStrings("/index.md", try site.rawUrlOf(a, "/"));
+    try t.expectEqualStrings("/docs/x.md", try site.rawUrlOf(a, "/docs/x/"));
+    try t.expectEqualStrings("index.html", try site.fileOf(a, "/"));
+    try t.expectEqualStrings("docs/x/index.html", try site.fileOf(a, "/docs/x/"));
+}
+
+test "every allocation that fails is returned as OutOfMemory" {
+    for ([_][]const u8{
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[examples]\nroots = [\"e\"]\n[[section]]\nname = \"S\"\npages = [\"d/h.md\", \"d/x.md\"]\n",
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/x.md\", \"d/x/index.md\"]\n",
+        head ++ "[pages]\nroots = [\"d\"]\n",
+        "name\n",
+    }) |src| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (site.load(failing.allocator(), "docs.toml", src)) |_| {
+                try t.expect(!failing.has_induced_failure);
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = 0 });
+    try t.expectError(error.OutOfMemory, site.urlOf(failing.allocator(), "h.md", "x.md"));
+    try t.expectError(error.OutOfMemory, site.urlOf(failing.allocator(), "h.md", "x/index.md"));
+    try t.expectError(error.OutOfMemory, site.rawUrlOf(failing.allocator(), "/x/"));
+    try t.expectError(error.OutOfMemory, site.fileOf(failing.allocator(), "/x/"));
+}

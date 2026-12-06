@@ -1,0 +1,26 @@
+# The fixture site of docsite's tests (src/fixture_test.zig and the tests that use it): twelve pages in three sections, each listed out of
+# the order of its name, so an order that is not docs.toml's shows. README.md says what each page holds.
+schema = 1
+name = "fixture"
+summary = "A site of twelve pages for the tests of docsite."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+
+[examples]
+roots = ["examples"]
+
+[[section]]
+name = "Start here"
+pages = ["docs/index.md", "docs/quickstart.md", "docs/install.md"]
+
+[[section]]
+name = "Guides"
+pages = ["docs/guide/index.md", "docs/guide/links.md", "docs/guide/examples.md", "docs/guide/blocks.md", "docs/guide/diagrams.md"]
+
+[[section]]
+name = "Look up"
+pages = ["docs/reference/flags.md", "docs/reference/codes.md", "docs/reference/output.md", "docs/faq.md"]

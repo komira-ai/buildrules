@@ -29,8 +29,8 @@
 //! argument (only ever passed with the icon, where it has no effect).
 //!
 //! `theme`, `contrast` and `belowContrast`: the colour pairs a diagram's classes are to be drawn with, copied by hand from the tierstore
-//! site's style sheet, and the 4.5:1 check they are held to. docsite writes no style sheet yet; the one it writes is to take its diagram
-//! colours from `theme`.
+//! site's style sheet, and the 4.5:1 check they are held to. docsite's own style sheet, assets/site.css, draws the diagrams with these
+//! colours (layout_test.zig holds each of them to it).
 //!
 //! Pure: no I/O, no clock, no map; the same text gives the same bytes. Numbers are written as JavaScript's `String(Math.round(n * 10) / 10)`
 //! writes them, and the length of an arrow is V8's `Math.hypot`, so the bytes equal the TypeScript's.

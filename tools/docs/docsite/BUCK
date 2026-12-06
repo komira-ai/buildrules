@@ -1,8 +1,12 @@
-# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verb `render`: a Markdown page as
-# the HTML of its body, by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark), with every
-# GFM extension and footnotes on, raw HTML passed through, an id on each heading by GitHub's rule (src/render.zig, src/slug.zig), and each
-# ```diagram block drawn as an inline SVG (src/diagram.zig). And the highlighter of code blocks, highlight/ (highlight/highlight.zig), with
-# the colours of its spans in highlight/theme/, which no verb calls yet.
+# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verb `render`: the site a
+# docs.toml describes (src/site.zig, read through docblocks' schema), written into a directory (src/dist.zig): each page as an HTML document
+# (src/layout.zig) with the navigation of the sections of docs.toml, its H1 as its title and a link to its raw twin, its body by cmark-gfm
+# (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark) with every GFM extension and footnotes on, raw
+# HTML passed through, an id on each heading by GitHub's rule (src/render.zig, src/slug.zig), each ```diagram block drawn as an inline SVG
+# (src/diagram.zig), each link to a page or an example file made its URL on the site (src/links.zig), and nothing the
+# Content-Security-Policy would block (src/csp.zig); the hand-written style sheets (assets/) under the hash of their bytes; and the example
+# files the pages link to. And the highlighter of code blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in
+# highlight/theme/, which no verb calls yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
@@ -12,9 +16,31 @@ _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
     "src/cli.zig",
+    "src/csp.zig",
     "src/diagram.zig",
+    "src/dist.zig",
+    "src/layout.zig",
+    "src/links.zig",
+    "src/render.zig",
+    "src/site.zig",
+    "src/slug.zig",
+]
+
+# What render.zig imports beside it.
+_RENDER = [
+    "src/diagram.zig",
+    "src/layout.zig",
+    "src/links.zig",
     "src/render.zig",
     "src/slug.zig",
+]
+
+# The modules a compile of cli.zig imports: cmark-gfm, the style sheets, docs.toml's parser and its schema.
+_DEPS = [
+    ":assets",
+    ":cmark",
+    "//engine/toml:toml",
+    "//tools/docs/docblocks:docs_schema",
 ]
 
 # The highlighter: the HTML of a code block (highlight.zig), the scanner every tokenizer is written with (scan.zig), a tokenizer for each
@@ -46,6 +72,26 @@ _PAGES = glob(["src/testdata/pages/*"])
 # The tierstore site's three diagrams and one of every way an arrow goes, each with the HTML written by hand from the TypeScript's output
 # (src/testdata/diagrams/README.md).
 _DIAGRAMS = glob(["src/testdata/diagrams/*"])
+
+# The fixture site of twelve pages (src/testdata/site/README.md) and the helper that writes it into a scratch directory.
+_SITE = ["src/fixture_test.zig"] + glob(["src/testdata/site/**/*"])
+
+# The style sheets of the site, written by hand, and their hash: what every page links to under /assets/<hash>/.
+zig_module(
+    name = "assets",
+    src = "assets/assets.zig",
+    imports = ["assets/site.css", "assets/theme.css"],
+    unit_tests = [":assets_unit"],
+)
+
+# The files, in the order of their names, and asset_hash_follows_asset_bytes.
+zig_test(
+    name = "assets_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "assets/assets_test.zig",
+    imports = ["assets/assets.zig", "assets/site.css", "assets/theme.css"],
+    zig = _ZIG,
+)
 
 # cmark-gfm's C interface, declared by hand, and the static archive it is the interface of: whatever imports the module links the archive.
 zig_module(
@@ -84,24 +130,81 @@ zig_test(
 )
 
 # html_equals_cmark_gfm_for_12_pages, heading_ids_repeat_suffix, raw_html_comment_passthrough, the text of a heading, the extensions
-# attached, a diagram block drawn where it was, diagram_text_for_raw_twin, a diagram refusing the page, and every allocation failing.
+# attached, a diagram block drawn where it was, diagram_text_for_raw_twin, a diagram refusing the page, the title, each link given the
+# site and link-escape at its line, ignore_reason_shown, and every allocation failing.
 zig_test(
     name = "render_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/render_test.zig",
-    imports = ["src/diagram.zig", "src/render.zig", "src/slug.zig"] + _DIAGRAMS + _PAGES,
+    imports = _RENDER + _DIAGRAMS + _PAGES,
     deps = [":cmark"],
     zig = _ZIG,
 )
 
-# The flag grammar and its refusals, the page written, the tree named from --docs, the files that cannot be read or written, a diagram
-# refusing the page (exit 1), and every allocation failing on every path.
+# Where each kind of link goes on the site, every link-escape with its reason, and every allocation failing.
+zig_test(
+    name = "links_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/links_test.zig",
+    imports = ["src/links.zig"],
+    zig = _ZIG,
+)
+
+# The pages of docs.toml and their order, the URL, raw twin and file of each, page-url-twice, a docs.toml that is not TOML or fails its
+# schema, and every allocation failing.
+zig_test(
+    name = "site_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/site_test.zig",
+    imports = ["src/links.zig", "src/site.zig"],
+    deps = [
+        "//engine/toml:toml",
+        "//tools/docs/docblocks:docs_schema",
+    ],
+    zig = _ZIG,
+)
+
+# layout_equals_hand_written_page (src/testdata/layout/README.md), the policy of 'self' only, escaping, the colours of the diagrams in
+# site.css, and every allocation failing.
+zig_test(
+    name = "layout_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/layout_test.zig",
+    imports = ["src/diagram.zig", "src/layout.zig"] + glob(["src/testdata/layout/*"]),
+    deps = [":assets"],
+    zig = _ZIG,
+)
+
+# Each thing the Content-Security-Policy blocks, found with its name and line, and what only looks like it, not.
+zig_test(
+    name = "csp_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/csp_test.zig",
+    imports = ["src/csp.zig"],
+    zig = _ZIG,
+)
+
+# On the fixture site: the files written, nav_order_is_manifest_order, title_is_h1, alternate_link_present_for_each_page, the links,
+# example_link_rewritten, the note of a block not run, no_inline_script_or_style_in_output, link_escape_refused and each other refusal
+# writing nothing, each file that cannot be read or written, and every allocation failing.
+zig_test(
+    name = "dist_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/dist_test.zig",
+    imports = _SRCS + _SITE,
+    deps = _DEPS,
+    zig = _ZIG,
+)
+
+# The flag grammar and its refusals, the site written, the tree named from --docs, a docs.toml that cannot be read, is not TOML or fails
+# its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), and every allocation failing on
+# every path.
 zig_test(
     name = "cli_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/cli_test.zig",
-    imports = _SRCS,
-    deps = [":cmark"],
+    imports = _SRCS + _SITE,
+    deps = _DEPS,
     zig = _ZIG,
 )
 
@@ -111,7 +214,7 @@ zig_test(
     name = "fences_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/fences_cmark_test.zig",
-    imports = ["src/diagram.zig", "src/render.zig", "src/slug.zig"] + _PAGES,
+    imports = _RENDER + _PAGES,
     deps = [
         ":cmark",
         "//tools/docs/docblocks:fence",
@@ -166,26 +269,33 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "src/main.zig",
     imports = _SRCS,
-    deps = [":cmark"],
+    deps = _DEPS,
     zig = _ZIG,
     unit_tests = [
+        ":assets_unit",
         ":cli_unit",
         ":cmark_unit",
+        ":csp_unit",
         ":diagram_unit",
+        ":dist_unit",
         ":fences_unit",
+        ":layout_unit",
+        ":links_unit",
         ":render_unit",
+        ":site_unit",
         ":slug_unit",
         "buildrules//rules/pins:zig_next_version",
     ],
     visibility = ["PUBLIC"],
 )
 
-# The built program end to end: render_is_order_independent, render_is_path_independent, and exit 2 for an unknown verb and a page it
-# cannot read.
+# The built program end to end: site_of_12_pages_identical_in_two_runs_and_at_two_paths, render_is_order_independent, exit 2 for an
+# unknown verb and exit 1 for a refused site.
 zig_test(
     name = "docsite_driver",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main_test.zig",
+    imports = _SITE,
     exec_tools = {"DOCSITE": ":docsite"},
     zig = _ZIG,
     visibility = ["//ci:"],
@@ -196,17 +306,23 @@ zig_test(
 # declarations only.
 zig_coverage(
     test_targets = [
+        ":assets_unit",
         ":cli_unit",
         ":cmark_unit",
+        ":csp_unit",
         ":diagram_unit",
+        ":dist_unit",
         ":fences_unit",
         ":hl_contrast_unit",
         ":hl_highlight_unit",
         ":hl_scan_unit",
+        ":layout_unit",
+        ":links_unit",
         ":render_unit",
+        ":site_unit",
         ":slug_unit",
     ] + [":hl_" + l + "_unit" for l in _HL_LANGS],
-    expect = ["tools/docs/docsite/" + f for f in _SRCS + _HL_SRCS],
+    expect = ["tools/docs/docsite/" + f for f in _SRCS + _HL_SRCS + ["assets/assets.zig"]],
 )
 
 scrub_files()
