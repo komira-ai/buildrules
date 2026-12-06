@@ -59,15 +59,14 @@ fn checkGraphs(a: Allocator, work: std.fs.Dir, cell: []const u8, p: Platform, me
             continue;
         }
         var for_target: usize = 0;
-        for (g.doc.object.get("units").?.array.items) |u| {
+        const other: ?[]const u8 = for (g.doc.object.get("units").?.array.items) |u| {
             const plat = str(u.object.get("platform")) orelse continue;
-            if (!std.mem.eql(u8, plat, p.triple)) {
-                try out.print(a, "{s} {s} {s} {s}: a unit for {s} in the graph for {s}\n", .{ cell, p.name, m, v, plat, p.triple });
-                break;
-            }
+            if (!std.mem.eql(u8, plat, p.triple)) break plat;
             for_target += 1;
-        }
-        if (for_target == 0) try out.print(a, "{s} {s} {s} {s}: no unit is built for {s}\n", .{ cell, p.name, m, v, p.triple });
+        } else null;
+        if (other) |plat| {
+            try out.print(a, "{s} {s} {s} {s}: a unit for {s} in the graph for {s}\n", .{ cell, p.name, m, v, plat, p.triple });
+        } else if (for_target == 0) try out.print(a, "{s} {s} {s} {s}: no unit is built for {s}\n", .{ cell, p.name, m, v, p.triple });
     };
 }
 

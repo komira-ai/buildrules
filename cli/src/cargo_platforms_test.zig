@@ -152,21 +152,21 @@ const Env = struct {
     fn unit(e: *Env, kind: []const u8, name: []const u8, file: []const u8, platform: []const u8, mode: []const u8, deps: []const u8) ![]const u8 {
         const ctypes = if (std.mem.eql(u8, kind, "lib")) "lib" else "bin";
         return std.fmt.allocPrint(e.a(), "{{\"pkg_id\":\"path+file://{s}/crates/app#0.1.0\",\"target\":{{\"kind\":[\"{s}\"],\"crate_types\":[\"{s}\"],\"name\":\"{s}\"," ++
-            "\"src_path\":\"{s}/crates/app/{s}\",\"edition\":\"2021\",\"doctest\":false,\"test\":false}},\"profile\":" ++ profile_dev ++ ",\"platform\":{s}," ++
-            "\"mode\":\"{s}\",\"features\":[],\"dependencies\":{s}}}", .{ e.root, kind, ctypes, name, e.root, file, platform, mode, deps });
+            "\"src_path\":\"{s}/crates/app/{s}\",\"edition\":\"2021\",\"doctest\":false,\"test\":false}},\"profile\":{s},\"platform\":{s}," ++
+            "\"mode\":\"{s}\",\"features\":[],\"dependencies\":{s}}}", .{ e.root, kind, ctypes, name, e.root, file, profile_dev, platform, mode, deps });
     }
 
     /// What `cargo build -p app --target triple --unit-graph` prints for app: the build script compiled for the host, its run and the
     /// library for the target.
     fn graph(e: *Env, triple: []const u8) ![]const u8 {
         const plat = try std.fmt.allocPrint(e.a(), "\"{s}\"", .{triple});
-        const edge = "[{\"index\":{d},\"extern_crate_name\":\"build_script_build\",\"public\":false,\"noprelude\":false}]";
-        const units = [_][]const u8{
+        const edge = "[{{\"index\":{d},\"extern_crate_name\":\"build_script_build\",\"public\":false,\"noprelude\":false}}]";
+        const graph_units = [_][]const u8{
             try e.unit("custom-build", "build-script-build", "build.rs", "null", "build", "[]"),
             try e.unit("custom-build", "build-script-build", "build.rs", plat, "run-custom-build", try std.fmt.allocPrint(e.a(), edge, .{0})),
             try e.unit("lib", "app", "src/lib.rs", plat, "build", try std.fmt.allocPrint(e.a(), edge, .{1})),
         };
-        return std.fmt.allocPrint(e.a(), "{{\"version\":1,\"units\":[{s}],\"roots\":[2]}}", .{try std.mem.join(e.a(), ",", &units)});
+        return std.fmt.allocPrint(e.a(), "{{\"version\":1,\"units\":[{s}],\"roots\":[2]}}", .{try std.mem.join(e.a(), ",", &graph_units)});
     }
 
     /// units.json of app's graph made for `target`, by `cargo units --host host --target target`, parsed.
@@ -243,6 +243,13 @@ test "platforms: a graph made for another target than --target is refused naming
         try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "buildrules: unitgen: hello 0.1.0: the graph hello:build has a unit for {s}, and the target is {s}: make the graphs with `cargo graph --target {s}`\n", .{ arm64_linux, want, want }), r.err);
         try t.expect(!h.has("units.json"));
     }
+    // a platform that is not a triple at all
+    const odd = try graphsFor(h, p, "odd", "x");
+    try h.put("graphs_odd/hello.build.json", try std.mem.replaceOwned(u8, h.a(), h.read("graphs_odd/hello.build.json"), "\"platform\":\"x\"", "\"platform\":7"));
+    const r = h.run(&.{ "cargo", "units", "--graphs", odd, "--shape", p.shape, "--pins", p.pins, "--out", "units.json" });
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings("buildrules: unitgen: hello 0.1.0: the graph hello:build has a unit for a platform that is not a triple, and the target is x86_64-unknown-linux-gnu: make the graphs with `cargo graph --target x86_64-unknown-linux-gnu`\n", r.err);
+    try t.expect(!h.has("units.json"));
 }
 
 test "platforms: --host and --target without a value are usage errors (exit 2), and nothing is written" {
