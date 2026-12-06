@@ -597,8 +597,9 @@ def cargo_workspace(path = ".", table = None, members = None):
 
     `members`: the entries of Cargo.toml's [workspace] members, each a member's directory. Given, the package also has the targets that make
     the units in the build (units.bzl): `:cargo_shape`, `:cargo_sources`, `:graph_<member>_<verb>` and `:units`, which refuses members that
-    are not Cargo.toml's. `:rust_analyzer_inputs` then carries `:units`, which `buildrules rust-project develop` reads in place of the table;
-    the members' targets still read the table.
+    are not Cargo.toml's; and, when the root has the table, `:units_check`, red unless units.json has the table's unit ids and bodies and its
+    roots per member and verb, naming each difference. `:rust_analyzer_inputs` then carries `:units`, which `buildrules rust-project develop`
+    reads in place of the table; the members' targets still read the table.
     """
     if table == None:
         fail("cargo_workspace: `table` is required")

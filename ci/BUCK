@@ -554,6 +554,8 @@ group(name = "crates", deps = [
     "crates//:sync_check",
     "crates//:sync",
     "crates//:sync_patch",
+    # units.json, made in the build from Cargo.lock and the manifests, holds the same unit ids and bodies and the same roots as the committed table.
+    "crates//:units_check",
     "crates//:debug",
     "crates//:release",
     "crates//:lint",
@@ -637,6 +639,8 @@ group(name = "gitcrates", deps = [
     "gitcrates//:sync_check",
     "gitcrates//:sync",
     "gitcrates//:sync_patch",
+    # units.json, made in the build from Cargo.lock and the manifests, holds the same unit ids and bodies and the same roots as the committed table.
+    "gitcrates//:units_check",
     "gitcrates//:stale_patch",
     "gitcrates//:debug",
     "gitcrates//:release",
@@ -1266,6 +1270,7 @@ group(name = "floors", deps = [
     "//rules/rust:coverage_cargo_shape_floor",
     "//rules/rust:coverage_crate_patch_floor",
     "//rules/rust:coverage_sync_patch_floor",
+    "//rules/rust:coverage_units_check_floor",
     "//rules/toolbox:coverage_floor",
     "//rules/blackbox:coverage_floor",
     "//starlark/cmd:coverage_floor",
