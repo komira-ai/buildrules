@@ -20,8 +20,8 @@ pub const usage =
     \\
 ;
 
-/// What a stale table is fixed with, in the workspace root.
-pub const fix = "a stale table is written again by `buck2 build //:sync --out .`";
+/// What a stale table is fixed with, in the workspace root (a difference can also be the generator's, which this does not fix).
+pub const fix = "if the table is stale, `buck2 build //:sync --out .` writes it again";
 
 pub const Args = struct { units: []const u8, table: []const u8, out: []const u8 };
 
@@ -74,6 +74,11 @@ pub fn compare(a: Allocator, want_units: Value, want_members: Value, got_units: 
             try out.append(a, try std.fmt.allocPrint(a, "member {s}: in units.json, not in the table", .{m}));
             continue;
         }
+        if (w.? != .object and g.? != .object) {
+            // neither has verbs to compare: the two values themselves
+            if (!val.eql(w.?, g.?)) try out.append(a, try std.fmt.allocPrint(a, "member {s}: the records differ", .{m}));
+            continue;
+        }
         for (try keysOf(a, w.?, g.?)) |verb| {
             const wv = val.get(w.?, verb);
             const gv = val.get(g.?, verb);
@@ -81,6 +86,8 @@ pub fn compare(a: Allocator, want_units: Value, want_members: Value, got_units: 
                 try out.append(a, try std.fmt.allocPrint(a, "member {s} {s}: in the table, not in units.json", .{ m, verb }));
             } else if (wv == null) {
                 try out.append(a, try std.fmt.allocPrint(a, "member {s} {s}: in units.json, not in the table", .{ m, verb }));
+            } else if (wv.? != .object and gv.? != .object) {
+                if (!val.eql(wv.?, gv.?)) try out.append(a, try std.fmt.allocPrint(a, "member {s} {s}: the records differ", .{ m, verb }));
             } else {
                 const wr = rootsOf(wv.?);
                 const gr = rootsOf(gv.?);

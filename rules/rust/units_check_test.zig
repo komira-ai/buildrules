@@ -217,18 +217,38 @@ test "each kind of difference alone is refused with one line naming the unit id,
         .{ .units = units_json, .table = try edit(a, table, "\"roots\": [\"hello-0.1.0:aaaaaaaaaa\"]", "\"roots\": []"), .line = "member hello build: the roots differ: the table has [], units.json has [\"hello-0.1.0:aaaaaaaaaa\"]" },
         // a record with no roots in the table
         .{ .units = units_json, .table = try edit(a, table, "\"roots\": [\"hello-0.1.0:aaaaaaaaaa\"],", ""), .line = "member hello build: the roots differ: the table has null, units.json has [\"hello-0.1.0:aaaaaaaaaa\"]" },
-        // a body that is not a dict in the table, and one in units.json
-        .{ .units = units_json, .table = try edit(a, table, "\"hello-0.1.0:aaaaaaaaaa\": {\n        \"crate\": \"hello\",\n        \"mode\": \"build\",", "\"hello-0.1.0:aaaaaaaaaa\": None,\n    \"x\": {\n        \"crate\": \"hello\",\n        \"mode\": \"build\","), .line = "" },
+        // a body that is not a dict in units.json
         .{ .units = try edit(a, units_json, unit_c, "    \"hello-0.1.0:cccccccccc\": [\"refused\"]\n"), .table = table, .line = "unit hello-0.1.0:cccccccccc: the bodies differ" },
     };
     for (cases) |c| {
-        if (c.line.len == 0) {
-            // the None body differs, and the dict it was moved to is a unit units.json does not have
-            try expectRefused(a, c.units, c.table, differences(&.{ "unit hello-0.1.0:aaaaaaaaaa: the bodies differ", "unit x: in the table, not in units.json" }));
-            continue;
-        }
         try expectRefused(a, c.units, c.table, try differencesOf(a, &.{c.line}));
     }
+}
+
+test "a body that is not a dict in the table differs with no field to name" {
+    var ar = Arena.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    // the table's body of aaaaaaaaaa is None; the dict that was its body is moved under the id x, which units.json does not have
+    const tbl = try edit(a, table, "\"hello-0.1.0:aaaaaaaaaa\": {\n        \"crate\": \"hello\",\n        \"mode\": \"build\",", "\"hello-0.1.0:aaaaaaaaaa\": None,\n    \"x\": {\n        \"crate\": \"hello\",\n        \"mode\": \"build\",");
+    try expectRefused(a, units_json, tbl, differences(&.{ "unit hello-0.1.0:aaaaaaaaaa: the bodies differ", "unit x: in the table, not in units.json" }));
+}
+
+test "a member, or a verb's record, that is not a dict on both sides is compared as a value: named when the two differ, passed when equal" {
+    var ar = Arena.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const json_member = try edit(a, units_json, "    \"hello\": {\n      \"build\"", "    \"odd\": 2,\n    \"hello\": {\n      \"build\"");
+    try expectRefused(a, json_member, try edit(a, table, "MEMBERS = {\n", "MEMBERS = {\n    \"odd\": 1,\n"), differences(&.{"member odd: the records differ"}));
+    const json_verb = try edit(a, units_json, "      \"build\": {", "      \"odd\": [2],\n      \"build\": {");
+    const tbl_verb = try edit(a, table, "        \"build\": {\n", "        \"odd\": [1],\n        \"build\": {\n");
+    try expectRefused(a, json_verb, tbl_verb, differences(&.{"member hello odd: the records differ"}));
+    // the same values on both sides: no difference
+    const same = try runWith(a, json_member, try edit(a, table, "MEMBERS = {\n", "MEMBERS = {\n    \"odd\": 2,\n"), &argv_ok);
+    try t.expectEqual(@as(u8, 0), same.code);
+    const same_verb = try runWith(a, json_verb, try edit(a, table, "        \"build\": {\n", "        \"odd\": [2],\n        \"build\": {\n"), &argv_ok);
+    try t.expectEqual(@as(u8, 0), same_verb.code);
+    try t.expectEqualStrings("units.json is the table: 3 unit(s), 2 member(s)\n", same.out.?);
 }
 
 test "a member that is not a dict on one side has no verbs: each verb of the other side is named" {
