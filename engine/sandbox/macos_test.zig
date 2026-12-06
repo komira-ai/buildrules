@@ -27,9 +27,9 @@ fn base() spec.Spec {
 }
 
 /// The calls of the runner before the fork: realpath and mode of each input, mkdir and realpath of the directory, getuid, four mkdir,
-/// the mkdir of /bin and two clonefile, the symlink of the outputs, the open of /dev/null, three pipes each made close-on-exec, the
+/// the mkdir of the canary, the mkdir of /bin and two clonefile, the symlink of the outputs, the open of /dev/null, three pipes each made close-on-exec, the
 /// kqueue and the kevent that watches the pipes.
-const fork_index = 27;
+const fork_index = 28;
 
 fn newFake() Fake {
     return .{ .gpa = t.allocator, .tree = &tree };
@@ -94,6 +94,7 @@ test "macos: a run returns the command's exit code, stdout and stderr in order, 
         \\/w/sb/out
         \\/w/sb/out/.home
         \\/w/sb/out/.tmp
+        \\/w/sb/canary
         \\/w/sb/root/bin
         \\/w/tool -> /w/sb/root/bin/tool
         \\/w/src -> /w/sb/root/src
@@ -127,21 +128,22 @@ test "macos: a command a signal ended is signaled with its number" {
     try t.expectEqual(spec.Status{ .signaled = 9 }, r.status);
 }
 
-test "macos: when the child ends every live process under the run's profile is killed, read after read until none is left" {
+test "macos: when the child ends every live process under the run's profile is stopped, then killed, read after read until none is left" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var f = newFake();
     defer f.deinit();
     // 10, 13 and 14 are under the run's profile, 13 has ended and 14 is gone; 11 is under an open profile, 12 under a closed one, 1
     // under none, and 0 is no process. 15 is a child 10 made before it was killed, found by the second read.
-    f.pid_lists = &.{ &.{ 1, 0, 10, 11, 12, 13, 14 }, &.{ 10, 15 }, &.{} };
+    f.pid_lists = &.{ &.{ 1, 0, 10, 11, 12, 13, 14 }, &.{ 10, 15 } };
     f.profiles = &.{ .{ 10, .ours }, .{ 11, .open }, .{ 12, .closed }, .{ 13, .ours }, .{ 14, .ours }, .{ 15, .ours } };
     f.zombies = &.{13};
     f.vanished = &.{14};
     const r = (try success(runOn(arena.allocator(), &f, base())));
     try t.expectEqual(spec.Status{ .exited = 0 }, r.status);
-    try t.expectEqualSlices([2]usize, &.{ .{ 10, m.SIGKILL }, .{ 15, m.SIGKILL } }, f.killed.items);
-    try t.expectEqual(@as(usize, 3), f.count(.list_pids));
+    // Stopped, list after list until none is running; then killed, until none is left.
+    try t.expectEqualSlices([2]usize, &.{ .{ 10, m.SIGSTOP }, .{ 15, m.SIGSTOP }, .{ 10, m.SIGKILL }, .{ 15, m.SIGKILL } }, f.killed.items);
+    try t.expectEqual(@as(usize, 5), f.count(.list_pids));
 }
 
 test "macos: when the timeout passes the child is killed, then every process of the sandbox, once, and the status is timed_out" {
@@ -154,12 +156,12 @@ test "macos: when the timeout passes the child is killed, then every process of 
     // The deadline is read at 0; the first wait at 5 times out; at 10 the deadline has passed.
     f.clock = &.{ 0, 5, 10 };
     f.polls = &.{0};
-    f.pid_lists = &.{ &.{20}, &.{} };
+    f.pid_lists = &.{&.{20}};
     f.profiles = &.{.{ 20, .ours }};
     f.wait_status = 9;
     const r = (try success(runOn(arena.allocator(), &f, s)));
     try t.expectEqual(spec.Status.timed_out, r.status);
-    try t.expectEqualSlices([2]usize, &.{ .{ 4242, m.SIGKILL }, .{ 20, m.SIGKILL } }, f.killed.items);
+    try t.expectEqualSlices([2]usize, &.{ .{ 4242, m.SIGKILL }, .{ 20, m.SIGSTOP }, .{ 20, m.SIGKILL } }, f.killed.items);
     try t.expectEqual(@as(usize, 0), f.open.items.len);
 }
 
@@ -190,9 +192,9 @@ test "macos: a timeout whose deadline is past the clock's range is no timeout" {
     try t.expectEqual(@as(usize, 1), f.clocked);
 }
 
-test "macos: an interrupted wait, read of a log or read of the report is made again" {
-    // The first wait is the third kevent; one round reads stdout, stderr and the report in turn: reads 0, 1 and 2.
-    for ([_]struct { sys.MacFn, usize }{ .{ .kevent, 2 }, .{ .read, 0 }, .{ .read, 1 }, .{ .read, 2 } }) |c| {
+test "macos: an interrupted wait, read of a log, read of the report or reap is made again" {
+    // The first wait is the third kevent; one round reads stdout, stderr and the report in turn: reads 0, 1 and 2; then the reap.
+    for ([_]struct { sys.MacFn, usize }{ .{ .kevent, 2 }, .{ .read, 0 }, .{ .read, 1 }, .{ .read, 2 }, .{ .waitpid, 0 } }) |c| {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
         var f = newFake();
@@ -213,11 +215,11 @@ test "macos: a child that has ended before its end is watched is reaped, and the
     defer f.deinit();
     f.watch_rc = m.err(.SRCH);
     f.stdout = &.{"late"};
-    f.pid_lists = &.{ &.{30}, &.{} };
+    f.pid_lists = &.{&.{30}};
     f.profiles = &.{.{ 30, .ours }};
     const r = (try success(runOn(arena.allocator(), &f, base())));
     try t.expectEqualStrings("late", r.stdout);
-    try t.expectEqualSlices([2]usize, &.{.{ 30, m.SIGKILL }}, f.killed.items);
+    try t.expectEqualSlices([2]usize, &.{ .{ 30, m.SIGSTOP }, .{ 30, m.SIGKILL } }, f.killed.items);
     try t.expectEqual(@as(usize, 1), f.count(.waitpid));
 }
 
@@ -312,6 +314,7 @@ test "macos: each call of the runner before the fork that fails is named, and le
         .{ error.RunFailed, .{ .call = .{ .what = .make_out, .errno = io() } } },
         .{ error.RunFailed, .{ .call = .{ .what = .make_home, .errno = io() } } },
         .{ error.RunFailed, .{ .call = .{ .what = .make_tmp, .errno = io() } } },
+        .{ error.RunFailed, .{ .call = .{ .what = .make_canary, .errno = io() } } },
         .{ error.RunFailed, .{ .call = .{ .what = .make_parent, .index = 0, .errno = io() } } },
         .{ error.InputUnusable, .{ .input = .{ .index = 0, .errno = io() } } },
         .{ error.InputUnusable, .{ .input = .{ .index = 1, .errno = io() } } },
@@ -359,7 +362,7 @@ test "macos: a directory above an input or the outputs link that cannot be made 
     var g = newFake();
     defer g.deinit();
     g.fail_fn = .mkdir;
-    g.fail_nth = 8;
+    g.fail_nth = 9;
     const o = runOn(arena.allocator(), &g, s);
     try expectFailure(error.RunFailed, o);
     try t.expectEqual(sandbox.Diagnostic{ .call = .{ .what = .make_parent, .index = 3, .errno = io() } }, o.diag);
@@ -560,8 +563,8 @@ test "macos: a descriptor list that fills its buffer is refused, not read in par
 test "macos: a descriptor already at its place has its close-on-exec flag cleared instead of a dup2" {
     var f = newFake();
     defer f.deinit();
-    // Call 15 is the open of /dev/null: it answers 0, which is stdin's place.
-    f.answer_at = 15;
+    // Call 16 is the open of /dev/null: it answers 0, which is stdin's place.
+    f.answer_at = 16;
     f.answer_rc = 0;
     try runChild(&f, base());
     try t.expectEqualSlices(i32, &.{0}, f.kept.items);

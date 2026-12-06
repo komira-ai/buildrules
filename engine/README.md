@@ -85,13 +85,13 @@ builds to it): a directory of that name, or the files `farm.zig` and `farm_*.zig
 `//ci:engine_names_check` (`ci/engine_names_check.zig`, which holds the list of words) reads every file of `engine/` and fails with the file
 and the line of each word it finds outside those two directories.
 
-**Files are read through `tree`.** The engine reads a file of a repository only through a `Tree` (`engine/tree`): a directory, a tree
-in memory, or a recording of what was read, listed and stat-ed, which is the file part of what a stored result depends on. No Zig
-file under `engine/` names the parts of the standard library that reach the operating system's files (a member `fs`, `posix` or `os`
-of `std`, or `std.c`), except three exact files and the tests, which read their data from disk: `engine/tree/dir_tree.zig`, the tree
-that is a directory; `engine/sandbox/os.zig`, the sandbox's one seam to the system (Linux's kernel, macOS's libSystem), through which
-every other file of the sandbox makes its system calls; and `engine/sandbox/fixture/escape.zig`, the program the sandbox's tests run
-inside the sandbox to probe the kernel. A new file beside them is still ruled.
+**Files are read through `tree`.** The engine reads a file of a repository only through a `Tree` (`engine/tree`): a directory, a tree in
+memory, or a recording of what was read, listed and stat-ed, which is the file part of what a stored result depends on. No Zig file under
+`engine/` names the parts of the standard library that reach the operating system's files (a member `fs`, `posix` or `os` of `std`, or
+`std.c`), except three exact files and the tests, which read their data from disk: `engine/tree/dir_tree.zig`, the tree that is a
+directory; `engine/sandbox/os.zig`, the sandbox's one seam to the system (Linux's kernel, macOS's libSystem), through which every other file
+of the sandbox makes its system calls; and `engine/sandbox/fixture/escape.zig`, the program the sandbox's tests run inside the sandbox to probe the kernel. A new file
+beside them is still ruled.
 `//ci:engine_names_check` names the file and the line of each.
 
 ## Running a module's tests

@@ -344,9 +344,10 @@ pub const mac = struct {
 
     pub const Timespec = extern struct { sec: i64 = 0, nsec: i64 = 0 };
 
-    /// `struct proc_bsdinfo` (sys/proc_info.h), of which the sandbox reads `pbi_status` (at byte 4): `SZOMB` is a process that has ended
-    /// and is not reaped yet.
+    /// `struct proc_bsdinfo` (sys/proc_info.h), of which the sandbox reads `pbi_status` (at byte 4): `SSTOP` is a process stopped by a
+    /// signal, `SZOMB` one that has ended and is not reaped yet.
     pub const proc_info_len = 136;
+    pub const SSTOP: u32 = 4;
     pub const SZOMB: u32 = 5;
     /// The size of one `struct proc_fdinfo` (`proc_fd` i32, then `proc_fdtype` u32).
     pub const fd_info_len = 8;
@@ -492,7 +493,8 @@ pub const mac = struct {
     }
 
     pub fn kevent(m: Mac, kq: i32, changes: []const Kevent, events: []Kevent, timeout: ?*const Timespec) isize {
-        return c(m, .kevent, .{ i(kq), p(changes.ptr), changes.len, p(events.ptr), events.len, if (timeout) |t| p(t) else 0 });
+        // An empty list is passed as a null pointer: the pointer of an empty slice is not a valid address.
+        return c(m, .kevent, .{ i(kq), if (changes.len == 0) 0 else p(changes.ptr), changes.len, if (events.len == 0) 0 else p(events.ptr), events.len, if (timeout) |t| p(t) else 0 });
     }
 
     pub fn waitpid(m: Mac, pid: i32, status: *u32) isize {
@@ -588,7 +590,7 @@ const libsystem = struct {
     extern "c" fn execve(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8) c_int;
     extern "c" fn _exit(code: c_int) noreturn;
     extern "c" fn kqueue() c_int;
-    extern "c" fn kevent(kq: c_int, changes: [*]const mac.Kevent, n_changes: c_int, events: [*]mac.Kevent, n_events: c_int, timeout: ?*const mac.Timespec) c_int;
+    extern "c" fn kevent(kq: c_int, changes: ?[*]const mac.Kevent, n_changes: c_int, events: ?[*]mac.Kevent, n_events: c_int, timeout: ?*const mac.Timespec) c_int;
     extern "c" fn waitpid(pid: c_int, status: *c_int, options: c_int) c_int;
     extern "c" fn kill(pid: c_int, sig: c_int) c_int;
     extern "c" fn clock_gettime(clock: c_int, out: *mac.Timespec) c_int;

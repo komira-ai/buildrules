@@ -8,8 +8,8 @@
 //! `<dir>/out` (`dir` here is the real path of `spec.dir`), copies each input to `<root><path>` with clonefile (copy on write: no data is
 //! copied, and the copy is not the source, so nothing the command does reaches a source), and makes `<root><out_path>` a symbolic link to
 //! `<dir>/out`. The profile (`profile`) denies everything, then allows reading and executing below `root`; reading, writing and executing
-//! below `out`; what every program needs to start (reading the system's libraries and the dyld cache, the metadata of `/` and of each
-//! directory down to `dir`, sysctls); reading /dev/null, /dev/zero, /dev/random and /dev/urandom and writing the first two; forking, and
+//! below `out`; what every program needs to start (reading the system's libraries and the dyld cache, the names in `/`, the metadata of
+//! `/` and of each directory down to `dir`, sysctls); reading /dev/null, /dev/zero, /dev/random and /dev/urandom and writing the first two; forking, and
 //! signalling the processes of its own sandbox. It ends with denies of the network and of making a set-user-ID file, which no rule after
 //! them lifts. A profile holds for the process and everything it starts, for good, and macOS lets no process under a profile apply
 //! another (EPERM), so the command cannot loosen it.
@@ -23,20 +23,22 @@
 //! directory, applies the profile and execs. A step that fails writes a record to the report pipe (`encodeFailure`) and exits 127; a
 //! successful exec closes the pipe. The runner reads stdout, stderr and the report and watches the child's end in one kqueue. When the
 //! child ends, or the timeout passes, it kills every process of the sandbox (`sweep`): macOS has no PID namespace, so they are found by
-//! their profile. Of the user's processes, each one whose profile allows reading `root` and denies reading `<dir>/canary` (a path no
-//! profile but this run's names beside `root`) is killed, and the list is read again until none is left. That finds a process that left
-//! the command's session and was handed to launchd, which a process group would not.
+//! their profile. Of the user's processes, each one whose profile allows reading `root` and denies reading `<dir>/canary` (a directory
+//! the run makes beside `root`, which a profile that names `root` and not `dir` refuses; it exists, so a profile that allows reading
+//! `dir` is not taken for this run's) is stopped, the list read again until none is running, and then each is killed, until none is
+//! left. That finds a process that left the command's session and was handed to launchd, which a process group would not.
 //!
 //! What it cannot stop, or does differently from linux.zig:
 //! - Inside another sandbox (a farm Mac's job runs under one) every run fails at `apply_profile` with EPERM: the command never runs
 //!   without the profile.
 //! - The address-space limit: macOS does not enforce RLIMIT_AS, so a spec that sets it is refused (`Unsupported`), not run without it.
-//! - What the profile allows to read: the system's libraries, frameworks and dyld cache, every sysctl (the host name among them), and
-//!   the metadata of the directories above `root` (their own names and modes, not their entries).
+//! - What the profile allows to read: the system's libraries, frameworks and dyld cache, every sysctl (the host name among them), the
+//!   names in `/` (dyld reads it as a program starts), and the metadata of the directories above `root` (their own names and modes,
+//!   not their entries).
 //! - A refused path is EPERM, not ENOENT: the machine's file system is there, the profile refuses it.
 //! - clonefile needs the input and `dir` on one APFS volume; an input it cannot copy is refused (`InputUnusable`, with its errno).
 //! - The processes limit is RLIMIT_NPROC, which counts every process of the user, as on Linux.
-//! - A process stuck in the kernel dies only when it leaves it; the sweep reads the list again until it has.
+//! - A process stuck in the kernel stops and dies only when it leaves it; the sweep reads the list again until it has.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -81,6 +83,7 @@ pub const Call = enum {
     make_out,
     make_home,
     make_tmp,
+    make_canary,
     make_parent,
     link_out,
     open_null,
@@ -141,6 +144,7 @@ const profile_head =
     \\(allow signal (target same-sandbox))
     \\(allow process-info* (target self))
     \\(allow sysctl-read)
+    \\(allow file-read-data (literal "/"))
     \\(allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/System/Library") (subpath "/System/Cryptexes")
     \\  (subpath "/System/Volumes/Preboot/Cryptexes") (subpath "/private/var/db/dyld"))
     \\(allow file-read* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
@@ -425,16 +429,27 @@ fn nowNs(sm: Mac, now: *u64) isize {
     return rc;
 }
 
-/// Whether `pid` runs under this run's profile: one that allows reading `root` and denies reading the canary. Every process the
-/// command starts inherits the profile and cannot shed it.
+/// Whether `pid` runs under this run's profile: one that allows reading `root` and denies reading the canary, which exists. Every
+/// process the command starts inherits the profile and cannot shed it.
 fn ours(sm: Mac, plan: *const Plan, pid: i32) bool {
     return m.sandboxed(sm, pid) == 1 and m.sandboxAllows(sm, pid, "file-read-data", plan.root.ptr) == 0 and
         m.sandboxAllows(sm, pid, "file-read-data", plan.canary.ptr) == 1;
 }
 
-/// Kills every process of the sandbox: reads the user's processes, kills each live one under the run's profile, and reads them again
-/// until a read finds none. A process that has ended and waits to be reaped is not live. 0, or the raw result of a list that failed.
+/// Kills every process of the sandbox: reads the user's processes, stops each live one under the run's profile and reads them again
+/// until none is running, then kills each the same way until a read finds none. A process that has ended and waits to be reaped is
+/// not live. 0, or the raw result of a list that failed.
 fn sweep(sm: Mac, plan: *const Plan, uid: usize) isize {
+    // Each is stopped first: a stopped process cannot fork, and keeps its place under RLIMIT_NPROC, so no process of the sandbox can
+    // start another while they are killed. Killed straight away, each one killed frees a place a fork bomb fills again.
+    const stopped = signalAll(sm, plan, uid, m.SIGSTOP);
+    if (m.failed(stopped)) return stopped;
+    return signalAll(sm, plan, uid, m.SIGKILL);
+}
+
+/// Sends `sig` to each live process of the sandbox, the list read again until it has none to send it to: for SIGSTOP, none that is
+/// not stopped yet; for SIGKILL, none at all.
+fn signalAll(sm: Mac, plan: *const Plan, uid: usize, sig: usize) isize {
     while (true) {
         const bytes = m.listPids(sm, uid, plan.pids);
         if (m.failed(bytes)) return bytes;
@@ -444,10 +459,12 @@ fn sweep(sm: Mac, plan: *const Plan, uid: usize) isize {
         for (plan.pids[0..count]) |pid| {
             if (pid <= 0 or !ours(sm, plan, pid)) continue;
             var info: [m.proc_info_len]u8 = undefined;
-            // Gone since the list was read, or ended: nothing to kill.
-            if (m.failed(m.procInfo(sm, pid, &info)) or std.mem.readInt(u32, info[4..8], .little) == m.SZOMB) continue;
+            // Gone since the list was read, or ended: nothing to signal.
+            if (m.failed(m.procInfo(sm, pid, &info))) continue;
+            const status = std.mem.readInt(u32, info[4..8], .little);
+            if (status == m.SZOMB or (sig == m.SIGSTOP and status == m.SSTOP)) continue;
             live += 1;
-            _ = m.kill(sm, pid, m.SIGKILL);
+            _ = m.kill(sm, pid, sig);
         }
         if (live == 0) return 0;
     }
@@ -530,6 +547,7 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
         .{ plan.out.ptr, .make_out },
         .{ plan.home.ptr, .make_home },
         .{ plan.tmp.ptr, .make_tmp },
+        .{ plan.canary.ptr, .make_canary },
     };
     for (dirs) |d| {
         const rc = m.mkdir(sm, d[0], 0o755);
@@ -594,7 +612,8 @@ pub fn run(sm: Mac, a: Allocator, spec: Spec, diag: *Diagnostic) Error!Result {
         return e;
     };
     var status: u32 = 0;
-    const waited = m.waitpid(sm, pid, &status);
+    var waited = m.waitpid(sm, pid, &status);
+    while (m.is(waited, .INTR)) waited = m.waitpid(sm, pid, &status);
     if (m.failed(waited)) {
         abandon(sm, &plan, uid, pid);
         return callFailed(diag, .wait, 0, waited);

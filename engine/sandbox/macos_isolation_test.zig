@@ -52,6 +52,8 @@ const Case = struct {
         const a = arena.allocator();
         const tmp = try std.process.getEnvVarOwned(a, "TMPDIR");
         const made = try std.fs.path.join(a, &.{ tmp, "macos_isolation", name });
+        // A directory left by an earlier run of the tests is removed: the run's directory must not exist yet.
+        try std.fs.cwd().deleteTree(made);
         try std.fs.cwd().makePath(made);
         const dir = try std.fs.cwd().realpathAlloc(a, made);
         const escape = try std.process.getEnvVarOwned(a, "SANDBOX_ESCAPE");
@@ -104,6 +106,11 @@ const Case = struct {
         };
     }
 };
+
+/// `path` opened for reading without close-on-exec, as a descriptor the runner holds and a child would inherit.
+fn openInherited(a: std.mem.Allocator, path: []const u8) !std.posix.fd_t {
+    return std.posix.openZ(try a.dupeZ(u8, path), .{}, 0);
+}
 
 fn expectExited(code: u8, r: spec.Result) !void {
     try expectStatus(.{ .exited = code }, r);
@@ -234,9 +241,10 @@ test "macos isolation: a descriptor of the runner above 2 is closed in the sandb
     var c = try Case.init("fds");
     defer c.deinit();
     try c.write("held", "h");
-    const held = try std.fs.cwd().openFile(try c.path("held"), .{});
-    defer held.close();
-    try t.expect(held.handle > 2);
+    // Opened without close-on-exec (std.fs would set it), so only the sandbox's own closing keeps it out.
+    const held = try openInherited(c.arena.allocator(), try c.path("held"));
+    defer std.posix.close(held);
+    try t.expect(held > 2);
     const r = try c.run(try c.make("sb", &.{"fds"}, &.{}));
     try expectExited(0, r);
     try t.expectEqualStrings("fds 0 1 2\n", r.stdout);
@@ -248,8 +256,8 @@ test "macos isolation: the store credential the runner holds is refused in the s
     try c.write("credential", "secret");
     const a = c.arena.allocator();
     const cred = try c.path("credential");
-    const held = try std.fs.cwd().openFile(cred, .{});
-    defer held.close();
+    const held = try openInherited(a, cred);
+    defer std.posix.close(held);
     const r = try c.run(try c.make("sb", try c.commands(&.{ &.{ "open", cred }, &.{"fds"}, &.{ "ls", "." } }), &.{}));
     try expectExited(0, r);
     try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s} EPERM\nfds 0 1 2\nls bin out\n", .{cred}), r.stdout);
@@ -271,7 +279,8 @@ test "macos isolation: the timeout kills a fork bomb and every process it starte
     defer c.deinit();
     var s = try c.make("sb", &.{"bomb"}, &.{});
     s.timeout_ns = 5 * std.time.ns_per_s;
-    s.limits.processes = 64;
+    // RLIMIT_NPROC counts every process of the user, the runner's own among them: room for the bomb to fork.
+    s.limits.processes = 1024;
     const r = try c.run(s);
     // The run returns only once stdout is at its end, and every process of the bomb holds it: so every one of them is gone, the
     // children that left the session with setsid too.
@@ -363,6 +372,7 @@ test "macos isolation: inside another sandbox a run fails at apply_profile with 
     const a = arena.allocator();
     const tmp = try std.process.getEnvVarOwned(a, "TMPDIR");
     const made = try std.fs.path.join(a, &.{ tmp, "macos_isolation", "nested" });
+    try std.fs.cwd().deleteTree(made);
     try std.fs.cwd().makePath(made);
     const dir = try std.fs.cwd().realpathAlloc(a, made);
     const s: spec.Spec = .{
@@ -374,13 +384,20 @@ test "macos isolation: inside another sandbox a run fails at apply_profile with 
     const pid = m.fork(os);
     try t.expect(!m.failed(pid));
     if (pid == 0) {
-        if (!sandboxed() and m.failed(m.sandboxInit(os, "(version 1)\n(allow default)\n"))) m.exit(os, 10);
+        if (!sandboxed() and m.failed(m.sandboxInit(os, "(version 1)\n(allow default)\n"))) {
+            std.debug.print("the child could not apply a profile that allows everything\n", .{});
+            m.exit(os, 10);
+        }
         var diag: sandbox.Diagnostic = .none;
-        _ = sandbox.run(os, a, s, &diag) catch |e| {
-            const want = sandbox.Diagnostic{ .setup = .{ .step = .apply_profile, .index = 0, .errno = @intFromEnum(m.E.PERM) } };
-            m.exit(os, if (e == error.SetupFailed and std.meta.eql(diag, want)) 0 else 11);
-        };
-        m.exit(os, 12);
+        const want = sandbox.Diagnostic{ .setup = .{ .step = .apply_profile, .index = 0, .errno = @intFromEnum(m.E.PERM) } };
+        if (sandbox.run(os, a, s, &diag)) |r| {
+            std.debug.print("the run inside another sandbox returned {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ r.status, r.stdout, r.stderr });
+            m.exit(os, 12);
+        } else |e| {
+            if (e == error.SetupFailed and std.meta.eql(diag, want)) m.exit(os, 0);
+            std.debug.print("the run inside another sandbox failed: {s} {any}\n", .{ @errorName(e), diag });
+            m.exit(os, 11);
+        }
     }
     var status: u32 = 0;
     try t.expectEqual(pid, m.waitpid(os, @intCast(pid), &status));

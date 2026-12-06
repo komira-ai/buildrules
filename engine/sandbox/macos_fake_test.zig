@@ -114,7 +114,7 @@ pub const Fake = struct {
     /// The profile applied, the last one (the fake's copy).
     applied: ?[]const u8 = null,
     exit_code: ?usize = null,
-    /// The processes killed, in order, and the signal: [pid, signal].
+    /// The signals sent, in order: [pid, signal]. A process sent SIGSTOP is stopped; one sent SIGKILL is left out of later lists.
     killed: std.ArrayList([2]usize) = .empty,
     /// The descriptors made close-on-exec, and those cleared.
     cloexec: std.ArrayList(i32) = .empty,
@@ -225,9 +225,10 @@ pub const Fake = struct {
         return .none;
     }
 
-    fn wasKilled(f: *const Fake, pid: i32) bool {
+    /// Whether `pid` was sent `sig`.
+    fn wasSent(f: *const Fake, pid: i32, sig: usize) bool {
         for (f.killed.items) |k| {
-            if (k[0] == @as(usize, @bitCast(@as(isize, pid)))) return true;
+            if (k[0] == @as(usize, @bitCast(@as(isize, pid))) and k[1] == sig) return true;
         }
         return false;
     }
@@ -416,7 +417,7 @@ pub const Fake = struct {
                 const out = @as([*]i32, @ptrFromInt(a[1]))[0 .. a[2] / @sizeOf(i32)];
                 var n: usize = 0;
                 for (list) |pid| {
-                    if (f.wasKilled(pid)) continue;
+                    if (f.wasSent(pid, m.SIGKILL)) continue;
                     out[n] = pid;
                     n += 1;
                 }
@@ -427,7 +428,8 @@ pub const Fake = struct {
                 if (holds(f.vanished, pid)) return m.err(.SRCH);
                 const out: *[m.proc_info_len]u8 = @ptrFromInt(a[1]);
                 @memset(out, 0);
-                std.mem.writeInt(u32, out[4..8], if (holds(f.zombies, pid)) m.SZOMB else 2, .little);
+                const status: u32 = if (holds(f.zombies, pid)) m.SZOMB else if (f.wasSent(pid, m.SIGSTOP)) m.SSTOP else 2;
+                std.mem.writeInt(u32, out[4..8], status, .little);
                 return m.proc_info_len;
             },
             .sandboxed => return @intFromBool(f.profileOf(fd(a[0])) != .none),
