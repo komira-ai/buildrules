@@ -1,9 +1,10 @@
 # Cargo units: Rust crates built with no generated file in the tree
 
-Status: design. Of the order of work in section 5, tasks 1 to 4 are built (`buildrules cargo units`; `cargo_shape`, section 3.3;
+Status: design. Of the order of work in section 5, tasks 1 to 4 and 11 are built (`buildrules cargo units`; `cargo_shape`, section 3.3;
 `:cargo_sources`, the graph targets and `:units` of `cargo_workspace(members = [...])` in the two example cells, sections 3.1, 3.2 and 3.4,
-with the test of section 3.3, `rules/rust/tests:cargo_graphs_shape`; and `:units_check`, section 4, check 1, `rules/rust/units_check.zig`);
-nothing else is. Section 6 holds the questions that need an answer
+with the test of section 3.3, `rules/rust/tests:cargo_graphs_shape`; `:units_check`, section 4, check 1, `rules/rust/units_check.zig`; and
+the graph targets and `:units_<platform>` of linux-arm64 and macos-arm64, each graph made on linux x86_64, the one host whose cargo is
+pinned, `rules/rust/tests:cargo_graphs_platforms`); nothing else is. Section 6 holds the questions that need an answer
 before the rest starts.
 
 The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build works those targets out from `Cargo.toml` and
@@ -216,7 +217,10 @@ The fields of today's table, as JSON, under one schema number:
 ```
 
 Only rules of this repository read it, and it is never committed or released, so its schema changes with the rules that read it. The
-unit bodies and ids are byte for byte the table's today; section 4 checks that. It carries no absolute path, as the table carries none
+unit bodies and ids of linux-x86_64's units.json are byte for byte the table's today; section 4 checks that. There is one units.json
+per release platform (task 11), each naming its `host` and `target`; a unit compiled for another triple than `x86_64-unknown-linux-gnu`
+(the target's for a target-side unit, the host's for a build script or proc macro) has a `triple` field in its body, so its id is
+another, and no other body changes. It carries no absolute path, as the table carries none
 (`cli/src/unitgen.zig:6-7`), so one workspace at two paths gives the same bytes and the same keys.
 
 ### 3.6 One `cargo_unit` per unit, declared at analysis time

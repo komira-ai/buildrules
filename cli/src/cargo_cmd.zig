@@ -21,9 +21,10 @@ pub const usage_text =
     \\       buildrules cargo init [PATH] [--cargo CARGO] [--lib]
     \\       buildrules cargo adopt [PATH...]
     \\       buildrules cargo graph --shape DIR [--third-party DIR] --sources DIR --cargo CARGO --rustc RUSTC
-    \\                              --member PATH --verb VERB --work DIR --out DIR
+    \\                              --member PATH --verb VERB [--target TRIPLE] --work DIR --out DIR
     \\       buildrules cargo units --graphs DIR... --shape DIR --pins FILE [--overrides FILE] [--member PATH...]
-    \\                              [--sources DIR --work DIR [--third-party DIR]] --out FILE
+    \\                              [--sources DIR --work DIR [--third-party DIR]] [--host TRIPLE] [--target TRIPLE]
+    \\                              --out FILE
     \\
     \\  new, init       run the pinned cargo (`cargo new|init --vcs none`), then adopt the package
     \\  adopt           a package that already builds with cargo: add its BUCK file and metadata table and
@@ -41,6 +42,11 @@ pub const usage_text =
     \\  --rustc RUSTC   the pinned rustc binary
     \\  --member PATH   the member's directory, as Cargo.toml's [workspace] members writes it
     \\  --verb VERB     build, test or release (`cargo build`, `cargo test`, `cargo build --release`)
+    \\  --target TRIPLE the triple the graph is made for (a release platform's), x86_64-unknown-linux-gnu
+    \\                  when not given; for units, the triple the graphs were made for, refused when a unit
+    \\                  of a graph is for another
+    \\  --host TRIPLE   the triple of the machine the graphs were made on, which builds the units of build
+    \\                  scripts and proc macros; x86_64-unknown-linux-gnu when not given
     \\  units           units.json from cargo's unit graphs, for the build rules: every unit, and under
     \\                  `refused` each unit they cannot build, with the reason; runs nothing
     \\  --graphs DIR    the graphs, one <member>.<verb>.json per member and verb (build, test, release);

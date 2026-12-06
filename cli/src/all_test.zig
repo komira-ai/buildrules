@@ -20,6 +20,7 @@ test {
     _ = @import("buckgen_test.zig");
     _ = @import("cargo_cmd_test.zig");
     _ = @import("cargo_graph_test.zig");
+    _ = @import("cargo_platforms_test.zig");
     _ = @import("cargo_units_test.zig");
     _ = @import("cargo_walk_test.zig");
     _ = @import("contract_test.zig");
