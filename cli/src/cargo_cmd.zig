@@ -3,8 +3,11 @@
 //! the package buildable: a BUCK file calling `cargo_package`, the `[package.metadata.buildrules]`
 //! table, and a place in the root workspace's `members`. Every edit is idempotent, and nothing is
 //! changed unless the repository root is a virtual Cargo workspace (v0).
+//!
+//! `buildrules cargo units` is the generator of `units.json` from cargo's unit graphs (cargo_units.zig).
 
 const std = @import("std");
+const cargo_units = @import("cargo_units.zig");
 const contract = @import("contract.zig");
 const ctxm = @import("ctx.zig");
 const valid = @import("valid.zig");
@@ -15,6 +18,7 @@ pub const usage_text =
     \\usage: buildrules cargo new PATH [--cargo CARGO] [--lib]
     \\       buildrules cargo init [PATH] [--cargo CARGO] [--lib]
     \\       buildrules cargo adopt [PATH...]
+    \\       buildrules cargo units --graphs DIR --shape DIR --pins FILE [--overrides FILE] --out FILE
     \\
     \\  new, init       run the pinned cargo (`cargo new|init --vcs none`), then adopt the package
     \\  adopt           a package that already builds with cargo: add its BUCK file and metadata table and
@@ -22,9 +26,17 @@ pub const usage_text =
     \\  --cargo CARGO   the pinned cargo binary to run. Without it the cargo step is skipped and a
     \\                  minimal manifest and source are written instead.
     \\  --lib           a library (default: a binary)
+    \\  units           units.json from cargo's unit graphs, for the build rules: every unit, and under
+    \\                  `refused` each unit they cannot build, with the reason; runs nothing
+    \\  --graphs DIR    the graphs, one <member>.<verb>.json per member and verb (build, test, release)
+    \\  --shape DIR     the directory cargo ran in: Cargo.lock, rust-toolchain.toml and the manifests
+    \\  --pins FILE     the Rust version table (rules/rust/pins.bzl)
+    \\  --overrides FILE
+    \\                  the overrides of registry crates (third_party/buildrules/overrides.json)
+    \\  --out FILE      where units.json is written
     \\
-    \\The repository root must hold a Cargo.toml with a [workspace] and no [package] (`buildrules init`
-    \\writes one); packages live in subdirectories.
+    \\For new, init and adopt the repository root must hold a Cargo.toml with a [workspace] and no
+    \\[package] (`buildrules init` writes one); packages live in subdirectories.
     \\
 ;
 
@@ -172,7 +184,8 @@ fn join(a: std.mem.Allocator, dir: []const u8, name: []const u8) ![]u8 {
 const Verb = enum { new, init, adopt };
 
 pub fn run(ctx: *Ctx, args: []const []const u8) u8 {
-    if (args.len == 0) return ctx.usage("cargo: new, init or adopt?\n{s}", .{usage_text});
+    if (args.len == 0) return ctx.usage("cargo: new, init, adopt or units?\n{s}", .{usage_text});
+    if (std.mem.eql(u8, args[0], "units")) return cargo_units.run(ctx, args[1..]);
     const verb: Verb = if (std.mem.eql(u8, args[0], "new")) .new else if (std.mem.eql(u8, args[0], "init")) .init else if (std.mem.eql(u8, args[0], "adopt")) .adopt else return ctx.usage("cargo: unknown verb {s}\n{s}", .{ args[0], usage_text });
     var cargo: ?[]const u8 = null;
     var lib = false;
