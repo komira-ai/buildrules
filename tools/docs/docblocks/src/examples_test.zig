@@ -139,7 +139,8 @@ const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page 
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links\n" ++
-    "       docblocks selftest-refuse --report FILE\n";
+    "       docblocks selftest-refuse --report FILE\n" ++
+    "       docblocks selftest-pass --report FILE\n";
 
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
     const a = arena.allocator();

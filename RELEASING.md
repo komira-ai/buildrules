@@ -3,7 +3,8 @@
 A release is automatic. Every push to `main` is tested in stages, and a green one that changes more than documentation or CI is released with
 no human action: a tag, and a GitHub release carrying a source archive, the command line for three platforms (`buildrules-cli-<version>-<target>.tar.gz` for
 `linux-x86_64`, `linux-aarch64` and `macos-arm64`), the Debian packages of the two Linux ones (`buildrules_<version>_amd64.deb` and `buildrules_<version>_arm64.deb`),
-`SHA256SUMS` over those six files, a keyless signature and a build provenance attestation of each of those seven files, and the notes. After the release exists, two
+the docs tools for the three targets (`buildrules-docs-<tool>-<version>-<target>`, bare executables) and their pins file (`buildrules-docs-<version>.pins.toml`; see "The docs tools"),
+`SHA256SUMS` over those files, a keyless signature and a build provenance attestation of each of those files, and the notes. After the release exists, two
 channels follow it: the Homebrew formula, as a pull request in the organisation's tap, and the Debian packages, in the apt repository the organisation's products
 share (see "The Homebrew tap" and "The apt repository": both do nothing until the repository owner has made their settings). A consumer of the rules pins the tag and the archive's sha256 (or the tag's commit); a user of the command line unpacks
 the tarball of the platform. A pull request runs none of this: it runs build and unit tests only (see "The tiers").
@@ -18,26 +19,26 @@ one invocation each. `ci/release_check.zig` and `ci/stages_check.zig` (part of `
 | `gate` | the PR gate: calls `ci.yml`, the whole tree (`//ci:all`) and the completeness check, in local mode on the runner. It is also the whole check of a pull request (`ci.yml` runs there on its own, see "The tiers") | read |
 | `tool` | builds `tools/release`, `tools/stage`, `tools/channels` (the `.deb` and the formula) and `tools/deploy` (the tap pull request and the apt publish) with buck2 and hands the binaries to the later jobs, before any job that writes holds a token | read |
 | `plan` | read-only; decides whether this commit is released and which version; creates nothing. For a commit that already has its tag it also asks GitHub whether the release is complete (output `complete`, see "A release that is already complete"). It is the one job that reads `RELEASE_FREEZE` (see "The freeze") | read |
-| `build-cli` | builds `//cli:release_binaries` (the command line for the three release targets in one directory) from the tested commit with the planned version stamped in (`-c buildrules.release_version=<version>`), in local mode, and packages the three tarballs (`release package-all`) and, from the same two Linux binaries, the two `.deb`s (`release debs`, which runs `channels deb-package`). The linux-x86_64 binary is also uploaded as the file the beta will run, and the directory of all three as `release-cli-bins` (the native legs run two of them) | read |
+| `build-cli` | builds `//cli:release_binaries` (the command line for the three release targets in one directory) from the tested commit with the planned version stamped in (`-c buildrules.release_version=<version>`), in local mode, and packages the three tarballs (`release package-all`) and, from the same two Linux binaries, the two `.deb`s (`release debs`, which runs `channels deb-package`), and the docs tools of the same directory as bare executables with their pins file (`release package-docs`). The linux-x86_64 binary is also uploaded as the file the beta will run, and the directory of all three as `release-cli-bins` (the native legs run two of them) | read |
 | `beta` | calls `beta.yml` with that linux-x86_64 binary and the directory of the three: hello-world repositories per language consume the candidate commit as a user would and are built twice, the second time in another directory (see "The beta stage") | read, `id-token` for its farm leg |
 | `gamma` | builds our own repositories with the candidate on the farm; fails the release when the farm is not configured (see "The gamma stage") | read, `id-token` write |
-| `archive` | `git archive` of the tested commit (its sha, not a tag) under `buildrules-<planned version>/`, compressed by the tool's own gzip; checks that the linux-x86_64 tarball holds the very file the beta ran and lets through only the tarballs a user beta ran (`release record`, `release tested`); the two `.deb`s must hold the program of the tarball of their architecture (`release tested`); `SHA256SUMS` over the archive, the three tarballs and the two `.deb`s | read |
-| `attest` | only on a push to `main`: a keyless cosign signature (`<file>.sigstore.json`) of the seven files and a build provenance attestation of all seven | `id-token`, `attestations` write |
-| `verify` | read-only, only on a push to `main`; checks everything below before a file is published, and builds the three binaries and the two `.deb`s again to compare | read, `attestations` read |
+| `blackbox` | needs `plan`; the same `if:` as `beta` and `gamma`; calls `blackbox.yml` with the planned number: the black-box tests labelled `blackbox-scheduled` run on the farm, the command lines they run being built in the same build with that version stamped in (see "Black-box tests on a schedule and before each release"). **`archive` waits for it**, so a red run, or no farm configured, ends the release here and leaves no tag | read, `id-token` for its farm job |
+| `archive` | `git archive` of the tested commit (its sha, not a tag) under `buildrules-<planned version>/`, compressed by the tool's own gzip; checks that the linux-x86_64 tarball holds the very file the beta ran and lets through only the tarballs a user beta ran (`release record`, `release tested`); the two `.deb`s must hold the program of the tarball of their architecture (`release tested`); `SHA256SUMS` over the archive, the three tarballs, the two `.deb`s and the docs files | read |
+| `attest` | only on a push to `main`: a keyless cosign signature (`<file>.sigstore.json`) of each file `SHA256SUMS` lists and a build provenance attestation of each of them | `id-token`, `attestations` write |
+| `verify` | read-only, only on a push to `main`; checks everything below before a file is published, and builds the three binaries, the two `.deb`s and the docs files again to compare | read, `attestations` read |
 | `tag` | the annotated tag at that sha, made only after everything is built, tested, signed and verified, with the release bot's token (see "The tag ruleset"). It fetches the tags again first and settles the race of two pushes that planned the same number (see "Two pushes at once"); its outputs `tag`, `number` and `superseded` are what `site`, `publish` and `bump` use | read; the write is the bot's token, minted in this job and used by the tag step alone |
 | `site` | read-only; skipped when `tag` ended as superseded; the page of the release (the pin snippet) as an artifact; nothing deploys it | read |
-| `publish` | needs `tag` and `verify`; skipped when `tag` ended as superseded; takes the tag from `tag`'s output; checks the tag peels to the verified sha, then creates the GitHub release from the verified files: the archive, the three tarballs, the two `.deb`s, `SHA256SUMS` and the seven signature bundles | `contents: write` |
+| `publish` | needs `tag` and `verify`; skipped when `tag` ended as superseded; takes the tag from `tag`'s output; checks the tag peels to the verified sha, then creates the GitHub release from the verified files: the archive, the three tarballs, the two `.deb`s, the docs files, `SHA256SUMS` and the signature bundle of each file | `contents: write` |
 | `bump` | needs `plan`, `tag`, `publish` and `tool`; skipped when `tag` ended as superseded; takes the tag from `tag`'s output; opens the pull request that moves the internal repository's `buildrules` submodule to the released commit, with auto-merge (see "The submodule bump"). Nothing waits for it | read; the write is the bot's token for the internal repository, minted in this job and used by the bump step alone |
 | `tap` | needs `plan`, `tag`, `publish` and `tool`; the exact `if:` of `publish`; renders `Formula/buildrules.rb` from the verified `SHA256SUMS` (`channels formula`) and opens the pull request that adds it to the organisation's Homebrew tap, with auto-merge when the tap allows it (see "The Homebrew tap"). Nothing waits for it | read; the write is the bot's token for the tap repository, minted in the second to last step and used by the last |
-| `blackbox` | needs `plan`, `tag` and `publish`; the exact `if:` of `publish`; calls `blackbox.yml` with the number `tag` settled and the verified files (`release-dist`): the black-box tests labelled `blackbox-scheduled` run on the farm, with the macOS command line this release published as the candidate (see "Black-box tests on a schedule and after a release"). Nothing waits for it | read, `id-token` for its farm job |
 | `apt-deploy-read`, `apt-index`, `apt-deploy-write` (and the same three with `-2` and `-3`) | after `publish`: the `.deb`s go into the apt repository, in up to three attempts of three jobs (see "The apt repository"). Until the owner has made the settings every one ends green with a notice and writes nothing. Nothing waits for them | read; `id-token` write in the two `apt-deploy-*` jobs of an attempt, which hold the cloud role and no key; the `apt-index` job holds the signing key and no role |
 
-The order is `gate`, `plan`, `build-cli`, `beta`, `gamma`, `archive`, `attest`, `verify`, `tag`, `publish` (`tool` beside `gate`; `site` after `tag` and `verify`; `bump`, `tap`, `blackbox` and the apt jobs after `publish`);
-a job runs only if the one before it succeeded. **Nothing before `tag` waits for it, so a failure in the build, the beta, the gamma, the archive, the signing or the
+The order is `gate`, `plan`, `build-cli`, `beta`, `gamma`, `archive`, `attest`, `verify`, `tag`, `publish` (`tool` beside `gate`; `blackbox` after `plan`, beside the build, and `archive` waits for it; `site` after `tag` and `verify`; `bump`, `tap` and the apt jobs after `publish`);
+a job runs only if the one before it succeeded. **Nothing before `tag` waits for it, so a failure in the build, the beta, the gamma, the black-box tests, the archive, the signing or the
 verification leaves no tag behind**: the tag is the first thing in the pipeline that cannot be taken back, and it is made last but for the release
 (`ci/release_check.zig` refuses a `needs: tag` in any job before it). The plan comes before the build because it only reads: the version it decides is what the
 binaries are stamped with, so the bytes the beta runs are the bytes that are released. Once the plan has said a commit is not released (documentation and CI alone, or
-a freeze), the build, the beta and the gamma do not run for it.
+a freeze), the build, the beta, the gamma and the black-box tests do not run for it.
 A `GITHUB_TOKEN` write scope exists only in `publish` (`contents`), in `attest` (`id-token`, `attestations`), and `id-token` also in `gamma` and in the calls of `beta` and `blackbox`
 (the farm's network trusts the job's OIDC token; none of them has `contents: write`) and in the `apt-deploy-*` jobs (the cloud role is assumed by OIDC; they have no `contents: write` either); `tag`, `attest`, `verify`, `publish`, `bump`, `tap` and the first `apt-deploy-read` are each under the exact `if:` of
 a push to `main`, not a fork, and a commit the plan released; and the workflow is triggered by a push to `main` alone, so no pull request runs any of it. The jobs that write run no buck2 and use only the checkout and
@@ -49,16 +50,17 @@ expands a repository variable or event field inline: the values go through `env:
 
 ## The tiers
 
-Three tiers, and each runs where it is cheapest to be wrong:
+Four tiers, and each runs where it is cheapest to be wrong:
 
 | tier | what it is | where it runs |
 |---|---|---|
 | unit | each library: build and unit tests (a coverage measurement joins this tier where a library has one) | every pull request (`ci.yml`: `//ci:all` and the completeness check, on linux x86_64 runners alone) |
 | beta | each component, as a user starts it: the hello-world repositories per language, built twice (see "The beta stage") | the `beta` stage of `release.yml`, on a push to `main` after the merge |
 | gamma | the whole system with real consumers: our own repositories on the farm (see "The gamma stage") | the `gamma` stage of `release.yml`, on a push to `main` after the merge |
+| black-box | the tests that need a farm job of their own (`blackbox_test`): the command line as a user unpacks it, a service and its fake, the pinned buck2 against a cut connection | the `blackbox` stage of `release.yml`, before the archive, and every day (`blackbox.yml`) |
 
 A pull request runs `ci.yml` and nothing else: it builds `//ci:all` (the unit tests of every package and the lints of every workflow, `release.yml` and `beta.yml` among them, so a broken
-`release.yml` is red before the merge) and runs the completeness check, on linux x86_64 runners alone: every other platform (linux aarch64, macOS) is tested by the beta stage of the release (the legs `host_arm`, `unpack_macos`, `mojo_macos`, `beta_arm` and `beta_macos` of `beta.yml`, see "The beta stage"; `farm-macos.yml` runs the same checks of `unpack` on the farm's macOS workers after each push, beside the release, see "macOS on the farm"; `blackbox.yml` runs the black-box tests on the farm's Linux and macOS workers every day and after each release, see "Black-box tests on a schedule and after a release"), after the merge and not on a pull request (`ci/pr_runners_check.zig` refuses a runner other than `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04` in a workflow a pull request starts). It does not run the beta, the gamma, the signing, the attestation, the reproduction or the
+`release.yml` is red before the merge) and runs the completeness check, on linux x86_64 runners alone: every other platform (linux aarch64, macOS) is tested by the beta stage of the release (the legs `host_arm`, `unpack_macos`, `mojo_macos`, `beta_arm` and `beta_macos` of `beta.yml`, see "The beta stage"; `farm-macos.yml` runs the same checks of `unpack` on the farm's macOS workers after each push, beside the release, see "macOS on the farm"; `blackbox.yml` runs the black-box tests on the farm's Linux and macOS workers every day and in each release before the archive, see "Black-box tests on a schedule and before each release"), after the merge and not on a pull request (`ci/pr_runners_check.zig` refuses a runner other than `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04` in a workflow a pull request starts). It does not run the beta, the gamma, the black-box tests, the signing, the attestation, the reproduction or the
 verification of a release: those happen once, in the release run on the push to `main`, and a red one there leaves no tag. `release.yml` and `beta.yml` have no `pull_request` trigger
 (`ci/release_check.zig` and `ci/stages_check.zig` refuse one), and `ci.yml` calls neither (`ci/workflow_check.zig` refuses the call of `beta.yml`, a build of the stage tool or the release
 tool, `id-token` and a cosign or attestation action there).
@@ -92,7 +94,7 @@ and then, from nothing, builds again.
 | `unpack_cross`, `unpack_macos` | the macOS program of `unpack`, cross-built on linux x86_64 and handed to a Mac that checks it against its pin and unpacks the real darwin zig tarball (`docs/pins.md`, "unpack"); not run while the repository variable `MACOS_ON_FARM` is `true` (see "macOS on the farm") | ubuntu x86_64, macOS (Apple silicon) |
 | `mojo_macos` | a Mac that runs Buck2 itself builds the tool tier of the Mojo rules and a Mojo package natively | macOS (Apple silicon) |
 | `graph` | this repository's own Buck2 graph at the candidate as the build graph tables, checked against Buck2's `deps`, `rdeps` and `owner` answers by `buildrules graph check` (`graphstore/docs/build-graph-tables.md`); the tables and Buck2's outputs are the artifact `graph-tables` | ubuntu x86_64 |
-| farm | the ubuntu legs again, built on the farm | only when the repository variables `FARM_ADDRESS` and `FARM_CONNECT_REF` are set |
+| farm | the ubuntu legs again, built on the farm | always: the job has no `if:`, and with no farm configured it fails (see below) |
 
 The runner legs run every action on the runner (`-c buildrules_re.mode=local`; nothing is built anywhere else), and each is built **twice, in two different
 directories**: after the first build the tool records the sha256 of every output (a file's bytes, or a directory's names and bytes), stops the daemon, copies the
@@ -110,7 +112,9 @@ A farm leg does not repeat the build, since the farm's cache would answer it; it
 
 The Mojo job runs: `beta/mojo/STEPS` no longer carries `planned-until mopm-release`, and `tools/stage plan` reports the leg ready (mopm 0.0.48, the
 published release, is pinned in `rules/mopm/pins.bzl`).
-The farm leg, when `FARM_ADDRESS` or `FARM_CONNECT_REF` is empty, is skipped and the `tools` job says so with a notice.
+The farm leg is never skipped: its job (`beta_farm`) has no `if:`, and the `tools` job no notice that it was not run. With no farm configured the leg fails (the commit the farm-connect action is
+checked out at is empty and `stage action-ref` refuses it; a farm-connect file with no engine address or worker set is refused by `stage beta --exec farm`), and the release with it, as gamma
+does. `ci/stages_check.zig` refuses an `if:` on the job and a condition on `FARM_ADDRESS` or `FARM_CONNECT_REF` anywhere in `beta.yml`.
 
 `beta/` is not part of this repository's Buck2 graph and is not built by `//ci:all` (`ci/all.bzl`, `OUTSIDE_THE_GRAPH`, says why): a user's `BUCK` file
 is kept as `BUCK.beta`, so that the directories are not packages here. `//beta:beta_check` holds it to that.
@@ -155,32 +159,44 @@ those variables are not all set. Set it once a farm-macos run is green. farm-mac
 as a beta leg, does). The other macOS legs stay on `macos-15`: the native `beta_macos` legs run the command line,
 which starts a buck2 daemon and fetches the candidate as a git cell from GitHub (a Mac action has no network), and `mojo_macos` runs Buck2 itself on the Mac.
 
-### Black-box tests on a schedule and after a release (`blackbox.yml`)
+### Black-box tests on a schedule and before each release (`blackbox.yml`)
 
 A black-box test (`blackbox_test`, `rules/blackbox/README.md`) is a `buck2 test` target that runs on the farm and nowhere else; `buck2 build` of it runs nothing, so no
 build of this repository runs one. `.github/workflows/blackbox.yml` runs the ones labelled `blackbox-scheduled` (`labels = ["blackbox-scheduled"]` on the target), from a
 linux runner, on the farm's Linux and macOS workers:
 
-- **every day** (a schedule) and when started by hand, with the packages their pins name;
-- **after each release**: the job `blackbox` of `release.yml` calls it once `publish` has made the release, with the number `tag` settled and the verified files
-  (`release-dist`). The macOS command line of that release is then the candidate: `--candidate buildrules_cli_macos_arm64=dist/buildrules-cli-<version>-macos-arm64.tar.gz`
-  with the release's download URL, so the test downloads the bytes the release published, from the release, under the sha256 and size of the verified file
-  (`-c blackbox.buildrules_cli_macos_arm64_url=... _sha256=... _size=...`, the keys a pin with `"candidate": "buildrules_cli_macos_arm64"` is replaced by).
+- **before each release**: the job `blackbox` of `release.yml` calls it with the number the plan chose, as soon as the plan has decided, and `archive` waits for it. The tests that
+  run the command line (`//cli/blackbox`) run the one built in the same build as the test, from `//cli:buildrules_linux_x86_64` and `//cli:buildrules_macos_arm64`, with that number
+  stamped in: `stage blackbox --release-version <number>` adds `-c buildrules.release_version=<number>` to the one `buck2 test` command, the key `build-cli` builds the
+  release's binaries with, so what the tests run says `buildrules <number>` and is the program the release will ship (`verify` proves that a second build with that key gives the same
+  bytes). No published file or address is needed, and none is passed: there is no release yet;
+- **every day** (a schedule) and when started by hand, with no number: the packages their pins name, and the command lines built from the checkout unstamped (`buildrules <MAJOR.MINOR>-dev`).
+
+**A red black-box run means no release.** The release waits for the job: `archive`, and with it `attest`, `verify`, `tag` and `publish`, run only after it succeeded, so a failing test, a cut
+connection to the farm, or a farm that is not configured leaves no tag. This is the same rule as for `gamma`: a candidate that was not tested on the farm is not released. Re-run the failed
+jobs of the run once the cause is fixed (a cut is not run again by the tool: see "A cut connection to the farm").
 
 The workflow is glue: it builds the stage tool on the runner (local mode), joins the farm as `farm-macos.yml` does, and `stage blackbox` (`tools/stage/blackbox.zig`)
 writes the farm's settings with the macOS worker set, finds the labelled targets with a query (none is an error), runs `buck2 test` of them once, and is green only
-when buck2 exits 0, says `local: 0`, and counts every labelled target as passed (a skipped or omitted one is red). The job summary names the targets, the
-`Commands:` line and each candidate's URL, size and sha256. A run that fails, a cut connection to the farm included, is red with the tail of buck2's output; it is not
-run again by the tool or the workflow: re-run the job.
+when buck2 exits 0, says `local: 0`, and counts every labelled target as passed (a skipped or omitted one is red). A `--release-version` that is not `MAJOR.MINOR.PATCH` in
+decimal is a usage error (exit 2) before anything runs. The job summary names the targets, the `Commands:` line and the version stamped in. A run that fails, a cut connection to the farm
+included, is red with the tail of buck2's output; it is not run again by the tool or the workflow: re-run the job.
 
-It runs when `FARM_ADDRESS`, `FARM_CONNECT_REF`, `FARM_DARWIN_ARM64_PROPERTIES` and `FARM_DARWIN_MACOS_HOSTS` are all set (the same variables as `farm-macos.yml`, see
-the table under "The gamma stage"); otherwise its job `not_configured` says so with a notice and is green. It is not a stage of the release: it runs after `publish`,
-and nothing waits for it, so **a red black-box run un-releases nothing**; it is red on that release run, and the next daily run shows whether it still is.
-`ci/blackbox_check.zig` (part of `//ci:workflow`) holds the workflow to this, and `ci/release_check.zig` holds the job that calls it.
+**A farm-less configuration fails; it never skips.** The run needs `FARM_ADDRESS`, `FARM_CONNECT_REF`, `FARM_DARWIN_ARM64_PROPERTIES` and `FARM_DARWIN_MACOS_HOSTS` (the same variables as
+`farm-macos.yml`, see the table under "The gamma stage"). While one is empty its job `not_configured` prints an error that names them and fails, so a release is not made untested and a
+day's run is not quietly green. `ci/blackbox_check.zig` (part of `//ci:workflow`) holds the workflow to this (the failing step, no skippable condition on it, one input `number`, the
+`--release-version "$NUMBER"` of the release's run, no download of a published file), and `ci/release_check.zig` holds the job that calls it (after `plan`, before `archive`, never waiting
+for `tag` or `publish`).
 
-To add a test to the set: label the `blackbox_test` `blackbox-scheduled`. A test that is red on the farm by design or for want of something the farm does not give
-yet (`//rules/blackbox/tests:fuse` until the farm passes the FUSE device on, `//rules/blackbox/tests:nfs_macos` until the farm's Macs give a job
-Unix sockets and a mount) is left out, as a red scheduled run would then say nothing.
+**`//tools/buck2_contract`.** The pinned buck2 must re-attach to a running remote action over a new connection when the connection to the farm is cut (`WaitExecution`), and finish
+the build, not fail with `RE channel error` and not hang. Three black-box tests run the buck2 that `tools/buck2` pins against a stand-in remote-execution server and a fault proxy, all inside one farm
+job: `buck2_reattach_contract_control` (a healthy connection) is labelled `blackbox-scheduled`, so it runs in every release and every day and gates the release; `buck2_reattach_contract_reset` (the
+established connections are reset) and `buck2_reattach_contract_blackhole` (they go silent) are **not labelled**, because the buck2 release pinned today does not re-attach and they are red by
+design. They get the label when `tools/buck2` pins a buck2 that does (`tools/buck2_contract/README.md`).
+
+To add a test to the set: label the `blackbox_test` `blackbox-scheduled`, and know that from then on a red run of it stops the release. A test that is red on the farm by design or for want of
+something the farm does not give yet (`//rules/blackbox/tests:fuse` until the farm passes the FUSE device on, `//rules/blackbox/tests:nfs_macos` until the farm's Macs give a job
+Unix sockets and a mount, the two fault scenarios above) is left out, as a red scheduled run would stop every release and say nothing new.
 
 ## The gamma stage
 
@@ -202,7 +218,7 @@ mopm repository has one and the other repository planned for this stage does not
 | `GAMMA_REPOS` | the repositories to build, as `owner/name owner/name`, in order |
 | `GAMMA_TARGETS` | optional; the targets to build in each (`//...`) |
 | `FARM_TLS` | optional; `true` when the farm speaks TLS (default `false`) |
-| `FARM_DARWIN_ARM64_PROPERTIES`, `FARM_DARWIN_MACOS_HOSTS` | optional; the worker property set of the farm's macOS arm64 workers, and the identities of those workers separated by spaces (the farm-connect action takes both or neither); with both, farm-macos.yml and blackbox.yml run (see "macOS on the farm" and "Black-box tests on a schedule and after a release") |
+| `FARM_DARWIN_ARM64_PROPERTIES`, `FARM_DARWIN_MACOS_HOSTS` | the worker property set of the farm's macOS arm64 workers, and the identities of those workers separated by spaces (the farm-connect action takes both or neither). The black-box stage of the release needs both: while either is empty `blackbox.yml` fails, and so does the release (see "Black-box tests on a schedule and before each release"); farm-macos.yml runs when both are set and says so with a notice when not (see "macOS on the farm") |
 | `MACOS_ON_FARM` | optional; `true` turns off the hosted macOS leg of the checks farm-macos.yml runs (`unpack_cross` and `unpack_macos` of `beta.yml`), and makes farm-macos.yml fail rather than skip while its variables are not all set |
 | `RELEASE_FREEZE` | optional; `true` stops every release (read by the plan alone; see "The freeze"). Empty and `false` mean not frozen |
 | `RELEASE_BOT_APP_ID` | the App id of the release bot whose token the `tag` job makes the tag with (with the secret `RELEASE_BOT_PRIVATE_KEY`, an environment secret of `release`; see "The tag ruleset"); not the farm's, and read by `tag`, `bump` and `tap` |
@@ -211,7 +227,7 @@ mopm repository has one and the other repository planned for this stage does not
 | `APT_GPG_FINGERPRINT` | optional; the fingerprint of the apt signing subkey (during a key rotation a comma-separated list of the old and the new one: the index is then signed by each), as a variable or as a secret of the environment `apt-signing` (with the secrets `APT_GPG_PRIVATE_KEY` and `APT_GPG_PASSPHRASE`); read by the `apt-index` jobs alone |
 
 No endpoint or property set is written in this repository, and the farm's values are passed to steps as `${{ vars.X != '' }}` or read from the file the
-farm-connect action writes, so none is printed in a log by this repository's workflows. `FARM_ADDRESS` and `FARM_CONNECT_REF` together turn on the beta farm leg (it is skipped, with a notice, when either is empty; gamma fails instead).
+farm-connect action writes, so none is printed in a log by this repository's workflows. Without `FARM_ADDRESS` and `FARM_CONNECT_REF` the beta farm leg fails, as gamma and the black-box stage do: none of the three skips.
 
 ## The release page
 
@@ -277,7 +293,7 @@ rule was given; `//cli:header_unit` reads the three built files and requires an 
 right cpu (macOS), and that no binary passes as another target's (`tools/release/binhdr.zig`).
 A third (`same_tests_as` of the same rule) requires each cross executable to wait for exactly the unit tests of `//cli:buildrules`, and not for none, so a cross binary cannot be built with fewer tests than the program that is tested.
 
-`//cli:release_binaries` copies the three into one directory, `<release target>/buildrules` for each (`cli/release.bzl`), so that `build-cli` and the second build of `verify` are one command each
+`//cli:release_binaries` copies the three into one directory, `<release target>/buildrules` for each, and beside each every docs tool as `<release target>/<tool>` (`cli/release.bzl`), so that `build-cli` and the second build of `verify` are one command each
 (`buck2 build --out DIR //cli:release_binaries`); `//cli:header_unit` holds each file of the directory to the header of its path. `zig_exe_target_test` takes `same_tests_as` as a required
 attribute (no default), and `ci/negative` holds a faulty copy of a program with other tests that the rule must refuse. `tools/release` packages them (`binaries.zig`); the release workflow calls it as follows.
 
@@ -298,8 +314,11 @@ attribute (no default), and `ci/negative` holds a faulty copy of a program with 
   the native beta legs for the Arm Linux and macOS platforms only start the binary and load a repository (see "The native legs"; they cannot build yet), so the other two tarballs are attested and verified
   (header, version, reproduction) and started on their own platform, but not walked by a user beta. The workflow names the targets, so the day a leg builds the list grows with it. `tested` also requires, for the two `.deb`s of `DIR`, that each holds the program of the tarball
   of its architecture (the user beta ran `linux-x86_64`, so the `amd64` package carries the very file it ran; the `arm64` one carries the aarch64 file that is attested but not walked).
-- `release sums --dist DIR` writes `SHA256SUMS` over the source archive, the three tarballs and the two `.deb`s in name order (six lines) and reads it back; it refuses a missing, stray or other-version tarball or `.deb`.
-- `release sign --dist DIR [--cosign PATH] [--dry true|false]` runs keyless `cosign sign-blob` on those six files and `SHA256SUMS`, and refuses a bundle that is missing, empty or already there. Every call is `cosign sign-blob --yes --oidc-provider github-actions --fulcio-auth-flow token --timeout 90s --bundle <file>.sigstore.json <file>`. The guard against a wait for a person is `--fulcio-auth-flow token`: a missing token fails the call at once (unset, cosign falls back to the OAuth device flow and waits until the device code expires). `--oidc-provider github-actions` is defence in depth only: cosign v3.0.6's `sign-blob` ignores it (`cmd/cosign/cli/signblob.go` builds its key options without the provider; only `sign`, `attest` and `attest-blob` set it). Cosign's own deadline is 90 seconds. A call that fails the way a network failure does (the token endpoint, Fulcio, Rekor or the timestamp authority did not answer) is tried again, up to three tries per file with 5 s and then 10 s between them; any other failure is final. The tries share a time budget of 10 minutes for the whole step: once it has passed no new try starts (a try in flight ends by cosign's 90 s deadline), so the step ends well inside the `attest` job's 15 minutes; the job's timeout is unchanged. A retried call can leave one orphan Rekor entry, with a different signature, for the same file; it is harmless, because the bundle is written only by the call that succeeds. With `--dry true` it makes every check and the list of files it would sign, and runs no `cosign`; `release.yml` always passes `--dry false`, as it passes it to `plan` and `verify`, since no pull request runs it (the dry form stays in the tool and its tests, and nothing in the workflow uses it).
+- `release package-docs --version V --bins DIR --out DIR` writes, for each docs tool and each release target, `DIR/<target>/<tool>` as `buildrules-docs-<tool>-V-<target>` (0755) into `--out`, after
+  requiring the file to have its target's header (`tools/release/binhdr.zig`: a static ELF of the machine, a Mach-O of the cpu), and then, last, `buildrules-docs-V.pins.toml` (see "The docs tools"). A missing file, a
+  wrong header or a version that is not `MAJOR.MINOR.PATCH` is an error that names the file. The executables are not stamped with a version, so a release build and any other build of the commit give the same bytes.
+- `release sums --dist DIR` writes `SHA256SUMS` over the source archive, the three tarballs, the two `.deb`s and the docs files in name order (one line per file) and reads it back; it refuses a missing, stray or other-version tarball, `.deb` or docs file.
+- `release sign --dist DIR [--cosign PATH] [--dry true|false]` runs keyless `cosign sign-blob` on those files and `SHA256SUMS`, and refuses a bundle that is missing, empty or already there. Every call is `cosign sign-blob --yes --oidc-provider github-actions --fulcio-auth-flow token --timeout 90s --bundle <file>.sigstore.json <file>`. The guard against a wait for a person is `--fulcio-auth-flow token`: a missing token fails the call at once (unset, cosign falls back to the OAuth device flow and waits until the device code expires). `--oidc-provider github-actions` is defence in depth only: cosign v3.0.6's `sign-blob` ignores it (`cmd/cosign/cli/signblob.go` builds its key options without the provider; only `sign`, `attest` and `attest-blob` set it). Cosign's own deadline is 90 seconds. A call that fails the way a network failure does (the token endpoint, Fulcio, Rekor or the timestamp authority did not answer) is tried again, up to three tries per file with 5 s and then 10 s between them; any other failure is final. The tries share a time budget of 10 minutes for the whole step: once it has passed no new try starts (a try in flight ends by cosign's 90 s deadline), so the step ends well inside the `attest` job's 15 minutes; the job's timeout is unchanged. A retried call can leave one orphan Rekor entry, with a different signature, for the same file; it is harmless, because the bundle is written only by the call that succeeds. With `--dry true` it makes every check and the list of files it would sign, and runs no `cosign`; `release.yml` always passes `--dry false`, as it passes it to `plan` and `verify`, since no pull request runs it (the dry form stays in the tool and its tests, and nothing in the workflow uses it).
 
 ## What is released
 
@@ -316,7 +335,7 @@ finishing late) is skipped, never released out of order. A re-run of a released 
 
 ### A release that is already complete
 
-A second push run for a commit that already has its tag (a duplicate trigger, or a re-run started from the top) would rebuild for about forty minutes only to find every file already published. The plan therefore asks GitHub, for a commit that has its tag, whether the release is complete: it holds all fourteen files (the archive, the three tarballs, the two `.deb`s, `SHA256SUMS` and a signature bundle for each), the archive has the digest a rebuild of the commit gives, `SHA256SUMS` has the digest of the `SHA256SUMS` the release serves, and each tarball and `.deb` has the digest that `SHA256SUMS` lists. The comparison is `assets.publishPlan`, the rule `publish` applies, and only its answer "nothing to do" counts; a bundle only has to be present. The plan outputs `complete=true` then, and `build-cli`, `beta`, `gamma` and `archive` are skipped (`if:` `released == 'true' && complete != 'true'`); every later job waits for them and so is skipped too, and the run ends green. A release with one file missing (an upload that died halfway), one different digest or one digest GitHub does not report is not complete: the whole pipeline runs and `publish` adds the missing files or refuses the difference as before. A tag with no release, a new release, and any answer the plan cannot get from GitHub are not complete either: not knowing costs time, never a skipped release.
+A second push run for a commit that already has its tag (a duplicate trigger, or a re-run started from the top) would rebuild for about forty minutes only to find every file already published. The plan therefore asks GitHub, for a commit that has its tag, whether the release is complete: it holds every file of a release (the archive, the three tarballs, the two `.deb`s, the docs files, `SHA256SUMS` and a signature bundle for each), the archive has the digest a rebuild of the commit gives, `SHA256SUMS` has the digest of the `SHA256SUMS` the release serves, and each tarball, `.deb` and docs file has the digest that `SHA256SUMS` lists. The comparison is `assets.publishPlan`, the rule `publish` applies, and only its answer "nothing to do" counts; a bundle only has to be present. The plan outputs `complete=true` then, and `build-cli`, `beta`, `gamma` and `archive` are skipped (`if:` `released == 'true' && complete != 'true'`); every later job waits for them and so is skipped too, and the run ends green. A release with one file missing (an upload that died halfway), one different digest or one digest GitHub does not report is not complete: the whole pipeline runs and `publish` adds the missing files or refuses the difference as before. A tag with no release, a new release, and any answer the plan cannot get from GitHub are not complete either: not knowing costs time, never a skipped release.
 
 ## What a release holds
 
@@ -325,11 +344,13 @@ A second push run for a commit that already has its tag (a duplicate trigger, or
   every entry with time 0 and the tool's own gzip. `buildrules --version` prints `buildrules <version>`. The macOS program is for Apple silicon (arm64); there is no program for an Intel Mac. It is not code-signed or notarised.
 - `buildrules_<version>_amd64.deb` and `buildrules_<version>_arm64.deb`: the Debian package of the command line for the two Linux targets (`/usr/bin/buildrules`, the copyright file, a changelog and the lintian
   overrides, from the metadata in `packaging/deb`), made from the same binaries as the tarballs and checked against them. The `.deb` of a pre-release would be named with `~`; the versions of the scheme have none.
-- `SHA256SUMS`: six lines, the sha256 of the archive, of the three tarballs and of the two `.deb`s in name order (`sha256sum --check` reads it).
-- `<file>.sigstore.json` for each of those seven files: a keyless cosign signature (Sigstore) made by the `attest` job, whose identity is this workflow on `refs/heads/main`.
+- `buildrules-docs-<tool>-<version>-<target>` for each docs tool and each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`: the tool as a bare static executable, no archive and no suffix (see "The docs tools"): one file per release target for each tool of the set, `docs.tools` in `tools/release/docs.zig`.
+- `buildrules-docs-<version>.pins.toml`: the pins of those executables, in the schema of `rules/kpin` (see "The docs tools").
+- `SHA256SUMS`: one line per file, the sha256 of the archive, of the three tarballs, of the two `.deb`s and of the docs files in name order (`sha256sum --check` reads it).
+- `<file>.sigstore.json` for each of those files: a keyless cosign signature (Sigstore) made by the `attest` job, whose identity is this workflow on `refs/heads/main`.
 - The notes: how to pin it, the tarballs with their sha256, how to verify, and the commit subjects (no merge commits) since the previous tag.
-- A build provenance attestation (GitHub's, signed with the workflow's identity) of each of the seven files.
-Fourteen files in all; `publish` refuses a release that would hold any other. (The release before the `.deb`s held ten; the asset count changed on purpose, and `ci/release_check.zig` pins the files each step handles.)
+- A build provenance attestation (GitHub's, signed with the workflow's identity) of each of those files.
+`publish` refuses a release that holds any other file than these, and a docs tool added to the set adds its three executables and their bundles. (The release before the docs tools held fourteen; the asset count changed on purpose, and `ci/release_check.zig` pins the files each step handles.)
 
 The archive is reproducible, with one stated dependence. `git archive` writes the tar with a fixed prefix, a fixed modification time, the modes of
 umask 022, and `core.autocrlf=false` and `core.eol=lf` (so no setting of the runner converts a line ending); the tool compresses it with its own gzip (a
@@ -340,32 +361,32 @@ consumer relies on the published file and its sha256, not on making the file aga
 
 `verify` checks, and `publish` refuses to go on without:
 
-1. `SHA256SUMS` is exactly the sha256 of the archive, of the three tarballs and of the two `.deb`s, one line each in name order, and nothing else (`verify` and `publish` read all six lines; the one-line reader of the
-   earlier releases is gone), and the three tarballs and the two `.deb`s are those of this version, once each;
+1. `SHA256SUMS` is exactly the sha256 of the archive, of the three tarballs, of the two `.deb`s and of the docs files, one line each in name order, and nothing else (`verify` and `publish` read every line; the one-line reader of the
+   earlier releases is gone), and the three tarballs, the two `.deb`s and the docs files are those of this version, once each;
 2. the checkout is the commit that was tested (no tag exists yet; `publish` later requires the annotated tag to peel to that sha);
-3. the attestations of all seven files verify (`gh attestation verify`), pinned to this workflow, the commit, and `refs/heads/main`, and so do the seven keyless signatures (`cosign verify-blob`, pinned to the
+3. the attestations of every file verify (`gh attestation verify`), pinned to this workflow, the commit, and `refs/heads/main`, and so do the keyless signatures (`cosign verify-blob`, pinned to the
    identity of this workflow on `refs/heads/main`, the issuer, the commit, the push trigger and this repository) (`verify`, with `--dry false`);
 4. building the archive again from the commit gives the same bytes;
-5. building the three binaries again from the commit, on another runner with the same stamp, packaging them, gives the same three tarballs and the same two `.deb`s byte for byte, and each `.deb` is the package of its
-   version and architecture and holds the very `buildrules` of the tarball of its target;
+5. building the three binaries again from the commit, on another runner with the same stamp, packaging them, gives the same three tarballs, the same two `.deb`s and the same docs files byte for byte, and each `.deb` is the package of its
+   version and architecture and holds the very `buildrules` of the tarball of its target; each docs executable has the header of its target, and the pins file is the one that the executables of `dist` give;
 6. the program built in that second build prints the release version (`buildrules --version` is `buildrules <MAJOR.MINOR.PATCH>`, the planned number: see "The version of the command line") and is the very file the
    linux-x86_64 tarball holds, so the version checked is the version of the file that ships;
 7. the archive's file list equals `git ls-tree -r` of the commit (a missing, extra or repeated file is a failure);
 8. the scrub (`tools/scrub`: dates, names, addresses and the like that a public repository must not hold) passes on the archive's contents.
 
-**The retry of `cosign verify-blob`.** Each of the seven signatures is checked with one `cosign verify-blob`. When cosign cannot fetch the Sigstore
+**The retry of `cosign verify-blob`.** Each signature is checked with one `cosign verify-blob`. When cosign cannot fetch the Sigstore
 trusted root (the TUF repository), the call is tried up to 3 times, waiting 2 s and then 4 s between the tries. Only the final line of cosign's error
 output decides: it must hold `tuf refresh failed`, `Could not fetch trusted_root.json` or `error getting live trusted root`. Any other refusal, a
 signature or certificate mismatch above all, is a finding on the first try; so is a mismatch that follows the legacy-bundle
 `Could not fetch trusted_root.json ... Continuing` warning. One more shape is retried: cosign v3.0.6 (the version the release installs) ends a failed fetch with `trusted root is required when using new bundle format` (the fetch error is only the warning line before it), and that final line retries only when an earlier line holds one of the three fetch texts; alone it is a finding. Both installs of cosign in the workflow name `cosign-release: 'v3.0.6'` (a check of the workflow refuses an install that does not), because the retry reads that release's error text. The waits of all the retries of one run together never pass 12 s, so a long outage does not hold the release file after file. An outage longer than about 6 s still fails the release, and the finding says it is "a network
 failure, not a verdict on the signature"; re-run the job.
 
-`publish` repeats the check of `SHA256SUMS` and requires all seven signature bundles to be there and not empty.
+`publish` repeats the check of `SHA256SUMS` and requires every signature bundle to be there and not empty.
 
-A re-run creates no second release and replaces no asset. If the release exists, each of the seven files it already holds (the archive, the three tarballs,
-the two `.deb`s and `SHA256SUMS`) must have the sha256 of ours or the job fails and changes nothing; a file it lacks is added. A signature bundle is the one
+A re-run creates no second release and replaces no asset. If the release exists, each of the files it already holds (the archive, the three tarballs,
+the two `.deb`s, the docs files and `SHA256SUMS`) must have the sha256 of ours or the job fails and changes nothing; a file it lacks is added. A signature bundle is the one
 file that may differ: every signing makes a new bundle (a new certificate and a new transparency-log entry), so a re-run of a released commit, which rebuilds the
-same seven files and signs them again, keeps the bundle the release holds when the file it signs is held with the same bytes, and ends green. A bundle beside a
+same files and signs them again, keeps the bundle the release holds when the file it signs is held with the same bytes, and ends green. A bundle beside a
 file that differs, or beside a file the release lacks, still fails the job. A release is never edited by the pipeline.
 
 ## Pinning a release
@@ -399,6 +420,60 @@ gh attestation verify buildrules-0.0.1.tar.gz --repo OWNER/REPO
 
 **The tag and the hash, written down.** Keep `v0.0.1` and the sha256 from the release notes in your own pin file; the commit above is the
 same fact in git's terms.
+
+## The docs tools
+
+The programs under `tools/docs/<tool>/` that `tools/docs/README.md` lists as programs are part of every release. The set is `docs.tools` in `tools/release/docs.zig`, and the test
+`release_set_lists_every_docs_tool` is red when a tool that `tools/docs/README.md` lists as a program (its row names its directory, not "(not added yet)", "(no program yet)" or "(not in a release yet)") is missing from it or from `//cli:release_binaries`, or either holds a tool that is not one. A release holds, for each tool of the set:
+
+- `buildrules-docs-<tool>-<version>-<target>` for each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`, e.g. `buildrules-docs-docblocks-0.0.94-linux-aarch64`: the tool as a bare static executable, with no archive and
+  no suffix, so that a consumer downloads it as it is (`pinned_file(executable = True)`). `release package-docs` copies it from `//cli:release_binaries` (`<target>/<tool>`) after checking that the file has its target's header. A docs tool carries no version stamp, so
+  the bytes of a release build equal those of any build of the same commit, and `verify` requires the second build to give the same bytes.
+- one pins file for all of them, `buildrules-docs-<version>.pins.toml`, in the schema of `rules/kpin/pins.zig`: a table per tool with `version` and `url` (the url spells `{version}` and `{platform}`), then one
+  `[<tool>.platform.<target>]` table per target with the `sha256` and `size` of that executable (tools in the order of the set, targets in name order). The tables of `docblocks`, for example, read:
+
+```
+# The docs tools of buildrules <version>, each pinned by its sha256 and size for every release target. Copy the tables into your pins.toml.
+
+[docblocks]
+version = "<version>"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-docblocks-{version}-{platform}"
+
+[docblocks.platform.linux-aarch64]
+sha256 = "<64 lower-case hex digits>"
+size = <bytes>
+
+[docblocks.platform.linux-x86_64]
+sha256 = "<64 lower-case hex digits>"
+size = <bytes>
+
+[docblocks.platform.macos-arm64]
+sha256 = "<64 lower-case hex digits>"
+size = <bytes>
+```
+
+All of them are in `SHA256SUMS`, signed (`<file>.sigstore.json`) and attested like the other files of the release (`verify` computes the pins text again from the executables of `dist` and requires the file to equal it).
+
+**Pinning a docs tool in your repository.** Copy the tables of the pins file of the release you pin into your `pins.toml`, run `buck2 run buildrules//rules/kpin -- lock` (offline: it writes `pins.lock.bzl` from the sha256 and size in the tables), and then in a `BUCK` file:
+
+```
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load("@buildrules//rules/kpin:pins.bzl", "pin_kwargs")
+load("@buildrules//rules/docs:defs.bzl", "docs_check")
+load(":pins.lock.bzl", "PINS")
+
+pinned_file(
+    executable = True,
+    **pin_kwargs(PINS, "docblocks", "linux-x86_64", name = "docblocks")
+)
+
+docs_check(
+    name = "docs_check",
+    docblocks = ":docblocks",
+)
+```
+
+`docs_check` runs its action on a linux x86_64 execution platform, so it takes the `linux-x86_64` executable; the other targets' executables are for running the tool on a machine of that kind. The sha256 and size the lock holds are the ones in the pins file, so a download that differs from the release is refused. Today `docs_check` runs `docblocks selftest-pass`, the one verb that finds nothing and exits 0 (tools/docs/README.md); `tests/docs_consumer` is a repository that holds such a pins file and builds `docs_check`; since the next release's asset does not exist while a pull request is built, it runs this commit's build of docblocks, whose bytes its test holds to that pins file.
 
 ## Installing the command line
 
@@ -608,7 +683,7 @@ When the connection between a runner and the farm is cut, every remote action in
 is the network, not the candidate, so the stage tool runs such a command once more instead of failing the release:
 
 - **Which commands.** A command of a `beta <lang> (farm)` leg (its `buck2 build`s, and the `buildrules` steps after `config`, which run buck2 on the farm too), and the
-  `buck2 build` of each repository in `gamma`. A local leg is never rerun this way, and neither is the `buck2 test` of `stage blackbox`: a cut there fails the run as any failure does.
+  `buck2 build` of each repository in `gamma`. A local leg is never rerun this way, and neither is the `buck2 test` of `stage blackbox`: a cut there fails the run as any failure does, and the release with it (the black-box stage gates the archive); re-run the job.
 - **Which failures.** Only a failed run in which every failure is a cut (`onlyCuts` in `tools/stage/farm.zig`): at least one cut line; every `Action failed:` report
   has the reason `Internal error (stage: ...): Remote Execution Error on ...` with the cut line right after it; and no line says a command returned non-zero, timed
   out or panicked, or is another error (`Error ...` of buck2, `error:` of a compiler). A log
@@ -669,7 +744,7 @@ not skip a superseded run.
 
 ## When something fails
 
-A red `gate`, `build-cli`, `beta`, `gamma`, `archive`, `attest` or `verify` releases nothing and **leaves no tag**, and the next green push releases everything since the last
+A red `gate`, `build-cli`, `beta`, `gamma`, `blackbox`, `archive`, `attest` or `verify` releases nothing and **leaves no tag**, and the next green push releases everything since the last
 tag. If `tag` or a job after it fails, re-run the failed jobs of that run: `tag` keeps a tag that already names the commit (and fails, creating nothing,
 when the number is taken by another commit: re-run **all** jobs then, see "Two pushes at once"), and `archive`, `verify`, `site` and `publish` are safe to repeat, `publish` adding only what is missing. A `VERSION`
 behind the tags fails `plan` until `VERSION` is fixed.
@@ -684,7 +759,7 @@ every later push. Such a tag stays without a release (its archive was never publ
 
 The first real run makes a real tag and a public release, neither of which can be taken back. Before it, run the whole pipeline once in a throwaway
 test repository: a copy of this repository with its own tag namespace, the repository variables above set (or the farm stages deliberately failing, to
-see their message), and a push to its `main`. Check that `beta` is green on the runners and that the farm-less `gamma` fails with the variable list; set the
+see their message), and a push to its `main`. Check that `beta` is green on the runners and that, with no farm, `gamma`, `blackbox` and the farm leg of the beta fail, each naming what is missing; set the
 variables and check that it passes; check the tag, the release, the attestations (`gh attestation verify`), the `site` artifact and a re-run of the whole
 run, which must change nothing. Then delete the test repository. Nothing in this repository creates it: it is a step for the repository owner, who owns the account it
 would live in.

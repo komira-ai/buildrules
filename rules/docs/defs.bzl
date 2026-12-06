@@ -1,4 +1,5 @@
-"""The examples of a repository's documentation, tested by the build (rules/docs/README.md).
+"""The rules of the documentation tools (rules/docs/README.md): the examples of a repository's documentation, tested by the build, and the
+one FileDescriptorSet of a repository's protobuf API, written by that repository's dump binary.
 
   doc_examples        lists example files (`srcs`) and runs a test program (`run`) as a build action, through `check marker` (rules/check). Its
                       marker, `<name>.sha256`, holds the sha256 of the srcs (`docblocks digest`, tools/docs/docblocks) and is written only after
@@ -8,7 +9,17 @@
   doc_examples_check  holds the roots of `[examples]` of a docs.toml to the doc_examples targets: each file under a root (the build globs them
                       into `files`) that no target of `examples` lists fails the build with `example-untested` (`docblocks examples`). It
                       builds the marker of every target it is given, so it is green only when every example is listed and every run passed.
+  docs_check          runs the docblocks a repository pins (a release's executable, by its sha256 and size) on a linux x86_64 execution
+                      platform: `docblocks selftest-pass --report <name>.json` (rules/docs/README.md, "docs_check"; RELEASING.md, "The docs
+                      tools").
+  proto_descriptors   runs `<dump> --out descriptors.binpb` (proto_descriptors_run.zig) with an empty environment in an empty directory,
+                      and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default
+                      output is the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes it
+                      as it takes any file.
 """
+
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
+load(":checks.bzl", "check_dump")
 
 # files: the repository paths of the files the target lists (its srcs), sorted. marker: the sha256 of the srcs, written only after the run
 # passed.
@@ -102,3 +113,51 @@ doc_examples_check = rule(
         "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
     },
 )
+
+def _docs_check_impl(ctx):
+    report = ctx.actions.declare_output(ctx.label.name + ".json")
+    ctx.actions.run(
+        cmd_args(ctx.attrs.docblocks[RunInfo], "selftest-pass", "--report", report.as_output()),
+        category = "docblocks",
+        identifier = ctx.label.name,
+    )
+    return [DefaultInfo(default_output = report)]
+
+_docs_check = rule(
+    impl = _docs_check_impl,
+    attrs = {
+        # The docblocks executable to run: a `pinned_file(executable = True)` of a release's asset, or any target that runs it.
+        "docblocks": attrs.exec_dep(providers = [RunInfo]),
+    },
+)
+
+def docs_check(name, docblocks, visibility = None):
+    """The report of the docs check of the package, written by the pinned `docblocks`; its execution platform is fixed (linux x86_64)."""
+    extra = {} if visibility == None else {"visibility": visibility}
+    _docs_check(name = name, docblocks = docblocks, exec_compatible_with = LINUX_X86_64, **extra)
+
+def _proto_descriptors_impl(ctx):
+    outputs = ctx.attrs.dump[DefaultInfo].default_outputs
+    check_dump(ctx.label.raw_target(), ctx.attrs.dump.label.raw_target(), len(outputs))
+    out = ctx.actions.declare_output("descriptors", dir = True)
+    ctx.actions.run(
+        # The dump's RunInfo is an input too: the files it runs with (its hidden inputs) reach the worker with it.
+        cmd_args(ctx.attrs._run[RunInfo], "--dump", outputs[0], "--dir", out.as_output(), hidden = ctx.attrs.dump[RunInfo]),
+        category = "proto_descriptors",
+    )
+    return [DefaultInfo(default_output = out.project("descriptors.binpb"))]
+
+proto_descriptors_rule = rule(
+    impl = _proto_descriptors_impl,
+    attrs = {
+        # The dump binary: a target whose one default output is the program (a Rust or Zig binary), built for the platform the action runs on.
+        "dump": attrs.exec_dep(providers = [RunInfo]),
+        "_run": attrs.exec_dep(default = "buildrules//rules/docs:proto_descriptors_run", providers = [RunInfo]),
+    },
+)
+
+def proto_descriptors(**kwargs):
+    """`proto_descriptors_rule`, run on the tool execution platform (rules/core/platform.bzl, `TOOL_EXEC`) unless the call says otherwise."""
+    if "exec_compatible_with" not in kwargs:
+        kwargs["exec_compatible_with"] = TOOL_EXEC
+    proto_descriptors_rule(**kwargs)

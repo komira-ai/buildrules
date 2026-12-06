@@ -30,10 +30,14 @@
 //!     docblocks selftest-refuse --report <file>
 //!         Writes to --report the report (report.zig) of one fixed refusal, `selftest_refusal`, prints it as
 //!         `<file>:<line>:<code>: <message>` and exits 1: the report path end to end, for the tests of the tool.
+//!     docblocks selftest-pass --report <file>
+//!         Writes to --report the report of no refusal, `{"refusals":[]}`, prints nothing and exits 0: the same path with nothing found,
+//!         for the tests of the tool and for a build that checks that the docblocks it pins runs where its actions run
+//!         (`docs_check`, rules/docs/defs.bzl).
 //!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, but for the flags that take
-//! a list: --page and --bind of manifest and --file and --listed of examples may be left out, --src of digest is required, and each may
-//! be given again; any other flag is refused.
+//! a list: --page and --bind of manifest, --file and --listed of examples and --runner of run may be left out, --src of digest is
+//! required, and each may be given again; any other flag is refused.
 //! Everything goes to stdout.
 //! Exit status: 0 when the report holds no refusal (and, for run, no row that failed); 1 when it holds one; 2 on bad usage, a verb not
 //! implemented yet, a file given that cannot be read, a work directory that cannot be made or already holds bin, text or dirs, or a report or marker that
@@ -62,7 +66,8 @@ const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE.
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links\n" ++
-    "       docblocks selftest-refuse --report FILE\n";
+    "       docblocks selftest-refuse --report FILE\n" ++
+    "       docblocks selftest-pass --report FILE\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docblocks: ", why, "\n", USAGE }) };
@@ -140,6 +145,15 @@ fn selftestRefuse(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) A
     return writeReport(alloc, dir, v[0], &refusals);
 }
 
+fn selftestPass(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const v = switch (try flags(alloc, argv, &.{"report"})) {
+        .values => |v| v,
+        .refused => |o| return o,
+    };
+    var none = [_]report.Refusal{};
+    return writeReport(alloc, dir, v[0], &none);
+}
+
 fn notImplemented(alloc: Allocator, verb: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "docblocks: {s} is not implemented\n", .{verb}) };
 }
@@ -159,6 +173,7 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: Ho
     if (std.mem.eql(u8, verb, "links")) return notImplemented(alloc, verb);
     if (std.mem.eql(u8, verb, "run")) return runVerb(alloc, dir, argv, host);
     if (std.mem.eql(u8, verb, "selftest-refuse")) return selftestRefuse(alloc, dir, argv);
+    if (std.mem.eql(u8, verb, "selftest-pass")) return selftestPass(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }
 

@@ -135,7 +135,7 @@ export_file(
 export_file(
     name = "buck2.pin",
     src = "tools/buck2",
-    visibility = ["//ci:"],
+    visibility = ["//ci:", "//tools/buck2_contract:"],
 )
 
 scrub_files(extra = [

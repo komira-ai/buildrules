@@ -7,6 +7,7 @@ ENGINE_MODULES = [
     "labels",
     "tree",
     "attrs",
+    "npm_lock",
     "rule",
     "select",
     "config",

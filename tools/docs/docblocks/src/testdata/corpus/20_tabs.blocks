@@ -3,4 +3,6 @@ fence 3 sh
 fence 13 sh
 |  quoted tab
 fence 19 sh
-|in the item: a tab is four columns
+| in the item: a tab is four columns
+fence 23 sh
+|   quoted, the tab taken in part

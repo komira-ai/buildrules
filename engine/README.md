@@ -24,6 +24,7 @@ rules_toml
 labels
 tree
 attrs
+npm_lock
 rule
 select
 config
@@ -49,6 +50,7 @@ client
 | `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
 | `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target; the tree of an external cell, which answers no call until its tree is the pinned one; the loader, which reads the file a `load()` names from the tree of its cell |
 | `attrs` | the `attrs.*` value types and the coercion of a literal value to an attribute's type |
+| `npm_lock` | reading a lockfileVersion 2 or 3 `package-lock.json` (docs/design/npm-from-package-lock.md, section 3), bytes in, values out: the entries of `packages`, the pin of each registry package from its `integrity` and the path of its tarball below the registry, or every refusal of the file with its message; and the agreement of package.json and each workspace member's package.json with the lockfile (section 7), or the message of the first difference |
 | `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions |
 | `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
 | `config` | constraints, platforms, `config_setting` and execution platforms; configuring a target for a platform, resolving `select()` by the most specific match |
@@ -68,12 +70,14 @@ client
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
 nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`
-it imports. One import comes from outside engine/: graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through.
-Outside engine/, one tool imports a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, which names it in
+it imports. Two imports come from outside engine/: graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through, and
+graphstore's build graph tables (`//graphstore:buck2_graph`), which `query` reads.
+Outside engine/, two programs import a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, and the `buildrules` command (`cli/`) imports `query`
+for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`; `toml` and `query` name them in
 `engine_module(visibility = [...])`.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
-`buildrules` command (`cli/`), which imports the library once a change wires a command to it; until then no command reaches the engine.
+`buildrules` command (`cli/`), which imports the `query` module for the commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`; no other command reaches the engine.
 
 **The farm is named in two places only.** No code, BUCK file or document under `engine/` names a service of the farm or a word of the
 remote build protocol buck2 speaks, except in `engine/store/farm` (the store of the farm) and `engine/client/farm` (the runner that sends

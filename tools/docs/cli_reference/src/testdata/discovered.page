@@ -1,0 +1,62 @@
+# demo command reference
+
+Each command of `demo` and the help it prints with `--help`.
+
+## demo
+
+```text
+A demo of a command-line program
+
+Usage: demo [OPTIONS] <COMMAND>
+
+Commands:
+  remote  Manage the remotes of the repository
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -v, --verbose  Print more
+  -h, --help     Print help
+```
+
+## demo remote
+
+```text
+Manage the remotes of the repository
+
+Usage: demo remote <COMMAND>
+
+Commands:
+  add   Add a remote by its name and the address it is fetched from, which
+        may be given again to replace it
+  list  List the remotes [aliases: ls]
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## demo remote add
+
+```text
+Add a remote by its name and the address it is fetched from
+
+Usage: demo remote add <NAME> <ADDRESS>
+
+Arguments:
+  <NAME>     The name of the remote
+  <ADDRESS>  Where it is fetched from
+
+Options:
+  -h, --help  Print help
+```
+
+## demo remote list
+
+```text
+List the remotes
+
+Usage: demo remote list
+
+Options:
+  -h, --help  Print help
+```

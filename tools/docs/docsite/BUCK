@@ -1,0 +1,212 @@
+# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verb `render`: a Markdown page as
+# the HTML of its body, by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark), with every
+# GFM extension and footnotes on, raw HTML passed through, an id on each heading by GitHub's rule (src/render.zig, src/slug.zig), and each
+# ```diagram block drawn as an inline SVG (src/diagram.zig). And the highlighter of code blocks, highlight/ (highlight/highlight.zig), with
+# the colours of its spans in highlight/theme/, which no verb calls yet.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "src/cli.zig",
+    "src/diagram.zig",
+    "src/render.zig",
+    "src/slug.zig",
+]
+
+# The highlighter: the HTML of a code block (highlight.zig), the scanner every tokenizer is written with (scan.zig), a tokenizer for each
+# language (named by file: shell.zig is sh's; mojo.zig reads with python.zig's rules), and the reader of the theme files (contrast.zig).
+_HL_LANGS = [
+    "json",
+    "mojo",
+    "proto",
+    "python",
+    "rust",
+    "shell",
+    "sql",
+    "toml",
+    "typescript",
+    "zig",
+]
+
+_HL_SRCS = ["highlight/contrast.zig", "highlight/highlight.zig", "highlight/scan.zig"] + ["highlight/" + l + ".zig" for l in _HL_LANGS]
+
+# What each tokenizer's test imports besides its tokenizer: the scanner, the marked rendering of spans, and the hand-written samples (the
+# sh sample and its spans are data files, testdata/README.md says why).
+_HL_SAMPLES = ["highlight/samples_test.zig"] + glob(["highlight/testdata/*.txt"])
+
+_HL_TEST_IMPORTS = ["highlight/marks_test.zig", "highlight/scan.zig"] + _HL_SAMPLES
+
+# The twelve fixture pages and the HTML written by hand for each (src/testdata/pages/README.md).
+_PAGES = glob(["src/testdata/pages/*"])
+
+# The tierstore site's three diagrams and one of every way an arrow goes, each with the HTML written by hand from the TypeScript's output
+# (src/testdata/diagrams/README.md).
+_DIAGRAMS = glob(["src/testdata/diagrams/*"])
+
+# cmark-gfm's C interface, declared by hand, and the static archive it is the interface of: whatever imports the module links the archive.
+zig_module(
+    name = "cmark",
+    src = "src/cmark.zig",
+    c_libs = ["//third_party/cmark-gfm:cmark-gfm"],
+)
+
+# The library linked is the pinned cmark-gfm 0.29.0.gfm.14; the options, node types, events and fence accessors as the library acts on them, and a
+# raw HTML block made by hand.
+zig_test(
+    name = "cmark_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cmark_test.zig",
+    deps = [":cmark"],
+    zig = _ZIG,
+)
+
+# GitHub's rule for the id of a heading, its repeats and its boundaries, and every allocation failing.
+zig_test(
+    name = "slug_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/slug_test.zig",
+    imports = ["src/slug.zig"],
+    zig = _ZIG,
+)
+
+# svg_equals_ts_output_for_3_diagrams, size_limit_refused, contrast_limit_refused, deterministic_two_runs, every refusal of a
+# description with its message, and every allocation and write failing.
+zig_test(
+    name = "diagram_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/diagram_test.zig",
+    imports = ["src/diagram.zig"] + _DIAGRAMS,
+    zig = _ZIG,
+)
+
+# html_equals_cmark_gfm_for_12_pages, heading_ids_repeat_suffix, raw_html_comment_passthrough, the text of a heading, the extensions
+# attached, a diagram block drawn where it was, diagram_text_for_raw_twin, a diagram refusing the page, and every allocation failing.
+zig_test(
+    name = "render_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/render_test.zig",
+    imports = ["src/diagram.zig", "src/render.zig", "src/slug.zig"] + _DIAGRAMS + _PAGES,
+    deps = [":cmark"],
+    zig = _ZIG,
+)
+
+# The flag grammar and its refusals, the page written, the tree named from --docs, the files that cannot be read or written, a diagram
+# refusing the page (exit 1), and every allocation failing on every path.
+zig_test(
+    name = "cli_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_test.zig",
+    imports = _SRCS,
+    deps = [":cmark"],
+    zig = _ZIG,
+)
+
+# fences_equal_cmark_gfm_code_blocks: the fence reader of docblocks against the tree cmark-gfm parses for the site, over docblocks' corpus
+# and the pages above, and a page the two disagree on.
+zig_test(
+    name = "fences_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fences_cmark_test.zig",
+    imports = ["src/diagram.zig", "src/render.zig", "src/slug.zig"] + _PAGES,
+    deps = [
+        ":cmark",
+        "//tools/docs/docblocks:fence",
+    ],
+    data = {"corpus": "//tools/docs/docblocks:corpus"},
+    zig = _ZIG,
+)
+
+# The scanner: words, numbers, strings and comments to their close, the start of a line, and collect's two passes.
+zig_test(
+    name = "hl_scan_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "highlight/scan_test.zig",
+    imports = ["highlight/scan.zig"],
+    zig = _ZIG,
+)
+
+# hl_<lang>_sample for each language, and the boundaries of its tokenizer: each construct left open, at the end, and next to what is not it.
+[
+    zig_test(
+        name = "hl_" + l + "_unit",
+        exec_compatible_with = LINUX_X86_64,
+        src = "highlight/" + l + "_test.zig",
+        imports = ["highlight/" + l + ".zig"] + (["highlight/python.zig"] if l == "mojo" else []) + _HL_TEST_IMPORTS,
+        zig = _ZIG,
+    )
+    for l in _HL_LANGS
+]
+
+# strip_spans_equals_input over every sample and a 100-line adversarial text under every language, escapes_html, the languages an info
+# string names, and every allocation failing.
+zig_test(
+    name = "hl_highlight_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "highlight/highlight_test.zig",
+    imports = [f for f in _HL_SRCS if f != "highlight/contrast.zig"] + ["highlight/marks_test.zig"] + _HL_SAMPLES,
+    zig = _ZIG,
+)
+
+# contrast_ratio_at_least_4_5 for every colour of both theme files, the check failing for a colour lowered, and every theme file the
+# reader refuses.
+zig_test(
+    name = "hl_contrast_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "highlight/contrast_test.zig",
+    imports = ["highlight/contrast.zig", "highlight/scan.zig", "highlight/theme/dark.css", "highlight/theme/light.css"],
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "docsite",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    deps = [":cmark"],
+    zig = _ZIG,
+    unit_tests = [
+        ":cli_unit",
+        ":cmark_unit",
+        ":diagram_unit",
+        ":fences_unit",
+        ":render_unit",
+        ":slug_unit",
+        "buildrules//rules/pins:zig_next_version",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+# The built program end to end: render_is_order_independent, render_is_path_independent, and exit 2 for an unknown verb and a page it
+# cannot read.
+zig_test(
+    name = "docsite_driver",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main_test.zig",
+    exec_tools = {"DOCSITE": ":docsite"},
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+# The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
+# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docsite_driver runs it. src/cmark.zig holds
+# declarations only.
+zig_coverage(
+    test_targets = [
+        ":cli_unit",
+        ":cmark_unit",
+        ":diagram_unit",
+        ":fences_unit",
+        ":hl_contrast_unit",
+        ":hl_highlight_unit",
+        ":hl_scan_unit",
+        ":render_unit",
+        ":slug_unit",
+    ] + [":hl_" + l + "_unit" for l in _HL_LANGS],
+    expect = ["tools/docs/docsite/" + f for f in _SRCS + _HL_SRCS],
+)
+
+scrub_files()

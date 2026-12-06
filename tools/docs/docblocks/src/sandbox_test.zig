@@ -623,6 +623,32 @@ test "a step the child reports is refused by its name and error, with an error t
     try t.expectEqualStrings("the child reported a step it does not have", (try sandbox.run(h.a(), &h, spec)).refused.?);
 }
 
+test "a kernel with no Landlock that also refuses unprivileged user namespaces refuses the block as unshare: EPERM or setgroups: EACCES" {
+    const cases = [_]struct { key: []const u8, e: linux.E, want: []const u8 }{
+        .{ .key = "unshare 1342308352", .e = .PERM, .want = "unshare: EPERM" },
+        .{ .key = "write /proc/self/setgroups", .e = .ACCES, .want = "setgroups: EACCES" },
+    };
+    for (cases) |c| {
+        // The child's side: no Landlock, so it takes the way of namespaces, and the kernel refuses the step.
+        var child = Fake.init();
+        defer child.deinit();
+        child.fails = &.{.{ .key = c.key, .e = c.e }};
+        const p = try childPlan(&child);
+        sandbox.child(&child, &p);
+        try t.expectEqualStrings("exit 127", child.log.items[child.log.items.len - 1]);
+        const sent = child.writes.items[child.writes.items.len - 1];
+        try t.expectEqualStrings("8=", sent[0..2]);
+
+        // The parent's side: the bytes the child sent are the report it reads, and the block is refused by its step and errno.
+        var parent = Fake.init();
+        defer parent.deinit();
+        parent.report = sent[2..];
+        const got = try sandbox.run(parent.a(), &parent, spec);
+        try t.expectEqual(sandbox.Class.refused, got.class);
+        try t.expectEqualStrings(c.want, got.refused.?);
+    }
+}
+
 test "ran: stdout and stderr as printed, the exit status, and the whole group killed after the wait" {
     var f = Fake.init();
     defer f.deinit();

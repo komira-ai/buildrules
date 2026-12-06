@@ -1,0 +1,348 @@
+//! query_commands: `buildrules deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected` (query_cmd.zig) read the graph from the store the
+//! command line names: a directory store (`--store DIR`, under the context's directory) or an S3 front (`--endpoint URL --bucket NAME`, here a front faked in
+//! this process on loopback, port 0, that answers 404 to every request). Exactly one store is named; a request to the front is signed when the
+//! injected environment holds both a key id and a secret, and anonymous otherwise. The queries themselves are held by the engine's tests; here
+//! each command is run on a graph written by `buildrules graph from-buck2`. `affected` asks the context's directory whether each path is in it.
+
+const std = @import("std");
+const kit = @import("testkit.zig");
+const main = @import("main.zig");
+const query_cmd = @import("query_cmd.zig");
+const command = @import("query").command;
+const t = std.testing;
+
+fn envNone(_: []const u8) ?[]const u8 {
+    return null;
+}
+
+fn envWithoutSecret(name: []const u8) ?[]const u8 {
+    return if (std.mem.eql(u8, name, "AWS_ACCESS_KEY_ID")) "testkey" else null;
+}
+
+fn envWithoutId(name: []const u8) ?[]const u8 {
+    return if (std.mem.eql(u8, name, "AWS_SECRET_ACCESS_KEY")) "testsecret" else null;
+}
+
+fn envKeys(name: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, name, "AWS_ACCESS_KEY_ID")) return "testkey";
+    if (std.mem.eql(u8, name, "AWS_SECRET_ACCESS_KEY")) return "testsecret";
+    return null;
+}
+
+fn envKeysAndRegion(name: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, name, "AWS_REGION")) return "eu-west-1";
+    return envKeys(name);
+}
+
+/// The fake front: every request is recorded and answered 404.
+const Front = struct {
+    server: std.net.Server,
+    thread: std.Thread = undefined,
+    stopping: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    port: u16,
+    mutex: std.Thread.Mutex = .{},
+    requests: usize = 0,
+    auth: [512]u8 = undefined,
+    auth_len: ?usize = null,
+
+    const gpa = std.heap.page_allocator;
+
+    fn start() !*Front {
+        const addr = try std.net.Address.parseIp4("127.0.0.1", 0);
+        const f = try gpa.create(Front);
+        f.* = .{ .server = try addr.listen(.{ .reuse_address = true }), .port = 0 };
+        f.port = f.server.listen_address.getPort();
+        f.thread = try std.Thread.spawn(.{}, serve, .{f});
+        return f;
+    }
+
+    fn stop(f: *Front) void {
+        f.stopping.store(true, .release);
+        if (std.net.tcpConnectToAddress(f.server.listen_address)) |s| s.close() else |_| {}
+        f.thread.join();
+        f.server.deinit();
+        gpa.destroy(f);
+    }
+
+    fn endpoint(f: *Front, buf: []u8) ![]const u8 {
+        return std.fmt.bufPrint(buf, "http://127.0.0.1:{d}", .{f.port});
+    }
+
+    /// The Authorization header of the last request, copied; null when it carried none.
+    fn authorization(f: *Front, out: []u8) ?[]const u8 {
+        f.mutex.lock();
+        defer f.mutex.unlock();
+        const n = f.auth_len orelse return null;
+        @memcpy(out[0..n], f.auth[0..n]);
+        return out[0..n];
+    }
+
+    fn count(f: *Front) usize {
+        f.mutex.lock();
+        defer f.mutex.unlock();
+        return f.requests;
+    }
+
+    fn serve(f: *Front) void {
+        while (!f.stopping.load(.acquire)) {
+            const conn = f.server.accept() catch continue;
+            defer conn.stream.close();
+            if (f.stopping.load(.acquire)) return;
+            f.handle(conn) catch {};
+        }
+    }
+
+    fn handle(f: *Front, conn: std.net.Server.Connection) !void {
+        var rbuf: [8192]u8 = undefined;
+        var wbuf: [1024]u8 = undefined;
+        var reader = conn.stream.reader(&rbuf);
+        var writer = conn.stream.writer(&wbuf);
+        const w = &writer.interface;
+        var srv = std.http.Server.init(reader.interface(), w);
+        const req = try srv.receiveHead();
+        f.mutex.lock();
+        f.requests += 1;
+        f.auth_len = null;
+        var it = req.iterateHeaders();
+        while (it.next()) |h| {
+            if (!std.ascii.eqlIgnoreCase(h.name, "authorization")) continue;
+            const n = @min(h.value.len, f.auth.len);
+            @memcpy(f.auth[0..n], h.value[0..n]);
+            f.auth_len = n;
+        }
+        f.mutex.unlock();
+        try w.writeAll("HTTP/1.1 404 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        try w.flush();
+    }
+};
+
+/// A harness whose directory holds a graph store `o`: the tables of two targets, `//a:a` depending on `//b:b`, written by `graph from-buck2`.
+fn withGraph() !*kit.Harness {
+    const h = try kit.Harness.create();
+    errdefer h.destroy();
+    try h.put("repo/a/a.zig", "const a = 1;\n");
+    try h.put("q.json",
+        \\{"buildrules//a:a":{"buck.type":"zig_test","buck.deps":["buildrules//b:b"],"src":"buildrules//a/a.zig"},
+        \\ "buildrules//b:b":{"buck.type":"zig_module","buck.deps":[]}}
+    );
+    const code = main.run(&h.ctx, &.{ "graph", "from-buck2", "--uquery", "q.json", "--cell", "buildrules", "--trunk", "1", "--out", "o", "--repo", "repo" });
+    try t.expectEqual(@as(u8, 0), code);
+    return h;
+}
+
+fn io(h: *kit.Harness) query_cmd.Io {
+    h.out.clearRetainingCapacity();
+    h.err.clearRetainingCapacity();
+    return .{ .gpa = h.a(), .dir = h.tmp.dir, .out = &h.out.writer, .err = &h.err.writer };
+}
+
+fn expectUsage(h: *kit.Harness, argv: []const []const u8, says: []const u8) !void {
+    try t.expectEqual(@as(u8, 2), query_cmd.runWith(io(h), envNone, "targets", argv));
+    try t.expectEqualStrings("", h.out.written());
+    const want = try std.fmt.allocPrint(t.allocator, "buildrules: targets: {s}\n{s}", .{ says, command.usage_text });
+    defer t.allocator.free(want);
+    try t.expectEqualStrings(want, h.err.written());
+}
+
+test "query_commands: targets, deps, rdeps, owners and uquery answer from a directory store, whose flag is the program's and not the command's" {
+    const h = try withGraph();
+    defer h.destroy();
+    const store = [_][]const u8{ "--store", "o", "--cell", "buildrules" };
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "targets", &(store ++ [_][]const u8{"//..."})));
+    try t.expectEqualStrings("", h.err.written());
+    try t.expect(kit.contains(h.out.written(), "a:a"));
+    try t.expect(kit.contains(h.out.written(), "b:b"));
+    // The store flags may come after the command's arguments.
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "deps", &([_][]const u8{"//a:a"} ++ store)));
+    try t.expect(kit.contains(h.out.written(), "b:b"));
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "rdeps", &(store ++ [_][]const u8{"//b:b"})));
+    try t.expect(kit.contains(h.out.written(), "a:a"));
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "owners", &(store ++ [_][]const u8{"a/a.zig"})));
+    try t.expect(kit.contains(h.out.written(), "a:a"));
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "uquery", &(store ++ [_][]const u8{ "deps(//a:a, 0)", "--json" })));
+    try t.expect(kit.contains(h.out.written(), "a:a"));
+    try t.expect(!kit.contains(h.out.written(), "b:b"));
+}
+
+test "query_commands: affected asks the context's directory for each path: one it holds marks its owners, one it lacks the package above it" {
+    const h = try withGraph();
+    defer h.destroy();
+    try h.put("a/a.zig", "const a = 1;\n");
+    const store = [_][]const u8{ "--store", "o", "--cell", "buildrules" };
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "affected", &(store ++ [_][]const u8{ "--paths", "a/a.zig" })));
+    try t.expectEqualStrings("0 buildrules//a:a zig_test\n", h.out.written());
+    try t.expectEqualStrings("buildrules: affected: rule files: unrecorded\n", h.err.written());
+    // b/gone.zig is in no tree: package b, the nearest above it, is marked, and a:a depends on it.
+    try t.expectEqual(@as(u8, 0), query_cmd.runWith(io(h), envNone, "affected", &(store ++ [_][]const u8{ "--paths", "b/gone.zig" })));
+    try t.expectEqualStrings("0 buildrules//b:b zig_module\n1 buildrules//a:a zig_test\n", h.out.written());
+    try t.expectEqualStrings(
+        \\buildrules: affected: rule files: unrecorded
+        \\buildrules: affected: note: `b/gone.zig` is not in the tree: every target of package `buildrules//b` is marked
+        \\
+    , h.err.written());
+}
+
+test "query_commands: a store directory that cannot be opened is a failure naming it" {
+    const h = try withGraph();
+    defer h.destroy();
+    try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), envNone, "targets", &.{ "--store", "missing", "--cell", "buildrules", "//..." }));
+    try t.expectEqualStrings("", h.out.written());
+    try t.expectEqualStrings("buildrules: targets: cannot open the store missing: FileNotFound\n", h.err.written());
+}
+
+test "query_commands: a store that holds no graph says so" {
+    const h = try withGraph();
+    defer h.destroy();
+    try h.tmp.dir.makePath("empty");
+    try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), envNone, "targets", &.{ "--store", "empty", "--cell", "buildrules", "//..." }));
+    try t.expectEqualStrings("buildrules: targets: main has no head: no graph was written to it\n", h.err.written());
+}
+
+test "query_commands: exactly one store is named, and each store flag has a value, once" {
+    const h = try withGraph();
+    defer h.destroy();
+    const cell = [_][]const u8{ "--cell", "buildrules", "//..." };
+    const give = "give the store: --store DIR, or --endpoint URL --bucket NAME";
+    try expectUsage(h, &cell, give);
+    try expectUsage(h, &([_][]const u8{ "--bucket", "graphs" } ++ cell), give);
+    try expectUsage(h, &([_][]const u8{ "--endpoint", "http://127.0.0.1:1" } ++ cell), "--endpoint needs --bucket");
+    try expectUsage(h, &([_][]const u8{ "--store", "o", "--endpoint", "http://127.0.0.1:1" } ++ cell), "--store and --endpoint name two stores: give one");
+    try expectUsage(h, &([_][]const u8{ "--store", "o", "--bucket", "graphs" } ++ cell), "--store and --endpoint name two stores: give one");
+    try expectUsage(h, &([_][]const u8{ "--store", "o", "--store", "o" } ++ cell), "--store given twice");
+    try expectUsage(h, &([_][]const u8{ "--endpoint", "a", "--endpoint", "b" } ++ cell), "--endpoint given twice");
+    try expectUsage(h, &([_][]const u8{ "--bucket", "a", "--bucket", "b" } ++ cell), "--bucket given twice");
+    try expectUsage(h, &.{"--store"}, "--store needs a value");
+    try expectUsage(h, &.{"--endpoint"}, "--endpoint needs a value");
+    try expectUsage(h, &.{"--bucket"}, "--bucket needs a value");
+}
+
+test "query_commands: an endpoint that is not an http or https address is refused by name" {
+    const h = try withGraph();
+    defer h.destroy();
+    try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), envNone, "targets", &.{ "--endpoint", "ftp://x", "--bucket", "graphs", "--cell", "buildrules", "//..." }));
+    try t.expectEqualStrings("buildrules: targets: cannot use the store ftp://x: BadEndpoint\n", h.err.written());
+}
+
+test "query_commands: the whole run reads the process environment and a usage error needs none" {
+    const h = try withGraph();
+    defer h.destroy();
+    try t.expectEqual(@as(?[]const u8, null), query_cmd.processEnv("BUILDRULES_QUERY_CMD_TEST_UNSET_VARIABLE"));
+    try t.expectEqual(@as(u8, 2), query_cmd.run(io(h), "targets", &.{ "--cell", "buildrules", "//..." }));
+    try t.expect(std.mem.startsWith(u8, h.err.written(), "buildrules: targets: give the store"));
+}
+
+test "query_commands: an S3 front that holds no head is a failure of the graph, and the request is unsigned without both keys" {
+    const h = try withGraph();
+    defer h.destroy();
+    const f = try Front.start();
+    defer f.stop();
+    var ep: [64]u8 = undefined;
+    const argv = [_][]const u8{ "--endpoint", try f.endpoint(&ep), "--bucket", "graphs", "--cell", "buildrules", "//..." };
+    var seen: [512]u8 = undefined;
+    const envs = [_]query_cmd.Env{ envNone, envWithoutSecret, envWithoutId };
+    for (envs) |env| {
+        const before = f.count();
+        try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), env, "targets", &argv));
+        try t.expectEqualStrings("buildrules: targets: main has no head: no graph was written to it\n", h.err.written());
+        try t.expect(f.count() > before);
+        try t.expectEqual(@as(?[]const u8, null), f.authorization(&seen));
+    }
+}
+
+test "query_commands: with a key id and a secret in the environment every request is signed, for the region of the environment when it names one" {
+    const h = try withGraph();
+    defer h.destroy();
+    const f = try Front.start();
+    defer f.stop();
+    var ep: [64]u8 = undefined;
+    const argv = [_][]const u8{ "--endpoint", try f.endpoint(&ep), "--bucket", "graphs", "--cell", "buildrules", "//..." };
+    var seen: [512]u8 = undefined;
+    try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), envKeys, "targets", &argv));
+    const plain = f.authorization(&seen) orelse return error.TestUnexpectedResult;
+    try t.expect(std.mem.startsWith(u8, plain, "AWS4-HMAC-SHA256 Credential=testkey/"));
+    try t.expect(kit.contains(plain, "/us-east-1/s3/aws4_request"));
+    try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), envKeysAndRegion, "targets", &argv));
+    const regional = f.authorization(&seen) orelse return error.TestUnexpectedResult;
+    try t.expect(kit.contains(regional, "/eu-west-1/s3/aws4_request"));
+    try t.expectEqualStrings("buildrules: targets: main has no head: no graph was written to it\n", h.err.written());
+}
+
+test "query_commands: a region that is not a name is refused as a store that cannot be used" {
+    const h = try withGraph();
+    defer h.destroy();
+    const Bad = struct {
+        fn env(name: []const u8) ?[]const u8 {
+            if (std.mem.eql(u8, name, "AWS_REGION")) return "a/b";
+            return envKeys(name);
+        }
+    };
+    try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), Bad.env, "targets", &.{ "--endpoint", "http://127.0.0.1:1", "--bucket", "graphs", "--cell", "buildrules", "//..." }));
+    try t.expectEqualStrings("buildrules: targets: cannot use the store http://127.0.0.1:1: BadCredentials\n", h.err.written());
+}
+
+test "query_commands: an allocation that fails before the command starts is a failure, not a crash" {
+    const h = try withGraph();
+    defer h.destroy();
+    const argv = [_][]const u8{ "--store", "o", "--cell", "buildrules", "//..." };
+    const says = [_][]const u8{
+        "buildrules: targets: cannot resolve the root of the repository: OutOfMemory\n",
+        "buildrules: targets: out of memory\n",
+    };
+    for (says, 0..) |want, i| {
+        var fa = std.testing.FailingAllocator.init(t.allocator, .{ .fail_index = i });
+        var c = io(h);
+        c.gpa = fa.allocator();
+        try t.expectEqual(@as(u8, 1), query_cmd.runWith(c, envNone, "targets", &argv));
+        try t.expectEqualStrings(want, h.err.written());
+    }
+}
+
+test "query_commands: the program lists the commands, prints the command's usage for each, and a command without a store is a usage error" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    // The next run writes over the harness's buffers, so the program's usage is copied first.
+    const top = try h.a().dupe(u8, h.run(&.{"--help"}).out);
+    for ([_][]const u8{ "deps", "rdeps", "owners", "targets", "uquery", "affected" }) |verb| {
+        const line = try std.fmt.allocPrint(h.a(), "\n  {s} ", .{verb});
+        try t.expect(kit.contains(top, line));
+        const help = h.run(&.{ verb, "--help" });
+        try t.expectEqual(@as(u8, 0), help.code);
+        try t.expectEqualStrings(command.usage_text ++ "\n", help.out);
+    }
+    const none = h.run(&.{"deps"});
+    try t.expectEqual(@as(u8, 2), none.code);
+    try t.expectEqualStrings("", none.out);
+    try t.expectEqualStrings("buildrules: deps: give the store: --store DIR, or --endpoint URL --bucket NAME\n" ++ command.usage_text, none.err);
+}
+
+test "query_commands: the program runs a query on the graph of a directory store" {
+    const h = try withGraph();
+    defer h.destroy();
+    h.out.clearRetainingCapacity();
+    h.err.clearRetainingCapacity();
+    try t.expectEqual(@as(u8, 0), main.run(&h.ctx, &.{ "targets", "--store", "o", "--cell", "buildrules", "//..." }));
+    try t.expectEqualStrings("", h.err.written());
+    try t.expect(kit.contains(h.out.written(), "a:a"));
+}
+
+test "query_commands: an error stream that refuses writes does not change the exit code of a failure or a usage error" {
+    const h = try withGraph();
+    defer h.destroy();
+    const prefix = "buildrules: targets: ";
+    // 0: the very first write fails; 25: the prefix fits and the message does not; 200: the message fits and the usage text does not.
+    for ([_]usize{ 0, 25, 200 }) |size| {
+        var buf: [200]u8 = undefined;
+        var w = std.Io.Writer.fixed(buf[0..size]);
+        var c = io(h);
+        c.err = &w;
+        try t.expectEqual(@as(u8, 2), query_cmd.runWith(c, envNone, "targets", &.{"--store"}));
+        try t.expectEqual(@as(u8, 1), query_cmd.runWith(c, envNone, "targets", &.{ "--store", "missing" }));
+        try t.expectEqualStrings("", h.out.written());
+    }
+    var whole: [200]u8 = undefined;
+    var fw = std.Io.Writer.fixed(&whole);
+    var wc = io(h);
+    wc.err = &fw;
+    try t.expectEqual(@as(u8, 2), query_cmd.runWith(wc, envNone, "targets", &.{"--store"}));
+    try t.expect(std.mem.startsWith(u8, fw.buffered(), prefix ++ "--store needs a value\n"));
+}

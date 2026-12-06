@@ -49,7 +49,8 @@ const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page 
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links\n" ++
-    "       docblocks selftest-refuse --report FILE\n";
+    "       docblocks selftest-refuse --report FILE\n" ++
+    "       docblocks selftest-pass --report FILE\n";
 
 const selftest_report = "{\"refusals\":[{\"file\":\"tools/docs/docblocks/selftest.md\",\"line\":1,\"code\":\"selftest\"," ++
     "\"message\":\"the refusal selftest-refuse writes\"}]}\n";
@@ -132,6 +133,33 @@ test "selftest-refuse writes the exact report bytes and exits 1, with either fla
     }
 }
 
+test "selftest_pass_writes_an_empty_report_and_exits_0" {
+    // The defect: a verb that exits 0 without writing the report a rule declared as its output, or writes a report with a refusal in it.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const []const u8{ &.{ "selftest-pass", "--report", "p.json" }, &.{ "selftest-pass", "--report=p.json" } }) |args| {
+        tmp.dir.deleteFile("p.json") catch {};
+        const got = try run(&arena, tmp.dir, args);
+        try t.expectEqual(@as(u8, 0), got.code);
+        try t.expectEqualStrings("", got.stdout);
+        try t.expectEqualStrings("{\"refusals\":[]}\n", try read(&arena, tmp.dir, "p.json"));
+    }
+}
+
+test "selftest-pass: the flag grammar's refusals, and an unwritable report is exit 2" {
+    try refused(&.{"selftest-pass"}, "--report is required");
+    try refused(&.{ "selftest-pass", "--report", "r.json", "--bogus", "x" }, "unknown flag --bogus");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const got = try run(&arena, tmp.dir, &.{ "selftest-pass", "--report", "missing/p.json" });
+    try t.expectEqual(@as(u8, 2), got.code);
+    try t.expectEqualStrings("docblocks: cannot write missing/p.json: FileNotFound\n", got.stdout);
+}
+
 test "writeReport: no refusal is exit 0 and an empty report; an absolute path, text that is not UTF-8 or an unwritable file is exit 2 and no report" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -207,6 +235,8 @@ test "every allocation that fails is returned as OutOfMemory" {
     try everyAllocationFails(&.{ "selftest-refuse", "--report", "r.json", "--report", "s.json" });
     try everyAllocationFails(&.{"selftest-refuse"});
     try everyAllocationFails(&.{ "selftest-refuse", "--report", "missing/r.json" });
+    try everyAllocationFails(&.{ "selftest-pass", "--report", "p.json" });
+    try everyAllocationFails(&.{"selftest-pass"});
 }
 
 test "manifest: the flags and their refusals" {

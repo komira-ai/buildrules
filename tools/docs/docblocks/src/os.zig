@@ -3,8 +3,13 @@
 //! result and no decision of its own; every decision is in sandbox.zig, whose tests (sandbox_test.zig) drive each outcome through a fake.
 //! This file is left out of the package's coverage `expect` (BUCK says why); os_test.zig runs it for real, with the fixture runner, in
 //! the integration target `run_integration`.
+//!
+//! The contract needs Linux: Landlock and seccomp, or a user, mount and network namespace. docblocks is also built for macOS (a release
+//! target, BUCK `_CROSS`), where every block that would run is `refused` with `sandbox: macos is not linux` and no system call is
+//! made; which spawner a build has is chosen when it is compiled, so a macOS build never reaches `Kernel`.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const linux = std.os.linux;
 const run = @import("run.zig");
 const sandbox = @import("sandbox.zig");
@@ -102,12 +107,19 @@ fn spawnKernel(_: ?*anyopaque, alloc: std.mem.Allocator, spec: sandbox.Spec) std
     return sandbox.run(alloc, Kernel{}, spec);
 }
 
+/// The refusal of every block on a kernel that is not Linux: no system call, nothing started.
+const not_linux = "sandbox: " ++ @tagName(builtin.os.tag) ++ " is not linux";
+
+fn spawnNone(_: ?*anyopaque, _: std.mem.Allocator, _: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
+    return .{ .class = .refused, .refused = not_linux };
+}
+
 /// What `docblocks run` needs of the machine (cli.zig): the absolute path of the working directory, and the spawner that runs a block
-/// under the contract with the kernel (run.zig calls it).
+/// under the contract with the kernel (run.zig calls it), or, on another kernel, the one that refuses every block.
 pub const Host = struct {
     cwd: []const u8,
 
     pub fn spawner(_: Host) run.Spawner {
-        return .{ .ctx = null, .spawn = spawnKernel };
+        return .{ .ctx = null, .spawn = if (builtin.os.tag == .linux) spawnKernel else spawnNone };
     }
 };

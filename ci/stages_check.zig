@@ -5,14 +5,15 @@
 //!  - the triggers: a call from the release (`workflow_call`) and nothing else, so no pull request runs the beta: it is the beta stage of the release, after the merge; a token with read access, and `id-token: write` in the farm leg alone;
 //!  - the legs: the tools job, one job per ubuntu x86_64 language (the matrix is exactly the directories of beta/ but Mojo), the Mojo job that runs only when
 //!    the tools job says it is ready, the native arm and macos jobs (the command line the release ships for the host, run on the host, up to the build, and
-//!    saying so in their names), and the farm job that runs only when FARM_ADDRESS is set;
+//!    saying so in their names), and the farm job, which is never skipped;
 //!  - the tools job builds the stage tool and takes the command line of the two other hosts, takes the buck2 pinned for them (url and sha256 of tools/buck2),
 //!    says the version of the command line, and hands all of it on as the artifact `beta-native`;
 //!  - no mention of a pull request in the file (the candidate is `github.sha` of the caller), and the one fixed concurrency group `beta` that never cancels (one beta at a time);
 //!  - local mode on every buck2 command of the workflow, and `--exec local` for every leg but the farm's, which takes the farm's settings and never `--exec local`;
 //!  - the farm job takes the farm-connect action from the repository and commit that variables name, verifies the checkout before the action runs, and runs
 //!    nothing of the repository's before that;
-//!  - the notice that says the farm leg was not run.
+//!  - no condition on the farm's variables anywhere: the farm job has no `if:` and the tools job no notice that it was not run. With no farm configured the farm job
+//!    fails (its action checkout, `stage action-ref` or the stage tool), and so does the release, as gamma does.
 const std = @import("std");
 const wc = @import("workflow_check.zig");
 const rc = @import("release_check.zig");
@@ -143,6 +144,11 @@ pub fn checkBeta(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, dir
     if (!wc.hasLine(text, "  group: beta")) try add(a, &f, "the concurrency group is not the fixed `beta` (one beta at a time, whatever the caller; a name other than the release workflow's group, so caller and callee cannot wait for each other)", .{});
     if (contains(text, "github.event.pull_request") or contains(text, "'pull_request'")) try add(a, &f, "the workflow names a pull request (`github.event.pull_request`): a pull request does not run the beta, and the candidate is `github.sha`", .{});
 
+    // The farm leg is never skipped: nothing in the file is conditioned on the farm's variables being set or empty.
+    for ([_][]const u8{ "vars.FARM_ADDRESS == ''", "vars.FARM_ADDRESS != ''", "vars.FARM_CONNECT_REF == ''", "vars.FARM_CONNECT_REF != ''" }) |cond| {
+        if (contains(text, cond)) try add(a, &f, "`{s}` is a condition in the workflow: the farm leg is never skipped, and with no farm configured it fails", .{cond});
+    }
+
     const jobs = try rc.parseJobs(a, text);
     for (all_jobs) |name| {
         if (rc.jobNamed(jobs, name) == null) try add(a, &f, "the job `{s}` is missing", .{name});
@@ -176,13 +182,13 @@ pub fn checkBeta(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, dir
     if (!cli_built) try add(a, &f, "the workflow does not build {s}", .{cli_target});
     try wc.buck2Install(a, &f, text, dotslash);
 
-    // tools: what it hands on, what it says about the legs, and the notice about the farm leg.
+    // tools: what it hands on, what it says about the legs, and no notice that the farm leg is skipped (it never is).
     if (rc.jobNamed(jobs, "tools")) |j| {
         const jt = try j.text(a);
         if (!contains(jt, "name: beta-tools") or !contains(jt, "\n./stage\n") or !contains(jt, "\n./buildrules\n") or !contains(jt, "\n./buck2\n"))
             try add(a, &f, "the job `tools` does not upload `stage`, `buildrules` and `buck2` as the artifact `beta-tools`", .{});
         if (!contains(jt, "./stage plan --root") or !contains(jt, "mojo: ${{ steps.plan.outputs.mojo }}")) try add(a, &f, "the job `tools` does not run `stage plan` and output `mojo`", .{});
-        if (!contains(jt, "if: ${{ vars.FARM_ADDRESS == '' || vars.FARM_CONNECT_REF == '' }}") or !contains(jt, "::notice")) try add(a, &f, "the job `tools` does not say, with a notice, that the farm leg is not run when FARM_ADDRESS or FARM_CONNECT_REF is not set", .{});
+        if (contains(jt, "title=beta farm leg") or contains(jt, "vars.FARM_ADDRESS")) try add(a, &f, "the job `tools` says the farm leg may not be run, or reads FARM_ADDRESS: the farm leg is never skipped, and with no farm configured it fails", .{});
     }
 
     // The command line the legs run: built from the candidate unless the release names the artifact that holds the one it built (stamped, packaged, and the
@@ -306,8 +312,7 @@ pub fn checkBeta(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, dir
     // The farm leg.
     if (rc.jobNamed(jobs, "beta_farm")) |j| {
         const jt = try j.text(a);
-        if (j.if_expr == null or !contains(j.if_expr.?, "vars.FARM_ADDRESS != ''")) try add(a, &f, "the job `beta_farm` runs when FARM_ADDRESS is not set", .{});
-        if (j.if_expr == null or !contains(j.if_expr.?, "vars.FARM_CONNECT_REF != ''")) try add(a, &f, "the job `beta_farm` runs when FARM_CONNECT_REF is not set, and would fail on a checkout of no commit", .{});
+        if (j.if_expr) |cond| try add(a, &f, "the job `beta_farm` has an `if:` ({s}): it is never skipped, and with no farm configured it fails, and the release with it", .{cond});
         if (!rc.hasNeed(j, "tools")) try add(a, &f, "the job `beta_farm` does not wait for `tools`", .{});
         const idt = rc.permLevel(j, "id-token");
         if (idt == null or !std.mem.eql(u8, idt.?, "write")) try add(a, &f, "the job `beta_farm` does not hold `id-token: write`, which joining the farm's network needs", .{});
@@ -498,10 +503,6 @@ const fixture_wf =
     \\          path: native
     \\          retention-days: 7
     \\          if-no-files-found: error
-    \\
-    \\      - name: the farm leg is not run (FARM_ADDRESS or FARM_CONNECT_REF is not set)
-    \\        if: ${{ vars.FARM_ADDRESS == '' || vars.FARM_CONNECT_REF == '' }}
-    \\        run: echo "::notice title=beta farm leg::the repository variable FARM_ADDRESS or FARM_CONNECT_REF is not set, so the beta repositories were not built on a farm. Skipped; RELEASING.md says what to set."
     \\
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     \\        with:
@@ -700,7 +701,6 @@ const fixture_wf =
     \\
     \\  beta_farm:
     \\    needs: [tools]
-    \\    if: ${{ vars.FARM_ADDRESS != '' && vars.FARM_CONNECT_REF != '' }}
     \\    name: beta ${{ matrix.lang }} (farm)
     \\    runs-on: ubuntu-latest
     \\    timeout-minutes: 120
@@ -1019,13 +1019,18 @@ test "rule: the tools job builds the stage tool and takes the command line and t
     }
 }
 
-test "rule: the farm leg runs only with a farm, joins it through a verified action, and never in local mode" {
+test "rule: the farm leg is never skipped, joins the farm through a verified action, and never in local mode" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = fx();
-    try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "vars.FARM_ADDRESS != '' && ", ""), "runs when FARM_ADDRESS is not set");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", " && vars.FARM_CONNECT_REF != ''", ""), "runs when FARM_CONNECT_REF is not set");
+    // never skipped: an `if:` on the job, of whatever kind, is a finding; so is a condition on the farm's variables anywhere
+    const farm_if = "    if: ${{ vars.FARM_ADDRESS != '' && vars.FARM_CONNECT_REF != '' }}\n";
+    try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "    needs: [tools]\n", "    needs: [tools]\n" ++ farm_if), "the job `beta_farm` has an `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "    needs: [tools]\n", "    needs: [tools]\n" ++ farm_if), "`vars.FARM_ADDRESS != ''` is a condition");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "    needs: [tools]\n", "    needs: [tools]\n    if: ${{ vars.FARM_ADDRESS != '' }}\n"), "the job `beta_farm` has an `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "    needs: [tools]\n", "    needs: [tools]\n    if: ${{ vars.FARM_CONNECT_REF != '' }}\n"), "`vars.FARM_CONNECT_REF != ''` is a condition");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "    needs: [tools]\n", "    needs: [tools]\n    if: ${{ github.event_name == 'workflow_call' }}\n"), "the job `beta_farm` has an `if:`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "    needs: [tools]\n", ""), "`beta_farm` does not wait for `tools`");
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "repository: ${{ vars.FARM_CONNECT_REPO }}", "repository: some/where"), "does not check the farm-connect action out");
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "ref: ${{ vars.FARM_CONNECT_REF }}", "ref: main"), "does not check the farm-connect action out");
@@ -1033,9 +1038,12 @@ test "rule: the farm leg runs only with a farm, joins it through a verified acti
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "--exec farm", "--exec local"), "is not `--exec farm` alone");
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", "--exec farm", "--exec farm --exec local"), "is not `--exec farm` alone");
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta_farm", " --farm-config \"$HOME/.buckconfig.d/farm.buckconfig\"", ""), "does not hand the farm-connect file");
-    // the notice that says the leg was not run
-    try expectFinding(a, r, try mutateIn(a, r.wf, "tools", "if: ${{ vars.FARM_ADDRESS == '' || vars.FARM_CONNECT_REF == '' }}", "if: ${{ github.event_name == 'planned' }}"), "does not say, with a notice");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "tools", "::notice", "::debug"), "does not say, with a notice");
+    // no notice that the leg was not run: it is run, or the release fails
+    const upload_tools = "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: beta-tools\n";
+    const skip_notice = "      - name: the farm leg is not run (FARM_ADDRESS or FARM_CONNECT_REF is not set)\n        if: ${{ vars.FARM_ADDRESS == '' || vars.FARM_CONNECT_REF == '' }}\n        run: echo \"::notice title=beta farm leg::the beta repositories were not built on a farm. Skipped.\"\n\n";
+    try expectFinding(a, r, try mutateIn(a, r.wf, "tools", upload_tools, skip_notice ++ upload_tools), "the job `tools` says the farm leg may not be run");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "tools", upload_tools, skip_notice ++ upload_tools), "`vars.FARM_ADDRESS == ''` is a condition");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "tools", upload_tools, "      - run: echo \"::notice title=beta farm leg::not run\"\n" ++ upload_tools), "the job `tools` says the farm leg may not be run");
 }
 
 test "rule: run lines are single invocations, and the tools job hands on the three files" {

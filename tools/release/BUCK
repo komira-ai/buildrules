@@ -16,6 +16,7 @@ _SRCS = [
     "bump.zig",
     "bump_test.zig",
     "binaries.zig",
+    "docs.zig",
     "debs.zig",
     "debs_test.zig",
     "release.zig",
@@ -71,6 +72,24 @@ zig_module(
     visibility = ["PUBLIC"],
 )
 
+# The docs tools a release ships (`tools`) and the names of their assets and the pins file (docs.zig). Read by the packages that check the set
+# against tools/docs/. Importers wait for its tests.
+zig_test(
+    name = "docs_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "docs.zig",
+    deps = [":binhdr"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+zig_module(
+    name = "docs",
+    src = "docs.zig",
+    deps = [":binhdr"],
+    unit_tests = [":docs_unit"],
+    visibility = ["PUBLIC"],
+)
+
 zig_test(
     name = "release_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -85,7 +104,7 @@ zig_exe(
     name = "release",
     exec_compatible_with = LINUX_X86_64,
     src = "release.zig",
-    imports = ["version.zig", "gz.zig", "tar.zig", "assets.zig", "page.zig", "cmds.zig", "bump.zig", "binaries.zig", "debs.zig", "debs_test.zig"],
+    imports = ["version.zig", "gz.zig", "tar.zig", "assets.zig", "page.zig", "cmds.zig", "bump.zig", "binaries.zig", "docs.zig", "debs.zig", "debs_test.zig"],
     deps = ["//tools/scrub:scrub_lib", ":binhdr"],
     busybox = "buildrules//rules/pins:busybox",
     zig = "buildrules//rules/pins:zig_next",
@@ -95,7 +114,7 @@ zig_exe(
 
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to.
 zig_coverage(
-    test_targets = [":release_unit", ":binhdr_unit"],
+    test_targets = [":release_unit", ":binhdr_unit", ":docs_unit"],
     expect = ["tools/release/" + f for f in glob(["*.zig"], exclude = ["*_test.zig"])],
 )
 
