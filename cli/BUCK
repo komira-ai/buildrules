@@ -227,6 +227,15 @@ zig_module(
     visibility = ["//rules/rust:"],
 )
 
+# The value type and the reader of a table's literals (val.zig) as a module, for a tool of rules/rust that reads a committed table
+# (units_check), so the repository has one reader of buildrules.lock.bzl.
+zig_module(
+    name = "val",
+    src = "src/val.zig",
+    unit_tests = [":val_unit"],
+    visibility = ["//rules/rust:"],
+)
+
 # Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
 export_file(
     name = "autopin.zig",

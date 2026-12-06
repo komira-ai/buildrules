@@ -212,6 +212,17 @@ seed_zig_module(
     visibility = ["//rules/rust/tests:"],
 )
 
+# units_check (units_check.zig, units.bzl): a workspace's units.json held against its committed table by unit id, the `:units_check` of
+# cargo_workspace(members = [...]); the table is read by the CLI's reader of its literals.
+seed_zig_test(
+    name = "units_check_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "units_check_test.zig",
+    imports = ["units_check.zig"],
+    deps = ["//cli:val"],
+    zig = "buildrules//rules/pins:zig_next",
+)
+
 # Read by the buildrules.dev site tests (site/BUCK).
 export_file(
     name = "test_run.bzl",
