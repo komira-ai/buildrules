@@ -7,7 +7,8 @@
 //!      (sources.zig);
 //!   2. the member's package name is read from its Cargo.toml in the copy;
 //!   3. the pinned cargo prints the unit graph in the copy: `cargo build|test|build --release -p <package> --locked --offline --target
-//!      <triple> -Z unstable-options --unit-graph`, under the pinned rustc, a CARGO_HOME of its own and RUSTC_BOOTSTRAP=1 (the flag is
+//!      <triple> -Z unstable-options --unit-graph`, the triple `--target`'s (a release platform's; x86_64-unknown-linux-gnu when it is
+//!      not given), under the pinned rustc, a CARGO_HOME of its own and RUSTC_BOOTSTRAP=1 (the flag is
 //!      unstable; nothing compiles), as `buildrules sync` runs it;
 //!   4. the graph is written to `--out`, a directory, as its one file `<package>.<verb>.json` (the name `buildrules cargo units` reads),
 //!      with the copy's absolute path replaced by `root_token` everywhere, so its bytes do not depend on where the action ran: two graphs
@@ -131,6 +132,7 @@ const Opts = struct {
     verb: ?[]const u8 = null,
     work: ?[]const u8 = null,
     out: ?[]const u8 = null,
+    target: ?[]const u8 = null,
 };
 
 fn eql(x: []const u8, y: []const u8) bool {
@@ -143,7 +145,7 @@ pub fn run(ctx: *Ctx, args: []const []const u8) u8 {
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        const slot: *?[]const u8 = if (eql(arg, "--shape")) &o.shape else if (eql(arg, "--third-party")) &o.third_party else if (eql(arg, "--sources")) &o.sources else if (eql(arg, "--cargo")) &o.cargo else if (eql(arg, "--rustc")) &o.rustc else if (eql(arg, "--member")) &o.member else if (eql(arg, "--verb")) &o.verb else if (eql(arg, "--work")) &o.work else if (eql(arg, "--out")) &o.out else return ctx.usage("cargo graph: unknown argument {s}\n{s}", .{ arg, cargo_cmd.usage_text });
+        const slot: *?[]const u8 = if (eql(arg, "--shape")) &o.shape else if (eql(arg, "--third-party")) &o.third_party else if (eql(arg, "--sources")) &o.sources else if (eql(arg, "--cargo")) &o.cargo else if (eql(arg, "--rustc")) &o.rustc else if (eql(arg, "--member")) &o.member else if (eql(arg, "--verb")) &o.verb else if (eql(arg, "--work")) &o.work else if (eql(arg, "--out")) &o.out else if (eql(arg, "--target")) &o.target else return ctx.usage("cargo graph: unknown argument {s}\n{s}", .{ arg, cargo_cmd.usage_text });
         slot.* = ctxm.flagValue(args, &i) orelse return ctx.usage("cargo graph: {s} needs a value", .{arg});
     }
     if (o.shape == null or o.sources == null or o.cargo == null or o.rustc == null or o.member == null or o.verb == null or o.work == null or o.out == null)
@@ -167,7 +169,7 @@ fn graph(ctx: *Ctx, o: Opts) Error!u8 {
     var argv = std.ArrayList([]const u8).empty;
     try argv.append(a, cargo);
     try argv.appendSlice(a, verbArgs(verb));
-    try argv.appendSlice(a, &.{ "-p", name, "--locked", "--offline", "--target", contract.target, "-Z", "unstable-options", "--unit-graph" });
+    try argv.appendSlice(a, &.{ "-p", name, "--locked", "--offline", "--target", o.target orelse contract.target, "-Z", "unstable-options", "--unit-graph" });
     // The environment of the child cargo, as sync.zig runs it; this command reads no variable (its configuration is its flags).
     // CARGO_HOME is where cargo finds the config and git checkouts `stage` laid out (no flag or --config key sets it, and without
     // it cargo would read the home of whoever runs the action); RUSTC_BOOTSTRAP lets the pinned stable cargo take -Z; RUSTC is

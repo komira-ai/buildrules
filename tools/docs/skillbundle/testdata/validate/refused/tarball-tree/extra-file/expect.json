@@ -1,0 +1,1 @@
+{"refusals":[{"file":"pdf.tar.gz","line":1,"code":"tarball-tree","message":"directory pdf/scripts is not in the tree"},{"file":"pdf.tar.gz","line":1,"code":"tarball-tree","message":"pdf/scripts/run.txt is not a file of the tree"}]}

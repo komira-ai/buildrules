@@ -9,7 +9,13 @@
 //! makes), the dependency edges of a unit (`edgeRefusal`, the check `unit_deps` of rules/rust/cargo.bzl makes) and a git source with
 //! no archive in the record. A unit is shared by members, so its refusal is made once, here.
 //!
-//! What still fails the whole run: a graph cargo did not write (not JSON, another version, a package Cargo.lock does not name), a
+//! One units.json is for one (host, target): `--target` is the triple the graphs were made for (`cargo graph --target`), `--host` the
+//! machine they were made on, which builds the units for the host (build scripts, proc macros); both are x86_64-unknown-linux-gnu, the
+//! table's, when not given. A unit's body names the triple it is compiled for when that is another, so its id is another
+//! (docs/design/cargo-units.md, section 5, task 11).
+//!
+//! What still fails the whole run: a graph cargo did not write (not JSON, another version, a package Cargo.lock does not name, a unit
+//! for another target than `--target`), a
 //! manifest that cannot be read, a compiler nobody pinned, and an overrides file that is malformed or names a crate no unit is.
 
 const std = @import("std");
@@ -208,6 +214,10 @@ pub const Input = struct {
     /// The overrides file (buckgen.zig, "Overrides"), when the workspace has one; `overrides_label` names it in messages.
     overrides: ?[]const u8 = null,
     overrides_label: []const u8 = contract.overrides_file,
+    /// The triple of the machine the graphs were made on, which builds the units for the host (build scripts, proc macros).
+    host: []const u8 = contract.target,
+    /// The triple the graphs were made for (`cargo graph --target`).
+    target: []const u8 = contract.target,
 };
 
 pub const Output = struct { text: []const u8, units: usize, refused: usize };
@@ -237,7 +247,8 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Output {
         .root = in.shape,
         .graphs = in.graphs,
         .rustc = rustc,
-        .target = contract.target,
+        .target = in.target,
+        .host = in.host,
         .rust_pins = in.pins,
         .extra_pins = try readShape(a, in.shape, contract.rust_pins_file),
         .manifests = &.{},
@@ -275,8 +286,8 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Output {
     var out = val.newObject(a);
     try val.put(&out, "schema", val.int(schema));
     try val.put(&out, "rustc", val.str(rustc));
-    try val.put(&out, "host", val.str(contract.target));
-    try val.put(&out, "target", val.str(contract.target));
+    try val.put(&out, "host", val.str(in.host));
+    try val.put(&out, "target", val.str(in.target));
     try val.put(&out, "toolchain", b.toolchain);
     try val.put(&out, "workspace", b.workspace);
     try val.put(&out, "packages", b.packages);
@@ -361,6 +372,8 @@ const Opts = struct {
     sources: ?[]const u8 = null,
     third_party: ?[]const u8 = null,
     work: ?[]const u8 = null,
+    host: ?[]const u8 = null,
+    target: ?[]const u8 = null,
 };
 
 /// `buildrules cargo units ...` (the arguments after `units`).
@@ -370,7 +383,7 @@ pub fn run(ctx: *Ctx, args: []const []const u8) u8 {
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         const list: ?*std.ArrayList([]const u8) = if (eql(arg, "--graphs")) &o.graphs else if (eql(arg, "--member")) &o.members else null;
-        const slot: ?*?[]const u8 = if (eql(arg, "--shape")) &o.shape else if (eql(arg, "--pins")) &o.pins else if (eql(arg, "--overrides")) &o.overrides else if (eql(arg, "--out")) &o.out else if (eql(arg, "--sources")) &o.sources else if (eql(arg, "--third-party")) &o.third_party else if (eql(arg, "--work")) &o.work else null;
+        const slot: ?*?[]const u8 = if (eql(arg, "--shape")) &o.shape else if (eql(arg, "--pins")) &o.pins else if (eql(arg, "--overrides")) &o.overrides else if (eql(arg, "--out")) &o.out else if (eql(arg, "--sources")) &o.sources else if (eql(arg, "--third-party")) &o.third_party else if (eql(arg, "--work")) &o.work else if (eql(arg, "--host")) &o.host else if (eql(arg, "--target")) &o.target else null;
         if (list == null and slot == null) return ctx.usage("cargo units: unknown argument {s}\n{s}", .{ arg, cargo_cmd.usage_text });
         const v = ctxm.flagValue(args, &i) orelse return ctx.usage("cargo units: {s} needs a value", .{arg});
         if (slot) |s| s.* = v else list.?.append(ctx.a, v) catch return ctx.fail("cargo units: OutOfMemory", .{});
@@ -398,7 +411,15 @@ fn writeUnits(ctx: *Ctx, o: Opts) !u8 {
     }
     if (o.members.items.len != 0) checkMembers(a, &d, shape, o.members.items) catch |e| return report(ctx, &d, e);
     const label = o.overrides orelse if (overrides != null) contract.overrides_file else "";
-    const res = generate(a, &d, .{ .shape = shape, .graphs = graphs, .pins = pins, .overrides = overrides, .overrides_label = label }) catch |e| return report(ctx, &d, e);
+    const res = generate(a, &d, .{
+        .shape = shape,
+        .graphs = graphs,
+        .pins = pins,
+        .overrides = overrides,
+        .overrides_label = label,
+        .host = o.host orelse contract.target,
+        .target = o.target orelse contract.target,
+    }) catch |e| return report(ctx, &d, e);
     if (o.work) |w| try cargo_graph.clear(ctx, w);
     try ctx.write(o.out.?, res.text);
     ctx.say("wrote   {s}: {d} unit(s), {d} refused", .{ o.out.?, res.units, res.refused });

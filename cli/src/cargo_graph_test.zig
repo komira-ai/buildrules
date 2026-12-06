@@ -152,6 +152,29 @@ test "graph: the pinned cargo prints the member's graph for each verb in a copy 
     try t.expect(try isEmptyDir(h, "work"));
 }
 
+test "graph: --target is the triple cargo makes the graph for, one graph per release platform; without it the target is x86_64-unknown-linux-gnu" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    defer resetFake();
+    try setup(h, false);
+    const a = h.a();
+    const tools = try h.tmp.dir.realpathAlloc(a, "tools");
+    for ([_][]const u8{ "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu" }) |triple| {
+        resetFake();
+        const r = h.run(try argsOf(a, "test", &.{ "--target", triple }));
+        try t.expectEqualStrings("", r.err);
+        try t.expectEqual(@as(u8, 0), r.code);
+        try t.expectEqual(@as(usize, 1), calls.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "RUSTC={s}/rustc CARGO_HOME={s}/buck-out/buildrules/cargo-home RUSTC_BOOTSTRAP=1 {s}/cargo test -p hello --locked --offline --target {s} -Z unstable-options --unit-graph", .{ tools, seen_root, tools, triple }), calls.items[0]);
+    }
+    // a --target with no value is a usage error, and cargo is not run
+    resetFake();
+    const r = h.run(try argsOf(a, "build", &.{"--target"}));
+    try t.expectEqual(@as(u8, 2), r.code);
+    try t.expectEqualStrings("buildrules: cargo graph: --target needs a value\n", r.err);
+    try t.expectEqual(@as(usize, 0), calls.items.len);
+}
+
 test "graph: --third-party is put at third_party/buildrules of the copy, so a git commit of Cargo.lock is laid out by the record's row; without it the commit is refused by name" {
     const h = try kit.Harness.create();
     defer h.destroy();

@@ -8,7 +8,7 @@ load("//rules/core:platform.bzl", "LINUX_X86_64")
 load("//rules/rust:refusal.bzl", "refusal_test", "refuses")
 load("//rules/zig:zig.bzl", "zig_test")
 load("//rules/rust:fmt.bzl", "workspace_config_candidates")
-load("//rules/rust:units.bzl", "cargo_graph", "graph_names")
+load("//rules/rust:units.bzl", "cargo_graph", "graph_exec", "graph_names", "graph_plan", "units_plan")
 load(
     ":cases.bzl",
     "MID_EDITION",
@@ -482,6 +482,79 @@ refusal_test(
         "graph_b_test": ("tools/b/", "test"),
     }),
     none = True,
+    visibility = ["PUBLIC"],
+)
+
+# One set of graphs and one units.json per release platform (units.bzl, `graph_plan` and `units_plan`; docs/design/cargo-units.md, section 5,
+# task 11). linux-x86_64's keep the names they had; linux-arm64's and macos-arm64's end in the platform's. Each graph is cargo's for the
+# platform's triple, made by the cargo of the host on the host's execution platform: linux x86_64, whose cargo rules/rust/pins.bzl pins, and
+# not the platform the graph is for.
+_X86 = "x86_64-unknown-linux-gnu"
+
+_ARM = "aarch64-unknown-linux-gnu"
+
+_MAC = "aarch64-apple-darwin"
+
+refusal_test(
+    name = "graph_plan_places_each_graph_on_its_hosts_execution_platform",
+    refusals = same("graph_plan", graph_plan(["crates/a"]), {
+        "graph_a_build": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _X86, "verb": "build"},
+        "graph_a_build_linux_arm64": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _ARM, "verb": "build"},
+        "graph_a_build_macos_arm64": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _MAC, "verb": "build"},
+        "graph_a_release": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _X86, "verb": "release"},
+        "graph_a_release_linux_arm64": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _ARM, "verb": "release"},
+        "graph_a_release_macos_arm64": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _MAC, "verb": "release"},
+        "graph_a_test": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _X86, "verb": "test"},
+        "graph_a_test_linux_arm64": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _ARM, "verb": "test"},
+        "graph_a_test_macos_arm64": {"exec_compatible_with": LINUX_X86_64, "host": _X86, "member": "crates/a", "target": _MAC, "verb": "test"},
+    }),
+    none = True,
+    visibility = ["PUBLIC"],
+)
+
+refusal_test(
+    name = "units_plan_gives_one_units_json_per_release_platform_over_its_graphs",
+    refusals = same("units_plan", units_plan(["crates/a", "b"]), {
+        "units": {"graphs": ["graph_a_build", "graph_a_release", "graph_a_test", "graph_b_build", "graph_b_release", "graph_b_test"], "host": _X86, "target": _X86},
+        "units_linux_arm64": {
+            "graphs": ["graph_a_build_linux_arm64", "graph_a_release_linux_arm64", "graph_a_test_linux_arm64", "graph_b_build_linux_arm64", "graph_b_release_linux_arm64", "graph_b_test_linux_arm64"],
+            "host": _X86,
+            "target": _ARM,
+        },
+        "units_macos_arm64": {
+            "graphs": ["graph_a_build_macos_arm64", "graph_a_release_macos_arm64", "graph_a_test_macos_arm64", "graph_b_build_macos_arm64", "graph_b_release_macos_arm64", "graph_b_test_macos_arm64"],
+            "host": _X86,
+            "target": _MAC,
+        },
+    }),
+    none = True,
+    visibility = ["PUBLIC"],
+)
+
+# A graph is made by the cargo of its host: a host whose cargo rules/rust/pins.bzl does not pin is refused, naming it (the one host it pins is
+# accepted above).
+refuses("graph_exec_refuses_a_host_with_no_pinned_cargo", graph_exec, [_MAC], ["cargo_graph: the host aarch64-apple-darwin has no pinned cargo", "pins the cargo and rustc of x86_64-unknown-linux-gnu only"])
+
+# The graphs and units.json of the example workspaces for each release platform, as the farm makes them (cargo_graphs_platforms_test.zig):
+# every unit a graph builds for the target names the platform's triple, each units.json names its host and target, and a unit built for the
+# target has an id of its own per platform while a unit built for the host has one id and one body.
+_PLATFORM_SUFFIX = {"linux-arm64": "_linux_arm64", "linux-x86_64": "", "macos-arm64": "_macos_arm64"}
+
+zig_test(
+    name = "cargo_graphs_platforms",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cargo_graphs_platforms_test.zig",
+    data = {
+        path: target
+        for cell, members in _GRAPH_CELLS.items()
+        for platform, suffix in _PLATFORM_SUFFIX.items()
+        for name in graph_names(members)
+        for path, target in [
+            (cell + "/" + platform + "/" + name, cell + "//:" + name + suffix),
+            (cell + "/" + platform + "/units.json", cell + "//:units" + suffix),
+        ]
+    },
+    zig = "buildrules//rules/pins:zig_next",
     visibility = ["PUBLIC"],
 )
 
