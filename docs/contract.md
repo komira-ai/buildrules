@@ -445,6 +445,7 @@ limit (section 12.8). It is not `124`, which is a killed compiler deadlock that 
 | `cargo new PATH [--cargo C] [--lib]` | `cargo new --vcs none`, then adopt | the pinned cargo, if `--cargo` |
 | `cargo init [PATH] [--cargo C] [--lib]` | same for an existing directory | same |
 | `cargo adopt [PATH...]` | metadata table + BUCK + `members` for packages that already build with cargo; no PATH = every member | nothing |
+| `cargo units --graphs D --shape D --pins F [--overrides F] --out F` | `units.json` from the unit graphs in `D` (one `<member>.<verb>.json` each): every unit by id, and under `refused` each unit the rules cannot build, with the reason (`docs/design/cargo-units.md`, sections 3.4 and 3.5); read by rules only, never committed | nothing |
 | `sync [--check] [--cargo C --rustc R --pins F] [--buck2 B] [--sources D \| --list-sources F]` | section 3 rows marked `sync`; with no tool flags builds `toolchains//:cargo_<v>`, `:sysroot_<v>` (the version of `rust-toolchain.toml`) and `buildrules//rules/rust:pins.bzl` through `buck2`; the generator is part of the program; `--sources` and `--list-sources`: "Sync without the network", section 4 | cargo (nothing with `--list-sources`) |
 | `check [--dir D]` | read-only comparison, below | nothing |
 | `rust-project develop [--dir D] [--buck2 B] [--inputs I] [--project F]` | builds `//:rust_analyzer_inputs` into an emptied `buck-out/buildrules/ra` (`buck2 build --out`; with `--inputs I`, reads `I` and builds nothing) and writes `rust-project.json` (or `F`), below | `buck2` |
@@ -1330,7 +1331,7 @@ program a service's own macOS build makes, is pinned as a package beside the ser
 `loopback` (Unix sockets below the job's directory) and `mount` (a mount strictly below the job's directory,
 such as an NFS export served on 127.0.0.1); macOS only, each by the platform properties of its `[buildrules_re]` key (`macos_loopback_properties`,
 `macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
-what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily and after each release). The refusals
+what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily, and in each release before it is archived, where a red run stops the release). The refusals
 are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
 `devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no
 image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed), each naming the target.

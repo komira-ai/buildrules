@@ -89,7 +89,7 @@ const moved = [_]struct { []const u8, []const u8 }{
     .{ "project", "ignore" },
 };
 
-const external_fields = [_][]const u8{ "git", "commit", "sha256" };
+const external_fields = [_][]const u8{ "git", "commit", "sha256", "subdir" };
 const config_fields = [_][]const u8{ "type", "default", "doc" };
 const detector_fields = [_][]const u8{ "path", "platform" };
 
@@ -327,9 +327,15 @@ const Loader = struct {
                 .commit = try l.string(commit.v, commit.line, commit.key),
                 .sha256 = try l.string(sha.v, sha.line, sha.key),
                 .line = kl,
+                .sha256_line = sha.line,
             };
             if (!isHex(o.commit, 40)) return l.fail(.bad_value, commit.line, &.{commit.key}, &.{ "`", o.commit, "` is not a commit: a commit is 40 lowercase hexadecimal digits" });
             if (!isHex(o.sha256, 64)) return l.fail(.bad_value, sha.line, &.{sha.key}, &.{ "`", o.sha256, "` is not a SHA-256: it is 64 lowercase hexadecimal digits" });
+            if (find(e, "subdir")) |sub| {
+                const sub_key = try l.join(key, "subdir");
+                const p = try l.path(try l.string(sub.v, sub.line, sub_key), sub.line, sub_key);
+                o.subdir = if (std.mem.eql(u8, p, ".")) "" else p;
+            }
         }
         return out;
     }

@@ -7,8 +7,10 @@
 //!   tested    refuses unless every tarball the user beta ran is, byte for byte, the tarball to be attested
 //!   debs      `buildrules_<V>_amd64.deb` and `buildrules_<V>_arm64.deb` from the same binaries (`channels deb-package`, tools/channels), and `checkDebs`: each .deb
 //!             is the package of its version and architecture and holds, byte for byte, the program inside the tarball of its target (debs.zig)
-//!   sums      SHA256SUMS over the source archive, the three tarballs and the two .debs, then read back
-//!   sign      a keyless `cosign sign-blob` bundle per file (the six and SHA256SUMS), none empty, none stale
+//!   package-docs   each docs tool (docs.zig) as a bare executable per target, from `<bins>/<target>/<tool>`, after checking the file header is the target's, and the
+//!             pins file that lists their sha256 and size
+//!   sums      SHA256SUMS over the source archive, the three tarballs, the two .debs and the docs files, then read back
+//!   sign      a keyless `cosign sign-blob` bundle per file (those and SHA256SUMS), none empty, none stale
 //!
 //! A program that is not run here (the macOS binary on a Linux runner) is not run by `package`: its header and its stamped version text are
 //! checked, and the beta legs that do run it on its own platform are what prove it works. Nothing here uploads anything. The commands it runs go through
@@ -21,6 +23,7 @@ const gz = @import("gz.zig");
 const tar = @import("tar.zig");
 const binhdr = @import("binhdr");
 const debs = @import("debs.zig");
+const docs = @import("docs.zig");
 
 pub const targets = binhdr.targets;
 
@@ -179,6 +182,52 @@ pub fn packageAll(a: std.mem.Allocator, io: cmds.Io, o: PackageAllOpts) ![]Packa
         const binary = try join(a, dir, "buildrules");
         try done.append(a, try package(a, io, .{ .version = o.version, .target = tg, .binary = binary, .license = o.license, .out = o.out, .exec = exec }));
     }
+    return done.toOwnedSlice(a);
+}
+
+// ---- docs tools -------------------------------------------------------------------------------------------------------------------------
+
+pub const PackageDocsOpts = struct {
+    /// `0.0.7`
+    version: []const u8,
+    /// A directory holding `<target>/<tool>` for each docs tool and release target (what `//cli:release_binaries` builds).
+    bins: []const u8,
+    out: []const u8,
+};
+
+/// `<out>/buildrules-docs-<tool>-<V>-<target>` (0755) for each docs tool and target, from `<bins>/<target>/<tool>`, then `<out>/buildrules-docs-<V>.pins.toml`
+/// (docs.zig, from the bytes written). Every file is read and its header checked before anything is written, and the pins file is written last: a missing
+/// file, an executable that is not its target's, or a version that is not MAJOR.MINOR.PATCH is an error that names the file and leaves nothing for a later step to sign.
+pub fn packageDocs(a: std.mem.Allocator, o: PackageDocsOpts) ![]Packaged {
+    if (!docs.goodVersion(o.version)) {
+        std.debug.print("release package-docs: `{s}` is not MAJOR.MINOR.PATCH (no leading v)\n", .{o.version});
+        return error.BadVersion;
+    }
+    var exes = std.ArrayList(cmds.Blob).empty;
+    for (docs.tools) |tool| {
+        for (targets) |tg| {
+            const path = try join(a, try join(a, o.bins, tg), tool);
+            const bytes = try readFile(a, path);
+            if (binhdr.problem(bytes, tg)) |why| {
+                std.debug.print("release package-docs: {s} is not the executable of {s}: {s}\n", .{ path, tg, why });
+                return error.WrongBinary;
+            }
+            try exes.append(a, .{ .name = try docs.exeName(a, tool, o.version, tg), .bytes = bytes });
+        }
+    }
+    const pins = try docs.pinsText(a, o.version, exes.items);
+    try std.fs.cwd().makePath(o.out);
+    var done = std.ArrayList(Packaged).empty;
+    for (exes.items) |e| {
+        const file = try std.fs.cwd().createFile(try join(a, o.out, e.name), .{});
+        defer file.close();
+        try file.writeAll(e.bytes);
+        try file.chmod(0o755);
+        try done.append(a, .{ .name = e.name, .sha256 = assets.sha256Hex(e.bytes) });
+    }
+    const pins_name = try docs.pinsName(a, o.version);
+    try std.fs.cwd().writeFile(.{ .sub_path = try join(a, o.out, pins_name), .data = pins });
+    try done.append(a, .{ .name = pins_name, .sha256 = assets.sha256Hex(pins) });
     return done.toOwnedSlice(a);
 }
 
@@ -369,12 +418,13 @@ pub fn testedFor(a: std.mem.Allocator, dist_dir: []const u8, tested_dir: []const
 pub const Dist = struct {
     /// `0.0.7`
     version: []const u8,
-    /// The source archive, the three tarballs and the two .debs, sorted by name.
+    /// The source archive, the three tarballs, the two .debs and the docs files, sorted by name.
     files: []const []const u8,
 };
 
-/// The release files of `dist_dir`: exactly one source archive `buildrules-<V>.tar.gz`, one tarball per target and one .deb per architecture, all of the version
-/// V. Any other `buildrules-*.tar.gz` or `buildrules_*.deb` is refused (a stray or stale file would be signed).
+/// The release files of `dist_dir`: exactly one source archive `buildrules-<V>.tar.gz`, one tarball per target, one .deb per architecture, and the docs set
+/// (an executable per docs tool and target, and the pins file; docs.zig), all of the version V. Any other `buildrules-*.tar.gz`, `buildrules_*.deb` or
+/// `buildrules-docs-*` is refused (a stray or stale file would be signed). A `.sigstore.json` bundle is no release file: `sign` refuses one already there.
 pub fn collect(a: std.mem.Allocator, dist_dir: []const u8) !Dist {
     var dir = std.fs.cwd().openDir(dist_dir, .{ .iterate = true }) catch |e| {
         std.debug.print("release: cannot open {s}: {s}\n", .{ dist_dir, @errorName(e) });
@@ -389,6 +439,14 @@ pub fn collect(a: std.mem.Allocator, dist_dir: []const u8) !Dist {
             if (debs.parseName(e.name) == null) {
                 std.debug.print("release: {s} is not a buildrules_<V>_<arch>.deb\n", .{e.name});
                 return error.StrayDeb;
+            }
+            try names.append(a, try a.dupe(u8, e.name));
+            continue;
+        }
+        if (std.mem.startsWith(u8, e.name, docs.prefix) and !std.mem.endsWith(u8, e.name, assets.bundle_suffix)) {
+            if (docs.parse(e.name) == null) {
+                std.debug.print("release: {s} is not a docs executable or pins file of a release (docs.zig)\n", .{e.name});
+                return error.StrayDocs;
             }
             try names.append(a, try a.dupe(u8, e.name));
             continue;
@@ -441,8 +499,19 @@ pub fn collect(a: std.mem.Allocator, dist_dir: []const u8) !Dist {
             return error.MissingDeb;
         }
     }
-    if (names.items.len != targets.len + 1 + debs.debs.len) {
-        std.debug.print("release: {s} holds {d} release files, expected {d}\n", .{ dist_dir, names.items.len, targets.len + 1 + debs.debs.len });
+    for (try docs.expectedNames(a, v)) |want| {
+        var n: usize = 0;
+        for (names.items) |have| {
+            if (std.mem.eql(u8, have, want)) n += 1;
+        }
+        if (n != 1) {
+            std.debug.print("release: {s} holds no {s} (every docs file must be of the source archive's version {s})\n", .{ dist_dir, want, v });
+            return error.MissingDocs;
+        }
+    }
+    const expected = targets.len + 1 + debs.debs.len + docs.file_count;
+    if (names.items.len != expected) {
+        std.debug.print("release: {s} holds {d} release files, expected {d}\n", .{ dist_dir, names.items.len, expected });
         return error.StrayTarball;
     }
     std.mem.sort([]const u8, names.items, {}, lessThan);
@@ -468,7 +537,7 @@ pub fn checkSums(a: std.mem.Allocator, dist_dir: []const u8, files: []const []co
     }
 }
 
-/// Writes `<dist>/SHA256SUMS` over the source archive, the three tarballs and the two .debs, then reads it back. If the file exists (the archive step wrote the
+/// Writes `<dist>/SHA256SUMS` over the source archive, the three tarballs, the two .debs and the docs files, then reads it back. If the file exists (the archive step wrote the
 /// source archive's line), the line of the source archive in it must be the one computed now.
 pub fn sums(a: std.mem.Allocator, dist_dir: []const u8) !Dist {
     const d = try collect(a, dist_dir);
@@ -581,13 +650,13 @@ fn backoff(retry: SignRetry, tries: u32) void {
     retry.clock.sleep(@as(u64, retry.base_ms) * tries);
 }
 
-/// `cosign sign-blob` (`signArgv`) with `--bundle <file>.sigstore.json <file>` for the six release files and SHA256SUMS, after SHA256SUMS is checked. A bundle that
+/// `cosign sign-blob` (`signArgv`) with `--bundle <file>.sigstore.json <file>` for the release files (`collect`) and SHA256SUMS, after SHA256SUMS is checked. A bundle that
 /// exists beforehand is refused (a command that wrote nothing would pass on it), and one that is empty afterwards is refused.
 pub fn sign(a: std.mem.Allocator, io: cmds.Io, dist_dir: []const u8, cosign: []const u8) !usize {
     return signWith(a, io, dist_dir, cosign, false);
 }
 
-/// `sign`, or with `dry` the dry run (the release workflow no longer asks for it): every check `sign` makes before it signs (the six release files and a SHA256SUMS that is exactly their
+/// `sign`, or with `dry` the dry run (the release workflow no longer asks for it): every check `sign` makes before it signs (the release files and a SHA256SUMS that is exactly their
 /// sha256, no stray tarball, no bundle already there) and the list of files it would sign, and then no `cosign` is run and no bundle is written. The count is the
 /// number of files that would be signed.
 pub fn signWith(a: std.mem.Allocator, io: cmds.Io, dist_dir: []const u8, cosign: []const u8, dry: bool) !usize {
@@ -648,7 +717,7 @@ const debs_sample = @import("debs_test.zig");
 
 const V = "0.0.7";
 
-/// A tmp dir holding the files of a release of version `V`; each tarball's and each .deb's bytes are its own name (distinct), the source archive too.
+/// A tmp dir holding the files of a release of version `V`; each tarball's, .deb's and docs file's bytes are its own name (distinct), the source archive too.
 const Dir = struct {
     tmp: t.TmpDir,
     path: []const u8,
@@ -673,6 +742,7 @@ const Dir = struct {
             const n = try debs.name(a, V, d.arch);
             try self.put(n, n);
         }
+        for (try docs.expectedNames(a, V)) |n| try self.put(n, n);
     }
 };
 
@@ -743,6 +813,28 @@ fn machoBytes(a: std.mem.Allocator, cputype: u32, tail: []const u8) ![]u8 {
     std.mem.writeInt(u32, b[4..8], cputype, .little);
     std.mem.writeInt(u32, b[12..16], 2, .little);
     return std.mem.concat(a, u8, &.{ &b, tail });
+}
+
+/// A correct executable of `target` ending in `tail`.
+fn exeOf(a: std.mem.Allocator, target: []const u8, tail: []const u8) ![]u8 {
+    if (std.mem.eql(u8, target, "linux-x86_64")) return elfBytes(a, 62, 1, tail);
+    if (std.mem.eql(u8, target, "linux-aarch64")) return elfBytes(a, 183, 1, tail);
+    return machoBytes(a, 0x0100000c, tail);
+}
+
+/// The path, below the directory of `dir`, where `package-docs` finds the docs executable of `tool` for `target`.
+fn docsBinPath(a: std.mem.Allocator, target: []const u8, tool: []const u8) ![]u8 {
+    return std.fmt.allocPrint(a, "bins/{s}/{s}", .{ target, tool });
+}
+
+/// `bins/<target>/<tool>` for every docs tool and target: a correct executable of the target whose last bytes name it, so no two are alike.
+fn putDocsBins(a: std.mem.Allocator, dir: *Dir) !void {
+    for (docs.tools) |tool| {
+        for (targets) |tg| {
+            try dir.tmp.dir.makePath(try std.fmt.allocPrint(a, "bins/{s}", .{tg}));
+            try dir.put(try docsBinPath(a, tg, tool), try exeOf(a, tg, try std.fmt.allocPrint(a, "{s} for {s}", .{ tool, tg })));
+        }
+    }
 }
 
 const Fixture = struct {
@@ -1007,7 +1099,7 @@ test "tested refuses records of two versions and a malformed record" {
     try t.expectError(error.BadRecord, tested(a, dir.path, rec));
 }
 
-test "sums lists the source archive, the three tarballs and the two debs in name order, and reads the file back" {
+test "sums lists the source archive, the three tarballs, the two debs and the docs files in name order, and reads the file back" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1027,9 +1119,11 @@ test "sums lists the source archive, the three tarballs and the two debs in name
         try t.expect(std.mem.lessThan(u8, prev, line[66..]));
         prev = line[66..];
     }
-    try t.expectEqual(@as(usize, 6), lines);
+    try t.expectEqual(@as(usize, 6 + docs.file_count), lines);
     try t.expect(std.mem.indexOf(u8, text, assets.sha256Hex("source archive")[0..]) != null);
     for (debs.debs) |dd| try t.expect(std.mem.indexOf(u8, text, try debs.name(a, V, dd.arch)) != null);
+    // every docs file is listed with its own digest
+    for (try docs.expectedNames(a, V)) |n| try t.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(a, "{s}  {s}\n", .{ assets.sha256Hex(n), n })) != null);
     // a second run is the same file
     _ = try sums(a, dir.path);
     try t.expectEqualStrings(text, try dir.tmp.dir.readFileAlloc(a, "SHA256SUMS", 1 << 20));
@@ -1073,7 +1167,7 @@ test "sums refuses when the archive step's SHA256SUMS lists another digest for t
     try dir.release(a);
     try dir.put("SHA256SUMS", "d" ** 64 ++ "  buildrules-" ++ V ++ ".tar.gz\n");
     try t.expectError(error.WrongSums, sums(a, dir.path));
-    // the digest the archive step would have written is accepted, and replaced by the six lines
+    // the digest the archive step would have written is accepted, and replaced by a line for each release file
     try dir.put("SHA256SUMS", try std.fmt.allocPrint(a, "{s}  buildrules-{s}.tar.gz\n", .{ assets.sha256Hex("source archive"), V }));
     _ = try sums(a, dir.path);
 }
@@ -1105,7 +1199,7 @@ test "checkSums refuses a file that is not exactly the sha256 of the release fil
     try t.expectError(error.WrongSums, checkSums(a, dir.path, d.files));
 }
 
-test "sign runs cosign sign-blob on the six files and SHA256SUMS, and leaves a bundle for each" {
+test "sign runs cosign sign-blob on the release files and SHA256SUMS, and leaves a bundle for each, the docs files included" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1114,16 +1208,27 @@ test "sign runs cosign sign-blob on the six files and SHA256SUMS, and leaves a b
     try dir.release(a);
     _ = try sums(a, dir.path);
     var fake = FakeCosign{ .a = a };
-    try t.expectEqual(@as(usize, 7), try sign(a, fake.io(), dir.path, "cosign"));
-    try t.expectEqual(@as(usize, 7), fake.calls.items.len);
+    try t.expectEqual(@as(usize, 7 + docs.file_count), try sign(a, fake.io(), dir.path, "cosign"));
+    try t.expectEqual(@as(usize, 7 + docs.file_count), fake.calls.items.len);
     for (fake.calls.items) |c| try t.expect(std.mem.startsWith(u8, c, "cosign sign-blob --yes --oidc-provider github-actions --fulcio-auth-flow token --timeout 90s --bundle "));
     for (targets) |tg| {
         const n = try std.fmt.allocPrint(a, "buildrules-cli-{s}-{s}.tar.gz.sigstore.json", .{ V, tg });
         _ = try dir.tmp.dir.statFile(n);
     }
     for (debs.debs) |dd| _ = try dir.tmp.dir.statFile(try std.fmt.allocPrint(a, "buildrules_{s}_{s}.deb.sigstore.json", .{ V, dd.arch }));
+    for (try docs.expectedNames(a, V)) |n| {
+        _ = try dir.tmp.dir.statFile(try std.fmt.allocPrint(a, "{s}.sigstore.json", .{n}));
+        try t.expectEqual(@as(usize, 1), countOf(fake.calls.items, try std.fmt.allocPrint(a, "{s}/{s}", .{ dir.path, n })));
+    }
     _ = try dir.tmp.dir.statFile("buildrules-" ++ V ++ ".tar.gz.sigstore.json");
     _ = try dir.tmp.dir.statFile("SHA256SUMS.sigstore.json");
+}
+
+/// How many of `calls` end with `suffix` (the last argument of a cosign call is the file it signs).
+fn countOf(calls: []const []const u8, suffix: []const u8) usize {
+    var n: usize = 0;
+    for (calls) |c| n += @intFromBool(std.mem.endsWith(u8, c, suffix));
+    return n;
 }
 
 test "sign refuses a cosign that fails, one that writes no bundle, and an empty bundle" {
@@ -1171,8 +1276,8 @@ test "sign tries a call again when the network failed it, with growing delays, a
     try dir.release(a);
     _ = try sums(a, dir.path);
     const seen = "Generating ephemeral keys...\nerror fetching GitHub OIDC token (will retry): Get \"https://example.invalid/idtoken\": dial tcp 192.0.2.1:443: i/o timeout\n";
-    var flaky = FakeCosign{ .a = a, .flaky = "macos-arm64", .flaky_n = 2, .flaky_stderr = seen };
-    const s = try signSummary(a, &dir, &flaky, "macos-arm64", 600_000);
+    var flaky = FakeCosign{ .a = a, .flaky = "macos-arm64.tar.gz", .flaky_n = 2, .flaky_stderr = seen };
+    const s = try signSummary(a, &dir, &flaky, "macos-arm64.tar.gz", 600_000);
     // two failed calls and the third that signs; the delays are 7 ms and 14 ms
     try t.expectEqualStrings("signed on=3 waits=2 sum=21", s);
 }
@@ -1424,7 +1529,7 @@ test "sign --dry makes every check of sign and signs nothing" {
     try dir.release(a);
     _ = try sums(a, dir.path);
     var fake = FakeCosign{ .a = a };
-    try t.expectEqual(@as(usize, 7), try signWith(a, fake.io(), dir.path, "cosign", true));
+    try t.expectEqual(@as(usize, 7 + docs.file_count), try signWith(a, fake.io(), dir.path, "cosign", true));
     try t.expectEqual(@as(usize, 0), fake.calls.items.len);
     try t.expectError(error.FileNotFound, dir.tmp.dir.statFile("SHA256SUMS.sigstore.json"));
     // the same refusals: a stale bundle, sums that no longer match, a stray tarball, and a missing tarball
@@ -1564,8 +1669,8 @@ const FakeChannels = struct {
     }
 };
 
-/// A fixture with the three binaries of `bins/<target>/buildrules` (each says its version and differs from the others), a source archive, and the three
-/// tarballs `packageAll` made of the binaries, all in `dist`.
+/// A fixture with the three binaries of `bins/<target>/buildrules` (each says its version and differs from the others), a source archive, the three
+/// tarballs `packageAll` made of the binaries, and the docs files `packageDocs` made of `bins/<target>/<tool>`, all in `dist`.
 fn debDist(a: std.mem.Allocator, fx: *Fixture) !PackageDebsOpts {
     const tail = "\x00" ++ V ++ "\x00";
     try fx.dir.tmp.dir.makePath("bins/linux-x86_64");
@@ -1575,6 +1680,8 @@ fn debDist(a: std.mem.Allocator, fx: *Fixture) !PackageDebsOpts {
     try fx.dir.put("bins/linux-aarch64/buildrules", try elfBytes(a, 183, 1, tail));
     try fx.dir.put("bins/macos-arm64/buildrules", try machoBytes(a, 0x0100000c, tail));
     _ = try packageAll(a, fx.fake.io(), .{ .version = V, .bins = try join(a, fx.dir.path, "bins"), .license = try join(a, fx.dir.path, "LICENSE"), .out = fx.out, .native = &.{"linux-x86_64"} });
+    try putDocsBins(a, &fx.dir);
+    _ = try packageDocs(a, .{ .version = V, .bins = try join(a, fx.dir.path, "bins"), .out = fx.out });
     try fx.dir.tmp.dir.writeFile(.{ .sub_path = "out/buildrules-" ++ V ++ ".tar.gz", .data = "source archive" });
     return .{ .version = V, .bins = try join(a, fx.dir.path, "bins"), .channels = "channels", .packaging = "packaging/deb", .out = fx.out };
 }
@@ -1715,6 +1822,167 @@ test "sums and sign refuse a release whose .debs are missing, stray or of anothe
     try dir.tmp.dir.deleteFile("buildrules_0.0.6_amd64.deb");
     try dir.put("buildrules_" ++ V ++ "_ppc64.deb", "no such architecture");
     try t.expectError(error.StrayDeb, sums(a, dir.path));
+}
+
+// ---- docs tools: tests ----------------------------------------------------------------------------------------------------------------
+
+test "package-docs writes an executable (0755) for each docs tool and target, byte for byte, and the pins file from those bytes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try Dir.make(a);
+    defer dir.tmp.cleanup();
+    try putDocsBins(a, &dir);
+    const o = PackageDocsOpts{ .version = V, .bins = try join(a, dir.path, "bins"), .out = try join(a, dir.path, "out") };
+    const done = try packageDocs(a, o);
+    const want = try docs.expectedNames(a, V);
+    try t.expectEqual(docs.file_count, done.len);
+    var inputs = std.ArrayList(cmds.Blob).empty;
+    for (docs.tools) |tool| {
+        for (targets) |tg| {
+            const name = try docs.exeName(a, tool, V, tg);
+            const input = try dir.tmp.dir.readFileAlloc(a, try docsBinPath(a, tg, tool), 1 << 20);
+            const made = try dir.tmp.dir.readFileAlloc(a, try std.fmt.allocPrint(a, "out/{s}", .{name}), 1 << 20);
+            try t.expectEqualSlices(u8, input, made);
+            const st = try dir.tmp.dir.statFile(try std.fmt.allocPrint(a, "out/{s}", .{name}));
+            try t.expectEqual(@as(std.fs.File.Mode, 0o755), st.mode & 0o777);
+            try inputs.append(a, .{ .name = name, .bytes = input });
+        }
+    }
+    // the pins file is the text docs.zig gives for those bytes, and it is the last file reported
+    const pins = try dir.tmp.dir.readFileAlloc(a, try std.fmt.allocPrint(a, "out/{s}", .{want[want.len - 1]}), 1 << 20);
+    try t.expectEqualStrings(try docs.pinsText(a, V, inputs.items), pins);
+    for (want, done) |n, p| try t.expectEqualStrings(n, p.name);
+    for (done) |p| {
+        const bytes = try dir.tmp.dir.readFileAlloc(a, try std.fmt.allocPrint(a, "out/{s}", .{p.name}), 1 << 20);
+        try t.expectEqualStrings(&assets.sha256Hex(bytes), &p.sha256);
+    }
+    // nothing else is written, and the same inputs make the same files
+    var n_files: usize = 0;
+    var it = (try dir.tmp.dir.openDir("out", .{ .iterate = true })).iterate();
+    while (try it.next()) |_| n_files += 1;
+    try t.expectEqual(docs.file_count, n_files);
+    const again = try packageDocs(a, o);
+    for (done, again) |x, y| try t.expectEqualStrings(&x.sha256, &y.sha256);
+}
+
+test "package-docs refuses a missing executable, a header of another target, a dynamic ELF and a bad version, and writes nothing" {
+    // The defect: the arm64 program shipped under the x86_64 name, or a docs set short of one file, signed as complete.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try Dir.make(a);
+    defer dir.tmp.cleanup();
+    try putDocsBins(a, &dir);
+    const o = PackageDocsOpts{ .version = V, .bins = try join(a, dir.path, "bins"), .out = try join(a, dir.path, "out") };
+    for (docs.tools) |tool| {
+        for (targets) |tg| {
+            const path = try docsBinPath(a, tg, tool);
+            const good = try dir.tmp.dir.readFileAlloc(a, path, 1 << 20);
+            // the file is missing
+            try dir.tmp.dir.deleteFile(path);
+            try t.expectError(error.FileNotFound, packageDocs(a, o));
+            // it holds the program of every other target
+            for (targets) |other| {
+                if (std.mem.eql(u8, other, tg)) continue;
+                try dir.put(path, try exeOf(a, other, "x"));
+                try t.expectError(error.WrongBinary, packageDocs(a, o));
+            }
+            // a dynamically linked ELF, a script, an empty file
+            if (!std.mem.eql(u8, tg, "macos-arm64")) {
+                try dir.put(path, try elfBytes(a, if (std.mem.eql(u8, tg, "linux-x86_64")) 62 else 183, 3, "x"));
+                try t.expectError(error.WrongBinary, packageDocs(a, o));
+            }
+            try dir.put(path, "echo a line of text and not an executable of any target at all, however long the line is, a script in all but its first line\n");
+            try t.expectError(error.WrongBinary, packageDocs(a, o));
+            try dir.put(path, "");
+            try t.expectError(error.WrongBinary, packageDocs(a, o));
+            try dir.put(path, good);
+        }
+    }
+    for ([_][]const u8{ "v0.0.7", "0.0", "0.0.7-rc1", "" }) |bad| {
+        var bad_opts = o;
+        bad_opts.version = bad;
+        try t.expectError(error.BadVersion, packageDocs(a, bad_opts));
+    }
+    // every refusal came before the first write: not even the directory exists
+    try t.expectError(error.FileNotFound, dir.tmp.dir.statFile("out"));
+    _ = try packageDocs(a, o);
+}
+
+test "sums and sign refuse a release whose docs files are missing, stray, misnamed or of another version, and sign nothing" {
+    // The defect: a release signed and published as complete without one of its docs files, or carrying last release's.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try Dir.make(a);
+    defer dir.tmp.cleanup();
+    try dir.release(a);
+    var fake = FakeCosign{ .a = a };
+    // any one of the docs files missing
+    for (try docs.expectedNames(a, V)) |n| {
+        try dir.tmp.dir.deleteFile(n);
+        try t.expectError(error.MissingDocs, sums(a, dir.path));
+        try dir.put(n, n);
+    }
+    _ = try sums(a, dir.path);
+    // a docs file of another version: the one of this version is there too, so the count is wrong
+    for ([_][]const u8{ "buildrules-docs-docblocks-0.0.6-linux-x86_64", "buildrules-docs-0.0.6.pins.toml" }) |stale| {
+        try dir.put(stale, "stale");
+        try t.expectError(error.StrayTarball, sums(a, dir.path));
+        try t.expectError(error.StrayTarball, sign(a, fake.io(), dir.path, "cosign"));
+        try dir.tmp.dir.deleteFile(stale);
+    }
+    // a name under the prefix that is no docs file: another tool, another target, a tarball, no version
+    for ([_][]const u8{ "buildrules-docs-other-0.0.7-linux-x86_64", "buildrules-docs-docblocks-0.0.7-linux-riscv", "buildrules-docs-docblocks-0.0.7-linux-x86_64.tar.gz", "buildrules-docs-notes.txt", "buildrules-docs-docblocks-linux-x86_64" }) |stray| {
+        try dir.put(stray, "stray");
+        try t.expectError(error.StrayDocs, sums(a, dir.path));
+        try t.expectError(error.StrayDocs, sign(a, fake.io(), dir.path, "cosign"));
+        try dir.tmp.dir.deleteFile(stray);
+    }
+    try t.expectEqual(@as(usize, 0), fake.calls.items.len);
+    // a bundle beside a docs file is not a docs file: the release is still collected, and `sign` refuses the stale bundle
+    const first = (try docs.expectedNames(a, V))[0];
+    try dir.put(try std.fmt.allocPrint(a, "{s}.sigstore.json", .{first}), "{}");
+    _ = try sums(a, dir.path);
+    try t.expectError(error.StaleBundle, sign(a, fake.io(), dir.path, "cosign"));
+    try t.expectEqual(@as(usize, 0), fake.calls.items.len);
+}
+
+test "sign refuses a docs file that changed after SHA256SUMS was written, and signs nothing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try Dir.make(a);
+    defer dir.tmp.cleanup();
+    try dir.release(a);
+    _ = try sums(a, dir.path);
+    var fake = FakeCosign{ .a = a };
+    for (try docs.expectedNames(a, V)) |n| {
+        try dir.put(n, "changed after the sums");
+        try t.expectError(error.WrongSums, sign(a, fake.io(), dir.path, "cosign"));
+        try t.expectError(error.WrongSums, checkSums(a, dir.path, (try collect(a, dir.path)).files));
+        try dir.put(n, n);
+    }
+    try t.expectEqual(@as(usize, 0), fake.calls.items.len);
+    try t.expectEqual(@as(usize, 7 + docs.file_count), try sign(a, fake.io(), dir.path, "cosign"));
+}
+
+test "out of memory: the docs files are packaged, or the step fails, and never reports success" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try Dir.make(a);
+    defer dir.tmp.cleanup();
+    try putDocsBins(a, &dir);
+    const Docs_ = struct {
+        o: PackageDocsOpts,
+        fn call(self: @This(), x: std.mem.Allocator) !bool {
+            const done = try packageDocs(x, self.o);
+            return done.len == docs.file_count;
+        }
+    };
+    try sweepOutOfMemory(Docs_{ .o = .{ .version = V, .bins = try join(a, dir.path, "bins"), .out = try join(a, dir.path, "out") } });
 }
 
 test "out of memory: the .debs are made and checked, or the step fails, and never reports success" {

@@ -1,0 +1,4 @@
+# A repository that consumes the docs tools of a release (README.md), as a cell of this repository with a configuration of its own. It declares
+# no cells: the root cell's [cells] is the one in force, and `buildrules` there is this repository.
+[buildfile]
+  name = BUCK

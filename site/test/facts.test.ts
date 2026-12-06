@@ -41,16 +41,17 @@ function usageText(zig: string): string {
 
 describe('CLI page against the command line', () => {
   const cliText = pageText(page('/cli/'));
-  // `buildrules graph` is the build graph tables' command, whose usage text is in graphstore/.
+  // `buildrules graph` is the build graph tables' command, whose usage text is in graphstore/; the query commands' is in engine/query/.
   const sources = [
     ...['init', 'cargo_cmd', 'sync', 'check', 'npm_cmd', 'mojo_cmd', 'autopin', 'rust_project'].map((n) => usageText(repoFile(`cli/src/${n}.zig`))),
     usageText(repoFile('graphstore/graph_cmd.zig')),
+    usageText(repoFile('engine/query/command.zig')),
   ];
   const main = usageText(repoFile('cli/src/main.zig'));
 
   test('every command in the usage text has a section', () => {
     const commands = [...main.matchAll(/^ {2}([a-z][a-z-]*) {2,}\S/gm)].map((m) => m[1]);
-    expect(commands.sort()).toEqual(['autopin', 'cargo', 'check', 'graph', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
+    expect(commands.sort()).toEqual(['affected', 'autopin', 'cargo', 'check', 'deps', 'graph', 'init', 'mojo', 'npm', 'owners', 'rdeps', 'rust-project', 'sync', 'targets', 'uquery']);
     const headings = page('/cli/').blocks.filter((b) => b.kind === 'h2').map((b) => slug((b as { text: string }).text));
     for (const c of commands) expect(headings.some((h) => h === c || h.startsWith(`${c}-`))).toBe(true);
   });
@@ -68,16 +69,20 @@ describe('CLI page against the command line', () => {
         '--author-email',
         '--author-name',
         '--base',
+        '--bucket',
         '--buck2',
         '--buck2-config',
         '--cargo',
         '--cell',
         '--check',
         '--commit',
+        '--depth',
         '--dir',
+        '--endpoint',
         '--event',
         '--git',
         '--github-output',
+        '--graphs',
         '--inputs',
         '--l0-tables',
         '--level',
@@ -86,8 +91,12 @@ describe('CLI page against the command line', () => {
         '--lib',
         '--list-sources',
         '--mopm',
+        '--needed-for',
         '--out',
+        '--output-attribute',
+        '--overrides',
         '--path',
+        '--paths',
         '--pins',
         '--plan',
         '--project',
@@ -98,6 +107,7 @@ describe('CLI page against the command line', () => {
         '--sample',
         '--seed',
         '--set',
+        '--shape',
         '--sources',
         '--space',
         '--store',
@@ -105,6 +115,7 @@ describe('CLI page against the command line', () => {
         '--table-bytes',
         '--toolchains',
         '--trunk',
+        '--universe',
         '--uquery',
         '--vcs',
       ].sort(),

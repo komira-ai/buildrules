@@ -1,0 +1,95 @@
+load("@buildrules//rules/docs:defs.bzl", "doc_examples", "doc_examples_check")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The fixtures of the doc_examples rules (rules/docs/README.md). The green ones are built by //ci:all; the red ones are excluded from it
+# (ci/all.bzl) and `buck2 bxl //ci:completeness.bxl:check` builds each, requires the failure and its reason, and requires its control to
+# build (ci/negative.bzl, FAULTY), or analyses each refused at analysis and requires its reason (CASES). The examples are hand-written files, and so is every expected output.
+
+# The test program the examples run: reads `name = "<text>"`, refuses any other key, and compares `hello, <text>` with the hand-written
+# `<example>.expected`, which must be there (example_check.zig).
+zig_exe(
+    name = "example_check",
+    src = "example_check.zig",
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+_EXAMPLES = "rules/docs/tests/examples/"
+
+_REFUSED = "rules/docs/tests/refused/"
+
+# The examples under the root of docs.toml, each listed and passing its run.
+doc_examples(
+    name = "greet",
+    srcs = ["examples/greet.conf", "examples/greet.conf.expected"],
+    run = ":example_check",
+    args = [_EXAMPLES + "greet.conf"],
+)
+
+doc_examples(
+    name = "farewell",
+    srcs = ["examples/farewell.conf", "examples/farewell.conf.expected"],
+    run = ":example_check",
+    args = [_EXAMPLES + "farewell.conf"],
+)
+
+# listed_file_passes: every file under the root is listed by a target, and every run passed. Green.
+doc_examples_check(
+    name = "listed_file_passes",
+    docs = "docs.toml",
+    files = glob(["examples/**"]),
+    examples = [":greet", ":farewell"],
+    visibility = ["//ci:"],
+)
+
+# untested_file_fails_with_example-untested: the same root with :farewell left out, so farewell.conf and farewell.conf.expected are
+# listed by no target. Red: `rules/docs/tests/examples/farewell.conf:1:example-untested: ...`. (Control: :listed_file_passes.)
+doc_examples_check(
+    name = "untested_file_fails_with_example-untested",
+    docs = "docs.toml",
+    files = glob(["examples/**"]),
+    examples = [":greet"],
+)
+
+# bad_key_in_example_file_turns_examples_red: the hand-written example says `nmae` for `name`, and the run refuses the key. Red, and no
+# marker. (Control: :greet.)
+doc_examples(
+    name = "bad_key_in_example_file_turns_examples_red",
+    srcs = ["refused/bad_key.conf", "refused/bad_key.conf.expected"],
+    run = ":example_check",
+    args = [_REFUSED + "bad_key.conf"],
+)
+
+# absent_expected_file_fails: the run needs no_expected.conf.expected and none exists; the rule never writes one. Red, and no marker.
+# (Control: :greet.)
+doc_examples(
+    name = "absent_expected_file_fails",
+    srcs = ["refused/no_expected.conf"],
+    run = ":example_check",
+    args = [_REFUSED + "no_expected.conf"],
+)
+
+# marker_absent_when_run_fails: the srcs of :greet, and a run that exits 1 (the toolbox's `false`). Red: the target builds no marker.
+# (Control: :greet.)
+doc_examples(
+    name = "marker_absent_when_run_fails",
+    srcs = ["examples/greet.conf", "examples/greet.conf.expected"],
+    run = "//rules/toolbox:toolbox",
+    args = ["false"],
+)
+
+# The refusals of the rule at analysis (ci/negative.bzl, CASES): a doc_examples target with no srcs, and one whose src is made by a rule
+# (the program's output) and is not a file of the tree.
+doc_examples(
+    name = "doc_examples_with_no_srcs",
+    srcs = [],
+    run = ":example_check",
+)
+
+doc_examples(
+    name = "doc_examples_of_a_made_file",
+    srcs = [":example_check"],
+    run = ":example_check",
+)
+
+scrub_files()

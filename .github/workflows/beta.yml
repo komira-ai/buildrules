@@ -5,7 +5,8 @@
 # It is the beta stage of the release: release.yml calls it after the command line is built, on a push to main (no pull request runs it), with
 # the linux-x86_64 binary it built (the input `cli-artifact`; the legs run that file instead of building one). Every action runs on the runner (`-c buildrules_re.mode=local`); nothing here is built on this machine's behalf anywhere else.
 #
-#   tools         builds the stage tool and the command line from the candidate (or takes the release's), and says which legs are ready (a leg that waits for something is planned)
+#   tools         builds the stage tool and the command line from the candidate (or takes the release's), and says which legs are ready (a leg that waits for something is planned);
+#                 it also cross-builds the macOS arm64 library of the graph reader's C ABI (graphstore/docs/capi.md), which no pull request builds
 #   beta          ubuntu x86_64, one job per language: rust, cxx, zig, node, mixed
 #   beta_mojo     the Mojo leg: ubuntu x86_64, the pinned mopm release (rules/mopm/pins.bzl) building a Mojo package
 #   beta_arm      ubuntu-24.04-arm: the command line the release ships for linux-aarch64, run natively on a hello-world repository (zig, cxx): the version
@@ -17,7 +18,8 @@
 #                 the checks farm-macos.yml runs on the farm's macOS workers, and are not run while the repository variable MACOS_ON_FARM is `true` (farm-macos.yml
 #                 is not a stage of the release: with the switch on, these checks no longer stop a tag)
 #   mojo_macos    macos-15: a Mac that runs Buck2 itself builds the tool tier of the Mojo rules and a Mojo package natively
-#   beta_farm     the same repositories built on a remote-execution farm, only when the repository variable FARM_ADDRESS is set (RELEASING.md)
+#   beta_farm     the same repositories built on a remote-execution farm. It is never skipped: with no farm configured its checkout of the farm-connect action, its
+#                 `stage action-ref` or the stage tool fails, and the release with it (RELEASING.md)
 #   graph         ubuntu x86_64: the build graph tables of this repository's own Buck2 graph at the candidate, checked against Buck2's deps, rdeps and owner
 #                 answers by `buildrules graph check` (graphstore/docs/build-graph-tables.md, "Verifying")
 #
@@ -112,6 +114,10 @@ jobs:
       - name: The stage tool for the other hosts, macos-arm64
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out native/macos-arm64/stage //tools/stage:stage_macos_arm64
 
+      # The graph reader's C ABI as a macOS arm64 library, cross-built here (a pull request builds linux x86_64 targets alone; ci/all.bzl excludes it from //ci:all).
+      - name: The graph reader's C ABI for macos-arm64
+        run: ./buck2 build --console simple -c buildrules_re.mode=local //graphstore:libgraphstore_macos_arm64
+
       - name: The command line of every target, built from the commit
         if: ${{ inputs.cli-bins-artifact == '' }}
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out cli-bins //cli:release_binaries
@@ -149,10 +155,6 @@ jobs:
           path: native
           retention-days: 7
           if-no-files-found: error
-
-      - name: the farm leg is not run (FARM_ADDRESS or FARM_CONNECT_REF is not set)
-        if: ${{ vars.FARM_ADDRESS == '' || vars.FARM_CONNECT_REF == '' }}
-        run: echo "::notice title=beta farm leg::the repository variable FARM_ADDRESS or FARM_CONNECT_REF is not set, so the beta repositories were not built on a farm. Skipped; RELEASING.md says what to set."
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -535,12 +537,12 @@ jobs:
         if: always()
         run: ./buck2 kill
 
-  # The same repositories on a farm, when one is configured. The farm-connect action is the one the farm's other repositories use; its repository and the
-  # full commit to use are repository variables (no repository is named in this file), and tools/stage refuses a checkout that is not that commit
-  # before the action runs. A job from a fork gets neither the variables nor the token, and is skipped like the other jobs.
+  # The same repositories on a farm. The job has no `if:`, so it is never skipped: with no farm configured the steps below fail (the commit to check the action
+  # out at is empty, `stage action-ref` refuses it, and `stage beta --exec farm` refuses a farm-connect file without an engine address and a worker set), and
+  # so the release stops here, as gamma stops it. The farm-connect action is the one the farm's other repositories use; its repository and the full commit to
+  # use are repository variables (no repository is named in this file), and tools/stage refuses a checkout that is not that commit before the action runs.
   beta_farm:
     needs: [tools]
-    if: ${{ vars.FARM_ADDRESS != '' && vars.FARM_CONNECT_REF != '' }}
     name: beta ${{ matrix.lang }} (farm)
     runs-on: ubuntu-latest
     timeout-minutes: 120

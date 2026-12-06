@@ -15,6 +15,7 @@
 //! drops are not emitted.
 
 const std = @import("std");
+const cargo_units = @import("cargo_units.zig");
 const fetch = @import("fetch.zig");
 const git_archive = @import("git_archive.zig");
 const val = @import("val.zig");
@@ -91,31 +92,6 @@ fn strings(a: std.mem.Allocator, v: ?Value) ![]const []const u8 {
     return out.toOwnedSlice(a);
 }
 
-/// The `strip` of a cargo profile as the label rustc takes it, or null for none.
-fn stripOf(d: *Diag, p: Value) Error!?[]const u8 {
-    const s = val.get(p, "strip") orelse return null;
-    switch (s) {
-        .null => return null,
-        .string => |x| {
-            if (std.mem.eql(u8, x, "none") or std.mem.eql(u8, x, "None")) return null;
-        },
-        .object => {
-            if (val.get(s, "deferred") != null) return null;
-            if (val.get(s, "resolved")) |r| {
-                if (r == .string) {
-                    if (std.mem.eql(u8, r.string, "None")) return null;
-                    return r.string; // (lower-cased by the caller)
-                }
-                if (r == .object) {
-                    if (val.get(r, "Named")) |n| if (n == .string) return n.string;
-                }
-            }
-        },
-        else => {},
-    }
-    return die(d, "unrecognized strip value", .{});
-}
-
 pub const Overrides = std.StringArrayHashMap(Value);
 
 const override_keys = [_][]const u8{ "why", "drop_build_script", "cfgs", "native_deps", "patch" };
@@ -168,10 +144,9 @@ fn isCustomBuild(a: std.mem.Allocator, u: Value) !bool {
 
 const Applied = struct { dropped: std.StringHashMap(void), reach: std.StringHashMap(void) };
 
-/// Which units are not emitted, and which are reachable from a member once they are gone. Checks that every override matches. A
-/// unit that depended on a dropped script (a library, or another script that would have read its DEP_* variables) simply loses
-/// that edge: the override's `why` says what replaces it.
-fn applyOverrides(a: std.mem.Allocator, d: *Diag, units: Value, overrides: Overrides) Error!Applied {
+/// The build-script units (`target_kind` custom-build: the script and its run) of the registry crates whose override drops them.
+/// Checks that every override matches a registry unit.
+pub fn droppedScripts(a: std.mem.Allocator, d: *Diag, units: Value, overrides: Overrides) Error!std.StringHashMap(void) {
     var seen = std.StringHashMap(void).init(a);
     var dropped = std.StringHashMap(void).init(a);
     var it = units.object.iterator();
@@ -189,6 +164,13 @@ fn applyOverrides(a: std.mem.Allocator, d: *Diag, units: Value, overrides: Overr
             return die(d, "override {s} {s}: no unit of the table is that crate (a version bump left it behind?)", .{ k[0..sp], k[sp + 1 ..] });
         }
     }
+    return dropped;
+}
+
+/// Which units are not emitted, and which are reachable from a member once they are gone. A unit that depended on a dropped script (a
+/// library, or another script that would have read its DEP_* variables) simply loses that edge: the override's `why` says what replaces it.
+fn applyOverrides(a: std.mem.Allocator, d: *Diag, units: Value, overrides: Overrides) Error!Applied {
+    const dropped = try droppedScripts(a, d, units, overrides);
     var reach = std.StringHashMap(void).init(a);
     var todo = std.ArrayList([]const u8).empty;
     var it2 = units.object.iterator();
@@ -216,25 +198,11 @@ fn requireStr(d: *Diag, uid: []const u8, u: Value, key: []const u8) Error![]cons
 /// One registry or git unit as a `cargo_unit` call.
 fn emitUnit(a: std.mem.Allocator, d: *Diag, units: Value, uid: []const u8, u: Value, override: ?Value, dropped: *const std.StringHashMap(void), rustc: ?[]const u8) Error![]const u8 {
     const p = val.get(u, "profile") orelse return die(d, "{s}: the table entry has no profile", .{uid});
-    const lto = try val.pyStr(a, val.get(p, "lto") orelse .null);
-    if (!std.mem.eql(u8, lto, "false")) return die(d, "{s}: lto={s}: not in v0", .{ uid, lto });
-    if ((val.get(p, "codegen_backend") orelse .null) != .null) return die(d, "{s}: codegen_backend {s}", .{ uid, try val.pyStr(a, val.get(p, "codegen_backend").?) });
-    if (val.truthy(val.get(p, "rpath")) or val.truthy(val.get(p, "incremental")) or val.truthy(val.get(p, "split_debuginfo"))) {
-        return die(d, "{s}: rpath/incremental/split_debuginfo not supported", .{uid});
-    }
+    // What a cargo_unit cannot build (the profile fields and crate types it has no rule for) is refused as `buildrules cargo units` refuses it.
+    if (try cargo_units.buildRefusal(a, u, p)) |why| return die(d, "{s}: {s}", .{ uid, why });
     const mode = try requireStr(d, uid, u, "mode");
     const custom = try isCustomBuild(a, u);
-    // A dependency is built as the library cargo links (a package that also declares cdylib / staticlib, like crc-fast, has
-    // them in its unit graph entry, but only an rlib is what dependents take).
-    const cts = try strings(a, val.get(u, "crate_types"));
-    if (cts.len == 0) return die(d, "{s}: no crate types", .{uid});
-    var ct: []const u8 = cts[0];
-    for (cts) |c| if (std.mem.eql(u8, c, "rlib") or std.mem.eql(u8, c, "lib")) {
-        ct = "rlib";
-        break;
-    };
-    const ctype: []const u8 = if (std.mem.eql(u8, ct, "lib") or std.mem.eql(u8, ct, "rlib")) "rlib" else if (std.mem.eql(u8, ct, "proc-macro")) "proc-macro" else if (std.mem.eql(u8, ct, "bin")) "bin" else
-        return die(d, "{s}: crate type {s} not in v0", .{ uid, ct });
+    const ctype = cargo_units.crateType(try strings(a, val.get(u, "crate_types"))).?;
 
     var dep_names = std.ArrayList([]const u8).empty;
     var dep_ids = std.ArrayList([]const u8).empty;
@@ -297,10 +265,13 @@ fn emitUnit(a: std.mem.Allocator, d: *Diag, units: Value, uid: []const u8, u: Va
     if (link_deps.items.len != 0) try lines.append(a, try std.fmt.allocPrint(a, "    link_deps = {s},", .{try qlist(a, link_deps.items, "        ")}));
     const panic = try val.pyStr(a, val.get(p, "panic") orelse .null);
     if (!std.mem.eql(u8, panic, "unwind")) try lines.append(a, try std.fmt.allocPrint(a, "    panic = {s},", .{try q(a, panic)}));
-    if (try stripOf(d, p)) |s| {
-        const low = try std.ascii.allocLowerString(a, s);
-        const named = if (val.get(p, "strip")) |sv| (sv == .object and (val.get(sv, "resolved") orelse .null) == .object) else false;
-        try lines.append(a, try std.fmt.allocPrint(a, "    strip = {s},", .{try q(a, if (named) s else low)}));
+    switch (cargo_units.stripOf(p)) {
+        .named => |s| {
+            const low = try std.ascii.allocLowerString(a, s);
+            const named = (val.get(val.get(p, "strip").?, "resolved").?) == .object;
+            try lines.append(a, try std.fmt.allocPrint(a, "    strip = {s},", .{try q(a, if (named) s else low)}));
+        },
+        else => {},
     }
     if ((val.get(p, "codegen_units") orelse .null) != .null) {
         try lines.append(a, try std.fmt.allocPrint(a, "    codegen_units = {s},", .{try q(a, try val.pyStr(a, val.get(p, "codegen_units").?))}));

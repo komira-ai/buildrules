@@ -1,6 +1,17 @@
 # The files of the repository root (README, LICENSE, .buckconfig, prelude.bzl, tools/buck2, ...), for the scrub (tools/scrub/README.md).
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
+# The cells the build engine reads, Buck2's prelude among them (docs/prelude-pin.md): the tests of engine/rules_toml and engine/tree check
+# the prelude's pin against the archive of its commit.
+export_file(
+    name = "RULES.toml",
+    src = "RULES.toml",
+    visibility = [
+        "//engine/rules_toml:",
+        "//engine/tree:",
+    ],
+)
+
 # Read by the CI workflow check (ci/BUCK) and by the buildrules.dev site tests (site/BUCK).
 export_file(
     name = "ci.yml",
@@ -124,7 +135,7 @@ export_file(
 export_file(
     name = "buck2.pin",
     src = "tools/buck2",
-    visibility = ["//ci:"],
+    visibility = ["//ci:", "//tools/buck2_contract:"],
 )
 
 scrub_files(extra = [

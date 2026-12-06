@@ -1,0 +1,20 @@
+# tools/docs: the documentation tools (README.md), one package per tool below this one. This package holds the list of the tools a release
+# ships (release.bzl) and the test that the list, the release tool's own set and the table of README.md name every tool that exists.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# release_set_lists_every_docs_tool: a docs tool that README.md lists as added but that the release tool's set (tools/release/docs.zig) or
+# //cli:release_binaries lacks, for any release target, is red; so is a tool in either that README.md does not list, a file there without its
+# target's header, and a README row that cannot be read.
+zig_test(
+    name = "release_set_lists_every_docs_tool",
+    exec_compatible_with = LINUX_X86_64,
+    src = "release_set_test.zig",
+    deps = ["//tools/release:docs", "//tools/release:binhdr"],
+    data = {"README.md": "README.md", "release_binaries": "//cli:release_binaries"},
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
+scrub_files()

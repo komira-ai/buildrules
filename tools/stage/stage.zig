@@ -12,8 +12,9 @@
 //!   stage gamma  --work DIR --candidate SHA --repos "owner/name ..." --targets "//..." --buck2 PATH --farm-config FILE
 //!   stage farm-macos --root DIR --buck2 PATH --farm-config FILE [--summary FILE]
 //!                (the targets labelled `macos-farm` built on a farm with macOS workers; macos_farm.zig)
-//!   stage blackbox --root DIR --buck2 PATH --farm-config FILE [--summary FILE] [--candidate NAME=FILE ... --release-url URL]
-//!                (the black-box tests labelled `blackbox-scheduled` run once with `buck2 test` on that farm; blackbox.zig)
+//!   stage blackbox --root DIR --buck2 PATH --farm-config FILE [--summary FILE] [--release-version MAJOR.MINOR.PATCH]
+//!                (the black-box tests labelled `blackbox-scheduled` run once with `buck2 test` on that farm, with the release's version stamped into the
+//!                command lines they run when `--release-version` is given; blackbox.zig)
 //!
 //! Exit 0 when the stage passed (`beta` also for a planned leg), 1 when it failed, 2 on a bad command line.
 //!
@@ -242,19 +243,23 @@ pub fn farmMacosCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
     return 0;
 }
 
-pub const blackbox_flags = [_][]const u8{ "root", "buck2", "farm-config", "summary", "candidate", "release-url" };
+pub const blackbox_flags = [_][]const u8{ "root", "buck2", "farm-config", "summary", "release-version" };
 
-/// `stage blackbox`: see blackbox.zig. `--candidate` may be given more than once, each naming its own file. The candidates are read before anything else, so a
-/// bad one is a usage error that runs nothing; a farm config that is missing or names no farm is red as farm-macos's is.
+/// `stage blackbox`: see blackbox.zig. `--release-version` is given at most once and is checked before anything else, so a malformed or repeated one is a
+/// usage error that runs nothing; a farm config that is missing or names no farm is red as farm-macos's is.
 pub fn blackboxCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
     const root = try g.need("root");
     const buck2 = try g.need("buck2");
     const cfg_path = try g.need("farm-config");
-    var specs = std.ArrayList([]const u8).empty;
-    for (g.names, g.values) |n, v| {
-        if (std.mem.eql(u8, n, "candidate")) try specs.append(a, v);
+    var versions: usize = 0;
+    for (g.names) |n| {
+        if (std.mem.eql(u8, n, "release-version")) versions += 1;
     }
-    const cands = try blackbox.candidates(a, specs.items, g.get("release-url"));
+    if (versions > 1) {
+        std.debug.print("blackbox: `--release-version` is given {d} times; the tests run one release's version\n", .{versions});
+        return error.Usage;
+    }
+    const version = try blackbox.releaseVersion(g.get("release-version"));
     const raw = std.fs.cwd().readFileAlloc(a, cfg_path, 1 << 20) catch {
         std.debug.print("{s}", .{gamma.not_configured_message});
         return error.FarmNotConfigured;
@@ -264,7 +269,7 @@ pub fn blackboxCommand(a: std.mem.Allocator, io: io_mod.Io, g: Args) !u8 {
         std.debug.print("{s}", .{gamma.not_configured_message});
         return error.FarmNotConfigured;
     }
-    const res = try blackbox.run(a, io, .{ .root = root, .buck2 = buck2, .config = cfg, .candidates = cands });
+    const res = try blackbox.run(a, io, .{ .root = root, .buck2 = buck2, .config = cfg, .release_version = version });
     io_mod.say("blackbox: passed: {d} test(s) on the farm, Commands: {d} (cached: {d}, remote: {d}, local: {d})\n", .{ res.tests.pass, res.summary.total, res.summary.cached, res.summary.remote, res.summary.local });
     if (g.get("summary")) |p| try appendFile(p, try blackbox.summary(a, res));
     return 0;
@@ -585,36 +590,38 @@ test "gamma-vars is red, naming them, while a variable is empty" {
     try t.expectEqual(@as(u8, 1), try run(a, "gamma-vars", &.{}));
 }
 
-test "blackbox: a bad candidate or a missing flag is a usage error, and a farm that is missing or not configured is red, before anything runs" {
+test "blackbox: a bad or repeated version, an old flag or a missing flag is a usage error, and a farm that is missing or not configured is red, before anything runs" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(.{ .sub_path = "empty.buckconfig", .data = "[buildrules_re]\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "cli.tar.gz", .data = "x" });
     const base = try tmp.dir.realpathAlloc(a, ".");
     const none = try std.fs.path.join(a, &.{ base, "missing.buckconfig" });
     const empty = try std.fs.path.join(a, &.{ base, "empty.buckconfig" });
-    const cand = try std.fmt.allocPrint(a, "cli={s}/cli.tar.gz", .{base});
     const common = [_][]const u8{ "--root", base, "--buck2", "/b/buck2", "--farm-config" };
     try t.expectError(error.Usage, run(a, "blackbox", &.{ "--root", base }));
-    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--candidate", cand })));
+    // a version that is not MAJOR.MINOR.PATCH, or is given twice, is refused before the farm file is read
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--release-version", "1.2" })));
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--release-version", "v1.2.3" })));
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--release-version", "" })));
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--release-version", "1.2.3", "--release-version", "1.2.4" })));
+    // the flags of the candidate that was downloaded from a published release are gone: nothing published exists before the release
+    try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--candidate", "cli=cli.tar.gz" })));
     try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--release-url", "https://example.invalid/d" })));
     try t.expectError(error.Usage, run(a, "blackbox", &(common ++ [_][]const u8{ none, "--targets", "//a:b" })));
     try t.expectError(error.FarmNotConfigured, run(a, "blackbox", &(common ++ [_][]const u8{none})));
-    try t.expectError(error.FarmNotConfigured, run(a, "blackbox", &(common ++ [_][]const u8{ empty, "--candidate", cand, "--release-url", "https://example.invalid/d" })));
+    try t.expectError(error.FarmNotConfigured, run(a, "blackbox", &(common ++ [_][]const u8{ empty, "--release-version", "1.2.3" })));
 }
 
-test "blackbox: the candidates given reach buck2 test as the release's url, sha256 and size, and the summary says what was tested" {
+test "blackbox: the release version given reaches buck2 test as -c buildrules.release_version, and the summary says what was tested" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.makePath("root");
-    try tmp.dir.makePath("dist");
-    try tmp.dir.writeFile(.{ .sub_path = "dist/cli-1.2.3-macos-arm64.tar.gz", .data = "abc" });
     try tmp.dir.writeFile(.{ .sub_path = "summary", .data = "" });
     const k_re = "[" ++ "kom" ++ "ira_re]";
     try tmp.dir.writeFile(.{ .sub_path = "farm.buckconfig", .data = "[buck2_re_client]\n  engine_address = grpc://example.invalid:1\n" ++ k_re ++ "\n  linux_x86_64_properties = a=b\n  darwin_arm64_properties = os=macos\n" });
@@ -623,38 +630,38 @@ test "blackbox: the candidates given reach buck2 test as the release's url, sha2
     const summary = try std.fs.path.join(a, &.{ base, "summary" });
     const cfg = try std.fs.path.join(a, &.{ base, "farm.buckconfig" });
     const argv = [_][]const u8{
-        "--root",      root,
-        "--buck2",     "/b/buck2",
-        "--farm-config", cfg,
-        "--summary",   summary,
-        "--candidate", try std.fmt.allocPrint(a, "cli_mac={s}/dist/cli-1.2.3-macos-arm64.tar.gz", .{base}),
-        "--release-url", "https://example.invalid/releases/download/v1.2.3",
+        "--root",            root,
+        "--buck2",           "/b/buck2",
+        "--farm-config",     cfg,
+        "--summary",         summary,
+        "--release-version", "1.2.3",
     };
     const g = try parseArgs(a, &argv, &blackbox_flags);
-    const sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const green = "Commands: 2 (cached: 0, remote: 2, local: 0)\nTests finished: Pass 1. Fail 0. Timeout 0. Fatal 0. Skip 0. Omit 0. Infra Failure 0. Build failure 0\n";
     var rules = [_]beta.Fake.Rule{
         .{ .needle = "uquery", .out = beta.okOut("root//cli/blackbox:release_macos_arm64\n", "") },
-        .{ .needle = "/b/buck2 test --console simple -v 2 -c blackbox.cli_mac_url=https://example.invalid/releases/download/v1.2.3/cli-1.2.3-macos-arm64.tar.gz -c blackbox.cli_mac_sha256=" ++ sha ++ " -c blackbox.cli_mac_size=3 root//cli/blackbox:release_macos_arm64", .out = beta.okOut("", "Commands: 2 (cached: 0, remote: 2, local: 0)\nTests finished: Pass 1. Fail 0. Timeout 0. Fatal 0. Skip 0. Omit 0. Infra Failure 0. Build failure 0\n") },
+        .{ .needle = "/b/buck2 test --console simple -v 2 -c buildrules.release_version=1.2.3 root//cli/blackbox:release_macos_arm64", .out = beta.okOut("", green) },
         .{ .needle = " kill" },
     };
     var fake = beta.Fake{ .a = a, .rules = &rules };
     try t.expectEqual(@as(u8, 0), try blackboxCommand(a, fake.io(), g));
+    try t.expectEqual(@as(usize, 1), fake.count(" test "));
     try t.expectEqualStrings(
         "- blackbox: 1 test(s) passed on the farm; `Commands: 2 (cached: 0, remote: 2, local: 0)`\n" ++
-            "  - candidate `cli_mac`: https://example.invalid/releases/download/v1.2.3/cli-1.2.3-macos-arm64.tar.gz (3 bytes, sha256 `" ++ sha ++ "`)\n" ++
+            "  - the command lines under test were built with version `1.2.3` stamped in (`buildrules.release_version=1.2.3`)\n" ++
             "  - `root//cli/blackbox:release_macos_arm64`\n",
         try tmp.dir.readFileAlloc(a, "summary", 1 << 12),
     );
-    // with no candidate the pins are tested, and with no summary file it only says it
+    // with no version nothing is stamped, and with no summary file it only says it
     try tmp.dir.deleteFile("root/.buckconfig.local");
-    var pins = [_]beta.Fake.Rule{
+    var plain = [_]beta.Fake.Rule{
         rules[0],
         .{ .needle = "/b/buck2 test --console simple -v 2 root//cli/blackbox:release_macos_arm64", .out = rules[1].out },
         rules[2],
     };
-    var fake2 = beta.Fake{ .a = a, .rules = &pins };
+    var fake2 = beta.Fake{ .a = a, .rules = &plain };
     try t.expectEqual(@as(u8, 0), try blackboxCommand(a, fake2.io(), try parseArgs(a, argv[0..6], &blackbox_flags)));
-    try t.expectEqual(@as(usize, 0), fake2.count("-c blackbox."));
+    try t.expectEqual(@as(usize, 0), fake2.count("release_version"));
 }
 
 // Catches: a budget that does not fit inside the job that runs the command (the job's timeout ends the runner and the log is lost), or a later

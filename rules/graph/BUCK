@@ -1,0 +1,5 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+# The `[graph]` sub-target of every library rule (README.md): graph.bzl is what the language rules load and checks.bzl is what holds of the sub-targets. The cases of the
+# checks are //rules/graph/tests:all; the indexing is done by the Zig tool of //tools/graph_index. This package has no target of its own but the scrub list.
+
+scrub_files()

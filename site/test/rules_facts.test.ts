@@ -527,6 +527,12 @@ describe('every `buildrules` command in a code block is a verb the program has, 
     sync: usage('sync'),
     check: usage('check'),
     graph: usage('graph_cmd', 'graphstore'),
+    deps: usage('command', 'engine/query'),
+    rdeps: usage('command', 'engine/query'),
+    owners: usage('command', 'engine/query'),
+    targets: usage('command', 'engine/query'),
+    uquery: usage('command', 'engine/query'),
+    affected: usage('command', 'engine/query'),
     npm: usage('npm_cmd'),
     mojo: usage('mojo_cmd'),
     autopin: usage('autopin'),
@@ -548,7 +554,7 @@ describe('every `buildrules` command in a code block is a verb the program has, 
   }
 
   test('the pages show commands of every verb', () => {
-    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual(['autopin', 'cargo', 'check', 'graph', 'init', 'mojo', 'npm', 'rust-project', 'sync']);
+    expect([...new Set(lines.map((l) => l.verb))].sort()).toEqual(['affected', 'autopin', 'cargo', 'check', 'deps', 'graph', 'init', 'mojo', 'npm', 'owners', 'rdeps', 'rust-project', 'sync', 'targets', 'uquery']);
     expect(lines.some((l) => l.verb === 'npm' && l.sub === 'sync')).toBe(true);
     expect(lines.some((l) => l.verb === 'rust-project' && l.sub === 'develop')).toBe(true);
     expect(lines.some((l) => l.verb === 'mojo' && l.sub === 'check')).toBe(true);
@@ -645,12 +651,15 @@ describe('the stages of the release: the page, RELEASING.md, beta.yml and releas
     expect(release).toMatch(/\n {2}build-cli:\n {4}needs: \[plan, tool\]\n/);
     expect(release).toMatch(/\n {2}beta:\n {4}needs: \[plan, build-cli\]\n/);
     expect(release).toMatch(/\n {2}gamma:\n {4}needs: \[plan, beta, tool\]\n/);
-    expect(release).toMatch(/\n {2}archive:\n {4}needs: \[plan, build-cli, beta, gamma, tool\]\n/);
+    // blackbox after plan, beside the build, and archive waits for it: a red black-box run leaves no tag
+    expect(release).toMatch(/\n {2}blackbox:\n {4}needs: \[plan\]\n {4}if: \$\{\{ needs\.plan\.outputs\.released == 'true' && needs\.plan\.outputs\.complete != 'true' \}\}\n/);
+    expect(release).toMatch(/\n {2}archive:\n {4}needs: \[plan, build-cli, beta, gamma, blackbox, tool\]\n/);
     expect(release).toMatch(/\n {2}attest:\n {4}needs: \[plan, archive, tool\]\n/);
     expect(release).toMatch(/\n {2}verify:\n {4}needs: \[plan, attest, tool\]\n/);
     expect(release).toMatch(/\n {2}tag:\n {4}needs: \[plan, verify, tool\]\n/);
     expect(release).toMatch(/\n {2}publish:\n {4}needs: \[plan, tag, verify, tool\]\n/);
     expect(squash(releasing)).toContain('The order is `gate`, `plan`, `build-cli`, `beta`, `gamma`, `archive`, `attest`, `verify`, `tag`, `publish`');
+    expect(squash(releasing)).toContain('`blackbox` after `plan`, beside the build, and `archive` waits for it');
     expect(squash(releasing)).toContain('leaves no tag behind');
   });
 
@@ -695,7 +704,7 @@ describe('the stages of the release: the page, RELEASING.md, beta.yml and releas
     expect(squash(releasing)).toContain('**With no farm configured gamma fails**');
     expect(release).toContain('tool/stage gamma-vars ');
     expect(repoFile('tools/stage/gamma.zig')).toContain('the farm is not configured, so our own repositories were not built with this candidate. A release is not made without it.');
-    const gammaJob = release.slice(release.indexOf('\n  gamma:\n'), release.indexOf('\n  archive:\n'));
+    const gammaJob = release.slice(release.indexOf('\n  gamma:\n'), release.indexOf('\n  blackbox:\n'));
     expect(gammaJob).toContain('tool/stage gamma ');
     // it runs for every commit the plan released whose release is not already complete, and for no narrower condition (a farm variable in it would let an unconfigured farm pass)
     expect(gammaJob).toMatch(/\n {4}if: \$\{\{ needs\.plan\.outputs\.released == 'true' && needs\.plan\.outputs\.complete != 'true' \}\}\n/);

@@ -1,0 +1,20 @@
+<figure class="diagram">
+<div class="diagram-scroll" role="group" aria-label="Diagram; on a narrow screen it scrolls sideways" tabindex="0">
+<svg class="diagram-svg" viewBox="0 0 656 237" aria-hidden="true" focusable="false">
+<g class="dg-edge"><path class="dg-line" d="M146 145 L218 145"></path><polygon class="dg-head" points="226,145 218,149 218,141"></polygon><polygon class="dg-head" points="138,145 146,141 146,149"></polygon></g>
+<g class="dg-edge"><path class="dg-line" d="M357.7 144 L439.3 97"></path><polygon class="dg-head" points="446.3,93 441.3,100.5 437.3,93.5"></polygon></g>
+<g class="dg-edge"><path class="dg-line" d="M357.7 146 L439.3 193"></path><polygon class="dg-head" points="446.3,197 437.3,196.5 441.3,189.5"></polygon></g>
+<g class="dg-edge dg-edge-dashed"><path class="dg-line dg-dashed" d="M512 125 L512 157"></path><polygon class="dg-head" points="512,165 508,157 516,157"></polygon></g>
+<g class="dg-node dg-plain"><rect x="8" y="114" width="128" height="62" rx="4"></rect><text class="dg-name" x="72" y="141" text-anchor="middle">Clients</text><text class="dg-sub" x="72" y="161" text-anchor="middle">any S3 client</text></g>
+<g class="dg-node dg-main"><rect x="228" y="114" width="128" height="62" rx="4"></rect><text class="dg-name" x="292" y="141" text-anchor="middle">tierstore</text><text class="dg-sub" x="292" y="161" text-anchor="middle">one S3 endpoint</text></g>
+<g class="dg-node dg-hot"><rect x="448" y="61" width="128" height="62" rx="4"></rect><text class="dg-name" x="512" y="88" text-anchor="middle">hot dir</text><text class="dg-sub" x="512" y="108" text-anchor="middle">fast disk</text></g>
+<g class="dg-node dg-plain"><rect x="448" y="167" width="128" height="62" rx="4"></rect><text class="dg-name" x="512" y="194" text-anchor="middle">cold dir</text><text class="dg-sub" x="512" y="214" text-anchor="middle">big disk</text></g>
+<text class="dg-edge-label" x="182" y="138" text-anchor="middle">read/write</text>
+<text class="dg-edge-label" x="402" y="111.5" text-anchor="middle">write</text>
+<text class="dg-edge-label" x="402" y="164.5" text-anchor="middle">read miss</text>
+<text class="dg-edge-label" x="521" y="150">copy</text>
+</svg>
+</div>
+<p class="diagram-hint">Swipe sideways to see the whole picture.</p>
+<figcaption>Clients send S3 requests to tierstore. A write goes to the hot directory, and tierstore copies it to the cold directory in the background (dashed). A read the hot directory lacks is read from the cold directory.</figcaption>
+</figure>

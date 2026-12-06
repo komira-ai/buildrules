@@ -2,8 +2,19 @@
 //! programs, the most blocks that ran in any one of them, so tests that each run some arms of one function count together only in one program.
 //! Each file is also a test target of its own (BUCK), one per scenario.
 test {
+    _ = @import("attrs_rows_test.zig");
+    _ = @import("attrs_uquery_test.zig");
     _ = @import("block_crc_test.zig");
     _ = @import("buck2_graph_failures_test.zig");
+    _ = @import("capi_abandoned_builder_test.zig");
+    _ = @import("capi_abi_test.zig");
+    _ = @import("capi_duplicate_key_test.zig");
+    _ = @import("capi_errors_test.zig");
+    _ = @import("capi_handles_test.zig");
+    _ = @import("capi_key_order_test.zig");
+    _ = @import("capi_layer_digest_test.zig");
+    _ = @import("capi_scan_test.zig");
+    _ = @import("capi_stale_parent_test.zig");
     _ = @import("compact_drops_shadowed_test.zig");
     _ = @import("compact_failure_paths_test.zig");
     _ = @import("compact_job_id_test.zig");
@@ -47,4 +58,6 @@ test {
     _ = @import("unreferenced_block_test.zig");
     _ = @import("uquery_refusals_test.zig");
     _ = @import("verify_match_test.zig");
+    _ = @import("writer_failure_paths_test.zig");
+    _ = @import("writer_manifest_test.zig");
 }

@@ -19,6 +19,7 @@ test {
     _ = @import("autopin_zip_test.zig");
     _ = @import("buckgen_test.zig");
     _ = @import("cargo_cmd_test.zig");
+    _ = @import("cargo_units_test.zig");
     _ = @import("cargo_walk_test.zig");
     _ = @import("contract_test.zig");
     _ = @import("ctx_test.zig");
@@ -39,6 +40,7 @@ test {
     _ = @import("mopm_pins_test.zig");
     _ = @import("npm_cmd_test.zig");
     _ = @import("pins_toml_test.zig");
+    _ = @import("query_cmd_test.zig");
     _ = @import("rust_project_test.zig");
     _ = @import("sources_test.zig");
     _ = @import("sync_check_test.zig");

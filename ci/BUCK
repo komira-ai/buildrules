@@ -32,6 +32,7 @@ _RUST = [
 group(name = "rust_default", deps = _RUST + [
     "//rules/rust:rustc_launch_unit",
     "//rules/rust:crt_static_test",
+    "//rules/rust/tests:cargo_shape_tree",
     "//rules/rust/tests:sync_patch_roundtrip",
     "//examples/zig:hello_zig",
     "//examples/zig:hello_unit",
@@ -68,6 +69,14 @@ group(name = "refusals", deps = [
     "//rules/rust/tests:edges_keep_a_compiles_script_run_and_binaries_as_deps",
     "//rules/rust/tests:globs_give_a_target_the_top_directory_of_its_root",
     "//rules/rust/tests:globs_of_the_conventional_layouts",
+    "//rules/rust/tests:unit_attrs_apply_an_override",
+    "//rules/rust/tests:unit_attrs_of_a_lint_twin_with_policy",
+    "//rules/rust/tests:unit_attrs_of_every_fixture_unit",
+    "//rules/rust/tests:unit_attrs_of_member_units_with_deps_and_links",
+    "//rules/rust/tests:unit_attrs_of_profile_values_and_crate_types",
+    "//rules/rust/tests:unit_attrs_of_registry_and_git_units",
+    "//rules/rust/tests:unit_attrs_of_the_fixture_lint_and_typecheck_twins",
+    "//rules/rust/tests:unit_attrs_refuse_what_v0_does_not_build",
     "//rules/rust/tests:fmt_takes_each_table_root_once_under_its_edition",
     "//rules/rust/tests:fmt_adds_discovered_examples_and_benches_under_the_package_edition",
     "//rules/rust/tests:fmt_reads_the_member_config_dot_name_first",
@@ -250,9 +259,13 @@ group(name = "refusals", deps = [
     "//rules/zig/tests:all",
     "//cli:version_stamps",
     "//rules/cxx/tests:all",
+    "//rules/docs:dump_with_no_output_is_refused",
+    "//rules/docs:dump_with_one_output_is_accepted",
+    "//rules/docs:dump_with_two_outputs_is_refused",
     "//rules/native/tests:all",
     "//rules/node/tests:all",
     "//rules/coverage/tests:all",
+    "//rules/graph/tests:all",
     "//rules/affected/tests:all",
     "//rules/blackbox/tests:all",
 ])
@@ -673,8 +686,8 @@ zig_test(
 )
 
 # The release workflow (.github/workflows/release.yml, RELEASING.md): actionlint accepts it (above), and ci/release_check.zig holds it to its write
-# scopes and their exact conditions, the order publish <- verify <- archive <- tag <- gamma <- beta <- gate, pinned actions and local mode. It reuses the rules of
-# workflow_check.zig and injects a defect for each of its own.
+# scopes and their exact conditions, the order publish <- verify <- archive <- tag <- gamma <- beta <- gate with the black-box tests (blackbox) before the archive, pinned
+# actions and local mode. It reuses the rules of workflow_check.zig and injects a defect for each of its own.
 zig_test(
     name = "release_check",
     exec_compatible_with = LINUX_X86_64,
@@ -690,7 +703,7 @@ zig_test(
 )
 
 # The beta workflow (.github/workflows/beta.yml, RELEASING.md): actionlint accepts it (above), and ci/stages_check.zig holds it to its triggers, its token (the farm
-# leg's `id-token` alone), the legs (the languages of beta/, the planned Mojo, arm and macos jobs, the farm job that runs only with FARM_ADDRESS), local mode, and
+# leg's `id-token` alone), the legs (the languages of beta/, the planned Mojo, arm and macos jobs, the farm job, which is never skipped), local mode, and
 # the pinned farm-connect action. It reuses the rules of workflow_check.zig and the job parser of release_check.zig, and injects a defect for each of its own.
 zig_test(
     name = "stages_check",
@@ -807,11 +820,11 @@ zig_test(
     },
 )
 
-# The blackbox workflow (.github/workflows/blackbox.yml, RELEASING.md "Black-box tests on a schedule and after a release"): actionlint accepts it (above), and
-# ci/blackbox_check.zig holds it to a daily schedule, a manual run and release.yml's call (with the release's number and artifact) and nothing else, a token that reads the
+# The blackbox workflow (.github/workflows/blackbox.yml, RELEASING.md "Black-box tests on a schedule and before each release"): actionlint accepts it (above), and
+# ci/blackbox_check.zig holds it to a daily schedule, a manual run and release.yml's call (with the release's planned number) and nothing else, a token that reads the
 # contents with the id-token in the farm job alone, hosted linux runners, the pinned buck2 in local mode for the stage tool, the farm joined at FARM_CONNECT_REF with the macOS
-# worker set, the jobs under the exact conditions of the variables, and `stage blackbox` run with the pins, or with the release's macOS command line as the candidate. Each of
-# its rules is tested against an edited copy of the file that breaks it.
+# worker set, the jobs under the exact conditions of the variables (the one for a farm-less configuration fails, it never skips), and `stage blackbox` run with the pins, or with the
+# release's version stamped in. Each of its rules is tested against an edited copy of the file that breaks it.
 zig_test(
     name = "blackbox_check",
     exec_compatible_with = LINUX_X86_64,
@@ -929,6 +942,12 @@ _PACKAGES = [
     "//ci/negative:scrub_files",
     "//ci/platforms:scrub_files",
     "//ci/faulty:scrub_files",
+    "//ci/graph/doc:scrub_files",
+    "//ci/graph/t21/a:scrub_files",
+    "//ci/graph/t21/b:scrub_files",
+    "//ci/graph/t21/c:scrub_files",
+    "//ci/graph/t21:scrub_files",
+    "//ci/graph:scrub_files",
     "//ci:scrub_files",
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
@@ -945,6 +964,7 @@ _PACKAGES = [
     "//engine/job:scrub_files",
     "//engine/key:scrub_files",
     "//engine/labels:scrub_files",
+    "//engine/npm_lock:scrub_files",
     "//engine/query:scrub_files",
     "//engine/rule:scrub_files",
     "//engine/rules_toml:scrub_files",
@@ -1044,8 +1064,12 @@ _PACKAGES = [
     "//rules/coverage:scrub_files",
     "//rules/cxx/tests:scrub_files",
     "//rules/cxx:scrub_files",
+    "//rules/docs/tests:scrub_files",
+    "//rules/docs:scrub_files",
     "//rules/check:scrub_files",
     "//rules/gate:scrub_files",
+    "//rules/graph/tests:scrub_files",
+    "//rules/graph:scrub_files",
     "//rules/kpin:scrub_files",
     "//rules/minicfg:scrub_files",
     "//rules/mojo/tests:scrub_files",
@@ -1066,18 +1090,27 @@ _PACKAGES = [
     "//ci/blackbox_candidate:scrub_files",
     "//rules/zig:scrub_files",
     "//third_party/aws-lc:scrub_files",
+    "//third_party/cmark-gfm:scrub_files",
+    "//third_party/tree_vectors:scrub_files",
     "//rules:scrub_files",
     "//site:scrub_files",
+    "//starlark/cmd:scrub_files",
     "//starlark/conformance:scrub_files",
+    "//starlark/syntax:scrub_files",
     "//starlark:scrub_files",
     "toolchains//:scrub_files",
     "//tools/bootstrap:scrub_files",
+    "//tools/buck2_contract:scrub_files",
     "//tools/channels:scrub_files",
     "//tools/deploy:scrub_files",
+    "//tools/docs/cli_reference:scrub_files",
     "//tools/docs/docblocks:scrub_files",
+    "//tools/docs/docsite:scrub_files",
     "//tools/docs/protodoc:scrub_files",
     "//tools/docs/skillbundle:scrub_files",
+    "//tools/docs:scrub_files",
     "//tools/farm_probe:scrub_files",
+    "//tools/graph_index:scrub_files",
     "//tools/harness:scrub_files",
     "//tools/held:scrub_files",
     "//tools/install:scrub_files",
@@ -1096,6 +1129,8 @@ _PACKAGES = [
     "crates//crates/selfdev:scrub_files",
     "crates//crates/zdemo:scrub_files",
     "crates//shared:scrub_files",
+    "docs_consumer//:scrub_files",
+    "docs_consumer//platforms:scrub_files",
     "gitcrates//:scrub_files",
     "gitcrates//crates/gdemo:scrub_files",
     "rootcell//:scrub_files",
@@ -1193,6 +1228,7 @@ group(name = "floors", deps = [
     "//engine/job:coverage_floor",
     "//engine/key:coverage_floor",
     "//engine/labels:coverage_floor",
+    "//engine/npm_lock:coverage_floor",
     "//engine/query:coverage_floor",
     "//engine/rule:coverage_floor",
     "//engine/rules_toml:coverage_floor",
@@ -1209,6 +1245,7 @@ group(name = "floors", deps = [
     "//rules/coverage/branch:coverage_floor",
     "//rules/coverage:coverage_floor",
     "//rules/cxx:coverage_floor",
+    "//rules/docs:coverage_floor",
     "//rules/gate:coverage_floor",
     "//rules/kpin:coverage_floor",
     "//rules/mojo:coverage_floor",
@@ -1216,18 +1253,25 @@ group(name = "floors", deps = [
     "//rules/node:coverage_floor",
     "//rules/postgres:coverage_floor",
     "//rules/rust:coverage_floor",
+    "//rules/rust:coverage_cargo_shape_floor",
     "//rules/rust:coverage_crate_patch_floor",
     "//rules/rust:coverage_sync_patch_floor",
     "//rules/toolbox:coverage_floor",
     "//rules/blackbox:coverage_floor",
+    "//starlark/cmd:coverage_floor",
     "//starlark/conformance:coverage_floor",
+    "//starlark/syntax:coverage_floor",
     "//tools/bootstrap:coverage_floor",
+    "//tools/buck2_contract:coverage_floor",
     "//tools/channels:coverage_floor",
     "//tools/deploy:coverage_floor",
+    "//tools/docs/cli_reference:coverage_floor",
     "//tools/docs/docblocks:coverage_floor",
+    "//tools/docs/docsite:coverage_floor",
     "//tools/docs/protodoc:coverage_floor",
     "//tools/docs/skillbundle:coverage_floor",
     "//tools/farm_probe:coverage_floor",
+    "//tools/graph_index:coverage_floor",
     "//tools/release:coverage_floor",
     "//tools/scrub:coverage_floor",
     "//tools/stage:coverage_floor",
@@ -1300,6 +1344,9 @@ group(name = "all", deps = [
     "//ci/mojo_syslibs:run_green_via_lib",
     "//ci/faulty:c_check_of_its_stdout",
     "//ci/faulty:host_run_of_a_passing_test",
+    "//ci/graph:graph_key_follows_dep_public_syms",
+    "//ci/graph:graph_key_follows_doc_json",
+    "//ci/graph:graph_subtarget_each_rule",
     "//ci/faulty:native_good",
     "//ci/faulty:native_prefix_good",
     "//ci/faulty:native_prefix_namespace_good",
@@ -1338,15 +1385,23 @@ group(name = "all", deps = [
     "//cli:macos_arm64_is_aarch64_macos",
     "//cli:header_unit",
     "//cli:release_binaries",
+    "//graphstore:c_program_commit_moves_head",
+    "//graphstore:c_program_reads_golden_tables",
+    "//graphstore:c_program_writes_table_read_back_by_zig_api",
     "//graphstore:graph",
+    "//graphstore:libgraphstore",
+    "//graphstore:ownership_doc_example_runs",
     "//graphstore:table",
     "//site:test",
     "//site:dist",
     "//site:preview",
     "//site:typecheck",
+    "//starlark/cmd:starlark",
+    "//starlark/conformance:run_goldens",
     "//infra/site:test",
     "//infra/site:typecheck",
     "//starlark/conformance:run_stub",
+    "//starlark/conformance:run_syntax",
     "//starlark/conformance:runner",
     "//starlark/conformance:tests",
     "//tools/scrub:scrub",
@@ -1376,19 +1431,46 @@ group(name = "all", deps = [
     "//tools/channels:channels_cli",
     "//tools/farm_probe:farm_probe",
     "//tools/farm_probe:rule_check",
+    "//tools/graph_index:graph_index",
+    "//tools/graph_index:syntactic",
     "//tools/deploy:apt_publish",
     "//tools/deploy:apt_publish_driver",
     "//tools/deploy:apt_rotation",
     "//tools/deploy:apt_rotation_driver",
     "//tools/deploy:tap",
     "//tools/deploy:tap_driver",
+    "//tools/docs/cli_reference:cli_reference",
+    "//tools/docs/cli_reference:cli_reference_driver",
+    "//tools/docs/cli_reference:cli_reference_linux_aarch64",
+    "//tools/docs/cli_reference:cli_reference_linux_x86_64",
+    "//tools/docs/cli_reference:cli_reference_macos_arm64",
+    "//tools/docs/cli_reference:linux_aarch64_is_aarch64_linux_musl",
+    "//tools/docs/cli_reference:linux_x86_64_is_x86_64_linux_musl",
+    "//tools/docs/cli_reference:macos_arm64_is_aarch64_macos",
     "//tools/docs/docblocks:docblocks",
     "//tools/docs/docblocks:docblocks_driver",
+    "//tools/docs/docblocks:docblocks_linux_aarch64",
+    "//tools/docs/docblocks:docblocks_linux_x86_64",
+    "//tools/docs/docblocks:docblocks_macos_arm64",
+    "//tools/docs/docblocks:linux_aarch64_is_aarch64_linux_musl",
+    "//tools/docs/docblocks:linux_x86_64_is_x86_64_linux_musl",
+    "//tools/docs/docblocks:macos_arm64_is_aarch64_macos",
+    "//tools/docs/docsite:docsite",
+    "//tools/docs/docsite:docsite_driver",
+    "//tools/docs/protodoc:linux_aarch64_is_aarch64_linux_musl",
+    "//tools/docs/protodoc:linux_x86_64_is_x86_64_linux_musl",
+    "//tools/docs/protodoc:macos_arm64_is_aarch64_macos",
     "//tools/docs/protodoc:protodoc",
     "//tools/docs/protodoc:protodoc_cli",
     "//tools/docs/protodoc:protodoc_driver",
+    "//tools/docs/protodoc:protodoc_linux_aarch64",
+    "//tools/docs/protodoc:protodoc_linux_x86_64",
+    "//tools/docs/protodoc:protodoc_macos_arm64",
     "//tools/docs/skillbundle:skillbundle",
     "//tools/docs/skillbundle:skillbundle_driver",
+    "//tools/docs:release_set_lists_every_docs_tool",
+    "docs_consumer//:consumer_fixture_pins_docblocks_and_builds_docs_check",
+    "docs_consumer//:docs_check",
     "//tools/stage:stage_linux_aarch64",
     "//tools/stage:stage_macos_arm64",
     "//tools/stage:linux_aarch64_is_aarch64_linux_musl",
@@ -1400,6 +1482,10 @@ group(name = "all", deps = [
     "//rules/check:check_exe_test",
     "//rules/check:linux_aarch64_is_aarch64_linux_musl",
     "//rules/check:macos_arm64_is_aarch64_macos",
+    # The doc_examples rules (rules/docs): every example under the fixture root listed and passing its run; the red fixtures beside them are held by ci/negative.bzl (FAULTY).
+    "//rules/docs/tests:listed_file_passes",
+    "//rules/docs:proto_descriptors_run",
+    "//rules/docs:rule_e2e",
     "//rules/postgres:pg_prefix",
     "//rules/postgres:pg_run",
     "//rules/postgres:pg_exe_test",
@@ -1413,6 +1499,18 @@ group(name = "all", deps = [
     "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
     "//rules/blackbox/tests:toy_driver_in_package",
+    # The release's command line as a Linux black-box test, built in the same build (cli/blackbox).
+    "//cli/blackbox:release_driver_linux_x86_64",
+    "//cli/blackbox:release_linux_x86_64",
+    "//cli/blackbox:release_linux_x86_64_deb",
+    # The buck2 re-attach contract (tools/buck2_contract): the drivers, the package of the pinned buck2 and the three black-box tests.
+    "//tools/buck2_contract:buck2_deb",
+    "//tools/buck2_contract:buck2_reattach_contract_blackhole",
+    "//tools/buck2_contract:buck2_reattach_contract_control",
+    "//tools/buck2_contract:buck2_reattach_contract_reset",
+    "//tools/buck2_contract:driver_blackhole",
+    "//tools/buck2_contract:driver_healthy",
+    "//tools/buck2_contract:driver_reset",
     # The toy NFS server of the Mac test of loopback and a mount (//rules/blackbox/tests:nfs_macos), its protocol and the program, run on linux.
     "//rules/blackbox/toy:toy_nfs_exe_test",
     "//rules/blackbox/toy:toy_nfs_unit",
@@ -1426,7 +1524,7 @@ group(name = "all", deps = [
     "//rules/blackbox/toy:toy_nfs_macos_tar_gz",
     "//rules/blackbox/toy:toy_service_macos_tar_gz",
     "//cli/blackbox:release_driver_macos_aarch64",
-    "//cli/blackbox:release_macos_arm64.package0",
+    "//cli/blackbox:release_macos_arm64_tar_gz",
     "//ci/blackbox_candidate:released_package",
     "//rules/toolbox:linux_aarch64_is_aarch64_linux_musl",
     "//rules/toolbox:macos_arm64_is_aarch64_macos",
@@ -1435,6 +1533,7 @@ group(name = "all", deps = [
     "//rules/kpin:kpin",
     "//rules/node:esbuild_linux-x64",
     "//third_party/aws-lc:crypto",
+    "//third_party/cmark-gfm:cmark-gfm",
     "//examples/cxx:hermetic_c",
     "//examples/cxx:hermetic_cxx",
     "//examples/cxx:runs_c",
@@ -1526,9 +1625,10 @@ zig_test(
     },
 )
 
-# engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm
-# (engine/README.md): ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each.
-# Each rule is also tested against an inline text.
+# engine/ names no service of the farm and no word of the remote build protocol outside engine/store/farm and engine/client/farm, and no Zig
+# file of engine/ but its tests and engine/tree/dir_tree.zig names the parts of the standard library that reach files (engine/README.md):
+# ci/engine_names_check.zig holds the words, reads every file of engine/ (//engine:tree) and names the file and line of each. Each rule is
+# also tested against an inline text.
 zig_test(
     name = "engine_names_check",
     exec_compatible_with = LINUX_X86_64,

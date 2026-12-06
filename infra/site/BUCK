@@ -46,4 +46,11 @@ export_file(
     visibility = ["//ci:"],
 )
 
+# Read by the tests of the engine's package-lock.json reader (engine/npm_lock/repo_test.zig).
+export_file(
+    name = "package-lock.json",
+    src = "package-lock.json",
+    visibility = ["//engine/npm_lock:"],
+)
+
 scrub_files(extra = [".gitignore"])

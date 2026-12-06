@@ -1,9 +1,10 @@
 # The build graph tables
 
-A repository's build graph as four graph tables ([table-format.md](table-format.md)) in a space of an object store
-([manifest-and-head.md](manifest-and-head.md)): `targets`, `edges`, `edges_rev` and `files`. Their first producer reads Buck2's graph of one
+A repository's build graph as five graph tables ([table-format.md](table-format.md)) in a space of an object store
+([manifest-and-head.md](manifest-and-head.md)): `attrs`, `targets`, `edges`, `edges_rev` and `files`. Their first producer reads Buck2's graph of one
 commit (`from_buck2.zig`); `buildrules graph` writes them and checks them against Buck2 (`graph_cmd.zig`). The layouts are in
-`graph_tables.zig`, the verifier in `verify.zig`.
+`graph_tables.zig` and `attrs_table.zig`, the verifier in `verify.zig`. A sixth table, `loads`, holds which files load which rule files; only
+a producer that records loads writes it (see `loads` below).
 
 ## Where the rows come from
 
@@ -16,13 +17,14 @@ buck2 uquery --output-all-attributes --json '//...'
 with the buck2 release `tools/buck2` pins (2026-09-15; `buck2 --version` prints `buck2 2026-09-14-6507dd157a6f81a810c48583edf1758dd0c337c5`).
 `//...` is every target of the root cell; `--output-all-attributes` gives every attribute of each, after the configuration-free resolution
 of `uquery` (a `select` keeps all its branches), and `--json` makes it one JSON object: label -> attributes. Buck2 adds its own attributes,
-named `buck.*`; the producer reads two of them:
+named `buck.*`; the producer reads these of them:
 
 | attribute | what it is | read as |
 |---|---|---|
 | the key | the target's label, `cell//package:name` | `targets.label`; a target of a cell other than `--cell` is left out |
 | `buck.type` | the rule type, as `rule_name` | `targets.kind` |
 | `buck.deps` | every dependency of the target that `deps()` and `rdeps()` follow (declared deps, exec deps, toolchain deps, transition and plugin deps) | `targets.deps`, one `edges` and one `edges_rev` row each |
+| `buck.package`, `buck.oncall`, `buck.tree_modifiers`, `buck.configuration_deps` | the build file's path, the oncall, the tree modifiers and the configuration dependencies | the `attrs` row of the target |
 | any other attribute | the rule's own attributes (`srcs`, `test_srcs`, `src`, `data`, `imports`, ...) | each string that is a source file of the target, at any depth (lists, dicts, dict keys): `targets.srcs` and a `files` row |
 
 A string is a source file of a target in package `pkg` of cell `cell` when it is `cell//pkg/relative` (`cell///relative` in the root
@@ -48,6 +50,71 @@ version byte `0x00` (a tombstone is the one byte `0xFF`, [table-format.md](table
 
 A reader reads the fields it knows and ignores any bytes after them; a value whose first byte is not `0x00` is refused
 (`error.UnknownRowVersion`), and one that ends inside a field is `error.BadRow`.
+
+### attrs
+
+What a query reads of a target beyond its kind and its edges: the attributes of the rule for `attrfilter` and the output attributes, the
+name of the build file, the dependencies in their order, the oncall, and the targets of each package in their order
+(`engine/query/stored_graph.zig` reads it). It holds two kinds of row, told apart by the first byte of the key.
+
+| | node row | package row |
+|---|---|---|
+| key | `0x01` ‖ `h64(label)` (9) | `0x02` ‖ `h64("cell//dir")` (9) |
+
+`cell//dir` is the package of the label up to its `:` (`buildrules//cli`; `buildrules//` for the root package).
+
+A node row's value, in order:
+
+| | bytes | from |
+|---|---|---|
+| | `0x00` | |
+| | label (string) | the label |
+| | buildfile (string) | the last component of `buck.package` (`cell//dir/TARGETS` is `TARGETS`); `BUCK` when there is no such string |
+| | deps (list) | `buck.deps`, in their order, repeats kept |
+| | kinds flag (1 byte) | `0x00`: the producer does not tell the kinds of the dependencies apart; `0x01`: three lists follow, the `target`, `exec` and `toolchain` dependencies |
+| | configuration_deps (list) | the labels among the strings of `buck.configuration_deps`, in their order; empty when it is not a list |
+| | tests (list) | the labels among the strings of the `tests` attribute, in their order; empty when it is not a list |
+| | inputs (list) | `cell//path` of each source file of the target, sorted, each once |
+| | oncall flag (1 byte) | `0x01` and a string when `buck.oncall` is a string, else `0x00` |
+| | tree_modifiers (optional value) | `0x00`, or `0x01` and a value, from `buck.tree_modifiers` (`0x00` when null or absent) |
+| | attrs (count) | the number of attributes that follow |
+| | each attribute | name (string), value |
+
+The attributes are every attribute of the rule except Buck2's own (`buck.*`), sorted by name.
+
+A package row's value: `0x00`, the cell (string), the directory (string, empty for the root package) and the names of its targets
+(list), sorted by name. A target of a cell other than `--cell` has neither a node row nor a place in a package row.
+
+A value is a tag byte and the fields of its shape. Strings and lists are as above; a count is a varint.
+
+| tag | shape | fields |
+|---|---|---|
+| `0x00` | none | |
+| `0x01` | bool | one byte, `0x00` or `0x01` (another is `error.BadRow`) |
+| `0x02` | int | the zigzag of the integer as a varint: `(n << 1) ^ (n >> 63)`, so `0` is 0, `-1` is 1, `1` is 2 |
+| `0x03` | string | a string: a string literal |
+| `0x04` | text | a string: a label, a source path, a command argument or a query |
+| `0x05` | list | a count, then that many values |
+| `0x06` | tuple | a count, then that many values |
+| `0x07` | dict | a count, then that many pairs of a key value and a value |
+| `0x08` | select | a count, then that many pairs of a condition (string) and a value; then a flag byte and, when it is `0x01`, the default value |
+| `0x09` | concat | a count, then that many values |
+| `0x0A` | select_fail | a string, the message |
+| `0x0B` | select_incompatible | a string, the message |
+
+A tag above `0x0B`, a flag byte other than `0x00` and `0x01`, a count above the bytes left and a value nested deeper than 64 (a list in a
+list counts two; `max_depth` in `attrs_table.zig`) are `error.BadRow`.
+
+What the producer cannot know from the uquery JSON, and so writes as follows:
+
+- the attributes are sorted by name, and the keys of a dict and the conditions of a select by key (the JSON object has no order the producer
+  can trust); a list keeps its order;
+- the targets of a package are sorted by name, not in the order of the build file;
+- the kinds flag is `0x00`: `buck.deps` does not tell a target dependency from an exec or toolchain one;
+- a number that is not an integer is kept as its text (a string), and so is an integer beyond 64 bits;
+- an object that is not a select, a concatenation or a select failure (`__type` of `selector`, `concat`, `select_fail` or
+  `select_incompatible`, and nothing else but `entries`, `items` or `message` of the right JSON type) is a dict, with string keys;
+- the build file is `BUCK` when there is no `buck.package` string.
 
 ### targets
 
@@ -110,12 +177,29 @@ extension, case included:
 Two different labels, or two different paths, with one h64 are refused (`error.HashCollision`, naming both and the h64): a key names one
 thing, and no table is written.
 
+### loads
+
+The loads of the build files and rule files: one row for each file and each rule file its `load()` statements name. Buck2's uquery output
+does not record loads, so the producer of this document writes no `loads` table and does not list it in the schema; a producer that records
+loads lists `loads` at version 1 in its manifest's schema, with or without rows. A reader tells the two apart by the schema: a manifest that
+does not list `loads` says nothing about which files load which.
+
+| | bytes | from |
+|---|---|---|
+| key | `0x02` (1) ‖ `h64(loaded)` (8) ‖ `h64(loader)` (8) | `0x02` is `edge_load` (`graph_tables.zig`); `loaded` is the rule file the `load()` names, `loader` the file the `load()` is in, each as `cell//path` |
+| value | `0x00`, then `loader` (string) | |
+
+A loader is a build file (`cell//dir/BUCK`, whose package is `cell//dir`) or another rule file. The files that load a rule file are one scan
+over the prefix `0x02 ‖ h64(loaded)`; the value names the loader, so the scan needs no second read. `buildrules affected` reads it
+(`engine/query/affected.zig`): a rule file marks every target of each package whose build file loads it, directly or through other rule
+files.
+
 ## The manifest
 
-The four tables of a trunk are written as one manifest ([manifest-and-head.md](manifest-and-head.md)) with the schema
+The five tables of a trunk are written as one manifest ([manifest-and-head.md](manifest-and-head.md)) with the schema
 
 ```json
-{"edges":1,"edges_rev":1,"files":1,"targets":1}
+{"attrs":1,"edges":1,"edges_rev":1,"files":1,"targets":1}
 ```
 
 A table is stored under `cas/l/<sha256 of its bytes>`, written create-only (a table already there has these bytes). A table that would have
@@ -125,7 +209,7 @@ no row is not written, and the manifest does not list it.
 - **Delta** (`--base DIGEST`): the graph the base manifest reads (its own deltas included) is compared with the new one, table by table, in
   key order. A row whose key is new or whose value changed is written; a key that is gone gets a tombstone. Each table with a change gets one
   delta at level 0; the manifest lists the deltas, then every table of the base, and names the base and its trunk as its parent. The delta's
-  trunk must be the one after the base's (`error.TrunkOrder`: the head moves one trunk at a time, so the base is the head) and the base must list the four tables at version 1 (`error.BaseSchema`).
+  trunk must be the one after the base's (`error.TrunkOrder`: the head moves one trunk at a time, so the base is the head) and the base must list the four tables other than `attrs` at version 1, and `attrs` at version 1 when it lists it (`error.BaseSchema`). A base written before `attrs` was added does not list it: the delta then holds every `attrs` row as new, and the later manifest lists `attrs` with that delta alone.
 
 Then the head of the space moves to the manifest (`head.advance`: one trunk forward, or the same manifest again).
 

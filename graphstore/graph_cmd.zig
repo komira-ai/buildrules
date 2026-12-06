@@ -30,7 +30,7 @@ pub const usage_text =
     \\       buildrules graph compact --store DIR --level L [--space SPACE] [--at DIGEST] [--table NAME] [--retain DIGEST]...
     \\                                [--l0-tables N] [--level-bytes N] [--level-ratio N] [--table-bytes N]
     \\
-    \\from-buck2  the build graph tables (targets, edges, edges_rev, files) of FILE, the output of
+    \\from-buck2  the build graph tables (attrs, targets, edges, edges_rev, files) of FILE, the output of
     \\            `buck2 uquery '//...' --output-all-attributes --json`, for the targets of CELL (the repository's root
     \\            cell), written to the directory store DIR as one base set for trunk N with its manifest and the head
     \\            of SPACE (default main). With --base DIGEST (a manifest in DIR): only the rows that changed since it,

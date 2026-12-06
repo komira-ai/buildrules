@@ -2,4 +2,47 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    # graphstore's build graph tables, which stored_graph.zig reads through its `GraphReader`, and the file tree `affected` asks whether
+    # each edited path is there.
+    deps = [
+        "//engine/labels:labels",
+        "//engine/tree:tree",
+        "//graphstore:buck2_graph",
+    ],
+    srcs = [
+        "affected.zig",
+        "command.zig",
+        "eval.zig",
+        "functions.zig",
+        "graph.zig",
+        "memory.zig",
+        "output.zig",
+        "regex.zig",
+        "stored_graph.zig",
+        "syntax.zig",
+        "traverse.zig",
+    ],
+    test_srcs = [
+        "affected_test.zig",
+        "command_test.zig",
+        "eval_test.zig",
+        # The graph and helpers the other test files read.
+        "fixture_test.zig",
+        "output_test.zig",
+        "regex_test.zig",
+        "stored_graph_test.zig",
+        # The store in memory and the writer of the tables the stored graph's and the commands' tests read.
+        "stored_kit_test.zig",
+        "syntax_test.zig",
+    ],
+    # The `buildrules` program runs the commands of command.zig.
+    visibility = ["//cli:"],
+)
+
+# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against the commands' usage text.
+export_file(
+    name = "command.zig",
+    src = "command.zig",
+    visibility = ["//site:"],
+)

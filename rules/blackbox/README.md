@@ -34,7 +34,7 @@ blackbox_test(
     devices = [],
     # Where it runs: linux-x86_64 (the default) or macos-arm64 (below, "A Mac job").
     platform = "linux-x86_64",
-    # What a selection finds it by: `blackbox-scheduled` runs it daily and after each release (below).
+    # What a selection finds it by: `blackbox-scheduled` runs it daily and in each release before it is archived (below).
     labels = ["blackbox-scheduled"],
 )
 ```
@@ -115,10 +115,10 @@ An unset `[buildrules_re] linux_x86_64_properties` fails the target when it is a
 
 ```
 blackbox_test(
-    name = "release_macos_arm64",
+    name = "store_macos_arm64",
     platform = "macos-arm64",
-    packages = [{"url": ".../buildrules-cli-<V>-macos-arm64.tar.gz", "sha256": "<64 hex digits>", "size": 1105686, "candidate": "buildrules_cli_macos_arm64"}],
-    driver = ":release_driver_macos_aarch64",
+    packages = [{"url": ".../store-<V>-macos-arm64.tar.gz", "sha256": "<64 hex digits>", "size": 9123456, "candidate": "store_macos"}],
+    driver = ":store_driver_macos_aarch64",
 )
 ```
 
@@ -142,10 +142,12 @@ program one of its packages ships (`driver_in_package`, below), as a driver in R
   on nothing else.
 
 `//rules/blackbox/tests:toy_macos` is the toy as a Mac job: the toy service and its fake built for macOS as `.tar.gz` archives, and the toy driver built
-for macOS. `//cli/blackbox:release_macos_arm64` is the release's command line: the macOS arm64 tarball a release published, pinned (`candidate`
-`buildrules_cli_macos_arm64`), and `cli/blackbox/release_driver.zig`, which runs, in the fresh account's home, `buildrules --version` (the version the
-tarball is named for), `buildrules init` of a new repository (its files, the commit pinned), `init` again (nothing changes), `buildrules check` there (exit
-1: no table yet) and `init` with a commit that is not 40 hex digits (exit 2), each step `PASS` or `FAIL`.
+for macOS. `//cli/blackbox:release_macos_arm64` is the release's command line: `//cli:buildrules_macos_arm64` built in the same build and packed as
+the tarball a release ships (`buildrules-cli-<V>-macos-arm64/buildrules`; V is `-c buildrules.release_version`, which the release passes, or `dev`), and
+`cli/blackbox/release_driver.zig`, which runs, in the fresh account's home, `buildrules --version` (the version the directory is named for), `buildrules init` of a new repository (its files, the commit pinned), `init` again (nothing changes), `buildrules check` there (exit
+1: no table yet) and `init` with a commit that is not 40 hex digits (exit 2), each step `PASS` or `FAIL`. `//cli/blackbox:release_linux_x86_64` is the same test
+as a Linux job: `//cli:buildrules_linux_x86_64` packed as a Debian package at `buildrules-cli-<V>-linux-x86_64/buildrules`, and the same driver built for
+x86_64-linux-musl, which makes a home under the root's `tmp` when the job has no `HOME`.
 
 ## Loopback and a mount on a Mac: `access = ["loopback", "mount"]`
 
@@ -228,15 +230,18 @@ their property set (`[buildrules_re] linux_aarch64_properties`, with `linux_arm6
 arm64 manifest of the base image (it serves the linux-amd64 manifest of the one base image today and refuses any other digest). In this repository it
 then takes `blackbox_run` built for aarch64-linux-musl and `linux-arm64` in `PLATFORMS` (checks.bzl), its executor the arm64 workers' set with the image.
 
-## Daily and after each release: `blackbox-scheduled`
+## Daily and before each release: `blackbox-scheduled`
 
 `buck2 build` runs no black-box test, so nothing in a build of this repository runs one. A `blackbox_test` labelled `blackbox-scheduled` is run by
-`.github/workflows/blackbox.yml` every day, and after each release, when `release.yml` calls it: `stage blackbox` (tools/stage/blackbox.zig) finds the
+`.github/workflows/blackbox.yml` every day, and in each release before it is archived, when `release.yml` calls it with the planned number and its `archive` job waits for the
+result, so a red run is a release that is not made: `stage blackbox` (tools/stage/blackbox.zig) finds the
 labelled targets with `attrfilter(labels, blackbox-scheduled, //...)`, runs `buck2 test` of them once on the farm, and is green only when buck2 exits 0,
-says `local: 0` and counts every labelled target as passed. After a release, the release's macOS command line is the candidate of the pin whose
-`"candidate"` is `buildrules_cli_macos_arm64`: the `-c blackbox.buildrules_cli_macos_arm64_url/_sha256/_size` keys name the file the release published,
-at its download URL, with the sha256 and size of the verified file. A test that is red on the farm by design or for something the farm does not give yet
-(`tests:fuse`, `tests:nfs_macos`) is not labelled. RELEASING.md, "Black-box tests on a schedule and after a release", says when it runs and what it needs.
+says `local: 0` and counts every labelled target as passed. In a release `stage blackbox --release-version N` adds `-c buildrules.release_version=N` to that
+command, so a test whose package is a target built in the same build (`toy_package` of `//cli:buildrules_linux_x86_64` or `//cli:buildrules_macos_arm64`,
+`//cli/blackbox`) runs the command line the release is about to ship, with its version, and nothing published is needed. A farm that is not configured fails the
+run; it never skips it. A test that is red on the farm by design or for something the farm does not give yet
+(`tests:fuse`, `tests:nfs_macos`, the fault scenarios of `//tools/buck2_contract`) is not labelled, since a labelled test that is red stops the release.
+RELEASING.md, "Black-box tests on a schedule and before each release", says when it runs and what it needs.
 
 ## The runner, `blackbox_run run`
 
