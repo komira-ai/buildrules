@@ -3,13 +3,15 @@
 //! `buildrules cargo units` (`build`, cargo_units.zig), which has the units a rule cannot build recorded under their ids (`Input.refused`)
 //! instead of ending the run.
 //!
-//! One entry in UNITS per distinct unit. Distinct means: same package, target, mode, exec/target side, features, profile
-//! fields and (recursively) the same dependency units. A unit shared by two verbs is one entry, and that is the cache-sharing
+//! One entry in UNITS per distinct unit. Distinct means: same package, target, mode, exec/target side, the triple it is compiled
+//! for (in the body only when it is not the table's, `contract.target`), features, profile fields and (recursively) the same
+//! dependency units. A unit shared by two verbs is one entry, and that is the cache-sharing
 //! fact: the entry's id is the content address of its body (the profile `name` is deliberately not part of it: rustc never sees
 //! it). The output is deterministic, pure data (Starlark literals only), and carries no absolute path.
 
 const std = @import("std");
 const cargo_lock = @import("cargo_lock.zig");
+const contract = @import("contract.zig");
 const git_source = @import("git_source.zig");
 const toml = @import("toml.zig");
 const val = @import("val.zig");
@@ -38,7 +40,10 @@ pub const Input = struct {
     root: []const u8,
     graphs: []const GraphIn,
     rustc: []const u8,
+    /// The triple the graphs were made for (`cargo --target`): a unit built for the target names it as its platform.
     target: []const u8,
+    /// The triple of the machine cargo ran on, which builds what runs during the build (build scripts, proc macros); null is `target`.
+    host: ?[]const u8 = null,
     /// rules/rust/pins.bzl (`RUST_VERSIONS`, `RUST_DEFAULT`).
     rust_pins: []const u8,
     /// toolchains/rust_pins.bzl (`EXTRA_RUST_VERSIONS`), when the repository has one.
@@ -169,6 +174,8 @@ const Gen = struct {
     links: std.StringHashMap(?[]const u8),
     checkouts: std.StringArrayHashMap(Checkout),
     refused: ?*std.StringArrayHashMap([]const u8),
+    target: []const u8,
+    host: []const u8,
 
     /// A refusal of the unit being resolved: the end of the generation (sync), or its message kept in `pending` (the first one) to be
     /// recorded under the unit's id once the id is known.
@@ -372,7 +379,12 @@ const Graph = struct {
         try val.put(&body, "target_name", val.str(val.getStr(t, "name") orelse return die(g.d, "{s} {s}: the target has no name", .{ pkg.name, pkg.ver })));
         try val.put(&body, "mode", val.str(val.getStr(u, "mode") orelse return die(g.d, "{s} {s}: a unit has no mode", .{ pkg.name, pkg.ver })));
         const plat = val.get(u, "platform");
-        try val.put(&body, "side", val.str(if (plat == null or plat.? == .null) "exec" else "target"));
+        const for_host = plat == null or plat.? == .null;
+        if (!for_host and (plat.? != .string or !std.mem.eql(u8, plat.?.string, g.target))) {
+            const what = if (plat.? == .string) plat.?.string else "a platform that is not a triple";
+            return die(g.d, "{s} {s}: the graph {s}:{s} has a unit for {s}, and the target is {s}: make the graphs with `cargo graph --target {s}`", .{ pkg.name, pkg.ver, gr.scope, gr.verb, what, g.target, g.target });
+        }
+        try val.put(&body, "side", val.str(if (for_host) "exec" else "target"));
         try val.put(&body, "edition", val.str(val.getStr(t, "edition") orelse return die(g.d, "{s} {s}: the target has no edition", .{ pkg.name, pkg.ver })));
         try val.put(&body, "crate_root", val.str(pkg.root_file));
         try val.put(&body, "features", try val.strList(a, feats.items));
@@ -395,6 +407,10 @@ const Graph = struct {
         try val.put(&flags, "test", val.boolean(val.truthy(val.get(t, "test"))));
         try val.put(&flags, "doctest", val.boolean(val.truthy(val.get(t, "doctest"))));
         try val.put(&body, "test_flags", flags);
+        // The triple the unit is compiled for, when it is not the table's: the same crate built for two targets is two units, and every
+        // id of the table's platform stays the table's (docs/design/cargo-units.md, section 3.5).
+        const triple = if (for_host) g.host else g.target;
+        if (!std.mem.eql(u8, triple, contract.target)) try val.put(&body, "triple", val.str(triple));
         const h = try val.contentId(a, body, 10);
         const uid = try std.fmt.allocPrint(a, "{s}-{s}:{s}", .{ pkg.name, pkg.ver, h });
         if (gr.entry.get(uid)) |prev| {
@@ -765,6 +781,8 @@ pub fn build(a: std.mem.Allocator, d: *Diag, in: Input) Error!Built {
         .links = std.StringHashMap(?[]const u8).init(a),
         .checkouts = std.StringArrayHashMap(Checkout).init(a),
         .refused = in.refused,
+        .target = in.target,
+        .host = in.host orelse in.target,
     };
     var ldiag = Diag.init(a);
     const entries = cargo_lock.parse(a, "Cargo.lock", in.cargo_lock, &ldiag) catch {
