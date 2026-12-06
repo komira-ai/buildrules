@@ -168,6 +168,10 @@ fn graph(ctx: *Ctx, o: Opts) Error!u8 {
     try argv.append(a, cargo);
     try argv.appendSlice(a, verbArgs(verb));
     try argv.appendSlice(a, &.{ "-p", name, "--locked", "--offline", "--target", contract.target, "-Z", "unstable-options", "--unit-graph" });
+    // The environment of the child cargo, as sync.zig runs it; this command reads no variable (its configuration is its flags).
+    // CARGO_HOME is where cargo finds the config and git checkouts `stage` laid out (no flag or --config key sets it, and without
+    // it cargo would read the home of whoever runs the action); RUSTC_BOOTSTRAP lets the pinned stable cargo take -Z; RUSTC is
+    // the --rustc given.
     const env = [_][2][]const u8{
         .{ "RUSTC", rustc },
         .{ "CARGO_HOME", try std.fs.path.join(a, &.{ root, sources.cargo_home_dir }) },
