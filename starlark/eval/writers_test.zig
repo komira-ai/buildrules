@@ -24,6 +24,10 @@ fn expectEachLength(want: []const u8, ctx: anytype, comptime write: fn (@TypeOf(
 }
 
 const program =
+    \\R = record(a = int, b = field(str, "x"))
+    \\E = enum("p", "q")
+    \\cs = struct(l = [])
+    \\cs.l.append(cs)
     \\values = [
     \\    None, True, False, 1, -2, 1 << 70, 1.5, -0.0, -2.5, 1e400, -1e400,
     \\    "q\"\\\n\r\t\x01\x7fé",
@@ -31,6 +35,8 @@ const program =
     \\    range(3), range(1, 10, 2), struct(), struct(a = 1, b = "x"),
     \\    len, "".upper, lambda: 1, typing.Any, typing.Callable,
     \\    -1.5e300, 1e-07, range(1, 10),
+    \\    R, R(a = 1), field(int), field(str, "x"), E, E("p"), enum("z")("z"), enum(),
+    \\    partial(len, 1, "a", k = 2, j = [3]), json, cs,
     \\]
     \\looped = []
     \\looped.append(looped)
@@ -91,6 +97,17 @@ test "repr and str of every kind of value fail in a writer too short for them" {
         "-1.5e+300",
         "1e-07",
         "range(1, 10)",
+        "record(a=field(int), b=field(str, \"x\"))",
+        "record[R](a=1, b=\"x\")",
+        "field(int)",
+        "field(str, \"x\")",
+        "enum(\"p\", \"q\")",
+        "E(\"p\")",
+        "enum()(\"z\")",
+        "enum()",
+        "partial(<built-in function len>, *[1,\"a\"], **{k:2,j:[3]})",
+        "namespace(encode=<built-in function json.encode>, decode=<built-in function json.decode>, encode_indent=<built-in function json.encode_indent>)",
+        "struct(l=[struct(...)])",
     };
     try t.expectEqual(want.len, values.list.items.items.len);
     for (values.list.items.items, want) |v, w| try expectEachLength(w, Of{ .v = v }, Of.repr);
@@ -155,7 +172,7 @@ test "a rendered failure with no location, and running out of memory, fail in a 
 
 const Type = eval.types.Type;
 
-fn anyValue(_: Value) bool {
+fn anyValue(_: u64, _: Value) bool {
     return true;
 }
 
@@ -172,7 +189,7 @@ test "every kind of type, as an annotation names it, fails in a writer too short
     const none: Type = .none;
     const any: Type = .any;
     const list_int: Type = .{ .list = &int };
-    const record: eval.types.Custom = .{ .name = "Record", .matches = anyValue };
+    const record: eval.types.Custom = .{ .name = "Record", .id = 0, .matches = anyValue };
     const cases = [_]struct { Type, []const u8 }{
         .{ .any, "typing.Any" },
         .{ .none, "None" },

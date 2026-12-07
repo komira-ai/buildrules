@@ -142,6 +142,8 @@ fn dictUpdate(ev: *Eval, self: ?Value, args: Args) Error!Value {
         if (pairs == .dict) {
             if (pairs.dict != d) for (pairs.dict.map.keys(), pairs.dict.map.values()) |k, v| try d.map.put(ev.arena, k, v);
         } else for (try ops.items(ev, pairs, "update")) |pair| {
+            // Upstream holds the dict for writing while it reads each pair, so a pair that is the dict itself is a read during the write.
+            if (pair == .dict and pair.dict == d) return ev.fail("This operation mutates an iterable for an iterator while iterating.", &.{});
             const kv = try ops.items(ev, pair, "update");
             if (kv.len != 2) return ev.fail("dict.update expect a list of pairs or a dictionary as first argument, got a list of non-pairs.", &.{});
             try d.put(ev, kv[0], kv[1]);

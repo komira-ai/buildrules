@@ -1,4 +1,4 @@
-"""`conformance_run` and `syntax_run`: the conformance runner (README.md) run on an interpreter, as a build action."""
+"""`conformance_run`, `ours_run` and `syntax_run`: the conformance runner (README.md) run on an interpreter, as a build action."""
 
 def _conformance_run_impl(ctx):
     report = ctx.actions.declare_output(ctx.label.name + ".txt")
@@ -67,6 +67,45 @@ syntax_run = rule(
         "data": attrs.source(allow_directory = True),
         # The interpreter: a program run as `INTERP parse --dialect D FILE` (README.md, "The interpreter contract").
         "interp": attrs.exec_dep(providers = [RunInfo]),
+        "_runner": attrs.exec_dep(default = "buildrules//starlark/conformance:runner", providers = [RunInfo]),
+    },
+)
+
+def _ours_run_impl(ctx):
+    report = ctx.actions.declare_output(ctx.label.name + ".txt")
+    work = ctx.actions.declare_output(ctx.label.name + "_work", dir = True)
+
+    # The runner writes the report (a line per chunk and per script, the counts per upstream file, `ours N/M`) to `report` only when every
+    # ported script passes; a script that fails, or an error of the data, fails the action. The chunks it gave the interpreter are left in `work`.
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._runner[RunInfo],
+            "--mode",
+            "ours",
+            "--interp",
+            ctx.attrs.interp[RunInfo],
+            "--tests",
+            ctx.attrs.scripts,
+            "--asserts",
+            ctx.attrs.asserts,
+            "--work",
+            work.as_output(),
+            "--out",
+            report.as_output(),
+        ),
+        category = "starlark_ours",
+    )
+    return [DefaultInfo(default_output = report, other_outputs = [work])]
+
+ours_run = rule(
+    impl = _ours_run_impl,
+    doc = "Runs the scripts of the directory `scripts` (its PORTED.tsv lists them) against `interp`; every one must pass. The report is the output.",
+    attrs = {
+        "asserts": attrs.source(),
+        # The interpreter: a program run as `INTERP run --dialect D --module-dir DIR FILE` (README.md, "The interpreter contract").
+        "interp": attrs.exec_dep(providers = [RunInfo]),
+        # The directory of the scripts and their PORTED.tsv.
+        "scripts": attrs.source(allow_directory = True),
         "_runner": attrs.exec_dep(default = "buildrules//starlark/conformance:runner", providers = [RunInfo]),
     },
 )

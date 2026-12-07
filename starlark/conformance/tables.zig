@@ -1,4 +1,5 @@
-//! The tables of the data directory (data/PINS.tsv, data/exclusions.tsv, data/tolerated.tsv) and the ratchet's list (expected_pass.txt).
+//! The tables of the data directory (data/PINS.tsv, data/exclusions.tsv, data/tolerated.tsv), the ratchet's list (expected_pass.txt) and
+//! the table of the second suite (starlark/tests/ours/PORTED.tsv, ours.zig).
 //!
 //! A table is lines of tab-separated fields, every field non-empty; an empty line and a line starting with `#` are skipped. A line with another
 //! number of fields than its table has is an error naming the line.
@@ -36,6 +37,18 @@ pub const Name = struct {
 
 /// The files of the data directory that are ours, not upstream's, so not rows of PINS.tsv.
 pub const own_tables = [_][]const u8{ "PINS.tsv", "exclusions.tsv", "tolerated.tsv" };
+
+/// A row of PORTED.tsv: one #[test] function of starlark-rust, and the script that follows it or why none does.
+pub const Port = struct {
+    line: usize,
+    /// Its file, a path in starlark-rust's repository.
+    file: []const u8,
+    function: []const u8,
+    /// The script's file name, or null when the test is not ported (`-`).
+    script: ?[]const u8,
+    /// Why it is not ported; null for a ported test (`-`).
+    reason: ?[]const u8,
+};
 
 const Row = struct { line: usize, fields: []const []const u8 };
 
@@ -123,6 +136,30 @@ pub fn names(a: std.mem.Allocator, bytes: []const u8, d: *text.Diag) text.Error!
         n.* = .{ .line = r.line, .name = r.fields[0] };
         for (out[0..i]) |m| {
             if (std.mem.eql(u8, n.name, m.name)) return d.fail("expected_pass.txt:{d}: {s} is listed on line {d} already", .{ r.line, n.name, m.line });
+        }
+    }
+    return out;
+}
+
+/// The rows of PORTED.tsv: upstream file, function, script (`-`: not ported), reason (`-` for a ported test). A test is listed once, a
+/// script names one test, and a script is a file name ending in `.star`.
+pub fn ports(a: std.mem.Allocator, bytes: []const u8, d: *text.Diag) text.Error![]Port {
+    const rs = try rows(a, "PORTED.tsv", bytes, 4, d);
+    const out = try a.alloc(Port, rs.len);
+    for (rs, out, 0..) |r, *p, i| {
+        const f = r.fields;
+        const dash = [2]bool{ std.mem.eql(u8, f[2], "-"), std.mem.eql(u8, f[3], "-") };
+        if (dash[0] == dash[1]) return d.fail("PORTED.tsv:{d}: a ported test has the reason -, a test not ported has the script - and a reason", .{r.line});
+        p.* = .{ .line = r.line, .file = f[0], .function = f[1], .script = if (dash[0]) null else f[2], .reason = if (dash[1]) null else f[3] };
+        if (p.script) |s| {
+            if (!std.mem.endsWith(u8, s, ".star") or std.mem.indexOfScalar(u8, s, '/') != null)
+                return d.fail("PORTED.tsv:{d}: the script {s} is not a file name ending in .star", .{ r.line, s });
+        }
+        for (out[0..i]) |q| {
+            if (std.mem.eql(u8, p.file, q.file) and std.mem.eql(u8, p.function, q.function))
+                return d.fail("PORTED.tsv:{d}: {s}, {s} is listed on line {d} already", .{ r.line, p.file, p.function, q.line });
+            if (p.script != null and q.script != null and std.mem.eql(u8, p.script.?, q.script.?))
+                return d.fail("PORTED.tsv:{d}: the script {s} follows the test of line {d} already", .{ r.line, p.script.?, q.line });
         }
     }
     return out;

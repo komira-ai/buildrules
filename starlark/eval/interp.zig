@@ -109,6 +109,9 @@ pub const Eval = struct {
     failure: Failure = .{ .message = "" },
     /// The value of the `return` being run.
     returned: Value = .none,
+    /// The span, in `module`, of the call expression whose callee is being called: where `record(...)` and `enum(...)` take the identity
+    /// of the type they make from (record.zig, `siteId`).
+    call_span: ast.Span = .{ .begin = 0, .end = 0 },
 
     /// Sets the failure to `fmt` with `args` in its `{}`s and returns `error.Starlark`.
     pub fn fail(ev: *Eval, fmt: []const u8, args: []const Arg) Error {
@@ -227,12 +230,16 @@ pub const Eval = struct {
         return f;
     }
 
-    /// Assigns the name assigned at `at`.
+    /// Assigns the name assigned at `at`. A global names a record type or an enum type it is assigned, if nothing has named it yet
+    /// (record.zig, `exportAs`).
     pub fn setName(ev: *Eval, at: usize, v: Value) void {
         switch (ev.binding(at)) {
             .local => |s| ev.frame.slots[s] = v,
             .free => |f| ev.outer(f.depth).slots[f.slot] = v,
-            .global => |g| ev.module.slots[g] = v,
+            .global => |g| {
+                ev.module.slots[g] = v;
+                @import("record.zig").exportAs(v, ev.module.resolution.globals[g]);
+            },
             // A name assigned is never predeclared: resolve.zig binds it to a local or a global.
             .predeclared => {},
         }
@@ -327,13 +334,20 @@ pub const Eval = struct {
                 return .{ .dict = d };
             },
             .dot => |d| return ops.getAttr(ev, try ev.eval(d.object), d.field.text),
-            .call => |c| return call.callExpr(ev, c),
+            .call => |c| return call.callExpr(ev, c, e.span),
             .index => |x| {
                 const object = try ev.eval(x.object);
                 return ops.getIndex(ev, object, try ev.eval(x.index));
             },
             .index2 => |x| {
-                _ = try ev.eval(x.object);
+                // `dict[K, V]` and `tuple[A, B]` are types as values (`field(dict[str, int])`); any other `a[b, c]` is refused.
+                const object = try ev.eval(x.object);
+                if (object == .builtin) if (object.builtin.as_type) |t| {
+                    const pair = try ev.arena.alloc(Value, 2);
+                    pair[0] = try ev.eval(x.first);
+                    pair[1] = try ev.eval(x.second);
+                    if (try types.appliedValue(ev, t, .{ .tuple = pair })) |a| return .{ .type = a };
+                };
                 return ev.fail("an index of two expressions is only a type", &.{});
             },
             .slice => |x| {

@@ -293,6 +293,9 @@ test "dict.update fails for an argument that is not a dict or pairs" {
     try kit.expectError("{}.update([(1,)])", "dict.update expect a list of pairs or a dictionary as first argument, got a list of non-pairs.");
     try kit.expectError("{}.update([([], 1)])", "unhashable type: list");
     try kit.expectError("{}.update({}, {})", "update: got 2 arguments, want at most 1");
+    try kit.expectError("d = {\"a\": 1, \"b\": 2}\nd.update([d])", "This operation mutates an iterable for an iterator while iterating.");
+    try kit.expectError("d = {\"a\": 1}\nd.update([(\"k\", \"v\"), d])", "This operation mutates an iterable for an iterator while iterating.");
+    try kit.expectRuns("d = {1: 2}\ne = {3: 4, 5: 6}\nd.update([e])\nassert_eq(d, {1: 2, 3: 5})");
 }
 
 test "dict.clear empties the dict" {

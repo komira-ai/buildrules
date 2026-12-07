@@ -300,3 +300,27 @@ test "float of anything else fails, naming its type" {
     try kit.expectError("float([])", "float: got list, want number or string");
     try kit.expectError("float(1, 2)", "float: got 2 arguments, want at most 1");
 }
+
+test "writeRyu writes as Rust's ryu does, and fails in a writer too short for it" {
+    const cases = [_]struct { f: f64, want: []const u8 }{
+        .{ .f = 0.0, .want = "0.0" },
+        .{ .f = -0.0, .want = "-0.0" },
+        .{ .f = 100.0, .want = "100.0" },
+        .{ .f = -1.5, .want = "-1.5" },
+        .{ .f = 0.00012, .want = "0.00012" },
+        .{ .f = 1e-7, .want = "1e-7" },
+        .{ .f = 1.5e300, .want = "1.5e300" },
+        .{ .f = 1e16, .want = "1e16" },
+        .{ .f = 1e15, .want = "1000000000000000.0" },
+    };
+    var buf: [32]u8 = undefined;
+    for (cases) |c| {
+        var full: std.Io.Writer = .fixed(&buf);
+        try float.writeRyu(&full, c.f);
+        try t.expectEqualStrings(c.want, full.buffered());
+        for (0..c.want.len) |n| {
+            var w: std.Io.Writer = .fixed(buf[0..n]);
+            try t.expectError(error.WriteFailed, float.writeRyu(&w, c.f));
+        }
+    }
+}

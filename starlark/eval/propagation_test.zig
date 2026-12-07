@@ -18,7 +18,7 @@ test "an error in a statement's condition, target or operand stops the statement
     try kit.expectError("x = [\"a\"]\nx[0] += 1", "unknown binary op: string + int");
     try kit.expectError("x = [1]\nx[0] += 1 // 0", zero);
     try kit.expectError("x = (1,)\nx[0] += 1", "Operation `[]=` not supported on type `tuple`");
-    try kit.expectError("s = struct(a = 1)\ns.b += 1", "Object of type `struct` has no attribute `b`");
+    try kit.expectError("s = struct(a = 1)\ns.b += 1", "Object of type `struct` has no attribute `b`, did you mean `a`?");
     try kit.expectError("[1 for (a, b) in [1]]", "got int in sequence assignment");
 }
 
