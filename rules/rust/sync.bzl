@@ -26,7 +26,8 @@ The sub-targets `[workspace]` (the copy of the workspace the sync starts from) a
 test of the sync runs it again on (rules/rust/tests:sync_patch_roundtrip).
 
 What it cannot do is resolve a package Cargo.lock does not name yet (a new crate, a git commit not in the record): cargo names it, and a sync where
-there is a network adds it once.
+there is a network adds it once. A new workspace member whose dependencies Cargo.lock names is staged as any member is, from its package's
+`:sources` (`:sync_patch` takes the members `cargo_workspace(members = ...)` lists; cargo.bzl, `sync_patch_members`).
 """
 
 load("//rules/core:platform.bzl", "LINUX_X86_64")
