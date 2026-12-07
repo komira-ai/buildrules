@@ -368,10 +368,10 @@ const Resolver = struct {
 
 const Body = union(enum) { stmt: *const Stmt, expr: *const Expr };
 
-/// The names `s` assigns, in order, without those of the functions and comprehensions in it.
 /// Whether `collectStmt` collects the names `load` statements bind.
 const Loads = enum { with_loads, without_loads };
 
+/// The names `s` assigns, in order, without those of the functions and comprehensions in it.
 fn collectStmt(arena: Allocator, s: *const Stmt, out: *std.ArrayList([]const u8), loads: Loads) Allocator.Error!void {
     switch (s.node) {
         .assign => |a| try collectTarget(arena, &a.lhs, out),

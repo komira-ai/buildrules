@@ -9,7 +9,10 @@
 //! - the module string is resolved against the loading file (loader.zig, `resolveSpec`), and the host's `Loader` reads the file: the
 //!   session reads nothing else;
 //! - each file is evaluated once per session, as a `.bzl` file (its dialect and injected globals are the `bzl` row of the host's
-//!   `Kinds`), and frozen; every later load of it gets the same module;
+//!   `Kinds`, unless the loader gives the file names of its own), and frozen; every later load of it, and a `run` of its place, gets
+//!   the same module; a module whose evaluation failed is not kept, so a later load evaluates it again;
+//! - a load nested deeper than the limit on nested calls (`Limits.max_depth`) is refused, so a long chain of loads cannot exhaust the
+//!   machine's stack;
 //! - a load of a file whose evaluation has not ended (a cycle) is refused, with the cycle written in the order of the loads;
 //! - a name starting with `_` is refused (`Cannot import private symbol`); a name the module binds only by `load` is not exported unless
 //!   the dialect re-exports loads (`Module symbol ... is not exported`); a name the module does not define is not found, with the
@@ -158,6 +161,7 @@ pub const Session = struct {
         const own = s.own.allocator();
         const at = source.at orelse loader_.Path{ .path = source.path };
         const key = try std.fmt.allocPrint(own, "{f}", .{at});
+        if (s.modules.get(key)) |held| if (held) |m| return m;
         try s.stack.ensureUnusedCapacity(own, 1);
         try s.modules.put(own, key, null);
         errdefer _ = s.modules.remove(key);
@@ -228,6 +232,7 @@ pub const Session = struct {
         };
         const key = try std.fmt.allocPrint(own, "{f}", .{at});
         if (s.modules.get(key)) |found| return found orelse s.cycle(key);
+        if (s.stack.items.len > s.options.limits.max_depth) return ev.fail("load: more than {} nested loads", &.{.{ .u = s.options.limits.max_depth }});
         const file = try loader.read(loader.ctx, own, at) orelse return ev.fail("cannot load {}: file {} not found", &.{ .{ .s = spec }, .{ .s = key } });
         return s.enter(.{ .path = key, .text = file.text, .file_type = .bzl, .at = at, .predeclared = file.predeclared });
     }

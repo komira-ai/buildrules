@@ -111,17 +111,46 @@ test "a name the module does not define is not found, naming the module and the 
     try kit.expectErrorWith("load('lib.star', 'never')", "load: name never not found in module lib.star", .{ .modules = &.{.{ "lib.star", "if False:\n    never = 1" }} });
 }
 
-test "an error of a name is shown at the name, in the loading file" {
-    var x = try ran("x = 1\nload('lib.star', 'x', y = 'zzz')", .{ .modules = &.{.{ "lib.star", "x = 1" }} });
+fn expectRendered(src: []const u8, modules: []const [2][]const u8, want: []const u8) !void {
+    var x = try ran(src, .{ .modules = modules });
     defer x.arena.deinit();
-    try t.expectEqualStrings(
+    try t.expectEqualStrings(want, x.r.rendered);
+}
+
+test "an error of a name is shown at the name, alias and all, in the loading file" {
+    const modules = &[_][2][]const u8{ .{ "lib.star", "x = 1\n_p = 2" }, .{ "re.star", "load('lib.star', 'x')" } };
+    try expectRendered("x = 1\nload('lib.star', 'x', y = 'zzz')", modules,
         \\error: load: name zzz not found in module lib.star
         \\ --> main.star:2:23
         \\  |
         \\2 | load('lib.star', 'x', y = 'zzz')
         \\  |                       ^^^^^^^^^
         \\
-    , x.r.rendered);
+    );
+    try expectRendered("load('lib.star', 'zz')", modules,
+        \\error: load: name zz not found in module lib.star
+        \\ --> main.star:1:18
+        \\  |
+        \\1 | load('lib.star', 'zz')
+        \\  |                  ^^^^
+        \\
+    );
+    try expectRendered("load('lib.star', '_p')", modules,
+        \\error: Cannot import private symbol `_p`
+        \\ --> main.star:1:18
+        \\  |
+        \\1 | load('lib.star', '_p')
+        \\  |                  ^^^^
+        \\
+    );
+    try expectRendered("load('re.star', 'x')", modules,
+        \\error: Module symbol `x` is not exported
+        \\ --> main.star:1:17
+        \\  |
+        \\1 | load('re.star', 'x')
+        \\  |                 ^^^
+        \\
+    );
 }
 
 test "a name a module only loaded is not exported unless the dialect re-exports loads; one it also assigns is" {
@@ -212,9 +241,39 @@ test "a module the session ran is the module a later load of its place gets" {
     var session: eval.module.Session = undefined;
     session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe), .loader = modules.loader() });
     defer session.deinit();
-    _ = try session.run(.{ .path = "/work/lib.bzl", .at = .{ .cell = "c", .path = "lib.bzl" }, .text = "v = 7" });
+    _ = try session.run(.{ .path = "lib.bzl", .at = .{ .cell = "c", .path = "lib.bzl" }, .text = "v = 7" });
     const m = try session.run(.{ .path = "main.bzl", .at = .{ .cell = "c", .path = "main.bzl" }, .text = "load(':lib.bzl', 'v')\nw = v" });
     try t.expectEqual(@as(i64, 7), m.symbol("w").exported.int.small);
+}
+
+test "a run of a place the session holds gets the module it holds, and does not evaluate it again" {
+    var modules: Table = .{ .files = &.{} };
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var session: eval.module.Session = undefined;
+    session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe), .loader = modules.loader(), .out = &out.writer });
+    defer session.deinit();
+    const first = try session.run(.{ .path = "lib.bzl", .text = "print('once')\nv = 1" });
+    const again = try session.run(.{ .path = "lib.bzl", .text = "v = 1 // 0" });
+    try t.expectEqual(first, again);
+    const m = try session.run(.{ .path = "main.bzl", .text = "load('lib.bzl', 'v')\nw = v" });
+    try t.expectEqual(@as(i64, 1), m.symbol("w").exported.int.small);
+    try t.expectEqualStrings("once\n", out.written());
+}
+
+test "a chain of loads nested deeper than the depth limit is refused at the load past it" {
+    const modules = &[_][2][]const u8{ .{ "a.star", "load('b.star', 'b')\na = b" }, .{ "b.star", "load('c.star', 'c')\nb = c" }, .{ "c.star", "c = 1" } };
+    try kit.expectRunsWith("load('a.star', 'a')", .{ .modules = modules, .limits = .{ .max_depth = 3 } });
+    var x = try ran("load('a.star', 'a')", .{ .modules = modules, .limits = .{ .max_depth = 2 } });
+    defer x.arena.deinit();
+    try t.expectEqualStrings(
+        \\error: load: more than 2 nested loads
+        \\ --> b.star:1:1
+        \\  |
+        \\1 | load('c.star', 'c')
+        \\  | ^^^^^^^^^^^^^^^^^^^
+        \\
+    , x.r.rendered);
 }
 
 test "a module whose text is not UTF-8 is refused" {

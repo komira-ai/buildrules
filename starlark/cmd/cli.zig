@@ -19,7 +19,8 @@ pub const usage =
     \\run    evaluates FILE as a module; on an error, the error with its location and the source line, on
     \\       stderr. FILE is at the top of the tree of DIR: a load("PATH", ...) or load("//:PATH", ...) reads
     \\       DIR/PATH, once, as a .bzl file (in the bzl dialect when FILE is buck); no load without
-    \\       --module-dir, and no cell but the one DIR is. --max-steps stops the
+    \\       --module-dir, no cell but the one DIR is and no path out of it; an error in a loaded file
+    \\       names it by its path in DIR. --max-steps stops the
     \\       evaluation after N statements, loop iterations and calls, --max-memory when it holds BYTES bytes.
     \\       Predeclares what the conformance scripts' harness does (fibonacci; catch, matches, _freeze for
     \\       asserts.star)
