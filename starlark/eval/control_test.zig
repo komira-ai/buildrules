@@ -73,8 +73,8 @@ test "for iterates tuples, lists, dict keys, sets and ranges in order" {
         \\    out.append(x)
         \\assert_eq(out, [1, 2, 3, "k", "j", 4, 5, 6, 7])
     );
-    try kit.expectError("for x in 1:\n    pass", "got int, want iterable");
-    try kit.expectError("for x in None:\n    pass", "got NoneType, want iterable");
+    try kit.expectError("for x in 1:\n    pass", "int value is not iterable");
+    try kit.expectError("for x in None:\n    pass", "NoneType value is not iterable");
 }
 
 test "a set cannot change while a loop iterates it, and the loop ends cleanly when its body fails" {

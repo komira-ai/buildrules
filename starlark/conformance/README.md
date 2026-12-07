@@ -60,12 +60,13 @@ line, not only of the whole of stderr. The runner matches this subset of Go's sy
 | `\x` | a backslash before ASCII punctuation: that character, as itself (`\.`, `\$`, `\\`, `\*`) |
 | `.` | any one character (a UTF-8 sequence, or one byte that starts none) |
 | `.*` | any run of characters, the empty one included |
-| `^` | first in the pattern: the match starts at the start of the line |
-| `$` | last in the pattern: the match ends at the end of the line |
+| `^` | first in a branch: the branch's match starts at the start of the line |
+| `$` | last in a branch: the branch's match ends at the end of the line |
+| `a\|b` | branches: the pattern matches where any one of them does (set.star's `set \| list` is `set ` or ` list`, as in Go) |
 
-Any other pattern (`*` after anything but `.`, `+`, `?`, `|`, `(`, `)`, `[`, `]`, `{`, `}`, a `^` that is not first, a `$` that is not last, a
-backslash before a letter, a digit, a space or nothing) is refused with the script's line and the offset, before anything runs. A script that
-needs more is a change to `regex.zig` and its tests.
+Any other pattern (`*` after anything but `.`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, a `^` that is not first in its branch, a `$` that is
+not last in its branch, a backslash before a letter, a digit, a space or nothing) is refused with the script's line and the offset, before
+anything runs. A script that needs more is a change to `regex.zig` and its tests.
 
 ## What is left out, and what may fail
 

@@ -1,5 +1,4 @@
-//! Strings: `%` formatting, f-strings and `str.format`, and the string and list methods this layer has (methods.zig); each with its
-//! errors.
+//! Strings: `%` formatting, f-strings and `str.format` with their errors; the string methods are str_methods_test.zig's.
 
 const kit = @import("testkit.zig");
 
@@ -21,7 +20,15 @@ test "% formats %s, %r, %d, %i, %x, %X, %o and %%, from a tuple or one value" {
     try kit.expectError("'%q' % 1", "unsupported format character 'q'");
     try kit.expectError("'%d' % 'a'", "%d format requires integer: string");
     try kit.expectError("'%x' % None", "%x format requires integer: NoneType");
-    try kit.expectError("'%d' % (1e400 - 1e400)", "cannot convert float nan to integer");
+    try kit.expectError("'%d' % (1e400 - 1e400)", "cannot convert float NaN to integer");
+}
+
+test "% of an int conversion refuses NaN and an infinity, each with its own text" {
+    try kit.expectError("'%d' % (1e400 - 1e400)", "cannot convert float NaN to integer");
+    try kit.expectError("'%i' % (1e400 - 1e400)", "cannot convert float NaN to integer");
+    try kit.expectError("'%x' % (1e400 - 1e400)", "cannot convert float NaN to integer");
+    try kit.expectError("'%d' % 1e400", "cannot convert float infinity to integer");
+    try kit.expectError("'%o' % -1e400", "cannot convert float infinity to integer");
 }
 
 test "f-strings and str.format: {} in order, {N} by position, !r and !s, doubled braces" {
@@ -38,59 +45,60 @@ test "f-strings and str.format: {} in order, {N} by position, !r and !s, doubled
         \\assert_eq("{0!r}".format("q"), "\"q\"")
         \\assert_eq("{{{}}}".format(5), "{5}")
         \\assert_eq("plain".format(), "plain")
+        \\assert_eq("}}{{".format(), "}{")
+        \\assert_eq("{!s}{!r}".format("a", "b"), "a\"b\"")
+        \\assert_eq("unused".format(1, 2, x = 3), "unused")
     );
+}
+
+test "str.format takes named fields from the keyword arguments" {
+    try kit.expectRuns(
+        \\assert_eq("a{x}b{y}c{}".format(1, x = 2, y = 3), "a2b3c1")
+        \\assert_eq("a{x}b{{y}}c{}".format(1, x = 2), "a2b{y}c1")
+        \\assert_eq("{x!r} {x}".format(x = "s"), "\"s\" s")
+        \\assert_eq("{x}{x}".format(x = [1]), "[1][1]")
+        \\assert_eq("{0}{x}{1}".format("a", "b", x = "n"), "anb")
+    );
+}
+
+test "str.format refuses a format string it cannot read, with upstream's text" {
     try kit.expectError("'{'.format()", "Unmatched '{' in format string `{`");
+    try kit.expectError("'a{b'.format()", "Unmatched '{' in format string `a{b`");
+    try kit.expectError("'{a{'.format()", "Unmatched '{' in format string `{a{`");
+    try kit.expectError("'{a!r'.format()", "Unmatched '{' in format string `{a!r`");
+    try kit.expectError("'{a!rx}'.format()", "Unmatched '{' in format string `{a!rx}`");
     try kit.expectError("'}'.format()", "Standalone '}' in format string `}`");
     try kit.expectError("'a}b'.format()", "Standalone '}' in format string `a}b`");
+    try kit.expectError("'{!}'.format()", "Missing conversion character in format string `{!}`");
+    try kit.expectError("'{!q}'.format(0)", "Invalid conversion in format string `{!q}`");
+    try kit.expectError("'{!'.format(0)", "Invalid conversion in format string `{!`");
+}
+
+test "str.format refuses a field it cannot fill, with upstream's text" {
     try kit.expectError("'{}'.format()", "Not enough parameters in format string");
-    try kit.expectError("'{1}'.format(0)", "Not enough parameters in format string");
-    try kit.expectError("'{x}'.format(0)", "Invalid format string field `x`");
-    try kit.expectError("'{!q}'.format(0)", "Invalid format string specifier `!q`");
-    try kit.expectError("'{!rr}'.format(0)", "Invalid format string specifier `!rr`");
-    try kit.expectError("'{}'.format(x = 1)", "format: unexpected keyword argument \"x\"");
+    try kit.expectError("'{}{}'.format(1)", "Not enough parameters in format string");
+    try kit.expectError("'{1}'.format(0)", "Index `1` is out of bound");
+    try kit.expectError("'{x}'.format(0)", "Key `x` was not found");
+    try kit.expectError("'{0x}'.format(0)", "Key `0x` was not found");
+    try kit.expectError("'{}'.format(x = 1)", "Not enough parameters in format string");
+    try kit.expectError("'{a.b}'.format(a = 1)", "Invalid character '.' inside replacement field");
+    try kit.expectError("'{a[0]}'.format(a = 1)", "Invalid character '[' inside replacement field");
+    try kit.expectError("'{a,b}'.format(a = 1)", "Invalid character ',' inside replacement field");
+    try kit.expectError("'{a]}'.format(a = 1)", "Invalid character ']' inside replacement field");
+    try kit.expectError(
+        "'{99999999999999999999999999}'.format(1)",
+        "Error parsing `99999999999999999999999999` as a format string index: number too large to fit in target type",
+    );
 }
 
-test "str.count, str.elems, str.upper and str.splitlines" {
+test "str.format refuses to mix automatic and numbered fields, in either order" {
+    const mixed = "Cannot mix manual field specification and automatic field numbering in format string";
+    try kit.expectError("'{}{0}'.format(1)", mixed);
+    try kit.expectError("'{0}{}'.format(1)", mixed);
     try kit.expectRuns(
-        \\assert_eq("banana".count("an"), 2)
-        \\assert_eq("aaaa".count("aa"), 2)
-        \\assert_eq("héllo".count(""), 6)
-        \\assert_eq("abc".count("x"), 0)
-        \\assert_eq("hé".elems(), ("h", "é"))
-        \\assert_eq("".elems(), ())
-        \\assert_eq("abc-é".upper(), "ABC-é")
-        \\assert_eq("a\nb\r\nc\rd".splitlines(), ["a", "b", "c", "d"])
-        \\assert_eq("a\nb\r\n".splitlines(True), ["a\n", "b\r\n"])
-        \\assert_eq("a\n\nb".splitlines(keepends = False), ["a", "", "b"])
-        \\assert_eq("x\r".splitlines(keepends = True), ["x\r"])
-        \\assert_eq("".splitlines(), [])
+        \\assert_eq("{0}{0}".format(1), "11")
+        \\assert_eq("{}{x}".format(1, x = 2), "12")
     );
-    try kit.expectError("'a'.count(1)", "count: for parameter sub: got int, want string");
-    try kit.expectError("'a'.count()", "count: missing argument");
-    try kit.expectError("'a'.elems(1)", "elems: got 1 arguments, want at most 0");
-    try kit.expectError("'a'.upper(1)", "upper: got 1 arguments, want at most 0");
-    try kit.expectError("'a'.splitlines(1)", "splitlines: for parameter keepends: got int, want bool");
-    try kit.expectError("'a'.splitlines(True, False)", "splitlines: got 2 arguments, want at most 1");
-    try kit.expectError("'a'.splitlines(other = True)", "splitlines: unexpected keyword argument \"other\"");
-    try kit.expectError("'a'.splitlines(True, keepends = True)", "splitlines: unexpected keyword argument \"keepends\"");
-}
-
-test "list.append, list.clear and list.extend" {
-    try kit.expectRuns(
-        \\x = []
-        \\x.append(1)
-        \\x.extend((2, 3))
-        \\x.extend(range(2))
-        \\assert_eq(x, [1, 2, 3, 0, 1])
-        \\assert_eq(x.append(4), None)
-        \\x.clear()
-        \\assert_eq(x, [])
-        \\x.extend(x)
-        \\assert_eq(x, [])
-    );
-    try kit.expectError("[].append()", "append: missing argument");
-    try kit.expectError("[].clear(1)", "clear: got 1 arguments, want at most 0");
-    try kit.expectError("[].extend(1)", "extend: got int, want iterable");
 }
 
 test "a format whose first output is `%%`, `%r`, a `%d` of a big float or `}}` runs, and stops with out of memory when that first write is refused" {

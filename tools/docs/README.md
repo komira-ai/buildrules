@@ -11,7 +11,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema. Planned: running each call through the repository's own command line; in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
-| skillbundle | Now: `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's, writes the JSON refusal report and exits 1 when it holds a refusal. Planned: `assemble`, which writes the bundle and its tarball from `docs.toml` and the pages. | `tools/docs/skillbundle/` (not in a release yet) |
+| skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
 
 ## cli_reference
 
@@ -679,8 +679,50 @@ The catalogs of the tests (`src/testdata/weather.catalog.json`, the examples' `g
 ## skillbundle
 
     buck2 build //tools/docs/skillbundle:skillbundle
-
+    skillbundle assemble --docs FILE --out DIR --report FILE [--page FILE...] [--example-root DIR...] [--cli FILE] [--api DIR]
     skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE
+
+Two verbs: `assemble` writes a skill's bundle and its tarball, and `validate` holds a bundle to the rules. Both write docblocks' report
+and exit 0, 1 or 2 the same way; a usage error of either prints the usage of both.
+
+### assemble
+
+The skill of a repository is written by hand as a normal page, the `text` of `[skill]` in `docs.toml`; its blocks run and its links
+resolve in the repository like any page's. `assemble` makes from it the bundle an agent installs, an output only (`src/assemble.zig`):
+
+- `--out DIR/<name>/SKILL.md`: front matter of `name`, `description` (the skill's `use_when`), `license`, `compatibility` (when set) and
+  `metadata.source` (the repository's `repo`, when set), each plain YAML, or double-quoted (escapes `\"`, `\\`, `\n` and `\t`, the ones
+  `validate` reads) when plain would read back otherwise; then the text page with each link to a page or an example file rewritten to its
+  place in the bundle (`../../examples/x/tierstore.toml` becomes `examples/tierstore.toml`, `../../docs/configure.md` becomes
+  `references/configure.md`, an anchor kept) and each link to the text page itself made its anchor (or `#`); then `## Reference`, a bullet for
+  each file directly in `references/` and for `references/api/index.md`: the page's H1, linked, and the first sentence of its first paragraph,
+  each link in it written as its text.
+- `examples/<basename>`: each example file the text links, its mode kept (0755 when anyone may run it, else 0644).
+- `references/<basename>`: each page (`--page`) the text links or `include` names; `references/cli.md`, the command reference (`--cli`),
+  when `include` has `cli`; `references/api/<path>`, each API page (`--api`, protodoc's `pages` output), and `references/api/index.md`, a
+  list of them, when `include` has `api`.
+- `--out DIR/<name>.tar.gz`: the tree in one gzip'd ustar archive (`src/tar.zig`): entries in path order, owner and group 0 with no names, mode
+  0755 or 0644, time 0, and a gzip header with no time or name, so equal inputs give equal bytes. The pinned Zig has no deflate compressor yet, so
+  the gzip member holds stored blocks.
+
+`--page` names the pages a link may reach, `--example-root` the `[examples] roots` (both ways, as `links`); `--cli` is given exactly when
+the skill includes `cli`, `--api` exactly when it includes `api`. A docs.toml that does not pass its schema or has no `[skill]`, a flag that
+disagrees with it, and a file given or an example file linked that is there and cannot be read are exit 2. Each refusal is a row
+of the report (as docblocks writes it), and any refusal means no bundle, exit 1:
+
+| code | the skill |
+|---|---|
+| `skill-link-outside` | links an absolute path, a path above the repository, or a file under neither a `[pages]` root nor an example root |
+| `link-dead` | links a path under an example root that is not a file there (a directory too), or a Markdown path or a path under a `[pages]` root that is no page given |
+| `skill-invalid` | would be a tree this tool cannot write or `validate` would refuse for it: two sources at one path in `references/`, a front matter value with a control character other than a tab and a newline (no escape writes it), a body of more lines than `validate` takes (400), a path too long for the tarball |
+| `skill-include-bad` | includes `cli` with no `[api] cli`, `api` with no `[api] protos`, or something that is neither those nor a page given |
+| `skill-example-twice` | links two example files of one basename |
+
+What else `validate` refuses (a name or description it does not take, the description written in a page, a link the bundle cannot
+hold) comes from the text page, not from assembling it, and is `validate`'s to report on what `assemble` wrote. The tests run
+`validate` on every bundle they assemble, built twice, and it takes each with no refusal.
+
+### validate
 
 Holds a skill bundle to the Agent Skills specification and to the rules of the design: DIR is the bundle directory (`.../<name>`, holding
 `SKILL.md`, `references/` and `examples/`), `--tarball` its tarball, and `--tarball-again` the tarball a second build of the same inputs
@@ -697,7 +739,7 @@ other than that text (one holding `: ` or ` #`, ending in `:`, starting with an 
 such as `y`, `no`, `1.5` or `1:20`; a version such as `1.0.0` is text) is refused, so the validator and a YAML reader never see two different values. Lengths are counted in characters (code
 points), not bytes.
 
-`src/links.zig` finds the links of the body: inline links and images and link reference definitions, none inside fenced code or a code
+`src/links.zig` finds the links of the body (lines ending `\n` or `\r\n`): inline links and images and link reference definitions, none inside fenced code or a code
 span. A destination that is empty, an anchor, or has a scheme (`https:`, `mailto:`) is left alone. Any other is a path in the bundle,
 percent-decoded, its `#` fragment and `?` query dropped, and it may only be `references/<file>`, `examples/<file>`, or
 `references/<directory>/index.md`, the index of the API pages; the specification keeps references one level deep.

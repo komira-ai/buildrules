@@ -53,21 +53,21 @@ test "division by zero, for ints and floats, each operator its own text" {
     try kit.expectError("1.0 % 0", "floating-point modulo by zero");
 }
 
-test "operators on types they do not apply to fail with both types" {
-    try kit.expectError("1 + 'a'", "Operation `+` not supported for types `int` and `string`");
-    try kit.expectError("'a' + 1", "Operation `+` not supported for types `string` and `int`");
-    try kit.expectError("(1,) + [2]", "Operation `+` not supported for types `tuple` and `list`");
-    try kit.expectError("[1] + (2,)", "Operation `+` not supported for types `list` and `tuple`");
-    try kit.expectError("None + None", "Operation `+` not supported for types `NoneType` and `NoneType`");
-    try kit.expectError("1.5 & 1", "Operation `&` not supported for types `float` and `int`");
-    try kit.expectError("1.5 << 1", "Operation `<<` not supported for types `float` and `int`");
-    try kit.expectError("'a' * 'b'", "Operation `*` not supported for types `string` and `string`");
-    try kit.expectError("[1] - [1]", "Operation `-` not supported for types `list` and `list`");
-    try kit.expectError("{} | {}", "Operation `|` not supported for types `dict` and `dict`");
-    try kit.expectError("-'a'", "Operation `-` not supported on type `string`");
-    try kit.expectError("+None", "Operation `+` not supported on type `NoneType`");
-    try kit.expectError("~1.5", "Operation `~` not supported on type `float`");
-    try kit.expectError("1 % 'a'", "Operation `%` not supported for types `int` and `string`");
+test "operators on types they do not apply to fail with both types and the operator" {
+    try kit.expectError("1 + 'a'", "unknown binary op: int + string");
+    try kit.expectError("'a' + 1", "unknown binary op: string + int");
+    try kit.expectError("(1,) + [2]", "unknown binary op: tuple + list");
+    try kit.expectError("[1] + (2,)", "unknown binary op: list + tuple");
+    try kit.expectError("None + None", "unknown binary op: NoneType + NoneType");
+    try kit.expectError("1.5 & 1", "unknown binary op: float & int");
+    try kit.expectError("1.5 << 1", "unknown binary op: float << int");
+    try kit.expectError("'a' * 'b'", "unknown binary op: string * string");
+    try kit.expectError("[1] - [1]", "unknown binary op: list - list");
+    try kit.expectError("{} | []", "unknown binary op: dict | list");
+    try kit.expectError("-'a'", "unknown unary op: - string");
+    try kit.expectError("+None", "unknown unary op: + NoneType");
+    try kit.expectError("~1.5", "unknown unary op: ~ float");
+    try kit.expectError("1 % 'a'", "unknown binary op: int % string");
 }
 
 test "sequences join with + and repeat with *, from either side, and empty for a count of zero or less or an empty sequence" {
@@ -109,12 +109,12 @@ test "in and not in: items of sequences, keys of dicts and sets, substrings, int
         \\assert_eq(4 in range(10, 0, -3), True)
         \\assert_eq(5 in range(10, 0, -3), False)
         \\assert_eq("a" in range(3), False)
-        \\assert_eq(1.0 in range(3), False)
+        \\assert_eq(1.0 in range(3), True)
         \\assert_eq((1 << 64) in range(3), False)
     );
     try kit.expectError("1 in 'abc'", "'in <string>' requires string as left operand, not int");
-    try kit.expectError("1 in 1", "Operation `in` not supported for types `int` and `int`");
-    try kit.expectError("1 not in None", "Operation `in` not supported for types `int` and `NoneType`");
+    try kit.expectError("1 in 1", "unknown binary op: int in int");
+    try kit.expectError("1 not in None", "unknown binary op: int not in NoneType");
 }
 
 test "indexes count from 0, negative ones from the end; strings by character" {
@@ -133,15 +133,24 @@ test "indexes count from 0, negative ones from the end; strings by character" {
         \\d["k"] = "v"
         \\assert_eq(d, {"k": "v"})
     );
-    try kit.expectError("[1][1]", "Index `1` is out of bound");
-    try kit.expectError("[1][-2]", "Index `-2` is out of bound");
-    try kit.expectError("(1,)[1 << 64]", "Index `18446744073709551616` is out of bound");
-    try kit.expectError("'ab'[2]", "Index `2` is out of bound");
-    try kit.expectError("[1]['a']", "Indices must be integers, not string");
-    try kit.expectError("{'a': 1}['b']", "Key `\"b\"` was not found");
-    try kit.expectError("1[0]", "Operation `[]` not supported on type `int`");
+    try kit.expectError("[1][1]", "list index 1 out of range [-1:0]");
+    try kit.expectError("[1][-2]", "list index -2 out of range [-1:0]");
+    try kit.expectError("(1,)[1 << 64]", "tuple index 18446744073709551616 out of range [-1:0]");
+    try kit.expectError("'ab'[2]", "string index 2 out of range [-2:1]");
+    try kit.expectError("[][0]", "index 0 out of range: empty list");
+    try kit.expectError("''[-1]", "index -1 out of range: empty string");
+    try kit.expectError("()[0]", "index 0 out of range: empty tuple");
+    try kit.expectError("[1]['a']", "list index: got string, want int");
+    try kit.expectError("'abc'[1.0]", "string index: got float, want int");
+    try kit.expectError("(1,)[None]", "tuple index: got NoneType, want int");
+    try kit.expectError("{'a': 1}['b']", "key \"b\" not in dict");
+    try kit.expectError("{(1, 2): 1}[(2, 1)]", "key (2, 1) not in dict");
+    try kit.expectError("1[0]", "unhandled index operation int[int]");
+    try kit.expectError("None['a']", "unhandled index operation NoneType[string]");
+    try kit.expectError("set()[0]", "unhandled index operation set[int]");
     try kit.expectError("x = (1,)\nx[0] = 2", "Operation `[]=` not supported on type `tuple`");
-    try kit.expectError("x = [1]\nx[1] = 2", "Index `1` is out of bound");
+    try kit.expectError("x = [1]\nx[1] = 2", "list index 1 out of range [-1:0]");
+    try kit.expectError("x = [1]\nx['a'] = 2", "list index: got string, want int");
 }
 
 test "slices: Python's bounds, negative steps, clamping, for strings, tuples and lists" {
@@ -232,7 +241,7 @@ test "augmented assignment: each operator, a list extended in place, its target 
         \\assert_eq(d, {"n": 2})
     );
     try kit.expectError("x = [1]\nx += 1", "+=: got int, want iterable");
-    try kit.expectError("x = 1\nx += 'a'", "Operation `+` not supported for types `int` and `string`");
+    try kit.expectError("x = 1\nx += 'a'", "unknown binary op: int + string");
 }
 
 test "if expressions, and chained boolean operators, evaluate only the branch taken" {
@@ -249,4 +258,103 @@ test "if expressions, and chained boolean operators, evaluate only the branch ta
 test "bytes literals and a bare `...` are refused when they are evaluated" {
     try kit.expectError("x = b'ab'", "bytes literals are not supported");
     try kit.expectError("x = ...", "`...` is only a type");
+}
+
+test "float % has the sign of its divisor, is 0.0 for an exact multiple, and is NaN for a NaN or an infinite dividend" {
+    try kit.expectRuns(
+        \\inf = 1e400
+        \\nan = inf - inf
+        \\negzero = -0.0
+        \\assert_eq(100.0 % 7.0, 2.0)
+        \\assert_eq(100.0 % -7.0, -5.0)
+        \\assert_eq(-100.0 % 7.0, 5.0)
+        \\assert_eq(-100.0 % -7.0, -2.0)
+        \\assert_eq(-100.0 % 7, 5.0)
+        \\assert_eq(100 % 7.0, 2.0)
+        \\assert_eq(98.0 % -8.0, -6.0)
+        \\assert_eq(2.5 % 2, 0.5)
+        \\assert_eq(repr(6.0 % 3.0), "0.0")
+        \\assert_eq(repr(-6.0 % 3.0), "0.0")
+        \\assert_eq(repr(6.0 % -3.0), "0.0")
+        \\assert_eq(repr(negzero % 3.0), "0.0")
+        \\assert_eq(repr(1.5 % inf), "1.5")
+        \\assert_eq(repr(-1.5 % inf), "+inf")
+        \\assert_eq(repr(1.5 % -inf), "-inf")
+        \\assert_eq(repr(1.2e3 % nan), "nan")
+        \\assert_eq(repr(inf % 1), "nan")
+        \\assert_eq(repr(inf % inf), "nan")
+        \\assert_eq(repr(inf % -inf), "nan")
+    );
+    try kit.expectError("1.0 % 0.0", "floating-point modulo by zero");
+}
+
+test "a range is written as range(stop), range(start, stop) or range(start, stop, step), and is not hashable" {
+    try kit.expectRuns(
+        \\assert_eq(repr(range(10)), "range(10)")
+        \\assert_eq(str(range(0, 10, 1)), "range(10)")
+        \\assert_eq(repr(range(1, 10)), "range(1, 10)")
+        \\assert_eq(repr(range(1, 10, 1)), "range(1, 10)")
+        \\assert_eq(repr(range(0, 10, -1)), "range(0, 10, -1)")
+        \\assert_eq(repr(range(1, 10, 2)), "range(1, 10, 2)")
+        \\assert_eq(repr(range(0, 10, 2)), "range(0, 10, 2)")
+    );
+    try kit.expectError("{range(10): 10}", "unhashable: range");
+}
+
+test "a slice of a range is a range of the numbers it picks" {
+    try kit.expectRuns(
+        \\assert_eq(type(range(5)[1:]), "range")
+        \\assert_eq(list(range(5)[1:]), [1, 2, 3, 4])
+        \\assert_eq(len(range(5)[1:]), 4)
+        \\assert_eq(list(range(5)[:2]), [0, 1])
+        \\assert_eq(list(range(10)[1:9:2]), [1, 3, 5, 7])
+        \\assert_eq(list(range(10)[1:11:2]), [1, 3, 5, 7, 9])
+        \\assert_eq(list(range(10)[::-2]), [9, 7, 5, 3, 1])
+        \\assert_eq(list(range(0, 10, 2)[::2]), [0, 4, 8])
+        \\assert_eq(list(range(0, 10, 2)[::-2]), [8, 4, 0])
+        \\assert_eq(list(range(10, 0, -3)[1:]), [7, 4, 1])
+        \\assert_eq(repr(range(10)[1:]), "range(1, 10)")
+        \\assert_eq(repr(range(10)[::3]), "range(0, 10, 3)")
+        \\assert_eq(repr(range(10)[::-3]), "range(9, -1, -3)")
+        \\assert_eq(repr(range(10)[3:4]), "range(3, 4)")
+        \\assert_eq(repr(range(10)[5:5]), "range(0)")
+        \\assert_eq(repr(range(5)[0:5:-1]), "range(0)")
+        \\assert_eq(repr(range(10)[::1 << 64]), "range(1)")
+        \\assert_eq(repr(range(9223372036854775807, 0, -1)[:1]), "range(9223372036854775807, 9223372036854775806, -1)")
+    );
+    try kit.expectError("range(3)[::0]", "slice step cannot be zero");
+    try kit.expectError("range(3)['a':]", "Slice indices must be integers or None, not string");
+    try kit.expectError("range(-(1 << 63), (1 << 63) - 1, 1 << 62)[::3]", "Integer overflow");
+    try kit.expectError("range(-(1 << 63), 0)[::-1]", "Integer overflow");
+    try kit.expectError("range((1 << 63) - 1, 0, -1)[::-1]", "Integer overflow");
+}
+
+test "an index of a range counts from the end and fails as any sequence's does" {
+    try kit.expectRuns(
+        \\assert_eq(range(10, 20, 3)[-1], 19)
+        \\assert_eq(range(5)[1:][0], 1)
+    );
+    try kit.expectError("range(0, 0, 2)[:][0]", "index 0 out of range: empty range");
+    try kit.expectError("range(3)[3]", "range index 3 out of range [-3:2]");
+    try kit.expectError("range(3)[1.0]", "range index: got float, want int");
+}
+
+test "a float that is a whole number is in a range as the int it equals" {
+    try kit.expectRuns(
+        \\inf = 1e400
+        \\assert_eq(2.0 in range(3), True)
+        \\assert_eq(2.5 in range(3), False)
+        \\assert_eq(3.0 in range(3), False)
+        \\assert_eq(-2.0 in range(-3, 0), True)
+        \\assert_eq(1e15 not in range(4), True)
+        \\assert_eq(1e100 in range(4), False)
+        \\assert_eq(-1e100 in range(4), False)
+        \\assert_eq(inf in range(4), False)
+        \\assert_eq(-inf in range(4), False)
+        \\assert_eq((inf - inf) in range(4), False)
+        \\assert_eq(-9223372036854775808.0 in range(-(1 << 63), 0), True)
+        \\assert_eq(9223372036854775808.0 in range(3), False)
+        \\assert_eq(True in range(3), False)
+        \\assert_eq(None in range(3), False)
+    );
 }

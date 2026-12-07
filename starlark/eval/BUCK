@@ -7,15 +7,22 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
+    "args.zig",
     "builtins.zig",
     "call.zig",
+    "dict_methods.zig",
+    "float.zig",
+    "format.zig",
     "heap.zig",
     "int.zig",
     "interp.zig",
+    "list_methods.zig",
     "methods.zig",
     "module.zig",
     "ops.zig",
     "resolve.zig",
+    "set_methods.zig",
+    "str_methods.zig",
     "types.zig",
     "value.zig",
 ]
@@ -40,13 +47,16 @@ zig_test(
 # One test program per scenario (../README.md, "Tests"): each runs Starlark programs through the evaluator with testkit.zig.
 _TESTS = [
     "annotations",
+    "args",
     "bigint",
     "builtins",
     "calls",
+    "collections",
     "comprehension",
     "control",
     "defaults",
     "equality",
+    "float",
     "frozen",
     "heap",
     "limits",
@@ -56,6 +66,7 @@ _TESTS = [
     "recursion",
     "render",
     "scoping",
+    "str_methods",
     "strings",
     "unpack",
     "writers",

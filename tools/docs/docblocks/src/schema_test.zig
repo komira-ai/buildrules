@@ -178,6 +178,9 @@ test "a docs.toml with every key decodes to its Manifest, with no refusal" {
     const m = got.m;
     try t.expectEqualStrings("A demo tool.", m.summary.?.text);
     try t.expectEqual(@as(u32, 3), m.summary.?.line);
+    try t.expectEqualStrings("demo", m.name.?.text);
+    try t.expectEqualStrings("https://github.com/example/demo", m.repo.?.text);
+    try t.expectEqualStrings("MIT OR Apache-2.0", m.license.?.text);
     try t.expectEqualStrings("docs/index.md", m.home.?.text);
     try t.expectEqual(@as(u32, 8), m.home.?.line);
     try t.expectEqual(@as(usize, 1), m.roots.len);
@@ -200,6 +203,8 @@ test "a docs.toml with every key decodes to its Manifest, with no refusal" {
     const skill = m.skill.?;
     try t.expectEqual(@as(u32, 30), skill.line);
     try t.expectEqualStrings("Configuring or running demo.", skill.use_when.?.text);
+    try t.expectEqualStrings("demo", skill.name.?.text);
+    try t.expectEqualStrings("Needs a Linux host.", skill.compatibility.?.text);
     try t.expectEqualStrings("docs/skill.md", skill.text.?.text);
     try t.expectEqual(@as(usize, 3), skill.include.len);
     try t.expectEqual(@as(?u32, 36), skill.mcp);

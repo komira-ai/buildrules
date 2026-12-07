@@ -14,10 +14,13 @@ test "1 and 1.0 are equal and one key; True is neither, and a key of its own" {
         \\assert_eq(True == 1.0, False)
         \\assert_eq({1: "a"}[1.0], "a")
         \\assert_eq({1.0: "b"}[1], "b")
-        \\d = {1: 0, 1.0: 1}
+        \\d = {1: 0}
+        \\d[1.0] = 1
         \\assert_eq(len(d), 1)
         \\assert_eq(repr(d), "{1: 1}")
-        \\assert_eq(len({True: "t", 1: "one", 1.0: "uno"}), 2)
+        \\e = {True: "t", 1: "one"}
+        \\e[1.0] = "uno"
+        \\assert_eq(e, {True: "t", 1: "uno"})
         \\assert_eq(len(set([1, 1.0, True])), 2)
         \\assert_eq(True in [1], False)
         \\assert_eq(1 in [True], False)
@@ -31,21 +34,56 @@ test "1 and 1.0 are equal and one key; True is neither, and a key of its own" {
     );
 }
 
-test "NaN equals nothing, itself neither, and orders with nothing" {
+test "NaN equals every NaN, no other number, and is greater than every number" {
     try kit.expectRuns(
+        \\assert_eq(float("nan") == 1, False)
+        \\assert_eq(1 == float("nan"), False)
         \\inf = 1e400
         \\nan = inf - inf
-        \\assert_eq(nan == nan, False)
-        \\assert_eq(nan != nan, True)
+        \\other_nan = inf * 0
+        \\assert_eq(nan == nan, True)
+        \\assert_eq(nan != nan, False)
+        \\assert_eq(nan == other_nan, True)
         \\assert_eq(nan == 1, False)
         \\assert_eq(1 == nan, False)
+        \\assert_eq(nan == inf, False)
+        \\assert_eq(nan >= nan, True)
+        \\assert_eq(nan <= nan, True)
+        \\assert_eq(nan < nan, False)
+        \\assert_eq(nan > nan, False)
+        \\assert_eq(nan > inf, True)
+        \\assert_eq(inf < nan, True)
+        \\assert_eq(nan > 1, True)
         \\assert_eq(nan < 1, False)
-        \\assert_eq(1 < nan, False)
-        \\assert_eq(1.0 < nan, False)
-        \\assert_eq(nan >= nan, False)
-        \\assert_eq(nan < 1.0, False)
+        \\assert_eq(1 < nan, True)
+        \\assert_eq(1 > nan, False)
+        \\assert_eq(1.0 < nan, True)
+        \\assert_eq(nan > 1.0, True)
+        \\assert_eq(nan >= (1 << 2000), True)
         \\assert_eq(inf > (1 << 2000), True)
         \\assert_eq(-inf < -(1 << 2000), True)
+        \\assert_eq([nan] == [other_nan], True)
+        \\assert_eq((1, nan) < (1, 2), False)
+    );
+}
+
+test "every NaN is one dict key, and 0.0 and -0.0 are one key" {
+    try kit.expectRuns(
+        \\nan = 1e400 - 1e400
+        \\d = {nan: 1}
+        \\d[nan] = 2
+        \\d[1e400 * 0] = 3
+        \\d[-nan] = 4
+        \\assert_eq(len(d), 1)
+        \\assert_eq(d[nan], 4)
+        \\assert_eq(nan in d, True)
+        \\assert_eq(nan in set([nan, 1e400 * 0]), True)
+        \\assert_eq(len(set([nan, 1e400 * 0, 1.5])), 2)
+        \\z = {0.0: "z"}
+        \\z[-0.0] = "n"
+        \\assert_eq(len(z), 1)
+        \\assert_eq(z[0], "n")
+        \\assert_eq({1e400: 1, -1e400: 2}[-1e400], 2)
     );
 }
 
@@ -72,16 +110,18 @@ test "numbers order by value across ints and floats, booleans False before True,
     );
 }
 
-test "values that do not order are refused with both types" {
-    try kit.expectError("1 < 'a'", "Operation `<` not supported for types `int` and `string`");
-    try kit.expectError("None > None", "Operation `>` not supported for types `NoneType` and `NoneType`");
-    try kit.expectError("{} <= {}", "Operation `<=` not supported for types `dict` and `dict`");
-    try kit.expectError("1.5 >= 'a'", "Operation `>=` not supported for types `float` and `string`");
-    try kit.expectError("'a' < 1", "Operation `<` not supported for types `string` and `int`");
-    try kit.expectError("True < 1", "Operation `<` not supported for types `bool` and `int`");
-    try kit.expectError("(1,) < [1]", "Operation `<` not supported for types `tuple` and `list`");
-    try kit.expectError("[1] < (1,)", "Operation `<` not supported for types `list` and `tuple`");
-    try kit.expectError("(1, 'a') < (1, 2)", "Operation `<` not supported for types `string` and `int`");
+test "values that do not order are refused with both types and the operator" {
+    try kit.expectError("1 < 'a'", "int < string not implemented");
+    try kit.expectError("None > None", "NoneType > NoneType not implemented");
+    try kit.expectError("{} <= {}", "dict <= dict not implemented");
+    try kit.expectError("1.5 >= 'a'", "float >= string not implemented");
+    try kit.expectError("'a' < 1", "string < int not implemented");
+    try kit.expectError("True < 1", "bool < int not implemented");
+    try kit.expectError("(1,) < [1]", "tuple < list not implemented");
+    try kit.expectError("[1] < (1,)", "list < tuple not implemented");
+    try kit.expectError("(1, 'a') < (1, 2)", "string < int not implemented");
+    try kit.expectError("range(0) < range(0)", "range < range not implemented");
+    try kit.expectError("1 < None", "int < NoneType not implemented");
 }
 
 test "containers are equal item by item; functions and builtins only to themselves; ranges by what they hold" {
@@ -149,7 +189,6 @@ test "hashable values hash: tuples and structs of hashable values, functions and
         \\def f(): pass
         \\d[f] = 5
         \\d[len] = 6
-        \\d[range(2)] = 7
         \\m = "".upper
         \\d[m] = 8
         \\d[False] = 9
@@ -159,7 +198,6 @@ test "hashable values hash: tuples and structs of hashable values, functions and
         \\assert_eq(d[struct(a = 1)], 4)
         \\assert_eq(d[f], 5)
         \\assert_eq(d[len], 6)
-        \\assert_eq(d[range(2)], 7)
         \\assert_eq(d[m], 8)
         \\assert_eq(d[False], 9)
         \\assert_eq(struct(a = 1) in d, True)
@@ -171,6 +209,9 @@ test "hashable values hash: tuples and structs of hashable values, functions and
         \\assert_eq(struct(a = 1) in {(1,): 0}, False)
     );
     try kit.expectError("{[1]: 2}", "unhashable type: list");
+    try kit.expectError("{range(10): 10}", "unhashable: range");
+    try kit.expectError("{(range(1),): 1}", "unhashable: range");
+    try kit.expectError("range(2) in {}", "unhashable: range");
     try kit.expectError("{1: 2}[{}]", "unhashable type: dict");
     try kit.expectError("set([set()])", "unhashable type: set");
     try kit.expectError("{(1, [2]): 3}", "unhashable type: list");
@@ -190,10 +231,10 @@ test "a comparison of containers nested past the limit fails rather than recurri
         \\    y.append([])
         \\    x = x[0]
         \\    y = y[0]
-        \\assert_fails(lambda: a == b, "comparison exceeds the maximum nesting of 1000")
-        \\assert_fails(lambda: a < b, "comparison exceeds the maximum nesting of 1000")
-        \\assert_fails(lambda: a != b, "comparison exceeds the maximum nesting of 1000")
-        \\assert_fails(lambda: a in [b], "comparison exceeds the maximum nesting of 1000")
+        \\assert_fails(lambda: a == b, "comparison exceeded maximum recursion depth")
+        \\assert_fails(lambda: a < b, "comparison exceeded maximum recursion depth")
+        \\assert_fails(lambda: a != b, "comparison exceeded maximum recursion depth")
+        \\assert_fails(lambda: a in [b], "comparison exceeded maximum recursion depth")
         \\t = ()
         \\u = ()
         \\p = {}
@@ -207,14 +248,41 @@ test "a comparison of containers nested past the limit fails rather than recurri
         \\    q = {"k": q}
         \\    r = struct(k = r)
         \\    s = struct(k = s)
-        \\assert_fails(lambda: t == u, "comparison exceeds the maximum nesting of 1000")
-        \\assert_fails(lambda: t < u, "comparison exceeds the maximum nesting of 1000")
-        \\assert_fails(lambda: p == q, "comparison exceeds the maximum nesting of 1000")
-        \\assert_fails(lambda: r == s, "comparison exceeds the maximum nesting of 1000")
-        \\c = []
-        \\c.append(c)
-        \\assert_eq(c == c, True)
-        \\assert_eq(repr(c), "[[...]]")
+        \\assert_fails(lambda: t == u, "comparison exceeded maximum recursion depth")
+        \\assert_fails(lambda: t < u, "comparison exceeded maximum recursion depth")
+        \\assert_fails(lambda: p == q, "comparison exceeded maximum recursion depth")
+        \\assert_fails(lambda: r == s, "comparison exceeded maximum recursion depth")
+    , .{ .sweep = false });
+}
+
+test "a container that holds itself is never equal to anything, itself included: the comparison recurs to the limit and fails" {
+    try kit.expectRunsWith(
+        \\cyclic = [1, 2, 3]
+        \\cyclic[1] = cyclic
+        \\assert_eq(str(cyclic), "[1, [...], 3]")
+        \\assert_fails(lambda: cyclic < cyclic, "comparison exceeded maximum recursion depth")
+        \\assert_fails(lambda: cyclic == cyclic, "comparison exceeded maximum recursion depth")
+        \\cyclic2 = [1, 2, 3]
+        \\cyclic2[1] = cyclic2
+        \\assert_fails(lambda: cyclic2 == cyclic, "comparison exceeded maximum recursion depth")
+        \\cyclic3 = [1, [2, 3]]
+        \\cyclic3[1][0] = cyclic3
+        \\assert_eq(str(cyclic3), "[1, [[...], 3]]")
+        \\cyclic4 = {"x": 1}
+        \\cyclic4["x"] = cyclic4
+        \\assert_eq(str(cyclic4), "{\"x\": {...}}")
+        \\assert_fails(lambda: cyclic4 == cyclic4, "comparison exceeded maximum recursion depth")
+        \\cyclic5 = [0, {"x": 1}]
+        \\cyclic5[1]["x"] = cyclic5
+        \\assert_eq(str(cyclic5), "[0, {\"x\": [...]}]")
+        \\assert_fails(lambda: cyclic5 == cyclic5, "comparison exceeded maximum recursion depth")
+        \\cyclic6 = [0, {"x": 1}]
+        \\cyclic6[1]["x"] = cyclic6
+        \\assert_fails(lambda: cyclic5 == cyclic6, "comparison exceeded maximum recursion depth")
+        \\x = [1]
+        \\assert_eq(x == x, True)
+        \\d = {"k": [1]}
+        \\assert_eq(d == d, True)
     , .{ .sweep = false });
 }
 
@@ -237,4 +305,16 @@ test "keyEql, which a dict calls only for keys of equal hashes, tells apart keys
     try t.expect(!value.keyEql(.{ .structure = &s }, .{ .structure = &longer }));
     try t.expect(!value.keyEql(.{ .structure = &s }, one));
     try t.expect(!value.keyEql(one, .{ .tuple = &pair }));
+}
+
+test "a dict literal with a repeated key fails naming the later key; a comprehension overwrites" {
+    try kit.expectError("{'a': 1, 'b': 2, 'a': 3}", "duplicate key: \"a\"");
+    try kit.expectError("{123.0: 'f', 123: 'i'}", "duplicate key: 123");
+    try kit.expectError("{(1, 2): 1, (1, 2): 2}", "duplicate key: (1, 2)");
+    try kit.expectError("nan = 1e400 - 1e400\n{nan: 1, nan: 2}", "duplicate key: nan");
+    try kit.expectError("{1: 1, [2]: 2}", "unhashable type: list");
+    try kit.expectRuns(
+        \\assert_eq({k % 2: k for k in range(4)}, {0: 2, 1: 3})
+        \\assert_eq({"a": 1, "b": 2}, {"b": 2, "a": 1})
+    );
 }

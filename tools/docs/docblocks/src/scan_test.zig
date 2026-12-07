@@ -2,10 +2,11 @@
 //!
 //! An expectation is written one line per finding: `h <line> <text>` per heading (a setext heading's line endings written `\n`), then
 //! `l <line> <kind> <dest>` per link, in the order the reader found them. Every page is read as CommonMark reads it, except where a
-//! comment says what the reader does instead.
+//! comment says what the reader does instead. Every case is also held to the page offsets of its links (`expectAt`).
 
 const std = @import("std");
 const scan = @import("scan.zig");
+const md = @import("inline.zig");
 const t = std.testing;
 
 /// `p` in the expectation format.
@@ -26,7 +27,19 @@ fn expectPage(page: []const u8, want: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try t.expectEqualStrings(want, try render(a, try scan.read(a, page)));
+    const got = try scan.read(a, page);
+    try t.expectEqualStrings(want, try render(a, got));
+    try expectAt(a, page, got);
+}
+
+/// Each link's `at` and `end` are the bytes of `page` its destination is written in: they give its `dest`, escapes taken off as the
+/// reader takes them off. Every case of this file is held to it.
+fn expectAt(a: std.mem.Allocator, page: []const u8, got: scan.Page) !void {
+    for (got.links) |l| {
+        const raw = page[l.at..l.end];
+        const want = if (l.kind == .bare or l.kind == .autolink) raw else try md.unescape(a, raw);
+        try t.expectEqualStrings(want, l.dest);
+    }
 }
 
 const Case = struct { page: []const u8, want: []const u8 };
@@ -348,4 +361,17 @@ test "every allocation that fails is returned as OutOfMemory" {
     try everyAllocationFails("a\nb\nc\nd\ne\nf\ng\nh\ni\n", "");
     try everyAllocationFails("https://example.com/x\n", "l 1 bare https://example.com/x\n");
     try everyAllocationFails("<https://example.com/x>\n", "l 1 autolink https://example.com/x\n");
+}
+
+test "the page offsets of a destination: in a heading, a quote, a list item, a later line, after a comment, past CRLF lines, bracketed" {
+    const page = "# T [h](a.md)\r\n\r\n> x\n> y [q](b\\_c.md)\n\n- i\n  j <!-- c --> [l](<d e.md>)\n\n[r]: ../f.md \"t\"\n<https://x.org/y> www.z.org\n";
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try scan.read(a, page);
+    const want = [_][]const u8{ "a.md", "b\\_c.md", "d e.md", "../f.md", "https://x.org/y", "www.z.org" };
+    try t.expectEqual(want.len, got.links.len);
+    for (got.links, want) |l, w| try t.expectEqualStrings(w, page[l.at..l.end]);
+    try t.expectEqual(@as(usize, 8), got.links[0].at);
+    try t.expectEqual(@as(u32, 4), got.links[1].line);
 }

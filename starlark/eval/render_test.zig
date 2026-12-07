@@ -19,7 +19,7 @@ test "an error points at the innermost expression that failed, in the file it is
 
 test "an error inside a call points into the function, not at the call" {
     try kit.expectRendered("def f():\n    return {}[1]\nf()",
-        \\error: Key `1` was not found
+        \\error: key 1 not in dict
         \\ --> main.star:2:12
         \\  |
         \\2 |     return {}[1]

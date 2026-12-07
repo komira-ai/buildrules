@@ -14,8 +14,8 @@ test "an error in a statement's condition, target or operand stops the statement
     try kit.expectError("x = 1 if 1 // 0 else 2", zero);
     try kit.expectError("x = [1]\nx[1 // 0] = 2", zero);
     try kit.expectError("x = (1,)\nx[0] = 2", "Operation `[]=` not supported on type `tuple`");
-    try kit.expectError("d = {}\nd[\"k\"] += 1", "Key `\"k\"` was not found");
-    try kit.expectError("x = [\"a\"]\nx[0] += 1", "Operation `+` not supported for types `string` and `int`");
+    try kit.expectError("d = {}\nd[\"k\"] += 1", "key \"k\" not in dict");
+    try kit.expectError("x = [\"a\"]\nx[0] += 1", "unknown binary op: string + int");
     try kit.expectError("x = [1]\nx[0] += 1 // 0", zero);
     try kit.expectError("x = (1,)\nx[0] += 1", "Operation `[]=` not supported on type `tuple`");
     try kit.expectError("s = struct(a = 1)\ns.b += 1", "Object of type `struct` has no attribute `b`");
@@ -35,11 +35,11 @@ test "an error in a part of an expression stops the expression" {
     try kit.expectError("def f():\n    s = f\"{y}\"\n    y = 1\nf()", "local variable y referenced before assignment");
     try kit.expectError("{1: 1 // 0 for x in [1]}", zero);
     try kit.expectError("{1 // 0: 1 for x in [1]}", zero);
-    try kit.expectError("range(3)[5]", "Index `5` is out of bound");
-    try kit.expectError("\"a\"[5]", "Index `5` is out of bound");
+    try kit.expectError("range(3)[5]", "range index 5 out of range [-3:2]");
+    try kit.expectError("\"a\"[5]", "string index 5 out of range [-1:0]");
     try kit.expectError("[x for x in [1] if 1 // 0]", zero);
     try kit.expectError("[] in set()", "unhashable type: list");
-    try kit.expectError("\"%d\" % 1e400", "cannot convert float +inf to integer");
+    try kit.expectError("\"%d\" % 1e400", "cannot convert float infinity to integer");
 }
 
 test "a function's frame, and a module's globals, are frozen with the slots no code assigned" {
@@ -68,13 +68,14 @@ test "a function's frame, and a module's globals, are frozen with the slots no c
 
 test "a builtin or a method called with the wrong arguments says so" {
     try kit.expectError("chr()", "chr: missing argument");
-    try kit.expectError("str()", "str: missing argument");
-    try kit.expectError("type()", "type: missing argument");
+    try kit.expectError("str()", "str: missing argument for a");
+    try kit.expectError("type()", "type: missing argument for a");
     try kit.expectError("\"a\".elems(1)", "elems: got 1 arguments, want at most 0");
     try kit.expectError("\"a\".upper(1)", "upper: got 1 arguments, want at most 0");
-    try kit.expectError("[].extend()", "extend: missing argument");
-    try kit.expectError("int(1e400)", "int: cannot convert +inf to integer");
-    for ([_][]const u8{ "bool", "float", "int", "list", "set", "tuple" }) |name| {
+    try kit.expectError("[].extend()", "extend: missing argument for other");
+    try kit.expectError("int(1e400)", "int: cannot convert float infinity to integer");
+    try kit.expectError("int('1', 2, 3)", "int: got 3 arguments, want at most 2");
+    for ([_][]const u8{ "bool", "float", "list", "set", "tuple" }) |name| {
         const src = try std.fmt.allocPrint(std.testing.allocator, "{s}(1, 2)", .{name});
         defer std.testing.allocator.free(src);
         const want = try std.fmt.allocPrint(std.testing.allocator, "{s}: got 2 arguments, want at most 1", .{name});
@@ -183,10 +184,10 @@ test "an error in the object of an element or field target stops the assignment 
 }
 
 test "a unary operator on a value it does not apply to, and a comprehension's element that fails, stop the expression" {
-    try kit.expectError("-\"a\"", "Operation `-` not supported on type `string`");
-    try kit.expectError("+\"a\"", "Operation `+` not supported on type `string`");
-    try kit.expectError("~\"a\"", "Operation `~` not supported on type `string`");
-    try kit.expectError("+[]", "Operation `+` not supported on type `list`");
+    try kit.expectError("-\"a\"", "unknown unary op: - string");
+    try kit.expectError("+\"a\"", "unknown unary op: + string");
+    try kit.expectError("~\"a\"", "unknown unary op: ~ string");
+    try kit.expectError("+[]", "unknown unary op: + list");
     try kit.expectError("[1 // 0 for x in [1]]", zero);
     try kit.expectError("[x for x in [1, 0] if 1 // x]", zero);
 }
@@ -208,9 +209,9 @@ test "resolution refuses a name that is nowhere in an assignment's value, a targ
 }
 
 test "a unary operator on a bool, a float's ~, and big integers" {
-    try kit.expectError("-True", "Operation `-` not supported on type `bool`");
-    try kit.expectError("+True", "Operation `+` not supported on type `bool`");
-    try kit.expectError("~1.5", "Operation `~` not supported on type `float`");
+    try kit.expectError("-True", "unknown unary op: - bool");
+    try kit.expectError("+True", "unknown unary op: + bool");
+    try kit.expectError("~1.5", "unknown unary op: ~ float");
     try kit.expectRuns(
         \\big = 1 << 70
         \\assert_eq(+big, big)
