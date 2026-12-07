@@ -35,6 +35,7 @@ group(name = "rust_default", deps = _RUST + [
     "//rules/rust/tests:cargo_graphs_platforms",
     "//rules/rust/tests:cargo_graphs_shape",
     "//rules/rust/tests:cargo_shape_tree",
+    "//rules/rust/tests:sync_patch_new_member",
     "//rules/rust/tests:sync_patch_roundtrip",
     "//examples/zig:hello_zig",
     "//examples/zig:hello_unit",
@@ -640,6 +641,7 @@ group(name = "gitcrates", deps = [
     "gitcrates//:sync_patch",
     # units.json, made in the build from Cargo.lock and the manifests, holds the same unit ids and bodies and the same roots as the committed table.
     "gitcrates//:units_check",
+    "gitcrates//:new_member_patch",
     "gitcrates//:stale_patch",
     "gitcrates//:debug",
     "gitcrates//:release",
@@ -1147,6 +1149,8 @@ _PACKAGES = [
     "docs_consumer//platforms:scrub_files",
     "gitcrates//:scrub_files",
     "gitcrates//crates/gdemo:scrub_files",
+    "gitcrates//crates/glocked:scrub_files",
+    "gitcrates//crates/gunlocked:scrub_files",
     "rootcell//:scrub_files",
 ]
 

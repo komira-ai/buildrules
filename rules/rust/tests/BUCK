@@ -569,4 +569,33 @@ zig_test(
     visibility = ["PUBLIC"],
 )
 
+# The sync of a workspace that gained a member the table does not list yet, end to end on the farm (sync_patch_new_member_test.zig): examples/gitcrates
+# with crates/glocked added to its members and to Cargo.lock (its one dependency is one the lock pins), its generated files as they are
+# (gitcrates//:new_member_patch); and with crates/gunlocked added to its members, which brings a crate Cargo.lock does not pin
+# (gitcrates//:new_member_unlocked_patch, whose sync the test runs from its `[workspace]` and `[sources]`). The first is staged from the
+# member's package and its patch adds the member to the table; the second is refused naming the crate.
+zig_test(
+    name = "sync_patch_new_member",
+    exec_compatible_with = LINUX_X86_64,
+    src = "sync_patch_new_member_test.zig",
+    deps = ["//rules/rust:sync_patch_lib"],
+    data = {
+        "glocked": "gitcrates//crates/glocked:sources",
+        "locked": "gitcrates//:new_member_patch",
+        "locked_sources": "gitcrates//:new_member_patch[sources]",
+        "locked_stale": "gitcrates//:new_member_patch[workspace]",
+        "unlocked_sources": "gitcrates//:new_member_unlocked_patch[sources]",
+        "unlocked_stale": "gitcrates//:new_member_unlocked_patch[workspace]",
+    },
+    exec_tools = {
+        "BR_BUILDRULES": "buildrules//cli:buildrules",
+        "BR_CARGO": "toolchains//:cargo_1_95_0",
+        "BR_PINS": "//rules/rust:pins.bzl",
+        "BR_SYNC_PATCH": "//rules/rust:sync_patch",
+        "BR_SYSROOT": "toolchains//:sysroot_1_95_0",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
 scrub_files()

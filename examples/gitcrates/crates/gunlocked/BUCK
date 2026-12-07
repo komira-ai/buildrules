@@ -1,0 +1,10 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("//:buildrules.bzl", "cargo_package")
+
+# A member a pull request adds together with a crates.io crate (fnv) that Cargo.lock does not pin: the table does not list it, and the
+# workspace's Cargo.toml does not either. The pull request is gitcrates//:new_member_unlocked_patch (stale/new_member_unlocked/), whose sync
+# on the farm is refused naming the crate (it needs a network); rules/rust/tests:sync_patch_new_member runs it. Its steps fail naming why
+# when built (cargo.bzl).
+cargo_package(path = ".")
+
+scrub_files()

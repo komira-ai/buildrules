@@ -619,7 +619,7 @@ def cargo_workspace(path = ".", table = None, members = None):
     hashes.append(table["CARGO_LOCK_SHA256"])
     names.append(_join(ws, "Cargo.lock"))
     _check(name = "check", files = files, hashes = hashes, names = names, note = stale_note("//" + ws + ":sync_patch"), visibility = ["PUBLIC"])
-    _sync_patch(path, ws, table)
+    cargo_sync_patch("sync_patch", table, path)
     if members != None:
         cargo_units_targets(ws, lambda f: _join(path, f) if path not in ("", ".") else f, members, table["RUSTC"])
     here = native.package_name()
@@ -655,32 +655,39 @@ def cargo_workspace(path = ".", table = None, members = None):
 
 # ---- :sync_patch -----------------------------------------------------------------
 
-def _sync_patch(path, ws, table):
-    """`:sync_patch`: `cargo_sync(patch = True)` (sync.bzl) of this workspace, its inputs found without the table's help where the table
-    may be the stale thing: the root's files by name (and the optional ones by glob), each member's `:sources` and the generated
-    third-party package's `:files`. A member the table does not list yet is not staged (its package cannot load until the table has it),
-    and cargo names it. `toolchains/rust_pins.bzl` is the root's own file when the root package holds it (a repository whose toolchains/
-    has no BUCK file, such as this repository's examples); otherwise the `toolchains` cell's export of it (rust_toolchains, toolchain.bzl)."""
+def cargo_sync_patch(name, table, path = ".", named = {}):
+    """`:sync_patch` (cargo_workspace declares it under that name): `cargo_sync(patch = True)` (sync.bzl) of the workspace whose root is
+    `path` under this package, its inputs found without the table's help where the table may be the stale thing: the root's files by name
+    (and the optional ones by glob), each member's `:sources` and the generated third-party package's `:files`. A member the table does not
+    list yet is not staged (its package cannot load until the table has it), and cargo names it. `toolchains/rust_pins.bzl` is the root's
+    own file when the root package holds it (a repository whose toolchains/ has no BUCK file, such as this repository's examples);
+    otherwise the `toolchains` cell's export of it (rust_toolchains, toolchain.bzl).
+
+    `named` (workspace path -> file) puts a file at a path that is not its own, over what is staged there: the edited files of a test's
+    stale workspace (examples/gitcrates)."""
+    ws = _join(native.package_name(), path) if path not in ("", ".") else native.package_name()
+
     def here(f):
         return _join(path, f) if path not in ("", ".") else f
 
     srcs = [here(f) for f in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "BUCK", "buildrules.bzl", "buildrules.lock.bzl"]]
     srcs += native.glob([here(f) for f in ["clippy.toml", "buildrules-pins.toml", "toolchains/**"]])
-    named = {}
+    files = {}
     if not native.glob([here("toolchains/rust_pins.bzl")]):
-        named["toolchains/rust_pins.bzl"] = "toolchains//:rust_pins.bzl"
+        files["toolchains/rust_pins.bzl"] = "toolchains//:rust_pins.bzl"
+    files.update(named)
     rows = table["PACKAGES"]
     # A member at the workspace root is this package: its files are staged from here (a directory at the root would hold the root's own files).
     members = [n for n in sorted(rows) if rows[n]["path"] not in ("", ".")]
     if len(members) != len(rows):
         srcs += native.glob([here("**")], exclude = [here("target/**"), here("buck-out/**")])
     cargo_sync(
-        name = "sync_patch",
+        name = name,
         patch = True,
         rustc = table["RUSTC"],
         root = ws,
         srcs = srcs,
-        named = named,
+        named = files,
         deps = ["//" + _join(ws, rows[n]["path"]) + ":sources" for n in members] + ["//" + _join(ws, "third_party/buildrules") + ":files"],
         visibility = ["PUBLIC"],
     )

@@ -1,0 +1,10 @@
+# A member a pull request adds (gitcrates//:new_member_patch): its one dependency is the git package gdemo already takes, which Cargo.lock
+# pins, so the sync on the farm adds it to the table with no network.
+[package]
+name = "glocked"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+thiserror.workspace = true
