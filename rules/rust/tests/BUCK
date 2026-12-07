@@ -451,6 +451,20 @@ zig_test(
     visibility = ["PUBLIC"],
 )
 
+# `buildrules rust-project develop` over each example workspace's units.json (its `:units`, which `:rust_analyzer_inputs` carries) held equal, byte
+# for byte, to develop over the committed table, with the same inputs and paths (rust_project_units_test.zig, docs/design/cargo-units.md section 5,
+# task 9). `<cell>//:sync[workspace]` is the copy of the workspace that holds the table.
+zig_test(
+    name = "rust_project_units",
+    exec_compatible_with = LINUX_X86_64,
+    src = "rust_project_units_test.zig",
+    data = {cell + "/workspace": cell + "//:sync[workspace]" for cell in _GRAPH_CELLS},
+    env_tools = {cell.upper() + "_INPUTS": cell + "//:rust_analyzer_inputs" for cell in _GRAPH_CELLS},
+    exec_tools = {"BUILDRULES": "buildrules//cli:buildrules"},
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
 # The graph targets of `cargo_workspace(members = ...)` (units.bzl, `graph_names`): one per member and verb, named after the last component of the
 # member's directory. A glob is refused (a target per member is declared when the build file is read), and so are two members whose
 # directories end in the same name, naming both.

@@ -22,8 +22,9 @@ load("//:buildrules.bzl", "CARGO", "cargo_workspace")
 # (rules/rust/units.bzl): `:cargo_shape`, what `cargo --unit-graph` reads of the workspace (rules/rust/tests:cargo_shape_tree holds it against the
 # tree); `:cargo_sources`, the packages Cargo.lock pins and the commits' archives, downloaded by hash; `:graph_gdemo_<verb>`, cargo's unit graph
 # for build, test and release, made on the farm with no network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole
-# tree); `:units`, units.json from them; and `:units_check`, units.json held to the committed table by unit id. Nothing builds from them yet:
-# gdemo's targets read the committed table.
+# tree); `:units`, units.json from them; and `:units_check`, units.json held to the committed table by unit id. `:rust_analyzer_inputs`
+# carries units.json, which `buildrules rust-project develop` reads in place of the table (rules/rust/tests:rust_project_units holds the two
+# equal); gdemo's targets read the committed table.
 cargo_workspace(path = ".", members = ["crates/gdemo"])
 
 [

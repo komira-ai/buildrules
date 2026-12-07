@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The links of a SKILL.md body, and where a link may point inside a bundle.
 //!
-//! `find` reads the body line by line. It skips fenced code (a line of three or more backticks or tildes, up to three spaces in, to a
+//! `find` reads the body line by line, each ending at `\n` or `\r\n`. It skips fenced code (a line of three or more backticks or tildes, up to three spaces in, to a
 //! closing fence of the same character at least as long, or to the end) and code spans (a run of backticks to the next run of the same
 //! length on the line). It finds each inline link and image, `[text](dest)` and `![alt](dest)`, with the destination written plain (to
 //! the first space, or the `)` that balances the `(`) or in `<...>`, and each link reference definition, a line `[label]: dest` up to three
@@ -25,7 +25,9 @@ pub fn find(alloc: Allocator, body: []const u8, first: u32) Allocator.Error![]Li
     var n = first;
     // The fence a code block was opened with: its character and length.
     var fence: ?struct { c: u8, len: usize } = null;
-    while (lines.next()) |line| : (n += 1) {
+    while (lines.next()) |raw| : (n += 1) {
+        // A line ends at `\n` or `\r\n`: the `\r` is no part of a destination or of a closing fence.
+        const line = std.mem.trimRight(u8, raw, "\r");
         const lead = leadingSpaces(line);
         const rest = line[lead..];
         const run = if (lead <= 3 and rest.len > 0 and (rest[0] == '`' or rest[0] == '~')) runOf(rest, rest[0]) else 0;

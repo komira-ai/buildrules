@@ -55,7 +55,8 @@ depends on the same-named target of every member listed in the table.
 
 It also declares `:rust_analyzer_inputs` (`rules/rust/rust_analyzer.bzl`): what rust-analyzer needs that only a build makes, as one
 directory. `index.json` (`"version": 1`, the table's `rustc`, the unit ids that `rust-project.json` has a row for, and where each part
-is, and each member's directories outside its package that its `extra_srcs` name), `sysroot/` (the pinned sysroot: `bin/rustc`, `lib/`,
+is, and each member's directories outside its package that its `extra_srcs` name), `units.json` (the workspace's `:units`, only when
+`cargo_workspace` is given `members`; `index.json`'s `units_json` then names it), `sysroot/` (the pinned sysroot: `bin/rustc`, `lib/`,
 and `libexec/rust-analyzer-proc-macro-srv`, the proc-macro server of the compiler that built the proc-macros; with the pinned `rust_analyzer`
 component's binary as `bin/rust-analyzer`, beside the libraries it loads), `rust-src/library/` (the pinned `rust_src` component, section 6),
 `crates/<name>-<version>/` (each registry crate's sources, patched as its units compile them), `build/<unit>/` (each build-script run:
@@ -481,8 +482,10 @@ On the build side the same staleness is red too: `:check` (the validation on `:t
 table. Two layers on purpose: `check` is the cheap pull-request gate, `:check` is what makes a stale
 table impossible to build.
 
-`rust-project develop` writes one crate per unit `index.json` names that rustc compiles (a build-script run is not a crate; the
-script it runs is), each with its table dependencies by extern name (not a run, not a binary of the package), the unit's cfgs plus
+`rust-project develop` reads the units from the inputs' `units.json` when `index.json` names one (with its `overrides`; neither the table
+nor `third_party/buildrules/overrides.json` is read), and from the table otherwise. It writes one crate per unit that rustc compiles (a
+build-script run is not a crate; the script it runs is) of those `index.json` names, or, over `units.json`, of those the members' build and
+test roots reach without entering a registry or git crate's build-script run, each with its dependencies by extern name (not a run, not a binary of the package), the unit's cfgs plus
 `debug_assertions` from its profile, `test` for a test unit, an override's `cfgs` for a registry crate, cargo's package variables,
 and, from the run it is compiled with, `OUT_DIR`, the run's `--cfg` values and `rustc_env` variables (the run's `{OUT_DIR}` and
 `{MANIFEST_DIR}` tokens made paths); the crate's directory, its `OUT_DIR` and, for a member, the directories of its `extra_srcs` are its
@@ -490,8 +493,9 @@ source directories. A field the table leaves out gets cargo's default (no versio
 object; a member names its `:flycheck` as its build label, and the file's one runnable, the check on save, is this program's
 `rust-project check --dir <root> --buck2 <buck2> {label}`. The standard library is described in the file (`sysroot_project`: `core`,
 `alloc`, `std`, `proc_macro`, `test`, and `std_detect` when the sources have it), so rust-analyzer runs no cargo to find it. Paths are
-absolute. It refuses, naming the unit or file, inputs made for another `rustc` or another index version, and inputs that lack a run,
-a proc-macro or a registry crate's sources the table needs (a registry run an override drops is not needed). It empties
+absolute. It refuses, naming the unit or file, inputs made for another `rustc` or another index version, a `units.json` of another
+`schema` or whose members' roots name a unit it does not have, and inputs that lack a run,
+a proc-macro or a registry crate's sources the units need (a registry run an override drops is not needed). It empties
 `buck-out/buildrules/ra` before the build, so after a failed build the inputs are gone until `develop` succeeds. `rust-project check`
 prints each diagnostic, one JSON object per line, with every relative `file_name` made absolute against `buck2 root --kind project`;
 it exits 1 when the build fails or its output cannot be read (no project root from buck2, a line that is not JSON), never for a

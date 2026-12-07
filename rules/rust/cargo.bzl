@@ -624,8 +624,9 @@ def cargo_workspace(path = ".", table = None, members = None):
     `members`: the entries of Cargo.toml's [workspace] members, each a member's directory. Given, the package also has the targets that make
     the units in the build (units.bzl): `:cargo_shape`, `:cargo_sources`, `:graph_<member>_<verb>` and `:units`, which refuses members that
     are not Cargo.toml's; and, when the root has the table, `:units_check`, red unless units.json has the table's unit ids and bodies and its
-    roots per member and verb, naming each difference. Nothing builds from them yet; the members' targets still read the table. `:sync_patch`
-    stages these members instead of the table's, so the sync on the farm adds a member the table does not list yet (`cargo_sync_patch`).
+    roots per member and verb, naming each difference. `:rust_analyzer_inputs` then carries `:units`, which `buildrules rust-project develop`
+    reads in place of the table; the members' targets still read the table. `:sync_patch` stages these members instead of the table's, so
+    the sync on the farm adds a member the table does not list yet (`cargo_sync_patch`).
     """
     if table == None:
         fail("cargo_workspace: `table` is required")
@@ -656,6 +657,7 @@ def cargo_workspace(path = ".", table = None, members = None):
         table = table,
         label_of = lambda uid: _label(uid, table["UNITS"], ws, third_party, here),
         check = ":check",
+        units_json = ":units" if members != None else None,
     )
 
     # :rustfmt_config: the workspace root's rustfmt config, which a member's `:fmt` reads unless it has its own (fmt.bzl); refused when a directory between

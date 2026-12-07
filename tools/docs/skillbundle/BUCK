@@ -1,7 +1,17 @@
-# tools/docs/skillbundle: the docs tool of the skill bundle (tools/docs/README.md). So far its verb `validate`, which holds a bundle
-# directory and its tarball to the Agent Skills specification and to the design's rules (src/validate.zig), with a refusal code for each
-# rule (src/code.zig) and a fixture for each code (testdata/validate/refused/<code>/). The report is docblocks' (the module docs_report).
-# Zig, built and tested as build actions on linux x86_64; the tarballs the tests read are written by the tests (src/kit_test.zig).
+# tools/docs/skillbundle: the docs tool of the skill bundle (tools/docs/README.md), with two verbs.
+#
+# `assemble` reads docs.toml and the hand-written text page of its `[skill]` with docblocks' reader (//tools/docs/docblocks:docblocks_lib),
+# copies the pages and example files the page links and the reference pages `include` names, rewrites each link to its place in the
+# bundle and writes SKILL.md with its front matter and `## Reference` list (src/assemble.zig, src/text.zig), then the tree and a
+# byte-deterministic tarball of it (src/tar.zig) under --out, and the refusal report (src/cli_assemble.zig). The bundle is an output
+# only: nothing is written into the repository.
+#
+# `validate` holds a bundle directory and its tarball to the Agent Skills specification and to the design's rules (src/validate.zig), with
+# a refusal code for each rule (src/code.zig) and a fixture for each code (testdata/validate/refused/<code>/). What `assemble` writes is
+# what `validate` takes: the tests of the one run the other.
+#
+# Both write docblocks' report (report.zig, through the same module). Zig, built and tested as build actions on linux x86_64; the tarballs
+# the validate tests read are written by the tests (src/kit_test.zig). Not in a release yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
@@ -10,19 +20,28 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
+    "src/assemble.zig",
     "src/cli.zig",
+    "src/cli_assemble.zig",
     "src/code.zig",
     "src/frontmatter.zig",
     "src/links.zig",
+    "src/tar.zig",
     "src/tarball.zig",
+    "src/text.zig",
     "src/tree.zig",
     "src/validate.zig",
 ]
 
-# What the tests share: the tarball writer, the gzip of stored blocks and the allocation sweep.
+# What the tests share: the tarball writer, the gzip of stored blocks and the allocation sweeps (`everyAllocationFails`, and
+# `everyGrowthFails`, which also makes each growth of a list an allocation of its own).
 _KIT = ["src/kit_test.zig"]
 
-_REPORT = "//tools/docs/docblocks:docs_report"
+_LIB = "//tools/docs/docblocks:docblocks_lib"
+
+# The fixture repository of the design's worked example 3 and the tree `assemble` must give, written by hand
+# (testdata/assemble/tierstore), as `assemble/` of BUILDRULES_TEST_WORK.
+_DATA = {"assemble": "testdata/assemble"}
 
 # codes_are_kebab_case_and_in_byte_order.
 zig_test(
@@ -62,6 +81,27 @@ zig_test(
     zig = _ZIG,
 )
 
+# The YAML of a front matter value (plain, quoted, or none for a control character no escape writes), each value read back as itself by
+# validate's front matter reader; a path as a link destination, the text of a link, and the title and first sentence of a page, each with
+# its boundaries; and each growth of a list failing, whichever append it falls on (the kit's `everyGrowthFails`).
+zig_test(
+    name = "text_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/text_test.zig",
+    imports = ["src/frontmatter.zig", "src/text.zig", "src/tree.zig"] + _KIT,
+    zig = _ZIG,
+)
+
+# The exact bytes of a ustar header, the split of a long path, the refusals, the gzip member read back by validate's reader (and held to
+# what two builds must agree on).
+zig_test(
+    name = "tar_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/tar_test.zig",
+    imports = ["src/tar.zig", "src/tarball.zig", "src/tree.zig"],
+    zig = _ZIG,
+)
+
 # tree_sorted_whatever_the_order_made, tree_refuses_a_symbolic_link_and_a_file_too_large, and every allocation failing.
 zig_test(
     name = "tree_unit",
@@ -81,6 +121,20 @@ zig_test(
     zig = _ZIG,
 )
 
+# golden_bundle_for_tierstore_example, tarball_equal_bytes_two_builds, links_rewritten_both_kinds, include_cli_without_api_cli_fails,
+# link_outside_roots_fails, two_examples_same_basename_fails, assembled_bundles_pass_validate, and each other refusal (a path that is not
+# UTF-8 among them), each run that stops, `include` of pages and API pages, the Reference list, and every allocation failing, each growth
+# of a list included.
+zig_test(
+    name = "assemble_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/assemble_test.zig",
+    imports = _SRCS,
+    deps = [_LIB],
+    data = _DATA,
+    zig = _ZIG,
+)
+
 # validate_every_code_has_a_fixture, validate_fixtures_refuse_as_expect_json (testdata/validate/refused/<code>/<case>/: a bundle with
 # one defect and expect.json written by hand), accepted_bundles_give_no_refusal (testdata/validate/accepted/),
 # limits_hold_at_the_value_and_refuse_one_past, skill_md_checks_together, tarball_that_is_not_one, inputs_that_cannot_be_read, and every
@@ -90,29 +144,45 @@ zig_test(
     exec_compatible_with = LINUX_X86_64,
     src = "src/validate_test.zig",
     imports = _SRCS + _KIT,
-    deps = [_REPORT],
+    deps = [_LIB],
     data = {"validate": "testdata/validate"},
     zig = _ZIG,
 )
 
-# flags_refused_exit_2, validate_clean_exit_0_refused_exit_1, unreadable_input_and_unwritable_report_exit_2_and_write_nothing,
+# flags_refused_exit_2 (both verbs' usage), validate_clean_exit_0_refused_exit_1, unreadable_input_and_unwritable_report_exit_2_and_write_nothing,
 # a_report_that_cannot_be_rendered_exit_2, and every allocation failing.
 zig_test(
     name = "cli_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/cli_test.zig",
     imports = _SRCS + _KIT,
-    deps = [_REPORT],
+    deps = [_LIB],
+    zig = _ZIG,
+)
+
+# The flag grammar of `assemble` and each refusal of it, the report and the bundle written (and taken by `validate`), a refused run
+# writing no bundle, the exits 2, and files that cannot be written.
+zig_test(
+    name = "cli_assemble_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_assemble_test.zig",
+    imports = _SRCS,
+    deps = [_LIB],
+    data = _DATA,
     zig = _ZIG,
 )
 
 _UNIT_TESTS = [
+    ":assemble_unit",
+    ":cli_assemble_unit",
     ":cli_unit",
     ":code_unit",
     ":frontmatter_unit",
     ":kit_unit",
     ":links_unit",
+    ":tar_unit",
     ":tarball_unit",
+    ":text_unit",
     ":tree_unit",
     ":validate_unit",
 ]
@@ -122,20 +192,22 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "src/main.zig",
     imports = _SRCS,
-    deps = [_REPORT],
+    deps = [_LIB],
     zig = _ZIG,
     unit_tests = _UNIT_TESTS + ["buildrules//rules/pins:zig_next_version"],
     visibility = ["PUBLIC"],
 )
 
-# The built program end to end: validate_end_to_end (a clean bundle exits 0 with the empty report, a refused one 1 with its lines, an
-# unknown flag 2).
+# The built program end to end: assemble_end_to_end (the fixture's tree and tarball, which `validate` then takes), refused_end_to_end
+# (exit 1 and its report), validate_end_to_end (a clean bundle exits 0 with the empty report, a refused one 1 with its lines), and bad
+# usage exit 2.
 zig_test(
     name = "skillbundle_driver",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main_test.zig",
     imports = ["src/tree.zig"] + _KIT,
     exec_tools = {"SKILLBUNDLE": ":skillbundle"},
+    data = _DATA,
     zig = _ZIG,
     visibility = ["//ci:"],
 )
