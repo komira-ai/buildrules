@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+//! protomcp: the entry point. It hands the arguments, stdin, stdout and stderr to cli.zig and exits with the status that returns;
+//! nothing else, so every behaviour is in cli.zig and server.zig, where the unit tests reach it. main_test.zig runs this program end
+//! to end. A failure of its own (memory, or stdin or stdout failing) is exit 2, never 1, which means a refused catalog. The version
+//! its `serverInfo` names is buildrules' own (the module `buildrules_version`, cli/version.bzl): protomcp ships with buildrules.
+
+const std = @import("std");
+const cli = @import("cli.zig");
+const version = @import("buildrules_version");
+
+pub fn main() u8 {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const raw = std.process.argsAlloc(a) catch return 2;
+    const argv = a.alloc([]const u8, raw.len) catch return 2;
+    for (raw, argv) |r, *x| x.* = r;
+    const in_buf = a.alloc(u8, cli.max_line_bytes) catch return 2;
+    var out_buf: [4096]u8 = undefined;
+    var log_buf: [4096]u8 = undefined;
+    var in = std.fs.File.stdin().reader(in_buf);
+    var out = std.fs.File.stdout().writer(&out_buf);
+    var log = std.fs.File.stderr().writer(&log_buf);
+    return cli.run(std.heap.page_allocator, std.fs.cwd(), argv, version.release, &in.interface, &out.interface, &log.interface) catch 2;
+}

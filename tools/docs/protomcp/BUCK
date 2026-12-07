@@ -1,0 +1,87 @@
+# tools/docs/protomcp: the MCP server of a catalog (tools/docs/README.md, "protomcp"). JSON-RPC lines (src/rpc.zig), the catalog
+# `protodoc catalog` writes, read and checked whole (src/catalog.zig), the check of a call's arguments against its input schema
+# (src/args.zig), both protocol eras chosen for each line (src/server.zig), and the flags and the stdio loop (src/cli.zig). Zig, built and
+# tested as build actions on linux x86_64. The catalogs and the session files of the tests are written by hand (src/testdata).
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_SRCS = [
+    "src/args.zig",
+    "src/catalog.zig",
+    "src/cli.zig",
+    "src/rpc.zig",
+    "src/server.zig",
+]
+
+# What the server and session tests share (src/kit_test.zig), and the hand-written catalogs and session files they embed.
+_TEST_KIT = ["src/kit_test.zig"]
+
+_TEST_DATA = glob(["src/testdata/**/*.json", "src/testdata/**/*.session"])
+
+# One test target per file: name -> test file. Each file's header says what its tests prove.
+_TESTS = {
+    "args_unit": "src/args_test.zig",
+    "catalog_unit": "src/catalog_test.zig",
+    "cli_unit": "src/cli_test.zig",
+    "kit_unit": "src/kit_test.zig",
+    "rpc_unit": "src/rpc_test.zig",
+    "server_unit": "src/server_test.zig",
+    "sessions": "src/session_test.zig",
+}
+
+[
+    zig_test(
+        name = name,
+        exec_compatible_with = LINUX_X86_64,
+        src = src,
+        imports = _SRCS + [f for f in _TEST_KIT if f != src] + _TEST_DATA,
+        zig = _ZIG,
+    )
+    for name, src in _TESTS.items()
+]
+
+# Every test file in one program (src/all_test.zig says why): the coverage is measured on it.
+zig_test(
+    name = "all_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/all_test.zig",
+    imports = _SRCS + [f for f in _TESTS.values()] + _TEST_DATA,
+    zig = _ZIG,
+)
+
+# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to: the library's own sources, not the test kit.
+# src/main.zig is left out: it only hands the arguments and the standard streams to src/cli.zig, and :protomcp_driver runs it.
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = ["tools/docs/protomcp/" + f for f in _SRCS],
+)
+
+# The program: `protomcp serve` (src/cli.zig). Built behind every unit test. Its serverInfo version is buildrules' own (//cli:buildrules_version).
+zig_exe(
+    name = "protomcp_cli",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    deps = ["//cli:buildrules_version"],
+    zig = _ZIG,
+    unit_tests = [":" + name for name in _TESTS] + [":all_unit", "buildrules//rules/pins:zig_next_version"],
+    visibility = ["PUBLIC"],
+)
+
+# The built program end to end: a session on its stdin answered on its stdout with its log on stderr and exit 0, a catalog of another
+# schema refused with exit 1, and exit 2 for an unknown flag.
+zig_test(
+    name = "protomcp_driver",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main_test.zig",
+    imports = _SRCS + _TEST_KIT + _TEST_DATA,
+    exec_tools = {"PROTOMCP": ":protomcp_cli"},
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+scrub_files()
