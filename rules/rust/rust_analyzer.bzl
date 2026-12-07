@@ -4,14 +4,17 @@ rust-analyzer reads a workspace's sources itself; what it cannot make without a 
 (2) what build scripts write (OUT_DIR, and the `--cfg` and `rustc-env` they print), (3) proc-macros compiled to shared objects
 it can load, and (4) the standard library: a sysroot whose proc-macro server is the release that compiled those shared objects,
 and its sources. This target builds all of them on the farm and gathers them into one directory; `buildrules rust-project develop`
-(cli/src/rust_project.zig) builds it, downloads the directory and writes rust-project.json from the generated table and the
-directory's `index.json`. Nothing reads a host rustc, cargo or rust-analyzer: the three come from the pinned toolchain
+(cli/src/rust_project.zig) builds it, downloads the directory and writes rust-project.json from the directory's `index.json` and the
+units: the directory's `units.json` when the workspace makes one in the build (`cargo_workspace(members = [...])`, its `:units`), the
+generated table otherwise. Nothing reads a host rustc, cargo or rust-analyzer: the three come from the pinned toolchain
 (rules/rust/pins.bzl, `rust_src` and `rust_analyzer` of the version row).
 
 The directory, relative to its root:
 
     index.json                      what is where (below), the unit ids rust-project.json has a row for, and each member's
                                     directories outside its package that its sources read (`extra_srcs`)
+    units.json                      the workspace's `:units` (rules/rust/units.bzl), only when it has one; index.json's `units_json`
+                                    names it, and `develop` then reads the units and walks the rows from it, not from the table
     sysroot/                        the pinned sysroot: bin/rustc, lib/, libexec/rust-analyzer-proc-macro-srv, and the pinned
                                     rust-analyzer as bin/rust-analyzer (it loads rustc's libraries from ../lib)
     rust-src/library/               the pinned standard library sources (rust-src)
@@ -96,6 +99,10 @@ def _impl(ctx):
             dirs[p.rsplit("/", 1)[0] if "/" in p else "."] = True
         index["extra_dirs"][pkg] = sorted(dirs)
 
+    if ctx.attrs.units_json:
+        files["units.json"] = ctx.attrs.units_json[DefaultInfo].default_outputs[0]
+        index["units_json"] = "units.json"
+
     files["index.json"] = ctx.actions.write_json("index.json", index, pretty = True)
     out = ctx.actions.copied_dir(ctx.label.name, files)
     info = [DefaultInfo(default_output = out)]
@@ -121,6 +128,8 @@ _rust_analyzer_inputs = rule(
         "rustc": attrs.string(),
         "sysroot": attrs.dep(),
         "units": attrs.list(attrs.string()),
+        # The workspace's `:units`, whose units.json the directory holds for `develop` to read in place of the table.
+        "units_json": attrs.option(attrs.dep(), default = None),
     },
 )
 
@@ -152,11 +161,11 @@ def _refuse_impl(ctx):
 # Fails when built by name, and is skipped by a wildcard: it requires a constraint no platform has (as cargo.bzl's `:coverage`).
 _refuse = rule(impl = _refuse_impl, attrs = {"why": attrs.string()})
 
-def rust_analyzer_inputs(name, table, label_of, check):
+def rust_analyzer_inputs(name, table, label_of, check, units_json = None):
     """Declares `name` from the table (cargo_workspace calls this).
 
     Args:
-        label_of: unit id -> label (cargo.bzl `_label`); check: the `:check` target.
+        label_of: unit id -> label (cargo.bzl `_label`); check: the `:check` target; units_json: the workspace's `:units`, when it has one.
     """
     v = table["RUSTC"]
     row = RUST_VERSIONS.get(v, {})
@@ -196,5 +205,6 @@ def rust_analyzer_inputs(name, table, label_of, check):
         rustc = table["RUSTC"],
         sysroot = from_pins.format("sysroot"),
         units = rows,
+        units_json = units_json,
         visibility = ["PUBLIC"],
     )
