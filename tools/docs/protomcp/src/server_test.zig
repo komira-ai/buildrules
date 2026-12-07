@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! server.zig: write tools without and with --allow-writes, unknown and hidden tools, arguments that do not fit, the era chosen for
 //! each line, no request or notification ever written, and each other answer of the two eras (initialize's negotiation, ping, the
-//! modern era's -32022 and -32602, unknown methods, cursors, params of the wrong shape), each by its exact line.
+//! modern era's -32022 and -32602, unknown methods, cursors, params of the wrong shape), each by its exact line; a call whose
+//! arguments fit handed to the loop rather than answered, the request id a `notifications/cancelled` gives, and the result line of each
+//! kind of reply.
 
 const std = @import("std");
 const server = @import("server.zig");
@@ -343,4 +345,57 @@ test "server: the revisions served, newest first" {
     try t.expectEqualStrings(server.modern_revision, server.supported_revisions[0]);
     try t.expectEqualStrings("2025-11-25", server.supported_revisions[1]);
     try t.expectEqualStrings("2025-06-18", server.supported_revisions[2]);
+}
+
+test "server: a call whose arguments fit is handed to the loop in its era, unanswered; a refused one is answered at once" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fake: K.Fake = .{};
+    var srv = try K.serverOf(a, K.hostkeeper, false, &fake);
+    const modern = try srv.handle(a, "{\"jsonrpc\":\"2.0\",\"id\":\"m\",\"method\":\"tools/call\",\"params\":{" ++ meta ++ ",\"name\":\"releases_converge\",\"arguments\":{\"service\":\"w\"}}}");
+    try t.expect(modern.reply == null and modern.log == null and modern.cancel == null);
+    try t.expectEqualStrings("m", modern.call.?.id.string);
+    try t.expectEqualStrings("releases_converge", modern.call.?.tool.name);
+    try t.expectEqualStrings("w", modern.call.?.arguments.object.get("service").?.string);
+    try t.expect(modern.call.?.modern);
+    // a modern _meta the server does not serve refuses the call before its tool is looked at
+    const bad = try srv.handle(a, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2025-11-25\"},\"name\":\"nope\"}}");
+    try t.expect(bad.call == null and std.mem.indexOf(u8, bad.reply.?, "-32022") != null);
+    _ = try srv.handle(a, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}");
+    const legacy = try srv.handle(a, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"releases_converge\"}}");
+    try t.expect(legacy.reply == null and !legacy.call.?.modern);
+    try t.expectEqual(@as(usize, 0), legacy.call.?.arguments.object.count());
+    try t.expectEqual(@as(usize, 0), fake.calls);
+}
+
+test "server: notifications/cancelled gives its requestId to stop when it is a string or an integer, and nothing otherwise" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fake: K.Fake = .{};
+    var srv = try K.serverOf(a, K.hostkeeper, false, &fake);
+    const head = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"";
+    const number = try srv.handle(a, head ++ ",\"params\":{\"requestId\":12,\"reason\":\"r\"}}");
+    try t.expectEqualStrings("12", number.cancel.?.number_string);
+    try t.expect(number.reply == null and number.log == null and number.call == null);
+    try t.expectEqualStrings("x", (try srv.handle(a, head ++ ",\"params\":{\"requestId\":\"x\"}}")).cancel.?.string);
+    for ([_][]const u8{ "}", ",\"params\":[1]}", ",\"params\":{}}", ",\"params\":{\"requestId\":1.5}}", ",\"params\":{\"requestId\":null}}" }) |rest| {
+        const got = try srv.handle(a, try std.mem.concat(a, u8, &.{ head, rest }));
+        try t.expect(got.cancel == null and got.reply == null and got.log == null);
+    }
+}
+
+test "server: the result line of a reply: structured content when it has one, isError, and unconfirmed only when set" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"{}\"}],\"structuredContent\":{},\"isError\":false}}",
+        try server.callResult(a, .{ .integer = 1 }, true, .{ .text = "{}", .structured = rpc.emptyObject(a) }),
+    );
+    try t.expectEqualStrings(
+        "{\"jsonrpc\":\"2.0\",\"id\":\"u\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"maybe\"}],\"isError\":true,\"unconfirmed\":true}}",
+        try server.callResult(a, .{ .string = "u" }, false, .{ .text = "maybe", .is_error = true, .unconfirmed = true }),
+    );
 }

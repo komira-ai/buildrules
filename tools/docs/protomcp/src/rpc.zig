@@ -36,7 +36,7 @@ pub const Message = union(enum) {
 };
 
 /// Whether `v` is an id JSON-RPC and MCP allow: a string, or a number written as an integer.
-fn validId(v: Value) bool {
+pub fn validId(v: Value) bool {
     return switch (v) {
         .string => true,
         // The parser gives only valid JSON numbers: an integer is one with no fraction or exponent.

@@ -9,22 +9,26 @@
 //! one line at the start (the server, how many tools it lists, whether write tools are served) and one for each line it passes over.
 //! `--allow-writes` lists and calls the catalog's write tools; without it they are neither listed nor called.
 //!
-//! `--call` is the command line a call runs, `--call-arg` a word put before the tool's own words (repeatable, in order),
-//! `--timeout-secs` how long a call may take (1 to 3600, default 30), `--max-output-bytes` the most a call may print (1 to 49152,
-//! default 49152), and
-//! `--max-concurrent` how many calls may run at once (1 to 64, default 8). This version checks a call's arguments and stops there: the
-//! runner (`not_run`) answers every call whose arguments fit with `isError: true` and a line that says so; running the command line
-//! with these settings is the next step of the tool (tools/docs/README.md, "protomcp").
+//! `--call` is the program a call runs (exec.zig: looked up in PATH when it holds no `/`), `--call-arg` a word put before the tool's own
+//! words (repeatable, in order), `--timeout-secs` how long a call may take (1 to 3600, default 30), `--max-output-bytes` the most a
+//! call may print on stdout (1 to 49152, default 49152, under the 50,000 characters past which Claude Code saves a tool's output to a
+//! file), and `--max-concurrent` how many calls may run at once (1 to 64, default 8; more wait their turn, calls.zig).
 //!
 //! A flag is `--name value` or `--name=value`; `--allow-writes` takes no value. Every flag but `--call-arg` is given at most once, and
-//! no value is empty. Nothing is read from the environment: every setting is a flag.
+//! no value is empty. No setting is read from the environment: every setting is a flag. The environment gives two things that are not
+//! settings (`Env`, read by main.zig): the HOME a call's command gets, and the PATH a `--call` without a `/` is looked up in.
 //!
-//! Exit status: 0 when stdin ends; 1 when the catalog is refused; 2 on bad usage, a catalog that cannot be read, or stdin or stdout
-//! failing. Every refusal is one line on stderr, `protomcp: ...`.
+//! When stdin ends, the calls already read are answered (or end at their time limit) before `serve` returns; when it fails, they are
+//! stopped and not answered.
+//!
+//! Exit status: 0 when stdin ends; 1 when the catalog is refused; 2 on bad usage, a catalog that cannot be read, a `--call` that is no
+//! program, or stdin or stdout failing. Every refusal is one line on stderr, `protomcp: ...`.
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const server = @import("server.zig");
+const exec = @import("exec.zig");
+const calls = @import("calls.zig");
 const Allocator = std.mem.Allocator;
 
 /// The largest catalog read.
@@ -122,20 +126,30 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
     return .{ .args = out };
 }
 
-/// The runner of this version: every call whose arguments fit is answered with `isError: true` and this text.
-pub const not_run_text = "protomcp: the arguments fit; this version of protomcp does not run the call yet";
+/// What `serve` and `run` end with when they cannot go on: memory, stdin, stdout or stderr failing, or a thread not starting.
+pub const Error = calls.Error || error{ReadFailed};
 
-fn notRun(_: *anyopaque, _: Allocator, _: *const catalog.Tool, _: std.json.Value) Allocator.Error!server.Reply {
-    return .{ .text = not_run_text, .is_error = true };
+/// What protomcp takes from its environment that is not a setting: the HOME a call's command gets (none when null), and the PATH a
+/// `--call` without a `/` is looked up in.
+pub const Env = struct { home: ?[]const u8 = null, path: ?[]const u8 = null };
+
+/// Answers each line of `in` until it ends: replies to `out`, logs to `log`, each line written and flushed as it is answered; calls go
+/// to `srv`'s runner, at most `max_concurrent` at once (calls.zig), and are answered before it returns. `gpa` need not be safe to share
+/// between threads: the loop and the calls' threads reach it through one lock.
+pub fn serve(gpa: Allocator, srv: *server.Server, in: *std.Io.Reader, out: *std.Io.Writer, log: *std.Io.Writer, max_concurrent: u32) Error!void {
+    var safe: std.heap.ThreadSafeAllocator = .{ .child_allocator = gpa };
+    const shared = safe.allocator();
+    var pool: calls.Pool = undefined;
+    try pool.start(shared, srv.runner, out, max_concurrent);
+    loop(shared, srv, &pool, in, log) catch |e| {
+        pool.stopAll();
+        pool.finish() catch {};
+        return e;
+    };
+    return pool.finish();
 }
 
-var not_run_state: u8 = 0;
-
-/// The runner `serve` uses.
-pub const not_run: server.Runner = .{ .ptr = &not_run_state, .callFn = notRun };
-
-/// Answers each line of `in` until it ends: replies to `out`, logs to `log`, each line written and flushed as it is answered.
-pub fn serve(gpa: Allocator, srv: *server.Server, in: *std.Io.Reader, out: *std.Io.Writer, log: *std.Io.Writer) (Allocator.Error || error{ ReadFailed, WriteFailed })!void {
+fn loop(gpa: Allocator, srv: *server.Server, pool: *calls.Pool, in: *std.Io.Reader, log: *std.Io.Writer) Error!void {
     while (true) {
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -152,11 +166,9 @@ pub fn serve(gpa: Allocator, srv: *server.Server, in: *std.Io.Reader, out: *std.
                 break :blk try server.tooLong(a, in.buffer.len);
             },
         };
-        if (answer.reply) |r| {
-            try out.writeAll(r);
-            try out.writeByte('\n');
-            try out.flush();
-        }
+        if (answer.reply) |r| try pool.write(r);
+        if (answer.call) |c| try pool.submit(c);
+        if (answer.cancel) |id| try pool.cancel(a, id);
         if (answer.log) |l| try say(log, "{s}", .{l});
     }
 }
@@ -166,8 +178,9 @@ fn say(log: *std.Io.Writer, comptime fmt: []const u8, fmt_args: anytype) error{W
     try log.flush();
 }
 
-/// Runs `argv` with the catalog path read relative to `cwd`, MCP on `in` and `out`, and logs and refusals on `log`; the exit status.
-pub fn run(gpa: Allocator, cwd: std.fs.Dir, argv: []const []const u8, version: []const u8, in: *std.Io.Reader, out: *std.Io.Writer, log: *std.Io.Writer) (Allocator.Error || error{ ReadFailed, WriteFailed })!u8 {
+/// Runs `argv` with the catalog path and `--call` read relative to `cwd` (the working directory: a call's command runs in it), `env`
+/// from the environment, MCP on `in` and `out`, and logs and refusals on `log`; the exit status.
+pub fn run(gpa: Allocator, cwd: std.fs.Dir, argv: []const []const u8, env: Env, version: []const u8, in: *std.Io.Reader, out: *std.Io.Writer, log: *std.Io.Writer) Error!u8 {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -192,7 +205,19 @@ pub fn run(gpa: Allocator, cwd: std.fs.Dir, argv: []const []const u8, version: [
             return 1;
         },
     };
-    var srv: server.Server = .{ .cat = cat, .config = .{ .allow_writes = args.allow_writes, .version = version }, .runner = not_run };
+    const exe = try exec.find(a, cwd, args.call, env.path) orelse {
+        const where = if (std.mem.indexOfScalar(u8, args.call, '/') == null) " in PATH" else "";
+        try say(log, "protomcp: --call {s}: no executable file of that name{s}", .{ args.call, where });
+        return 2;
+    };
+    var runner: exec.Exec = .{ .settings = .{
+        .exe = exe,
+        .exe_args = args.call_args,
+        .home = env.home,
+        .timeout_ms = @as(u64, args.timeout_secs) * 1000,
+        .max_output_bytes = args.max_output_bytes,
+    } };
+    var srv: server.Server = .{ .cat = cat, .config = .{ .allow_writes = args.allow_writes, .version = version }, .runner = runner.runner() };
     var listed: usize = 0;
     for (cat.tools) |*tool| {
         if (srv.serves(tool)) listed += 1;
@@ -200,6 +225,6 @@ pub fn run(gpa: Allocator, cwd: std.fs.Dir, argv: []const []const u8, version: [
     try say(log, "protomcp: serving {s}: {d} of {d} tools listed, write tools {s}", .{
         cat.server, listed, cat.tools.len, if (args.allow_writes) "served (--allow-writes)" else "left out (no --allow-writes)",
     });
-    try serve(gpa, &srv, in, out, log);
+    try serve(gpa, &srv, in, out, log, args.max_concurrent);
     return 0;
 }
