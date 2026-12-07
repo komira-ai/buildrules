@@ -88,10 +88,9 @@ def _join(a, b):
         return a
     return a + "/" + b
 
-def _member_of(table, path):
-    """The PACKAGES row whose directory is `path` under the workspace, and the workspace's package (cell-relative)."""
-    here = native.package_name()
-    d = here
+def _member_dir(path):
+    """The member directory `path` (relative to the BUCK file calling cargo_package), cell-relative."""
+    d = native.package_name()
     for part in path.split("/"):
         if part in ("", "."):
             continue
@@ -99,11 +98,28 @@ def _member_of(table, path):
             d = d.rsplit("/", 1)[0] if "/" in d else ""
         else:
             d = _join(d, part)
+    return d
+
+def _member_of(table, d):
+    """(name, PACKAGES row, the workspace's package, cell-relative) of the member whose directory is `d` (cell-relative), or None when
+    the table does not list it."""
     for name, row in table["PACKAGES"].items():
         if d == row["path"] or d.endswith("/" + row["path"]):
             ws = d[:len(d) - len(row["path"])].rstrip("/")
             return name, row, ws
-    fail("cargo_package: {} is not a member in the table (known: {}); run `buildrules sync`".format(d, ", ".join(table["PACKAGES"])))
+    return None
+
+def not_a_member(d, known):
+    """What every step of a directory the table does not list says when built (`known`: the names the table lists)."""
+    return ("cargo_package: {} is not a member in the table (known: {}); run `buildrules sync`, or build the workspace's `:sync_patch` " +
+            "(the sync on the farm; docs/how.md) and apply its patch").format(d, ", ".join(known))
+
+def _member_sources():
+    # The package's own files, for whoever needs the tree (`cargo_sync` stages the workspace from these: a glob cannot cross into a member's package).
+    native.filegroup(name = "sources", srcs = native.glob(["**"], exclude = ["target/**", "BUCK"]) + ["BUCK"], visibility = ["PUBLIC"])
+
+# The targets of a member a build or an action names: what a directory the table does not list declares as refusals.
+_MEMBER_STEPS = ["bin", "coverage", "debug", "flycheck", "fmt", "lib", "lint", "release", "test", "typecheck"]
 
 def _label(did, units, ws, third_party, here):
     d = units[did]
@@ -484,7 +500,17 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
     rustc = check_toolchain(table, refuse)
     if rustc == None:
         return
-    name, row, ws = _member_of(table, path)
+    d = _member_dir(path)
+    found = _member_of(table, d)
+    if found == None:
+        # A member a pull request adds, before the table lists it: its `:sources`, which the workspace's `:sync_patch` stages (so the sync on
+        # the farm can add it to the table), and each step as a target that fails naming why when it is built.
+        _member_sources()
+        why = not_a_member(d, table["PACKAGES"])
+        for step in _MEMBER_STEPS:
+            _refuse(name = step, why = why, visibility = ["PUBLIC"])
+        return
+    name, row, ws = found
     units = table["UNITS"]
     here = native.package_name()
     mine = {k: u for k, u in units.items() if u["source"] == "path" and u["crate"] == name and u["mode"] != "doctest"}
@@ -496,8 +522,7 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
 
     native.export_file(name = "Cargo.toml", src = "Cargo.toml", visibility = ["PUBLIC"])
 
-    # The package's own files, for whoever needs the tree (`cargo_sync` stages the workspace from these: a glob cannot cross into a member's package).
-    native.filegroup(name = "sources", srcs = native.glob(["**"], exclude = ["target/**", "BUCK"]) + ["BUCK"], visibility = ["PUBLIC"])
+    _member_sources()
 
     m = table["MEMBERS"][name]
 
@@ -593,12 +618,15 @@ def cargo_workspace(path = ".", table = None, members = None):
     """The workspace root package: `:check`, the clippy.toml export, `:rustfmt_config`, and one aggregate target per step (`:coverage`: every
     member's measurement; a member's floor is its own `:coverage_floor`) and per action.
 
-    Every member listed in the table must have its own package (`<root>/<member path>/BUCK` calling `cargo_package`).
+    Every member listed in the table must have its own package (`<root>/<member path>/BUCK` calling `cargo_package`). A member the table does
+    not list yet (a pull request adds it) loads too: its `:sources`, and each step a target that fails naming why when built (`not_a_member`).
 
     `members`: the entries of Cargo.toml's [workspace] members, each a member's directory. Given, the package also has the targets that make
     the units in the build (units.bzl): `:cargo_shape`, `:cargo_sources`, `:graph_<member>_<verb>` and `:units`, which refuses members that
     are not Cargo.toml's; and, when the root has the table, `:units_check`, red unless units.json has the table's unit ids and bodies and its
-    roots per member and verb, naming each difference. Nothing builds from them yet; the members' targets still read the table.
+    roots per member and verb, naming each difference. `:rust_analyzer_inputs` then carries `:units`, which `buildrules rust-project develop`
+    reads in place of the table; the members' targets still read the table. `:sync_patch` stages these members instead of the table's, so
+    the sync on the farm adds a member the table does not list yet (`cargo_sync_patch`).
     """
     if table == None:
         fail("cargo_workspace: `table` is required")
@@ -619,7 +647,7 @@ def cargo_workspace(path = ".", table = None, members = None):
     hashes.append(table["CARGO_LOCK_SHA256"])
     names.append(_join(ws, "Cargo.lock"))
     _check(name = "check", files = files, hashes = hashes, names = names, note = stale_note("//" + ws + ":sync_patch"), visibility = ["PUBLIC"])
-    _sync_patch(path, ws, table)
+    cargo_sync_patch("sync_patch", table, path, members)
     if members != None:
         cargo_units_targets(ws, lambda f: _join(path, f) if path not in ("", ".") else f, members, table["RUSTC"])
     here = native.package_name()
@@ -629,6 +657,7 @@ def cargo_workspace(path = ".", table = None, members = None):
         table = table,
         label_of = lambda uid: _label(uid, table["UNITS"], ws, third_party, here),
         check = ":check",
+        units_json = ":units" if members != None else None,
     )
 
     # :rustfmt_config: the workspace root's rustfmt config, which a member's `:fmt` reads unless it has its own (fmt.bzl); refused when a directory between
@@ -655,33 +684,62 @@ def cargo_workspace(path = ".", table = None, members = None):
 
 # ---- :sync_patch -----------------------------------------------------------------
 
-def _sync_patch(path, ws, table):
-    """`:sync_patch`: `cargo_sync(patch = True)` (sync.bzl) of this workspace, its inputs found without the table's help where the table
-    may be the stale thing: the root's files by name (and the optional ones by glob), each member's `:sources` and the generated
-    third-party package's `:files`. A member the table does not list yet is not staged (its package cannot load until the table has it),
-    and cargo names it. `toolchains/rust_pins.bzl` is the root's own file when the root package holds it (a repository whose toolchains/
-    has no BUCK file, such as this repository's examples); otherwise the `toolchains` cell's export of it (rust_toolchains, toolchain.bzl)."""
+def sync_patch_members(rows, members = None, refuse = fail):
+    """What `:sync_patch` stages of the members: `{"dirs": [...], "root": bool}`, the directories (relative to the workspace root, sorted)
+    whose packages' `:sources` it takes, and whether a member is the root itself (whose files are the root package's own).
+
+    With `members` (cargo_workspace's: Cargo.toml's [workspace] members, which `:units` holds to Cargo.toml's), they are the members: a member
+    a pull request adds is staged before the table lists it, and one it removes is not. Without, they are the members the table (`rows`, its
+    PACKAGES) lists, so a member it does not list yet is not staged and cargo names it. A glob is refused, naming it (a package is named when
+    the build file is read); `refuse` is `fail` in a build file, and a test passes a recorder (refusal.bzl). Returns None after a refusal
+    that did not stop."""
+    paths = [rows[n]["path"] for n in sorted(rows)] if members == None else members
+    dirs, root = {}, False
+    for p in paths:
+        if "*" in p or "?" in p or "[" in p:
+            refuse("cargo_workspace: the member {} is a glob: list each member's directory, in Cargo.toml and here (`:sync_patch` stages each member's package by name)".format(p))
+            return None
+        p = p.rstrip("/")
+        p = p[2:] if p.startswith("./") else p
+        if p in ("", "."):
+            root = True
+        else:
+            dirs[p] = True
+    return {"dirs": sorted(dirs), "root": root}
+
+def cargo_sync_patch(name, table, path = ".", members = None, named = {}):
+    """`:sync_patch` (cargo_workspace declares it under that name): `cargo_sync(patch = True)` (sync.bzl) of the workspace whose root is
+    `path` under this package, its inputs found without the table's help where the table may be the stale thing: the root's files by name
+    (and the optional ones by glob), the `:sources` of each member `sync_patch_members` names (with `members`, Cargo.toml's [workspace]
+    members as cargo_workspace has them, a member the table does not list yet is staged too) and the generated third-party package's
+    `:files`. `toolchains/rust_pins.bzl` is the root's own file when the root package holds it (a repository whose toolchains/ has no BUCK
+    file, such as this repository's examples); otherwise the `toolchains` cell's export of it (rust_toolchains, toolchain.bzl).
+
+    `named` (workspace path -> file) puts a file at a path that is not its own, over what is staged there: the edited files of a test's
+    stale workspace (examples/gitcrates)."""
+    ws = _join(native.package_name(), path) if path not in ("", ".") else native.package_name()
+
     def here(f):
         return _join(path, f) if path not in ("", ".") else f
 
     srcs = [here(f) for f in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "BUCK", "buildrules.bzl", "buildrules.lock.bzl"]]
     srcs += native.glob([here(f) for f in ["clippy.toml", "buildrules-pins.toml", "toolchains/**"]])
-    named = {}
+    files = {}
     if not native.glob([here("toolchains/rust_pins.bzl")]):
-        named["toolchains/rust_pins.bzl"] = "toolchains//:rust_pins.bzl"
-    rows = table["PACKAGES"]
+        files["toolchains/rust_pins.bzl"] = "toolchains//:rust_pins.bzl"
+    files.update(named)
+    staged = sync_patch_members(table["PACKAGES"], members)
     # A member at the workspace root is this package: its files are staged from here (a directory at the root would hold the root's own files).
-    members = [n for n in sorted(rows) if rows[n]["path"] not in ("", ".")]
-    if len(members) != len(rows):
+    if staged["root"]:
         srcs += native.glob([here("**")], exclude = [here("target/**"), here("buck-out/**")])
     cargo_sync(
-        name = "sync_patch",
+        name = name,
         patch = True,
         rustc = table["RUSTC"],
         root = ws,
         srcs = srcs,
-        named = named,
-        deps = ["//" + _join(ws, rows[n]["path"]) + ":sources" for n in members] + ["//" + _join(ws, "third_party/buildrules") + ":files"],
+        named = files,
+        deps = ["//" + _join(ws, d) + ":sources" for d in staged["dirs"]] + ["//" + _join(ws, "third_party/buildrules") + ":files"],
         visibility = ["PUBLIC"],
     )
 

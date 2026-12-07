@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "server": "hostkeeper",
+  "tools": [
+    {
+      "name": "releases_converge",
+      "method": "hostkeeper.operator.v1.Releases/Converge",
+      "access": "read",
+      "argv": [
+        "releases",
+        "converge"
+      ],
+      "description": "How far a service's hosts are from its desired version. Changes nothing.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "hostGroup": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "desired": {
+            "type": "string"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "releases_set_desired",
+      "method": "hostkeeper.operator.v1.Releases/SetDesired",
+      "access": "write",
+      "argv": [
+        "releases",
+        "set-desired"
+      ],
+      "description": "Sets the version a service's hosts are to run.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false
+      }
+    }
+  ]
+}

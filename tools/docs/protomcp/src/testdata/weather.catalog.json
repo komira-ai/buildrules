@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "server": "ExampleServer",
+  "tools": [
+    {
+      "name": "get_weather",
+      "method": "example.weather.v1.Weather/Get",
+      "access": "read",
+      "argv": [
+        "weather",
+        "get"
+      ],
+      "description": "Get current weather information for a location",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "City name or zip code"
+          }
+        },
+        "required": [
+          "location"
+        ]
+      }
+    },
+    {
+      "name": "set_units",
+      "method": "example.weather.v1.Weather/SetUnits",
+      "access": "write",
+      "argv": [
+        "weather",
+        "set-units"
+      ],
+      "description": "Sets the units of every later reply.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "units": {
+            "type": "string",
+            "enum": [
+              "CELSIUS",
+              "FAHRENHEIT"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      }
+    }
+  ]
+}

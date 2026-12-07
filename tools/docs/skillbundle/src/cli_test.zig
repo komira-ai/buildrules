@@ -5,12 +5,13 @@
 
 const std = @import("std");
 const cli = @import("cli.zig");
-const report = @import("docs_report");
+const report = @import("docblocks_lib").report;
 const kit = @import("kit_test.zig");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
-const usage = "usage: skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE\n";
+const usage = "usage: skillbundle assemble --docs FILE --out DIR --report FILE [--page FILE...] [--example-root DIR...] [--cli FILE] [--api DIR]\n" ++
+    "       skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE\n";
 
 /// A bundle `x` in `dir` with SKILL.md `skill`, and its tarball `x.tar.gz`.
 fn bundle(a: Allocator, dir: std.fs.Dir, skill: []const u8) !void {
@@ -28,7 +29,10 @@ test "flags_refused_exit_2: each refusal of the grammar, with the usage" {
     const full = [_][]const u8{ "--tarball", "x.tar.gz", "--tarball-again", "x.tar.gz", "--report", "r.json" };
     const cases = [_]struct { argv: []const []const u8, why: []const u8 }{
         .{ .argv = &.{"skillbundle"}, .why = "no verb" },
-        .{ .argv = &.{ "skillbundle", "assemble" }, .why = "unknown verb assemble" },
+        .{ .argv = &.{ "skillbundle", "bogus" }, .why = "unknown verb bogus" },
+        // A verb as long as `validate` or `assemble` is compared byte by byte, not by length.
+        .{ .argv = &.{ "skillbundle", "validata" }, .why = "unknown verb validata" },
+        .{ .argv = &.{ "skillbundle", "assembly" }, .why = "unknown verb assembly" },
         .{ .argv = &.{ "skillbundle", "validate" }, .why = "validate needs the bundle directory DIR first" },
         .{ .argv = &.{ "skillbundle", "validate", "" }, .why = "validate needs the bundle directory DIR first" },
         .{ .argv = &(.{ "skillbundle", "validate" } ++ full), .why = "validate needs the bundle directory DIR first" },

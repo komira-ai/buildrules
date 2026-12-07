@@ -32,6 +32,13 @@ test "find_gives_each_link_and_its_line" {
     try t.expectEqualStrings("10 x\\)y\n", try found(a, "[a](x\\)y)"));
 }
 
+test "find_reads_crlf_lines: a definition's destination ends before the \\r, and a fence closes on a line ending \\r\\n" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("10 references/d.md\n11 examples/e\n15 references/f.md\n", try found(a, "[d]: references/d.md\r\n[a](examples/e)\r\n```\r\n[x](in-fence)\r\n```\r\n[f]: references/f.md\r\n"));
+}
+
 test "find_skips_code_fences_and_spans" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

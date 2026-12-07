@@ -1,0 +1,9 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("//:buildrules.bzl", "cargo_package")
+
+# A member a pull request adds, whose one dependency (thiserror) Cargo.lock already pins: the table does not list it, and the workspace's
+# Cargo.toml does not either. The pull request is gitcrates//:new_member_patch (stale/new_member/), the sync on the farm that adds it to the
+# table; rules/rust/tests:sync_patch_new_member runs it. Until the table lists it, its steps fail naming why when built (cargo.bzl).
+cargo_package(path = ".")
+
+scrub_files()

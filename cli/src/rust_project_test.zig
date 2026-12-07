@@ -1,7 +1,8 @@
 //! `buildrules rust-project develop` and `check`. The fixture is a small workspace whose table has one of each kind of unit rust-project.json
 //! treats differently: a member library compiled with its build script's run, the script itself, a member proc-macro, a lib test and an
 //! integration test that runs a member binary, a registry library with a build-script run, a registry proc-macro, and a registry crate whose
-//! build script an override drops. The inputs directory is what `//:rust_analyzer_inputs` makes for it (rules/rust/rust_analyzer.bzl).
+//! build script an override drops. The inputs directory is what `//:rust_analyzer_inputs` makes for it (rules/rust/rust_analyzer.bzl); with
+//! `units_json` in its index it also holds the same units as `units.json` (`buildrules cargo units`), which `develop` reads instead.
 //! Every test is named for the defect it catches.
 
 const std = @import("std");
@@ -58,7 +59,47 @@ const runs_all = "{\"app-0.1.0_run0000000\": \"build/app-0.1.0_run0000000\", \"r
 const pms_all = "{\"mac-0.1.0:pm00000000\": \"proc-macro/mac-0.1.0_pm00000000/libmac.so\", \"rpm-1.0.0:pm00000000\": \"proc-macro/rpm-1.0.0_pm00000000/librpm.so\"}";
 const index_all = index(index_units, runs_all, pms_all);
 
-const overrides = "{\"crates\": {\"drp 2.0.0\": {\"why\": \"a buildrules target builds its C code\", \"drop_build_script\": true, \"cfgs\": [\"drp_native\"]}, \"gitc 0.3.0\": {\"why\": \"a key that names a git crate\", \"cfgs\": [\"gitc_native\"]}}}";
+const override_entries = "{\"drp 2.0.0\": {\"why\": \"a buildrules target builds its C code\", \"drop_build_script\": true, \"cfgs\": [\"drp_native\"]}, \"gitc 0.3.0\": {\"why\": \"a key that names a git crate\", \"cfgs\": [\"gitc_native\"]}}";
+const overrides = "{\"crates\": " ++ override_entries ++ "}";
+
+/// The index of inputs that hold units.json.
+const index_uj = index_all[0 .. index_all.len - 1] ++ ", \"units_json\": \"units.json\"}";
+
+fn roots(comptime build: []const u8, comptime tests: []const u8) []const u8 {
+    return "{\"build\": {\"roots\": [" ++ build ++ "], \"units\": []}, \"test\": {\"roots\": [" ++ tests ++ "], \"units\": []}, \"release\": {\"roots\": [], \"units\": []}}";
+}
+
+/// The members' roots, from which the walk reaches exactly the units of `index_units`.
+const members =
+    "{\"app\": " ++ roots("\"app-0.1.0:lib0000000\", \"app-0.1.0:bin0000000\", \"gitc-0.3.0:lib0000000\"", "\"app-0.1.0:test000000\", \"app-0.1.0:itest00000\"") ++
+    ", " ++ mac_member ++ "}";
+const mac_member = "\"mac\": " ++ roots("\"mac-0.1.0:pm00000000\"", "");
+
+/// units.json for the table `tbl`: its RUSTC, PACKAGES and UNITS as JSON, with `mems` and the fixture's overrides.
+fn unitsJson(a: std.mem.Allocator, tbl: []const u8, mems: []const u8) ![]const u8 {
+    const p0 = std.mem.indexOf(u8, tbl, "PACKAGES = ").? + "PACKAGES = ".len;
+    const at_units = std.mem.indexOf(u8, tbl, "UNITS = ").?;
+    const json = struct {
+        fn of(x: std.mem.Allocator, starlark: []const u8) ![]const u8 {
+            const t1 = try std.mem.replaceOwned(u8, x, std.mem.trim(u8, starlark, " \n"), ",\n}", "\n}");
+            const t2 = try std.mem.replaceOwned(u8, x, t1, "True", "true");
+            return std.mem.replaceOwned(u8, x, t2, "False", "false");
+        }
+    };
+    return std.fmt.allocPrint(a, "{{\"schema\": 1, \"rustc\": \"1.95.0\", \"packages\": {s}, \"members\": {s}, \"units\": {s}, \"refused\": {{}}, \"overrides\": {s}}}\n", .{
+        try json.of(a, tbl[p0..at_units]), mems, try json.of(a, tbl[at_units + "UNITS = ".len ..]), override_entries,
+    });
+}
+
+/// Inputs at `ra` that hold units.json for `tbl` and `mems`; the checkout's table and overrides are removed, so nothing can read them.
+fn putUnitsInputs(h: *kit.Harness, tbl: []const u8, mems: []const u8) !void {
+    try putInputs(h, "ra", index_uj);
+    try h.put("ra/units.json", try unitsJson(h.a(), tbl, mems));
+    for ([_][]const u8{ "buildrules.lock.bzl", "third_party/buildrules/overrides.json" }) |f| h.ctx.dir.deleteFile(f) catch |e| switch (e) {
+        error.FileNotFound => {},
+        else => return e,
+    };
+}
 
 /// The inputs directory at `dir`.
 fn putInputs(h: *kit.Harness, comptime dir: []const u8, idx: []const u8) !void {
@@ -376,7 +417,7 @@ test "--project writes the file elsewhere, and says where and how many crates" {
     const r = h.run(&.{ "rust-project", "develop", "--inputs", "ra", "--project", "ide/rust-project.json" });
     try t.expectEqual(@as(u8, 0), r.code);
     try t.expect(h.has("ide/rust-project.json") and !h.has("rust-project.json"));
-    try t.expect(kit.contains(r.out, "wrote   ide/rust-project.json (10 crates, inputs in ra)"));
+    try t.expect(kit.contains(r.out, "wrote   ide/rust-project.json (10 crates of buildrules.lock.bzl, inputs in ra)"));
     try t.expectEqual(@as(usize, 0), n_calls);
 }
 
@@ -613,7 +654,7 @@ test "a table whose units are not what sync writes is refused by name" {
         .{ "\"mac\": {\"path\": \"crates/mac\"},", "", "mac is not a member in PACKAGES" },
         .{ "\"mac\": {\"path\": \"crates/mac\"},", "\"mac\": {},", "member mac has no `path`" },
         .{ "[\"rpm\", \"rpm-1.0.0:pm00000000\"]", "[\"rpm\"]", "reg-1.0.0:lib0000000: a dependency is not [name, id]" },
-        .{ "[\"rpm\", \"rpm-1.0.0:pm00000000\"]", "[\"rpm\", \"rpm-9.9.9:pm00000000\"]", "reg-1.0.0:lib0000000 depends on rpm-9.9.9:pm00000000, which is not in the table" },
+        .{ "[\"rpm\", \"rpm-1.0.0:pm00000000\"]", "[\"rpm\", \"rpm-9.9.9:pm00000000\"]", "buildrules.lock.bzl: reg-1.0.0:lib0000000 depends on rpm-9.9.9:pm00000000, which is not one of its units" },
     };
     for (cases) |c| {
         try h.put("buildrules.lock.bzl", try std.mem.replaceOwned(u8, h.a(), table, c[0], c[1]));
@@ -627,6 +668,136 @@ test "a broken overrides file is refused with its own message" {
     try putInputs(h, "ra", index_all);
     try h.put("third_party/buildrules/overrides.json", "{\"crates\": {\"drp 2.0.0\": {\"why\": \"x\", \"nope\": 1}}}");
     try refusedWith(h, &develop_ra, "third_party/buildrules/overrides.json: drp 2.0.0: unknown key nope");
+}
+
+// ---- develop: units.json ---------------------------------------------------------------------------------------------
+
+test "over units.json, develop writes byte for byte the file it writes over the table, and reads neither the table nor the overrides file" {
+    const h = try fresh();
+    defer h.destroy();
+    try putInputs(h, "ra", index_all);
+    var r = h.run(&develop_ra);
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expect(kit.contains(r.out, "(10 crates of buildrules.lock.bzl, inputs in ra)"));
+    const over_table = h.read("rust-project.json");
+    try h.ctx.dir.deleteFile("rust-project.json");
+    try putUnitsInputs(h, table, members);
+    r = h.run(&develop_ra);
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expect(kit.contains(r.out, "(10 crates of ra/units.json, inputs in ra)"));
+    try t.expectEqualStrings(over_table, h.read("rust-project.json"));
+}
+
+test "over units.json, the rows are the units the members' build and test roots reach, whatever the index names" {
+    const h = try fresh();
+    defer h.destroy();
+    try putUnitsInputs(h, table, members);
+    try h.put("ra/index.json", try std.mem.replaceOwned(u8, h.a(), index_uj, index_units, "[\"app-0.1.0:gone000000\"]"));
+    const r = h.run(&develop_ra);
+    try t.expectEqual(@as(u8, 0), r.code);
+    const p = try std.json.parseFromSliceLeaky(Value, h.a(), h.read("rust-project.json"), .{});
+    try t.expectEqual(@as(usize, 10), val.items(val.get(p, "crates")).len);
+    // the registry crate's build script is reached only through its run, which the walk does not enter
+    for (val.items(val.get(p, "crates"))) |c| try t.expect(!std.mem.endsWith(u8, val.getStr(c, "root_module").?, "reg-1.0.0-rc.1+meta/build.rs"));
+    // a unit no root reaches is not a row: without the git crate among app's roots, it is gone
+    try h.put("ra/units.json", try unitsJson(h.a(), table, try std.mem.replaceOwned(u8, h.a(), members, ", \"gitc-0.3.0:lib0000000\"", "")));
+    try t.expectEqual(@as(u8, 0), h.run(&develop_ra).code);
+    const q = try std.json.parseFromSliceLeaky(Value, h.a(), h.read("rust-project.json"), .{});
+    try t.expectEqual(@as(usize, 9), val.items(val.get(q, "crates")).len);
+}
+
+test "over units.json, its overrides are the ones applied: a dropped build script is not asked for, and its cfgs reach the crate" {
+    const h = try fresh();
+    defer h.destroy();
+    try putUnitsInputs(h, table, members);
+    // an overrides file in the checkout that says otherwise is not read
+    try h.put("third_party/buildrules/overrides.json", "{\"crates\": {}}");
+    try t.expectEqual(@as(u8, 0), h.run(&develop_ra).code);
+    const p = try std.json.parseFromSliceLeaky(Value, h.a(), h.read("rust-project.json"), .{});
+    try t.expect(hasStr(val.get(row(p, "crates/drp-2.0.0/src/lib.rs", ""), "cfg"), "drp_native"));
+    try h.ctx.dir.deleteFile("rust-project.json");
+    const text = try unitsJson(h.a(), table, members);
+    try h.put("ra/units.json", try std.mem.replaceOwned(u8, h.a(), text, "\"overrides\": " ++ override_entries, "\"overrides\": {}"));
+    try refusedWith(h, &develop_ra, "no run of the build script drp-2.0.0:run0000000 that drp-2.0.0:lib0000000 is compiled with");
+}
+
+test "a units.json that is missing, not JSON, of another schema or without its parts is refused, naming the file and the part" {
+    const h = try fresh();
+    defer h.destroy();
+    try putInputs(h, "ra", index_uj);
+    try refusedWith(h, &develop_ra, "ra/units.json is missing: ra is not a directory `//:rust_analyzer_inputs` made");
+    try h.put("ra/units.json", "not json");
+    try refusedWith(h, &develop_ra, "ra/units.json: not JSON");
+    const good = try unitsJson(h.a(), table, members);
+    const cases = [_][3][]const u8{
+        .{ "\"schema\": 1", "\"schema\": 2", "ra/units.json: schema 2, and this program reads schema 1" },
+        .{ "\"schema\": 1, ", "", "ra/units.json: schema None, and this program reads schema 1" },
+        .{ "\"schema\": 1", "\"schema\": []", "ra/units.json: schema that is not a number, and this program reads schema 1" },
+        .{ "\"rustc\": \"1.95.0\"", "\"rustc\": 1", "ra/units.json: `rustc` is not a string" },
+        .{ "\"units\": {", "\"units\": [], \"x\": {", "ra/units.json: `units` is not an object" },
+        .{ "\"packages\": {", "\"packages\": [], \"x\": {", "ra/units.json: `packages` is not an object" },
+        .{ "\"members\": {", "\"members\": [], \"x\": {", "ra/units.json: `members` is not an object" },
+        .{ "\"overrides\": {", "\"overrides\": [], \"x\": {", "ra/units.json: `overrides` is not an object" },
+        .{ "\"rustc\": \"1.95.0\"", "\"rustc\": \"1.85.0\"", "ra/index.json was made for rustc 1.95.0 and ra/units.json is for rustc 1.85.0" },
+    };
+    for (cases) |c| {
+        try h.put("ra/units.json", try std.mem.replaceOwned(u8, h.a(), good, c[0], c[1]));
+        try refusedWith(h, &develop_ra, c[2]);
+    }
+    try putInputs(h, "ra", index_all[0 .. index_all.len - 1] ++ ", \"units_json\": 7}");
+    try refusedWith(h, &develop_ra, "ra/index.json: `units_json` is not a string");
+}
+
+test "a units.json whose members or units cannot be walked is refused, naming the member or the unit" {
+    const h = try fresh();
+    defer h.destroy();
+    try putUnitsInputs(h, table, members);
+    const cases = [_][3][]const u8{
+        .{ mac_member, "\"mac\": {\"build\": {\"roots\": []}}", "ra/units.json: member mac has no test roots" },
+        .{ mac_member, "\"mac\": 7", "ra/units.json: member mac has no build roots" },
+        .{ mac_member, "\"mac\": {\"build\": {}, \"test\": {\"roots\": []}}", "ra/units.json: member mac has no build roots" },
+        .{ "[\"mac-0.1.0:pm00000000\"]", "[3]", "ra/units.json: a root of member mac is not a unit id" },
+        .{ "[\"mac-0.1.0:pm00000000\"]", "[\"mac-0.1.0:gone000000\"]", "ra/units.json: mac-0.1.0:gone000000 is not one of its units" },
+    };
+    for (cases) |c| {
+        try h.put("ra/units.json", try unitsJson(h.a(), table, try std.mem.replaceOwned(u8, h.a(), members, c[0], c[1])));
+        try refusedWith(h, &develop_ra, c[2]);
+    }
+    const bad_deps = [_][2][]const u8{
+        .{ "[\"rpm\", \"rpm-1.0.0:pm00000000\"]", "[\"rpm\"]" },
+        .{ "[\"rpm\", \"rpm-1.0.0:pm00000000\"]", "[\"rpm\", 7]" },
+        .{ "[\"rpm\", \"rpm-1.0.0:pm00000000\"]", "\"rpm\"" },
+    };
+    for (bad_deps) |c| {
+        try h.put("ra/units.json", try unitsJson(h.a(), try std.mem.replaceOwned(u8, h.a(), table, c[0], c[1]), members));
+        try refusedWith(h, &develop_ra, "ra/units.json: reg-1.0.0:lib0000000: a dependency is not [name, id]");
+    }
+}
+
+test "over units.json, a unit without a mode is reached but is not a row, and one without a source is a member" {
+    const h = try fresh();
+    defer h.destroy();
+    try putUnitsInputs(h, table, members);
+    try h.put("ra/units.json", try unitsJson(h.a(), try std.mem.replaceOwned(u8, h.a(), table, "\"target_name\": \"rpm\", \"mode\": \"build\", ", "\"target_name\": \"rpm\", "), members));
+    try refusedWith(h, &develop_ra, "reg-1.0.0:lib0000000 depends on rpm-1.0.0:pm00000000, which the inputs' index does not name");
+    try h.put("ra/units.json", try unitsJson(h.a(), try std.mem.replaceOwned(u8, h.a(), table, "\"crate\": \"mac\", \"version\": \"0.1.0\", \"source\": \"path\", ", "\"crate\": \"mac\", \"version\": \"0.1.0\", "), members));
+    try t.expectEqual(@as(u8, 0), h.run(&develop_ra).code);
+    const p = try std.json.parseFromSliceLeaky(Value, h.a(), h.read("rust-project.json"), .{});
+    try t.expect(val.get(row(p, "crates/mac/src/lib.rs", ""), "is_workspace_member").?.bool);
+}
+
+test "over units.json, a unit's refusals name units.json and its packages" {
+    const h = try fresh();
+    defer h.destroy();
+    try putUnitsInputs(h, table, members);
+    const cases = [_][3][]const u8{
+        .{ "\n    \"mac\": {\"path\": \"crates/mac\"},", "", "ra/units.json: mac is not a member in packages" },
+        .{ "\"crate_root\": \"tests/it.rs\", ", "", "ra/units.json: app-0.1.0:itest00000 has no `crate_root`" },
+    };
+    for (cases) |c| {
+        try h.put("ra/units.json", try unitsJson(h.a(), try std.mem.replaceOwned(u8, h.a(), table, c[0], c[1]), members));
+        try refusedWith(h, &develop_ra, c[2]);
+    }
 }
 
 // ---- check -----------------------------------------------------------------------------------------------------------

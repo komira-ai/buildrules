@@ -1,12 +1,15 @@
 # The `sandbox` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
-load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "MACOS_AARCH64")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe")
+load("@buildrules//tools/bootstrap:macos.bzl", "MACOS_FARM", "host_run", "macos_gate", "zig_test_bin")
 
 engine_module(
     srcs = [
         "linux.zig",
+        "macos.zig",
+        "macos_outputs.zig",
         "os.zig",
         "outputs.zig",
         "spec.zig",
@@ -15,6 +18,10 @@ engine_module(
         "fake_test.zig",
         "isolation_test.zig",
         "linux_test.zig",
+        "macos_fake_test.zig",
+        "macos_isolation_test.zig",
+        "macos_outputs_test.zig",
+        "macos_test.zig",
         "outputs_test.zig",
         "spec_test.zig",
     ],
@@ -29,4 +36,34 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "fixture/escape.zig",
     zig = "buildrules//rules/pins:zig_next",
+)
+
+# The module's tests on a Mac: `:unit` compiled for macOS on linux x86_64 (`unit_macos_bin`) and run on the farm's Mac (`unit_macos`, which
+# farm-macos.yml selects by its label). There the tests on the fake libSystem run, and macos_isolation_test.zig runs escape_macos
+# (fixture/escape.zig built for macOS, at the absolute path in SANDBOX_ESCAPE) inside the sandbox. A farm Mac's job runs under a Seatbelt profile
+# already, so there the isolation tests that run the sandbox are skipped, saying why, and the one that shows how a run fails inside
+# another sandbox runs.
+zig_exe(
+    name = "escape_macos",
+    exec_compatible_with = LINUX_X86_64,
+    src = "fixture/escape.zig",
+    target = "aarch64-macos",
+    zig = "buildrules//rules/pins:zig_next",
+)
+
+zig_test_bin(
+    name = "unit_macos_bin",
+    exec_compatible_with = LINUX_X86_64,
+    target = "aarch64-macos",
+    target_compatible_with = macos_gate(),
+    test = ":unit",
+)
+
+host_run(
+    name = "unit_macos",
+    exe = ":unit_macos_bin",
+    env_tools = {"SANDBOX_ESCAPE": ":escape_macos"},
+    exec_compatible_with = MACOS_AARCH64,
+    labels = [MACOS_FARM],
+    target_compatible_with = macos_gate(),
 )
