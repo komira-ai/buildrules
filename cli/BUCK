@@ -95,6 +95,7 @@ _TESTS = [
     "failclosed",
     "mojo_cmd",
     "mojo_format6",
+    "mojo_format7",
     "mojo_lock",
     "mojo_subdir",
     "mojo_versions",

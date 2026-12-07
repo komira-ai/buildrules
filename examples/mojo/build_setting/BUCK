@@ -1,0 +1,22 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
+load(":buildrules.mojo.bzl", "mojo_package")
+
+# A package that says where its programs run (`[build]` in mopm.toml, mopm 0.0.159; rules/mojo/setting.bzl): its unit graph is format 7, and the profile of its program
+# (`:bin_where`) and of its test says `runs_on = "machine"`, `host = "owned"`. Nothing here passes the setting: `mopm unit build` writes the defines from the profile, and
+# the test asserts a place is defined, and a host exactly on a machine. A target platform that asks for another place or host (`buildrules//platforms:linux_x86_64_runs_on_aws_lambda`, ...)
+# gives the program and the test `--runs-on` or `--host`, and each is a configured target with its own output (ci/build_setting.bzl holds both; //ci:build_setting_programs
+# builds the program for two places).
+mojo_package(path = ".")
+
+# `buildrules mojo sync` as a farm action (rules/mojo/sync.bzl): `buck2 run //examples/mojo/build_setting:sync` writes the lock and the glue.
+mojo_sync(
+    name = "sync",
+    committed = ["buildrules.mojo.lock.bzl", "buildrules.mojo.bzl"],
+    files = [],
+    mopm = "0.0.159",
+    visibility = ["//ci:"],
+    workspaces = [":workspace"],
+)
+
+scrub_files()

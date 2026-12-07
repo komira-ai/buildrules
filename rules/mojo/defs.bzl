@@ -90,6 +90,7 @@ load(":pack.bzl", "mojo_conda")
 load(":system_libs.bzl", _check_graph_format = "check_graph_format", _compile_format = "compile_format", _mojo_system_lib = "mojo_system_lib_rule", _system_libs_of = "system_libs_of")
 load(":link.bzl", _is_loaded = "is_loaded", _is_provided = "is_provided", _slice_has_provided = "slice_has_provided", _unit_link = "unit_link")
 load(":names.bzl", _import_name = "import_name")
+load(":setting.bzl", "host_of_platform", "keep_setting", "runs_on_of_platform")
 load(":subdirs.bzl", "BASE_SUBDIR", "by_subdir", "subdir_suffix", "unsupported_platform")
 load(":versions.bzl", "by_mojo", "check_mojos", "check_toolchain_file_present", "check_toolchain_file_recorded", "ids_by_slot", "unit_slot", "unsupported_mojo")
 load("//rules/coverage:zig_cover.bzl", "zig_coverage_floor_rule")
@@ -165,10 +166,12 @@ def unit_slice(g, us, uid, profile = None):
     and profile are not inputs of this unit: they change when the dependency changes, and what this unit is built from is the dependency's `.mojoc`, an input of the
     action by its digest. mopm's `key` hashes every dependency's key, so it moves with any edit below the unit; Buck2's own action key replaces it, and a rebuild that
     leaves a dependency's `.mojoc` as it was stops there (docs/contract.md, section 12). The native units a `built` entry of the unit names stay whole (but for their
-    `key`): the archive is the unit's input, and the entry has to name a unit of the graph it is given. `profile`, when given, replaces the unit's own.
+    `key`): the archive is the unit's input, and the entry has to name a unit of the graph it is given. `profile`, when given, replaces the unit's own, but for the unit's
+    build setting (`runs_on`, `host` of a graph of format 7), which it keeps: the setting chooses the program, and a coverage build measures the program the test ran
+    (rules/mojo/setting.bzl).
 
-    The slice says the format the pinned mopm reads (`compile_format`): a graph of format 6 comes from a mopm that reads 6 alone, an older one from a mopm that reads
-    the format of what a compile needs."""
+    The slice says the format the pinned mopm reads (`compile_format`): a graph of format 6 or 7 comes from a mopm that reads 6 and newer alone, an older one from a mopm
+    that reads the format of what a compile needs."""
     cut = []
     wanted = {n["built"]: True for n in us[uid]["natives"] if n.get("built")}
     for i in sorted(_closure(us, uid) + [uid] + [b for b in wanted.keys() if b in us]):
@@ -179,7 +182,7 @@ def unit_slice(g, us, uid, profile = None):
             # (rules/native/link.bzl), so the unit rule writes them (toolchain.cfg) and mopm adds none.
             u = {k: v for k, v in u.items() if k not in ("key", "loads", "link")}
             if profile and i == uid:
-                u["profile"] = profile
+                u["profile"] = keep_setting(profile, u.get("profile"))
         else:
             u = {k: v for k, v in u.items() if k in _DEP_FIELDS}
         cut.append(u)
@@ -663,6 +666,10 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
             unit_id = by_version(lambda v: id_at(v, uid)),
             # A coverage build (`profile`) is compiled with the linux x86_64 toolchain: it stays on linux x86_64 (coverage runs there only).
             exec_compatible_with = LINUX_X86_64 if profile else unit_exec(),
+            # The per-build override of where a program runs (rules/mojo/setting.bzl): the target platform's `runs_on` and `host`, given to the units of programs and
+            # tests (`--runs-on`, `--host`). A library is built the same for every setting, so it is given none.
+            host = host_of_platform() if kind != "lib" else None,
+            runs_on = runs_on_of_platform() if kind != "lib" else None,
             visibility = visibility,
         )
 
