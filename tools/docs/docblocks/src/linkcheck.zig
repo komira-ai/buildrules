@@ -284,7 +284,7 @@ const Check = struct {
 
 /// The sorted `--example-root` values that are not `[examples] roots` of docs.toml, and the roots that are not given, as a message; null
 /// when the two agree.
-fn rootsDiffer(arena: Allocator, given: []const []const u8, m: schema.Manifest) Allocator.Error!?[]const u8 {
+pub fn rootsDiffer(arena: Allocator, given: []const []const u8, m: schema.Manifest) Allocator.Error!?[]const u8 {
     const want = try arena.alloc([]const u8, m.examples.len);
     for (m.examples, want) |e, *w| w.* = e.text;
     std.mem.sort([]const u8, want, {}, lessThan);

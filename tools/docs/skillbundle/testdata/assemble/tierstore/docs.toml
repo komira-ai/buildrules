@@ -1,0 +1,34 @@
+# The repository of the design's worked example 3, cut to what its skill needs: the hand-written text page, the two pages and the two
+# example files it links (the design's check.sh is expected.txt here: this repository holds no shell file), and the command reference (build/cli.md, as cli_reference would write it; a build output, here by hand).
+
+schema = 1
+name = "tierstore"
+summary = "An S3 server in front of a small, fast store and a large, cheap one."
+repo = "https://github.com/example/tierstore"
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs", "skills"]
+
+[[section]]
+name = "Start"
+pages = ["docs/index.md"]
+
+[[section]]
+name = "Guide"
+pages = ["docs/configure.md", "docs/configuration.md"]
+
+[examples]
+roots = ["examples"]
+
+[skill]
+name = "tierstore"
+use_when = "Configure, run and check tierstore, an S3 server in front of a hot and a cold tier. Use when the user mentions tierstore, a hot and cold S3 cache, or needs a tierstore.toml."
+text = "skills/tierstore/skill.md"
+include = ["cli"]
+compatibility = "Needs a tierstore binary on PATH. Linux or macOS."
+
+[api]
+cli = "tierstore"
