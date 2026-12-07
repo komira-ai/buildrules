@@ -2,6 +2,11 @@
 # fails when a script listed here fails, and when a script passes that is not listed here: the change that makes a script pass adds its line.
 assign.star
 bool.star
+builtin.star
 control.star
+dict.star
+float.star
 function.star
+misc.star
+set.star
 tuple.star

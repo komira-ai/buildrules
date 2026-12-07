@@ -20,6 +20,7 @@ const value = @import("value.zig");
 const Value = value.Value;
 const resolve = @import("resolve.zig");
 const ops = @import("ops.zig");
+const format = @import("format.zig");
 const call = @import("call.zig");
 const types = @import("types.zig");
 const module_ = @import("module.zig");
@@ -320,6 +321,7 @@ pub const Eval = struct {
                 for (entries) |en| {
                     const k = try ev.eval(en.key);
                     const v = try ev.eval(en.value);
+                    if (try d.get(ev, k) != null) return ev.fail("duplicate key: {}", &.{.{ .v = k }});
                     try d.put(ev, k, v);
                 }
                 return .{ .dict = d };
@@ -368,7 +370,7 @@ pub const Eval = struct {
             .fstring => |f| {
                 const args = try ev.arena.alloc(Value, f.expressions.len);
                 for (f.expressions, args) |x, *a| a.* = try ev.eval(x);
-                return .{ .string = try ops.format(ev, f.format.text, args) };
+                return .{ .string = try format.format(ev, f.format.text, args) };
             },
         }
     }
