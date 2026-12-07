@@ -4,10 +4,17 @@
 //! value its globals hold can no longer change, so a module another one loads is the same to every loader. A module's values live in an
 //! arena of its own; all of them, and the session's limits, are the session's.
 //!
-//! `load` here is the minimal loader of the evaluator's layer: the host's `Loader` turns a module string into a source, the session
-//! evaluates each module once and keeps it, and `load` binds the names the module exports (its globals not starting with `_`; not those it
-//! loaded itself, unless the dialect re-exports loads). A name the module does not export is `load: name X not found in module M`, with
-//! the closest name it exports (misc.star's expected texts). The full loader (cells, cycles printed, injected globals) is a later layer's.
+//! `load` (../README.md, "Modules and load"), as starlark-rust and Buck2 have it:
+//!
+//! - the module string is resolved against the loading file (loader.zig, `resolveSpec`), and the host's `Loader` reads the file: the
+//!   session reads nothing else;
+//! - each file is evaluated once per session, as a `.bzl` file (its dialect and injected globals are the `bzl` row of the host's
+//!   `Kinds`), and frozen; every later load of it gets the same module;
+//! - a load of a file whose evaluation has not ended (a cycle) is refused, with the cycle written in the order of the loads;
+//! - a name starting with `_` is refused (`Cannot import private symbol`); a name the module binds only by `load` is not exported unless
+//!   the dialect re-exports loads (`Module symbol ... is not exported`); a name the module does not define is not found, with the
+//!   closest name it exports;
+//! - a name may be loaded twice, or loaded and assigned: the later binding wins, as upstream lets it.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -20,62 +27,72 @@ const Value = value.Value;
 const resolve = @import("resolve.zig");
 const interp = @import("interp.zig");
 const heap = @import("heap.zig");
+const loader_ = @import("loader.zig");
 const Eval = interp.Eval;
 const Error = interp.Error;
 
 pub const Module = struct {
+    /// The file's name in errors: the host's for the file `run` evaluates, its path (`cell//path`) for a module `load` read.
     path: []const u8,
+    /// Where the file is in the host's tree: the place its loads are resolved from.
+    at: loader_.Path,
     src: []const u8,
     dialect: Dialect,
     predeclared: resolve.Predeclared,
     resolution: resolve.Resolution = undefined,
     /// The globals, by slot (`resolution.globals`); null until assigned.
     slots: []?Value = &.{},
-    /// Whether each global was bound by `load`.
-    loaded: []bool = &.{},
     /// Everything the module's evaluation makes (its tree, its names, its values), freed when the session ends.
     arena: std.heap.ArenaAllocator,
     /// The arena, counted against the session's budget: what the evaluation allocates from.
     counting: heap.Counting = undefined,
     frozen: bool = false,
 
-    /// The value the module exports as `name`, if it does.
-    pub fn exported(m: *const Module, name: []const u8) ?Value {
-        if (name.len != 0 and name[0] == '_') return null;
-        for (m.resolution.globals, m.slots, m.loaded) |n, v, loaded| {
+    /// What `load` finds under a name.
+    pub const Symbol = union(enum) {
+        /// The value the module exports under the name.
+        exported: Value,
+        /// The module has the name, but does not export it: it starts with `_`, or the module only loaded it.
+        private,
+        /// The module does not define the name, or never assigned it.
+        missing,
+    };
+
+    /// What the module has under `name`.
+    pub fn symbol(m: *const Module, name: []const u8) Symbol {
+        for (m.resolution.globals, m.slots, m.resolution.load_only) |n, slot, load_only| {
             if (!std.mem.eql(u8, n, name)) continue;
-            if (loaded and !m.dialect.enable_load_reexport) return null;
-            return v;
+            const v = slot orelse return .missing;
+            if (name[0] == '_' or (load_only and !m.dialect.enable_load_reexport)) return .private;
+            return .{ .exported = v };
         }
-        return null;
+        return .missing;
     }
 
     /// The names the module exports, in the order of their slots.
     fn exportedNames(m: *const Module, arena: Allocator) Allocator.Error![]const []const u8 {
         var out: std.ArrayList([]const u8) = .empty;
-        for (m.resolution.globals) |n| if (m.exported(n) != null) try out.append(arena, n);
+        for (m.resolution.globals) |n| if (m.symbol(n) == .exported) try out.append(arena, n);
         return out.items;
     }
 };
 
-/// A file to evaluate: its path (for errors), its text and what it predeclares.
+/// A file to evaluate: its name (for errors), its text, its type and where it is in the host's tree (null: at the top of the tree, under
+/// its name), and the names it predeclares when they are not those of its type (null: its type's).
 pub const Source = struct {
     path: []const u8,
     text: []const u8,
-    predeclared: resolve.Predeclared,
-};
-
-/// The host's modules: the source of the module string `name` of a `load`, or null when there is none. The text lives as long as the
-/// session.
-pub const Loader = struct {
-    ctx: *anyopaque,
-    find: *const fn (ctx: *anyopaque, arena: Allocator, name: []const u8) Allocator.Error!?Source,
+    file_type: loader_.FileType = .bzl,
+    at: ?loader_.Path = null,
+    predeclared: ?resolve.Predeclared = null,
 };
 
 pub const Options = struct {
-    dialect: Dialect,
+    /// The dialect and the injected globals of each type of file.
+    kinds: loader_.Kinds,
     limits: interp.Limits = .{},
-    loader: ?Loader = null,
+    /// The host's files; null: a `load` fails.
+    loader: ?loader_.Loader = null,
     /// Where `print` writes.
     out: ?*Writer = null,
 };
@@ -92,7 +109,10 @@ pub const Session = struct {
     options: Options,
     /// Every module the session made, evaluated or not: their arenas hold what a failure points at until the session ends.
     all: std.ArrayList(*Module) = .empty,
+    /// The modules of the session by where they are (`cell//path`, as `loader.Path` writes it); null while the module's evaluation runs.
     modules: std.StringHashMapUnmanaged(?*Module) = .empty,
+    /// The places of the modules whose evaluation runs: the file `run` evaluates first, then each module the one before it loads.
+    stack: std.ArrayList([]const u8) = .empty,
     ev: Eval = undefined,
 
     /// A session over `backing`; `deinit` frees everything it allocated.
@@ -121,9 +141,10 @@ pub const Session = struct {
         return s.ev.failure;
     }
 
-    /// Evaluates `source` as a module of its own and freezes it. An allocation the budget refused anywhere is `error.MemoryLimit`.
+    /// Evaluates `source` as a module of its own and freezes it; a later `load` of its place gets it. An allocation the budget refused
+    /// anywhere is `error.MemoryLimit`.
     pub fn run(s: *Session, source: Source) Error!*Module {
-        return s.evaluate(source) catch |e| return if (e == error.OutOfMemory) s.ev.oom() else e;
+        return s.enter(source) catch |e| return if (e == error.OutOfMemory) s.ev.oom() else e;
     }
 
     /// Writes what `print` printed.
@@ -131,10 +152,34 @@ pub const Session = struct {
         if (s.options.out) |w| w.writeAll(text) catch return s.ev.fail("print: cannot write the output", &.{});
     }
 
-    fn evaluate(s: *Session, source: Source) Error!*Module {
+    /// Evaluates `source`, registered under its place while it runs (so that a load of it is a cycle) and after (so that a load of it
+    /// gets it). A module whose evaluation fails is not kept.
+    fn enter(s: *Session, source: Source) Error!*Module {
+        const own = s.own.allocator();
+        const at = source.at orelse loader_.Path{ .path = source.path };
+        const key = try std.fmt.allocPrint(own, "{f}", .{at});
+        try s.stack.ensureUnusedCapacity(own, 1);
+        try s.modules.put(own, key, null);
+        errdefer _ = s.modules.remove(key);
+        s.stack.appendAssumeCapacity(key);
+        defer _ = s.stack.pop();
+        const m = try s.evaluate(source, at);
+        s.modules.getPtr(key).?.* = m;
+        return m;
+    }
+
+    fn evaluate(s: *Session, source: Source, at: loader_.Path) Error!*Module {
         try s.all.ensureUnusedCapacity(s.own.allocator(), 1);
         const m = try s.own.allocator().create(Module);
-        m.* = .{ .path = source.path, .src = source.text, .dialect = s.options.dialect, .predeclared = source.predeclared, .arena = .init(s.backing) };
+        const kind = s.options.kinds.of(source.file_type);
+        m.* = .{
+            .path = source.path,
+            .at = at,
+            .src = source.text,
+            .dialect = kind.dialect,
+            .predeclared = source.predeclared orelse kind.predeclared,
+            .arena = .init(s.backing),
+        };
         s.all.appendAssumeCapacity(m);
         m.counting = .{ .backing = m.arena.allocator(), .budget = &s.budget };
         const arena = m.counting.allocator();
@@ -149,14 +194,12 @@ pub const Session = struct {
             .module => |t| t,
             .failure => |f| return s.syntaxFailure(m, f),
         };
-        m.resolution = switch (try resolve.resolve(arena, &tree, source.predeclared)) {
+        m.resolution = switch (try resolve.resolve(arena, &tree, m.predeclared)) {
             .resolved => |r| r,
             .failure => |f| return s.syntaxFailure(m, f),
         };
         m.slots = try arena.alloc(?Value, m.resolution.globals.len);
         @memset(m.slots, null);
-        m.loaded = try arena.alloc(bool, m.resolution.globals.len);
-        @memset(m.loaded, false);
         const top = try arena.create(interp.Frame);
         top.* = .{ .slots = try arena.alloc(?Value, m.resolution.top.slots), .parent = null, .persistent = true };
         @memset(top.slots, null);
@@ -174,18 +217,30 @@ pub const Session = struct {
         return error.Starlark;
     }
 
-    /// The module `name` of a `load`, evaluated once.
-    fn load(s: *Session, name: []const u8) Error!*Module {
+    /// The module the module string `spec` of a `load` names, evaluated once.
+    fn load(s: *Session, spec: []const u8) Error!*Module {
         const ev = &s.ev;
-        const gop = try s.modules.getOrPut(s.own.allocator(), name);
-        if (gop.found_existing) return gop.value_ptr.* orelse ev.fail("cycle in the loads of module {}", &.{.{ .s = name }});
-        gop.value_ptr.* = null;
-        const loader = s.options.loader orelse return ev.fail("cannot load {}: this evaluation loads no modules", &.{.{ .s = name }});
-        const source = try loader.find(loader.ctx, s.own.allocator(), name) orelse return ev.fail("cannot load {}: no such module", &.{.{ .s = name }});
-        const m = try s.evaluate(source);
-        // getOrPut above made the entry: this updates it, without allocating.
-        s.modules.putAssumeCapacity(name, m);
-        return m;
+        const own = s.own.allocator();
+        const loader = s.options.loader orelse return ev.fail("cannot load {}: this evaluation loads no modules", &.{.{ .s = spec }});
+        const at = switch (try loader_.resolveSpec(own, spec, ev.module.at)) {
+            .path => |p| p,
+            .refused => |message| return ev.fail("{}", &.{.{ .s = message }}),
+        };
+        const key = try std.fmt.allocPrint(own, "{f}", .{at});
+        if (s.modules.get(key)) |found| return found orelse s.cycle(key);
+        const file = try loader.read(loader.ctx, own, at) orelse return ev.fail("cannot load {}: file {} not found", &.{ .{ .s = spec }, .{ .s = key } });
+        return s.enter(.{ .path = key, .text = file.text, .file_type = .bzl, .at = at, .predeclared = file.predeclared });
+    }
+
+    /// The error of a load of `key` while its evaluation runs: the modules from `key` to the one that loads it, in the order each loads
+    /// the next, and `key` again.
+    fn cycle(s: *Session, key: []const u8) Error {
+        const ev = &s.ev;
+        var i: usize = 0;
+        while (!std.mem.eql(u8, s.stack.items[i], key)) i += 1;
+        var out: Writer.Allocating = .init(ev.arena);
+        writeCycle(&out.writer, s.stack.items[i..], key) catch return ev.oom();
+        return ev.fail("{}", &.{.{ .s = out.written() }});
     }
 
     /// Renders the failure of the last call that returned `err` as starlark-rust renders an error: `error: <message>`, then the file,
@@ -211,21 +266,39 @@ pub const Session = struct {
     }
 };
 
-/// Runs a `load` statement: the module, then each of its names bound here.
+fn writeCycle(w: *Writer, modules: []const []const u8, again: []const u8) Writer.Error!void {
+    try w.writeAll("load cycle: ");
+    for (modules) |k| try w.print("{s} -> ", .{k});
+    try w.writeAll(again);
+}
+
+/// Runs a `load` statement: the module, then each of its names bound here, in order. The error of a name is located at the name.
 pub fn execLoad(ev: *Eval, l: ast.Stmt.Load) Error!void {
     const m = try ev.session.load(l.module.text);
     for (l.args) |arg| {
-        const v = m.exported(arg.their.text) orelse {
-            const names = try m.exportedNames(ev.arena);
-            if (try resolve.didYouMean(ev.arena, arg.their.text, names)) |better| {
-                return ev.fail("load: name {} not found in module {} (did you mean {}?)", &.{ .{ .s = arg.their.text }, .{ .s = l.module.text }, .{ .s = better } });
+        const v = symbolOf(ev, m, l.module.text, arg.their.text) catch |e| {
+            if (e == error.Starlark) {
+                ev.failure.span = .{ .begin = arg.local.span.begin, .end = arg.their.span.end };
+                ev.failure.module = ev.module;
             }
-            return ev.fail("load: name {} not found in module {}", &.{ .{ .s = arg.their.text }, .{ .s = l.module.text } });
+            return e;
         };
         ev.setName(arg.local.span.begin, v);
-        switch (ev.module.resolution.binding(arg.local.span.begin)) {
-            .global => |g| ev.module.loaded[g] = true,
-            else => {},
-        }
     }
+}
+
+/// The value `m` exports as `name`, as upstream's `load_symbol` finds it: a private name refused before it is looked for.
+fn symbolOf(ev: *Eval, m: *const Module, spec: []const u8, name: []const u8) Error!Value {
+    if (name.len != 0 and name[0] == '_') return ev.fail("Cannot import private symbol `{}`", &.{.{ .s = name }});
+    return switch (m.symbol(name)) {
+        .exported => |v| v,
+        .private => ev.fail("Module symbol `{}` is not exported", &.{.{ .s = name }}),
+        .missing => {
+            const names = try m.exportedNames(ev.arena);
+            if (try resolve.didYouMean(ev.arena, name, names)) |better| {
+                return ev.fail("load: name {} not found in module {} (did you mean {}?)", &.{ .{ .s = name }, .{ .s = spec }, .{ .s = better } });
+            }
+            return ev.fail("load: name {} not found in module {}", &.{ .{ .s = name }, .{ .s = spec } });
+        },
+    };
 }

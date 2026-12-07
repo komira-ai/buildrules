@@ -73,6 +73,9 @@ pub const Resolution = struct {
     comprehensions: std.AutoHashMapUnmanaged(usize, []const u32) = .empty,
     /// The globals of the module, by slot.
     globals: []const []const u8 = &.{},
+    /// Whether each global is bound only by `load` statements: no other statement of the module assigns it. Upstream makes such a name
+    /// private unless the dialect re-exports loads (scope.rs, `collect_defines`: a name both loaded and assigned is public).
+    load_only: []const bool = &.{},
     /// The frame of the module's top level (its comprehensions' variables).
     top: *const Scope,
 
@@ -94,12 +97,18 @@ pub fn resolve(arena: Allocator, module: *const Stmt, predeclared: Predeclared) 
     var module_scope: Function = .{ .scope = top };
     try r.functions.append(arena, &module_scope);
     var names: std.ArrayList([]const u8) = .empty;
-    try collectStmt(arena, module, &names);
+    try collectStmt(arena, module, &names, .with_loads);
     for (names.items) |n| {
         const gop = try r.globals.getOrPut(arena, n);
         if (!gop.found_existing) gop.value_ptr.* = @intCast(r.globals.count() - 1);
     }
     r.res.globals = r.globals.keys();
+    var assigned: std.ArrayList([]const u8) = .empty;
+    try collectStmt(arena, module, &assigned, .without_loads);
+    const load_only = try arena.alloc(bool, r.res.globals.len);
+    @memset(load_only, true);
+    for (assigned.items) |n| load_only[r.globals.get(n).?] = false;
+    r.res.load_only = load_only;
     r.stmt(module) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         error.NotFound => .{ .failure = r.failure },
@@ -337,7 +346,7 @@ const Resolver = struct {
         var names: std.ArrayList([]const u8) = .empty;
         for (params) |p| if (p.named()) |n| try names.append(r.arena, n.name.text);
         switch (body) {
-            .stmt => |s| try collectStmt(r.arena, s, &names),
+            .stmt => |s| try collectStmt(r.arena, s, &names, .with_loads),
             .expr => {},
         }
         for (names.items) |n| {
@@ -360,22 +369,25 @@ const Resolver = struct {
 const Body = union(enum) { stmt: *const Stmt, expr: *const Expr };
 
 /// The names `s` assigns, in order, without those of the functions and comprehensions in it.
-fn collectStmt(arena: Allocator, s: *const Stmt, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+/// Whether `collectStmt` collects the names `load` statements bind.
+const Loads = enum { with_loads, without_loads };
+
+fn collectStmt(arena: Allocator, s: *const Stmt, out: *std.ArrayList([]const u8), loads: Loads) Allocator.Error!void {
     switch (s.node) {
         .assign => |a| try collectTarget(arena, &a.lhs, out),
         .assign_modify => |a| try collectTarget(arena, &a.lhs, out),
-        .statements => |xs| for (xs) |*x| try collectStmt(arena, x, out),
-        .@"if" => |x| try collectStmt(arena, x.body, out),
+        .statements => |xs| for (xs) |*x| try collectStmt(arena, x, out, loads),
+        .@"if" => |x| try collectStmt(arena, x.body, out, loads),
         .if_else => |x| {
-            try collectStmt(arena, x.then, out);
-            try collectStmt(arena, x.otherwise, out);
+            try collectStmt(arena, x.then, out, loads);
+            try collectStmt(arena, x.otherwise, out, loads);
         },
         .@"for" => |x| {
             try collectTarget(arena, &x.variable, out);
-            try collectStmt(arena, x.body, out);
+            try collectStmt(arena, x.body, out, loads);
         },
         .def => |d| try out.append(arena, d.name.text),
-        .load => |l| for (l.args) |arg| try out.append(arena, arg.local.text),
+        .load => |l| if (loads == .with_loads) for (l.args) |arg| try out.append(arena, arg.local.text),
         .@"break", .@"continue", .pass, .@"return", .expression => {},
     }
 }
