@@ -338,14 +338,36 @@ test "macos isolation: a step of the set-up that fails is named: a working direc
 test "macos isolation: the directories of other users under /Users, which the runner can read, are refused in the sandbox" {
     var c = try Case.init("users");
     defer c.deinit();
-    // The runner reads them; a profile that allowed every read would let the command read them too.
+    // The runner lists /Users and opens each directory in it that it can (Shared, which every user may read, on every Mac); a profile
+    // that allowed every read would let the command list and open them too. The command tries each: listing /Users, and listing and
+    // opening each directory.
+    const a = c.arena.allocator();
     var users = try std.fs.openDirAbsolute("/Users", .{ .iterate = true });
-    users.close();
-    var shared = try std.fs.openDirAbsolute("/Users/Shared", .{ .iterate = true });
-    shared.close();
-    const r = try c.run(try c.make("sb", try c.commands(&.{ &.{ "ls", "/Users" }, &.{ "ls", "/Users/Shared" }, &.{ "open", "/Users/Shared" } }), &.{}));
+    defer users.close();
+    var cmds: std.ArrayList([]const []const u8) = .empty;
+    try cmds.append(a, &.{ "ls", "/Users" });
+    var open: std.ArrayList([]const u8) = .empty;
+    try open.append(a, "open");
+    var want: std.ArrayList(u8) = .empty;
+    try want.appendSlice(a, "ls EPERM\n");
+    var opens: std.ArrayList(u8) = .empty;
+    var it = users.iterate();
+    while (try it.next()) |e| {
+        if (e.kind != .directory) continue;
+        var d = users.openDir(e.name, .{ .iterate = true }) catch continue;
+        d.close();
+        const p = try std.fs.path.join(a, &.{ "/Users", e.name });
+        try cmds.append(a, try a.dupe([]const u8, &.{ "ls", p }));
+        try open.append(a, p);
+        try want.appendSlice(a, "ls EPERM\n");
+        try opens.print(a, "{s} EPERM\n", .{p});
+    }
+    try t.expect(open.items.len > 1);
+    try cmds.append(a, open.items);
+    try want.appendSlice(a, opens.items);
+    const r = try c.run(try c.make("sb", try c.commands(cmds.items), &.{}));
     try expectExited(0, r);
-    try t.expectEqualStrings("ls EPERM\nls EPERM\n/Users/Shared EPERM\n", r.stdout);
+    try t.expectEqualStrings(want.items, r.stdout);
 }
 
 test "macos isolation: a mach lookup of a service the runner can reach fails in the sandbox" {

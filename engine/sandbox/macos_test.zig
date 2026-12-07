@@ -295,7 +295,7 @@ test "macos: a directory whose real path the profile cannot hold is refused by n
         try expectFailure(error.Unsupported, o);
         try t.expectEqual(sandbox.Diagnostic{ .unsupported = .dir_path }, o.diag);
     }
-    try t.expect(sandbox.quotable("/Users/me/a b (c)/d"));
+    try t.expect(sandbox.quotable("/w/me/a b (c)/d"));
 }
 
 test "macos: each call of the runner before the fork that fails is named, and leaves no descriptor open" {
@@ -581,18 +581,18 @@ test "macos: every limit of the spec but the address space is set" {
 }
 
 test "macos: the profile denies by default, allows the root and the outputs by their real paths, and ends with its denies" {
-    const p = try sandbox.profile(t.allocator, "/Users/me/sb");
+    const p = try sandbox.profile(t.allocator, "/w/me/sb");
     defer t.allocator.free(p);
     try t.expect(std.mem.startsWith(u8, p, "(version 1)\n(deny default)\n"));
     try t.expect(std.mem.endsWith(u8, p, "(deny network*)\n(deny file-write-setugid)\n"));
     const want = [_][]const u8{
-        "(allow file-read-metadata (literal \"/\") (literal \"/Users\") (literal \"/Users/me\") (literal \"/Users/me/sb\"))\n",
-        "(allow file-read* file-map-executable process-exec (subpath \"/Users/me/sb/root\"))\n",
-        "(allow file-read* file-write* file-link file-clone file-map-executable process-exec (subpath \"/Users/me/sb/out\"))\n",
+        "(allow file-read-metadata (literal \"/\") (literal \"/w\") (literal \"/w/me\") (literal \"/w/me/sb\"))\n",
+        "(allow file-read* file-map-executable process-exec (subpath \"/w/me/sb/root\"))\n",
+        "(allow file-read* file-write* file-link file-clone file-map-executable process-exec (subpath \"/w/me/sb/out\"))\n",
     };
     for (want) |w| try t.expectEqual(@as(usize, 1), std.mem.count(u8, p, w));
     // Nothing else names a path of the run, and no rule allows the network or a mach service.
-    try t.expectEqual(@as(usize, 4), std.mem.count(u8, p, "/Users/me"));
+    try t.expectEqual(@as(usize, 4), std.mem.count(u8, p, "/w/me"));
     try t.expectEqual(@as(usize, 0), std.mem.count(u8, p, "(allow network"));
     try t.expectEqual(@as(usize, 0), std.mem.count(u8, p, "(allow mach"));
     const top = try sandbox.profile(t.allocator, "/sb");
@@ -637,9 +637,9 @@ test "macos: a run out of memory at any allocation fails with OutOfMemory and no
 
 test "macos: a profile out of memory fails with OutOfMemory, and it makes one allocation" {
     var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
-    try t.expectError(error.OutOfMemory, sandbox.profile(failing.allocator(), "/Users/me/sb"));
+    try t.expectError(error.OutOfMemory, sandbox.profile(failing.allocator(), "/w/me/sb"));
     var counting = t.FailingAllocator.init(t.allocator, .{});
-    const p = try sandbox.profile(counting.allocator(), "/Users/me/sb");
+    const p = try sandbox.profile(counting.allocator(), "/w/me/sb");
     defer t.allocator.free(p);
     try t.expectEqual(@as(usize, 1), counting.allocations);
 }
