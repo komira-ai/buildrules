@@ -10,7 +10,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
-| protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
+| protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema. Planned: running each call through the repository's own command line; in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
 
 ## cli_reference
@@ -585,6 +585,96 @@ fixture is validated against the pinned meta-schema of `https://json-schema.org/
 documents as that address serves them, each held to its sha256 by a test; `LICENSE-json-schema-spec` beside them is their licence) by the
 validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
 and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.
+
+## protomcp
+
+    buck2 build //tools/docs/protomcp:protomcp_cli
+
+    protomcp serve --catalog FILE --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N] [--max-output-bytes N]
+                   [--max-concurrent N]
+
+An MCP server over stdio (the client starts it as a subprocess): it reads the catalog FILE that `protodoc catalog` wrote (above), checks it
+whole, and then answers each line of its stdin with at most one line on its stdout until stdin ends. Nothing but MCP messages is written to
+stdout; what it logs goes to stderr: one line at the start (the server's name, how many tools it lists, whether write tools are served) and
+one line for each line it passes over (an empty line, a response, a notification it does not take, a line too long to read).
+
+`--allow-writes` lists and calls the catalog's write tools (`"access": "write"`); without it they are neither listed nor called. `--call`
+is the repository's command line a call runs, `--call-arg` a word put before the tool's own `argv` (repeatable, in order),
+`--timeout-secs` how long a call may take (1 to 3600, default 30), `--max-output-bytes` the most a call may print (1 to 49152, default
+49152), and
+`--max-concurrent` how many calls may run at once (1 to 64, default 8). Running the call is not built yet: every call whose arguments fit
+is answered with `isError: true` and the text `protomcp: the arguments fit; this version of protomcp does not run the call yet`. A flag is
+`--name value` or `--name=value`; every flag but `--call-arg` is given at most once; no value is empty. Nothing is read from the
+environment: every setting is a flag. Exit status: 0 when stdin ends; 1 when the catalog is refused; 2 on bad usage, a catalog that cannot
+be read, or stdin or stdout failing. Each refusal is one line on stderr.
+
+**The catalog** (`src/catalog.zig`) is refused, exit 1, `protomcp: FILE: <why>`, when it is not a JSON object; when its `schema` is not the
+number 1 (refused by that number before anything else is read: `schema 2: this protomcp reads schema 1 only`); when `server` is not a
+non-empty string or `tools` not an array; and when a tool has no `name` of 1 to 128 of `A-Z`, `a-z`, `0-9`, `_`, `-` and `.` (MCP's
+tool names), no `method`, an `access` other than `read` or `write`, no `argv` of one or more non-empty words, no `description`, or an
+`inputSchema` that is not an object of `"type": "object"`; when `outputSchema` or `annotations` is there and not an object; when two
+tools have one name; and when an input schema holds a keyword the argument check does not know (below). A key the reader does not name is
+passed over, so a later protodoc may add one. A method that is `ACCESS_HIDDEN` is not in a catalog at all, so it is no tool here either.
+
+**Two protocol eras, chosen for each line** (`src/server.zig`). The MCP revision 2026-07-28 (modern) has no handshake: a request whose
+`params._meta` holds `io.modelcontextprotocol/protocolVersion` is served by that revision, whatever came before on the connection. The MCP
+revisions 2025-11-25 and 2025-06-18 (legacy) start with `initialize`; its reply names the client's revision when it is one of the two,
+else the newer, and the process then serves requests without that `_meta` key by the revision agreed (`notifications/initialized` is taken
+and changes nothing; a second `initialize` negotiates again). One process serves both eras at once, as the MCP 2026-07-28 versioning page allows
+a dual-era server to. Each answer, by its JSON-RPC error code or result:
+
+| request | answer |
+|---|---|
+| a line that is not JSON | -32700 `Parse error`, with no `id` |
+| JSON that is no request, notification or response (not an object, a batch, `jsonrpc` other than "2.0", an `id` that is neither a string nor an integer, no `method`, a `method` that is not a string) | -32600 `Invalid Request: <why>`, with the `id` when it was one; a line over 4 MiB, the same, `a line over N bytes` |
+| `params` that are not an object | -32602 |
+| modern: a protocol version other than 2026-07-28 | -32022 `Unsupported protocol version`, `data: {"supported": ["2026-07-28", "2025-11-25", "2025-06-18"], "requested": <it>}`: MCP's UnsupportedProtocolVersionError (the code and message of the 2026-07-28 versioning page, "Protocol Version Negotiation", and of the schema's `UNSUPPORTED_PROTOCOL_VERSION`). A legacy revision named in `_meta` gets it too: it is served after `initialize` only |
+| modern: a protocol version that is not a string; no `io.modelcontextprotocol/clientCapabilities`, or one that is not an object | -32602 (the base protocol page, `_meta`: a request missing a required field is Invalid params) |
+| modern `server/discover` | `resultType`, `supportedVersions` (the three, newest first), `capabilities: {"tools": {}}`, `_meta: {"io.modelcontextprotocol/serverInfo": {"name": <catalog server>, "version": <buildrules' version>}}` |
+| legacy `initialize` | `protocolVersion`, `capabilities: {"tools": {}}`, `serverInfo` as above; no `protocolVersion` string is -32602 |
+| legacy `ping` (also before `initialize`) | `{}` |
+| a request with neither the modern `_meta` key nor an `initialize` before it | -32602 `Invalid params: no _meta io.modelcontextprotocol/protocolVersion, and no initialize before this request` |
+| `tools/list` | the tools served, in the catalog's order: `name`, `description`, `inputSchema`, and `outputSchema` and `annotations` when the catalog has them; no `nextCursor`. A request with a `cursor` is -32602 `Invalid params: unknown cursor` (this server never hands one out) |
+| `tools/call` of a name the catalog does not hold | -32602 `Unknown tool: <name>`, the tools pages' example |
+| `tools/call` of a write tool without `--allow-writes` | -32602 `Tool <name> changes state, and this server was started without --allow-writes` |
+| `tools/call` whose `name` is not a string, or whose `arguments` are there and not an object | -32602 |
+| `tools/call` whose arguments do not fit the input schema | a result: `content` of one text item, the reason (below), and `isError: true` |
+| `tools/call` whose arguments fit | a result: `content` of one text item, `structuredContent` when the call gave one, and `isError` |
+| any other method | -32601 `Method not found: <method>` |
+
+A modern result starts with `"resultType": "complete"`; a legacy one has no `resultType`. The server writes no request and no notification
+of its own: no `ping`, no sampling, elicitation, roots, logging or progress, no `input_required` result, and it declares only the `tools`
+capability (no resources, prompts, tasks or list-changed notifications). A notification is never answered; `notifications/cancelled` is
+taken (no call runs yet to cancel). A response from the client is passed over: the server asked for none.
+
+**The argument check** (`src/args.zig`) holds `arguments` to the tool's `inputSchema` with the keywords `protodoc catalog` writes for a
+request: `type`, `properties`, `additionalProperties`, `required`, `enum`, `minimum`, `maximum`, `items`, `propertyNames`, `anyOf`, `not`,
+`$ref` (to `#` or `#/$defs/<name>`) and `$defs`, as the dialect https://json-schema.org/draft/2020-12/schema reads them. `$schema`, `description`, `title`, `format`,
+`contentEncoding` and `pattern` are passed over: the first four are annotations, and what a `pattern` or a `contentEncoding` describes (a
+64-bit integer as a string, base64, a timestamp) is parsed by the command line the call runs. Any other keyword refuses the catalog at start.
+The first failure is reported, one line naming the argument by its path (`filter.hostGroup`, `hosts[2]`, `labels["a"]`, `labels key "a"`):
+
+    argument hostGroup: expected string, got number
+    argument bogus: not a field of the request
+    argument @type: required
+    argument state: expected one of "CONVERGED", "BLOCKED", got "GONE"
+    argument n: 2147483648 is above the maximum 2147483647
+    argument d: expected number or one of "NaN", "Infinity", "-Infinity", got "x"
+    arguments: a and b may not both be set
+
+A quoted value is cut at 64 bytes, at a character, and ends in `...`.
+
+**Tests.** The three session files of `src/testdata/sessions` (one per MCP revision: `legacy_june.session`, `legacy_november.session`,
+`modern.session`) are written by hand from the examples of the specification: each client line is the example's, on one line, and each
+reply the example's with what this server does not have taken out, named in the comment above it with the page it comes from.
+`src/session_test.zig` writes the client lines to the stdio loop and holds what it writes to the reply lines byte for byte. The pages:
+
+- https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle and https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+- https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle, https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/ping and https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+- https://modelcontextprotocol.io/specification/2026-07-28/server/discover, https://modelcontextprotocol.io/specification/2026-07-28/server/tools and https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning (with the MCP schema's examples of that revision for the `_meta` of each request)
+
+The catalogs of the tests (`src/testdata/weather.catalog.json`, the examples' `get_weather` and a write tool; `src/testdata/hostkeeper.catalog.json`,
+`releases_converge` and `releases_set_desired`) are written by hand. `:protomcp_driver` runs the built program with a session on its stdin.
 
 ## skillbundle
 

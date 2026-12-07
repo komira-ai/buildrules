@@ -87,15 +87,43 @@ const maintainer_address = "buildrules@" ++ "users.noreply." ++ "github.com";
 pub const why_json_schema_draft = "the name of a JSON Schema draft";
 const draft_prefix = "json-schema.org/draft/";
 
-/// Why the dates on `line` (`hits`: the offsets `dateHits` found, at least one) are not dates, or null. Two cases: the Rust edition ("2024"
-/// is the name of a language edition), and a JSON Schema draft, whose name is part of its address: every hit starts right after
-/// "json-schema.org/draft/", so a line that also holds a real date elsewhere stays a hit.
+pub const why_mcp_revision = "the name of an MCP protocol revision";
+/// The MCP revisions tools/docs/protomcp serves. Each is named by a date, and that name is what the protocol puts on the wire.
+const mcp_revisions = [_][]const u8{ "20" ++ "25-06-18", "20" ++ "25-11-25", "20" ++ "26-07-28" };
+/// A line naming one of them must also say it is about MCP, in one of these words (case ignored).
+const mcp_markers = [_][]const u8{ "mcp", "modelcontextprotocol", "protocolversion", "protocol version", "revision" };
+
+fn afterDraft(line: []const u8, at: usize) bool {
+    return at >= draft_prefix.len and std.mem.eql(u8, line[at - draft_prefix.len .. at], draft_prefix);
+}
+
+/// Whether the hit at `at` is exactly an MCP revision's name: one of `mcp_revisions`, with no letter or digit right after it.
+fn mcpRevisionAt(line: []const u8, at: usize) bool {
+    for (mcp_revisions) |rev| {
+        if (std.mem.startsWith(u8, line[at..], rev) and (at + rev.len == line.len or !isAlnum(line[at + rev.len]))) return true;
+    }
+    return false;
+}
+
+fn mcpMarked(line: []const u8) bool {
+    for (mcp_markers) |m| if (std.ascii.indexOfIgnoreCase(line, m) != null) return true;
+    return false;
+}
+
+fn everyHit(line: []const u8, hits: []const usize, comptime ok: fn ([]const u8, usize) bool) bool {
+    for (hits) |at| if (!ok(line, at)) return false;
+    return true;
+}
+
+/// Why the dates on `line` (`hits`: the offsets `dateHits` found, at least one) are not dates, or null. Three cases: the Rust edition
+/// ("2024" is the name of a language edition); a JSON Schema draft, whose name is part of its address: every hit starts right after
+/// "json-schema.org/draft/"; and an MCP protocol revision: every hit is exactly the name of one of `mcp_revisions` and the line says it
+/// is about MCP (`mcp_markers`). In the last two, a line that also holds a real date elsewhere stays a hit.
 pub fn upstreamReason(line: []const u8, hits: []const usize) ?[]const u8 {
     if (std.ascii.indexOfIgnoreCase(line, "edition") != null) return why_edition;
-    for (hits) |at| {
-        if (at < draft_prefix.len or !std.mem.eql(u8, line[at - draft_prefix.len .. at], draft_prefix)) return null;
-    }
-    return why_json_schema_draft;
+    if (everyHit(line, hits, afterDraft)) return why_json_schema_draft;
+    if (everyHit(line, hits, mcpRevisionAt) and mcpMarked(line)) return why_mcp_revision;
+    return null;
 }
 
 fn pre(y: u32, m: u32) bool {
@@ -413,7 +441,7 @@ pub fn main() !u8 {
     }
     var out = std.ArrayList(u8).empty;
     var bad: usize = 0;
-    const reasons = [_][]const u8{ why_edition, why_json_schema_draft, why_npm, why_maintainer };
+    const reasons = [_][]const u8{ why_edition, why_json_schema_draft, why_mcp_revision, why_npm, why_maintainer };
     var counts = [_]usize{0} ** reasons.len;
     for (hits.items) |h| {
         if (h.allowed) |why| {
