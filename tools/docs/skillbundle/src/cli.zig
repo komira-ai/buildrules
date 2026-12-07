@@ -1,30 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The command line of skillbundle (main.zig): its flags, the report it writes, what it prints and its exit status.
+//! The command line of skillbundle (main.zig): its verbs, their flags, the report each writes, what it prints and its exit status.
+//!
+//!     skillbundle assemble --docs FILE --out DIR --report FILE [--page FILE...] [--example-root DIR...] [--cli FILE] [--api DIR]
+//!         Writes a skill's bundle and its tarball from docs.toml and the pages (cli_assemble.zig, which says its flags and exits).
 //!
 //!     skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE
 //!         Holds the bundle directory DIR (`.../<name>`) and its tarball to the rules (validate.zig), writes the report to --report and
 //!         prints its lines. --tarball is the bundle's tarball; --tarball-again is the tarball a second build of the same inputs wrote, so
 //!         that the check of equal bytes is the build's, not this tool's.
 //!
-//! DIR is the first argument after the verb and does not start with `-`; its last part is the bundle's name, so it is not `.` or `..`.
-//! Each flag is `--name value` or `--name=value`, required, not empty and given once; any other is refused. Everything goes to stdout.
-//! The report is the one of docblocks (tools/docs/docblocks/src/report.zig): one line of JSON, sorted, files named relative to the
-//! directory that holds the bundle. Exit status: 0 when the report holds no refusal; 1 when it holds one; 2 on bad usage, an input that
-//! cannot be read, or a report that cannot be written (a run that exits 2 before the report writes nothing).
+//! For `validate`: DIR is the first argument after the verb and does not start with `-`; its last part is the bundle's name, so it is not
+//! `.` or `..`. Each flag is `--name value` or `--name=value`, required, not empty and given once; any other is refused. Everything goes to
+//! stdout. The report of either verb is the one of docblocks (tools/docs/docblocks/src/report.zig): one line of JSON, sorted, files named
+//! relative to the directory that holds the bundle (`validate`) or to the repository (`assemble`). A usage error of either verb prints the
+//! usage of both. Exit status: 0 when the report holds no refusal; 1 when it holds one; 2 on bad usage, an input that cannot be read, or a
+//! report that cannot be written (a run that exits 2 before the report writes nothing).
 
 const std = @import("std");
-const report = @import("docs_report");
+const report = @import("docblocks_lib").report;
+const cli_assemble = @import("cli_assemble.zig");
 const validate = @import("validate.zig");
 const Allocator = std.mem.Allocator;
 
-/// What the process does: its exit status and the bytes it prints.
+/// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE\n";
+const USAGE = "usage: skillbundle assemble --docs FILE --out DIR --report FILE [--page FILE...] [--example-root DIR...] [--cli FILE] [--api DIR]\n" ++
+    "       skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE\n";
 
 /// Bad usage: exit 2, and `why` (its parts joined) and the usage printed. One function for every message, so its one allocation is one
 /// branch.
-fn usage(alloc: Allocator, why: []const []const u8) Allocator.Error!Outcome {
+pub fn usage(alloc: Allocator, why: []const []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "skillbundle: ", try std.mem.concat(alloc, u8, why), "\n", USAGE }) };
 }
 
@@ -33,6 +39,7 @@ const names = [_][]const u8{ "tarball", "tarball-again", "report" };
 /// What the tool does with `argv`, paths read and written relative to `cwd`.
 pub fn run(alloc: Allocator, cwd: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
     if (argv.len < 2) return usage(alloc, &.{"no verb"});
+    if (std.mem.eql(u8, argv[1], "assemble")) return cli_assemble.run(alloc, cwd, argv);
     if (!std.mem.eql(u8, argv[1], "validate")) return usage(alloc, &.{ "unknown verb ", argv[1] });
     if (argv.len < 3 or argv[2].len == 0 or argv[2][0] == '-') return usage(alloc, &.{"validate needs the bundle directory DIR first"});
     const dir = argv[2];
@@ -75,7 +82,8 @@ pub fn run(alloc: Allocator, cwd: std.fs.Dir, argv: []const []const u8) Allocato
 pub fn writeReport(alloc: Allocator, cwd: std.fs.Dir, path: []const u8, refusals: []report.Refusal) Allocator.Error!Outcome {
     const bytes = report.render(alloc, refusals) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
-        // validate names every file by a relative path, but a file name of the bundle, or a link in a body, need not be UTF-8.
+        // Both verbs name every file by a relative path, but a file name (of the bundle, or the --docs of assemble) or a link in a body
+        // need not be UTF-8.
         error.AbsolutePath, error.InvalidUtf8 => return .{ .code = 2, .stdout = try std.fmt.allocPrint(alloc, "skillbundle: the report cannot be written: {s}\n", .{@errorName(e)}) },
     };
     cwd.writeFile(.{ .sub_path = path, .data = bytes }) catch |e| {

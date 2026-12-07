@@ -61,6 +61,10 @@ pub const Link = struct {
     /// The destination with its backslash escapes taken off (the bare link as the page holds it).
     dest: []const u8,
     kind: Kind,
+    /// The bytes of the page the destination is written in, `page[at..end]`: as written, its escapes kept (between the `<` and `>` of a
+    /// bracketed one). A tool that rewrites a link's destination replaces these bytes.
+    at: usize,
+    end: usize,
 };
 
 pub const Page = struct { headings: []const Heading, links: []const Link };
@@ -215,14 +219,25 @@ const Reader = struct {
     headings: std.ArrayList(Heading) = .empty,
     links: std.ArrayList(Link) = .empty,
 
-    fn link(r: *Reader, line: usize, raw: []const u8, kind: Kind) Allocator.Error!void {
+    /// The link whose destination is `raw`, on page line `line`, written at the page offset `at`.
+    fn link(r: *Reader, line: usize, raw: []const u8, kind: Kind, at: usize) Allocator.Error!void {
         // CommonMark takes no backslash escape off an autolink, nor GFM off a bare link.
         const dest = if (kind == .bare or kind == .autolink) raw else try md.unescape(r.arena, raw);
-        try r.links.append(r.arena, .{ .line = @intCast(line), .dest = dest, .kind = kind });
+        try r.links.append(r.arena, .{ .line = @intCast(line), .dest = dest, .kind = kind, .at = at, .end = at + raw.len });
     }
 
-    /// The links of `s`, a paragraph or a heading's text whose first line is `first`.
-    fn text(r: *Reader, s: []const u8, first: usize) Allocator.Error!void {
+    /// The link whose destination `raw` is a slice of `s` (see `text`).
+    fn found(r: *Reader, s: []const u8, first: usize, origins: []const usize, raw: []const u8, kind: Kind) Allocator.Error!void {
+        const i = @intFromPtr(raw.ptr) - @intFromPtr(s.ptr);
+        const nl = std.mem.count(u8, s[0..i], "\n");
+        const line_start = if (std.mem.lastIndexOfScalar(u8, s[0..i], '\n')) |p| p + 1 else 0;
+        const col = i - line_start;
+        try r.link(first + nl, raw, kind, origins[nl] + col);
+    }
+
+    /// The links of `s`, a paragraph or a heading's text whose first line is `first`. `s` is lines joined by "\n"; `origins` holds the
+    /// page offset of the first byte of each.
+    fn text(r: *Reader, s: []const u8, first: usize, origins: []const usize) Allocator.Error!void {
         var openers: std.ArrayList(usize) = .empty;
         var i: usize = 0;
         while (i < s.len) {
@@ -231,7 +246,7 @@ const Reader = struct {
                 '`' => i = md.spanEnd(s, i),
                 '<' => {
                     if (md.autolink(s, i)) |a| {
-                        try r.link(first + std.mem.count(u8, s[0..i], "\n"), a.url, .autolink);
+                        try r.found(s, first, origins, a.url, .autolink);
                         i = a.end;
                     } else {
                         i += 1;
@@ -246,7 +261,7 @@ const Reader = struct {
                     const d = if (open != null and i + 1 < s.len and s[i + 1] == '(') md.destination(s, i + 2) else null;
                     if (d) |dest| {
                         const image = open.? > 0 and s[open.? - 1] == '!';
-                        if (dest.raw.len > 0) try r.link(first + std.mem.count(u8, s[0..dest.at], "\n"), dest.raw, if (image) .image else .inline_link);
+                        if (dest.raw.len > 0) try r.found(s, first, origins, dest.raw, if (image) .image else .inline_link);
                         if (!image) openers.clearRetainingCapacity();
                         i = dest.end;
                     } else {
@@ -256,7 +271,7 @@ const Reader = struct {
                 else => {
                     if (openers.items.len == 0) {
                         if (bare(s, i)) |end| {
-                            try r.link(first + std.mem.count(u8, s[0..i], "\n"), s[i..end], .bare);
+                            try r.found(s, first, origins, s[i..end], .bare);
                             i = end;
                             continue;
                         }
@@ -312,6 +327,8 @@ const State = struct {
     /// The lines of the paragraph being read: the index of the first, and their text without block quote markers.
     first: usize = 0,
     para: std.ArrayList([]const u8) = .empty,
+    /// The page offset of the first byte of each line of `para`.
+    origins: std.ArrayList(usize) = .empty,
     /// The paragraph starts with a list item: no setext heading is made of it.
     listy: bool = false,
     /// The depth of block quotes of the paragraph's first line.
@@ -354,9 +371,18 @@ fn uncomment(arena: Allocator, lines: []const []const u8, code: []const bool) Al
     return out;
 }
 
+/// The page offset of `x`, a slice of `line`; `line` is a line of the page whose first byte is at `base`, or a copy of it of one length
+/// (an HTML comment made spaces). Wrapping arithmetic: the empty text of a heading of `#` marks alone is no slice of the line, and nothing
+/// is read at its offset.
+fn offset(base: usize, line: []const u8, x: []const u8) usize {
+    return base +% (@intFromPtr(x.ptr) -% @intFromPtr(line.ptr));
+}
+
 /// The headings and links of `page`.
 pub fn read(arena: Allocator, page: []const u8) Allocator.Error!Page {
     const raw = try split(arena, page);
+    const base = try arena.alloc(usize, raw.len);
+    for (raw, base) |l, *b| b.* = @intFromPtr(l.ptr) - @intFromPtr(page.ptr);
     const code = try arena.alloc(bool, raw.len);
     @memset(code, false);
     for (try fence.find(arena, page)) |f| {
@@ -390,7 +416,8 @@ pub fn read(arena: Allocator, page: []const u8) Allocator.Error!Page {
         if (atx(s)) |h| {
             try flush(&r, &st);
             try r.headings.append(arena, .{ .line = @intCast(number), .text = h });
-            try r.text(h, number);
+            const origin = [_]usize{offset(base[k], line, h)};
+            try r.text(h, number, &origin);
             continue;
         }
         if (thematic(s)) {
@@ -403,34 +430,39 @@ pub fn read(arena: Allocator, page: []const u8) Allocator.Error!Page {
             if (st.para.items.len == 0 or st.listy or it.interrupts) {
                 try flush(&r, &st);
                 st.list = it.col;
-                if (it.text) try start(arena, &st, number, std.mem.trim(u8, s, " \t"), q.depth, true);
+                if (it.text) try start(arena, &st, number, std.mem.trim(u8, s, " \t"), q.depth, true, base[k], line);
                 continue;
             }
         }
         if (st.para.items.len == 0) {
             if (definition(s)) |d| {
-                try r.link(number, d.raw, .reference);
+                try r.link(number, d.raw, .reference, offset(base[k], line, d.raw));
                 continue;
             }
-            try start(arena, &st, number, std.mem.trim(u8, s, " \t"), q.depth, false);
+            try start(arena, &st, number, std.mem.trim(u8, s, " \t"), q.depth, false, base[k], line);
             continue;
         }
-        try st.para.append(arena, std.mem.trim(u8, s, " \t"));
+        const more = std.mem.trim(u8, s, " \t");
+        try st.para.append(arena, more);
+        try st.origins.append(arena, offset(base[k], line, more));
     }
     try flush(&r, &st);
     return .{ .headings = r.headings.items, .links = r.links.items };
 }
 
-fn start(arena: Allocator, st: *State, number: usize, s: []const u8, depth: usize, listy: bool) Allocator.Error!void {
+/// Starts the paragraph `s`, a slice of `line` (page line `number`, whose first byte is at `base`).
+fn start(arena: Allocator, st: *State, number: usize, s: []const u8, depth: usize, listy: bool, base: usize, line: []const u8) Allocator.Error!void {
     st.first = number;
     st.listy = listy;
     st.depth = depth;
     try st.para.append(arena, s);
+    try st.origins.append(arena, offset(base, line, s));
 }
 
 /// Reads the links of the paragraph `st` holds, if any, and empties it.
 fn flush(r: *Reader, st: *State) Allocator.Error!void {
     if (st.para.items.len == 0) return;
-    try r.text(try std.mem.join(r.arena, "\n", st.para.items), st.first);
+    try r.text(try std.mem.join(r.arena, "\n", st.para.items), st.first, st.origins.items);
     st.para.clearRetainingCapacity();
+    st.origins.clearRetainingCapacity();
 }

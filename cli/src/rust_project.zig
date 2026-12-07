@@ -2,11 +2,13 @@
 //!
 //! `develop` builds the workspace's `//:rust_analyzer_inputs` (rules/rust/rust_analyzer.bzl) on the farm, downloads it to
 //! `buck-out/buildrules/ra` and writes rust-project.json, rust-analyzer's description of a project that is not built by cargo: one
-//! crate per unit of the table (buildrules.lock.bzl) that the directory's index.json names, with its dependencies, cfgs and
-//! environment from the table, and what only a build makes (registry sources, build-script output, proc-macro shared objects,
-//! the pinned sysroot and standard library sources) from the directory. Nothing runs a host rustc, cargo or rust-analyzer: the
-//! sysroot and the standard library come from the inputs, and the standard library is described in the file itself
-//! (`sysroot_project`), so rust-analyzer does not run cargo to find it.
+//! crate per unit the members' `cargo build` and `cargo test` compile, with its dependencies, cfgs and environment, and what only a
+//! build makes (registry sources, build-script output, proc-macro shared objects, the pinned sysroot and standard library sources)
+//! from the directory. The units come from the directory's `units.json` when its index.json names one (a workspace whose
+//! `cargo_workspace` lists its `members` makes `:units` in the build, docs/design/cargo-units.md), the rows being every unit the
+//! members' build and test roots reach; otherwise from the table (buildrules.lock.bzl), the rows being the units the index names.
+//! Nothing runs a host rustc, cargo or rust-analyzer: the sysroot and the standard library come from the inputs, and the standard
+//! library is described in the file itself (`sysroot_project`), so rust-analyzer does not run cargo to find it.
 //!
 //! `check` is what the file names as rust-analyzer's check on save: it builds a member's `:flycheck` (the member's `:lint` runs
 //! as diagnostics) on the farm and prints rustc's diagnostics, one JSON object per line, with every file name made absolute.
@@ -25,7 +27,8 @@ pub const usage_text =
     \\       buildrules rust-project check [--dir DIR] [--buck2 BUCK2] TARGET
     \\
     \\  develop         build //:rust_analyzer_inputs on the farm, download it to buck-out/buildrules/ra, and write
-    \\                  rust-project.json for rust-analyzer from buildrules.lock.bzl and the inputs
+    \\                  rust-project.json for rust-analyzer from the inputs and their units.json (from
+    \\                  buildrules.lock.bzl when the inputs hold none)
     \\  check TARGET    build TARGET (a member's :flycheck, which rust-project.json names) and print its
     \\                  diagnostics, one JSON object per line: rust-analyzer's check on save
     \\  --dir DIR       the repository root (default .)
@@ -95,13 +98,22 @@ fn refuse(ctx: *Ctx, comptime fmt: []const u8, args: anytype) error{Refused} {
 
 // ---- develop ---------------------------------------------------------------------------------------------------------
 
-/// The table's parts this command reads.
-const Table = struct { rustc: []const u8, units: Value, packages: Value };
+/// What this command reads of the units, from the table or from units.json. `label` names the file in messages, `packages_key` its
+/// key of the members' rows; `rows` are the unit ids rust-project.json has a row for, null when the index names them.
+const Doc = struct {
+    label: []const u8,
+    packages_key: []const u8,
+    rustc: []const u8,
+    units: Value,
+    packages: Value,
+    overrides: ?buckgen.Overrides = null,
+    rows: ?[]const []const u8 = null,
+};
 
-fn readTable(ctx: *Ctx) !Table {
+fn readTable(ctx: *Ctx) !Doc {
     const a = ctx.a;
     const text = (try ctx.readOpt(contract.lock_file)) orelse return refuse(ctx, "{s} is missing: run `buildrules sync` first", .{contract.lock_file});
-    var out: Table = undefined;
+    var out = Doc{ .label = contract.lock_file, .packages_key = "PACKAGES", .rustc = undefined, .units = undefined, .packages = undefined };
     inline for (.{ "RUSTC", "UNITS", "PACKAGES" }) |name| {
         const v = val.readNamed(a, text, name) catch |e| switch (e) {
             error.OutOfMemory => return e,
@@ -115,13 +127,89 @@ fn readTable(ctx: *Ctx) !Table {
             return refuse(ctx, "{s}: {s} is not a dict", .{ contract.lock_file, name });
         } else if (comptime std.mem.eql(u8, name, "UNITS")) out.units = got else out.packages = got;
     }
+    if (try ctx.readOpt(contract.overrides_file)) |ov| {
+        var d = Diag.init(a);
+        out.overrides = buckgen.loadOverrides(a, &d, contract.overrides_file, ov) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                for (d.msgs.items) |m| _ = ctx.fail("{s}", .{m});
+                return error.Refused;
+            },
+        };
+    }
     return out;
 }
 
-/// The inputs' index.json (rules/rust/rust_analyzer.bzl), checked against this program and the table.
-const Index = struct { units: []const Value, crates: Value, runs: Value, proc_macros: Value, extra_dirs: Value, sysroot: []const u8, sysroot_src: []const u8 };
+/// The schema of units.json this program reads (cli/src/cargo_units.zig `schema`).
+pub const units_schema: i64 = 1;
 
-fn readIndex(ctx: *Ctx, inputs: []const u8, rustc: []const u8) !Index {
+/// The inputs' units.json (`buildrules cargo units`, the workspace's `:units`): the units, the members' rows and the overrides it was
+/// made with, and the rows of rust-project.json walked from the members' roots.
+fn readUnitsJson(ctx: *Ctx, inputs: []const u8, rel: []const u8) !Doc {
+    const a = ctx.a;
+    const path = try std.fs.path.join(a, &.{ inputs, rel });
+    const text = (try ctx.readOpt(path)) orelse return refuse(ctx, "{s} is missing: {s} is not a directory `//:rust_analyzer_inputs` made", .{ path, inputs });
+    const v = std.json.parseFromSliceLeaky(Value, a, text, .{}) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return refuse(ctx, "{s}: not JSON ({s})", .{ path, @errorName(e) }),
+    };
+    const schema = val.get(v, "schema") orelse Value{ .null = {} };
+    if (schema != .integer or schema.integer != units_schema) {
+        const shown = val.pyStr(a, schema) catch "that is not a number";
+        return refuse(ctx, "{s}: schema {s}, and this program reads schema {d}: use the buildrules release the repository's buildrules cell is", .{ path, shown, units_schema });
+    }
+    var out = Doc{
+        .label = path,
+        .packages_key = "packages",
+        .rustc = val.getStr(v, "rustc") orelse return refuse(ctx, "{s}: `rustc` is not a string", .{path}),
+        .units = try object(ctx, path, v, "units"),
+        .packages = try object(ctx, path, v, "packages"),
+        .overrides = (try object(ctx, path, v, "overrides")).object,
+    };
+    out.rows = try walk(ctx, path, out.units, try object(ctx, path, v, "members"));
+    return out;
+}
+
+/// The unit ids of the rows, sorted: every unit the members' build and test roots reach, not descending into a registry or git crate's
+/// build-script run (what only that script uses, an override may drop). rules/rust/rust_analyzer.bzl walks the table the same way.
+fn walk(ctx: *Ctx, label: []const u8, units: Value, members: Value) ![]const []const u8 {
+    const a = ctx.a;
+    var todo = std.ArrayList([]const u8).empty;
+    for (members.object.keys(), members.object.values()) |m, rec| {
+        for ([_][]const u8{ "build", "test" }) |verb| {
+            const roots = val.get(val.get(rec, verb) orelse Value{ .null = {} }, "roots") orelse Value{ .null = {} };
+            if (roots != .array) return refuse(ctx, "{s}: member {s} has no {s} roots", .{ label, m, verb });
+            for (roots.array.items) |r| {
+                if (r != .string) return refuse(ctx, "{s}: a root of member {s} is not a unit id", .{ label, m });
+                try todo.append(a, r.string);
+            }
+        }
+    }
+    var seen = std.StringArrayHashMap(void).init(a);
+    while (todo.pop()) |k| {
+        if (seen.contains(k)) continue;
+        const u = units.object.get(k) orelse return refuse(ctx, "{s}: {s} is not one of its units", .{ label, k });
+        const mode = val.getStr(u, "mode") orelse "";
+        const source = val.getStr(u, "source") orelse "";
+        if (std.mem.eql(u8, mode, "run-custom-build") and !std.mem.eql(u8, source, "path")) continue;
+        try seen.put(k, {});
+        for (val.items(val.get(u, "deps"))) |dep| {
+            if (dep != .array or dep.array.items.len != 2 or dep.array.items[1] != .string) {
+                return refuse(ctx, "{s}: {s}: a dependency is not [name, id]", .{ label, k });
+            }
+            try todo.append(a, dep.array.items[1].string);
+        }
+    }
+    const out = try a.dupe([]const u8, seen.keys());
+    std.mem.sort([]const u8, out, {}, lessThan);
+    return out;
+}
+
+/// The inputs' index.json (rules/rust/rust_analyzer.bzl), checked against this program. `units_json` is the path of the inputs'
+/// units.json, when they hold one.
+const Index = struct { path: []const u8, rustc: []const u8, units: []const Value, units_json: ?[]const u8, crates: Value, runs: Value, proc_macros: Value, extra_dirs: Value, sysroot: []const u8, sysroot_src: []const u8 };
+
+fn readIndex(ctx: *Ctx, inputs: []const u8) !Index {
     const a = ctx.a;
     const path = try std.fs.path.join(a, &.{ inputs, "index.json" });
     const text = (try ctx.readOpt(path)) orelse return refuse(ctx, "{s} is missing: {s} is not a directory `//:rust_analyzer_inputs` made", .{ path, inputs });
@@ -134,12 +222,16 @@ fn readIndex(ctx: *Ctx, inputs: []const u8, rustc: []const u8) !Index {
         const shown = val.pyStr(a, version) catch "that is not a number";
         return refuse(ctx, "{s}: version {s}, and this program reads version {d}: use the buildrules release the repository's buildrules cell is", .{ path, shown, index_version });
     }
-    const made_for = val.getStr(v, "rustc") orelse "";
-    if (!std.mem.eql(u8, made_for, rustc)) {
-        return refuse(ctx, "{s} was made for rustc {s} and {s} is for rustc {s}: build the inputs again", .{ path, made_for, contract.lock_file, rustc });
+    var units_json: ?[]const u8 = null;
+    if (val.get(v, "units_json")) |x| {
+        if (x != .string) return refuse(ctx, "{s}: `units_json` is not a string", .{path});
+        units_json = x.string;
     }
     return .{
+        .path = path,
+        .rustc = val.getStr(v, "rustc") orelse "",
         .units = val.items(val.get(v, "units")),
+        .units_json = units_json,
         .crates = try object(ctx, path, v, "crates"),
         .runs = try object(ctx, path, v, "runs"),
         .proc_macros = try object(ctx, path, v, "proc_macros"),
@@ -281,24 +373,28 @@ fn isCustomBuild(a: std.mem.Allocator, u: Value) !bool {
     return kinds.len == 1 and std.mem.eql(u8, kinds[0], "custom-build");
 }
 
-/// rust-project.json for the table and the inputs at `inputs_abs`; `root_abs` is the workspace root, `self_exe` and `buck2` what the
-/// check on save runs.
-fn project(ctx: *Ctx, table: Table, index: Index, root_abs: []const u8, inputs_abs: []const u8, overrides: ?buckgen.Overrides, self_exe: []const u8, buck2: []const u8) !Value {
+/// rust-project.json for the units of `doc` and the inputs at `inputs_abs`; `root_abs` is the workspace root, `self_exe` and `buck2`
+/// what the check on save runs.
+fn project(ctx: *Ctx, doc: Doc, index: Index, root_abs: []const u8, inputs_abs: []const u8, self_exe: []const u8, buck2: []const u8) !Value {
     const a = ctx.a;
-    const units = table.units;
-    // 1. The rows: the units the index names that rustc compiles (a run of a build script is not a crate).
+    const units = doc.units;
+    // 1. The rows: the units `doc` walks to, or the index names, that rustc compiles (a run of a build script is not a crate).
+    var ids = std.ArrayList([]const u8).empty;
+    if (doc.rows) |r| try ids.appendSlice(a, r) else for (index.units) |x| {
+        if (x != .string) return refuse(ctx, "index.json: a unit id is not a string", .{});
+        try ids.append(a, x.string);
+    }
     var rows = std.ArrayList([]const u8).empty;
     var row_of = std.StringHashMap(i64).init(a);
-    for (index.units) |x| {
-        if (x != .string) return refuse(ctx, "index.json: a unit id is not a string", .{});
-        const u = units.object.get(x.string) orelse return refuse(ctx, "index.json names {s}, which {s} does not have: build the inputs again", .{ x.string, contract.lock_file });
+    for (ids.items) |id| {
+        const u = units.object.get(id) orelse return refuse(ctx, "index.json names {s}, which {s} does not have: build the inputs again", .{ id, doc.label });
         const mode = val.getStr(u, "mode") orelse "";
         if (!std.mem.eql(u8, mode, "build") and !std.mem.eql(u8, mode, "test")) continue;
-        try row_of.put(x.string, @intCast(rows.items.len));
-        try rows.append(a, x.string);
+        try row_of.put(id, @intCast(rows.items.len));
+        try rows.append(a, id);
     }
     var crates = val.newArray(a);
-    for (rows.items) |uid| try val.push(&crates, try crateRow(ctx, table, index, uid, &row_of, root_abs, inputs_abs, overrides));
+    for (rows.items) |uid| try val.push(&crates, try crateRow(ctx, doc, index, uid, &row_of, root_abs, inputs_abs));
 
     // 2. The file. The check on save is this program's `rust-project check` of the crate's label (`{label}`, rust-analyzer's placeholder).
     const src_abs = try std.fs.path.join(a, &.{ inputs_abs, index.sysroot_src });
@@ -319,14 +415,14 @@ fn project(ctx: *Ctx, table: Table, index: Index, root_abs: []const u8, inputs_a
     });
 }
 
-fn crateRow(ctx: *Ctx, table: Table, index: Index, uid: []const u8, row_of: *std.StringHashMap(i64), root_abs: []const u8, inputs_abs: []const u8, overrides: ?buckgen.Overrides) !Value {
+fn crateRow(ctx: *Ctx, doc: Doc, index: Index, uid: []const u8, row_of: *std.StringHashMap(i64), root_abs: []const u8, inputs_abs: []const u8) !Value {
     const a = ctx.a;
-    const units = table.units;
+    const units = doc.units;
     const u = units.object.get(uid).?;
-    const crate = val.getStr(u, "crate") orelse return refuse(ctx, "{s}: {s} has no `crate`", .{ contract.lock_file, uid });
+    const crate = val.getStr(u, "crate") orelse return refuse(ctx, "{s}: {s} has no `crate`", .{ doc.label, uid });
     const version = val.getStr(u, "version") orelse "";
     const target_name = val.getStr(u, "target_name") orelse crate;
-    const crate_root = val.getStr(u, "crate_root") orelse return refuse(ctx, "{s}: {s} has no `crate_root`", .{ contract.lock_file, uid });
+    const crate_root = val.getStr(u, "crate_root") orelse return refuse(ctx, "{s}: {s} has no `crate_root`", .{ doc.label, uid });
     // A registry or git crate is built from sources the inputs hold; anything else is a member. An override applies to registry crates only.
     const source = val.getStr(u, "source") orelse "";
     const registry = std.mem.eql(u8, source, "registry");
@@ -346,8 +442,8 @@ fn crateRow(ctx: *Ctx, table: Table, index: Index, uid: []const u8, row_of: *std
         const rel = val.getStr(index.crates, key) orelse return refuse(ctx, "the inputs have no sources of {s} {s}: build the inputs again", .{ crate, version });
         manifest_dir = try std.fs.path.join(a, &.{ inputs_abs, rel, val.getStr(u, "subdir") orelse "" });
     } else {
-        const pkg = val.get(table.packages, crate) orelse return refuse(ctx, "{s}: {s} is not a member in PACKAGES", .{ contract.lock_file, crate });
-        member_path = val.getStr(pkg, "path") orelse return refuse(ctx, "{s}: member {s} has no `path`", .{ contract.lock_file, crate });
+        const pkg = val.get(doc.packages, crate) orelse return refuse(ctx, "{s}: {s} is not a member in {s}", .{ doc.label, crate, doc.packages_key });
+        member_path = val.getStr(pkg, "path") orelse return refuse(ctx, "{s}: member {s} has no `path`", .{ doc.label, crate });
         manifest_dir = try std.fs.path.join(a, &.{ root_abs, member_path });
     }
     var include = std.ArrayList([]const u8).empty;
@@ -364,18 +460,18 @@ fn crateRow(ctx: *Ctx, table: Table, index: Index, uid: []const u8, row_of: *std
     const profile = val.get(u, "profile") orelse Value{ .null = {} };
     if (val.truthy(val.get(profile, "debug_assertions"))) try cfgs.append(a, "debug_assertions");
     if (test_mode) try cfgs.append(a, "test");
-    const override: ?Value = if (overrides) |ov| ov.get(try std.fmt.allocPrint(a, "{s} {s}", .{ crate, version })) else null;
+    const override: ?Value = if (doc.overrides) |ov| ov.get(try std.fmt.allocPrint(a, "{s} {s}", .{ crate, version })) else null;
     if (registry and !custom) if (override) |o| try cfgs.appendSlice(a, try strings(a, val.get(o, "cfgs")));
 
     var deps = val.newArray(a);
     var dep_names = std.ArrayList([]const u8).empty;
     for (val.items(val.get(u, "deps"))) |dep| {
         if (dep != .array or dep.array.items.len != 2 or dep.array.items[0] != .string or dep.array.items[1] != .string) {
-            return refuse(ctx, "{s}: {s}: a dependency is not [name, id]", .{ contract.lock_file, uid });
+            return refuse(ctx, "{s}: {s}: a dependency is not [name, id]", .{ doc.label, uid });
         }
         const ext = dep.array.items[0].string;
         const did = dep.array.items[1].string;
-        const du = units.object.get(did) orelse return refuse(ctx, "{s}: {s} depends on {s}, which is not in the table", .{ contract.lock_file, uid, did });
+        const du = units.object.get(did) orelse return refuse(ctx, "{s}: {s} depends on {s}, which is not one of its units", .{ doc.label, uid, did });
         if (std.mem.eql(u8, val.getStr(du, "mode") orelse "", "run-custom-build")) {
             // The build script this crate is compiled with: its OUT_DIR, cfgs and variables. An override may have dropped a registry crate's.
             const tname = try a.dupe(u8, did);
@@ -432,7 +528,6 @@ fn crateRow(ctx: *Ctx, table: Table, index: Index, uid: []const u8, row_of: *std
 
 fn writeProject(ctx: *Ctx, o: Opts) !u8 {
     const a = ctx.a;
-    const table = try readTable(ctx);
     const inputs = o.inputs orelse blk: {
         // `--out` copies into what is there and leaves what is not in the output: start from nothing.
         try ctx.dir.deleteTree(contract.ra_dir);
@@ -442,28 +537,21 @@ fn writeProject(ctx: *Ctx, o: Opts) !u8 {
         if (r.code != 0) return refuse(ctx, "`{s} build {s}` exited {d} (its output says why)", .{ o.buck2, contract.ra_target, r.code });
         break :blk contract.ra_dir;
     };
-    const index = try readIndex(ctx, inputs, table.rustc);
+    const index = try readIndex(ctx, inputs);
+    const doc = if (index.units_json) |rel| try readUnitsJson(ctx, inputs, rel) else try readTable(ctx);
+    if (!std.mem.eql(u8, index.rustc, doc.rustc)) {
+        return refuse(ctx, "{s} was made for rustc {s} and {s} is for rustc {s}: build the inputs again", .{ index.path, index.rustc, doc.label, doc.rustc });
+    }
     const root_abs = try ctx.dir.realpathAlloc(a, ".");
     const inputs_abs = ctx.dir.realpathAlloc(a, inputs) catch |e| switch (e) {
         error.OutOfMemory => return e,
         else => return refuse(ctx, "{s}: {s}", .{ inputs, @errorName(e) }),
     };
-    var overrides: ?buckgen.Overrides = null;
-    if (try ctx.readOpt(contract.overrides_file)) |text| {
-        var d = Diag.init(a);
-        overrides = buckgen.loadOverrides(a, &d, contract.overrides_file, text) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => {
-                for (d.msgs.items) |m| _ = ctx.fail("{s}", .{m});
-                return error.Refused;
-            },
-        };
-    }
     const self_exe = try std.fs.selfExePathAlloc(a);
-    const p = try project(ctx, table, index, root_abs, inputs_abs, overrides, self_exe, o.buck2);
+    const p = try project(ctx, doc, index, root_abs, inputs_abs, self_exe, o.buck2);
     const text = try std.json.Stringify.valueAlloc(a, p, .{ .whitespace = .indent_2 });
     try ctx.write(o.project, try std.fmt.allocPrint(a, "{s}\n", .{text}));
-    ctx.say("wrote   {s} ({d} crates, inputs in {s})", .{ o.project, val.items(val.get(p, "crates")).len, inputs });
+    ctx.say("wrote   {s} ({d} crates of {s}, inputs in {s})", .{ o.project, val.items(val.get(p, "crates")).len, doc.label, inputs });
     return ctxm.exit_ok;
 }
 
