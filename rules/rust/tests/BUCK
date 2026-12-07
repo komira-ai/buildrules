@@ -8,6 +8,7 @@ load("//rules/core:platform.bzl", "LINUX_X86_64")
 load("//rules/rust:refusal.bzl", "refusal_test", "refuses")
 load("//rules/zig:zig.bzl", "zig_test")
 load("//rules/rust:fmt.bzl", "workspace_config_candidates")
+load("//rules/rust:cargo.bzl", "not_a_member", "sync_patch_members")
 load("//rules/rust:units.bzl", "cargo_graph", "graph_exec", "graph_names", "graph_plan", "units_plan")
 load(
     ":cases.bzl",
@@ -467,6 +468,62 @@ refusal_test(
         "graph_b_release": ("tools/b/", "release"),
         "graph_b_test": ("tools/b/", "test"),
     }),
+    none = True,
+    visibility = ["PUBLIC"],
+)
+
+# What `:sync_patch` stages of the members (cargo.bzl, `sync_patch_members`): with cargo_workspace's `members` (Cargo.toml's), those, so a member the
+# table does not list yet is staged and one the pull request removed is not; without, the table's. A member at the root is the root package's
+# own files; a glob is refused, naming it.
+_ROWS = {"a": {"path": "crates/a"}, "b": {"path": "crates/b"}}
+
+refusal_test(
+    name = "sync_patch_stages_a_member_the_table_does_not_list",
+    refusals = same("sync_patch_members", sync_patch_members(_ROWS, ["crates/a", "crates/b", "crates/new/", "./tools/x"]), {
+        "dirs": ["crates/a", "crates/b", "crates/new", "tools/x"],
+        "root": False,
+    }),
+    none = True,
+    visibility = ["PUBLIC"],
+)
+
+refusal_test(
+    name = "sync_patch_does_not_stage_a_member_cargo_toml_dropped",
+    refusals = same("sync_patch_members", sync_patch_members(_ROWS, ["crates/b"]), {"dirs": ["crates/b"], "root": False}),
+    none = True,
+    visibility = ["PUBLIC"],
+)
+
+refusal_test(
+    name = "sync_patch_stages_the_table_members_without_members",
+    refusals = same("sync_patch_members", sync_patch_members(dict(_ROWS, r = {"path": "."})), {"dirs": ["crates/a", "crates/b"], "root": True}),
+    none = True,
+    visibility = ["PUBLIC"],
+)
+
+refusal_test(
+    name = "sync_patch_stages_a_root_member_from_the_root_package",
+    refusals = same("sync_patch_members", sync_patch_members({}, [".", "crates/a"]), {"dirs": ["crates/a"], "root": True}),
+    none = True,
+    visibility = ["PUBLIC"],
+)
+
+refuses("sync_patch_members_refuse_a_glob", sync_patch_members, [_ROWS, ["crates/a", "crates/*"]], [
+    "cargo_workspace: the member crates/* is a glob: list each member's directory, in Cargo.toml and here (`:sync_patch` stages each member's package by name)",
+])
+
+refuses("sync_patch_members_refuse_a_one_character_glob", sync_patch_members, [_ROWS, ["crates/?"]], ["the member crates/? is a glob"])
+
+refuses("sync_patch_members_refuse_a_bracket_glob", sync_patch_members, [_ROWS, ["crates/[ab]"]], ["the member crates/[ab] is a glob"])
+
+# A member's package the table does not list (a pull request adds it) loads: its steps fail when built, each saying this, the directory and
+# the names the table lists, and the two ways to add it.
+refusal_test(
+    name = "not_a_member_names_the_directory_the_known_members_and_the_farm_sync",
+    refusals = same("not_a_member", not_a_member("crates/new", {"a": {}, "b": {}}), (
+        "cargo_package: crates/new is not a member in the table (known: a, b); run `buildrules sync`, or build the workspace's `:sync_patch` " +
+        "(the sync on the farm; docs/how.md) and apply its patch"
+    )),
     none = True,
     visibility = ["PUBLIC"],
 )

@@ -119,8 +119,12 @@ and no `CARGO`.
 
 Refused at load (the rule `fail`s with the fix): a table whose `RUSTC` is neither a version of `rules/rust/pins.bzl`
 `RUST_VERSIONS` nor one the table records as pinned by the repository (`TOOLCHAIN.origin`, section 6), or whose recorded
-`TOOLCHAIN` hashes are not the pinned ones; a path that is not a member in the table; lto, a codegen backend, rpath, incremental or
-split-debuginfo profile fields (v0).
+`TOOLCHAIN` hashes are not the pinned ones; lto, a codegen backend, rpath, incremental or split-debuginfo profile fields (v0).
+
+A path that is not a member in the table (a member a pull request adds, before the table is regenerated) is refused when built, not at
+load: its package declares `:sources` (its files, which the workspace's `:sync_patch` stages) and `:lib :bin :debug :release :test :lint
+:typecheck :fmt :flycheck :coverage`, each failing with `cargo_package: <dir> is not a member in the table (known: ...)` and the two
+ways to regenerate it.
 
 `:fmt` (`rules/rust/fmt.bzl`) runs the pinned rustfmt of the table's Rust version as `rustfmt --check --edition <E> --config-path <config> <roots>`,
 one action per edition, with every `.rs` file of the member (and its `extra_srcs`) as inputs; it is red when rustfmt would change a file or cannot parse
@@ -241,7 +245,9 @@ download of each file by its hash, then the sync in a copy of the workspace, who
 With `patch = True` (the `:sync_patch` every `cargo_workspace` declares) the output is instead `verdict.txt` (`none`, `tables`: only
 the generated files changed, or `lock`: Cargo.lock too; then `M`, `A` or `D` and the path of each file), and `offer/`, empty when the verdict is
 `none`: `offer/sync.patch` (every change as one patch `git apply` takes, paths relative to the workspace root) and `offer/files/` (the
-files the sync wrote or changed); the target is green whether the files are stale or not (`rules/rust/sync_patch.zig`). The table check
+files the sync wrote or changed); the target is green whether the files are stale or not (`rules/rust/sync_patch.zig`). It stages the
+members `cargo_workspace(members = [...])` lists, or the table's without that argument (`sync_patch_members` in `rules/rust/cargo.bzl`), so
+a member the table does not list yet is synced when the root BUCK file lists it. The table check
 (`:check`) names each file that changed and then says once that the table alone is stale (`STALE TABLE ONLY: ...`), so the compile errors
 of the same build in the crates those files touch read as what follows from it.
 

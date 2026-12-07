@@ -58,13 +58,15 @@ cargo_sync(
 )
 
 # The cases of `:sync_patch` where a pull request adds a member, for rules/rust/tests:sync_patch_new_member: the same macro as this workspace's
-# own `:sync_patch` (cargo.bzl), with the pull request's Cargo.toml (and Cargo.lock) put over the committed ones (`named`); the member's
-# own files are its package's, crates/glocked and crates/gunlocked, which the table does not list. glocked's dependency is one Cargo.lock
+# own `:sync_patch` (cargo.bzl), with the pull request's members (as `cargo_workspace(members = ...)` would list them) and its Cargo.toml (and
+# Cargo.lock) put over the committed ones (`named`); the new member's files are its package's, crates/glocked or crates/gunlocked, which the
+# table does not list. glocked's dependency is one Cargo.lock
 # pins, so the sync on the farm adds it to the table; gunlocked brings a crate Cargo.lock does not pin, so its sync is refused naming the
 # crate (the test runs that sync itself, from the target's `[workspace]` and `[sources]`; the target's own output is that refusal).
 cargo_sync_patch(
     name = "new_member_patch",
     table = CARGO,
+    members = ["crates/gdemo", "crates/glocked"],
     named = {
         "Cargo.lock": "stale/new_member/Cargo.lock.in",
         "Cargo.toml": "stale/new_member/Cargo.toml.in",
@@ -74,6 +76,7 @@ cargo_sync_patch(
 cargo_sync_patch(
     name = "new_member_unlocked_patch",
     table = CARGO,
+    members = ["crates/gdemo", "crates/gunlocked"],
     named = {"Cargo.toml": "stale/new_member_unlocked/Cargo.toml.in"},
 )
 
