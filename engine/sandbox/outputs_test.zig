@@ -10,7 +10,9 @@ const Fake = @import("fake_test.zig").Fake;
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
-/// A new directory `outputs/<name>` of the test's scratch directory.
+/// A new directory `outputs/<name>` of the test's scratch directory. Each test deletes its own when it ends (`deleteTree`, which removes
+/// a link, never what it leads to): the scratch lives on in the build's own directory, where the next buck2 command walks it following
+/// links, and the tests leave links out of it (to /, to /etc/passwd) and links that loop.
 fn scratch(a: Allocator, name: []const u8) ![]const u8 {
     const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
     const p = try std.fs.path.join(a, &.{ work, "outputs", name });
@@ -45,6 +47,7 @@ test "outputs: a file and a directory are present as declared, with links that s
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "present");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     try d.writeFile(.{ .sub_path = "a.o", .data = "o" });
@@ -67,6 +70,7 @@ test "outputs: a missing path, and a path through a file, are missing" {
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "missing");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     try d.writeFile(.{ .sub_path = "f", .data = "" });
@@ -82,6 +86,7 @@ test "outputs: a file declared a directory, a directory declared a file, and a l
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "kind");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     try d.writeFile(.{ .sub_path = "f", .data = "" });
@@ -101,9 +106,6 @@ test "outputs: a link out of the outputs directory escapes, at the output, on th
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "escape");
-    // The links below lead out of the scratch (to /, to /etc/passwd) and round in loops (out4). The scratch lives on in the build's own
-    // directory after the test, where the next buck2 command walks it following links, so the whole of it goes when the test ends
-    // (deleteTree removes a link, never what it leads to).
     defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
@@ -140,6 +142,7 @@ test "outputs: a fifo at an output or inside a directory output is special" {
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "special");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     try fifo(dir, "p");
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
@@ -156,6 +159,7 @@ test "outputs: a directory output deeper than the walk goes is too deep, and one
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "deep");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     for ([_][]const u8{ "d", "e" }, [_]usize{ outputs.max_depth + 1, outputs.max_depth }) |name, levels| {
@@ -175,6 +179,7 @@ test "outputs: a link text that fills the read buffer is not judged on a part, a
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "long_link");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     try d.symLink("x", "l", .{});
@@ -189,6 +194,7 @@ test "outputs: openat2 refusing a path that left the directory (EXDEV) is an esc
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "openat2");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var f = Fake{ .gpa = t.allocator, .forward = true, .fail_nr = .openat2, .fail_errno = .XDEV };
     defer f.deinit();
     const got = try check(a, &f, dir, &.{.{ .path = "x", .kind = .file }});
@@ -205,6 +211,7 @@ fn expectFailure(nr: linux.SYS, nth: usize, what: outputs.Failure.What) !void {
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "failures");
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     try d.makePath("d/sub");
