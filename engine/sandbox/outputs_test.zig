@@ -101,6 +101,10 @@ test "outputs: a link out of the outputs directory escapes, at the output, on th
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try scratch(a, "escape");
+    // The links below lead out of the scratch (to /, to /etc/passwd) and round in loops (out4). The scratch lives on in the build's own
+    // directory after the test, where the next buck2 command walks it following links, so the whole of it goes when the test ends
+    // (deleteTree removes a link, never what it leads to).
+    defer std.fs.cwd().deleteTree(dir) catch {};
     var d = try std.fs.cwd().openDir(dir, .{});
     defer d.close();
     try d.symLink("/etc/passwd", "absolute", .{});
@@ -119,10 +123,6 @@ test "outputs: a link out of the outputs directory escapes, at the output, on th
     try d.makePath("out4");
     try d.symLink(".", "out4/self", .{});
     try d.symLink("self/..", "out4/y", .{});
-    // The two make a loop for anything that follows links; the scratch lives on in the build's own directory after the test, where the
-    // next buck2 command walks it, so they go when the test ends.
-    defer d.deleteFile("out4/y") catch {};
-    defer d.deleteFile("out4/self") catch {};
     try expectStates(a, dir, &.{
         .{ .path = "absolute", .kind = .file },
         .{ .path = "up", .kind = .file },
