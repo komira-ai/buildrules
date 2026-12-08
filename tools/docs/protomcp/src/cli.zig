@@ -16,7 +16,8 @@
 //!
 //! A flag is `--name value` or `--name=value`; `--allow-writes` takes no value. Every flag but `--call-arg` is given at most once, and
 //! no value is empty. No setting is read from the environment: every setting is a flag. The environment gives two things that are not
-//! settings (`Env`, read by main.zig): the HOME a call's command gets, and the PATH a `--call` without a `/` is looked up in.
+//! settings (`Env`, read by main.zig): the HOME a call's command gets, and the PATH a `--call` without a `/` is looked up in (none: no
+//! directory).
 //!
 //! When stdin ends, the calls already read are answered (or end at their time limit) before `serve` returns; when it fails, they are
 //! stopped and not answered.
@@ -141,12 +142,12 @@ pub fn serve(gpa: Allocator, srv: *server.Server, in: *std.Io.Reader, out: *std.
     const shared = safe.allocator();
     var pool: calls.Pool = undefined;
     try pool.start(shared, srv.runner, out, max_concurrent);
-    loop(shared, srv, &pool, in, log) catch |e| {
-        pool.stopAll();
-        pool.finish() catch {};
-        return e;
-    };
-    return pool.finish();
+    const looped = loop(shared, srv, &pool, in, log);
+    // a loop that failed leaves its calls unanswered: they are stopped, and its error is the one returned
+    if (looped) |_| {} else |_| pool.stopAll();
+    const finished = pool.finish();
+    try looped;
+    return finished;
 }
 
 fn loop(gpa: Allocator, srv: *server.Server, pool: *calls.Pool, in: *std.Io.Reader, log: *std.Io.Writer) Error!void {
@@ -168,7 +169,7 @@ fn loop(gpa: Allocator, srv: *server.Server, pool: *calls.Pool, in: *std.Io.Read
         };
         if (answer.reply) |r| try pool.write(r);
         if (answer.call) |c| try pool.submit(c);
-        if (answer.cancel) |id| try pool.cancel(a, id);
+        if (answer.cancel) |id| try pool.cancel(id);
         if (answer.log) |l| try say(log, "{s}", .{l});
     }
 }
@@ -214,7 +215,7 @@ pub fn run(gpa: Allocator, cwd: std.fs.Dir, argv: []const []const u8, env: Env, 
         .exe = exe,
         .exe_args = args.call_args,
         .home = env.home,
-        .timeout_ms = @as(u64, args.timeout_secs) * 1000,
+        .timeout_ms = @as(u64, args.timeout_secs) *| std.time.ms_per_s,
         .max_output_bytes = args.max_output_bytes,
     } };
     var srv: server.Server = .{ .cat = cat, .config = .{ .allow_writes = args.allow_writes, .version = version }, .runner = runner.runner() };

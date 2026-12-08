@@ -50,6 +50,9 @@ pub const Settings = struct {
     timeout_ms: u64,
     grace_ms: u64 = default_grace_ms,
     max_output_bytes: usize,
+    /// Milliseconds on a monotonic clock, read for the deadline: `now`, or a test's own clock, so a test moves past the deadline on an
+    /// event rather than racing it.
+    clock: *const fn () u64 = now,
 };
 
 /// How a run ended.
@@ -95,11 +98,11 @@ pub fn argv(a: Allocator, s: *const Settings, tool: *const catalog.Tool) Allocat
 }
 
 /// The program `--call` names, read relative to `cwd`: `exe` itself when it holds a `/`, else the first `<dir>/exe` of a directory of
-/// `path` (protomcp's own PATH; an empty entry is the working directory); either only when it is a file someone may execute, and null
-/// when there is none.
+/// `path` (protomcp's own PATH; an empty entry is the working directory, and no PATH at all is no directory); either only when it is a
+/// file someone may execute, and null when there is none.
 pub fn find(a: Allocator, cwd: std.fs.Dir, exe: []const u8, path: ?[]const u8) Allocator.Error!?[]const u8 {
     if (std.mem.indexOfScalar(u8, exe, '/') != null) return if (runnable(cwd, exe)) exe else null;
-    var dirs = std.mem.splitScalar(u8, path orelse "", ':');
+    var dirs = std.mem.splitScalar(u8, path orelse return null, ':');
     while (dirs.next()) |dir| {
         const candidate = try std.fs.path.join(a, &.{ if (dir.len == 0) "." else dir, exe });
         if (runnable(cwd, candidate)) return candidate;
@@ -163,10 +166,11 @@ fn notStarted(e: anyerror) Allocator.Error!Outcome {
     return .{ .not_started = @errorName(e) };
 }
 
-/// Milliseconds on the monotonic clock, for the deadline of one run; the largest value when the clock cannot be read, so a run that
-/// cannot be timed is stopped rather than left without a limit.
-fn now() u64 {
-    const ts = posix.clock_gettime(.MONOTONIC) catch return std.math.maxInt(u64);
+/// Milliseconds on the monotonic clock, for the deadline of one run. Linux and macOS always have that clock, so the call's result is
+/// not checked.
+pub fn now() u64 {
+    var ts: posix.timespec = .{ .sec = 0, .nsec = 0 };
+    _ = posix.system.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * 1000 + @as(u64, @intCast(ts.nsec)) / std.time.ns_per_ms;
 }
 
@@ -187,17 +191,21 @@ pub fn run(a: Allocator, s: *const Settings, cmd: []const []const u8, input: []c
     errdefer _ = p.kill(.cancelled);
     child.waitForSpawn() catch |e| {
         p.reap();
-        return notStarted(e);
+        // what the child reports from before its exec: never memory, which only the parent allocates
+        return .{ .not_started = @errorName(e) };
     };
     var out: std.ArrayList(u8) = .empty;
     var pending = input;
-    const deadline = now() +| s.timeout_ms;
-    while (p.stdout != null or p.status == null) {
+    const deadline = s.clock() +| s.timeout_ms;
+    while (true) {
         if (stop.load(.acquire)) return p.stopWith(.cancelled);
-        const t = now();
+        const t = s.clock();
         if (t >= deadline) return p.stopWith(.timed_out);
-        if (p.status == null) p.poke();
-        if (p.stdout == null and p.status != null) break;
+        // the end is its stdout closed and the command ended; while stdout is open, an ended command waits to be reaped
+        if (p.stdout == null) {
+            p.poke();
+            if (p.status != null) break;
+        }
         var fds: [2]posix.pollfd = undefined;
         var n: usize = 0;
         if (p.stdin) |fd| {
@@ -209,7 +217,9 @@ pub fn run(a: Allocator, s: *const Settings, cmd: []const []const u8, input: []c
             fds[n] = .{ .fd = fd, .events = posix.POLL.IN, .revents = 0 };
             n += 1;
         }
-        _ = posix.poll(fds[0..n], @intCast(@min(deadline - t, slice_ms))) catch |e| return p.stopWith(.{ .not_started = @errorName(e) });
+        // a poll that fails (memory, a signal) is only a slice gone: nothing is ready, and the loop checks the stop flag and the
+        // deadline again
+        _ = posix.system.poll(&fds, @intCast(n), @intCast(@min(deadline - t, slice_ms)));
         if (p.stdin != null and fds[0].revents != 0) {
             const wrote = posix.write(p.stdin.?, pending[0..@min(pending.len, write_chunk)]) catch pending.len;
             pending = pending[wrote..];
@@ -225,7 +235,8 @@ pub fn run(a: Allocator, s: *const Settings, cmd: []const []const u8, input: []c
     p.group(posix.SIG.KILL);
     const status = p.status.?;
     if (posix.W.IFEXITED(status)) return .{ .exited = .{ .code = posix.W.EXITSTATUS(status), .stdout = out.items } };
-    return .{ .signaled = if (posix.W.IFSIGNALED(status)) posix.W.TERMSIG(status) else 0 };
+    // waitpid without WUNTRACED reports an exit or a signal only
+    return .{ .signaled = posix.W.TERMSIG(status) };
 }
 
 /// A started command: its pid (the leader of its process group), the ends of its pipes still open, and its wait status once reaped.
@@ -263,12 +274,12 @@ const Process = struct {
     fn stopWith(self: *Process, why: Outcome) Outcome {
         if (self.status == null) {
             self.group(posix.SIG.TERM);
-            // counted in slices rather than read from the clock, so the grace ends even when the clock cannot be read
+            // counted in slices, not read from the clock
             var left = self.grace_ms / slice_ms;
-            self.poke();
-            while (self.status == null and left > 0) : (left -= 1) {
-                std.Thread.sleep(slice_ms * std.time.ns_per_ms);
+            while (true) : (left -|= 1) {
                 self.poke();
+                if (self.status != null or left == 0) break;
+                std.Thread.sleep(slice_ms * std.time.ns_per_ms);
             }
         }
         return self.kill(why);

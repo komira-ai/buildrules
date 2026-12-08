@@ -3,7 +3,10 @@
 //! protomcp's own environment but HOME reaching it; the output cap (at it and one byte past it); the time limit with SIGTERM and then
 //! SIGKILL; a stop flag; a process left behind holding stdout; the fixed text of every exit status, exit 9 marked unconfirmed; a
 //! signal; output that is not one JSON object; a command that cannot be run or does not read its stdin; the PATH lookup of `--call`;
-//! and memory failing at each allocation of a run. No test reads a clock: a command that never ends can end only at the limit.
+//! and memory failing at each allocation of a run. No test reads a real clock or waits on time: the runs that reach their time limit
+//! read a test clock (`testClock`) that a test moves past the deadline only once the command has said it started, and those runs go on a
+//! thread of their own (`Background`) that writes `ended` on the marker when the run returns, so a test waiting for a line never waits
+//! for ever.
 
 const std = @import("std");
 const exec = @import("exec.zig");
@@ -11,7 +14,67 @@ const server = @import("server.zig");
 const rpc = @import("rpc.zig");
 const K = @import("kit_test.zig");
 const Allocator = std.mem.Allocator;
+const posix = std.posix;
 const t = std.testing;
+
+/// The test clock reads 0 until a test asks it to pass the deadline (`pastDeadline`). Then it reads 0 three times more and the largest
+/// value after: one of those reads may be the run's read of its deadline, and the run still goes round its loop at least twice after
+/// the command said it started, so what the command did before that (such as closing its stdout) has been seen, and once more with it
+/// seen. One run reads it at a time.
+var test_reads: std.atomic.Value(u32) = .init(not_asked);
+const not_asked = std.math.maxInt(u32);
+
+fn testClock() u64 {
+    const left = test_reads.load(.acquire);
+    if (left == not_asked) return 0;
+    if (left == 0) return std.math.maxInt(u64);
+    test_reads.store(left - 1, .release);
+    return 0;
+}
+
+/// A run of `cmd` on a thread of its own, with an allocator of its own, under the test clock (set back to 0 by `start`); it writes
+/// `ended` on the marker's write end once the run returns.
+const Background = struct {
+    arena: std.heap.ArenaAllocator,
+    settings: exec.Settings,
+    cmd: []const []const u8,
+    marker: posix.fd_t,
+    result: Allocator.Error!exec.Outcome = error.OutOfMemory,
+    thread: std.Thread = undefined,
+
+    fn start(self: *Background) !void {
+        test_reads.store(not_asked, .release);
+        self.settings.clock = testClock;
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
+    }
+
+    fn run(self: *Background) void {
+        self.result = exec.run(self.arena.allocator(), &self.settings, self.cmd, "{}\n", &K.never);
+        _ = posix.write(self.marker, "ended\n") catch {};
+    }
+
+    /// Asks the test clock to pass every deadline and waits for the run: its outcome.
+    fn pastDeadline(self: *Background) Allocator.Error!exec.Outcome {
+        test_reads.store(3, .release);
+        self.thread.join();
+        defer self.arena.deinit();
+        return self.result;
+    }
+};
+
+/// The outcome of fake_child's `words` and the marker's fd word, run in the background: the test clock passes the deadline once the
+/// command says `started` on the marker; then what is left on the marker after `ended`.
+fn atDeadline(a: Allocator, s: exec.Settings, mode: []const u8) !struct { exec.Outcome, []const u8 } {
+    var m = try K.Marker.open();
+    defer m.close();
+    var bg: Background = .{ .arena = .init(t.allocator), .settings = s, .cmd = undefined, .marker = m.write_end.? };
+    bg.cmd = try bg.arena.allocator().dupe([]const u8, &.{ s.exe, mode, try m.word(a) });
+    try bg.start();
+    const first = m.line(a) catch "";
+    const got = try bg.pastDeadline();
+    try t.expectEqualStrings("started", first);
+    return .{ got, try m.rest(a) };
+}
 
 /// Settings with fake_child as the program, `words` before the tool's argv, and limits the tests below change.
 fn settings(a: Allocator, words: []const []const u8) !exec.Settings {
@@ -113,34 +176,33 @@ test "child_never_exits_times_out_and_is_killed" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var s = try settings(a, &.{});
-    s.timeout_ms = 50;
+    const s = try settings(a, &.{});
     // a command that ignores SIGTERM gets it, then SIGKILL: its marker reads to the end only once it is gone
-    var m = try K.Marker.open();
-    defer m.close();
-    const stubborn = try outcome(a, &s, &.{ "stubborn", try m.word(a) }, "{}\n");
-    try t.expect((stubborn) == .timed_out);
-    try t.expectEqualStrings("started\nTERM\n", try m.rest(a));
-    const r = try exec.reply(a, &s, stubborn);
+    const stubborn = try atDeadline(a, s, "stubborn");
+    try t.expect(stubborn[0] == .timed_out);
+    try t.expectEqualStrings("TERM\nended\n", stubborn[1]);
+    const r = try exec.reply(a, &s, stubborn[0]);
     try t.expectEqualStrings(exec.timed_out_text, r.text);
     try t.expect(r.is_error and !r.unconfirmed);
-    // one that SIGTERM ends
-    var m2 = try K.Marker.open();
-    defer m2.close();
-    try t.expect((try outcome(a, &s, &.{ "hang", try m2.word(a) }, "{}\n")) == .timed_out);
-    try t.expectEqualStrings("started\n", try m2.rest(a));
+    // one that SIGTERM ends, well within the grace
+    var whole_grace = s;
+    whole_grace.grace_ms = exec.default_grace_ms;
+    const hang = try atDeadline(a, whole_grace, "hang");
+    try t.expect(hang[0] == .timed_out);
+    try t.expectEqualStrings("ended\n", hang[1]);
+    // one that closed its stdout and lives on: the run waits for it to end, to the time limit
+    const shut = try atDeadline(a, whole_grace, "shut");
+    try t.expect(shut[0] == .timed_out);
+    try t.expectEqualStrings("ended\n", shut[1]);
 }
 
 test "a command that exits and leaves a process holding its stdout runs to the time limit, and that process is stopped with it" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var s = try settings(a, &.{});
-    s.timeout_ms = 50;
-    var m = try K.Marker.open();
-    defer m.close();
-    try t.expect((try outcome(a, &s, &.{ "leave", try m.word(a) }, "{}\n")) == .timed_out);
-    try t.expectEqualStrings("started\n", try m.rest(a));
+    const leave = try atDeadline(a, try settings(a, &.{}), "leave");
+    try t.expect(leave[0] == .timed_out);
+    try t.expectEqualStrings("ended\n", leave[1]);
 }
 
 test "a stop flag set ends the command with SIGTERM and gives cancelled" {
@@ -274,7 +336,8 @@ test "--call without a / is looked up in PATH: the first executable file of that
     // an empty entry is the working directory
     try t.expectEqualStrings("./prog", (try exec.find(a, tmp.dir, "prog", "one::three")).?);
     try t.expect(try exec.find(a, tmp.dir, "prog", "one:two") == null);
-    try t.expect(try exec.find(a, tmp.dir, "prog", null) != null);
+    // no PATH at all is no directory, not the working directory
+    try t.expect(try exec.find(a, tmp.dir, "prog", null) == null);
     try t.expect(try exec.find(a, tmp.dir, "absent", "three") == null);
     try t.expectEqualStrings("three/prog", (try exec.find(a, tmp.dir, "three/prog", "")).?);
     try t.expect(try exec.find(a, tmp.dir, "two/prog", "three") == null);

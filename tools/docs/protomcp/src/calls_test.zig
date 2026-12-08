@@ -126,16 +126,18 @@ test "a cancel takes a waiting call off the queue and stops a running one; neith
     defer out.deinit();
     var pool: calls.Pool = undefined;
     try pool.start(t.allocator, gate.runner(), &out.writer, 1);
+    // before any call: nothing waits and nothing runs
+    try pool.cancel(.{ .integer = 1 });
     for (1..4) |id| try pool.submit(try callOf(a, &cat, @intCast(id)));
     gate.waitStarted(1);
     // the id as a string, and an id no call has, match nothing
-    try pool.cancel(a, .{ .string = "2" });
-    try pool.cancel(a, .{ .integer = 9 });
+    try pool.cancel(.{ .string = "2" });
+    try pool.cancel(.{ .integer = 9 });
     try t.expectEqual(@as(usize, 2), queued(&pool));
     // 2 waits: off the queue, never run; 1 runs: its stop flag is set and it ends without a reply
-    try pool.cancel(a, .{ .integer = 2 });
+    try pool.cancel(.{ .integer = 2 });
     try t.expectEqual(@as(usize, 1), queued(&pool));
-    try pool.cancel(a, .{ .integer = 1 });
+    try pool.cancel(.{ .integer = 1 });
     gate.wake(false);
     gate.waitStarted(2);
     gate.wake(true);
@@ -154,6 +156,8 @@ test "stopAll drops every waiting call and stops every running one" {
     defer out.deinit();
     var pool: calls.Pool = undefined;
     try pool.start(t.allocator, gate.runner(), &out.writer, 2);
+    // before any call, it stops nothing
+    pool.stopAll();
     for (1..5) |id| try pool.submit(try callOf(a, &cat, @intCast(id)));
     gate.waitStarted(2);
     pool.stopAll();
@@ -201,12 +205,15 @@ test "a reply a thread cannot write, and memory failing in a thread, are kept an
 fn poolOnce(a: Allocator, cat: *const catalog.Catalog) !void {
     var safe: std.heap.ThreadSafeAllocator = .{ .child_allocator = a };
     const shared = safe.allocator();
+    // what the stdio loop makes per line: the arguments
+    var lines = std.heap.ArenaAllocator.init(shared);
+    defer lines.deinit();
     var fake: K.Fake = .{};
     var out = std.Io.Writer.Allocating.init(t.allocator);
     defer out.deinit();
     var pool: calls.Pool = undefined;
     try pool.start(shared, fake.runner(), &out.writer, 2);
-    const submitted = submitTwo(shared, &pool, cat);
+    const submitted = submitTwo(lines.allocator(), &pool, cat);
     if (submitted) |_| {} else |_| pool.stopAll();
     const finished = pool.finish();
     try submitted;
@@ -216,15 +223,32 @@ fn poolOnce(a: Allocator, cat: *const catalog.Catalog) !void {
 fn submitTwo(a: Allocator, pool: *calls.Pool, cat: *const catalog.Catalog) !void {
     try pool.submit(.{ .id = .{ .string = "a" }, .tool = &cat.tools[0], .arguments = rpc.emptyObject(a), .modern = true });
     try pool.submit(.{ .id = .{ .integer = 2 }, .tool = &cat.tools[0], .arguments = rpc.emptyObject(a), .modern = false });
-    try pool.cancel(a, .{ .integer = 3 });
+    try pool.cancel(.{ .integer = 3 });
 }
 
 test "memory failing at any allocation of a pool, a submit, a call or a cancel is error.OutOfMemory" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const cat = try K.load(arena.allocator(), K.hostkeeper);
-    try K.everyAllocationFails(poolOnce, .{&cat});
+    try K.everyAllocationFailsThreaded(poolOnce, .{&cat});
 }
+
+/// The exec runner, writing `ended` on a marker's write end when each call returns, so a test waiting for a line on the marker never
+/// waits for ever (a command that cannot start still ends its call).
+const Reporting = struct {
+    inner: server.Runner,
+    marker: std.posix.fd_t,
+
+    fn call(ptr: *anyopaque, a: Allocator, tool: *const catalog.Tool, arguments: Value, stop: *const server.Stop) Allocator.Error!server.Reply {
+        const self: *Reporting = @ptrCast(@alignCast(ptr));
+        defer _ = std.posix.write(self.marker, "ended\n") catch {};
+        return self.inner.call(a, tool, arguments, stop);
+    }
+
+    fn runner(self: *Reporting) server.Runner {
+        return .{ .ptr = self, .callFn = call };
+    }
+};
 
 const Serving = struct {
     srv: *server.Server,
@@ -245,7 +269,8 @@ test "cancel_ends_child_no_reply" {
     var m = try K.Marker.open();
     defer m.close();
     var runner: exec.Exec = .{ .settings = .{ .exe = try K.fakeChild(a), .exe_args = &.{ "hang", try m.word(a) }, .home = null, .timeout_ms = 600_000, .max_output_bytes = 1000 } };
-    var srv: server.Server = .{ .cat = try K.load(a, K.hostkeeper), .config = .{ .version = "1.0.0" }, .runner = runner.runner() };
+    var reporting: Reporting = .{ .inner = runner.runner(), .marker = m.write_end.? };
+    var srv: server.Server = .{ .cat = try K.load(a, K.hostkeeper), .config = .{ .version = "1.0.0" }, .runner = reporting.runner() };
     // stdin is a pipe this test writes to, line by line; neither end reaches a command
     const ends = try std.posix.pipe2(.{ .CLOEXEC = true });
     var input: ?std.posix.fd_t = ends[1];
@@ -262,7 +287,7 @@ test "cancel_ends_child_no_reply" {
     const thread = try std.Thread.spawn(.{}, Serving.run, .{&serving});
     const meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}";
     _ = try std.posix.write(input.?, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{" ++ meta ++ ",\"name\":\"releases_converge\",\"arguments\":{}}}\n");
-    // the command is running once it says so
+    // the command is running once it says so (a call that ends first says `ended`, and the test fails rather than waits)
     try t.expectEqualStrings("started", try m.line(a));
     _ = try std.posix.write(input.?, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1,\"reason\":\"User requested cancellation\"}}\n");
     _ = try std.posix.write(input.?, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
@@ -272,6 +297,6 @@ test "cancel_ends_child_no_reply" {
     try serving.result;
     // the ping is answered; the cancelled call is not, and its command has ended: no process holds the marker any more
     try t.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n", out.written());
-    try t.expectEqualStrings("", try m.rest(a));
+    try t.expectEqualStrings("ended\n", try m.rest(a));
     try t.expectEqualStrings("", log.written());
 }

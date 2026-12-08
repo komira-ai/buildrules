@@ -604,7 +604,8 @@ is the repository's command line a call runs (below), `--call-arg` a word put be
 default 49152, under the 50,000 characters past which Claude Code saves a tool's output to a file), and `--max-concurrent` how many calls
 may run at once (1 to 64, default 8). A flag is `--name value` or `--name=value`; every flag but `--call-arg` is given at most once; no
 value is empty. No setting is read from the environment: every setting is a flag. Two variables of protomcp's environment are read, neither
-a setting: HOME, which a call's command gets, and PATH, where a `--call` without a `/` is looked up. Exit status: 0 when stdin ends (after
+a setting: HOME, which a call's command gets, and PATH, where a `--call` without a `/` is looked up (with no PATH, only a `--call` with a
+`/` is found). Exit status: 0 when stdin ends (after
 the calls already read are answered); 1 when the catalog is refused; 2 on bad usage, a catalog that cannot be read, a `--call` that is no
 executable file (`protomcp: --call hk: no executable file of that name in PATH`), or stdin or stdout failing. Each refusal is one line on
 stderr.
@@ -644,7 +645,8 @@ time limit starts when its command starts. Replies are written as calls end, so 
 (JSON-RPC matches them by `id`). `notifications/cancelled` with the `requestId` of a call stops it: a waiting call is taken off the queue,
 and a running one's command gets SIGTERM, then SIGKILL 2 seconds later; no reply is written for that id. A cancel that matches no call
 (already answered, or never sent) changes nothing. When stdin ends, the calls already read are answered before protomcp exits; when
-reading stdin fails, they are stopped and not answered.
+reading stdin fails, they are stopped and not answered. protomcp itself ended by a signal does not stop the commands it started (each is
+in a process group of its own): a client closes stdin and waits for the exit, which comes once the calls already read have ended.
 
 **The catalog** (`src/catalog.zig`) is refused, exit 1, `protomcp: FILE: <why>`, when it is not a JSON object; when its `schema` is not the
 number 1 (refused by that number before anything else is read: `schema 2: this protomcp reads schema 1 only`); when `server` is not a
@@ -715,8 +717,9 @@ reply the example's with what this server does not have taken out, named in the 
 The catalogs of the tests (`src/testdata/weather.catalog.json`, the examples' `get_weather` and a write tool; `src/testdata/hostkeeper.catalog.json`,
 `releases_converge` and `releases_set_desired`; `src/testdata/jobs.catalog.json`, one tool in the `call` form) are written by hand. The
 command the tests' calls run is `:fake_child` (`src/fake_child.zig`, not shipped): its first word says what it does (print what it was
-given, exit with a status, print without end, never end, ignore SIGTERM, leave a process behind), and it reports its progress on a pipe the
-test reads, so no test waits on time. `:protomcp_driver` runs the built program with a session on its stdin, fake_child in its PATH and a
+given, exit with a status, print without end, never end, close its stdout and never end, ignore SIGTERM, leave a process behind), and it reports its progress on a pipe the
+test reads. No test waits on time: a run that reaches its time limit reads a test clock, moved past the deadline once the command has said
+it started. `:protomcp_driver` runs the built program with a session on its stdin, fake_child in its PATH and a
 token variable in its environment that must reach no command and no output.
 
 ## skillbundle

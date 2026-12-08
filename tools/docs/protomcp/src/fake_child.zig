@@ -9,6 +9,7 @@
 //! | `exit N ...` | exits with status N at once, without reading its stdin |
 //! | `flood ...` | prints `x` without end |
 //! | `hang FD ...` | writes `started` and a newline to the file descriptor FD, then sleeps without end (SIGTERM ends it) |
+//! | `shut FD ...` | closes its stdout, then does what `hang FD` does |
 //! | `stubborn FD ...` | the same, but SIGTERM does not end it: each one writes `TERM` and a newline to FD |
 //! | `leave FD ...` | starts a `hang FD` of its own that keeps its stdout, prints `{}` and exits 0 |
 //! | `signal ...` | ends itself with SIGKILL |
@@ -84,6 +85,11 @@ pub fn main() u8 {
     }
     const to = (if (rest.len > 0) fd(rest[0]) else null) orelse return 100;
     if (std.mem.eql(u8, mode, "hang")) {
+        started(to);
+        sleepForever();
+    }
+    if (std.mem.eql(u8, mode, "shut")) {
+        posix.close(posix.STDOUT_FILENO);
         started(to);
         sleepForever();
     }

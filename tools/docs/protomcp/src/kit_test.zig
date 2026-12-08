@@ -189,6 +189,22 @@ pub fn everyAllocationFails(comptime workload: anytype, extra: anytype) !void {
     }
 }
 
+/// `everyAllocationFails` for a workload whose threads allocate at once: its failing allocator is over the testing allocator with no
+/// arena between, so the count of allocations is the same whatever order the threads take (an arena's node grows in place only when it
+/// was the arena's last allocation, which the order decides), and the workload must free all it allocates, failing or not.
+pub fn everyAllocationFailsThreaded(comptime workload: anytype, extra: anytype) !void {
+    var counting = t.FailingAllocator.init(t.allocator, .{});
+    try @call(.auto, workload, .{counting.allocator()} ++ extra);
+    const needed = counting.alloc_index;
+    for (0..needed) |n| {
+        var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = n });
+        if (@call(.auto, workload, .{failing.allocator()} ++ extra)) |_| {
+            std.debug.print("allocation {d} of {d} failed and the workload still succeeded\n", .{ n, needed });
+            return error.TestUnexpectedResult;
+        } else |err| try t.expectEqual(error.OutOfMemory, err);
+    }
+}
+
 test "kit: the fake answers get_weather with the example's text and any other tool with a structured reply, counting each call" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();

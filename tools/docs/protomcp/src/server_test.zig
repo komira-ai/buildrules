@@ -253,7 +253,7 @@ test "server: ping is answered before initialize; any other legacy request is no
     });
 }
 
-test "server: the modern era's refusals: a version not served (-32022), a version not a string, and client capabilities missing or not an object" {
+test "server: the modern era's refusals: a version not served (-32022), a version not a string (also of a call), and client capabilities missing or not an object" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var fake: K.Fake = .{};
@@ -280,6 +280,11 @@ test "server: the modern era's refusals: a version not served (-32022), a versio
         .{
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"resources/list\",\"params\":{" ++ meta ++ "}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32601,\"message\":\"Method not found: resources/list\"}}",
+        },
+        // a call is refused the same way, before its arguments are read
+        .{
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"releases_converge\",\"_meta\":{" ++ pv ++ ":7}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32602,\"message\":\"Invalid params: _meta io.modelcontextprotocol/protocolVersion is not a string\"}}",
         },
     });
 }

@@ -110,7 +110,7 @@ pub const Server = struct {
         if (std.mem.eql(u8, r.method, "tools/call")) {
             const meta = modernMeta(params);
             const refused = if (meta) |m|
-                try self.modernError(a, r, m, m.get(meta_protocol_version).?)
+                try self.modernError(a, r, m)
             else if (self.legacy == null)
                 try rpc.errorLine(a, r.id, rpc.invalid_params, no_era, null)
             else
@@ -123,7 +123,7 @@ pub const Server = struct {
 
     /// The answer to every request but `tools/call`.
     fn other(self: *Server, a: Allocator, r: rpc.Request, params: ?std.json.ObjectMap) Allocator.Error![]const u8 {
-        if (modernMeta(params)) |meta| return self.modern(a, r, params.?, meta, meta.get(meta_protocol_version).?);
+        if (modernMeta(params)) |meta| return self.modern(a, r, params.?, meta);
         if (std.mem.eql(u8, r.method, "initialize")) return self.initialize(a, r, params);
         if (self.legacy == null and !std.mem.eql(u8, r.method, "ping")) return rpc.errorLine(a, r.id, rpc.invalid_params, no_era, null);
         if (std.mem.eql(u8, r.method, "ping")) return rpc.resultLine(a, r.id, rpc.emptyObject(a));
@@ -131,22 +131,23 @@ pub const Server = struct {
         return methodNotFound(a, r);
     }
 
-    /// The error line of a modern request whose `_meta` this server does not serve: a version that is not a string or not 2026-07-28,
+    /// The error line of a modern request whose `_meta` this server does not serve: a version that is not a string or not `modern_revision`,
     /// or client capabilities missing or not an object; null when it serves it.
-    fn modernError(_: *Server, a: Allocator, r: rpc.Request, meta: std.json.ObjectMap, version: Value) Allocator.Error!?[]const u8 {
+    fn modernError(_: *Server, a: Allocator, r: rpc.Request, meta: Meta) Allocator.Error!?[]const u8 {
+        const version = meta.version;
         if (version != .string) return try rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_protocol_version ++ " is not a string", null);
         if (!std.mem.eql(u8, version.string, modern_revision)) {
             const data = try rpc.object(a, &.{ .{ "supported", try revisions(a) }, .{ "requested", version } });
             return try rpc.errorLine(a, r.id, rpc.unsupported_protocol_version, "Unsupported protocol version", data);
         }
-        const caps = meta.get(meta_client_capabilities) orelse
+        const caps = meta.object.get(meta_client_capabilities) orelse
             return try rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_client_capabilities ++ " is required", null);
         if (caps != .object) return try rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_client_capabilities ++ " is not an object", null);
         return null;
     }
 
-    fn modern(self: *Server, a: Allocator, r: rpc.Request, params: std.json.ObjectMap, meta: std.json.ObjectMap, version: Value) Allocator.Error![]const u8 {
-        if (try self.modernError(a, r, meta, version)) |line| return line;
+    fn modern(self: *Server, a: Allocator, r: rpc.Request, params: std.json.ObjectMap, meta: Meta) Allocator.Error![]const u8 {
+        if (try self.modernError(a, r, meta)) |line| return line;
         if (std.mem.eql(u8, r.method, "server/discover")) {
             return rpc.resultLine(a, r.id, try rpc.object(a, &.{
                 .{ "resultType", .{ .string = "complete" } },
@@ -248,11 +249,15 @@ fn cancelled(params: ?Value) Answer {
     return if (rpc.validId(id)) .{ .cancel = id } else .{};
 }
 
+/// The `_meta` of a modern request and the value of its protocol version key.
+const Meta = struct { object: std.json.ObjectMap, version: Value };
+
 /// The `_meta` of `params` when it holds the modern era's protocol version key (whatever its value), which makes the request modern.
-fn modernMeta(params: ?std.json.ObjectMap) ?std.json.ObjectMap {
+fn modernMeta(params: ?std.json.ObjectMap) ?Meta {
     const meta = (if (params) |p| p.get("_meta") else null) orelse return null;
-    if (meta != .object or !meta.object.contains(meta_protocol_version)) return null;
-    return meta.object;
+    if (meta != .object) return null;
+    const version = meta.object.get(meta_protocol_version) orelse return null;
+    return .{ .object = meta.object, .version = version };
 }
 
 const no_era = "Invalid params: no _meta " ++ meta_protocol_version ++ ", and no initialize before this request";

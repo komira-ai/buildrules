@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! cli.zig: each refusal of the flag grammar and its line, the settings a full command line gives, the exit status and stderr of each
 //! outcome of `run` (bad usage, a catalog that cannot be read, a refused catalog, a `--call` that is no program, a session to the end of
-//! stdin, with and without --allow-writes), a call run through fake_child with the settings of the command line, a line over the
-//! reader's buffer, and stdin or stdout failing. Each test works in a directory of its own (std.testing.tmpDir).
+//! stdin, with and without --allow-writes), a call run through fake_child with the settings of the command line, a call, a cancel and a
+//! ping served under every allocation failure, a line over the reader's buffer, and stdin or stdout failing. Each test works in a directory of its own (std.testing.tmpDir).
 
 const std = @import("std");
 const cli = @import("cli.zig");
+const server = @import("server.zig");
 const K = @import("kit_test.zig");
 const t = std.testing;
 
@@ -272,6 +273,49 @@ test "cli: stdin that cannot be read, and stdout or stderr that cannot be writte
     try t.expectError(error.WriteFailed, cli.serve(a, &srv, &blank, &sink.writer, &log_full, 1));
     var none = std.Io.Reader.fixed("");
     try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, &.{"protomcp"}, env, "0.0-dev", &none, &sink.writer, &log_full));
+}
+
+const meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"" ++ server.modern_revision ++ "\",\"io.modelcontextprotocol/clientCapabilities\":{}}";
+
+/// A call, a cancel that matches no call, and a ping, in the modern era (no state between runs; ping is not one of its methods).
+const call_cancel_ping =
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{" ++ meta ++ ",\"name\":\"releases_converge\",\"arguments\":{\"service\":\"web\"}}}\n" ++
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}\n" ++
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\",\"params\":{" ++ meta ++ "}}\n";
+
+/// `serve` of `call_cancel_ping` by a copy of `srv` whose calls go to a fake of its own, with `a` as its allocator and its replies
+/// returned (made with the testing allocator): what a test runs again under every allocation failure.
+fn serveOnce(a: std.mem.Allocator, srv: server.Server) ![]u8 {
+    var copy = srv;
+    var fake: K.Fake = .{};
+    copy.runner = fake.runner();
+    var in = std.Io.Reader.fixed(call_cancel_ping);
+    var out = std.Io.Writer.Allocating.init(t.allocator);
+    errdefer out.deinit();
+    var log = std.Io.Writer.Allocating.init(t.allocator);
+    defer log.deinit();
+    try cli.serve(a, &copy, &in, &out.writer, &log.writer, 1);
+    return out.toOwnedSlice();
+}
+
+fn serveDropped(a: std.mem.Allocator, srv: server.Server) !void {
+    t.allocator.free(try serveOnce(a, srv));
+}
+
+test "cli: serve answers a call and a ping and passes over a cancel of no call; memory failing at any allocation of it is error.OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var fake: K.Fake = .{};
+    const srv = try K.serverOf(arena.allocator(), K.hostkeeper, false, &fake);
+    const got = try serveOnce(t.allocator, srv);
+    defer t.allocator.free(got);
+    // the ping is answered while the call runs or after it: the two lines come in either order
+    const call = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"desired\\\":\\\"1.2\\\"}\"}],\"structuredContent\":{\"desired\":\"1.2\"},\"isError\":false}}\n";
+    // ping is not a method of the modern era
+    const pong = "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"Method not found: ping\"}}\n";
+    try t.expectEqual(call.len + pong.len, got.len);
+    try t.expect(std.mem.indexOf(u8, got, call) != null and std.mem.indexOf(u8, got, pong) != null);
+    try K.everyAllocationFailsThreaded(serveDropped, .{srv});
 }
 
 test "cli: a reply or a log line that cannot be written or flushed ends run with WriteFailed, at each line run writes" {

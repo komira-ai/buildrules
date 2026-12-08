@@ -22,16 +22,19 @@ const Value = std.json.Value;
 
 pub const Error = Allocator.Error || error{ WriteFailed, SystemResources };
 
-/// One call: what it needs, copied into an arena of its own, so it outlives the line it came on.
+/// One call, waiting or running: its request id and arguments as one JSON text of its own, `[id,arguments]`, so it outlives the line it
+/// came on; the id's text is also what a cancel is matched by.
 const Job = struct {
-    arena: std.heap.ArenaAllocator,
-    /// The request id as JSON text, what a cancel is matched by.
-    key: []const u8,
-    id: Value,
+    text: []const u8,
+    /// The length of the id's text, which starts the array.
+    key_len: usize,
     tool: *const catalog.Tool,
-    arguments: Value,
     modern: bool,
     stop: server.Stop = .init(false),
+
+    fn key(self: *const Job) []const u8 {
+        return self.text[1..][0..self.key_len];
+    }
 };
 
 pub const Pool = struct {
@@ -43,40 +46,43 @@ pub const Pool = struct {
     work: std.Thread.Condition = .{},
     /// The calls waiting, oldest first.
     queue: std.ArrayList(*Job) = .empty,
-    /// The calls running, at most `threads.len`; its capacity is that, reserved at start.
-    running: std.ArrayList(*Job) = .empty,
-    threads: []std.Thread = &.{},
+    /// The call each thread runs, null while it waits for one.
+    running: []?*Job,
+    threads: []std.Thread,
+    /// How many of `threads` were started.
+    started: usize = 0,
     closing: bool = false,
     first_failure: ?Error = null,
 
     /// A pool of `max_concurrent` threads (at least one) running calls through `runner` and writing their replies to `out`. Held at a
     /// fixed address from here to `finish`: its threads point at it.
     pub fn start(self: *Pool, gpa: Allocator, runner: server.Runner, out: *std.Io.Writer, max_concurrent: u32) Error!void {
-        self.* = .{ .gpa = gpa, .runner = runner, .out = out };
         const n = @max(max_concurrent, 1);
-        try self.running.ensureTotalCapacity(gpa, n);
-        errdefer self.running.deinit(gpa);
-        const threads = try gpa.alloc(std.Thread, n);
-        errdefer gpa.free(threads);
-        for (threads, 0..) |*th, i| {
-            th.* = std.Thread.spawn(.{}, worker, .{self}) catch {
-                self.close();
-                for (threads[0..i]) |started| started.join();
+        const running = try gpa.alloc(?*Job, n);
+        @memset(running, null);
+        const threads = gpa.alloc(std.Thread, n) catch |e| {
+            gpa.free(running);
+            return e;
+        };
+        self.* = .{ .gpa = gpa, .runner = runner, .out = out, .running = running, .threads = threads };
+        for (threads, running) |*th, *slot| {
+            th.* = std.Thread.spawn(.{}, worker, .{ self, slot }) catch {
+                // nothing is queued yet: the threads started end at once
+                self.teardown();
                 return error.SystemResources;
             };
+            self.started += 1;
         }
-        self.threads = threads;
     }
 
-    /// Queues `call` (its parts are copied).
+    /// Queues `call` (its id and arguments are copied).
     pub fn submit(self: *Pool, call: server.Call) Allocator.Error!void {
+        const id = std.json.fmt(call.id, .{});
+        const text = try std.fmt.allocPrint(self.gpa, "[{f},{f}]", .{ id, std.json.fmt(call.arguments, .{}) });
+        errdefer self.gpa.free(text);
         const job = try self.gpa.create(Job);
-        job.* = .{ .arena = .init(self.gpa), .key = "", .id = undefined, .tool = call.tool, .arguments = undefined, .modern = call.modern };
-        errdefer free(self.gpa, job);
-        const a = job.arena.allocator();
-        job.key = try std.json.Stringify.valueAlloc(a, call.id, .{});
-        job.id = try copy(a, job.key);
-        job.arguments = try copy(a, try std.json.Stringify.valueAlloc(a, call.arguments, .{}));
+        errdefer self.gpa.destroy(job);
+        job.* = .{ .text = text, .key_len = std.fmt.count("{f}", .{id}), .tool = call.tool, .modern = call.modern };
         self.mutex.lock();
         defer self.mutex.unlock();
         try self.queue.append(self.gpa, job);
@@ -84,20 +90,22 @@ pub const Pool = struct {
     }
 
     /// Stops every call of request id `id`: off the queue if it waits, its stop flag set if it runs; no reply is written for it.
-    pub fn cancel(self: *Pool, a: Allocator, id: Value) Allocator.Error!void {
-        const key = try std.json.Stringify.valueAlloc(a, id, .{});
+    pub fn cancel(self: *Pool, id: Value) Allocator.Error!void {
+        const key = try std.json.Stringify.valueAlloc(self.gpa, id, .{});
+        defer self.gpa.free(key);
         self.mutex.lock();
         defer self.mutex.unlock();
         var i: usize = 0;
         while (i < self.queue.items.len) {
             const job = self.queue.items[i];
-            if (std.mem.eql(u8, job.key, key)) {
+            if (std.mem.eql(u8, job.key(), key)) {
                 _ = self.queue.orderedRemove(i);
-                free(self.gpa, job);
+                self.free(job);
             } else i += 1;
         }
-        for (self.running.items) |job| {
-            if (std.mem.eql(u8, job.key, key)) job.stop.store(true, .release);
+        for (self.running) |slot| {
+            const job = slot orelse continue;
+            if (std.mem.eql(u8, job.key(), key)) job.stop.store(true, .release);
         }
     }
 
@@ -105,9 +113,12 @@ pub const Pool = struct {
     pub fn stopAll(self: *Pool) void {
         self.mutex.lock();
         defer self.mutex.unlock();
-        for (self.queue.items) |job| free(self.gpa, job);
+        for (self.queue.items) |job| self.free(job);
         self.queue.clearRetainingCapacity();
-        for (self.running.items) |job| job.stop.store(true, .release);
+        for (self.running) |slot| {
+            const job = slot orelse continue;
+            job.stop.store(true, .release);
+        }
     }
 
     /// Writes `line` and a newline to stdout and flushes it, under the lock of every reply line.
@@ -120,19 +131,20 @@ pub const Pool = struct {
     /// Waits for every call to be answered (or cancelled), ends the threads, and frees what the pool holds; then what failed in a
     /// thread, if anything.
     pub fn finish(self: *Pool) Error!void {
-        self.close();
-        for (self.threads) |th| th.join();
-        self.gpa.free(self.threads);
-        self.queue.deinit(self.gpa);
-        self.running.deinit(self.gpa);
+        self.teardown();
         if (self.first_failure) |e| return e;
     }
 
-    fn close(self: *Pool) void {
+    /// Closes the run, waits for the threads started (each ends once the queue is empty), and frees what the pool holds.
+    fn teardown(self: *Pool) void {
         self.mutex.lock();
-        defer self.mutex.unlock();
         self.closing = true;
         self.work.broadcast();
+        self.mutex.unlock();
+        for (self.threads[0..self.started]) |th| th.join();
+        self.gpa.free(self.threads);
+        self.gpa.free(self.running);
+        self.queue.deinit(self.gpa);
     }
 
     /// Keeps `e` when nothing failed before it; the lock is held.
@@ -140,38 +152,44 @@ pub const Pool = struct {
         if (self.first_failure == null) self.first_failure = e;
     }
 
-    fn worker(self: *Pool) void {
-        while (self.next()) |job| {
-            const line = self.answer(job);
+    /// One thread: runs the oldest call waiting, with `slot` holding it while it runs, until the run closes and nothing waits.
+    fn worker(self: *Pool, slot: *?*Job) void {
+        while (self.next(slot)) |job| {
+            var arena = std.heap.ArenaAllocator.init(self.gpa);
+            defer arena.deinit();
+            const line = self.answer(arena.allocator(), job);
             self.mutex.lock();
-            for (self.running.items, 0..) |r, i| if (r == job) {
-                _ = self.running.swapRemove(i);
-                break;
-            };
+            slot.* = null;
             if (line) |l| {
                 if (!job.stop.load(.acquire)) writeLine(self.out, l) catch |e| self.fail(e);
             } else |e| self.fail(e);
             self.mutex.unlock();
-            free(self.gpa, job);
+            self.free(job);
         }
     }
 
-    /// The oldest call waiting, now running; null once the run is closing and nothing waits.
-    fn next(self: *Pool) ?*Job {
+    /// The oldest call waiting, now in `slot`; null once the run is closing and nothing waits.
+    fn next(self: *Pool, slot: *?*Job) ?*Job {
         self.mutex.lock();
         defer self.mutex.unlock();
         while (self.queue.items.len == 0 and !self.closing) self.work.wait(&self.mutex);
         if (self.queue.items.len == 0) return null;
         const job = self.queue.orderedRemove(0);
-        self.running.appendAssumeCapacity(job);
+        slot.* = job;
         return job;
     }
 
-    /// The result line of `job`, run.
-    fn answer(self: *Pool, job: *Job) Allocator.Error![]const u8 {
-        const a = job.arena.allocator();
-        const reply = try self.runner.call(a, job.tool, job.arguments, &job.stop);
-        return server.callResult(a, job.id, job.modern, reply);
+    /// The result line of `job`, run, made in `a`.
+    fn answer(self: *Pool, a: Allocator, job: *Job) Allocator.Error![]const u8 {
+        // submit wrote the text from two values, so it parses: memory is all that can fail
+        const both = rpc.parseValue(a, job.text) catch return error.OutOfMemory;
+        const reply = try self.runner.call(a, job.tool, both.array.items[1], &job.stop);
+        return server.callResult(a, both.array.items[0], job.modern, reply);
+    }
+
+    fn free(self: *Pool, job: *Job) void {
+        self.gpa.free(job.text);
+        self.gpa.destroy(job);
     }
 };
 
@@ -179,18 +197,4 @@ fn writeLine(out: *std.Io.Writer, line: []const u8) error{WriteFailed}!void {
     try out.writeAll(line);
     try out.writeByte('\n');
     try out.flush();
-}
-
-/// The value JSON text `text` (which this file wrote) holds, made in `a`.
-fn copy(a: Allocator, text: []const u8) Allocator.Error!Value {
-    return rpc.parseValue(a, text) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        // the text was written from a value a moment ago
-        error.NotJson => unreachable,
-    };
-}
-
-fn free(gpa: Allocator, job: *Job) void {
-    job.arena.deinit();
-    gpa.destroy(job);
 }
