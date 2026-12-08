@@ -158,10 +158,11 @@ LINUX_ARM64_NEEDS = ("the farm has no linux arm64 job yet. It needs linux arm64 
                      "(`[buildrules_re] linux_aarch64_properties`), and a frontend that serves them an arm64 manifest of the base image (today it serves " +
                      "the linux-amd64 manifest alone and refuses any other digest)")
 
-def check_platform(who, platform, image, devices, refuse = fail, access = []):
-    """`platform` is one of `PLATFORMS`; linux-arm64 is refused with what the farm would need. A Linux test names its `image` and asks for no
-    `access` (a Linux job has loopback and Unix sockets in its own network namespace, and mounts in namespaces of its own, `devices`); a Mac test names
-    none (a Mac job runs no container image) and asks for no `devices` (each device is a Linux job's)."""
+def check_platform(who, platform, image, devices, refuse = fail, access = [], vm_image = None):
+    """`platform` is one of `PLATFORMS`; linux-arm64 is refused with what the farm would need. A Linux test names its `image`, or (`vm_image`) the
+    guest image of the VM it books in its place, and asks for no `access` (a Linux job has loopback and Unix sockets in its own network namespace, and
+    mounts in namespaces of its own, `devices`); a Mac test names none of the two (a Mac job runs no container image and books no VM) and asks for no
+    `devices` (each device is a Linux job's)."""
     if platform == "linux-arm64":
         refuse("{}: `platform` linux-arm64: {}".format(who, LINUX_ARM64_NEEDS))
         return
@@ -171,23 +172,123 @@ def check_platform(who, platform, image, devices, refuse = fail, access = []):
     if platform == "macos-arm64":
         if image != None:
             refuse("{}: `image` with `platform` macos-arm64: a Mac job runs no container image; its packages go onto a fresh root of a fresh account".format(who))
+        if vm_image != None:
+            refuse("{}: `vm_image` with `platform` macos-arm64: a VM is booked on the Linux hosts; a Mac job runs as a fresh account, in no VM".format(who))
         if devices:
             refuse("{}: `devices` with `platform` macos-arm64: the devices a test can ask for are a Linux job's".format(who))
     else:
-        if image == None:
-            refuse("{}: `image` is required on {}: the base image, by digest, its packages are put onto".format(who, platform))
+        if image == None and vm_image == None:
+            refuse("{}: `image` is required on {}: the base image, by digest, its packages are put onto (or `vm_image`, the guest image of a VM)".format(who, platform))
+        if image != None and vm_image != None:
+            refuse("{}: `image` and `vm_image` together: a test runs in a container of `image` or in a VM of `vm_image`, not both".format(who))
         if access:
             refuse(("{}: `access` with `platform` {}: a Linux job already has loopback and Unix sockets in its own network namespace, and mounts in " +
                     "namespaces of its own (a FUSE mount: `devices = [\"fuse\"]`); `access` is a Mac job's").format(who, platform))
 
-def executor_properties(base, image, devices = [], access = {}):
+def check_vm(who, vm_image, cpus, memory_gib, devices, refuse = fail):
+    """A test that books a VM (`vm_image`) books its size too: `cpus` whole CPUs and `memory_gib` GiB of memory (the guest's and the VM's own overhead
+    together), each a whole number above 0, and asks for no `devices` (a device is a container job's; the guest's kernel has its own). A test that
+    books no VM names neither size: a container job is not booked by size."""
+    if vm_image == None:
+        given = [name for name, value in (("cpus", cpus), ("memory_gib", memory_gib)) if value != None]
+        if given:
+            refuse("{}: {} without `vm_image`: the size of a VM, and a test that names no `vm_image` books none".format(who, " and ".join(["`{}`".format(n) for n in given])))
+        return
+    for name, value in (("cpus", cpus), ("memory_gib", memory_gib)):
+        if value == None:
+            refuse("{}: `{}` is required with `vm_image`: a VM is booked in full, its CPUs and its memory".format(who, name))
+        elif type(value) != "int" or value <= 0 or value > MAX_VM_SIZE:
+            refuse("{}: `{}` must be a whole number from 1 to {}, got {}".format(who, name, MAX_VM_SIZE, repr(value)))
+    if devices:
+        refuse("{}: `devices` with `vm_image`: a device is asked for by a container job; a VM's guest has its own kernel".format(who))
+
+# The largest `cpus` and `memory_gib`: the farm reads each as an unsigned 32-bit number.
+MAX_VM_SIZE = 4294967295
+
+# The longest name of a guest image, in bytes: a whole reference, `<name>@sha256:<64 hex>`, is then at most 128 bytes, the longest value a host
+# reports an image by.
+MAX_VM_IMAGE_NAME_LEN = 56
+
+_VM_NAME_FIRST = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+def check_vm_reference(who, reference, refuse = fail):
+    """`reference`, the guest image a VM test books (its `vm_image`'s `VmImageInfo.reference`), is `<name>@sha256:<64 lower-case hex>`: the name 1 to
+    `MAX_VM_IMAGE_NAME_LEN` bytes of `[a-z0-9][a-z0-9._-]*`, the digest the SHA-256 of the image's manifest. Anything else is refused, as the farm
+    and the job service refuse it."""
+    if type(reference) != "string" or "@sha256:" not in reference:
+        refuse("{}: the guest image {} has no digest: a `vm_image` names its image as `<name>@sha256:<64 lower-case hex digits>`".format(who, repr(reference)))
+        return
+    name, hex = reference.split("@sha256:", 1)
+    if not _is_sha256(hex):
+        refuse("{}: the guest image {}: the digest must be `sha256:` and 64 lower-case hex digits".format(who, repr(reference)))
+    if not name or len(name) > MAX_VM_IMAGE_NAME_LEN or name[0] not in _VM_NAME_FIRST or [c for c in name.elems() if c not in _VM_NAME_FIRST + "._-"]:
+        refuse("{}: the guest image {}: its name must be 1 to {} bytes of a-z, 0-9, `.`, `_` and `-`, starting with a letter or digit".format(
+            who,
+            repr(reference),
+            MAX_VM_IMAGE_NAME_LEN,
+        ))
+
+# The `[buildrules_re]` key that holds the platform properties with which the farm books a VM for a test (`vm_template`), and the three values a VM
+# test fills in. Which properties ask the farm for a VM, and by what names, is the farm's, so it is configured beside the workers' property sets
+# (.buckconfig.local), as `ACCESS`'s are, not written here.
+VM_PROPERTIES_KEY = "vm_properties"
+
+VM_FIELDS = {
+    "{cpus}": "the whole CPUs it books (`cpus`)",
+    "{image}": "the guest image's reference (`vm_image`)",
+    "{memory_gib}": "the GiB of memory it books (`memory_gib`)",
+}
+
+def vm_template(who, read, refuse = fail):
+    """The platform properties with which the farm books a VM for a test, read by `read(VM_PROPERTIES_KEY)` (None when unset, as `read_root_config`
+    answers): `key=value` pairs, comma separated, where a value is either text sent as it is or one of `VM_FIELDS`, which the test fills in
+    (`vm_properties`). An unset or empty key is refused naming it, and so is a pair with no `=`, a value with a brace that is not one of `VM_FIELDS`
+    whole, and a template that leaves one of them out: a test whose image or size would not reach the farm must not run. Returns the pairs."""
+    raw = (read(VM_PROPERTIES_KEY) or "").strip()
+    if not raw:
+        refuse(("{}: `vm_image` books a VM, and `[buildrules_re] {}` is not set: set it in .buckconfig.local to the platform properties (key=value, " +
+                "comma separated) with which the farm books a VM, the values the test gives written {} (rules/blackbox/README.md)").format(
+            who,
+            VM_PROPERTIES_KEY,
+            ", ".join(sorted(VM_FIELDS.keys())),
+        ))
+        return {}
+    template = {}
+    for pair in [p.strip() for p in raw.split(",") if p.strip()]:
+        if "=" not in pair or not pair.split("=", 1)[0].strip():
+            refuse("{}: `[buildrules_re] {}`: expected key=value, got {}".format(who, VM_PROPERTIES_KEY, repr(pair)))
+            continue
+        k, v = [x.strip() for x in pair.split("=", 1)]
+        if ("{" in v or "}" in v) and v not in VM_FIELDS:
+            refuse("{}: `[buildrules_re] {}`: the value of {} is {}, and a value with a brace is one of {} whole".format(
+                who,
+                VM_PROPERTIES_KEY,
+                repr(k),
+                repr(v),
+                ", ".join(sorted(VM_FIELDS.keys())),
+            ))
+            continue
+        template[k] = v
+    for field, what in sorted(VM_FIELDS.items()):
+        if field not in template.values():
+            refuse("{}: `[buildrules_re] {}` has no value {}: {} would not reach the farm".format(who, VM_PROPERTIES_KEY, field, what))
+    return template
+
+def vm_properties(template, reference, cpus, memory_gib):
+    """The properties a VM test adds to the workers' set: the pairs of `template` (`vm_template`), each of `VM_FIELDS` replaced by the test's value:
+    `{image}` by `reference`, `{cpus}` and `{memory_gib}` by the whole CPUs and GiB it books."""
+    values = {"{cpus}": str(cpus), "{image}": reference, "{memory_gib}": str(memory_gib)}
+    return {k: values.get(v, v) for k, v in template.items()}
+
+def executor_properties(base, image, devices = [], access = {}, vm = {}):
     """The property set a blackbox test is sent to the farm with: the workers' own (`base`, which the test's executor replaces whole, so every key of it
-    is repeated) with `container-image` set to the test's image (none for a Mac test, `image` None), the properties of each of `devices` (`DEVICES`)
-    and the properties of a Mac test's `access` (`access_properties`)."""
+    is repeated) with `container-image` set to the test's image (none for a Mac test or a VM test, `image` None), the properties of each of `devices`
+    (`DEVICES`), the properties of a Mac test's `access` (`access_properties`) and those of a VM test's booking (`vm_properties`)."""
     props = dict(base)
     if image != None:
         props["container-image"] = image if image.startswith("docker://") else "docker://" + image
     for device in devices:
         props.update(DEVICES[device])
     props.update(access)
+    props.update(vm)
     return props

@@ -2,10 +2,11 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The blackbox rule (rules/blackbox/README.md): the toy that proved a test can carry its own executor, the toy service and its fake run as a black-box
 # test (on the farm's linux image, and as a Mac job), the toy FUSE file system mounted by a test that asks for the FUSE device, and every refusal of the rule's checks as analysis tests
 # (rules/rust/refusal.bzl), each beside the accepted form so a check that refuses everything is red too.
-load("//rules/blackbox:checks.bzl", "access_properties", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "executor_properties")
-load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "farm_probe_test")
+load("//rules/blackbox:checks.bzl", "MAX_VM_SIZE", "VM_PROPERTIES_KEY", "access_properties", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "check_vm", "check_vm_reference", "executor_properties", "vm_properties", "vm_template")
+load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "blackbox_vm_image", "farm_probe_test")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
+load(":command.bzl", "test_command_check")
 load(":config.bzl", "config_of")
 
 # ---- the toy and the toy service -----------------------------------------------------------------------------------------------------------------
@@ -85,9 +86,72 @@ blackbox_test(
     visibility = ["PUBLIC"],
 )
 
+_ALL = []
+
+# ---- a VM test --------------------------------------------------------------------------------------------------------------------------------
+
+# A guest image as a VM test names it: the reference, whose digest is the SHA-256 of vm_manifest.json (a manifest in the form of the guest image's, of
+# no real image).
+VM_REFERENCE = "blackbox@sha256:d53174c1b791ed2908b6f9b8c506a1020af2b9eb3a97c24c5507c865fedd67b9"
+
+blackbox_vm_image(
+    name = "vm_image",
+    reference = VM_REFERENCE,
+    manifest = "vm_manifest.json",
+    visibility = ["PUBLIC"],
+)
+
+# The toy as a VM test: the service's package, the fake's and the driver go to the guest as the inputs of the test's command, and the test books a VM
+# of 2 CPUs and 4 GiB that boots the image above. Built (its one action holds the reference to the manifest, red by design in ci/faulty,
+# `blackbox_vm_test_of_another_manifest`) and never run: no step gives it to `buck2 test` and it has no `blackbox-scheduled` label, since no host holds
+# the image (the real boot is the job service's black-box suite's).
+blackbox_test(
+    name = "toy_vm",
+    vm_image = ":vm_image",
+    cpus = 2,
+    memory_gib = 4,
+    packages = ["//rules/blackbox/toy:toy_service_deb", "//rules/blackbox/toy:toy_fake_deb"],
+    driver = "//rules/blackbox/toy:toy_driver",
+    visibility = ["PUBLIC"],
+)
+
+# The farm's words for a VM, as this build is configured (`[buildrules_re] vm_properties`): set on a farm, where the VM test's executor must hold each
+# pair of them filled with its image's reference and its sizes; unset in local mode (the PR check), where it books nothing and never runs.
+_VM_TEMPLATE = read_root_config("buildrules_re", VM_PROPERTIES_KEY, None)
+# A key that is set and malformed is recorded, not refused here: the package still loads, and `:toy_vm` fails its analysis naming the key (defs.bzl).
+_VM_REFUSED = []
+_VM_BOOKED = vm_properties(vm_template("//rules/blackbox/tests:toy_vm", lambda _key: _VM_TEMPLATE, refuse = _VM_REFUSED.append), VM_REFERENCE, 2, 4) if _VM_TEMPLATE != None else {}
+
+# What the VM test gives Buck2: an executor that books the VM (each pair of the configured properties, as Buck2 prints a property set: the key with the
+# list of its values) and no image of a container of its own; a command that names the runner, both packages and the driver (so they are the test's
+# inputs, and reach the guest) and neither the manifest nor the image (the host boots the image; it is not an input), run without `--farm`; and one
+# output, the stamp of its check.
+test_command_check(
+    name = "vm_test_books_the_vm_and_sends_its_code_as_inputs",
+    test = ":toy_vm",
+    command_has = ["blackbox_run", "toy_service_deb", "toy_fake_deb", "toy_driver", "--image", VM_REFERENCE, "--root"],
+    command_lacks = ["--farm", "vm_manifest.json", "--macos-job"],
+    executor_has = ["{}: [{}]".format(json.encode(k), json.encode(v)) for k, v in sorted(_VM_BOOKED.items())],
+    executor_lacks = ["fuse-jobs", "{image}", "{cpus}", "{memory_gib}"],
+    outputs_have = ["vm_image_digest"],
+)
+
+_ALL.append(":vm_test_books_the_vm_and_sends_its_code_as_inputs")
+
+# The same toy as a container test (`:toy`) gives what it gave before `vm_image` existed: no VM property, the image's run with `--farm`, and no output.
+test_command_check(
+    name = "container_test_books_no_vm",
+    test = ":toy",
+    command_has = ["blackbox_run", "toy_service_deb", "toy_fake_deb", "toy_driver", "--image", UBUNTU, "--root"],
+    command_lacks = ["vm_manifest.json", "vm_image_digest"],
+    executor_lacks = ["{}: [".format(json.encode(k)) for k in sorted(_VM_BOOKED.keys())] + [VM_REFERENCE],
+    outputs_lack = ["vm_image_digest"],
+)
+
+_ALL.append(":container_test_books_no_vm")
+
 # ---- the refusals of the checks -----------------------------------------------------------------------------------------------------------------
 
-_ALL = []
 _WHO = "//pkg:svc_blackbox"
 _SHA = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 _DIGEST = "sha256:" + _SHA
@@ -181,6 +245,57 @@ _ALL.append(refuses("platform_macos_with_a_device_is_refused", check_platform, [
 _ALL.append(refuses("platform_linux_arm64_is_refused_with_what_the_farm_needs", check_platform, [_WHO, "linux-arm64", "svc@" + _DIGEST, []], ["`platform` linux-arm64: the farm has no linux arm64 job yet", "`[buildrules_re] linux_aarch64_properties`", "an arm64 manifest of the base image"]))
 _ALL.append(refuses("platform_unknown_is_refused", check_platform, [_WHO, "macos-x86_64", None, []], ["`platform` \"macos-x86_64\" is not one a blackbox test runs on (one of: linux-x86_64, macos-arm64)"]))
 
+# A VM test: `vm_image` in place of `image`, on linux-x86_64 alone.
+_ALL.append(accepts("platform_linux_with_a_vm_image_is_accepted", check_platform, [_WHO, "linux-x86_64", None, []], kwargs = dict(vm_image = "//images:guest")))
+_ALL.append(refuses("platform_linux_with_an_image_and_a_vm_image_is_refused", check_platform, [_WHO, "linux-x86_64", "svc@" + _DIGEST, []], ["//pkg:svc_blackbox: `image` and `vm_image` together: a test runs in a container of `image` or in a VM of `vm_image`, not both"], kwargs = dict(vm_image = "//images:guest")))
+_ALL.append(refuses("platform_linux_with_neither_names_both", check_platform, [_WHO, "linux-x86_64", None, []], ["`image` is required on linux-x86_64: the base image, by digest, its packages are put onto (or `vm_image`, the guest image of a VM)"]))
+_ALL.append(refuses("platform_macos_with_a_vm_image_is_refused", check_platform, [_WHO, "macos-arm64", None, []], ["//pkg:svc_blackbox: `vm_image` with `platform` macos-arm64: a VM is booked on the Linux hosts; a Mac job runs as a fresh account, in no VM"], kwargs = dict(vm_image = "//images:guest")))
+
+# Its booking: both sizes with `vm_image`, whole numbers from 1 to the farm's largest, and no device; neither size without it.
+_ALL.append(accepts("vm_with_its_sizes_is_accepted", check_vm, [_WHO, "//images:guest", 4, 8, []]))
+_ALL.append(accepts("vm_of_the_smallest_and_largest_sizes_is_accepted", check_vm, [_WHO, "//images:guest", 1, MAX_VM_SIZE, []]))
+_ALL.append(accepts("no_vm_and_no_sizes_is_accepted", check_vm, [_WHO, None, None, None, ["fuse"]]))
+_ALL.append(refuses("vm_without_its_cpus_is_refused", check_vm, [_WHO, "//images:guest", None, 8, []], ["//pkg:svc_blackbox: `cpus` is required with `vm_image`: a VM is booked in full, its CPUs and its memory"]))
+_ALL.append(refuses("vm_without_its_memory_is_refused", check_vm, [_WHO, "//images:guest", 4, None, []], ["//pkg:svc_blackbox: `memory_gib` is required with `vm_image`: a VM is booked in full, its CPUs and its memory"]))
+_ALL.append(refuses("vm_of_no_cpus_is_refused", check_vm, [_WHO, "//images:guest", 0, 8, []], ["//pkg:svc_blackbox: `cpus` must be a whole number from 1 to 4294967295, got 0"]))
+_ALL.append(refuses("vm_of_negative_memory_is_refused", check_vm, [_WHO, "//images:guest", 4, -1, []], ["`memory_gib` must be a whole number from 1 to 4294967295, got -1"]))
+_ALL.append(refuses("vm_of_a_size_past_the_largest_is_refused", check_vm, [_WHO, "//images:guest", MAX_VM_SIZE + 1, 8, []], ["`cpus` must be a whole number from 1 to 4294967295, got 4294967296"]))
+_ALL.append(refuses("vm_of_a_size_as_text_is_refused", check_vm, [_WHO, "//images:guest", "4", 8, []], ["`cpus` must be a whole number from 1 to 4294967295, got \"4\""]))
+_ALL.append(refuses("vm_with_a_device_is_refused", check_vm, [_WHO, "//images:guest", 4, 8, ["fuse"]], ["//pkg:svc_blackbox: `devices` with `vm_image`: a device is asked for by a container job; a VM's guest has its own kernel"]))
+_ALL.append(refuses("cpus_without_a_vm_is_refused", check_vm, [_WHO, None, 4, None, []], ["//pkg:svc_blackbox: `cpus` without `vm_image`: the size of a VM, and a test that names no `vm_image` books none"]))
+_ALL.append(refuses("both_sizes_without_a_vm_are_refused", check_vm, [_WHO, None, 4, 8, []], ["`cpus` and `memory_gib` without `vm_image`"]))
+
+# The farm's words for a VM: `[buildrules_re] vm_properties`, key=value pairs with `{image}`, `{cpus}` and `{memory_gib}` each a whole value, all
+# three given; unset, empty or malformed, it is refused naming the key (when the target is analysed, defs.bzl).
+_VM_CONFIG = {"vm_properties": " lease=vm , vm.image={image},book-cpus={cpus}, book-mem-gib={memory_gib} "}
+_VM_PAIRS = {"lease": "vm", "vm.image": "{image}", "book-cpus": "{cpus}", "book-mem-gib": "{memory_gib}"}
+_ALL.append(accepts("vm_template_is_accepted", vm_template, [_WHO, config_of(_VM_CONFIG)]))
+_ALL.append(refuses("vm_template_unset_is_refused", vm_template, [_WHO, config_of({})], ["//pkg:svc_blackbox: `vm_image` books a VM, and `[buildrules_re] vm_properties` is not set: set it in .buckconfig.local to the platform properties (key=value, comma separated) with which the farm books a VM, the values the test gives written {cpus}, {image}, {memory_gib}"]))
+_ALL.append(refuses("vm_template_empty_is_refused", vm_template, [_WHO, config_of({"vm_properties": " "})], ["`[buildrules_re] vm_properties` is not set"]))
+_ALL.append(refuses("vm_template_without_an_equals_sign_is_refused", vm_template, [_WHO, config_of({"vm_properties": "lease,i={image},c={cpus},m={memory_gib}"})], ["//pkg:svc_blackbox: `[buildrules_re] vm_properties`: expected key=value, got \"lease\""]))
+_ALL.append(refuses("vm_template_without_a_key_is_refused", vm_template, [_WHO, config_of({"vm_properties": "=vm,i={image},c={cpus},m={memory_gib}"})], ["expected key=value, got \"=vm\""]))
+_ALL.append(refuses("vm_template_with_an_unknown_field_is_refused", vm_template, [_WHO, config_of({"vm_properties": "i={image},c={cpus},m={memory_gib},d={disk}"})], ["//pkg:svc_blackbox: `[buildrules_re] vm_properties`: the value of \"d\" is \"{disk}\", and a value with a brace is one of {cpus}, {image}, {memory_gib} whole"]))
+_ALL.append(refuses("vm_template_with_a_field_inside_a_value_is_refused", vm_template, [_WHO, config_of({"vm_properties": "i=guest:{image},c={cpus},m={memory_gib}"})], ["the value of \"i\" is \"guest:{image}\", and a value with a brace is one of"]))
+_ALL.append(refuses("vm_template_without_the_image_is_refused", vm_template, [_WHO, config_of({"vm_properties": "lease=vm,c={cpus},m={memory_gib}"})], ["//pkg:svc_blackbox: `[buildrules_re] vm_properties` has no value {image}: the guest image's reference (`vm_image`) would not reach the farm"]))
+_ALL.append(refuses("vm_template_without_the_sizes_is_refused", vm_template, [_WHO, config_of({"vm_properties": "lease=vm,i={image}"})], ["has no value {cpus}: the whole CPUs it books (`cpus`) would not reach the farm", "has no value {memory_gib}: the GiB of memory it books (`memory_gib`) would not reach the farm"]))
+
+# The guest image's reference: `<name>@sha256:<64 lower-case hex>`, as the farm and the job service read it.
+_VM_NAME_56 = "a" * 56
+_ALL.append(accepts("vm_reference_is_accepted", check_vm_reference, [_WHO, "blackbox@sha256:" + _SHA]))
+_ALL.append(accepts("vm_reference_with_the_longest_name_is_accepted", check_vm_reference, [_WHO, _VM_NAME_56 + "@sha256:" + _SHA]))
+_ALL.append(accepts("vm_reference_of_every_name_character_is_accepted", check_vm_reference, [_WHO, "0guest.image_v-2@sha256:" + _SHA]))
+_ALL.append(refuses("vm_reference_by_tag_is_refused", check_vm_reference, [_WHO, "blackbox:latest"], ["//pkg:svc_blackbox: the guest image \"blackbox:latest\" has no digest: a `vm_image` names its image as `<name>@sha256:<64 lower-case hex digits>`"]))
+_ALL.append(refuses("vm_reference_of_another_digest_kind_is_refused", check_vm_reference, [_WHO, "blackbox@sha512:" + _SHA], ["has no digest"]))
+_ALL.append(refuses("vm_reference_with_a_short_digest_is_refused", check_vm_reference, [_WHO, "blackbox@sha256:" + _SHA[:63]], ["the digest must be `sha256:` and 64 lower-case hex digits"]))
+_ALL.append(refuses("vm_reference_with_a_long_digest_is_refused", check_vm_reference, [_WHO, "blackbox@sha256:" + _SHA + "0"], ["the digest must be `sha256:` and 64 lower-case hex digits"]))
+_ALL.append(refuses("vm_reference_with_an_upper_case_digest_is_refused", check_vm_reference, [_WHO, "blackbox@sha256:" + _SHA.upper()], ["the digest must be `sha256:` and 64 lower-case hex digits"]))
+_ALL.append(refuses("vm_reference_with_a_name_too_long_is_refused", check_vm_reference, [_WHO, _VM_NAME_56 + "a@sha256:" + _SHA], ["its name must be 1 to 56 bytes of a-z, 0-9, `.`, `_` and `-`, starting with a letter or digit"]))
+_ALL.append(refuses("vm_reference_with_no_name_is_refused", check_vm_reference, [_WHO, "@sha256:" + _SHA], ["its name must be 1 to 56 bytes"]))
+_ALL.append(refuses("vm_reference_with_a_dot_led_name_is_refused", check_vm_reference, [_WHO, ".blackbox@sha256:" + _SHA], ["its name must be 1 to 56 bytes"]))
+_ALL.append(refuses("vm_reference_with_an_upper_case_name_is_refused", check_vm_reference, [_WHO, "Blackbox@sha256:" + _SHA], ["its name must be 1 to 56 bytes"]))
+_ALL.append(refuses("vm_reference_of_a_container_registry_is_refused", check_vm_reference, [_WHO, "docker://registry.example/guest@sha256:" + _SHA], ["its name must be 1 to 56 bytes"]))
+_ALL.append(refuses("vm_reference_that_is_no_text_is_refused", check_vm_reference, [_WHO, None], ["the guest image None has no digest"]))
+
 # What is not a refusal: the values themselves.
 [fail("{}: got {}, want {}".format(what, got, want)) for what, got, want in [
     # The test's executor repeats every key of the workers' set (an executor's properties replace the platform's) and sets the image.
@@ -196,6 +311,23 @@ _ALL.append(refuses("platform_unknown_is_refused", check_platform, [_WHO, "macos
     ("access properties of loopback alone", access_properties(_WHO, ["loopback"], config_of(_ACCESS_CONFIG)), {"net": "unix"}),
     ("access properties of a mount alone", access_properties(_WHO, ["mount"], config_of(_ACCESS_CONFIG)), {"mounts": "local", "fs": "nfs"}),
     ("executor properties of a Mac test with access", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None, access = {"net": "unix", "mounts": "local"}), {"OSFamily": "Darwin", "ISA": "arm-a64", "net": "unix", "mounts": "local"}),
+    # The farm's words for a VM are read from `[buildrules_re] vm_properties` (here a farm's that calls them lease, vm.image, book-cpus and
+    # book-mem-gib), trimmed, each value kept as it is.
+    ("vm template", vm_template(_WHO, config_of(_VM_CONFIG)), _VM_PAIRS),
+    # A VM test books its VM: each pair of the template, the image's reference, its CPUs and its GiB (whole numbers, as text) in place of the three
+    # fields, every other value as it is.
+    ("vm properties", vm_properties(_VM_PAIRS, "blackbox@sha256:" + _SHA, 4, 8), {"lease": "vm", "vm.image": "blackbox@sha256:" + _SHA, "book-cpus": "4", "book-mem-gib": "8"}),
+    ("vm properties of a field given twice", vm_properties({"a": "{cpus}", "b": "{cpus}", "c": "{image}", "d": "{memory_gib}"}, "g@sha256:" + _SHA, 3, 5), {"a": "3", "b": "3", "c": "g@sha256:" + _SHA, "d": "5"}),
+    # Its executor is the workers' set as it is (the base's `container-image` stays: the VM test names no container image) and the booking.
+    ("executor properties of a VM test", executor_properties({"OSFamily": "Linux", "container-image": "docker://base@" + _DIGEST}, None, vm = vm_properties(_VM_PAIRS, "blackbox@sha256:" + _SHA, 2, 4)), {"OSFamily": "Linux", "container-image": "docker://base@" + _DIGEST, "lease": "vm", "vm.image": "blackbox@sha256:" + _SHA, "book-cpus": "2", "book-mem-gib": "4"}),
+    # In local mode (no workers' set) the booking alone, and none when the key is unset there.
+    ("executor properties of a VM test in local mode", executor_properties({}, None, vm = vm_properties(_VM_PAIRS, "g@sha256:" + _SHA, 1, 1)), {"lease": "vm", "vm.image": "g@sha256:" + _SHA, "book-cpus": "1", "book-mem-gib": "1"}),
+    ("executor properties of a VM test in local mode without the key", executor_properties({}, None, vm = vm_properties({}, "g@sha256:" + _SHA, 1, 1)), {}),
+    # A test that books no VM is sent the same bytes as before `vm` existed: the same keys with the same values in the same order, read as the JSON
+    # Buck2 would be given, with and without an empty booking.
+    ("executor properties without a VM, as JSON", json.encode(executor_properties({"OSFamily": "Linux", "ISA": "x86-64", "container-image": "docker://base@" + _DIGEST}, "svc@" + _DIGEST, ["fuse"])), '{"OSFamily":"Linux","ISA":"x86-64","container-image":"docker://svc@' + _DIGEST + '","fuse-jobs":"true"}'),
+    ("executor properties with an empty booking, as JSON", json.encode(executor_properties({"OSFamily": "Linux", "ISA": "x86-64"}, "svc@" + _DIGEST, ["fuse"], vm = {})), '{"OSFamily":"Linux","ISA":"x86-64","container-image":"docker://svc@' + _DIGEST + '","fuse-jobs":"true"}'),
+    ("executor properties of a Mac test without a VM, as JSON", json.encode(executor_properties({"OSFamily": "Darwin"}, None, access = {"net": "unix"})), '{"OSFamily":"Darwin","net":"unix"}'),
 ] if got != want]
 
 group(name = "all", deps = _ALL, visibility = ["PUBLIC"])

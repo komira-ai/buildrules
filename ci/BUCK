@@ -1535,6 +1535,8 @@ group(name = "all", deps = [
     "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
     "//rules/blackbox/tests:toy_driver_in_package",
+    # A VM black-box test, built (its check of the guest image's reference) and never run: no step gives it to `buck2 test`.
+    "//rules/blackbox/tests:toy_vm",
     # The release's command line as a Linux black-box test, built in the same build (cli/blackbox).
     "//cli/blackbox:release_driver_linux_x86_64",
     "//cli/blackbox:release_linux_x86_64",

@@ -1,7 +1,8 @@
 # blackbox
 
 A black-box test as one `buck2 test` target: a base image, the packages put onto it (the service under test and every fake the test wants), and a
-driver run in it once they are there. The target carries its own remote-execution properties and runs on the farm.
+driver run in it once they are there. The target carries its own remote-execution properties and runs on the farm. A test whose service needs a
+machine of its own books a VM in place of the base image (below, "A VM: `vm_image`").
 
 ```
 load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
@@ -41,7 +42,7 @@ blackbox_test(
 
 | argument | what it is |
 |---|---|
-| `image` | `[docker://]<repository>@sha256:<64 lower-case hex>`. A tag, alone or beside the digest, a missing or malformed digest, and a missing repository are refused when the BUCK file loads. Required on `linux-x86_64`, refused on `macos-arm64`. |
+| `image` | `[docker://]<repository>@sha256:<64 lower-case hex>`. A tag, alone or beside the digest, a missing or malformed digest, and a missing repository are refused when the BUCK file loads. Required on `linux-x86_64` unless `vm_image` is given (not both), refused on `macos-arm64`. |
 | `packages` | a non-empty list; no two may ship the same path. Each is a pin `{"url", "sha256", "size"}` (an https url, 64 lower-case hex digits, a positive length) with an optional `"candidate"`, or the label of a target whose output is the package, built in the same build. A Linux test's packages are `.deb`s, a Mac test's tar archives. The runner checks the size and sha256 of a pinned package again before it puts anything onto the image (a Mac test's root). |
 | `driver` | a binary target. It is run with one argument, the root the packages were put onto (`/` on a farm), and the test passes when it exits 0. A test gives `driver` or `driver_in_package`, not both and not neither. |
 | `driver_in_package` | in place of `driver`: the path of a program one of the packages ships, relative, as the package names it (`usr/bin/store-check`, `store-1.4.0-macos-arm64/store-check`); an absolute path or one with an empty, `.` or `..` part is refused when the BUCK file loads, and a path no package ships is refused by the runner before anything is written. It is run from the root the same way (below, "A driver a package ships"). |
@@ -49,6 +50,8 @@ blackbox_test(
 | `platform` | `linux-x86_64` (the default) or `macos-arm64` (below, "A Mac job"). `linux-arm64` is refused, saying what the farm needs first (below); any other value is refused. |
 | `access` | what a Mac job is asked for beyond its loopback TCP and UDP, each named once: `loopback` and `mount` (below, "Loopback and a mount on a Mac"). An unknown name is refused when the BUCK file loads, and so is `access` on `linux-x86_64`. Default: none. |
 | `labels` | strings a selection finds the target by (`attrfilter(labels, ...)`); `blackbox-scheduled` is the one this repository's schedule runs (below). Default: none. |
+| `vm_image` | in place of `image`, on `linux-x86_64` alone: the label of a guest image, a target that returns `VmImageInfo` (`blackbox_vm_image` makes one). The test books a VM of its own that boots it (below, "A VM: `vm_image`"). Default: none. |
+| `cpus`, `memory_gib` | the whole CPUs and GiB of memory the VM books (the guest's memory and the VM's own overhead together), each a whole number from 1 to 4294967295. Required with `vm_image`, refused without it. |
 
 What a service is, its flags, which address each fake listens on, and starting and stopping them, are the driver's: the packages put the programs at
 their paths, and the driver runs them.
@@ -72,8 +75,11 @@ remote_execution_properties = ...))`. Buck2 replaces the execution platform's ex
 rule starts from the workers' whole set (`[buildrules_re] linux_x86_64_properties`, every key: `OSFamily`, `ISA` and the rest) and sets
 `container-image` to the test's image. The test's result is never cached. The runner checks that it is a farm job whose frontend received that image
 (below) and prints the job's action digest. It runs nowhere else: in local mode the run fails, saying it is not a farm job, before it writes anything.
+A VM test is the exception to the image and the check (below, "A VM: `vm_image`"): it sets no `container-image`, books a VM, and runs without
+`--farm` in the guest; its executor is remote only, so it does not run on the machine either.
 
-`buck2 build` of a `blackbox_test` runs nothing: a test target has no output. A check calls `buck2 test` (on a farm, `local: 0`) and reads its result.
+`buck2 build` of a `blackbox_test` runs nothing: a test target has no output (a VM test's one output is the check of its image, below). A check calls
+`buck2 test` (on a farm, `local: 0`) and reads its result.
 
 What a test can and cannot do today, as measured on the farm:
 
@@ -110,6 +116,63 @@ user with no capability), and has no `/dev/fuse`. The frontend does not yet pass
 no field yet to ask for the device, so `//rules/blackbox/tests:fuse` is red on the farm the way the test without `devices` is, until both carry it.
 
 An unset `[buildrules_re] linux_x86_64_properties` fails the target when it is analysed (the package still loads, so a query of it works).
+
+## A VM: `vm_image`
+
+A service that needs a machine of its own (root, the whole id range, a cgroup root of its own, systemd as PID 1) is tested in a VM: the test names a
+guest image in place of `image`, and the size of the VM it books.
+
+```
+blackbox_test(
+    name = "agent_blackbox",
+    # The guest image, a target that returns `VmImageInfo` (below); in place of `image`.
+    vm_image = "//images/vm-guest:blackbox_vm",
+    cpus = 4,
+    memory_gib = 8,
+    packages = ["//packaging:agent_deb"],
+    driver = ":agent_driver",
+)
+```
+
+The rule turns them into the properties of the test's executor: the workers' set as it is (`container-image` is not set to anything of the test's, so
+the base's stays), and the properties of `[buildrules_re] vm_properties` with the test's values filled in. Which properties ask the farm for a VM, and
+by what names, is the farm's, so it is configured beside the workers' property sets (`.buckconfig.local`), as a Mac test's `access` is, and not
+written here. The key holds `key=value` pairs, comma separated; a value is sent as it is, or is one of three fields the test fills in:
+
+| field | the test's value |
+|---|---|
+| `{image}` | the guest image's reference, `<name>@sha256:<64 lower-case hex>`: the digest is the SHA-256 of the image's `manifest.json` |
+| `{cpus}` | `cpus` |
+| `{memory_gib}` | `memory_gib` |
+
+A farm sets the key to its lease kind for a VM and its keys for the guest image and the booked CPUs and memory, the three fields as their values (the
+job service places the job only on a host that holds an image of that digest, and books the VM in full). Each field must be a whole value and all
+three must be given; a pair with no `=`, a brace that is not one of the three whole, or a missing field is refused naming the key. In remote mode an
+unset key fails a VM test when it is analysed, as an unset workers' set does; in local mode the test books what the key gives when it is set, and
+nothing when it is not (it never runs there).
+
+The image is the environment (the kernel, systemd); the code under test is not in it. The runner, the packages and the driver are the inputs of the
+test's command, so they reach the guest as the action's inputs, and a change to them needs no new image. The image itself is not an input: the host
+boots it by its digest. In the guest the run is `blackbox_run run --image <reference> --root /` (no `--farm`: the guest is no container job of the farm),
+so the packages are unpacked over the guest's root, which the run may write, and the driver is run as the guest's root user.
+
+`VmImageInfo` carries the reference and the manifest. The reference is known when the target is analysed, as an executor's properties must be; the
+manifest is a file of the build. `blackbox_vm_image(name, reference, manifest)` makes one from the two, and refuses a reference that is not
+`<name>@sha256:<64 lower-case hex>` with a name of 1 to 56 bytes of `[a-z0-9][a-z0-9._-]*` (the form the job service reads); a rule of an image may
+return `VmImageInfo` itself. A VM test refuses such a reference too, when it is analysed.
+
+`buck2 build` of a VM test runs one action: `check digest` (rules/check) holds the reference's digest to the SHA-256 of the manifest, and writes the
+target's one output only when they are the same. The output is also a hidden input of the test's command, so `buck2 test` never books a VM for a
+reference that is not its manifest's. `//ci/faulty:blackbox_vm_test_of_another_manifest` is red by design that way.
+
+A VM test is remote only, in local mode too, where its executor's properties are the booking alone (none when the key is unset): it runs in a VM a
+Linux host boots and never on the machine. `image`, `devices`, `access` and `platform = "macos-arm64"` are refused beside `vm_image` (a device is a container job's; a Mac job books
+no VM), and so are `cpus` or `memory_gib` without it.
+
+`//rules/blackbox/tests:toy_vm` is the toy as a VM test over a manifest of no real image. It is built, never run (it carries no `blackbox-scheduled`, and
+no host holds its image); `tests:vm_test_books_the_vm_and_sends_its_code_as_inputs` reads back what it gives Buck2: the booking as this build configures it (each pair of
+`vm_properties`, filled in; none in local mode without the key), a command
+that names the runner, both packages and the driver and not the manifest, and its one output.
 
 ## A Mac job: `platform = "macos-arm64"`
 
@@ -240,7 +303,7 @@ says `local: 0` and counts every labelled target as passed. In a release `stage 
 command, so a test whose package is a target built in the same build (`toy_package` of `//cli:buildrules_linux_x86_64` or `//cli:buildrules_macos_arm64`,
 `//cli/blackbox`) runs the command line the release is about to ship, with its version, and nothing published is needed. A farm that is not configured fails the
 run; it never skips it. A test that is red on the farm by design or for something the farm does not give yet
-(`tests:fuse`, `tests:nfs_macos`, the fault scenarios of `//tools/buck2_contract`) is not labelled, since a labelled test that is red stops the release.
+(`tests:fuse`, `tests:nfs_macos`, `tests:toy_vm`, the fault scenarios of `//tools/buck2_contract`) is not labelled, since a labelled test that is red stops the release.
 RELEASING.md, "Black-box tests on a schedule and before each release", says when it runs and what it needs.
 
 ## The runner, `blackbox_run run`
@@ -250,8 +313,8 @@ blackbox_run run (--image REF [--farm] | --macos-job) --root DIR --package FILE 
                  (--driver PROGRAM | --driver-in-package PATH)
 ```
 
-The rule builds this argument list (a Linux test: `--image`, `--root /`, `--farm`; a Mac test: `--macos-job`, `--root blackbox-root`); nothing else
-needs to. In order:
+The rule builds this argument list (a Linux test: `--image`, `--root /`, `--farm`; a VM test: `--image` with the guest image's reference, `--root /`,
+no `--farm`; a Mac test: `--macos-job`, `--root blackbox-root`); nothing else needs to. In order:
 
 1. `--farm`: require the job's directory (the one top-level `.<name>/` holding `action` and `command`, farm.zig), print the action digest and the
    property set, and require `container-image` to be the test's image. `--macos-job` (no `--image`, not with `--farm`): require macOS, an account that
@@ -294,5 +357,6 @@ started); `macos_test.zig` runs a Mac job's run (`--macos-job`) and its archives
 on a root of its own: a pass, a driver that fails, a package that is not the pinned one, a driver that is not there, a driver a third package ships
 (`--driver-in-package`) and a path no package ships. `toy/nfs_test.zig` (`toy:toy_nfs_unit`) answers every call toy-nfs serves, and every one it
 refuses, byte for byte; `toy/nfs_exe_test.zig` (`toy:toy_nfs_exe_test`) runs toy-nfs on linux, over its control socket, TCP and UDP. `tests:all` holds every refusal of
-the rule's checks (`rules/rust/refusal.bzl`), each beside its accepted form. The coverage (`:coverage`) is held at `coverage_floor.txt`; `main.zig`
+the rule's checks (`rules/rust/refusal.bzl`), each beside its accepted form, and what a VM test and a container test give Buck2, read back from their
+providers (`tests/command.bzl`). The coverage (`:coverage`) is held at `coverage_floor.txt`; `main.zig`
 only forwards to `cli.zig` and is compiled into no unit test.
