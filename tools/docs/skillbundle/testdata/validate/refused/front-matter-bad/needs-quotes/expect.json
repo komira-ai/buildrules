@@ -1,0 +1,1 @@
+{"refusals":[{"file":"pdf/SKILL.md","line":3,"code":"front-matter-bad","message":"description: a plain value holding `: ` or ending in `:` is not text in YAML; quote it"}]}

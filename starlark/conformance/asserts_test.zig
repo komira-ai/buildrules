@@ -41,14 +41,14 @@ fn fields(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
     return out.items;
 }
 
-test "asserts.star exports exactly asserts, assert and freeze: loading matches, len or froze from it fails, as misc.star expects" {
+test "asserts.star exports exactly asserts and freeze: loading matches, len or froze from it fails, as misc.star expects" {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const src = try std.fs.cwd().readFileAlloc(a, try kit.staged(a, "asserts.star"), 1 << 20);
     const names = try exported(a, src);
-    try kit.expectLines(names, &.{ "assert", "asserts", "freeze" });
-    for ([_][]const u8{ "matches", "len", "froze", "catch", "fail", "struct" }) |absent| {
+    try kit.expectLines(names, &.{ "asserts", "freeze" });
+    for ([_][]const u8{ "assert", "matches", "len", "froze", "catch", "fail", "struct" }) |absent| {
         for (names) |n| try t.expect(!std.mem.eql(u8, n, absent));
     }
     try t.expect(std.mem.startsWith(u8, src, "# SPDX-License-Identifier: Apache-2.0\n"));

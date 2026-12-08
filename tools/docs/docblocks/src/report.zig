@@ -2,6 +2,11 @@
 //!
 //!     {"refusals":[{"file":"docs/a.md","line":3,"code":"stale","message":"..."},...]}
 //!
+//! The report of `links` has a second array after the first, `listed`: rows of the same keys that are not refusals (the external links,
+//! listed and not fetched), in the same order (`renderListed`):
+//!
+//!     {"refusals":[...],"listed":[{"file":"docs/a.md","line":9,"code":"link-external-listed","message":"https://..."}]}
+//!
 //! One line, then a newline. The refusals are in the order `before` gives (file, then line, then code, then message, each byte-wise), never
 //! the order they were found in; the keys are in the order above; a file is named relative to the repository, and a report that would name
 //! one by an absolute path is not written (`error.AbsolutePath`; only `file` is checked, a message is the caller's text). Every string must be
@@ -95,13 +100,29 @@ pub fn string(s: *Sink, value: []const u8) void {
     s.put("\"");
 }
 
-fn json(s: *Sink, refusals: []const Refusal) void {
-    s.put("{\"refusals\":[");
-    for (refusals, 0..) |r, i| {
+/// The rows of an array: `refusals` or `listed`.
+fn rows(s: *Sink, key: []const u8, list: []const Refusal) void {
+    s.put("\"");
+    s.put(key);
+    s.put("\":[");
+    for (list, 0..) |r, i| {
         if (i != 0) s.put(",");
         refusal(s, r);
     }
-    s.put("]}\n");
+    s.put("]");
+}
+
+/// What a report holds: the refusals, and the rows of `listed` when the verb lists any (null: the report has no `listed` array).
+const Body = struct { refusals: []const Refusal, listed: ?[]const Refusal };
+
+fn json(s: *Sink, body: Body) void {
+    s.put("{");
+    rows(s, "refusals", body.refusals);
+    if (body.listed) |l| {
+        s.put(",");
+        rows(s, "listed", l);
+    }
+    s.put("}\n");
 }
 
 /// One refusal as a JSON object, the keys in the order above.
@@ -140,12 +161,12 @@ fn plain(s: *Sink, refusals: []const Refusal) void {
     }
 }
 
-fn twice(alloc: Allocator, refusals: []const Refusal, comptime write: fn (*Sink, []const Refusal) void) Allocator.Error![]u8 {
+fn twice(alloc: Allocator, what: anytype, comptime write: fn (*Sink, @TypeOf(what)) void) Allocator.Error![]u8 {
     var count = Sink{ .buf = null };
-    write(&count, refusals);
+    write(&count, what);
     const buf = try alloc.alloc(u8, count.n);
     var fill = Sink{ .buf = buf };
-    write(&fill, refusals);
+    write(&fill, what);
     return buf;
 }
 
@@ -153,7 +174,17 @@ fn twice(alloc: Allocator, refusals: []const Refusal, comptime write: fn (*Sink,
 pub fn render(alloc: Allocator, refusals: []Refusal) RenderError![]u8 {
     try check(refusals);
     std.mem.sort(Refusal, refusals, {}, before);
-    return twice(alloc, refusals, json);
+    return twice(alloc, Body{ .refusals = refusals, .listed = null }, json);
+}
+
+/// The report of `refusals` and the rows of `listed` (the `links` report), each sorted in place (`before`) first and held to the rules of
+/// `render`.
+pub fn renderListed(alloc: Allocator, refusals: []Refusal, listed: []Refusal) RenderError![]u8 {
+    try check(refusals);
+    try check(listed);
+    std.mem.sort(Refusal, refusals, {}, before);
+    std.mem.sort(Refusal, listed, {}, before);
+    return twice(alloc, Body{ .refusals = refusals, .listed = listed }, json);
 }
 
 /// `<file>:<line>:<code>: <message>`, a line per refusal, in the order of `refusals` (`render` sorted them).

@@ -26,7 +26,8 @@ The sub-targets `[workspace]` (the copy of the workspace the sync starts from) a
 test of the sync runs it again on (rules/rust/tests:sync_patch_roundtrip).
 
 What it cannot do is resolve a package Cargo.lock does not name yet (a new crate, a git commit not in the record): cargo names it, and a sync where
-there is a network adds it once.
+there is a network adds it once. A new workspace member whose dependencies Cargo.lock names is staged as any member is, from its package's
+`:sources` (`:sync_patch` takes the members `cargo_workspace(members = ...)` lists; cargo.bzl, `sync_patch_members`).
 """
 
 load("//rules/core:platform.bzl", "LINUX_X86_64")
@@ -53,7 +54,8 @@ def _fetch_impl(actions, listing, url_map, sources):
     actions.copied_dir(sources, files)
     return []
 
-_fetch = dynamic_actions(
+# Also :cargo_sources' step (units.bzl).
+fetch_sources = dynamic_actions(
     impl = _fetch_impl,
     attrs = {
         "listing": dynattrs.artifact_value(),
@@ -80,7 +82,7 @@ def _sync_impl(ctx):
         identifier = ctx.label.name,
     )
     sources = ctx.actions.declare_output("sources", dir = True)
-    ctx.actions.dynamic_output_new(_fetch(listing = listing, url_map = ctx.attrs.url_map, sources = sources.as_output()))
+    ctx.actions.dynamic_output_new(fetch_sources(listing = listing, url_map = ctx.attrs.url_map, sources = sources.as_output()))
     out = ctx.actions.declare_output("synced", dir = True)
     # sync_stage, or `sync_patch make` (the same staging and sync, and the patch of what it changed): the same flags.
     cmd = cmd_args(ctx.attrs._patch[RunInfo], "make") if ctx.attrs.patch else cmd_args(ctx.attrs._stage[RunInfo])

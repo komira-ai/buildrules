@@ -40,8 +40,8 @@ jobs:
         run: |
           curl --fail --silent --show-error --location --retry 3 \
             --output buck2.zst \
-            https://github.com/facebook/buck2/releases/download/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst
-          echo "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89  buck2.zst" | sha256sum --check --strict -
+            https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-gnu.zst
+          echo "51d209f834c3509bc83024bf4ede62cd907135e7b289b29ed69d763dcde67b04  buck2.zst" | sha256sum --check --strict -
           zstd --decompress --quiet buck2.zst -o buck2
           chmod +x buck2
           ./buck2 --version
@@ -106,6 +106,11 @@ jobs:
       # line per file and `parse N/M`, printed into the log.
       - name: The parser on the corpus
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_syntax
+
+      # The report of the Starlark evaluator on starlark-rust's evaluation scripts (starlark/conformance/README.md), built by the step above: one
+      # line per chunk and per script, and `scripts N/M chunks N/M`, printed into the log.
+      - name: The evaluator on the conformance scripts
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_starlark
 
       # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
       # request proves this here; the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl

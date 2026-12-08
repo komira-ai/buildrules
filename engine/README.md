@@ -50,7 +50,7 @@ client
 | `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
 | `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target; the tree of an external cell, which answers no call until its tree is the pinned one; the loader, which reads the file a `load()` names from the tree of its cell |
 | `attrs` | the `attrs.*` value types and the coercion of a literal value to an attribute's type |
-| `npm_lock` | reading a lockfileVersion 2 or 3 `package-lock.json` (docs/design/npm-from-package-lock.md, section 3), bytes in, values out: the entries of `packages`, the pin of each registry package from its `integrity` and the path of its tarball below the registry, or every refusal of the file with its message; and the agreement of package.json and each workspace member's package.json with the lockfile (section 7), or the message of the first difference |
+| `npm_lock` | reading a lockfileVersion 2 or 3 `package-lock.json` (docs/design/npm-from-package-lock.md, section 3), bytes in, values out: the entries of `packages`, the pin of each registry package from its `integrity` and the path of its tarball below the registry, or every refusal of the file with its message; and the agreement of package.json and each workspace member's package.json with the lockfile (section 7), or the message of the first difference; and the entries one target platform installs, by their `os`, `cpu` and `libc` (section 4) |
 | `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions |
 | `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
 | `config` | constraints, platforms, `config_setting` and execution platforms; configuring a target for a platform, resolving `select()` by the most specific match |
@@ -61,7 +61,7 @@ client
 | `key` | the target key: a hash of a target's files, rule files, toolchains, config keys and dependency inputs, with a written encoding |
 | `store` | target result records, action records and blobs, read and written through an object store interface; a local directory is one store; the folder records (`TSTR`, `tstr.zig`) of a tree, read and written in their canonical form; and the input tree of a job (`input_tree.zig`): the version 2 tree list (`TSTREE`) of the paths a job reads, made from the folder records of a tree, reading only the records on those paths |
 | `job` | the job that builds one target: the stored result for its key if there is one, else analysis, its actions, and its result written |
-| `sandbox` | running one action process with only its declared inputs, read-only, a writable output directory, a clean environment and no network |
+| `sandbox` | running one action process with only its declared inputs, read-only, a writable output directory, a clean environment and no network: on Linux with namespaces, on macOS with a Seatbelt profile |
 | `fetch` | pinned downloads, checked against their pin before anything is stored |
 | `test` | running a target's test command as an action, and its result record |
 | `query` | the query language of `buck2 uquery` (its functions and set operators) evaluated over a graph read through `GraphView`, and its output formats |
@@ -88,7 +88,10 @@ and the line of each word it finds outside those two directories.
 **Files are read through `tree`.** The engine reads a file of a repository only through a `Tree` (`engine/tree`): a directory, a tree in
 memory, or a recording of what was read, listed and stat-ed, which is the file part of what a stored result depends on. No Zig file under
 `engine/` names the parts of the standard library that reach the operating system's files (a member `fs`, `posix` or `os` of `std`, or
-`std.c`), except `engine/tree/dir_tree.zig`, the tree that is a directory, and the tests, which read their data from disk.
+`std.c`), except three exact files and the tests, which read their data from disk: `engine/tree/dir_tree.zig`, the tree that is a
+directory; `engine/sandbox/os.zig`, the sandbox's one seam to the system (Linux's kernel, macOS's libSystem), through which every other file
+of the sandbox makes its system calls; and `engine/sandbox/fixture/escape.zig`, the program the sandbox's tests run inside the sandbox to probe the kernel. A new file
+beside them is still ruled.
 `//ci:engine_names_check` names the file and the line of each.
 
 ## Running a module's tests

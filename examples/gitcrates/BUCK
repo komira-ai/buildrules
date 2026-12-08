@@ -9,15 +9,23 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 #   buck2 build //:sync_check            red unless the generated files are what `buildrules sync` writes now (on the farm, no network)
 #   buck2 build //:sync --out .         regenerate after a change to a Cargo.toml or Cargo.lock: writes the files the sync changed (on the farm)
 #   buck2 build //:sync_patch --out D   the same sync as a verdict and a patch (every cargo_workspace has it); here the verdict is `none`
+#   buck2 build //:units_check           red unless units.json, made in the build, has the committed table's units and roots (rules/rust/units.bzl)
 #
 # The sync runs on the farm with no network (rules/rust/sync.bzl): the crates.io packages are downloaded by the sha256 Cargo.lock records, the
 # commit as GitHub's archive by the sha256 and size third_party/buildrules/git_archives.tsv records, and cargo reads them in place of crates.io
 # and of a clone of the repository.
-load("@buildrules//rules/rust:shape.bzl", "cargo_shape")
+load("@buildrules//rules/rust:cargo.bzl", "cargo_sync_patch")
 load("@buildrules//rules/rust:sync.bzl", "cargo_sync")
-load("//:buildrules.bzl", "cargo_workspace")
+load("//:buildrules.bzl", "CARGO", "cargo_workspace")
 
-cargo_workspace(path = ".")
+# With `members` (Cargo.toml's [workspace] members), cargo_workspace also declares the targets that make the units in the build
+# (rules/rust/units.bzl): `:cargo_shape`, what `cargo --unit-graph` reads of the workspace (rules/rust/tests:cargo_shape_tree holds it against the
+# tree); `:cargo_sources`, the packages Cargo.lock pins and the commits' archives, downloaded by hash; `:graph_gdemo_<verb>`, cargo's unit graph
+# for build, test and release, made on the farm with no network (rules/rust/tests:cargo_graphs_shape holds each equal to the graph of the whole
+# tree); `:units`, units.json from them; and `:units_check`, units.json held to the committed table by unit id. `:rust_analyzer_inputs`
+# carries units.json, which `buildrules rust-project develop` reads in place of the table (rules/rust/tests:rust_project_units holds the two
+# equal); gdemo's targets read the committed table.
+cargo_workspace(path = ".", members = ["crates/gdemo"])
 
 [
     cargo_sync(
@@ -30,15 +38,6 @@ cargo_workspace(path = ".")
     )
     for name, check in [("sync", False), ("sync_check", True)]
 ]
-
-# What `cargo --unit-graph` reads of the workspace (rules/rust/shape.bzl): the manifests, Cargo.lock and rust-toolchain.toml, and an empty file for
-# each name cargo's target discovery looks at (rules/rust/tests:cargo_shape_tree holds it against the tree).
-cargo_shape(
-    name = "cargo_shape",
-    srcs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] + glob([".cargo/config", ".cargo/config.toml"]),
-    deps = ["//crates/gdemo:sources"],
-    visibility = ["PUBLIC"],
-)
 
 # The stale case of `:sync_patch`, for rules/rust/tests:sync_patch_roundtrip: this workspace as a pull request that adds a crates.io crate (fnv) to
 # gdemo's dependencies and to Cargo.lock leaves it, with the generated files as they are. stale/ holds the edited files, each put at its path
@@ -57,6 +56,29 @@ cargo_sync(
         "crates/gdemo/src/lib.rs": "stale/gdemo.lib.rs.in",
     },
     visibility = ["PUBLIC"],
+)
+
+# The cases of `:sync_patch` where a pull request adds a member, for rules/rust/tests:sync_patch_new_member: the same macro as this workspace's
+# own `:sync_patch` (cargo.bzl), with the pull request's members (as `cargo_workspace(members = ...)` would list them) and its Cargo.toml (and
+# Cargo.lock) put over the committed ones (`named`); the new member's files are its package's, crates/glocked or crates/gunlocked, which the
+# table does not list. glocked's dependency is one Cargo.lock
+# pins, so the sync on the farm adds it to the table; gunlocked brings a crate Cargo.lock does not pin, so its sync is refused naming the
+# crate (the test runs that sync itself, from the target's `[workspace]` and `[sources]`; the target's own output is that refusal).
+cargo_sync_patch(
+    name = "new_member_patch",
+    table = CARGO,
+    members = ["crates/gdemo", "crates/glocked"],
+    named = {
+        "Cargo.lock": "stale/new_member/Cargo.lock.in",
+        "Cargo.toml": "stale/new_member/Cargo.toml.in",
+    },
+)
+
+cargo_sync_patch(
+    name = "new_member_unlocked_patch",
+    table = CARGO,
+    members = ["crates/gdemo", "crates/gunlocked"],
+    named = {"Cargo.toml": "stale/new_member_unlocked/Cargo.toml.in"},
 )
 
 scrub_files()

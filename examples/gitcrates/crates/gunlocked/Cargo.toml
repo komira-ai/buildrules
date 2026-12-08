@@ -1,0 +1,9 @@
+# A member a pull request adds (gitcrates//:new_member_unlocked_patch) with a crates.io crate that Cargo.lock does not pin.
+[package]
+name = "gunlocked"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+fnv = "1.0.7"

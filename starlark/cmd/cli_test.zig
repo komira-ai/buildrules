@@ -156,7 +156,7 @@ test "output that cannot be written is an error, exit 1" {
     const a = arena.allocator();
     const good = try file(a, "short_good.bzl", "x = 1\n");
     const bad = try file(a, "short_bad.bzl", "x = $\n");
-    var buf: [1024]u8 = undefined;
+    var buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
     const listing_len = run(a, &.{ "lex", "--dialect", "bzl", good }).out.len;
     for (0..listing_len) |n| {

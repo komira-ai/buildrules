@@ -55,7 +55,8 @@ depends on the same-named target of every member listed in the table.
 
 It also declares `:rust_analyzer_inputs` (`rules/rust/rust_analyzer.bzl`): what rust-analyzer needs that only a build makes, as one
 directory. `index.json` (`"version": 1`, the table's `rustc`, the unit ids that `rust-project.json` has a row for, and where each part
-is, and each member's directories outside its package that its `extra_srcs` name), `sysroot/` (the pinned sysroot: `bin/rustc`, `lib/`,
+is, and each member's directories outside its package that its `extra_srcs` name), `units.json` (the workspace's `:units`, only when
+`cargo_workspace` is given `members`; `index.json`'s `units_json` then names it), `sysroot/` (the pinned sysroot: `bin/rustc`, `lib/`,
 and `libexec/rust-analyzer-proc-macro-srv`, the proc-macro server of the compiler that built the proc-macros; with the pinned `rust_analyzer`
 component's binary as `bin/rust-analyzer`, beside the libraries it loads), `rust-src/library/` (the pinned `rust_src` component, section 6),
 `crates/<name>-<version>/` (each registry crate's sources, patched as its units compile them), `build/<unit>/` (each build-script run:
@@ -119,8 +120,12 @@ and no `CARGO`.
 
 Refused at load (the rule `fail`s with the fix): a table whose `RUSTC` is neither a version of `rules/rust/pins.bzl`
 `RUST_VERSIONS` nor one the table records as pinned by the repository (`TOOLCHAIN.origin`, section 6), or whose recorded
-`TOOLCHAIN` hashes are not the pinned ones; a path that is not a member in the table; lto, a codegen backend, rpath, incremental or
-split-debuginfo profile fields (v0).
+`TOOLCHAIN` hashes are not the pinned ones; lto, a codegen backend, rpath, incremental or split-debuginfo profile fields (v0).
+
+A path that is not a member in the table (a member a pull request adds, before the table is regenerated) is refused when built, not at
+load: its package declares `:sources` (its files, which the workspace's `:sync_patch` stages) and `:lib :bin :debug :release :test :lint
+:typecheck :fmt :flycheck :coverage`, each failing with `cargo_package: <dir> is not a member in the table (known: ...)` and the two
+ways to regenerate it.
 
 `:fmt` (`rules/rust/fmt.bzl`) runs the pinned rustfmt of the table's Rust version as `rustfmt --check --edition <E> --config-path <config> <roots>`,
 one action per edition, with every `.rs` file of the member (and its `extra_srcs`) as inputs; it is red when rustfmt would change a file or cannot parse
@@ -241,7 +246,9 @@ download of each file by its hash, then the sync in a copy of the workspace, who
 With `patch = True` (the `:sync_patch` every `cargo_workspace` declares) the output is instead `verdict.txt` (`none`, `tables`: only
 the generated files changed, or `lock`: Cargo.lock too; then `M`, `A` or `D` and the path of each file), and `offer/`, empty when the verdict is
 `none`: `offer/sync.patch` (every change as one patch `git apply` takes, paths relative to the workspace root) and `offer/files/` (the
-files the sync wrote or changed); the target is green whether the files are stale or not (`rules/rust/sync_patch.zig`). The table check
+files the sync wrote or changed); the target is green whether the files are stale or not (`rules/rust/sync_patch.zig`). It stages the
+members `cargo_workspace(members = [...])` lists, or the table's without that argument (`sync_patch_members` in `rules/rust/cargo.bzl`), so
+a member the table does not list yet is synced when the root BUCK file lists it. The table check
 (`:check`) names each file that changed and then says once that the table alone is stale (`STALE TABLE ONLY: ...`), so the compile errors
 of the same build in the crates those files touch read as what follows from it.
 
@@ -445,7 +452,8 @@ limit (section 12.8). It is not `124`, which is a killed compiler deadlock that 
 | `cargo new PATH [--cargo C] [--lib]` | `cargo new --vcs none`, then adopt | the pinned cargo, if `--cargo` |
 | `cargo init [PATH] [--cargo C] [--lib]` | same for an existing directory | same |
 | `cargo adopt [PATH...]` | metadata table + BUCK + `members` for packages that already build with cargo; no PATH = every member | nothing |
-| `cargo units --graphs D --shape D --pins F [--overrides F] --out F` | `units.json` from the unit graphs in `D` (one `<member>.<verb>.json` each): every unit by id, and under `refused` each unit the rules cannot build, with the reason (`docs/design/cargo-units.md`, sections 3.4 and 3.5); read by rules only, never committed | nothing |
+| `cargo graph --shape D [--third-party D] --sources D --cargo C --rustc R --member P --verb V [--target T] --work D --out D` | one member's unit graph for one verb (`build`, `test`, `release`) and one target triple `T` (default `x86_64-unknown-linux-gnu`), in a copy of the shape laid out in `--work` (left empty) against the files of `--sources`, written to `--out` as `<package>.<verb>.json` with the copy's path replaced by `/buildrules-graph-root` (`docs/design/cargo-units.md`, section 3.4); run by rules only | cargo, with no network |
+| `cargo units --graphs D... --shape D --pins F [--overrides F] [--member P...] [--sources D --work D [--third-party D]] [--host T] [--target T] --out F` | `units.json` of one host and target (each `x86_64-unknown-linux-gnu` by default) from the unit graphs in each `D` (one `<member>.<verb>.json` each), exit 1 naming the unit when a graph has a unit for another target: every unit by id (a unit compiled for another triple than `x86_64-unknown-linux-gnu` names it in its body, so its id is another), and under `refused` each unit the rules cannot build, with the reason (`docs/design/cargo-units.md`, sections 3.4 and 3.5); exit 1, naming both lists, when the `--member` entries are not those of Cargo.toml's `members`; with `--sources`, the graphs of `cargo graph`, read in a copy laid out as it lays it out; read by rules only, never committed | nothing |
 | `sync [--check] [--cargo C --rustc R --pins F] [--buck2 B] [--sources D \| --list-sources F]` | section 3 rows marked `sync`; with no tool flags builds `toolchains//:cargo_<v>`, `:sysroot_<v>` (the version of `rust-toolchain.toml`) and `buildrules//rules/rust:pins.bzl` through `buck2`; the generator is part of the program; `--sources` and `--list-sources`: "Sync without the network", section 4 | cargo (nothing with `--list-sources`) |
 | `check [--dir D]` | read-only comparison, below | nothing |
 | `rust-project develop [--dir D] [--buck2 B] [--inputs I] [--project F]` | builds `//:rust_analyzer_inputs` into an emptied `buck-out/buildrules/ra` (`buck2 build --out`; with `--inputs I`, reads `I` and builds nothing) and writes `rust-project.json` (or `F`), below | `buck2` |
@@ -474,8 +482,10 @@ On the build side the same staleness is red too: `:check` (the validation on `:t
 table. Two layers on purpose: `check` is the cheap pull-request gate, `:check` is what makes a stale
 table impossible to build.
 
-`rust-project develop` writes one crate per unit `index.json` names that rustc compiles (a build-script run is not a crate; the
-script it runs is), each with its table dependencies by extern name (not a run, not a binary of the package), the unit's cfgs plus
+`rust-project develop` reads the units from the inputs' `units.json` when `index.json` names one (with its `overrides`; neither the table
+nor `third_party/buildrules/overrides.json` is read), and from the table otherwise. It writes one crate per unit that rustc compiles (a
+build-script run is not a crate; the script it runs is) of those `index.json` names, or, over `units.json`, of those the members' build and
+test roots reach without entering a registry or git crate's build-script run, each with its dependencies by extern name (not a run, not a binary of the package), the unit's cfgs plus
 `debug_assertions` from its profile, `test` for a test unit, an override's `cfgs` for a registry crate, cargo's package variables,
 and, from the run it is compiled with, `OUT_DIR`, the run's `--cfg` values and `rustc_env` variables (the run's `{OUT_DIR}` and
 `{MANIFEST_DIR}` tokens made paths); the crate's directory, its `OUT_DIR` and, for a member, the directories of its `extra_srcs` are its
@@ -483,8 +493,9 @@ source directories. A field the table leaves out gets cargo's default (no versio
 object; a member names its `:flycheck` as its build label, and the file's one runnable, the check on save, is this program's
 `rust-project check --dir <root> --buck2 <buck2> {label}`. The standard library is described in the file (`sysroot_project`: `core`,
 `alloc`, `std`, `proc_macro`, `test`, and `std_detect` when the sources have it), so rust-analyzer runs no cargo to find it. Paths are
-absolute. It refuses, naming the unit or file, inputs made for another `rustc` or another index version, and inputs that lack a run,
-a proc-macro or a registry crate's sources the table needs (a registry run an override drops is not needed). It empties
+absolute. It refuses, naming the unit or file, inputs made for another `rustc` or another index version, a `units.json` of another
+`schema` or whose members' roots name a unit it does not have, and inputs that lack a run,
+a proc-macro or a registry crate's sources the units need (a registry run an override drops is not needed). It empties
 `buck-out/buildrules/ra` before the build, so after a failed build the inputs are gone until `develop` succeeds. `rust-project check`
 prints each diagnostic, one JSON object per line, with every relative `file_name` made absolute against `buck2 root --kind project`;
 it exits 1 when the build fails or its output cannot be read (no project root from buck2, a line that is not JSON), never for a

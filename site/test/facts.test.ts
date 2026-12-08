@@ -58,8 +58,8 @@ describe('CLI page against the command line', () => {
 
   test('every flag of every command is documented', () => {
     // `--locked` and `--unit-graph` are mopm's flags, which the mojo usage text names; `--output-all-attributes` and `--json` are buck2's,
-    // which the graph usage text names. They are not flags of this program.
-    const otherFlags = ['--json', '--locked', '--output-all-attributes', '--unit-graph'];
+    // which the graph usage text names; `--release` is cargo's, which the cargo graph usage text names. They are not flags of this program.
+    const otherFlags = ['--json', '--locked', '--output-all-attributes', '--release', '--unit-graph'];
     const flags = new Set(sources.flatMap((s) => [...s.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0])).filter((f) => !otherFlags.includes(f)));
     expect([...flags].sort()).toEqual(
       [
@@ -83,6 +83,7 @@ describe('CLI page against the command line', () => {
         '--git',
         '--github-output',
         '--graphs',
+        '--host',
         '--inputs',
         '--l0-tables',
         '--level',
@@ -90,6 +91,7 @@ describe('CLI page against the command line', () => {
         '--level-ratio',
         '--lib',
         '--list-sources',
+        '--member',
         '--mopm',
         '--needed-for',
         '--out',
@@ -113,11 +115,15 @@ describe('CLI page against the command line', () => {
         '--store',
         '--table',
         '--table-bytes',
+        '--target',
+        '--third-party',
         '--toolchains',
         '--trunk',
         '--universe',
         '--uquery',
         '--vcs',
+        '--verb',
+        '--work',
       ].sort(),
     );
     for (const f of flags) expect({ flag: f, documented: cliText.includes(f) }).toEqual({ flag: f, documented: true });
@@ -191,10 +197,10 @@ describe('rule pages against the rule sources', () => {
   test('the rust macros take the arguments the page lists', () => {
     const src = sources['/rules/rust/'];
     expect(src).toMatch(/def cargo_package\(path = "\.", table = None, third_party = None, check = None, extra_srcs = \[\], refuse = fail, stamp_env = \{\}, stamp_rustc_env = \{\}, coverage_branches = True\)/);
-    expect(src).toMatch(/def cargo_workspace\(path = "\.", table = None\)/);
+    expect(src).toMatch(/def cargo_workspace\(path = "\.", table = None, members = None\)/);
     const t = pageText(page('/rules/rust/'));
     expect(t).toContain('cargo_package(path = ".", table, third_party, check = None, extra_srcs = [], refuse = fail, stamp_env = {}, stamp_rustc_env = {}, coverage_branches = True)');
-    expect(t).toContain('cargo_workspace(path = ".", table)');
+    expect(t).toContain('cargo_workspace(path = ".", table, members = None)');
   });
 
   test('the node macros take the arguments the page lists', () => {

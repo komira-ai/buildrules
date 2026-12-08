@@ -9,18 +9,26 @@
 //! makes), the dependency edges of a unit (`edgeRefusal`, the check `unit_deps` of rules/rust/cargo.bzl makes) and a git source with
 //! no archive in the record. A unit is shared by members, so its refusal is made once, here.
 //!
-//! What still fails the whole run: a graph cargo did not write (not JSON, another version, a package Cargo.lock does not name), a
+//! One units.json is for one (host, target): `--target` is the triple the graphs were made for (`cargo graph --target`), `--host` the
+//! machine they were made on, which builds the units for the host (build scripts, proc macros); both are x86_64-unknown-linux-gnu, the
+//! table's, when not given. A unit's body names the triple it is compiled for when that is another, so its id is another
+//! (docs/design/cargo-units.md, section 5, task 11).
+//!
+//! What still fails the whole run: a graph cargo did not write (not JSON, another version, a package Cargo.lock does not name, a unit
+//! for another target than `--target`), a
 //! manifest that cannot be read, a compiler nobody pinned, and an overrides file that is malformed or names a crate no unit is.
 
 const std = @import("std");
 const buckgen = @import("buckgen.zig");
 const cargo_cmd = @import("cargo_cmd.zig");
+const cargo_graph = @import("cargo_graph.zig");
 const contract = @import("contract.zig");
 const ctxm = @import("ctx.zig");
 const git_archive = @import("git_archive.zig");
 const toolchain = @import("toolchain.zig");
 const unitgen = @import("unitgen.zig");
 const val = @import("val.zig");
+const ws = @import("workspace.zig");
 const Diag = @import("diag.zig").Diag;
 const Ctx = ctxm.Ctx;
 const Value = val.Value;
@@ -206,6 +214,10 @@ pub const Input = struct {
     /// The overrides file (buckgen.zig, "Overrides"), when the workspace has one; `overrides_label` names it in messages.
     overrides: ?[]const u8 = null,
     overrides_label: []const u8 = contract.overrides_file,
+    /// The triple of the machine the graphs were made on, which builds the units for the host (build scripts, proc macros).
+    host: []const u8 = contract.target,
+    /// The triple the graphs were made for (`cargo graph --target`).
+    target: []const u8 = contract.target,
 };
 
 pub const Output = struct { text: []const u8, units: usize, refused: usize };
@@ -235,7 +247,8 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Output {
         .root = in.shape,
         .graphs = in.graphs,
         .rustc = rustc,
-        .target = contract.target,
+        .target = in.target,
+        .host = in.host,
         .rust_pins = in.pins,
         .extra_pins = try readShape(a, in.shape, contract.rust_pins_file),
         .manifests = &.{},
@@ -273,8 +286,8 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Output {
     var out = val.newObject(a);
     try val.put(&out, "schema", val.int(schema));
     try val.put(&out, "rustc", val.str(rustc));
-    try val.put(&out, "host", val.str(contract.target));
-    try val.put(&out, "target", val.str(contract.target));
+    try val.put(&out, "host", val.str(in.host));
+    try val.put(&out, "target", val.str(in.target));
     try val.put(&out, "toolchain", b.toolchain);
     try val.put(&out, "workspace", b.workspace);
     try val.put(&out, "packages", b.packages);
@@ -289,23 +302,27 @@ pub fn generate(a: std.mem.Allocator, d: *Diag, in: Input) Error!Output {
 
 // ---- the command ---------------------------------------------------------------------------------------------------
 
-/// The graphs of `dir`: one file `<member>.<verb>.json` per member and verb, read in the order of their names. Any other file is refused,
-/// and so is a directory with none.
-fn readGraphs(ctx: *Ctx, d: *Diag, path: []const u8) Error![]const unitgen.GraphIn {
+/// The graphs of each directory of `paths`: one file `<member>.<verb>.json` per member and verb, read in the order of their names. Any
+/// other file is refused, and so is a directory with none, and a member and verb that two directories both have a graph of.
+fn readGraphs(ctx: *Ctx, d: *Diag, paths: []const []const u8) Error![]const unitgen.GraphIn {
     const a = ctx.a;
-    var dir = ctx.dir.openDir(path, .{ .iterate = true }) catch |e| return die(d, "cannot open --graphs {s}: {s}", .{ path, @errorName(e) });
-    defer dir.close();
-    var names = std.ArrayList([]const u8).empty;
-    var it = dir.iterate();
-    while (try it.next()) |e| try names.append(a, try a.dupe(u8, e.name));
-    std.mem.sort([]const u8, names.items, {}, lessStr);
     var out = std.ArrayList(unitgen.GraphIn).empty;
-    for (names.items) |name| {
-        const g = graphName(name) orelse return die(d, "{s}/{s} is not a unit graph: a graph is <member>.<verb>.json, the verb one of build, test, release", .{ path, name });
-        const json = dir.readFileAlloc(a, name, 64 << 20) catch |e| return die(d, "cannot read {s}/{s}: {s}", .{ path, name, @errorName(e) });
-        try out.append(a, .{ .scope = g.member, .verb = g.verb, .json = json });
+    for (paths) |path| {
+        var dir = ctx.dir.openDir(path, .{ .iterate = true }) catch |e| return die(d, "cannot open --graphs {s}: {s}", .{ path, @errorName(e) });
+        defer dir.close();
+        var names = std.ArrayList([]const u8).empty;
+        var it = dir.iterate();
+        while (try it.next()) |e| try names.append(a, try a.dupe(u8, e.name));
+        std.mem.sort([]const u8, names.items, {}, lessStr);
+        const before = out.items.len;
+        for (names.items) |name| {
+            const g = graphName(name) orelse return die(d, "{s}/{s} is not a unit graph: a graph is <member>.<verb>.json, the verb one of build, test, release", .{ path, name });
+            for (out.items[0..before]) |o| if (eql(o.scope, g.member) and eql(o.verb, g.verb)) return die(d, "{s}/{s}: a second graph of {s} for {s}", .{ path, name, g.member, g.verb });
+            const json = dir.readFileAlloc(a, name, 64 << 20) catch |e| return die(d, "cannot read {s}/{s}: {s}", .{ path, name, @errorName(e) });
+            try out.append(a, .{ .scope = g.member, .verb = g.verb, .json = json });
+        }
+        if (out.items.len == before) return die(d, "--graphs {s} holds no unit graph", .{path});
     }
-    if (out.items.len == 0) return die(d, "--graphs {s} holds no unit graph", .{path});
     return out.items;
 }
 
@@ -324,7 +341,40 @@ fn graphName(name: []const u8) ?GraphName {
     return null;
 }
 
-const Opts = struct { graphs: ?[]const u8 = null, shape: ?[]const u8 = null, pins: ?[]const u8 = null, overrides: ?[]const u8 = null, out: ?[]const u8 = null };
+/// The `members` of the workspace's Cargo.toml, as written, against the members the build file lists (`--member`): the same entries, in
+/// any order, or a refusal naming both lists (docs/design/cargo-units.md, question 4).
+fn checkMembers(a: std.mem.Allocator, d: *Diag, shape: []const u8, given: []const []const u8) Error!void {
+    const text = (try readShape(a, shape, "Cargo.toml")) orelse return die(d, "{s}/Cargo.toml is missing: the members are compared with its [workspace] members", .{shape});
+    const want = try sorted(a, try ws.memberPatterns(a, text));
+    const have = try sorted(a, given);
+    var same = want.len == have.len;
+    if (same) for (want, have) |x, y| {
+        if (!eql(x, y)) same = false;
+    };
+    if (!same) return die(d, "the members of the build file ({s}) are not the members of Cargo.toml's [workspace] ({s}): list the same entries in both", .{
+        try std.mem.join(a, ", ", given), try std.mem.join(a, ", ", try ws.memberPatterns(a, text)),
+    });
+}
+
+fn sorted(a: std.mem.Allocator, xs: []const []const u8) error{OutOfMemory}![]const []const u8 {
+    const out = try a.dupe([]const u8, xs);
+    std.mem.sort([]const u8, out, {}, lessStr);
+    return out;
+}
+
+const Opts = struct {
+    graphs: std.ArrayList([]const u8) = .empty,
+    members: std.ArrayList([]const u8) = .empty,
+    shape: ?[]const u8 = null,
+    pins: ?[]const u8 = null,
+    overrides: ?[]const u8 = null,
+    out: ?[]const u8 = null,
+    sources: ?[]const u8 = null,
+    third_party: ?[]const u8 = null,
+    work: ?[]const u8 = null,
+    host: ?[]const u8 = null,
+    target: ?[]const u8 = null,
+};
 
 /// `buildrules cargo units ...` (the arguments after `units`).
 pub fn run(ctx: *Ctx, args: []const []const u8) u8 {
@@ -332,31 +382,54 @@ pub fn run(ctx: *Ctx, args: []const []const u8) u8 {
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        const slot: *?[]const u8 = if (eql(arg, "--graphs")) &o.graphs else if (eql(arg, "--shape")) &o.shape else if (eql(arg, "--pins")) &o.pins else if (eql(arg, "--overrides")) &o.overrides else if (eql(arg, "--out")) &o.out else return ctx.usage("cargo units: unknown argument {s}\n{s}", .{ arg, cargo_cmd.usage_text });
-        slot.* = ctxm.flagValue(args, &i) orelse return ctx.usage("cargo units: {s} needs a value", .{arg});
+        const list: ?*std.ArrayList([]const u8) = if (eql(arg, "--graphs")) &o.graphs else if (eql(arg, "--member")) &o.members else null;
+        const slot: ?*?[]const u8 = if (eql(arg, "--shape")) &o.shape else if (eql(arg, "--pins")) &o.pins else if (eql(arg, "--overrides")) &o.overrides else if (eql(arg, "--out")) &o.out else if (eql(arg, "--sources")) &o.sources else if (eql(arg, "--third-party")) &o.third_party else if (eql(arg, "--work")) &o.work else if (eql(arg, "--host")) &o.host else if (eql(arg, "--target")) &o.target else null;
+        if (list == null and slot == null) return ctx.usage("cargo units: unknown argument {s}\n{s}", .{ arg, cargo_cmd.usage_text });
+        const v = ctxm.flagValue(args, &i) orelse return ctx.usage("cargo units: {s} needs a value", .{arg});
+        if (slot) |s| s.* = v else list.?.append(ctx.a, v) catch return ctx.fail("cargo units: OutOfMemory", .{});
     }
-    if (o.graphs == null or o.shape == null or o.pins == null or o.out == null) return ctx.usage("cargo units: --graphs, --shape, --pins and --out are required\n{s}", .{cargo_cmd.usage_text});
+    if (o.graphs.items.len == 0 or o.shape == null or o.pins == null or o.out == null) return ctx.usage("cargo units: --graphs, --shape, --pins and --out are required\n{s}", .{cargo_cmd.usage_text});
+    if ((o.sources == null) != (o.work == null) or (o.third_party != null and o.sources == null)) return ctx.usage("cargo units: --sources and --work go together, and --third-party with them\n{s}", .{cargo_cmd.usage_text});
     return writeUnits(ctx, o) catch |e| ctx.fail("cargo units: {s}", .{@errorName(e)});
 }
 
 fn writeUnits(ctx: *Ctx, o: Opts) !u8 {
     const a = ctx.a;
     var d = Diag.init(a);
-    const shape = ctx.dir.realpathAlloc(a, o.shape.?) catch |e| return ctx.fail("cargo units: cannot open --shape {s}: {s}", .{ o.shape.?, @errorName(e) });
+    var shape: []const u8 = ctx.dir.realpathAlloc(a, o.shape.?) catch |e| return ctx.fail("cargo units: cannot open --shape {s}: {s}", .{ o.shape.?, @errorName(e) });
     const pins = ctx.read(o.pins.?) catch |e| return ctx.fail("cargo units: cannot read --pins {s}: {s}", .{ o.pins.?, @errorName(e) });
     var overrides: ?[]const u8 = null;
     if (o.overrides) |p| overrides = ctx.read(p) catch |e| return ctx.fail("cargo units: cannot read --overrides {s}: {s}", .{ p, @errorName(e) });
-    const graphs = readGraphs(ctx, &d, o.graphs.?) catch |e| switch (e) {
-        error.Refused => return reportAll(ctx, &d),
-        else => return e,
-    };
-    const res = generate(a, &d, .{ .shape = shape, .graphs = graphs, .pins = pins, .overrides = overrides, .overrides_label = o.overrides orelse "" }) catch |e| switch (e) {
-        error.Refused => return reportAll(ctx, &d),
-        else => return e,
-    };
+    var graphs = readGraphs(ctx, &d, o.graphs.items) catch |e| return report(ctx, &d, e);
+    // Laid out: the shape copied, with the sources cargo read, where the graphs' `root_token` is (cargo_graph.zig).
+    if (o.sources) |src| {
+        shape = cargo_graph.stage(ctx, &d, .{ .shape = shape, .third_party = o.third_party, .sources = src, .work = o.work.? }) catch |e| return report(ctx, &d, e);
+        const moved = try a.alloc(unitgen.GraphIn, graphs.len);
+        for (graphs, moved) |g, *m| m.* = .{ .scope = g.scope, .verb = g.verb, .json = try std.mem.replaceOwned(u8, a, g.json, cargo_graph.root_token, shape) };
+        graphs = moved;
+        if (o.overrides == null) overrides = try readShape(a, shape, contract.overrides_file);
+    }
+    if (o.members.items.len != 0) checkMembers(a, &d, shape, o.members.items) catch |e| return report(ctx, &d, e);
+    const label = o.overrides orelse if (overrides != null) contract.overrides_file else "";
+    const res = generate(a, &d, .{
+        .shape = shape,
+        .graphs = graphs,
+        .pins = pins,
+        .overrides = overrides,
+        .overrides_label = label,
+        .host = o.host orelse contract.target,
+        .target = o.target orelse contract.target,
+    }) catch |e| return report(ctx, &d, e);
+    if (o.work) |w| try cargo_graph.clear(ctx, w);
     try ctx.write(o.out.?, res.text);
     ctx.say("wrote   {s}: {d} unit(s), {d} refused", .{ o.out.?, res.units, res.refused });
     return ctxm.exit_ok;
+}
+
+/// A refusal's messages printed (exit 1); any other error returned.
+fn report(ctx: *Ctx, d: *Diag, e: anyerror) Error!u8 {
+    if (e != error.Refused) return e;
+    return reportAll(ctx, d);
 }
 
 /// Prints every message the generator collected and returns the failing exit code.

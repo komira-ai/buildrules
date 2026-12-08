@@ -104,6 +104,33 @@ test "expectation: a pattern is tried against every line of stderr; a carriage r
     try t.expect(!(try pattern(a, "x")).matchesSomeLine(""));
 }
 
+test "expectation: a|b matches where either branch does, each branch with its own ^ and $, as set.star's `set | list` needs" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const set_list = try pattern(a, "unknown binary op: set | list");
+    try t.expect(set_list.matchesLine("unknown binary op: set | list"));
+    try t.expect(set_list.matchesLine("x: list"));
+    try t.expect(!set_list.matchesLine("unknown binary op: tuple | dict"));
+    const anchored = try pattern(a, "^a$|^b|c$");
+    try t.expect(anchored.matchesLine("a"));
+    try t.expect(!anchored.matchesLine("ab"));
+    try t.expect(anchored.matchesLine("bx"));
+    try t.expect(!anchored.matchesLine("xb"));
+    try t.expect(anchored.matchesLine("xc"));
+    try t.expect(!anchored.matchesLine("cx"));
+    // A backslash before `|` makes it the character itself; an empty branch matches every line, as in Go.
+    const escaped = try pattern(a, "a\\|b");
+    try t.expectEqual(@as(usize, 1), escaped.branches.len);
+    try t.expect(escaped.matchesLine("a|b"));
+    try t.expect(!escaped.matchesLine("b"));
+    try t.expect((try pattern(a, "x|")).matchesLine("anything"));
+    // A character outside the subset is refused at its offset in the whole pattern, in any branch.
+    var bad: usize = 99;
+    try t.expectError(error.Unsupported, regex.compile(a, "ok|a$b", &bad));
+    try t.expectEqual(@as(usize, 4), bad);
+}
+
 test "expectation: . is one character: a UTF-8 sequence, or one byte that starts none, a cut one, or a sequence that is not valid" {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -127,9 +154,9 @@ test "expectation: a pattern outside the subset is refused at its offset, naming
     defer arena.deinit();
     const a = arena.allocator();
     const outside = [_]struct { []const u8, usize }{
-        .{ "a+", 1 },      .{ "a?", 1 },     .{ "a|b", 1 },     .{ "(a)", 0 },   .{ "[ab]", 0 },  .{ "a]", 1 },   .{ "a{2}", 1 },
-        .{ "a}", 1 },      .{ "a*", 1 },     .{ "*a", 0 },      .{ "a^", 1 },    .{ "a$b", 1 },   .{ "\\d", 0 },  .{ "\\n", 0 },
-        .{ "a\\", 1 },     .{ "\\ ", 0 },    .{ "\\\xc3", 0 },  .{ "x)", 1 },
+        .{ "a+", 1 },  .{ "a?", 1 },  .{ "a|b+", 3 },   .{ "(a)", 0 }, .{ "[ab]", 0 }, .{ "a]", 1 },  .{ "a{2}", 1 },
+        .{ "a}", 1 },  .{ "a*", 1 },  .{ "*a", 0 },     .{ "a^", 1 },  .{ "a$b", 1 },  .{ "\\d", 0 }, .{ "\\n", 0 },
+        .{ "a\\", 1 }, .{ "\\ ", 0 }, .{ "\\\xc3", 0 }, .{ "x)", 1 },
     };
     for (outside) |o| {
         var bad: usize = 99;

@@ -549,10 +549,16 @@ gh run download <run> -R <owner>/<repo> -n sync-patch -D ../sync-patch-<run>
 git apply ../sync-patch-<run>/sync.patch
 ```
 
+A member the pull request adds is staged from its own package when the root BUCK file lists it in `cargo_workspace(members = [...])`
+(Cargo.toml's [workspace] members, each a directory): until the table lists it, its package loads with its files (`:sources`) and each of
+its steps fails naming the directory when built, so the sync on the farm adds it to the table when Cargo.lock pins what it depends on.
+
 What the farm sync cannot do, it says in the log of the first step, and the summary says there is no patch: a crate or a git commit that
-Cargo.lock does not name yet (the pull request changed a Cargo.toml without the Cargo.lock cargo writes for it) needs `buildrules sync`
-where there is a network; a member the table does not list yet is not staged (its package cannot load until the table lists it), so cargo
-names it; and the sync runs the Rust of the table, so a change of `rust-toolchain.toml` is synced where `buildrules sync` runs.
+Cargo.lock does not name yet (the pull request changed a Cargo.toml without the Cargo.lock cargo writes for it, a new member's included)
+needs `buildrules sync` where there is a network; a member the table does not list yet, in a workspace whose root BUCK file does not list
+its members (`cargo_workspace(path = ".")` alone; a glob such as `crates/*` cannot be listed, since a build file names each package), is
+not staged, so cargo names it; and the sync runs the Rust of the table, so a change of `rust-toolchain.toml` is synced where `buildrules
+sync` runs.
 
 #### rust-analyzer
 

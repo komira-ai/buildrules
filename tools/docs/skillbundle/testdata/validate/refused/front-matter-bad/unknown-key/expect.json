@@ -1,0 +1,1 @@
+{"refusals":[{"file":"pdf/SKILL.md","line":5,"code":"front-matter-bad","message":"unknown key `version`; the keys are name, description, license, compatibility, allowed-tools and metadata"}]}

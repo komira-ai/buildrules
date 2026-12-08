@@ -1,0 +1,273 @@
+//! A fake kernel for the unit tests: an `Os` (os.zig) that answers each system call from a script and logs it, so every outcome of
+//! every step of linux.zig and outputs.zig is driven without a namespace, a mount or a process being made.
+//!
+//! Two modes. `simulate` (the default) answers every call itself: descriptors are numbers from 1000 up, each clone answers the next of
+//! `clones` (a process id, or 0 to go on as the new process in the test process), reads give the scripted chunks of each pipe, a poll
+//! the scripted readiness, the clock the scripted times, a wait for any child the scripted answers. `forward` passes each call to the kernel, for the tests of outputs.zig that read real directories in
+//! the test's scratch directory. In both modes one call can be made to fail, or be given another answer: the call with a given index
+//! (`fail_at`, `answer_at`), or the n-th call of a given number (`fail_nr` and `fail_nth`, `answer_nr` and `answer_nth`).
+
+const std = @import("std");
+const linux = std.os.linux;
+const sys = @import("os.zig");
+const Allocator = std.mem.Allocator;
+
+pub const Fake = struct {
+    gpa: Allocator,
+    forward: bool = false,
+
+    /// Every call, in order.
+    calls: std.ArrayList(linux.SYS) = .empty,
+    /// The call with this index fails with `fail_errno`.
+    fail_at: ?usize = null,
+    /// The `fail_nth` call (0-based) of number `fail_nr` fails with `fail_errno`.
+    fail_nr: ?linux.SYS = null,
+    fail_nth: usize = 0,
+    fail_errno: linux.E = .IO,
+    /// A raw result given in place of the answer of the call with this index (`answer_rc`).
+    answer_at: ?usize = null,
+    /// A raw result given in place of the answer of the `answer_nth` call (0-based) of number `answer_nr`.
+    answer_nr: ?linux.SYS = null,
+    answer_nth: usize = 0,
+    answer_rc: usize = 0,
+
+    /// What each clone answers, in order, the last one again when they are done: a process id for the parent's side, 0 for the new
+    /// process's. The runner's clone is the first; the init's fork of the command the second.
+    clones: []const usize = &.{4242},
+    /// The file type and mode statx gives for a path; a path not here is ENOENT.
+    modes: []const struct { []const u8, u32 } = &.{},
+    /// The chunks each read of the report pipe, stdout and stderr gives, in order; then 0 (the end).
+    report: []const []const u8 = &.{},
+    stdout: []const []const u8 = &.{},
+    stderr: []const []const u8 = &.{},
+    /// One entry per ppoll: bit 0 stdout ready, bit 1 stderr, bit 2 the process ended, bit 3 the report pipe; 0 answers a timeout. When
+    /// the script is done every descriptor polled is ready.
+    polls: []const u8 = &.{},
+    /// The times the clock gives, in order; the last one again when they are done.
+    clock: []const u64 = &.{0},
+    /// What wait4 writes.
+    wait_status: u32 = 0,
+    /// What each wait4 for any child (-1) answers, in order; then ECHILD. A wait4 for one process answers its id.
+    init_waits: []const usize = &.{},
+    waited: usize = 0,
+    /// The last capability: a PR_CAPBSET_DROP past it is EINVAL.
+    cap_last: usize = 40,
+    /// What execve answers.
+    exec_rc: usize = sys.errRc(.NOENT),
+    /// The flags statfs gives.
+    statfs_flags: i64 = 0,
+    /// What openat2 answers.
+    openat2_rc: usize = sys.errRc(.NOENT),
+
+    next_fd: i32 = 1000,
+    /// The descriptors made and not closed.
+    open: std.ArrayList(i32) = .empty,
+    /// The pipes made, in order: [read end, write end].
+    pipes: std.ArrayList([2]i32) = .empty,
+    pidfd: i32 = -1,
+    /// The flags of the last clone.
+    clone_flags: u64 = 0,
+    taken: [3]usize = .{ 0, 0, 0 },
+    polled: usize = 0,
+    clocked: usize = 0,
+    /// The bytes written to the report pipe.
+    reported: std.ArrayList(u8) = .empty,
+    /// Every other write, in order.
+    written: std.ArrayList(u8) = .empty,
+    /// The paths of openat, mkdirat and mknodat, in order, joined by newlines.
+    paths: std.ArrayList(u8) = .empty,
+    exit_code: ?usize = null,
+    /// The signals sent with pidfd_send_signal.
+    signals: std.ArrayList(usize) = .empty,
+
+    pub fn os(f: *Fake) sys.Os {
+        return .{ .ctx = f, .call = call };
+    }
+
+    pub fn deinit(f: *Fake) void {
+        f.calls.deinit(f.gpa);
+        f.open.deinit(f.gpa);
+        f.pipes.deinit(f.gpa);
+        f.reported.deinit(f.gpa);
+        f.written.deinit(f.gpa);
+        f.paths.deinit(f.gpa);
+        f.signals.deinit(f.gpa);
+    }
+
+    /// How many calls of number `nr` were made.
+    pub fn count(f: *const Fake, nr: linux.SYS) usize {
+        var n: usize = 0;
+        for (f.calls.items) |c| n += @intFromBool(c == nr);
+        return n;
+    }
+
+    fn call(ctx: *anyopaque, nr: linux.SYS, a: [6]usize) usize {
+        const f: *Fake = @ptrCast(@alignCast(ctx));
+        const index = f.calls.items.len;
+        const nth = f.count(nr);
+        f.calls.append(f.gpa, nr) catch @panic("out of memory");
+        if (f.fail_at == index) return sys.errRc(f.fail_errno);
+        if (f.fail_nr == nr and f.fail_nth == nth) return sys.errRc(f.fail_errno);
+        if (f.answer_at == index) return f.answer_rc;
+        if (f.answer_nr == nr and f.answer_nth == nth) return f.answer_rc;
+        if (f.forward) return linux.syscall6(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+        return f.simulate(nr, a) catch @panic("out of memory");
+    }
+
+    fn newFd(f: *Fake) Allocator.Error!i32 {
+        const fd = f.next_fd;
+        f.next_fd += 1;
+        try f.open.append(f.gpa, fd);
+        return fd;
+    }
+
+    fn path(f: *Fake, p: usize) Allocator.Error!void {
+        const s = std.mem.span(@as([*:0]const u8, @ptrFromInt(p)));
+        try f.paths.appendSlice(f.gpa, s);
+        try f.paths.append(f.gpa, '\n');
+    }
+
+    /// The role of a read end: 0 report, 1 stdout, 2 stderr.
+    fn role(f: *const Fake, fd: i32) ?usize {
+        for (f.pipes.items, 0..) |p, i| {
+            if (p[0] == fd) return i;
+        }
+        return null;
+    }
+
+    fn simulate(f: *Fake, nr: linux.SYS, a: [6]usize) Allocator.Error!usize {
+        switch (nr) {
+            .openat => {
+                try f.path(a[1]);
+                return @intCast(try f.newFd());
+            },
+            .mkdirat, .mknodat => {
+                try f.path(a[1]);
+                return 0;
+            },
+            .close => {
+                const fd: i32 = @truncate(@as(isize, @bitCast(a[0])));
+                for (f.open.items, 0..) |o, i| {
+                    if (o == fd) {
+                        _ = f.open.swapRemove(i);
+                        return 0;
+                    }
+                }
+                return sys.errRc(.BADF);
+            },
+            .pipe2 => {
+                const fds: *[2]i32 = @ptrFromInt(a[0]);
+                fds.* = .{ try f.newFd(), try f.newFd() };
+                try f.pipes.append(f.gpa, fds.*);
+                return 0;
+            },
+            .clone3 => {
+                const args: *sys.CloneArgs = @ptrFromInt(a[0]);
+                f.clone_flags = args.flags;
+                const rc = f.clones[@min(f.count(.clone3) - 1, f.clones.len - 1)];
+                if (rc != 0 and args.flags & linux.CLONE.PIDFD != 0) {
+                    f.pidfd = try f.newFd();
+                    @as(*i32, @ptrFromInt(args.pidfd)).* = f.pidfd;
+                }
+                return rc;
+            },
+            .statx => {
+                const p = std.mem.span(@as([*:0]const u8, @ptrFromInt(a[1])));
+                const out: *linux.Statx = @ptrFromInt(a[4]);
+                for (f.modes) |m| {
+                    if (std.mem.eql(u8, m[0], p)) {
+                        out.mode = @intCast(m[1]);
+                        return 0;
+                    }
+                }
+                return sys.errRc(.NOENT);
+            },
+            .read => {
+                const fd: i32 = @truncate(@as(isize, @bitCast(a[0])));
+                const r = f.role(fd) orelse return sys.errRc(.BADF);
+                const chunks = switch (r) {
+                    0 => f.report,
+                    1 => f.stdout,
+                    else => f.stderr,
+                };
+                if (f.taken[r] == chunks.len) return 0;
+                const chunk = chunks[f.taken[r]];
+                f.taken[r] += 1;
+                const buf: [*]u8 = @ptrFromInt(a[1]);
+                @memcpy(buf[0..chunk.len], chunk);
+                return chunk.len;
+            },
+            .write => {
+                const fd: i32 = @truncate(@as(isize, @bitCast(a[0])));
+                const bytes = @as([*]const u8, @ptrFromInt(a[1]))[0..a[2]];
+                const to = if (f.pipes.items.len > 0 and fd == f.pipes.items[0][1]) &f.reported else &f.written;
+                try to.appendSlice(f.gpa, bytes);
+                return bytes.len;
+            },
+            .ppoll => {
+                const fds = @as([*]linux.pollfd, @ptrFromInt(a[0]))[0..a[1]];
+                const mask: u8 = if (f.polled < f.polls.len) f.polls[f.polled] else 15;
+                f.polled += 1;
+                var ready: usize = 0;
+                for (fds) |*p| {
+                    const bit: u8 = if (p.fd == f.pidfd) 4 else switch (f.role(p.fd).?) {
+                        0 => 8,
+                        1 => 1,
+                        else => 2,
+                    };
+                    p.revents = if (mask & bit != 0) linux.POLL.IN else 0;
+                    ready += @intFromBool(p.revents != 0);
+                }
+                return ready;
+            },
+            .clock_gettime => {
+                const ts: *linux.timespec = @ptrFromInt(a[1]);
+                const t = f.clock[@min(f.clocked, f.clock.len - 1)];
+                f.clocked += 1;
+                ts.* = .{ .sec = @intCast(t / std.time.ns_per_s), .nsec = @intCast(t % std.time.ns_per_s) };
+                return 0;
+            },
+            .wait4 => {
+                @as(*u32, @ptrFromInt(a[1])).* = f.wait_status;
+                if (a[0] != std.math.maxInt(usize)) return a[0];
+                if (f.waited == f.init_waits.len) return sys.errRc(.CHILD);
+                f.waited += 1;
+                return f.init_waits[f.waited - 1];
+            },
+            .pidfd_send_signal => {
+                try f.signals.append(f.gpa, a[1]);
+                return 0;
+            },
+            .getuid, .getgid => return 1000,
+            .statfs => {
+                @as(*sys.Statfs, @ptrFromInt(a[1])).flags = f.statfs_flags;
+                return 0;
+            },
+            .execve => return f.exec_rc,
+            .prctl => return if (a[0] == @intFromEnum(linux.PR.CAPBSET_DROP) and a[1] > f.cap_last) sys.errRc(.INVAL) else 0,
+            .exit_group => {
+                f.exit_code = a[0];
+                return 0;
+            },
+            .openat2 => return f.openat2_rc,
+            else => return 0,
+        }
+    }
+};
+
+test "fake: a call fails at its index, at its n-th of a number, or is answered, else it is simulated" {
+    var f = Fake{ .gpa = std.testing.allocator, .fail_at = 1, .fail_nr = .getuid, .fail_nth = 1, .answer_at = 4, .answer_rc = 7 };
+    var g = Fake{ .gpa = std.testing.allocator, .answer_nr = .getgid, .answer_nth = 1, .answer_rc = 9 };
+    defer g.deinit();
+    try std.testing.expectEqual(@as(usize, 1000), sys.getgid(g.os()));
+    try std.testing.expectEqual(@as(usize, 9), sys.getgid(g.os()));
+    defer f.deinit();
+    const o = f.os();
+    try std.testing.expectEqual(@as(usize, 1000), sys.getuid(o));
+    try std.testing.expectEqual(sys.errRc(.IO), sys.getgid(o));
+    try std.testing.expectEqual(sys.errRc(.IO), sys.getuid(o));
+    try std.testing.expectEqual(@as(usize, 1000), sys.getuid(o));
+    try std.testing.expectEqual(@as(usize, 7), sys.getgid(o));
+    try std.testing.expectEqual(@as(usize, 3), f.count(.getuid));
+    try std.testing.expectEqual(sys.errRc(.BADF), sys.close(o, 5));
+}

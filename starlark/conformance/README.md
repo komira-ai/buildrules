@@ -38,7 +38,11 @@ For `asserts.star`, and for it only, the interpreter predeclares what starlark-g
 - `matches(pattern, s)`: whether the regular expression `pattern` matches somewhere in `s`;
 - `_freeze(x)`: the built-in freeze.
 
-`asserts.star` exports `asserts`, `assert` and `freeze`, and nothing else: misc.star expects `load("asserts.star", "matches")` to fail.
+For every file it evaluates, the interpreter also predeclares `fibonacci`, the list starlark-rust's harness defines (`test_functions` in
+`starlark/src/assert/assert.rs`), which control.star iterates.
+
+`asserts.star` exports `asserts` and `freeze`, and nothing else: misc.star expects `load("asserts.star", "matches")` to fail. misc.star also
+loads `assert`, which `asserts.star` cannot define: `assert` is a reserved word of starlark-rust's lexer, so no Starlark file can assign it.
 
 ## Expected errors
 
@@ -56,12 +60,13 @@ line, not only of the whole of stderr. The runner matches this subset of Go's sy
 | `\x` | a backslash before ASCII punctuation: that character, as itself (`\.`, `\$`, `\\`, `\*`) |
 | `.` | any one character (a UTF-8 sequence, or one byte that starts none) |
 | `.*` | any run of characters, the empty one included |
-| `^` | first in the pattern: the match starts at the start of the line |
-| `$` | last in the pattern: the match ends at the end of the line |
+| `^` | first in a branch: the branch's match starts at the start of the line |
+| `$` | last in a branch: the branch's match ends at the end of the line |
+| `a\|b` | branches: the pattern matches where any one of them does (set.star's `set \| list` is `set ` or ` list`, as in Go) |
 
-Any other pattern (`*` after anything but `.`, `+`, `?`, `|`, `(`, `)`, `[`, `]`, `{`, `}`, a `^` that is not first, a `$` that is not last, a
-backslash before a letter, a digit, a space or nothing) is refused with the script's line and the offset, before anything runs. A script that
-needs more is a change to `regex.zig` and its tests.
+Any other pattern (`*` after anything but `.`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, a `^` that is not first in its branch, a `$` that is
+not last in its branch, a backslash before a letter, a digit, a space or nothing) is refused with the script's line and the offset, before
+anything runs. A script that needs more is a change to `regex.zig` and its tests.
 
 ## What is left out, and what may fail
 
@@ -105,13 +110,14 @@ action's own limit stops it.
 ## Running it
 
 `conformance_run` (`defs.bzl`) runs the runner as a build action on the farm, with the report as its output. `:run_stub` runs it on the stub
-interpreter, which fails every chunk; the PR check builds it, and
+interpreter, which fails every chunk, held to its own empty list `stub_expected_pass.txt`; the PR check builds it, and
 
 ```
 ./buck2 build //starlark/conformance:run_stub --out -
 ```
 
-prints the report, which ends in `scripts 0/10 chunks 0/75`.
+prints the report, which ends in `scripts 0/10 chunks 0/75`. `:run_starlark` runs it on the `starlark` program (`//starlark/cmd:starlark`, its
+`run` command), held to `expected_pass.txt`; the PR check builds it and prints its report the same way.
 
 ## Tests
 
@@ -122,7 +128,7 @@ says).
 
 | target | what it holds |
 |---|---|
-| `:asserts_unit` | `asserts.star` exports exactly `asserts`, `assert` and `freeze`, and `asserts` has exactly the functions the scripts call |
+| `:asserts_unit` | `asserts.star` exports exactly `asserts` and `freeze`, and `asserts` has exactly the functions the scripts call |
 | `:chunks_unit` | where chunks start and end; the pinned scripts split into 75 |
 | `:errors_unit` | the command line, unreadable and unwritable files, an interpreter that cannot start, cut messages, memory that runs out |
 | `:exclusions_unit` | dropped lines, rows naming no script, the order of tolerated entries, the pinned data's tolerated chunks |
