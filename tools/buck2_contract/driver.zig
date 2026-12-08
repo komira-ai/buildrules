@@ -636,6 +636,18 @@ fn checkOutputs(gpa: Allocator, rep: *Report, svc: *reapi.Service, stdout: []con
     }
 }
 
+/// buck2's stderr says `RE channel error` on a line that is not a warning that it retries the call. buck2 logs each retry of a call whose connection was lost
+/// as one line, `Remote execution failed (retry 1/5), retrying in 102ms: RE channel error: ...`, and goes on; a build that fails with the error says it on a
+/// line with no retry before it.
+pub fn failedWithChannelError(stderr: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, stderr, '\n');
+    while (lines.next()) |line| {
+        const at = std.mem.indexOf(u8, line, "RE channel error") orelse continue;
+        if (std.mem.indexOf(u8, line[0..at], "), retrying in ") == null) return true;
+    }
+    return false;
+}
+
 /// A WaitExecution of operation `op` came on a connection of the fault's generation or later (so there was a fault) and was answered done.
 pub fn reattachedOn(log: []const reapi.Event, op: u32, fault_generation: u32) bool {
     for (log) |e| {
@@ -657,7 +669,7 @@ pub fn evaluate(gpa: Allocator, w: *std.Io.Writer, svc: *reapi.Service, mode: Mo
     } else {
         try rep.line(outcome.exitedZero(), "buck2 exited with status 0 ({f})", .{termText(outcome.term)});
     }
-    try rep.line(std.mem.indexOf(u8, outcome.stderr, "RE channel error") == null, "buck2's stderr does not say `RE channel error`", .{});
+    try rep.line(!failedWithChannelError(outcome.stderr), "buck2's stderr does not say `RE channel error` other than in a warning that it retries", .{});
     try rep.line(s.executes == executes_expected, "the stand-in was asked to Execute {d} times (expected {d})", .{ s.executes, executes_expected });
     try checkOutputs(gpa, &rep, svc, outcome.stdout);
 
