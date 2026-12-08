@@ -25,8 +25,9 @@ while no Mac workers are configured.
 A VM test (`vm_image`, a target that returns `VmImageInfo`, with `cpus` and `memory_gib`) books a VM of its own on a Linux host in place of the
 container job: its executor is the workers' set (no `container-image` set, so the base's stays) with the properties of `[buildrules_re] vm_properties`
 (checks.bzl `vm_template`), the farm's own words for a VM lease, the guest image (the image's reference `<name>@sha256:<hex>`) and the CPUs and GiB it
-books, with `{image}`, `{cpus}` and `{memory_gib}` filled in. In remote mode an unset key fails the target when it is analysed; in local mode the
-properties are the template's when it is set and none when it is not. It is remote only, in local mode too: it never runs on the machine. Its run is `blackbox_run run` without `--farm` (the guest is no container job of the farm), and the runner, the packages and
+books, with `{image}`, `{cpus}` and `{memory_gib}` filled in. In remote mode the test is incompatible while the key is unset (`waiting_on_vm_properties`:
+a wildcard or a group that lists it only where `vm_booking_configured()` skips it, as a Mac test is skipped on a farm without Macs), and a key that is
+set and malformed fails the target when it is analysed; in local mode the properties are the template's when it is set and none when it is not. It is remote only, in local mode too: it never runs on the machine. Its run is `blackbox_run run` without `--farm` (the guest is no container job of the farm), and the runner, the packages and
 the driver are the inputs of its command, so they reach the guest as the action's inputs; the image is not one, it is the environment the host boots.
 `buck2 build` of a VM test runs one action, `check digest` (rules/check), which holds the reference to the SHA-256 of the image's manifest; its stamp
 is the target's output and a hidden input of the test's command, so no VM is booked for a reference that is not its manifest's.
@@ -36,7 +37,7 @@ is the target's output and a hidden input of the test's command, so no VM is boo
 
 load("@buildrules//rules:platforms.bzl", "linux_x86_64_worker_properties", "macos_aarch64_worker_properties", "worker_properties_missing")
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
-load(":checks.bzl", "VM_PROPERTIES_KEY", "access_properties", "candidate_keys", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "check_vm", "check_vm_reference", "executor_properties", "vm_properties", "vm_template")
+load(":checks.bzl", "VM_PROPERTIES_KEY", "access_properties", "candidate_keys", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "check_vm", "check_vm_reference", "executor_properties", "vm_compatible", "vm_properties", "vm_template")
 
 # The guest image a VM test books (`blackbox_test(vm_image = ...)`): `reference`, `<name>@sha256:<64 lower-case hex>`, the digest the SHA-256 of
 # `manifest`, the image's `manifest.json`. The reference is known when the target is analysed, as an executor's properties must be; the build of
@@ -228,6 +229,16 @@ MACOS_ROOT = "blackbox-root"
 # build skips it.
 _WAITING_ON_MACOS = "buildrules//tools/bootstrap:waiting_on_macos_workers"
 
+# The constraint no platform has (rules/blackbox/BUCK): a VM test requires it in remote mode while `[buildrules_re] vm_properties` is unset, so it is
+# incompatible and a wildcard build skips it, naming the key by this name.
+_WAITING_ON_VM_PROPERTIES = "buildrules//rules/blackbox:waiting_on_vm_properties"
+
+def vm_booking_configured():
+    """Whether a VM test is compatible in this configuration: in local mode (no workers' set; the test builds its check and never runs), or with
+    `[buildrules_re] vm_properties` set. A list of targets that names VM tests (`//ci:all`, `rules/blackbox/tests:all`) names them only then, so a farm
+    that books no VM yet keeps every other target of the list."""
+    return vm_compatible(linux_x86_64_worker_properties(), read_root_config("buildrules_re", VM_PROPERTIES_KEY, None))
+
 def blackbox_package(who, package, refuse = fail, config = None):
     """One package of a blackbox test: a pin `{"url": ..., "sha256": ..., "size": ...}`, with an optional `"candidate": NAME` naming the
     `-c blackbox.<NAME>_url/_sha256/_size` keys a release passes the package it is about to publish by (they replace the pin when given), or the label
@@ -311,11 +322,13 @@ def blackbox_test(name, image = None, packages = None, driver = None, devices = 
     props = linux_x86_64_worker_properties()
     if vm_image != None:
         # The workers' set, as it is (no image of the test's own: the base's `container-image` stays), and the booking, which the rule adds once the
-        # image's reference is known. The booking's words are the farm's (`[buildrules_re] vm_properties`): required in remote mode, where an unset key
-        # fails the target when it is analysed (as an unset workers' set does), and read when set in local mode, where the test never runs.
+        # image's reference is known. The booking's words are the farm's (`[buildrules_re] vm_properties`): in remote mode the test is incompatible while
+        # the key is unset (no farm books a VM for it), and a malformed key fails the target when it is analysed; in local mode, where the test never
+        # runs, the key is read when it is set.
         missing = []
         read = lambda key: read_root_config("buildrules_re", key, None)
-        template = vm_template(who, read, refuse = missing.append) if props != None or read(VM_PROPERTIES_KEY) != None else {}
+        configured = vm_booking_configured()
+        template = vm_template(who, read, refuse = missing.append) if configured and (props != None or read(VM_PROPERTIES_KEY) != None) else {}
         _blackbox_test(
             name = name,
             packages = deps,
@@ -328,6 +341,7 @@ def blackbox_test(name, image = None, packages = None, driver = None, devices = 
             vm_image = vm_image,
             vm_template = template,
             access_missing = "\n".join(missing),
+            target_compatible_with = [] if configured else [_WAITING_ON_VM_PROPERTIES],
             cpus = cpus,
             memory_gib = memory_gib,
             visibility = visibility,

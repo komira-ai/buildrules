@@ -1364,8 +1364,8 @@ The test's `ExternalRunnerTestInfo.default_executor` is the workers' property se
 test's) with `container-image` set to the image and the properties of each device; a Mac test's is the Mac workers' set (`[buildrules_re]
 macos_aarch64_properties`) with the properties of each of its `access`, and the test is incompatible while that key is not set. A VM test's is the workers' set as it is with the properties of `[buildrules_re] vm_properties`
 (the farm's own words for a VM lease, its guest image and its booking, configured as `access`'s are: `key=value` pairs whose values `{image}`,
-`{cpus}` and `{memory_gib}` are filled with the guest image's reference and the test's sizes; unset in remote mode, the test fails when it is
-analysed), remote only in local mode too; its run is `blackbox_run run` without `--farm` in
+`{cpus}` and `{memory_gib}` are filled with the guest image's reference and the test's sizes; unset in remote mode, the test is incompatible, as a Mac test is without
+Macs, and `//ci:all` names it only once it is set), remote only in local mode too; its run is `blackbox_run run` without `--farm` in
 the guest, and the runner, the packages and the driver are its command's inputs, so they reach the guest as the action's inputs (the image is not
 one). It runs on a farm and nowhere else; `buck2 build` of it runs nothing (a VM test's one action is `check digest`, which holds the reference's digest
 to the SHA-256 of the manifest; its stamp is the target's output and a hidden input of the test's command), so a check calls `buck2 test`.

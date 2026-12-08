@@ -147,8 +147,10 @@ written here. The key holds `key=value` pairs, comma separated; a value is sent 
 
 A farm sets the key to its lease kind for a VM and its keys for the guest image and the booked CPUs and memory, the three fields as their values (the
 job service places the job only on a host that holds an image of that digest, and books the VM in full). Each field must be a whole value and all
-three must be given; a pair with no `=`, a brace that is not one of the three whole, or a missing field is refused naming the key. In remote mode an
-unset key fails a VM test when it is analysed, as an unset workers' set does; in local mode the test books what the key gives when it is set, and
+three must be given; a pair with no `=`, a brace that is not one of the three whole, or a missing field is refused naming the key. In remote mode a VM
+test is incompatible while the key is unset (it requires `//rules/blackbox:waiting_on_vm_properties`, which no platform has), as a Mac test is on a
+farm without Macs: a wildcard build skips it, `//ci:all` and `tests:all` name it only where `vm_booking_configured()` (defs.bzl), and a build that names
+it alone fails naming that constraint. A key that is set and malformed fails the test when it is analysed. In local mode the test books what the key gives when it is set, and
 nothing when it is not (it never runs there).
 
 The image is the environment (the kernel, systemd); the code under test is not in it. The runner, the packages and the driver are the inputs of the

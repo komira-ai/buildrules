@@ -27,7 +27,7 @@
   # macos_loopback_properties = <the property of your farm for Unix sockets of a Mac job>
   # macos_mount_properties = <the property of your farm for a mount of a Mac job>
   # For a VM black-box test (`vm_image`, rules/blackbox/README.md, "A VM: `vm_image`"): the platform properties (key=value, comma separated) with which your
-  # farm books a VM, the values the test gives written {image} (the guest image's reference), {cpus} and {memory_gib}. A VM test fails, in remote mode, while it is unset.
+  # farm books a VM, the values the test gives written {image} (the guest image's reference), {cpus} and {memory_gib}. A VM test is incompatible, in remote mode, while it is unset.
   # vm_properties = <lease key>=<the farm's VM lease kind>,<image key>={image},<CPUs key>={cpus},<memory key>={memory_gib}
   # Optional, for macOS test runs: the directories (absolute, separated by ':' or spaces) where the macOS workers install the system libraries a package opens by its
   # bare name (dlopen("liblz4.dylib")); they are searched before dyld's defaults (/usr/local/lib:/usr/lib). Absent: dyld's own defaults only.

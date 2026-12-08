@@ -274,6 +274,11 @@ def vm_template(who, read, refuse = fail):
             refuse("{}: `[buildrules_re] {}` has no value {}: {} would not reach the farm".format(who, VM_PROPERTIES_KEY, field, what))
     return template
 
+def vm_compatible(workers, template_text):
+    """Whether a VM test is compatible: in local mode (`workers` is None: the test builds its check and never runs) or with `[buildrules_re]
+    vm_properties` (`template_text`, None when unset) set to more than blanks. A farm that books no VM leaves the key unset and skips the test."""
+    return workers == None or bool((template_text or "").strip())
+
 def vm_properties(template, reference, cpus, memory_gib):
     """The properties a VM test adds to the workers' set: the pairs of `template` (`vm_template`), each of `VM_FIELDS` replaced by the test's value:
     `{image}` by `reference`, `{cpus}` and `{memory_gib}` by the whole CPUs and GiB it books."""

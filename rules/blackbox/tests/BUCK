@@ -2,8 +2,8 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The blackbox rule (rules/blackbox/README.md): the toy that proved a test can carry its own executor, the toy service and its fake run as a black-box
 # test (on the farm's linux image, and as a Mac job), the toy FUSE file system mounted by a test that asks for the FUSE device, and every refusal of the rule's checks as analysis tests
 # (rules/rust/refusal.bzl), each beside the accepted form so a check that refuses everything is red too.
-load("//rules/blackbox:checks.bzl", "MAX_VM_SIZE", "VM_PROPERTIES_KEY", "access_properties", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "check_vm", "check_vm_reference", "executor_properties", "vm_properties", "vm_template")
-load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "blackbox_vm_image", "farm_probe_test")
+load("//rules/blackbox:checks.bzl", "MAX_VM_SIZE", "VM_PROPERTIES_KEY", "access_properties", "check_access", "check_candidate", "check_devices", "check_driver", "check_image", "check_pin", "check_platform", "check_vm", "check_vm_reference", "executor_properties", "vm_compatible", "vm_properties", "vm_template")
+load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "blackbox_vm_image", "farm_probe_test", "vm_booking_configured")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
 load(":command.bzl", "test_command_check")
@@ -136,7 +136,9 @@ test_command_check(
     outputs_have = ["vm_image_digest"],
 )
 
-_ALL.append(":vm_test_books_the_vm_and_sends_its_code_as_inputs")
+# Named in `:all` only where the VM test is compatible (`vm_booking_configured`): in local mode, and on a farm whose `vm_properties` is set. On a farm
+# without it the VM test and this check are incompatible, and the rest of `:all` builds.
+_ALL.extend([":vm_test_books_the_vm_and_sends_its_code_as_inputs"] if vm_booking_configured() else [])
 
 # The same toy as a container test (`:toy`) gives what it gave before `vm_image` existed: no VM property, the image's run with `--farm`, and no output.
 test_command_check(
@@ -322,6 +324,13 @@ _ALL.append(refuses("vm_reference_that_is_no_text_is_refused", check_vm_referenc
     ("executor properties of a VM test", executor_properties({"OSFamily": "Linux", "container-image": "docker://base@" + _DIGEST}, None, vm = vm_properties(_VM_PAIRS, "blackbox@sha256:" + _SHA, 2, 4)), {"OSFamily": "Linux", "container-image": "docker://base@" + _DIGEST, "lease": "vm", "vm.image": "blackbox@sha256:" + _SHA, "book-cpus": "2", "book-mem-gib": "4"}),
     # In local mode (no workers' set) the booking alone, and none when the key is unset there.
     ("executor properties of a VM test in local mode", executor_properties({}, None, vm = vm_properties(_VM_PAIRS, "g@sha256:" + _SHA, 1, 1)), {"lease": "vm", "vm.image": "g@sha256:" + _SHA, "book-cpus": "1", "book-mem-gib": "1"}),
+    # A VM test is compatible in local mode whatever the key, and in remote mode only with the key set to more than blanks.
+    ("vm compatible in local mode without the key", vm_compatible(None, None), True),
+    ("vm compatible in local mode with the key", vm_compatible(None, "lease=vm"), True),
+    ("vm compatible on a farm with the key", vm_compatible({"OSFamily": "Linux"}, "lease=vm"), True),
+    ("vm compatible on a farm without the key", vm_compatible({"OSFamily": "Linux"}, None), False),
+    ("vm compatible on a farm with an empty key", vm_compatible({"OSFamily": "Linux"}, ""), False),
+    ("vm compatible on a farm with a blank key", vm_compatible({"OSFamily": "Linux"}, "  "), False),
     ("executor properties of a VM test in local mode without the key", executor_properties({}, None, vm = vm_properties({}, "g@sha256:" + _SHA, 1, 1)), {}),
     # A test that books no VM is sent the same bytes as before `vm` existed: the same keys with the same values in the same order, read as the JSON
     # Buck2 would be given, with and without an empty booking.
