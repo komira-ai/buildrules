@@ -119,6 +119,10 @@ test "outputs: a link out of the outputs directory escapes, at the output, on th
     try d.makePath("out4");
     try d.symLink(".", "out4/self", .{});
     try d.symLink("self/..", "out4/y", .{});
+    // The two make a loop for anything that follows links; the scratch lives on in the build's own directory after the test, where the
+    // next buck2 command walks it, so they go when the test ends.
+    defer d.deleteFile("out4/y") catch {};
+    defer d.deleteFile("out4/self") catch {};
     try expectStates(a, dir, &.{
         .{ .path = "absolute", .kind = .file },
         .{ .path = "up", .kind = .file },
