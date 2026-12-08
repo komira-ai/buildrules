@@ -1,7 +1,8 @@
 """Black-box tests: packages put onto a base image, then a driver run in it, as one `buck2 test` target that runs on the farm (README.md).
 
 `blackbox_test(name, image, packages, driver, devices = [], visibility = None, platform = "linux-x86_64", labels = [], access = [], driver_in_package = None,
-vm_image = None, cpus = None, memory_gib = None)`: the image by digest (or, with `vm_image`, the guest image of a VM the test books in its place), the packages (the service under test and every fake the test wants, each a pinned download or a package built in the same build),
+vm_image = None, cpus = None, memory_gib = None)`: the image by digest (or, with `vm_image`, the guest image of a VM the test books in its place),
+the packages (the service under test and every fake the test wants, each a pinned download or a package built in the same build),
 the driver, the program run once the packages are on the image (a binary target, or with `driver_in_package` a program one of the packages ships),
 the devices its job is asked for (`fuse`: `/dev/fuse`, checks.bzl `DEVICES`), the platform it runs on (checks.bzl `PLATFORMS`), labels a selection
 finds it by (`blackbox-scheduled`: run daily and in each release before it is archived, README.md), and what a Mac job is asked for beyond what every Mac job has
@@ -25,10 +26,12 @@ while no Mac workers are configured.
 A VM test (`vm_image`, a target that returns `VmImageInfo`, with `cpus` and `memory_gib`) books a VM of its own on a Linux host in place of the
 container job: its executor is the workers' set (no `container-image` set, so the base's stays) with the properties of `[buildrules_re] vm_properties`
 (checks.bzl `vm_template`), the farm's own words for a VM lease, the guest image (the image's reference `<name>@sha256:<hex>`) and the CPUs and GiB it
-books, with `{image}`, `{cpus}` and `{memory_gib}` filled in. In remote mode the test is incompatible while the key is unset (`waiting_on_vm_properties`:
-a wildcard or a group that lists it only where `vm_booking_configured()` skips it, as a Mac test is skipped on a farm without Macs), and a key that is
-set and malformed fails the target when it is analysed; in local mode the properties are the template's when it is set and none when it is not. It is remote only, in local mode too: it never runs on the machine. Its run is `blackbox_run run` without `--farm` (the guest is no container job of the farm), and the runner, the packages and
-the driver are the inputs of its command, so they reach the guest as the action's inputs; the image is not one, it is the environment the host boots.
+books, with `{image}`, `{cpus}` and `{memory_gib}` filled in.
+In remote mode the test is incompatible while the key is unset (`waiting_on_vm_properties`: a wildcard or a group that lists it only where
+`vm_booking_configured()` skips it, as a Mac test is skipped on a farm without Macs), and a key that is set and malformed fails the target when it is
+analysed; in local mode the properties are the template's when it is set and none when it is not. It is remote only, in local mode too: it never runs
+on the machine. Its run is `blackbox_run run` without `--farm` (the guest is no container job of the farm), and the runner, the packages and the driver
+are the inputs of its command, so they reach the guest as the action's inputs; the image is not one, it is the environment the host boots.
 `buck2 build` of a VM test runs one action, `check digest` (rules/check), which holds the reference to the SHA-256 of the image's manifest; its stamp
 is the target's output and a hidden input of the test's command, so no VM is booked for a reference that is not its manifest's.
 
