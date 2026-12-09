@@ -275,7 +275,7 @@ const wrong_inner =
     \\license = "MIT"
     \\lang = "en"
     \\home = "docs/index.md"
-    \\section = [1, { name = "S", pages = "x", blocks = 1, runner = 1, note = 1, other = 1 }, { pages = ["docs/a.md"] }, { name = 1 }, { name = "" }]
+    \\section = [1, { name = "S", pages = "x", blocks = 1, runner = 1, note = 1, optional = 1, other = 1 }, { pages = ["docs/a.md"] }, { name = 1 }, { name = "" }]
     \\binding = [{ name = 1, kind = 1, x = 1 }, {}, { name = "b" }]
     \\
     \\[pages]
@@ -321,6 +321,7 @@ test "every key of every table of the wrong type, unknown, or missing where the 
         \\7 type `section.blocks` must be a string
         \\7 type `section.runner` must be a table
         \\7 type `section.note` must be a string
+        \\7 type `section.optional` must be true or false
         \\7 type `section.other` is not a key of docs.toml
         \\7 section-empty the section `S` lists no page
         \\7 type `section.name` is missing
@@ -504,10 +505,61 @@ test "the rule of every value, refused through decode with its code and message"
     );
 }
 
+const optional_sections =
+    \\schema = 1
+    \\name = "demo"
+    \\summary = "A demo."
+    \\license = "MIT"
+    \\lang = "en"
+    \\home = "docs/index.md"
+    \\[pages]
+    \\roots = ["docs"]
+    \\[[section]]
+    \\name = "Start"
+    \\pages = ["docs/index.md"]
+    \\note = "Read these first."
+    \\[[section]]
+    \\name = "Optional"
+    \\pages = ["docs/a.md"]
+    \\optional = true
+    \\[[section]]
+    \\name = "Later"
+    \\pages = ["docs/b.md"]
+    \\optional = false
+    \\[[section]]
+    \\name = "optional"
+    \\pages = ["docs/c.md"]
+    \\
+;
+
+test "a section's note and optional are kept; the name Optional is an optional section's alone" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try decode(arena.allocator(), optional_sections);
+    // The section named `optional` that is not optional is refused; the optional one of the same name (case ignored) is refused only as
+    // a name two sections have.
+    try t.expectEqualStrings(
+        "14 section-twice the section name `Optional` is used by more than one [[section]] (case ignored)\n" ++
+            "22 section-reserved the section name `optional` is the one llms.txt merges every `optional = true` section under: set " ++
+            "`optional = true` on this section, or name it otherwise\n" ++
+            "22 section-twice the section name `optional` is used by more than one [[section]] (case ignored)\n",
+        got.found,
+    );
+    const sections = got.m.sections;
+    try t.expectEqual(@as(usize, 4), sections.len);
+    try t.expectEqualStrings("Read these first.", sections[0].note.?.text);
+    try t.expectEqual(@as(u32, 12), sections[0].note.?.line);
+    try t.expect(!sections[0].optional);
+    try t.expect(sections[1].optional);
+    try t.expect(sections[1].note == null);
+    try t.expect(!sections[2].optional);
+    try t.expect(!sections[3].optional);
+}
+
 test "every allocation that fails is returned as OutOfMemory" {
     // `code_runner`: the runners of [code] where no section has added any, so that adding them allocates.
     const code_runner = "[code]\nrunner = { py = \"demo-py\" }\n";
-    for ([_][]const u8{ full, wrong_root, wrong_inner, missing, rules, code_runner }) |src| {
+    for ([_][]const u8{ full, wrong_root, wrong_inner, missing, rules, code_runner, optional_sections }) |src| {
         var n: usize = 0;
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);

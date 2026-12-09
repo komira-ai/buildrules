@@ -2,30 +2,37 @@
 //! The commands of docsite (main.zig): their flags, the files they read and write, what they print and their exit status.
 //!
 //!     docsite render --docs <docs.toml> --out <dir>
-//!         Writes the site docs.toml describes into --out (dist.zig): each page of its sections as an HTML document, the style sheets,
-//!         and the example files the pages link to, and prints nothing. --docs is the docs.toml of the tree; its directory is the root
-//!         the pages are named from. --out is made when it is not there. Both are paths from the working directory, relative or
-//!         absolute. What is written depends on the bytes of the tree alone: not on where the tree or --out is, the order of the
-//!         flags, the clock or the user. A site that refuses (a diagram that cannot be drawn, a link that leaves dist, a page with no
-//!         H1, two pages at one URL, a page the Content-Security-Policy would block) writes nothing and prints one line per refusal,
-//!         `docsite: <code>: <page>...`.
+//!         Writes the site docs.toml describes into --out (dist.zig): each page of its sections as an HTML document and its raw twin, the
+//!         style sheets, the example files the pages link to, llms.txt and llms-full.txt, and prints nothing. --docs is the docs.toml of
+//!         the tree; its directory is the root the pages are named from. --out is made when it is not there. Both are paths from the
+//!         working directory, relative or absolute. What is written depends on the bytes of the tree alone: not on where the tree or --out
+//!         is, the order of the flags, the clock or the user. A site that refuses (no domain, a home page excluded, a diagram that cannot
+//!         be drawn, a link that leaves dist, a page with no H1, two pages at one URL, a page the Content-Security-Policy would block)
+//!         writes nothing and prints one line per refusal, `docsite: <code>: <page>...`.
+//!
+//!     docsite llms-lint --dist <dir>
+//!         Holds the llms.txt and llms-full.txt of the site in --dist to their rules (llms_lint.zig, a parser of its own that shares no
+//!         code with their writer), and prints one line per refusal, `docsite: <code>: <file>:<line>: <message>`, and nothing when there
+//!         is none.
 //!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused.
-//! Everything goes to stdout. Exit status: 0 when the site was written; 1 when it is refused; 2 on bad usage, a docs.toml that cannot be
-//! read, is not TOML or fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, or an --out that
-//! cannot be written. Every setting is a flag; no environment variable is read.
+//! Everything goes to stdout. Exit status: 0 when the site was written, or the llms files hold no refusal; 1 when the site, or a rule of
+//! the llms files, is refused; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest`
+//! names why), a page or example file that cannot be read, an --out that cannot be written, or a --dist, a file of it, its llms.txt or
+//! its llms-full.txt that cannot be read. Every setting is a flag; no environment variable is read.
 //!
 //! `flags` is docblocks' flag parser (tools/docs/docblocks/src/cli.zig), the same grammar and the same messages.
 
 const std = @import("std");
 const dist = @import("dist.zig");
+const llms_lint = @import("llms_lint.zig");
 const site = @import("site.zig");
 const Allocator = std.mem.Allocator;
 
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docsite render --docs FILE --out DIR\n";
+const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docsite: ", why, "\n", USAGE }) };
@@ -112,10 +119,29 @@ fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Alloc
     };
 }
 
+fn llmsLintVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const v = switch (try flags(alloc, argv, &.{"dist"})) {
+        .values => |v| v,
+        .refused => |o| return o,
+    };
+    const name = v[0];
+    var d = dir.openDir(name, .{ .iterate = true }) catch |e| return failed(alloc, "cannot read {s}: {s}", .{ name, @errorName(e) });
+    defer d.close();
+    const found = switch (try llms_lint.lint(alloc, d)) {
+        .refusals => |r| r,
+        .failed => |why| return failed(alloc, "{s}", .{why}),
+    };
+    const lines = try alloc.alloc([]const u8, found.len);
+    for (found, lines) |r, *l| l.* = try llms_lint.format(alloc, r);
+    if (lines.len == 0) return .{ .code = 0, .stdout = "" };
+    return refusedLines(alloc, lines);
+}
+
 /// What the tool does with `argv`, paths read and written relative to `dir`.
 pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
     if (argv.len < 2) return usage(alloc, "no verb");
     const verb = argv[1];
     if (std.mem.eql(u8, verb, "render")) return renderVerb(alloc, dir, argv);
+    if (std.mem.eql(u8, verb, "llms-lint")) return llmsLintVerb(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }

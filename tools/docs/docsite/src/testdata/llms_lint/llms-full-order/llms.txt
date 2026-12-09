@@ -1,0 +1,18 @@
+# Fixture Docs
+
+> A small site that holds every kind of line the lint reads.
+
+Base URL: https://fixture.example/
+
+## Guide
+
+- [Home](https://fixture.example/index.md): Where the site starts.
+- [Page A](https://fixture.example/docs/a.md): The first page, with an example file.
+
+## Reference
+
+- [Page \[B\]](https://fixture.example/docs/b.md): The second page, with a fenced block.
+
+## Optional
+
+- [Elsewhere](https://elsewhere.example/ref.md#intro): A page on another host, which the lint does not look for.
