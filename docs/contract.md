@@ -1193,7 +1193,8 @@ profile's setting for one build. buildrules (rules/mojo/setting.bzl):
 
 `examples/mojo/build_setting` (`runs-on = "machine"`, `host = "owned"`) names mopm 0.0.159; its test asserts the place is defined and a host is defined exactly on a machine. ci/build_setting.bzl holds that its
 compiles are given no flag on a platform without the setting (so the profile's `machine` and `owned` are what mopm writes) and the platform's flags on one with it, and that the program built for two places is two outputs; `//ci:build_setting_programs` builds it for
-AWS Lambda and Cloud Run in one build.
+AWS Lambda and Cloud Run in one build and runs it there and as the default platform builds it, each held to the line it prints (`runs-on aws-lambda`, `runs-on cloud-run`,
+`runs-on machine, host owned`).
 
 ## 13. npm packages: `npm_package(path = ".")` **[chosen]**
 

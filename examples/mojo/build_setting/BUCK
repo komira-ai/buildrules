@@ -6,7 +6,7 @@ load(":buildrules.mojo.bzl", "mojo_package")
 # (`:bin_where`) and of its test says `runs_on = "machine"`, `host = "owned"`. Nothing here passes the setting: `mopm unit build` writes the defines from the profile, and
 # the test asserts a place is defined, and a host exactly on a machine. A target platform that asks for another place or host (`buildrules//platforms:linux_x86_64_runs_on_aws_lambda`, ...)
 # gives the program and the test `--runs-on` or `--host`, and each is a configured target with its own output (ci/build_setting.bzl holds both; //ci:build_setting_programs
-# builds the program for two places).
+# builds the program for two places and runs it there and here, each held to the line it prints).
 mojo_package(path = ".")
 
 # `buildrules mojo sync` as a farm action (rules/mojo/sync.bzl): `buck2 run //examples/mojo/build_setting:sync` writes the lock and the glue.

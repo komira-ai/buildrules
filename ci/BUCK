@@ -9,12 +9,18 @@ load(":workflow_lint.bzl", "actionlint_check")
 load(":no_shell.bzl", "no_shell")
 load(":lock_hashes.bzl", "lock_hashes")
 
-# The program of examples/mojo/build_setting built for AWS Lambda and for Cloud Run in one build (ci/build_setting.bzl): one unit, two outputs, each compiled by the
-# pinned mopm with its own --runs-on. Built by //ci:mojo.
+# The program of examples/mojo/build_setting run as the target platform builds it (the package's setting, a machine of its owner), and built for AWS Lambda and for
+# Cloud Run in one build (ci/build_setting.bzl): one unit, three outputs, each compiled by the pinned mopm, each run, and each printing the place its compile was given
+# (`--runs-on` replaces the place and the host, so a place that is not a machine prints no host). Built by //ci:mojo.
 setting_at(
     name = "build_setting_programs",
-    aws_lambda = ["//examples/mojo/build_setting:bin_where"],
-    cloud_run = ["//examples/mojo/build_setting:bin_where"],
+    aws_lambda = "//examples/mojo/build_setting:bin_where",
+    aws_lambda_prints = "runs-on aws-lambda",
+    cloud_run = "//examples/mojo/build_setting:bin_where",
+    cloud_run_prints = "runs-on cloud-run",
+    prints = "runs-on machine, host owned",
+    program = "//examples/mojo/build_setting:bin_where",
+    toolchain = "toolchains//:mojo_1_0_0",
 )
 
 # The CI matrix (docs/contract.md, section 10). Every cell builds AND tests: a test of these examples is a build action that

@@ -490,6 +490,7 @@ def gate_problems(ctx):
 # `TEST FAILED: ` only after it started the test, and that is what the Mojo test run (which has no control) is held to.
 FAULTY = [
     ("//ci/faulty:run_check_of_other_stdout", "//examples/hello:hello_runs", "run_check: expected output equal to 'not what it prints' but"),
+    ("//ci/faulty:setting_at_of_the_package_setting", "//ci:build_setting_programs", "setting_at: expected output equal to 'runs-on machine, host owned' but"),
     ("//ci/faulty:c_check_of_other_stdout", "//ci/faulty:c_check_of_its_stdout", "c_check: expected output equal to 'not what it prints' but"),
     ("//ci/faulty:mojo_same_of_other_bytes", "//ci/mojo_gate:consumer_of_green", "differ at byte 1"),
     ("//ci/faulty:table_of_other_bytes", "//ci/faulty:table_in_sync", "STALE ci/faulty/empty.txt"),

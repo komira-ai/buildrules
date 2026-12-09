@@ -9,8 +9,11 @@ Read off configured targets, their attributes and their actions, not off the mac
   - two overrides of the one program unit are two outputs: one unit id, two configured targets, two paths, none of them the path of the build without an override.
 
 `setting_problems` is a part of ci/negative.bxl, which the public CI runs as a part of ci/completeness.bxl. `setting_at` builds the program for two places in one build
-(//ci:build_setting_programs, a part of //ci:mojo), so the pinned mopm compiles both.
+and runs each, and the program as the target platform builds it (//ci:build_setting_programs, a part of //ci:mojo): the pinned mopm compiles all three, and each prints
+the place its compile was given (ci/faulty holds a run that prints another line, which must be red).
 """
+
+load("@buildrules//rules/mojo:providers.bzl", "MojoExeInfo", "MojoToolchainInfo")
 
 PACKAGE = "//examples/mojo/build_setting"
 PROGRAM = PACKAGE + ":bin_where"
@@ -104,17 +107,44 @@ def _with(platform, refs):
 _AWS_LAMBDA = transition(impl = _with, refs = {"value": "buildrules//platforms:runs_on_aws_lambda"})
 _CLOUD_RUN = transition(impl = _with, refs = {"value": "buildrules//platforms:runs_on_cloud_run"})
 
+def _runs(ctx, place, dep, want):
+    """`check expect` (rules/check) of a Mojo program: started as a test run starts it (the compiler's lib on its library path), its stdout, without its trailing
+    newlines, is `want`; then, and only then, the output holds it. A different line, or a non-zero exit, is a red build."""
+    info = dep[MojoExeInfo]
+    out = ctx.actions.declare_output("{}.{}.stdout".format(ctx.label.name, place))
+    libs = cmd_args(ctx.attrs.toolchain[MojoToolchainInfo].compiler, "/lib", delimiter = "")
+    ctx.actions.run(
+        cmd_args(ctx.attrs._check_exe[RunInfo], "expect", "--name", "setting_at", "--want", want, "--out", out.as_output(), "--ld-library-path", libs, "--", info.exe, hidden = [info.dir]),
+        category = "setting_at",
+        identifier = place,
+    )
+    return out
+
 def _setting_at_impl(ctx):
     outs = []
-    for d in ctx.attrs.aws_lambda + ctx.attrs.cloud_run:
-        outs += d[DefaultInfo].default_outputs
+    for place, dep, want in [
+        ("here", ctx.attrs.program, ctx.attrs.prints),
+        ("aws_lambda", ctx.attrs.aws_lambda, ctx.attrs.aws_lambda_prints),
+        ("cloud_run", ctx.attrs.cloud_run, ctx.attrs.cloud_run_prints),
+    ]:
+        if (dep == None) != (want == None):
+            fail("{}: `{}` and what it prints are given together".format(ctx.label, place))
+        if dep != None:
+            outs.append(_runs(ctx, place, dep, want))
     return [DefaultInfo(default_outputs = outs)]
 
-# `deps` built for AWS Lambda and for Cloud Run in one build: the targets of each place are configured targets of their own.
+# A Mojo program run on the target platform (`program`), built for AWS Lambda (`aws_lambda`) and for Cloud Run (`cloud_run`) in one build, each a configured target of
+# its own, and each held to the line it prints (`prints`, `aws_lambda_prints`, `cloud_run_prints`): what the compile was given reaches the program.
 setting_at = rule(
     impl = _setting_at_impl,
     attrs = {
-        "aws_lambda": attrs.list(attrs.transition_dep(cfg = _AWS_LAMBDA), default = []),
-        "cloud_run": attrs.list(attrs.transition_dep(cfg = _CLOUD_RUN), default = []),
+        "aws_lambda": attrs.option(attrs.transition_dep(cfg = _AWS_LAMBDA, providers = [MojoExeInfo]), default = None),
+        "aws_lambda_prints": attrs.option(attrs.string(), default = None),
+        "cloud_run": attrs.option(attrs.transition_dep(cfg = _CLOUD_RUN, providers = [MojoExeInfo]), default = None),
+        "cloud_run_prints": attrs.option(attrs.string(), default = None),
+        "prints": attrs.option(attrs.string(), default = None),
+        "program": attrs.option(attrs.dep(providers = [MojoExeInfo]), default = None),
+        "toolchain": attrs.dep(providers = [MojoToolchainInfo]),
+        "_check_exe": attrs.exec_dep(default = "buildrules//rules/check:check", providers = [RunInfo]),
     },
 )
