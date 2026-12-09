@@ -147,6 +147,17 @@ zig_module(
     visibility = ["//tools/docs/docsite:"],
 )
 
+# The schema of docs.toml as a module: docsite reads the sections, pages and example roots of the site it renders through the same
+# decoder `manifest` holds docs.toml to (tools/docs/docsite/src/site.zig).
+zig_module(
+    name = "docs_schema",
+    src = "src/schema.zig",
+    imports = ["src/report.zig"],
+    deps = [_TOML],
+    unit_tests = [":schema_unit"],
+    visibility = ["//tools/docs/docsite:"],
+)
+
 filegroup(
     name = "corpus",
     srcs = {f.split("/")[-1]: f for f in glob(["src/testdata/corpus/*.md"])},
