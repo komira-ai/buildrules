@@ -37,9 +37,13 @@ pub const LList = extern struct {
 // cmark_node_type.
 const type_block: c_int = 0x8000;
 const type_inline: c_int = 0x8000 | 0x4000;
+pub const NODE_DOCUMENT: c_int = type_block | 0x0001;
+pub const NODE_BLOCK_QUOTE: c_int = type_block | 0x0002;
+pub const NODE_ITEM: c_int = type_block | 0x0004;
 pub const NODE_CODE_BLOCK: c_int = type_block | 0x0005;
 pub const NODE_HTML_BLOCK: c_int = type_block | 0x0006;
 pub const NODE_HEADING: c_int = type_block | 0x0009;
+pub const NODE_FOOTNOTE_DEFINITION: c_int = type_block | 0x000b;
 pub const NODE_TEXT: c_int = type_inline | 0x0001;
 pub const NODE_CODE: c_int = type_inline | 0x0004;
 pub const NODE_LINK: c_int = type_inline | 0x0009;
@@ -103,5 +107,9 @@ pub extern fn cmark_node_new_with_mem(node_type: c_int, mem: *Mem) *Node;
 pub extern fn cmark_node_set_literal(node: *Node, content: [*:0]const u8) c_int;
 /// Links `sibling` in before `node`; 1 on success, 0 when the parent cannot hold it.
 pub extern fn cmark_node_insert_before(node: *Node, sibling: *Node) c_int;
+/// Links `sibling` in after `node`; 1 on success, 0 when the parent cannot hold it.
+pub extern fn cmark_node_insert_after(node: *Node, sibling: *Node) c_int;
+/// The node `node` is under; null for the document.
+pub extern fn cmark_node_parent(node: *Node) ?*Node;
 /// Unlinks the node and frees it and everything under it.
 pub extern fn cmark_node_free(node: *Node) void;

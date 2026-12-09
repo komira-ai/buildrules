@@ -1,6 +1,7 @@
 //! render.zig: the HTML of a page is cmark-gfm's, with GFM's extensions and footnotes on, raw HTML passed through, an id on each
 //! heading by GitHub's rule, and each diagram block its figure; its title is its first H1; given the site, each link goes to its URL
-//! there or refuses the page; and a block the build does not run says why.
+//! there or refuses the page; a link to a short example file shows it, folded, after the link's block; and a block the build does not
+//! run says why.
 //!
 //! The expected HTML of each page of testdata/pages is written by hand (testdata/pages/README.md says how each was checked); no tool
 //! writes or updates it.
@@ -14,7 +15,7 @@ const t = std.testing;
 fn expectHtml(page: []const u8, want: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    switch (try render.html(arena.allocator(), "p.md", page, null)) {
+    switch (try render.html(arena.allocator(), "p.md", page, null, &.{})) {
         .page => |got| try t.expectEqualStrings(want, got.html),
         .refused => |why| {
             for (why) |w| std.debug.print("refused: {s}\n", .{w});
@@ -118,7 +119,7 @@ test "every allocation that fails is returned as OutOfMemory" {
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (render.html(failing.allocator(), "docs/a.md", page, site)) |_| {
+            if (render.html(failing.allocator(), "docs/a.md", page, site, &files)) |_| {
                 try t.expect(!failing.has_induced_failure);
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);
@@ -141,7 +142,7 @@ test "a diagram block is its figure, where the block was" {
     defer arena.deinit();
     for ([_][]const u8{ "diagram title", "diagram\tx", "diagram{x}" }) |info| {
         const page = try std.mem.concat(arena.allocator(), u8, &.{ "```", info, "\n", small, "```\n" });
-        const got = (try render.html(arena.allocator(), "p.md", page, null)).page.html;
+        const got = (try render.html(arena.allocator(), "p.md", page, null, &.{})).page.html;
         try t.expect(std.mem.startsWith(u8, got, "<figure class=\"diagram\">\n"));
     }
     try expectHtml("```diagrams\n" ++ small ++ "```\n", "<pre><code class=\"language-diagrams\">alt: A.\nnode a 0 0 &quot;A&quot; &quot;a&quot;\n" ++
@@ -163,7 +164,7 @@ test "diagram_text_for_raw_twin" {
     try t.expectEqualStrings(try std.mem.concat(arena.allocator(), u8, &.{
         "<h1>Example</h1>\n<pre><code class=\"language-diagram\">", shown, "</code></pre>\n<p>After.</p>\n",
     }), std.mem.span(github));
-    const html = (try render.html(arena.allocator(), "p.md", diagram_page, null)).page.html;
+    const html = (try render.html(arena.allocator(), "p.md", diagram_page, null, &.{})).page.html;
     try t.expect(std.mem.indexOf(u8, html, "language-diagram") == null);
     try t.expect(std.mem.indexOf(u8, html, "<figcaption>Clients send S3 requests to tierstore.") != null);
 }
@@ -173,7 +174,7 @@ test "a diagram that cannot be drawn refuses the page, named" {
     defer arena.deinit();
     // The first block draws; the second has no alt line.
     const page = "```diagram\n" ++ diagram_block ++ "```\n\n```diagram\nnode c 0 0 \"C\" \"c\"\n```\n";
-    const why = (try render.html(arena.allocator(), "docs/a.md", page, null)).refused;
+    const why = (try render.html(arena.allocator(), "docs/a.md", page, null, &.{})).refused;
     try t.expectEqual(@as(usize, 1), why.len);
     try t.expectEqualStrings("diagram: docs/a.md: no alt line", why[0]);
 }
@@ -201,8 +202,19 @@ const link_page =
     \\
 ;
 
+/// The example files of the site above that the pages below may show: c.toml of two lines, its text escaped in a view.
+const files = [_]render.File{
+    .{ .path = "examples/b.toml", .bytes = "b = 1" },
+    .{ .path = "examples/c.toml", .bytes = "x = 1\ny = \"<&>\"\n" },
+    .{ .path = "examples/p.svg", .bytes = "<svg/>\n" },
+};
+
+/// The view of c.toml.
+const c_view = "<details class=\"example-file\">\n<summary>examples/c.toml (2 lines)</summary>\n" ++
+    "<pre><code>x = 1\ny = &quot;&lt;&amp;&gt;&quot;\n</code></pre>\n</details>\n";
+
 fn renderSite(arena: *std.heap.ArenaAllocator, page: []const u8) !render.Html {
-    return render.html(arena.allocator(), "docs/a.md", page, site);
+    return render.html(arena.allocator(), "docs/a.md", page, site, &.{});
 }
 
 test "given the site, each link goes to its URL there, in a heading too, and each example file reached is listed" {
@@ -236,11 +248,11 @@ test "the title is the text of the first H1" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try t.expectEqualStrings("The `x` tool", (try render.html(a, "p.md", "## Before\n\n# The \\`x\\` tool\n\n# Second\n", null)).page.title.?);
-    try t.expectEqualStrings("The x *tool*", (try render.html(a, "p.md", "The `x` \\*tool\\*\n===\n", null)).page.title.?);
-    try t.expectEqualStrings("Install the cli", (try render.html(a, "p.md", "# Install *the* `cli`\n", null)).page.title.?);
-    try t.expect((try render.html(a, "p.md", "## No H1\n\ntext\n", null)).page.title == null);
-    try t.expect((try render.html(a, "p.md", "", null)).page.title == null);
+    try t.expectEqualStrings("The `x` tool", (try render.html(a, "p.md", "## Before\n\n# The \\`x\\` tool\n\n# Second\n", null, &.{})).page.title.?);
+    try t.expectEqualStrings("The x *tool*", (try render.html(a, "p.md", "The `x` \\*tool\\*\n===\n", null, &.{})).page.title.?);
+    try t.expectEqualStrings("Install the cli", (try render.html(a, "p.md", "# Install *the* `cli`\n", null, &.{})).page.title.?);
+    try t.expect((try render.html(a, "p.md", "## No H1\n\ntext\n", null, &.{})).page.title == null);
+    try t.expect((try render.html(a, "p.md", "", null, &.{})).page.title == null);
 }
 
 test "ignore_reason_shown" {
@@ -278,9 +290,114 @@ test "every allocation that fails while the note of a not-run block grows is ret
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (render.html(failing.allocator(), "p.md", page, null)) |got| {
+            if (render.html(failing.allocator(), "p.md", page, null, &.{})) |got| {
                 try t.expect(!failing.has_induced_failure);
                 try t.expect(std.mem.startsWith(u8, got.page.html, "<p class=\"not-run\">Not run by the build: "));
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}
+
+/// The HTML of `page` (as docs/a.md of the site above) given `with` as the example files.
+fn withViews(arena: *std.heap.ArenaAllocator, page: []const u8, with: []const render.File) ![]const u8 {
+    return (try render.html(arena.allocator(), "docs/a.md", page, site, with)).page.html;
+}
+
+/// A file of `n` lines, each `l`, ending with a newline or not.
+fn lines(a: std.mem.Allocator, n: usize, newline_at_end: bool) ![]const u8 {
+    const out = try a.alloc(u8, 2 * n - @intFromBool(!newline_at_end));
+    for (out, 0..) |*c, i| c.* = if (i % 2 == 0) 'l' else '\n';
+    return out;
+}
+
+test "collapsible_only_up_to_80_lines" {
+    // A file of 80 lines is shown under the link, of 81 is not: with a newline at its end and without (the last line counted the same).
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqual(@as(usize, 80), render.max_view_lines);
+    for ([_]bool{ true, false }) |newline_at_end| {
+        const eighty = try lines(a, 80, newline_at_end);
+        const yes = try withViews(&arena, "See [it](../examples/f.txt).\n", &.{.{ .path = "examples/f.txt", .bytes = eighty }});
+        try t.expectEqualStrings(try std.mem.concat(a, u8, &.{
+            "<p>See <a href=\"/examples/examples/f.txt\">it</a>.</p>\n<details class=\"example-file\">\n<summary>examples/f.txt (80 lines)</summary>\n",
+            "<pre><code>", eighty, "</code></pre>\n</details>\n",
+        }), yes);
+        const no = try withViews(&arena, "See [it](../examples/f.txt).\n", &.{.{ .path = "examples/f.txt", .bytes = try lines(a, 81, newline_at_end) }});
+        try t.expectEqualStrings("<p>See <a href=\"/examples/examples/f.txt\">it</a>.</p>\n", no);
+    }
+}
+
+test "linesOf counts as an editor does, and is null for what is not text" {
+    try t.expectEqual(@as(?usize, 0), render.linesOf(""));
+    try t.expectEqual(@as(?usize, 1), render.linesOf("a"));
+    try t.expectEqual(@as(?usize, 1), render.linesOf("a\n"));
+    try t.expectEqual(@as(?usize, 1), render.linesOf("\n"));
+    try t.expectEqual(@as(?usize, 2), render.linesOf("a\r\nb"));
+    try t.expectEqual(@as(?usize, 2), render.linesOf("é\n\n"));
+    try t.expectEqual(@as(?usize, null), render.linesOf("a\xff\n"));
+    try t.expectEqual(@as(?usize, null), render.linesOf("a\x00b\n"));
+}
+
+test "a view goes after the block the link is in: a paragraph, a list item's, a quote's, a heading, a table" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const link = "<a href=\"/examples/examples/c.toml\">c</a>";
+    try t.expectEqualStrings("<p>See " ++ link ++ ".</p>\n" ++ c_view ++ "<p>After.</p>\n", try withViews(&arena, "See [c](../examples/c.toml).\n\nAfter.\n", &files));
+    try t.expectEqualStrings("<ul>\n<li>see " ++ link ++ "\n" ++ c_view ++ "</li>\n<li>next</li>\n</ul>\n", try withViews(&arena, "- see [c](../examples/c.toml)\n- next\n", &files));
+    try t.expectEqualStrings("<blockquote>\n<p>see " ++ link ++ "</p>\n" ++ c_view ++ "</blockquote>\n", try withViews(&arena, "> see [c](../examples/c.toml)\n", &files));
+    try t.expectEqualStrings("<h2 id=\"see-c\">See " ++ link ++ "</h2>\n" ++ c_view, try withViews(&arena, "## See [c](../examples/c.toml)\n", &files));
+    try t.expectEqualStrings("<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>" ++ link ++ "</td>\n</tr>\n</tbody>\n</table>\n" ++ c_view,
+        try withViews(&arena, "| a |\n|---|\n| [c](../examples/c.toml) |\n", &files));
+    // In a footnote, the view is in the footnote's item, after its text.
+    const note = try withViews(&arena, "x[^1]\n\n[^1]: [c](../examples/c.toml)\n", &files);
+    const item = std.mem.indexOf(u8, note, "<li id=\"fn-1\">").?;
+    const view = std.mem.indexOf(u8, note, c_view).?;
+    try t.expect(item < view and view < std.mem.indexOf(u8, note, "</li>").?);
+    try t.expect(std.mem.indexOf(u8, note[item..view], link) != null);
+}
+
+test "a block shows each file it links to once, in the order linked; an image, a file not given or not text shows none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const b_view = "<details class=\"example-file\">\n<summary>examples/b.toml (1 line)</summary>\n<pre><code>b = 1</code></pre>\n</details>\n";
+    const got = try withViews(&arena, "[b](../examples/b.toml), [c](../examples/c.toml#L2), [b again](../examples/b.toml) and ![p](../examples/p.svg).\n\n" ++
+        "[c](../examples/c.toml) again.\n", &files);
+    try t.expectEqualStrings("<p><a href=\"/examples/examples/b.toml\">b</a>, <a href=\"/examples/examples/c.toml#L2\">c</a>, " ++
+        "<a href=\"/examples/examples/b.toml\">b again</a> and <img src=\"/examples/examples/p.svg\" alt=\"p\" />.</p>\n" ++ b_view ++ c_view ++
+        "<p><a href=\"/examples/examples/c.toml\">c</a> again.</p>\n" ++ c_view, got);
+    // Not given, not UTF-8, holding a NUL, and empty (zero lines, shown).
+    try t.expectEqualStrings("<p><a href=\"/examples/examples/c.toml\">c</a></p>\n", try withViews(&arena, "[c](../examples/c.toml)\n", &.{}));
+    for ([_][]const u8{ "\xfe\n", "a\x00\n" }) |bytes| {
+        try t.expectEqualStrings("<p><a href=\"/examples/examples/c.toml\">c</a></p>\n", try withViews(&arena, "[c](../examples/c.toml)\n", &.{.{ .path = "examples/c.toml", .bytes = bytes }}));
+    }
+    try t.expectEqualStrings("<p><a href=\"/examples/examples/c.toml\">c</a></p>\n<details class=\"example-file\">\n<summary>examples/c.toml (0 lines)</summary>\n" ++
+        "<pre><code></code></pre>\n</details>\n", try withViews(&arena, "[c](../examples/c.toml)\n", &.{.{ .path = "examples/c.toml", .bytes = "" }}));
+    // Without the site no link is an example file's, and nothing is shown.
+    try t.expectEqualStrings("<p><a href=\"../examples/c.toml\">c</a></p>\n", (try render.html(arena.allocator(), "docs/a.md", "[c](../examples/c.toml)\n", null, &files)).page.html);
+}
+
+const Flaky = @import("flaky_test.zig").Flaky;
+
+test "every allocation that fails while the views of a block grow is returned as OutOfMemory, for files of each length" {
+    // Two views in one block: with the first file of each length from 0 to 240 (plain and escaped characters, and newlines), the
+    // buffer is full at each write of the second view in turn, so the allocation that fails is each of those writes in turn.
+    var scratch = std.heap.ArenaAllocator.init(t.allocator);
+    defer scratch.deinit();
+    const mix = "x&<>\"\n";
+    for (0..241) |len| {
+        const first = try scratch.allocator().alloc(u8, len);
+        for (first, 0..) |*c, i| c.* = mix[i % mix.len];
+        const with = [_]render.File{ .{ .path = "examples/a.txt", .bytes = first }, .{ .path = "examples/b.toml", .bytes = "b = 1\n" } };
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var flaky: Flaky = .{ .backing = arena.allocator(), .fail_at = n };
+            if (render.html(flaky.allocator(), "docs/a.md", "[a](../examples/a.txt) [b](../examples/b.toml)\n", site, &with)) |got| {
+                try t.expect(!flaky.failed);
+                try t.expect(std.mem.endsWith(u8, got.page.html, "<pre><code>b = 1\n</code></pre>\n</details>\n"));
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);
         }

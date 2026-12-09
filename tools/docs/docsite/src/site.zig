@@ -15,7 +15,11 @@
 //!
 //! and its raw twin, the Markdown an agent reads, is at the URL without its trailing `/` and with `.md` (`/index.md` for the home page);
 //! each page links to it. Two pages at one URL (`docs/x.md` and `docs/x/index.md`, or `index.md` beside a home page elsewhere) are
-//! refused, `page-url-twice`: one would overwrite the other in dist.
+//! refused, `page-url-twice`: one would overwrite the other in dist. So is a page at `/404.html/`, `/robots.txt/` or `/sitemap.xml/`,
+//! `page-url-reserved`: dist writes a file of that name where the page's directory would be.
+//!
+//! The site is served at `domain` of docs.toml, over https: sitemap.xml and robots.txt name its pages by their full URL (sitemap.zig).
+//! A docs.toml without one, which docblocks' schema allows, is refused here, `site-domain`.
 
 const std = @import("std");
 const toml = @import("toml");
@@ -31,6 +35,8 @@ pub const Site = struct {
     name: []const u8,
     /// `lang` of docs.toml.
     lang: []const u8,
+    /// `domain` of docs.toml: the host the site is served at.
+    domain: []const u8,
     /// The pages, home first (see the file comment), and the example roots.
     links: links.Site,
     sections: []const Section,
@@ -64,6 +70,9 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
     const home = m.home.?.text;
     var pages = std.ArrayList(links.Page).empty;
     var refused = std.ArrayList([]const u8).empty;
+    const domain = root.get("domain");
+    if (domain == null) try refused.append(alloc, "site-domain: docs.toml has no `domain`, the host the site is served at, " ++
+        "which sitemap.xml and robots.txt name its pages by");
     _ = try add(alloc, &pages, &refused, home, home);
     const sections = try alloc.alloc(Section, m.sections.len);
     for (m.sections, sections) |s, *out| {
@@ -77,10 +86,14 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
     return .{ .site = .{
         .name = root.get("name").?.string,
         .lang = root.get("lang").?.string,
+        .domain = domain.?.string,
         .links = .{ .pages = pages.items, .examples = examples },
         .sections = sections,
     } };
 }
+
+/// The URLs no page may be at: a file dist writes at the root of the site has the name of each (see the file comment).
+const reserved = [_][]const u8{ "/404.html/", "/robots.txt/", "/sitemap.xml/" };
 
 /// The index of `path` in `pages`, added with its URL when it is not there yet; a refusal in `refused` when another page has its URL.
 fn add(alloc: Allocator, pages: *std.ArrayList(links.Page), refused: *std.ArrayList([]const u8), home: []const u8, path: []const u8) Allocator.Error!usize {
@@ -88,6 +101,10 @@ fn add(alloc: Allocator, pages: *std.ArrayList(links.Page), refused: *std.ArrayL
         if (std.mem.eql(u8, p.path, path)) return i;
     }
     const url = try urlOf(alloc, home, path);
+    for (reserved) |r| {
+        if (std.mem.eql(u8, url, r)) try refused.append(alloc, try std.fmt.allocPrint(alloc, "page-url-reserved: {s} would be at {s}, " ++
+            "where dist writes the file {s}", .{ path, url, r[1 .. r.len - 1] }));
+    }
     for (pages.items) |p| {
         if (std.mem.eql(u8, p.url, url)) try refused.append(alloc, try std.fmt.allocPrint(alloc, "page-url-twice: {s} and {s} are both at {s}", .{ p.path, path, url }));
     }

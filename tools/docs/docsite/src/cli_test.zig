@@ -15,7 +15,7 @@ fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u
     return cli.run(a, dir, argv);
 }
 
-const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n";
+const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\ndomain = \"docs.example.org\"\n";
 
 /// A tree under `root` of `dir`: docs.toml (the page docs/a.md, `# A`), and beside it a docs.toml for each way a site fails: bad.toml (a
 /// diagram with a box off the grid), twice.toml (two pages at one URL), escape.toml (a link out of the tree), missing.toml (a page that
@@ -116,6 +116,7 @@ test "render names the pages from the directory of --docs, and renders the fixtu
     try tmp.dir.access("out/index.html", .{});
     try tmp.dir.access("out/docs/faq/index.html", .{});
     try tmp.dir.access("out/examples/examples/site.toml", .{});
+    for ([_][]const u8{ "out/404.html", "out/robots.txt", "out/sitemap.xml" }) |f| try tmp.dir.access(f, .{});
 }
 
 test "render: a docs.toml that cannot be read, is not TOML or fails its schema is exit 2, nothing written" {

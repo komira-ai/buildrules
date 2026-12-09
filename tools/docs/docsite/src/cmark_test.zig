@@ -147,3 +147,39 @@ test "a link's destination and line, its new destination rendered, and a heading
     defer mem.free(@ptrCast(got));
     try t.expectEqualStrings("<h2>h</h2>\n<p>one\ntwo\n<a href=\"/a%20b/\">x</a> and <img src=\"p.png\" alt=\"i\" /></p>\n", std.mem.span(got));
 }
+
+test "the nodes that hold blocks, a node's parent, and a raw HTML block put after a node" {
+    // A quote, a list item and a footnote, each holding a paragraph: each paragraph's parent is of the type declared, and the
+    // document's parent is null. A raw block put after the quote's paragraph renders inside the quote, after it.
+    const mem = cmark.cmark_get_default_mem_allocator();
+    const parser = cmark.cmark_parser_new(cmark.OPT_UNSAFE | cmark.OPT_FOOTNOTES);
+    defer cmark.cmark_parser_free(parser);
+    const page = "> q\n\n- i\n\nx[^1]\n\n[^1]: f\n";
+    cmark.cmark_parser_feed(parser, page.ptr, page.len);
+    const doc = cmark.cmark_parser_finish(parser);
+    defer cmark.cmark_node_free(doc);
+    try t.expectEqual(cmark.NODE_DOCUMENT, cmark.cmark_node_get_type(doc));
+    try t.expect(cmark.cmark_node_parent(doc) == null);
+    const paragraph: c_int = 0x8000 | 0x0008;
+    var parents = std.ArrayList(c_int).empty;
+    defer parents.deinit(t.allocator);
+    var quoted: ?*cmark.Node = null;
+    const iter = cmark.cmark_iter_new(doc);
+    defer cmark.cmark_iter_free(iter);
+    while (true) {
+        const event = cmark.cmark_iter_next(iter);
+        if (event == cmark.EVENT_DONE) break;
+        const node = cmark.cmark_iter_get_node(iter);
+        if (event != cmark.EVENT_ENTER or cmark.cmark_node_get_type(node) != paragraph) continue;
+        const up = cmark.cmark_node_parent(node).?;
+        try parents.append(t.allocator, cmark.cmark_node_get_type(up));
+        if (quoted == null) quoted = node;
+    }
+    try t.expectEqualSlices(c_int, &.{ cmark.NODE_BLOCK_QUOTE, cmark.NODE_ITEM, cmark.NODE_DOCUMENT, cmark.NODE_FOOTNOTE_DEFINITION }, parents.items);
+    const block = cmark.cmark_node_new_with_mem(cmark.NODE_HTML_BLOCK, mem);
+    try t.expectEqual(@as(c_int, 1), cmark.cmark_node_set_literal(block, "<hr id=\"x\">\n"));
+    try t.expectEqual(@as(c_int, 1), cmark.cmark_node_insert_after(quoted.?, block));
+    const got = cmark.cmark_render_html(doc, cmark.OPT_UNSAFE | cmark.OPT_FOOTNOTES, null);
+    defer mem.free(@ptrCast(got));
+    try t.expect(std.mem.startsWith(u8, std.mem.span(got), "<blockquote>\n<p>q</p>\n<hr id=\"x\">\n</blockquote>\n"));
+}

@@ -1,11 +1,13 @@
-//! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, a docs.toml that is not
-//! TOML or that its schema refuses, and every allocation failing.
+//! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, a page at the URL of a
+//! file dist writes, a docs.toml without a domain, a docs.toml that is not TOML or that its schema refuses, and every allocation failing.
 
 const std = @import("std");
 const site = @import("site.zig");
 const t = std.testing;
 
-const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"Apache-2.0\"\nlang = \"en-GB\"\n";
+/// The keys every docs.toml below has but `domain`, and with it.
+const no_domain = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"Apache-2.0\"\nlang = \"en-GB\"\n";
+const head = no_domain ++ "domain = \"docs.example.org\"\n";
 
 fn load(arena: *std.heap.ArenaAllocator, src: []const u8) !site.Loaded {
     return site.load(arena.allocator(), "docs.toml", src);
@@ -30,6 +32,7 @@ test "the pages are the home page, then each section's in the order of docs.toml
     )).site;
     try t.expectEqualStrings("demo", got.name);
     try t.expectEqualStrings("en-GB", got.lang);
+    try t.expectEqualStrings("docs.example.org", got.domain);
     const want = [_][2][]const u8{
         .{ "docs/start.md", "/" },
         .{ "docs/z.md", "/docs/z/" },
@@ -69,6 +72,41 @@ test "two pages at one URL are refused, page-url-twice, each pair once" {
     try t.expectEqualStrings("page-url-twice: docs/start.md and index.md are both at /", got[1]);
     try t.expectEqualStrings("page-url-twice: docs/x.md and docs/x/README.md are both at /docs/x/", got[2]);
     try t.expectEqualStrings("page-url-twice: docs/x/index.md and docs/x/README.md are both at /docs/x/", got[3]);
+}
+
+test "a page at /404.html/, /robots.txt/ or /sitemap.xml/ is refused, page-url-reserved; a page beside or under one is not" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try load(&arena, head ++
+        \\home = "docs/start.md"
+        \\[pages]
+        \\roots = ["docs", "404.html.md", "robots.txt", "sitemap.xml"]
+        \\[[section]]
+        \\name = "Use"
+        \\pages = ["404.html.md", "robots.txt/index.md", "sitemap.xml/README.md", "docs/sitemap.xml.md", "sitemap.xml/x.md", "docs/robots.md"]
+        \\
+    )).refused;
+    try t.expectEqual(@as(usize, 3), got.len);
+    try t.expectEqualStrings("page-url-reserved: 404.html.md would be at /404.html/, where dist writes the file 404.html", got[0]);
+    try t.expectEqualStrings("page-url-reserved: robots.txt/index.md would be at /robots.txt/, where dist writes the file robots.txt", got[1]);
+    try t.expectEqualStrings("page-url-reserved: sitemap.xml/README.md would be at /sitemap.xml/, where dist writes the file sitemap.xml", got[2]);
+}
+
+test "a docs.toml without a domain is refused, site-domain, with its pages' refusals" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try load(&arena, no_domain ++
+        \\home = "d/h.md"
+        \\[pages]
+        \\roots = ["d"]
+        \\[[section]]
+        \\name = "S"
+        \\pages = ["d/x.md", "d/x/index.md"]
+        \\
+    )).refused;
+    try t.expectEqual(@as(usize, 2), got.len);
+    try t.expectEqualStrings("site-domain: docs.toml has no `domain`, the host the site is served at, which sitemap.xml and robots.txt name its pages by", got[0]);
+    try t.expectEqualStrings("page-url-twice: d/x.md and d/x/index.md are both at /d/x/", got[1]);
 }
 
 test "a docs.toml that is not TOML, or that its schema refuses, is unusable: the first fault" {
@@ -143,6 +181,8 @@ test "every allocation that fails is returned as OutOfMemory" {
         head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n",
         head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/h.md\"]\n[[section]]\nname = \"T\"\npages = [\"d/x.md\", \"d/x/index.md\", \"d/x/README.md\", \"h.md\"]\n",
         head ++ "home = \"index.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/index.md\", \"d/README.md\"]\n",
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\", \"robots.txt.md\"]\n[[section]]\nname = \"S\"\npages = [\"robots.txt.md\"]\n",
+        no_domain ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n",
         "name\n",
     }) |src| {
         var n: usize = 0;
