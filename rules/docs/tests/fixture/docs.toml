@@ -1,5 +1,6 @@
 # The docs.toml of the docs_site fixture (rules/docs/tests/fixture/BUCK), written by hand. Its paths are relative to the repository, as in a
-# docs.toml at its root. The build binds `shell` (a runner) and `example-check` (a tool) to targets; this file names them and no label.
+# docs.toml at its root. The build binds `fixture-sql` (the runner of the sql blocks of the section Run) and `example-check` (a tool) to
+# targets; this file names them and no label. The sh blocks run with the interpreter the build gives (`interpreters`), not a binding.
 schema = 1
 name = "docs-site-fixture"
 summary = "The fixture of the docs_site macro."
@@ -18,10 +19,10 @@ pages = ["rules/docs/tests/fixture/docs/index.md"]
 name = "Run"
 pages = ["rules/docs/tests/fixture/docs/guide.md"]
 blocks = "run"
-runner = { sh = "shell" }
+runner = { sql = "fixture-sql" }
 
 [[binding]]
-name = "shell"
+name = "fixture-sql"
 kind = "runner"
 
 [[binding]]

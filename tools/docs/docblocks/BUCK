@@ -328,6 +328,8 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "testdata/fixture_runner.zig",
     zig = _ZIG,
+    # The docs_site fixtures bind it as the runner of their sql blocks (rules/docs/tests/fixture).
+    visibility = ["//rules/docs/tests/..."],
 )
 
 # The fake Mojo compiler of the tests of `run --mojo` (testdata/fake_mojo.zig says what it does): a stand-in for a repository's pinned

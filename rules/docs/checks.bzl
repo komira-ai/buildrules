@@ -13,18 +13,18 @@ def check_program(who, program, outputs, refuse = fail):
         refuse("{}: {} has {} default outputs; docs_site binds the program that is its one default output".format(who, program, outputs))
 
 def check_bindings(who, tools, runners, refuse = fail):
-    """`tools` are the names `docs_site` binds as tools and `runners` maps each name it binds as a runner to its language. A `[[binding]]` has one
-    kind, so a name is a tool or a runner, not both; and `docblocks run` takes one program per language, so a language has one runner."""
+    """`tools` and `runners` are the names `docs_site` binds as tools and as runners. A `[[binding]]` has one kind, so a name is a tool or a
+    runner, not both."""
     for n in sorted(tools):
         if n in runners:
             refuse("{}: `{}` is bound as a tool and as a runner; a [[binding]] has one kind".format(who, n))
-    by_lang = {}
-    for n in sorted(runners.keys()):
-        lang = runners[n]
-        if lang in by_lang:
-            refuse("{}: the runners `{}` and `{}` both run `{}`; a language has one runner".format(who, by_lang[lang], n, lang))
-        else:
-            by_lang[lang] = n
+
+def check_interpreters(who, langs, known, refuse = fail):
+    """`langs` are the languages `docs_site` is given an interpreter of, and `known` those `docblocks run` takes an interpreter of by a flag of
+    its own (defs.bzl, `_INTERPRETER_FLAGS`). Any other language runs through a runner docs.toml names and the call binds in `runners`."""
+    for lang in sorted(langs):
+        if lang not in known:
+            refuse("{}: `{}` has no interpreter flag in docblocks run (only {}); bind its runner in `runners` and name it in docs.toml".format(who, lang, ", ".join(sorted(known))))
 
 def check_page_targets(who, targets, refuse = fail):
     """`targets` maps each page to the name of its block target (defs.bzl, `docs_page_target`). Two pages whose paths come to one name would

@@ -12,8 +12,8 @@ roots = ["rules/docs/tests/fixture_faulty/unbound_runner"]
 [[section]]
 name = "Start"
 pages = ["rules/docs/tests/fixture_faulty/unbound_runner/index.md"]
-runner = { sh = "shel" }
+runner = { sql = "fixture-sq" }
 
 [[binding]]
-name = "shell"
+name = "fixture-sql"
 kind = "runner"

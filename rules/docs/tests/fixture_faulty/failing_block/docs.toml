@@ -13,8 +13,3 @@ roots = ["rules/docs/tests/fixture_faulty/failing_block"]
 name = "Start"
 pages = ["rules/docs/tests/fixture_faulty/failing_block/index.md"]
 blocks = "run"
-runner = { sh = "shell" }
-
-[[binding]]
-name = "shell"
-kind = "runner"

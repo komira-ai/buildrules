@@ -2,17 +2,19 @@
 # pages, and each check that holds the defect is red with its code. They are left out of //ci:all (ci/all.bzl), and
 # `buck2 bxl //ci:completeness.bxl:check` builds each red one, requires its code in the failure, and requires its control in the green
 # fixture (rules/docs/tests/fixture) to build (ci/negative.bzl, FAULTY).
-load("@buildrules//rules/docs:defs.bzl", "docs_runner", "docs_site")
+load("@buildrules//rules/docs:defs.bzl", "docs_site")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
-_SHELL = {"shell": docs_runner("sh", "buildrules//rules/pins:busybox")}
+_SH = {"sh": "buildrules//rules/pins:busybox"}
+
+_SQL = {"fixture-sql": "//tools/docs/docblocks:fixture_runner"}
 
 # failing_block: the one block prints `hello` and its output fence holds `hellp`. :failing_block_blocks_failing_block_index is red with
 # `output differs`.
 docs_site(
     name = "failing_block",
     manifest = "failing_block/docs.toml",
-    runners = _SHELL,
+    interpreters = _SH,
     pages = glob(["failing_block/**/*.md"]),
 )
 
@@ -30,11 +32,12 @@ docs_site(
     pages = glob(["unlisted_page/**/*.md"]),
 )
 
-# unbound_runner: the runner of sh is `shel`, and the one binding is `shell`. :unbound_runner_manifest is red with `runner-unbound`.
+# unbound_runner: the runner of sql is `fixture-sq`, and the one binding is `fixture-sql`. :unbound_runner_manifest is red with
+# `runner-unbound`.
 docs_site(
     name = "unbound_runner",
     manifest = "unbound_runner/docs.toml",
-    runners = _SHELL,
+    runners = _SQL,
     pages = glob(["unbound_runner/**/*.md"]),
 )
 

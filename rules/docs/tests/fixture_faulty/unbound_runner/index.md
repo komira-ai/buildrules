@@ -1,3 +1,3 @@
 # An unbound runner
 
-The runner of sh is named `shel`, and the binding is `shell`.
+The runner of sql is named `fixture-sq`, and the binding is `fixture-sql`.

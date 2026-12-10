@@ -13,8 +13,7 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
                       platform: `docblocks selftest-pass --report <name>.json` (rules/docs/README.md, "docs_check"; RELEASING.md, "The docs
                       tools").
   docs_site           a macro: the checks of a repository's documentation (`docblocks manifest`, `docblocks links`, `doc_examples_check`, and
-                      one `docblocks run` action per page) and a target that groups them; `docs_runner` names the program of a language's
-                      blocks (rules/docs/README.md, "docs_site").
+                      one `docblocks run` action per page) and a target that groups them (rules/docs/README.md, "docs_site").
   proto_descriptors   runs `<dump> --out descriptors.binpb` (proto_descriptors_run.zig) with an empty environment in an empty directory,
                       and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default
                       output is the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes it
@@ -22,7 +21,7 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
 """
 
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
-load(":checks.bzl", "check_bindings", "check_dump", "check_page_targets", "check_program")
+load(":checks.bzl", "check_bindings", "check_dump", "check_interpreters", "check_page_targets", "check_program")
 
 # files: the repository paths of the files the target lists (its srcs), sorted. marker: the sha256 of the srcs, written only after the run
 # passed.
@@ -170,8 +169,8 @@ def proto_descriptors(**kwargs):
 # commit on a linux x86_64 execution platform, and each writes its report only when it found nothing, so a cached build of a check means it
 # passed on exactly the same inputs.
 
-# The languages `docblocks run` binds by a flag of their own (tools/docs/README.md, "docblocks run"); any other is `--runner LANG=PROGRAM`.
-_LANG_FLAGS = {"mojo": "--mojo", "python": "--python", "sh": "--sh"}
+# The interpreters `docblocks run` takes by a flag of their own (tools/docs/README.md, "docblocks run"), by language.
+_INTERPRETER_FLAGS = {"mojo": "--mojo", "python": "--python", "sh": "--sh"}
 
 # The kind of a binding (`[[binding]] kind`, `docblocks manifest --bind NAME=KIND`): each name of `tools` is a command, each of `runners` a runner.
 _TOOL_KIND = "command"
@@ -251,21 +250,15 @@ def _docs_blocks_impl(ctx):
         "--report",
         report.as_output(),
     )
-    others = []
-    for lang in sorted(ctx.attrs.runners.keys()):
-        dep = ctx.attrs.runners[lang]
-        program = cmd_args(_program(where, dep), hidden = dep[RunInfo])
-        if lang in _LANG_FLAGS:
-            cmd.add(_LANG_FLAGS[lang], program)
-        else:
-            others.append(cmd_args(program, format = lang + "={}"))
-    if others:
-        cmd.add("--runner", others)
-    if ctx.attrs.tools:
-        cmd.add("--tool", [
-            cmd_args(_program(where, ctx.attrs.tools[n]), hidden = ctx.attrs.tools[n][RunInfo], format = n + "={}")
-            for n in sorted(ctx.attrs.tools.keys())
-        ])
+    for lang in sorted(ctx.attrs.interpreters.keys()):
+        dep = ctx.attrs.interpreters[lang]
+        cmd.add(_INTERPRETER_FLAGS[lang], cmd_args(_program(where, dep), hidden = dep[RunInfo]))
+
+    # `--tool NAME=PROGRAM` puts a tool on the PATH of every block; `--bind NAME=PROGRAM` gives the program of a runner docs.toml names by its
+    # [[binding]], which runs a block as `PROGRAM FILE DIR`.
+    for flag, deps in [("--tool", ctx.attrs.tools), ("--bind", ctx.attrs.runners)]:
+        if deps:
+            cmd.add(flag, [cmd_args(_program(where, deps[n]), hidden = deps[n][RunInfo], format = n + "={}") for n in sorted(deps.keys())])
     ctx.actions.run(cmd, category = "docs_blocks", identifier = ctx.attrs.page.short_path)
     return [DefaultInfo(default_output = report, other_outputs = [work])]
 
@@ -275,7 +268,9 @@ _docs_blocks = rule(
         "docs": attrs.source(),
         # The one page whose blocks this target runs: its action takes no other page, so an edit of another page does not re-run it.
         "page": attrs.source(),
-        # The program of each language a runner binds, by language.
+        # The interpreter of `sh`, `python` and `mojo` blocks, by language (the macro refuses any other: check_interpreters).
+        "interpreters": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RunInfo]), default = {}),
+        # The program of each runner docs.toml names, by the name of its [[binding]].
         "runners": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RunInfo]), default = {}),
         # The tools on the PATH of every block, by name.
         "tools": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RunInfo]), default = {}),
@@ -296,11 +291,6 @@ _docs_group = rule(
     },
 )
 
-def docs_runner(lang, program):
-    """A runner of `docs_site`: the program that runs the blocks of `lang` (`sh`, `python` and `mojo` by their own flags, any other as
-    `--runner LANG=PROGRAM`), a target whose one default output is the program."""
-    return struct(lang = lang, program = program)
-
 def docs_page_target(name, page):
     """The name of the block target of `page` (a path relative to the package) in the docs_site `name`: `<name>_blocks_` and the path without
     `.md`, each character but a letter or digit made `_`: `docs/run-a-query.md` is `docs_blocks_docs_run_a_query`."""
@@ -312,6 +302,7 @@ def docs_site(
         manifest,
         tools = {},
         runners = {},
+        interpreters = {},
         examples = [],
         example_roots = [],
         pages = None,
@@ -325,12 +316,14 @@ def docs_site(
       <name>_check             all of the above
 
     `manifest` is the docs.toml; `tools` and `runners` bind the names of its `[[binding]]`s to targets (docs.toml holds no label): a tool is
-    on the PATH of every block by its name, a runner (`docs_runner`) runs the blocks of its language. `examples` are the doc_examples targets
+    on the PATH of every block by its name, and a runner runs the blocks of the language docs.toml gives it, as `PROGRAM FILE DIR`.
+    `interpreters` give the interpreter of `sh`, `python` and `mojo` blocks by language. `examples` are the doc_examples targets
     and `example_roots` the directories (relative to the package) of `[examples] roots`. `pages` are the Markdown files on disk, every
     `.md` file of the package by default.
     """
     who = "docs_site " + name
-    check_bindings(who, tools.keys(), {n: runners[n].lang for n in runners})
+    check_bindings(who, tools.keys(), runners.keys())
+    check_interpreters(who, interpreters.keys(), _INTERPRETER_FLAGS.keys())
     package = native.package_name()
     prefix = package + "/" if package else ""
     pages = native.glob(["**/*.md"]) if pages == None else pages
@@ -359,7 +352,8 @@ def docs_site(
             name = target,
             docs = manifest,
             page = page,
-            runners = {r.lang: r.program for r in runners.values()},
+            interpreters = interpreters,
+            runners = runners,
             tools = tools,
             exec_compatible_with = LINUX_X86_64,
             **extra
