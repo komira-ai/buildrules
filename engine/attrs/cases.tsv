@@ -16,6 +16,7 @@ case	kind	attr	value	expect
 string_works	repr	attrs.string(default="something", doc = "foo")	-	attrs.string(default="something")
 string_no_default	repr	attrs.string()	-	attrs.string()
 string_default_not_escaped	repr	attrs.string(default='a"b')	-	attrs.string(default="a"b")
+string_validate_ignored	repr	attrs.string(default="a", validate=lambda v: fail("validate ran"))	-	attrs.string(default="a")
 boolean_works	repr	attrs.bool(default=True, doc = "foo")	-	attrs.bool(default=True)
 boolean_works_false	repr	attrs.bool(default=False)	-	attrs.bool(default=False)
 int_default	repr	attrs.int(default=-5)	-	attrs.int(default=-5)
@@ -117,6 +118,7 @@ enum_doc_not_string	made	attrs.enum(["a"], doc=1)	-	Type of parameter `doc` does
 string_ok	ok	attrs.string()	"abc"	"abc"
 string_empty	ok	attrs.string()	""	""
 string_quote_not_escaped	ok	attrs.string()	'a"b\n'	"a"b\n"
+string_validate_ignored_ok	ok	attrs.string(validate=lambda v: fail("validate ran"))	"abc"	"abc"
 bool_ok	ok	attrs.bool()	True	True
 int_ok	ok	attrs.int()	-3	-3
 int_max	ok	attrs.int()	9223372036854775807	9223372036854775807
@@ -150,6 +152,7 @@ any_string	ok	attrs.any()	"s"	"s"
 any_nested	ok	attrs.any()	{"a": [1, (2,)], 3: ("x", True)}	{"a": [1, (2)], 3: ("x", True)}
 string_not_string	error	attrs.string()	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
 string_none	error	attrs.string()	None	Error coercing None: Expected `str`, but got `NoneType (repr: None)`
+string_validate_type_still_checked	error	attrs.string(validate=lambda v: True)	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
 bool_not_bool	error	attrs.bool()	1	Error coercing 1: Expected `bool`, but got `int (repr: 1)`
 int_bool	error	attrs.int()	True	Error coercing True: Expected `int`, but got `bool (repr: True)`
 int_float	error	attrs.int()	1.5	Error coercing 1.5: Expected `int`, but got `float (repr: 1.5)`
@@ -188,6 +191,7 @@ canonical_one_tuple	canonical	attrs.tuple(attrs.string())	["a"]	("a",)
 canonical_one_of	canonical	attrs.one_of(attrs.int(), attrs.string())	"a"	one_of(1, "a")
 canonical_nested	canonical	attrs.dict(attrs.string(), attrs.list(attrs.option(attrs.bool())))	{"k": [True, None]}	{"k": [True, None]}
 target_default	target	attrs.string(default="d")	None	"d"
+target_string_validate_default	target	attrs.string(default="d", validate=lambda v: fail("validate ran"))	None	"d"
 target_given	target	attrs.int(default=1)	5	5
 target_option_default_none	target	attrs.option(attrs.int(), default=None)	None	None
 target_default_only	target	attrs.default_only(attrs.int(default=1))	None	1
