@@ -315,7 +315,7 @@ const Colours = struct {
         const bg_text = r.background() orelse c.page() orelse return;
         const fg = try c.known(o, r, fg_text) orelse return;
         const bg = try c.known(o, r, bg_text) orelse return;
-        try c.low(o, r, fg_text, fg, bg_text, bg);
+        return c.low(o, r, fg_text, fg, bg_text, bg);
     }
 
     /// Refuses the text `fg` on `bg` of the rule `r` when their contrast is below `min_ratio`.
