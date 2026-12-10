@@ -60,6 +60,7 @@ _TESTS = [
     "float",
     "frozen",
     "heap",
+    "host",
     "limits",
     "loader",
     "loads",

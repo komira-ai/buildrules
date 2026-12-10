@@ -329,6 +329,7 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/eval:float_unit` | floats written by `str`, `%e`, `%f` and `%g`, and read by `float(x)`, with each refused text |
 | `//starlark/eval:frozen_unit` | a loaded module's values refuse mutation; a list or dict refuses it while iterated |
 | `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |
+| `//starlark/eval:host_unit` | a value of a type the host defines: its type name and `repr`, true, equal only to itself, not hashable, no attribute or ordering, frozen and loaded as any other |
 | `//starlark/eval:int_unit` | the integer module: small and big arithmetic, division, bit operations, comparison, hashing, formatting |
 | `//starlark/eval:limits_unit` | the step limit stops a long `for` loop, the memory limit stops a growing list, the depth limit stops a runaway recursion |
 | `//starlark/eval:loader_unit` | the module string of a `load` resolved as Buck2 resolves it: each form, and each refusal with Buck2's message |

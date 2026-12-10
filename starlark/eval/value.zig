@@ -3,8 +3,9 @@
 //!
 //! A value is a `Value`, a tagged union: `None`, booleans, integers (int.zig), floats and strings are held inline (a string is a slice of
 //! bytes that never changes); tuples are slices of values; lists, dicts and sets are objects that can change until they are frozen;
-//! functions, builtins, methods bound to their receiver, structs and ranges are objects that never change. Every object lives in the arena
-//! of the module that made it (heap.zig) and is never freed before the evaluation ends, so a value is copied freely.
+//! functions, builtins, methods bound to their receiver, structs and ranges are objects that never change, and so are the values of a
+//! type the host defines (`Host`). Every object lives in the arena of the module that made it (heap.zig) and is never freed before the
+//! evaluation ends, so a value is copied freely.
 //!
 //! Where starlark-rust and the Starlark spec differ, this follows starlark-rust (the commit starlark/conformance/data/PINS.tsv pins):
 //!
@@ -48,6 +49,8 @@ pub const Value = union(enum) {
     range: *const Range,
     /// A type that is only a type (`typing.Any`); a type annotation reads it (types.zig).
     type: *const types.Type,
+    /// A value of a type the host defines (`Host`).
+    host: Host,
 
     pub const @"true": Value = .{ .bool = true };
     pub const @"false": Value = .{ .bool = false };
@@ -72,6 +75,7 @@ pub const Value = union(enum) {
             .structure => "struct",
             .range => "range",
             .type => "type",
+            .host => |h| h.kind.name,
         };
     }
 
@@ -88,7 +92,7 @@ pub const Value = union(enum) {
             .dict => |d| d.map.count() != 0,
             .set => |s| s.map.count() != 0,
             .range => |r| r.len() != 0,
-            .function, .builtin, .bound, .structure, .type => true,
+            .function, .builtin, .bound, .structure, .type, .host => true,
         };
     }
 };
@@ -218,6 +222,22 @@ pub const Struct = struct {
     }
 };
 
+/// A value of a type the host defines, such as the build engine's attribute types (`attrs.string()`): its kind and what it points at.
+/// As starlark-rust treats a value type that defines neither equality nor a hash, it is equal only to itself and is not hashable; it never
+/// changes, so freezing leaves it as it is.
+pub const Host = struct {
+    kind: *const HostKind,
+    ptr: *const anyopaque,
+};
+
+/// A type the host defines: its name, and how a value of it is written.
+pub const HostKind = struct {
+    /// What `type(v)` gives.
+    name: []const u8,
+    /// Writes `repr(v)`, which is also `str(v)`.
+    repr: *const fn (ptr: *const anyopaque, w: *Writer) Writer.Error!void,
+};
+
 /// `range(start, stop, step)`: step is never 0.
 pub const Range = struct {
     start: i64,
@@ -238,8 +258,8 @@ pub const Range = struct {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Hashing and keys.
 
-/// `v` as a key of a dict or a set, with its hash; an error for a value that is not hashable (a list, a dict, a set, or a tuple or struct
-/// holding one).
+/// `v` as a key of a dict or a set, with its hash; an error for a value that is not hashable (a list, a dict, a set, a value of a host
+/// type, or a tuple or struct holding one).
 pub fn keyOf(ev: *Eval, v: Value) Error!Key {
     return .{ .value = v, .hash = @truncate(try hashOf(ev, v)) };
 }
@@ -269,6 +289,7 @@ pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
             else => std.hash.int(@intFromPtr(v.type)),
         },
         .range => ev.fail("unhashable: range", &.{}),
+        .host => |h| ev.fail("Value of type `{}` is not hashable", &.{.{ .s = h.kind.name }}),
         .list, .dict, .set => ev.fail("unhashable type: {}", &.{.{ .t = v }}),
     };
 }
@@ -322,6 +343,7 @@ fn scalarEql(a: Value, b: Value) ?bool {
         .bound => |x| b == .bound and b.bound == x,
         .range => |x| b == .range and rangeEql(x.*, b.range.*),
         .type => |x| b == .type and b.type == x,
+        .host => |x| b == .host and b.host.kind == x.kind and b.host.ptr == x.ptr,
         .tuple, .list, .dict, .set, .structure => null,
     };
 }
@@ -529,6 +551,7 @@ pub fn writeRepr(w: *Writer, v: Value, depth: usize) Writer.Error!void {
             try w.writeByte(')');
         },
         .type => |t| try t.format(w),
+        .host => |h| try h.kind.repr(h.ptr, w),
     }
 }
 
@@ -587,6 +610,6 @@ pub fn freeze(v: Value) void {
             var env = f.env;
             while (env) |e| : (env = e.parent) e.freeze();
         },
-        .none, .bool, .int, .float, .string, .builtin, .range, .type => {},
+        .none, .bool, .int, .float, .string, .builtin, .range, .type, .host => {},
     }
 }

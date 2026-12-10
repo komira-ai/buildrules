@@ -16,6 +16,7 @@ test {
     _ = @import("float_test.zig");
     _ = @import("frozen_test.zig");
     _ = @import("heap_test.zig");
+    _ = @import("host_test.zig");
     _ = @import("limits_test.zig");
     _ = @import("loader_test.zig");
     _ = @import("loads_test.zig");
