@@ -79,7 +79,9 @@ test "a tool killed by a signal is reported: the signal, the output, and each in
     const killed = try launch.outcome(x, "cc", try tool.wait(), tmp.dir, args);
     try std.testing.expectEqual(@as(u8, 128 + 6), killed.code);
     try std.testing.expectEqualStrings(
-        "rustc_launch: `zig cc` (output out/prog) was killed by signal 6 (SIGABRT); anything it printed is above. Its inputs, read again after it died:\n" ++
+        "rustc_launch: `zig cc` (output out/prog) was killed by signal 6 (SIGABRT); anything it printed is above." ++
+            " zig cc aborts without a word when its linker child (zig ld.lld) is killed by any signal, so the signal that stopped the linker is not known." ++
+            " Its inputs, read again after it died:\n" ++
             "  a.o: read 3 of 3 bytes\n" ++
             "  args: read 28 of 28 bytes\n" ++
             "  lib.rlib: read 5 of 5 bytes\n" ++

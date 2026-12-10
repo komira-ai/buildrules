@@ -147,6 +147,11 @@ const signal_names = [_]struct { u32, []const u8 }{
     .{ 24, "SIGXCPU" }, .{ 25, "SIGXFSZ" }, .{ 31, "SIGSYS" },
 };
 
+/// zig 0.15.2 runs lld as a child (`zig ld.lld`, src/link/Lld.zig `spawnLld`); in `zig cc` a child that ends by any signal makes zig call
+/// abort() and print nothing, and a release zig installs no crash handler in that child. So a SIGABRT of `zig cc` is often its linker
+/// killed by another signal (SIGBUS from a mapped input that cannot be read, SIGKILL from the memory limit, SIGSEGV), which nothing records.
+const abort_note = " zig cc aborts without a word when its linker child (zig ld.lld) is killed by any signal, so the signal that stopped the linker is not known.";
+
 /// Options of a C driver, linker or archiver whose value is the next argument and is not an input.
 const takes_value = [_][]const u8{ "-o", "-L", "-l", "-u", "-z", "-e", "-x", "-Xlinker", "-target", "--target", "-I", "-D", "-include", "-isystem", "-MF", "-MT", "-MQ" };
 
@@ -179,8 +184,8 @@ pub fn killedReport(a: std.mem.Allocator, tool: []const u8, sig: u32, dir: std.f
         if (std.mem.eql(u8, x, "-o") and i + 1 < args.len) output = try std.fmt.allocPrint(a, "output {s}", .{args[i + 1]});
     }
     var out = std.ArrayList(u8).empty;
-    try out.print(a, "rustc_launch: `zig {s}` ({s}) was killed by signal {d}{s}{s}{s}; anything it printed is above. Its inputs, read again after it died:", .{
-        tool, output, sig, if (name.len > 0) " (" else "", name, if (name.len > 0) ")" else "",
+    try out.print(a, "rustc_launch: `zig {s}` ({s}) was killed by signal {d}{s}{s}{s}; anything it printed is above.{s} Its inputs, read again after it died:", .{
+        tool, output, sig, if (name.len > 0) " (" else "", name, if (name.len > 0) ")" else "", if (sig == 6) abort_note else "",
     });
     var buf: [1 << 16]u8 = undefined;
     var named: usize = 0;
