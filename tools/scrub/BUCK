@@ -209,6 +209,7 @@ scrub_test(
     "//starlark/conformance:scrub_files",
     "//starlark/eval:scrub_files",
     "//starlark/syntax:scrub_files",
+    "//starlark/tests:scrub_files",
     "//starlark:scrub_files",
     "//third_party/aws-lc:scrub_files",
     "//third_party/cmark-gfm:scrub_files",

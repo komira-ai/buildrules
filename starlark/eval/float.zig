@@ -79,6 +79,38 @@ pub fn writeCompactCase(w: *Writer, f: f64, exponent_char: u8) Writer.Error!void
     return w.print("{s}{d}{s}", .{ sign(f), abs, if (@floor(abs) == abs) ".0" else "" });
 }
 
+/// A finite float as Rust's `ryu` writes it (`Buffer::format_finite`, which serde_json writes floats with): the shortest digits that
+/// read back the same, positional with `.0` for a whole number while the point is within 16 digits of the first digit and at most five
+/// zeros follow it, else `1e21`, `1.5e-7` (an exponent with no `+` and no leading zero); `0.0` and `-0.0` for zero.
+pub fn writeRyu(w: *Writer, f: f64) Writer.Error!void {
+    try w.writeAll(sign(f));
+    const abs = @abs(f);
+    if (abs == 0) return w.writeAll("0.0");
+    const short = shortest(abs);
+    const digits = short.digits();
+    const length: i32 = @intCast(digits.len);
+    // The digits are `0.d1d2...` times `10^kk`, and `d1d2...` times `10^k`.
+    const kk = short.exponent + 1;
+    const k = kk - length;
+    if (k >= 0 and kk <= 16) {
+        try w.writeAll(digits);
+        try w.splatByteAll('0', @intCast(k));
+        return w.writeAll(".0");
+    }
+    if (kk > 0 and kk <= 16) {
+        const point: usize = @intCast(kk);
+        return w.print("{s}.{s}", .{ digits[0..point], digits[point..] });
+    }
+    if (kk > -5 and kk <= 0) {
+        try w.writeAll("0.");
+        try w.splatByteAll('0', @intCast(-kk));
+        return w.writeAll(digits);
+    }
+    try w.writeByte(digits[0]);
+    if (digits.len > 1) try w.print(".{s}", .{digits[1..]});
+    return w.print("e{d}", .{kk - 1});
+}
+
 /// `10^n` by repeated squaring, as the runtime's `powi` computes it (upstream's `10f64.powi(n)`); `n` is not negative.
 fn powi10(n: i32) f64 {
     var result: f64 = 1;

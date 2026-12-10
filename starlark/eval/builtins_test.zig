@@ -216,7 +216,7 @@ test "repr, str and type of each kind of value" {
         \\d["self"] = d
         \\assert_eq(repr(d), "{\"self\": {...}}")
     );
-    try kit.expectError("struct(1)", "struct: got 1 positional arguments, want none");
+    try kit.expectError("struct(1)", "Wrong number of positional arguments, expected 0, got 1");
     try kit.expectError("str()", "str: missing argument for a");
     try kit.expectError("repr(1, 2)", "repr: got 2 arguments, want at most 1");
     try kit.expectError("type()", "type: missing argument for a");

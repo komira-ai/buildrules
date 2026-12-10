@@ -91,7 +91,7 @@ test "syntax: the command line: an unknown mode, a flag of the default mode, --d
     const a = c.alloc();
     var s = kit.Scripted{};
     const u = runner.usage ++ "\n";
-    try expectRefusal(kit.run(a, s.sys(), &.{ "--mode", "lint", "--interp", "i" }), "starlark_conformance: --mode lint: want chunks or syntax\n");
+    try expectRefusal(kit.run(a, s.sys(), &.{ "--mode", "lint", "--interp", "i" }), "starlark_conformance: --mode lint: want chunks, syntax or ours\n");
     try expectRefusal(kit.run(a, s.sys(), &.{ "--mode", "syntax", "--interp", "i" }), "starlark_conformance: --data is required\n" ++ u);
     for ([_][]const u8{ "--asserts", "--expected-pass", "--work" }) |flag| {
         try expectRefusal(

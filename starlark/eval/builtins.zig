@@ -1,8 +1,10 @@
 //! The predeclared names of every module (the universe): the constants `None`, `True` and `False`; the types that annotations name
-//! (`bool`, `dict`, `float`, `int`, `list`, `str`, `tuple`, and `typing.Any` and `typing.Callable`); and the global functions of
-//! starlark-rust (`stdlib/funcs/other.rs`, `min_max.rs`, `zip.rs`, `values/types/num/globals.rs`, `values/types/string/globals.rs`):
-//! `abs`, `all`, `any`, `chr`, `dir`, `enumerate`, `fail`, `getattr`, `hasattr`, `hash`, `len`, `max`, `min`, `ord`, `print`, `range`,
-//! `repr`, `reversed`, `sorted`, `type` and `zip`, with `set` and `struct`, which are only made here (their methods are the builtins').
+//! (`bool`, `dict`, `float`, `int`, `list`, `str`, `tuple`, and `typing.Any` and `typing.Callable`); the global functions of
+//! starlark-rust (`stdlib/funcs/other.rs`, `min_max.rs`, `zip.rs`, `values/types/num/globals.rs`, `values/types/string/globals.rs`,
+//! `values/typing/type_compiled/globals.rs`): `abs`, `all`, `any`, `chr`, `dir`, `enumerate`, `fail`, `getattr`, `hasattr`, `hash`,
+//! `isinstance`, `len`, `max`, `min`, `ord`, `print`, `range`, `repr`, `reversed`, `sorted`, `type` and `zip`, with `set` and `struct`,
+//! which are only made here (their methods are the builtins'); and the library extensions Buck2's dialects have: `record` and `field`
+//! (record.zig), `enum` (enums.zig), `partial` (partial.zig) and the namespace `json` (json.zig).
 //! Parameters are bound by args.zig; a text that starlark-go's scripts check (starlark/conformance/data/eval_go) is starlark-go's.
 
 const std = @import("std");
@@ -19,7 +21,6 @@ const wrongType = args_mod.wrongType;
 const call = @import("call.zig");
 const int = @import("int.zig");
 const interp = @import("interp.zig");
-const methods = @import("methods.zig");
 const ops = @import("ops.zig");
 const types = @import("types.zig");
 const float = @import("float.zig");
@@ -38,20 +39,25 @@ const b_bool = builtin("bool", boolFn, &types.bool);
 const b_chr = builtin("chr", chrFn, null);
 const b_dict = builtin("dict", dictFn, &types.dict);
 const b_dir = builtin("dir", dirFn, null);
+const b_enum = builtin("enum", @import("enums.zig").enumFn, null);
 const b_enumerate = builtin("enumerate", enumerateFn, null);
 const b_fail = builtin("fail", failFn, null);
+const b_field = builtin("field", @import("record.zig").fieldFn, null);
 const b_float = builtin("float", float.floatFn, &types.float);
 const b_getattr = builtin("getattr", getattrFn, null);
 const b_hasattr = builtin("hasattr", hasattrFn, null);
 const b_hash = builtin("hash", hashFn, null);
 const b_int = builtin("int", intFn, &types.int);
+const b_isinstance = builtin("isinstance", isinstanceFn, null);
 const b_len = builtin("len", lenFn, null);
 const b_list = builtin("list", listFn, &types.list);
 const b_max = builtin("max", maxFn, null);
 const b_min = builtin("min", minFn, null);
 const b_ord = builtin("ord", ordFn, null);
+const b_partial = builtin("partial", @import("partial.zig").partialFn, null);
 const b_print = builtin("print", printFn, null);
 const b_range = builtin("range", rangeFn, null);
+const b_record = builtin("record", @import("record.zig").recordFn, null);
 const b_repr = builtin("repr", reprFn, null);
 const b_reversed = builtin("reversed", reversedFn, null);
 const b_set = builtin("set", setFn, null);
@@ -62,24 +68,93 @@ const b_tuple = builtin("tuple", tupleFn, &types.tuple);
 const b_type = builtin("type", typeFn, null);
 const b_zip = builtin("zip", zipFn, null);
 
-const typing: value.Struct = .{ .names = &.{ "Any", "Callable" }, .values = &.{ .{ .type = &types.any }, .{ .type = &types.callable } } };
+var typing: value.Struct = .{ .names = &.{ "Any", "Callable" }, .values = &.{ .{ .type = &types.any }, .{ .type = &types.callable } }, .kind = .namespace };
 
 /// The universe, sorted by name.
 pub const universe: resolve.Predeclared = .{
     .names = &.{
-        "False", "None",  "True",    "abs",      "all",  "any",    "bool", "chr",    "dict",  "dir",  "enumerate",
-        "fail",  "float", "getattr", "hasattr",  "hash", "int",    "len",  "list",   "max",   "min",  "ord",
-        "print", "range", "repr",    "reversed", "set",  "sorted", "str",  "struct", "tuple", "type", "typing",
+        "False",
+        "None",
+        "True",
+        "abs",
+        "all",
+        "any",
+        "bool",
+        "chr",
+        "dict",
+        "dir",
+        "enum",
+        "enumerate",
+        "fail",
+        "field",
+        "float",
+        "getattr",
+        "hasattr",
+        "hash",
+        "int",
+        "isinstance",
+        "json",
+        "len",
+        "list",
+        "max",
+        "min",
+        "ord",
+        "partial",
+        "print",
+        "range",
+        "record",
+        "repr",
+        "reversed",
+        "set",
+        "sorted",
+        "str",
+        "struct",
+        "tuple",
+        "type",
+        "typing",
         "zip",
     },
     .values = &.{
-        Value.false,                  .none,                   Value.true,                .{ .builtin = &b_abs },     .{ .builtin = &b_all },
-        .{ .builtin = &b_any },       .{ .builtin = &b_bool }, .{ .builtin = &b_chr },    .{ .builtin = &b_dict },    .{ .builtin = &b_dir },
-        .{ .builtin = &b_enumerate }, .{ .builtin = &b_fail }, .{ .builtin = &b_float },  .{ .builtin = &b_getattr }, .{ .builtin = &b_hasattr },
-        .{ .builtin = &b_hash },      .{ .builtin = &b_int },  .{ .builtin = &b_len },    .{ .builtin = &b_list },    .{ .builtin = &b_max },
-        .{ .builtin = &b_min },       .{ .builtin = &b_ord },  .{ .builtin = &b_print },  .{ .builtin = &b_range },   .{ .builtin = &b_repr },
-        .{ .builtin = &b_reversed },  .{ .builtin = &b_set },  .{ .builtin = &b_sorted }, .{ .builtin = &b_str },     .{ .builtin = &b_struct },
-        .{ .builtin = &b_tuple },     .{ .builtin = &b_type }, .{ .structure = &typing }, .{ .builtin = &b_zip },
+        Value.false,
+        .none,
+        Value.true,
+        .{ .builtin = &b_abs },
+        .{ .builtin = &b_all },
+        .{ .builtin = &b_any },
+        .{ .builtin = &b_bool },
+        .{ .builtin = &b_chr },
+        .{ .builtin = &b_dict },
+        .{ .builtin = &b_dir },
+        .{ .builtin = &b_enum },
+        .{ .builtin = &b_enumerate },
+        .{ .builtin = &b_fail },
+        .{ .builtin = &b_field },
+        .{ .builtin = &b_float },
+        .{ .builtin = &b_getattr },
+        .{ .builtin = &b_hasattr },
+        .{ .builtin = &b_hash },
+        .{ .builtin = &b_int },
+        .{ .builtin = &b_isinstance },
+        .{ .structure = &@import("json.zig").namespace },
+        .{ .builtin = &b_len },
+        .{ .builtin = &b_list },
+        .{ .builtin = &b_max },
+        .{ .builtin = &b_min },
+        .{ .builtin = &b_ord },
+        .{ .builtin = &b_partial },
+        .{ .builtin = &b_print },
+        .{ .builtin = &b_range },
+        .{ .builtin = &b_record },
+        .{ .builtin = &b_repr },
+        .{ .builtin = &b_reversed },
+        .{ .builtin = &b_set },
+        .{ .builtin = &b_sorted },
+        .{ .builtin = &b_str },
+        .{ .builtin = &b_struct },
+        .{ .builtin = &b_tuple },
+        .{ .builtin = &b_type },
+        .{ .structure = &typing },
+        .{ .builtin = &b_zip },
     },
 };
 
@@ -114,18 +189,14 @@ fn one(ev: *Eval, name: []const u8, args: Args, comptime param: []const u8, comp
 
 /// Whether `v` can be iterated over (ops.zig, `iterate`).
 fn isIterable(v: Value) bool {
-    return switch (v) {
-        .tuple, .list, .dict, .set, .range => true,
-        else => false,
-    };
+    var it = ops.iterator(v) orelse return false;
+    it.end();
+    return true;
 }
 
 /// Whether `v` can be called.
 fn isCallable(v: Value) bool {
-    return switch (v) {
-        .function, .builtin, .bound => true,
-        else => false,
-    };
+    return types.callable.matches(v);
 }
 
 /// The error of the parameter `param` of `func` given `v` when it is not an iterable.
@@ -233,14 +304,12 @@ fn lessName(_: void, a: Value, b: Value) bool {
     return std.mem.order(u8, a.string, b.string) == .lt;
 }
 
-/// `dir(x)`: a new list of the names of the attributes of `x`, sorted: the methods of its type (methods.zig) and the fields of a struct.
+/// `dir(x)`: a new list of the names of the attributes of `x` (ops.zig, `attrNames`), sorted.
 fn dirFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     const x = (try one(ev, "dir", args, "a", true)).?;
-    const table = methods.table(x);
-    const fields: []const []const u8 = if (x == .structure) x.structure.names else &.{};
-    const l = try ops.newList(ev, table.len + fields.len);
-    for (fields) |n| l.items.appendAssumeCapacity(.{ .string = n });
-    for (table) |m| l.items.appendAssumeCapacity(.{ .string = m.name });
+    const names = try ops.attrNames(ev, x);
+    const l = try ops.newList(ev, names.len);
+    for (names) |n| l.items.appendAssumeCapacity(.{ .string = n });
     std.mem.sort(Value, l.items.items, {}, lessName);
     return .{ .list = l };
 }
@@ -283,15 +352,6 @@ fn failFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     return ev.fail("{}", &.{.{ .s = out.written() }});
 }
 
-/// The attribute `name` of `x`, if it has one: a field of a struct or a method of its type, bound to it.
-fn lookup(ev: *Eval, x: Value, name: []const u8) Error!?Value {
-    if (x == .structure) if (x.structure.field(name)) |v| return v;
-    const m = methods.find(x, name) orelse return null;
-    const b = try ev.arena.create(value.Bound);
-    b.* = .{ .receiver = x, .method = m };
-    return .{ .bound = b };
-}
-
 /// The name of an attribute: the argument `v` of the parameter `attr` of `func`, which must be a string.
 fn attrName(ev: *Eval, func: []const u8, v: Value) Error![]const u8 {
     if (v != .string) return wrongType(ev, func, "attr", v, "string");
@@ -309,7 +369,7 @@ fn getattrFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;
     try bind(ev, "getattr", args, &attr_params, &out);
     const name = try attrName(ev, "getattr", out[1].?);
-    if (try lookup(ev, out[0].?, name)) |v| return v;
+    if (try ops.attr(ev, out[0].?, name)) |v| return v;
     if (out[2]) |default| return default;
     return ops.getAttr(ev, out[0].?, name);
 }
@@ -319,8 +379,7 @@ fn hasattrFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     var out: [2]?Value = undefined;
     try bind(ev, "hasattr", args, attr_params[0..2], &out);
     const name = try attrName(ev, "hasattr", out[1].?);
-    const x = out[0].?;
-    return .{ .bool = (x == .structure and x.structure.field(name) != null) or methods.find(x, name) != null };
+    return .{ .bool = try ops.attr(ev, out[0].?, name) != null };
 }
 
 /// `hash(a)`: the hash of a string as Java's `String.hashCode` (the spec's): a polynomial of its UTF-16 code units, in 32 bits.
@@ -342,7 +401,7 @@ fn hashFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
 /// `int(s, base)` of a string (starlark-rust `values/types/int/view.rs`): an optional sign, then digits in `base`, with the prefix `0b`,
 /// `0o` or `0x` of the base dropped. `base` 0 takes the base from the prefix (10 without one) and refuses a decimal with a leading 0; a
 /// `base` that is not given reads the same but allows the leading 0 (`int("0755")` is 755).
-fn parseInt(ev: *Eval, s: []const u8, base: ?i32) Error!Value {
+pub fn parseInt(ev: *Eval, s: []const u8, base: ?i32) Error!Value {
     var b: i32 = base orelse 0;
     if (b == 1 or b < 0 or b > 36) return ev.fail("{} is not a valid base, int() base must be >= 2 and <= 36", &.{.{ .n = b }});
     var digits = s;
@@ -408,6 +467,7 @@ fn lenFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
         .dict => |d| d.map.count(),
         .set => |s| s.map.count(),
         .range => |r| r.len(),
+        .enum_type => |t| t.values.len,
         else => return ev.fail("len: value of type {} has no len", &.{.{ .t = x }}),
     };
     // Only a range holds more than the largest i64 (`range(-2**63, 2**63 - 1)`).
@@ -598,9 +658,9 @@ fn strFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     return .{ .string = try value.toStr(ev, (try one(ev, "str", args, "a", true)).?) };
 }
 
-/// `struct(**kwargs)`: a struct of the named arguments, in order.
+/// `struct(**kwargs)`: a struct of the named arguments, in order (starlark-rust `values/types/structs/structs.rs`).
 fn structFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    if (args.positional.len != 0) return ev.fail("struct: got {} positional arguments, want none", &.{.{ .u = args.positional.len }});
+    if (args.positional.len != 0) return ev.fail("Wrong number of positional arguments, expected 0, got {}", &.{.{ .u = args.positional.len }});
     const names = try ev.arena.alloc([]const u8, args.named.len);
     const values = try ev.arena.alloc(Value, args.named.len);
     for (args.named, names, values) |n, *name, *v| {
@@ -617,6 +677,14 @@ fn tupleFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     const x = try one(ev, "tuple", args, "a", false) orelse return .{ .tuple = &.{} };
     if (x == .tuple) return x;
     return .{ .tuple = try ops.items(ev, x, "tuple") };
+}
+
+/// `isinstance(value, ty)`: whether `value` is of the type `ty` names, as an annotation reads it (types.zig).
+fn isinstanceFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    var out: [2]?Value = undefined;
+    try bind(ev, "isinstance", args, &.{ .{ .name = "value", .required = true, .positional_only = true }, .{ .name = "ty", .required = true, .positional_only = true } }, &out);
+    const t = try types.fromValue(ev, out[1].?);
+    return .{ .bool = t.matches(out[0].?) };
 }
 
 fn typeFn(ev: *Eval, _: ?Value, args: Args) Error!Value {

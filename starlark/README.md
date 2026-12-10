@@ -166,7 +166,7 @@ comprehensions, freezing, `load` and type annotations checked at run time. `star
 
 | File | What it is |
 |---|---|
-| `value.zig` | The values (None, bool, int, float, string, tuple, list, dict, set, struct, function, builtin), with equality, hashing, ordering, `repr` and `str`, and freezing |
+| `value.zig` | The values (None, bool, int, float, string, tuple, list, dict, set, struct, record, enum, partial, function, builtin), with equality, hashing, ordering, `repr` and `str`, and freezing |
 | `int.zig` | Integers of any size: an i64, else a `std.math.big.int` |
 | `float.zig` | Floats written (`str`, `repr`, `%e`, `%f`, `%g`) and read (`float(x)`), as starlark-rust's `float.rs` |
 | `heap.zig` | The memory budget, and the allocators that count against it |
@@ -181,6 +181,10 @@ comprehensions, freezing, `load` and type annotations checked at run time. `star
 | `module.zig` | The session: modules, `load`, freezing at the end of a module, and errors rendered as starlark-rust renders them |
 | `builtins.zig` | The universe: the constants, the types and starlark-rust's global functions |
 | `methods.zig` | The methods of a value's type, found by name (`x.name`) and listed (`dir(x)`) |
+| `record.zig` | `record()`, `field()`, a record type called, and the fields of a record; the naming of a record or enum type by the global it is first assigned to |
+| `enums.zig` | `enum()`, an enum type called, indexed and iterated, `values()`, and the `index` and `value` of an enum value |
+| `partial.zig` | `partial()`, and a partial called |
+| `json.zig` | `json.encode`, `json.decode` and `json.encode_indent` |
 | `str_methods.zig`, `list_methods.zig`, `dict_methods.zig`, `set_methods.zig` | The methods of strings, lists, dicts and sets, and the operators of dicts and sets |
 
 ### Values, as starlark-rust has them
@@ -277,6 +281,23 @@ None of starlark-rust's static type checks is made:
 
 A wrong type is found only when the code that has it runs.
 
+### Records, enums, partials and JSON
+
+- A record type or an enum type is named by the first global it is assigned to, while its module is being evaluated; until then it is
+  anonymous (`record[anon]`, `enum()("x")`) and is not a valid annotation, and an anonymous record type cannot be called. Its identity, for
+  annotations and `isinstance`, is the place of the `record()` or `enum()` call that made it, as upstream's `TypeInstanceId`: two types made
+  by one call in a function are one type. A record is equal only to a record of the same type with equal fields.
+- A record type is an annotation of its records, an enum type of its values. A field's type is checked when the record is made, its default
+  included: ``Value `"x"` of type `string` does not match the type annotation `int` for argument `a` `` names the field as the argument.
+- An enum value hashes as its string, but equals only itself; `enum_type(x)` takes the string, and refuses another enum's value by its repr.
+- A struct's fields have no order for equality and hashing; structs are ordered by their number of fields, then by their fields sorted by
+  name.
+- `partial(f, *args, **kwargs)` puts its arguments before the call's; a name given by both fails.
+- `json.decode` reads an integer of any size exactly, as an int (`9007199254740993` is that int, not the float 2^53); a number written with
+  `.`, `e` or `E` is a float, and one past a float's range fails `number out of range`. An object's keys come out sorted, the last of a
+  repeated key kept, as upstream's `serde_json` map. `json.encode` keeps a dict's insertion order and writes floats as Rust's `ryu` does;
+  NaN and the infinities are written `null`.
+
 ### Deliberate differences from upstream
 
 - `assert` is a reserved word in starlark-rust, so `conformance/asserts.star` exports only `asserts` and `freeze`.
@@ -288,11 +309,15 @@ A wrong type is found only when the code that has it runs.
 - An annotated assignment that fails says `for return type`, as upstream does.
 - A refused `T[...]` annotation is named by the text of its expression, not by the value it evaluates to.
 - `len` of a range with more than 2^63 - 1 elements is a big int, not an overflow.
+- `json.encode_indent(x, *, prefix="", indent="\t")` does not exist in starlark-rust at the pin; it is written as Bazel's and starlark-go's.
+- `typing` is a namespace, as `json` is: a missing attribute of either says ``Object of type `namespace` has no attribute ...``.
+- Every missing attribute names the closest one there is (`did you mean`), not only a struct's.
 - The case methods (`lower`, `upper`, `title`, `capitalize`) and the class predicates (`isalpha`, `isupper`, ...) use the Unicode tables `eval/str_methods.zig` holds (the case mappings of the Latin, Greek, Cyrillic, Armenian and fullwidth Latin letters, and the letter and number ranges it lists), not the full Unicode database that Rust's `char` methods use; a character outside those tables keeps its case and is neither a letter nor a number.
 
 ## Tests
 
-The runner's tests are in `conformance/README.md`. One test program per scenario, each asserting exact bytes:
+The runner's tests are in `conformance/README.md`; the scripts of its second suite, which follow starlark-rust's own Rust tests, and their
+table are in `tests/README.md`. One test program per scenario, each asserting exact bytes:
 
 | Target | What it holds |
 |---|---|
@@ -325,21 +350,26 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/eval:comprehension_unit` | comprehension scoping: no leak, no clobbering, the first iterable read outside |
 | `//starlark/eval:control_unit` | `if`, `for` with `break` and `continue`, `return`, and loops over each iterable |
 | `//starlark/eval:defaults_unit` | a default evaluated once, when the `def` runs, and shared by every call |
+| `//starlark/eval:enums_unit` | enum types and values: calls, indexes, iteration, `values()`, attributes, naming and identity, annotations and `isinstance`, hashing and `repr`, and each refusal |
 | `//starlark/eval:equality_unit` | the hash and equality of `1`, `1.0` and `True`, NaN, cycles, duplicate dict-literal keys, and the equality and ordering of every kind of value |
 | `//starlark/eval:float_unit` | floats written by `str`, `%e`, `%f` and `%g`, and read by `float(x)`, with each refused text |
 | `//starlark/eval:frozen_unit` | a loaded module's values refuse mutation; a list or dict refuses it while iterated |
 | `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |
 | `//starlark/eval:int_unit` | the integer module: small and big arithmetic, division, bit operations, comparison, hashing, formatting |
+| `//starlark/eval:json_unit` | `json.encode`, `json.decode` and `json.encode_indent`: each kind of value, numbers past 2^53, insertion and sorted order, cycles, depth, and each error with its line and column |
 | `//starlark/eval:limits_unit` | the step limit stops a long `for` loop, the memory limit stops a growing list, the depth limit stops a runaway recursion |
 | `//starlark/eval:loader_unit` | the module string of a `load` resolved as Buck2 resolves it: each form, and each refusal with Buck2's message |
 | `//starlark/eval:loads_unit` | `load`: the files the loader is asked for, and no other; a diamond evaluated once; loaded values frozen; private names, cycles, missing names, aliases; the step limit across a load; injected globals per type of file, and shadowing them |
 | `//starlark/eval:operators_unit` | arithmetic, sequences, `in`, indexes and slices, augmented assignment, and each operator's type error |
+| `//starlark/eval:partial_unit` | `partial`: the order of its arguments and the call's, a repeated name, its type, `repr`, equality and freezing |
 | `//starlark/eval:propagation_unit` | an error in each part of a statement or an expression stops it; a name that is nowhere refused wherever resolution reads one; an annotation with a part that is not a type |
+| `//starlark/eval:records_unit` | `record` and `field`: making a record, each argument error, field types and defaults checked, naming and identity, annotations, equality, hashing and `repr` |
 | `//starlark/eval:recursion_unit` | direct and mutual recursion |
 | `//starlark/eval:render_unit` | errors rendered with the file, line, column, source line and carets |
 | `//starlark/eval:scoping_unit` | globals, locals and builtins; `local variable referenced before assignment`; a name that is nowhere, with its suggestion |
 | `//starlark/eval:str_methods_unit` | every method of strings, with its parameters, its bounds and its errors |
 | `//starlark/eval:strings_unit` | `%` formatting, f-strings and `str.format`, with their errors |
+| `//starlark/eval:structs_unit` | structs: equality and hashing whatever the order of fields, ordering, `repr` of a struct inside itself, a missing field with its suggestion |
 | `//starlark/eval:unpack_unit` | `too few values to unpack`, `too many values to unpack`, `got int in sequence assignment` |
 | `//starlark/eval:writers_unit` | `repr` and `str` of every kind of value, every kind of type, an error message and a rendered error, each in a writer too short for it |
 

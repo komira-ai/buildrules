@@ -89,6 +89,9 @@ test "sequences join with + and repeat with *, from either side, and empty for a
     try kit.expectError("(1,) * ((1 << 28) + 1)", "excessive repeat (1 * 268435457 elements)");
     try kit.expectError("[1, 2] * ((1 << 27) + 1)", "excessive repeat (2 * 134217729 elements)");
     try kit.expectError("[1][0, 1]", "an index of two expressions is only a type");
+    try kit.expectError("int[1, 2]", "an index of two expressions is only a type");
+    try kit.expectError("len[1, 2]", "an index of two expressions is only a type");
+    try kit.expectError("dict[1, int]", "Type `1` is not a valid type annotation");
 }
 
 test "in and not in: items of sequences, keys of dicts and sets, substrings, ints of ranges" {
@@ -192,9 +195,9 @@ test "fields of structs and methods of values; a missing one names the type" {
         \\assert_eq(m(), "ABC")
         \\assert_eq(type(m), "function")
     );
-    try kit.expectError("struct(a = 1).b", "Object of type `struct` has no attribute `b`");
+    try kit.expectError("struct(a = 1).b", "Object of type `struct` has no attribute `b`, did you mean `a`?");
     try kit.expectError("(1).real", "Object of type `int` has no attribute `real`");
-    try kit.expectError("[].nope", "Object of type `list` has no attribute `nope`");
+    try kit.expectError("[].nope", "Object of type `list` has no attribute `nope`, did you mean `pop`?");
     try kit.expectError("s = struct(a = 1)\ns.a = 2", "cannot set field a of a value of type struct");
     try kit.expectError("s = struct(a = 1)\ns.a += 2", "cannot set field a of a value of type struct");
     try kit.expectError("x = [1]\nx.nope = 1", "cannot set field nope of a value of type list");
