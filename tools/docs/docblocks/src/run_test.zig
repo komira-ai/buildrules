@@ -4,6 +4,7 @@
 //! writes are real, in a scratch directory of the test. os_test.zig runs the same with the kernel and the fixture runner.
 
 const std = @import("std");
+const reader = @import("page.zig");
 const run = @import("run.zig");
 const results = @import("results.zig");
 const sandbox = @import("sandbox.zig");
@@ -13,6 +14,7 @@ const table = [_]run.Runner{
     .{ .lang = "fixture", .run = &.{"/r/fixture"}, .check = &.{ "/r/fixture", "--check" } },
     .{ .lang = "shell", .run = &.{"/r/shell"} },
     .{ .lang = "text" },
+    .{ .lang = "mojo", .run = &.{ "/r/mojo", "run", "-I", "." }, .check = &.{ "/r/mojo", "build", "-I", ".", "-o", "docblocks-check.out" }, .wrap = .mojo },
 };
 
 /// A spawn as the spawner saw it, its paths relative to the work directory.
@@ -26,7 +28,31 @@ const Spawner = struct {
     script: []const sandbox.Result = &.{},
     /// Done to the work directory before the spawn of that number (from 0) gives its result.
     hook: ?struct { at: usize, f: *const fn (std.fs.Dir) anyerror!void } = null,
+    /// Each spawn is a compile, as `compileError` does one, before the script gives its result.
+    compile: bool = false,
     spawned: std.ArrayList(Spawned) = .empty,
+
+    /// What a compiler says of the program at `path` (absolute), and of each module it imports (`from M import`, M.mojo in `dir`):
+    /// the first line holding `undefined_name`, as `<path>:<line>:<column>: error: ...`, or null.
+    fn compileError(s: *Spawner, path: []const u8, dir: []const u8) ?[]const u8 {
+        const text = std.fs.cwd().readFileAlloc(s.a, path, 1 << 20) catch @panic("the program is not there");
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        var n: usize = 0;
+        while (lines.next()) |line| {
+            n += 1;
+            if (std.mem.indexOf(u8, line, "undefined_name")) |k| {
+                return std.fmt.allocPrint(s.a, "{s}:{d}:{d}: error: use of unknown declaration 'undefined_name'\n", .{ path, n, k + 1 }) catch @panic("oom");
+            }
+            const tr = std.mem.trim(u8, line, " ");
+            if (std.mem.startsWith(u8, tr, "from ")) {
+                const m = tr[5 .. std.mem.indexOfAnyPos(u8, tr, 5, " .") orelse tr.len];
+                if (std.mem.eql(u8, m, "std")) continue;
+                const file = std.fmt.allocPrint(s.a, "{s}/{s}.mojo", .{ dir, m }) catch @panic("oom");
+                if (s.compileError(file, dir)) |e| return e;
+            }
+        }
+        return null;
+    }
 
     fn rel(s: *Spawner, p: []const u8) []const u8 {
         if (std.mem.startsWith(u8, p, s.work_path)) return p[s.work_path.len + 1 ..];
@@ -44,6 +70,9 @@ const Spawner = struct {
         try s.spawned.append(s.a, .{ .argv = argv, .dir = s.rel(spec.dir) });
         if (s.hook) |h| {
             if (h.at == n) h.f(s.work) catch @panic("the hook failed");
+        }
+        if (s.compile) {
+            if (s.compileError(spec.argv[spec.argv.len - 1], spec.dir)) |e| return .{ .class = .ran, .exit = 1, .stderr = e };
         }
         if (n < s.script.len) return s.script[n];
         return .{ .class = .ran, .exit = 0 };
@@ -78,6 +107,7 @@ const Options = struct {
     script: []const sandbox.Result = &.{},
     require: bool = false,
     hook: @FieldType(Spawner, "hook") = null,
+    compile: bool = false,
     /// Made in the work directory before the run.
     before: []const []const u8 = &.{},
     links: []const run.Link = &.{},
@@ -91,7 +121,7 @@ fn runPage(page: []const u8, o: Options) !*Ran {
     const a = r.arena.allocator();
     for (o.before) |d| try r.tmp.dir.makePath(d);
     const work_path = try r.tmp.dir.realpathAlloc(a, ".");
-    r.spawner = .{ .a = a, .work = r.tmp.dir, .work_path = work_path, .script = o.script, .hook = o.hook };
+    r.spawner = .{ .a = a, .work = r.tmp.dir, .work_path = work_path, .script = o.script, .hook = o.hook, .compile = o.compile };
     r.outcome = try run.run(a, r.spawner.of(), .{
         .page = "docs/p.md",
         .text = page,
@@ -404,6 +434,11 @@ test "every allocation failing is OutOfMemory, for every kind of row" {
         .{ .page = "# P\n\n```fixture file=f\nout\n```\n", .script = &.{.{ .class = .ran, .exit = 1, .stderr = "e" }} },
         // A link that cannot be made, so the outcome allocates why.
         .{ .page = "# P\n\n```fixture\nout\n```\n", .links = &twice_linked },
+        // Mojo: a module with a hidden line written to a group's file, a block of the group that fails, a no_run block.
+        .{
+            .page = "# P\n\n<!-- mojo-hidden x -->\n```mojo module group=g file=m.mojo\ndef f():\n```\n\n```mojo group=g\nf()\n```\n\n```mojo no_run\ny\n```\n",
+            .script = &.{ .{ .class = .ran, .exit = 1, .stdout = "o\n", .stderr = "e\n" }, .{ .class = .ran, .exit = 0 } },
+        },
     };
     for (cases) |c| {
         var n: usize = 0;
@@ -420,4 +455,96 @@ test "every allocation failing is OutOfMemory, for every kind of row" {
             if (run.run(failing.allocator(), spawner.of(), in)) |_| break else |e| try t.expectEqual(error.OutOfMemory, e);
         }
     }
+}
+
+// ---- Mojo ------------------------------------------------------------------------------------------------------------------------------
+
+/// The header of the program of the block at `line` of docs/p.md.
+fn header(comptime line: []const u8) []const u8 {
+    return "# Generated by docblocks from docs/p.md, the block at line " ++ line ++ ". Do not edit: line n is page line n.\n";
+}
+
+test "mojoRunner: the compiler runs a block, and builds it to a file in its directory to check it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const r = try run.mojoRunner(arena.allocator(), "/p/mojo");
+    try t.expectEqualStrings("mojo", r.lang);
+    const want_run = [_][]const u8{ "/p/mojo", "run", "-I", "." };
+    const want_check = [_][]const u8{ "/p/mojo", "build", "-I", ".", "-o", "docblocks-check.out" };
+    try t.expectEqual(want_run.len, r.run.?.len);
+    for (want_run, r.run.?) |w, g| try t.expectEqualStrings(w, g);
+    try t.expectEqual(want_check.len, r.check.?.len);
+    for (want_check, r.check.?) |w, g| try t.expectEqualStrings(w, g);
+    try t.expect(r.wrap == .mojo);
+    var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = 1 });
+    try t.expectError(error.OutOfMemory, run.mojoRunner(failing.allocator(), "/p/mojo"));
+}
+
+test "mojo_wrapper_wraps_in_main: the compiler runs the block's program, text/b<line>.mojo, each line on its page line in main" {
+    const r = try runPage("# P\n\n```mojo\nvar x = 1\nprint(x)\n```\n", .{});
+    defer done(r);
+    try expectSpawned(r, &.{.{ .argv = &.{ "/r/mojo", "run", "-I", ".", "text/b3.mojo" }, .dir = "dirs/b3" }});
+    try t.expectEqualStrings(comptime header("3") ++ "\ndef main() raises:\n    var x = 1\n    print(x)\n", try r.file("text/b3.mojo"));
+    try expectRow(.{ .line = 3, .lang = "mojo", .class = .ran, .exit = 0 }, r.report().rows[0]);
+}
+
+test "mojo_module_is_whole_program: the block's lines as they are, on their page lines, with no main around them" {
+    const r = try runPage("# P\n\n```mojo module\ndef main():\n    print(1)\n```\n", .{});
+    defer done(r);
+    try t.expectEqualStrings(comptime header("3") ++ "\n\ndef main():\n    print(1)\n", try r.file("text/b3.mojo"));
+    try expectRow(.{ .line = 3, .lang = "mojo", .class = .ran, .exit = 0 }, r.report().rows[0]);
+}
+
+test "hidden_lines_run_but_are_not_in_raw_twin_text_changes: the program holds them on their lines; the page and what it shows do not change" {
+    const text = "# P\n\n<!-- mojo-hidden\nfrom std.testing import assert_equal\n-->\n```mojo\nvar x = 1\n```\n<!-- mojo-hidden assert_equal(x, 1) -->\n";
+    var copy: [text.len]u8 = undefined;
+    @memcpy(&copy, text);
+    const r = try runPage(&copy, .{});
+    defer done(r);
+    try t.expectEqualStrings(comptime header("6") ++ "\ndef main() raises:\n    from std.testing import assert_equal\n\n\n    var x = 1\n\n    assert_equal(x, 1)\n", try r.file("text/b6.mojo"));
+    // The page is the bytes it was, its comments in it: the raw page shows them, and GitHub hides them.
+    try t.expectEqualStrings(text, &copy);
+    // The block the page shows is its own line alone.
+    const read = try reader.read(r.arena.allocator(), "docs/p.md", text, &.{.{ .name = "mojo", .runs = true, .no_run = true }});
+    try t.expectEqualStrings("var x = 1\n", try reader.text(r.arena.allocator(), read.blocks[0].body));
+}
+
+test "error_on_line_41_reports_page_line_41: the compiler's error on line 41 of the program is page line 41" {
+    const page_text = "# P\n\n" ++ "prose\n" ** 32 ++ "\n<!-- mojo-hidden\nfrom std.testing import assert_equal\n-->\n```mojo\nvar x = 1\n" ++
+        "assert_equal(undefined_name, x)\n```\n";
+    const r = try runPage(page_text, .{ .compile = true });
+    defer done(r);
+    try expectRow(.{ .line = 39, .lang = "mojo", .class = .ran, .exit = 1, .diff = "exit 1, expected 0\nstderr:\n" ++
+        "docs/p.md:41:18: error: use of unknown declaration 'undefined_name'\n" }, r.report().rows[0]);
+}
+
+test "mojo_no_run_compile_only: no_run builds the program and runs nothing; a compile error names its page line" {
+    const r = try runPage("# P\n\n```mojo no_run\nraise Error(\"never\")\n```\n", .{ .require = true });
+    defer done(r);
+    try expectSpawned(r, &.{.{ .argv = &.{ "/r/mojo", "build", "-I", ".", "-o", "docblocks-check.out", "text/b3.mojo" }, .dir = "dirs/b3" }});
+    try expectRow(.{ .line = 3, .lang = "mojo", .class = .ran, .exit = 0, .no_run = true }, r.report().rows[0]);
+    // Nothing ran, so the page of a run section is blocks-none.
+    try t.expectEqualStrings("blocks-none", r.report().refusals[0].code);
+    const bad = try runPage("# P\n\n```mojo no_run\nundefined_name\n```\n", .{ .compile = true });
+    defer done(bad);
+    try expectRow(.{ .line = 3, .lang = "mojo", .class = .ran, .exit = 1, .no_run = true, .diff = "exit 1, expected 0\nstderr:\n" ++
+        "docs/p.md:4:5: error: use of unknown declaration 'undefined_name'\n" }, bad.report().rows[0]);
+}
+
+test "two_blocks_one_group_share_a_file: a module written to a file of the group, imported by the next block, its errors at page lines" {
+    const head = "# P\n\n```mojo module group=g file=greet.mojo\ndef hello():\n";
+    const tail = "```\n\n```mojo group=g\nfrom greet import hello\nhello()\n```\n";
+    const r = try runPage(head ++ "    print(\"hi\")\n" ++ tail, .{ .compile = true });
+    defer done(r);
+    // The file is the module's program, not checked on its own; the block that imports it runs in the group's directory.
+    try t.expectEqualStrings(comptime header("3") ++ "\n\ndef hello():\n    print(\"hi\")\n", try r.file("dirs/g-g/greet.mojo"));
+    try expectSpawned(r, &.{.{ .argv = &.{ "/r/mojo", "run", "-I", ".", "text/b8.mojo" }, .dir = "dirs/g-g" }});
+    try t.expectEqualStrings(comptime header("8") ++ "\n" ** 6 ++ "def main() raises:\n    from greet import hello\n    hello()\n", try r.file("text/b8.mojo"));
+    try expectRow(.{ .line = 3, .lang = "mojo", .class = .written, .file = "greet.mojo" }, r.report().rows[0]);
+    try expectRow(.{ .line = 8, .lang = "mojo", .class = .ran, .exit = 0 }, r.report().rows[1]);
+    // An error in the file names the page line of the module's block.
+    const bad = try runPage(head ++ "    print(undefined_name)\n" ++ tail, .{ .compile = true });
+    defer done(bad);
+    try expectRow(.{ .line = 8, .lang = "mojo", .class = .ran, .exit = 1, .diff = "exit 1, expected 0\nstderr:\n" ++
+        "docs/p.md:5:11: error: use of unknown declaration 'undefined_name'\n" }, bad.report().rows[1]);
 }

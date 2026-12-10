@@ -8,7 +8,7 @@
 //!         or the name of a binding, given twice is bad usage. --docs and each --page are relative paths of the tree. A run that exits 2
 //!         before the report is written (bad usage, a file it cannot read) writes and removes nothing.
 //!     docblocks run --docs <docs.toml> --page <file> --work <dir> --report <file> [--runner <lang>=<program>...] [--sh <program>]
-//!                   [--python <program>] [--tool <name>=<program>...]
+//!                   [--python <program>] [--mojo <program>] [--tool <name>=<program>...]
 //!         Runs the blocks of one page (run.zig) in fresh directories under <dir> (made when missing; the bin, lang, text and dirs it
 //!         makes must not be there yet), writes
 //!         the report (results.zig) to --report and prints the rows that failed and the refusals. The time limit of each run is
@@ -16,10 +16,12 @@
 //!         `blocks = "run"` lists it. A refusal of docs.toml is the report's refusals, and nothing runs. The runner table holds `text`,
 //!         `message` and `diagram`, which are only shown, a language for each --runner: its blocks run as `<program> <file of the
 //!         block's text>` in the block's directory, and cannot be checked without running (`no_run`), and the language runner
-//!         (langs.zig) of each of --sh and --python, with that program as its interpreter. Each --tool is linked as `bin/<name>`, and
-//!         `bin` is the PATH of every block, so a block finds the tools bound and no other. --docs and --page are relative paths of the
-//!         tree; a --runner language given twice, one of the three that are only shown, or one whose language runner's flag is given
-//!         too, a --tool name given twice or that is not a file name (langs.toolNameOk), is bad usage.
+//!         (langs.zig) of each of --sh and --python, with that program as its interpreter. --mojo is Mojo's: the compiler of the
+//!         repository that runs docblocks (its pinned Mojo), which runs each ```mojo block as a program (run.mojoRunner, mojo.zig).
+//!         Each --tool is linked as `bin/<name>`, and `bin` is the PATH of every block, so a block finds the tools bound and no other.
+//!         --docs and --page are relative paths of the tree; a --runner language given twice, one of the three that are only shown,
+//!         `mojo` (which is --mojo's), or one whose language runner's flag is given too, --sh, --python or --mojo given twice, a --tool
+//!         name given twice or that is not a file name (langs.toolNameOk), is bad usage.
 //!     docblocks examples --docs <docs.toml> --report <file> [--file <file>...] [--listed <file>...]
 //!         Holds the files under the roots of `[examples]` in docs.toml to the files the doc_examples targets list (examples.zig): each
 //!         --file under a root that is not a --listed is example-untested. Writes the report to --report and prints its lines; no marker
@@ -43,7 +45,7 @@
 //!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, but for the flags that take
 //! a list: --page and --bind of manifest, --file and --listed of examples, --page and --example-root of links and --runner and --tool
-//! of run may be left out, --src of digest is required, and each may be given again; --sh and --python of run may be left out; any
+//! of run may be left out, --src of digest is required, and each may be given again; --sh, --python and --mojo of run may be left out; any
 //! other flag is refused.
 //! Everything goes to stdout.
 //! Exit status: 0 when the report holds no refusal (and, for run, no row that failed); 1 when it holds one (or, for run, a row failed);
@@ -73,7 +75,7 @@ pub const Outcome = struct { code: u8, stdout: []const u8 };
 
 const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
     "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]\n" ++
-    "                     [--tool NAME=PROGRAM...]\n" ++
+    "                     [--mojo PROGRAM] [--tool NAME=PROGRAM...]\n" ++
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links --docs FILE --report FILE [--page FILE...] [--example-root DIR...]\n" ++
@@ -322,6 +324,8 @@ const RunArgs = struct {
     interpreters: [langs.table.len]?[]const u8,
     /// The --tool flags as given: `<name>=<program>`, sorted by name.
     tools: []const [2][]const u8,
+    /// The Mojo compiler, as given.
+    mojo: ?[]const u8 = null,
 };
 
 const RunFlags = union(enum) { args: RunArgs, refused: Outcome };
@@ -353,11 +357,11 @@ fn langFlags() [langs.table.len][]const u8 {
     return out;
 }
 
-/// The flags of `run` given at most once: the required ones, then the language runners', which may be left out.
-const run_once = run_required ++ langFlags();
+/// The flags of `run` given at most once: the required ones, then the language runners' and --mojo, which may be left out.
+const run_once = run_required ++ langFlags() ++ [_][]const u8{"--mojo"};
 
-/// The flags of `run`: --docs, --page, --work and --report once each, --sh and --python at most once, --runner and --tool any number
-/// of times with one value or more.
+/// The flags of `run`: --docs, --page, --work and --report once each, --sh, --python and --mojo at most once, --runner and --tool any
+/// number of times with one value or more.
 fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags {
     var got: [run_once.len]?[]const u8 = .{null} ** run_once.len;
     var runners: std.ArrayList([2][]const u8) = .empty;
@@ -388,6 +392,7 @@ fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags
                     for (shown) |l| {
                         if (std.mem.eql(u8, l, key)) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s}: `{s}` is only shown", .{ v, key }));
                     }
+                    if (std.mem.eql(u8, key, "mojo")) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s}: `mojo` is run by --mojo", .{v}));
                 } else if (!langs.toolNameOk(key)) {
                     return runRefused(alloc, std.fmt.allocPrint(alloc, "--tool {s}: `{s}` is not a tool name: 1 to {d} letters, digits, " ++
                         "`_`, `-`, `.` and `+`, not starting with `.` or `-`", .{ v, key, langs.max_tool_name }));
@@ -411,7 +416,7 @@ fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags
     }
     if (repeatedKey(runners.items)) |l| return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s} given twice", .{l}));
     if (repeatedKey(tools.items)) |n| return runRefused(alloc, std.fmt.allocPrint(alloc, "--tool {s} given twice", .{n}));
-    const interpreters = got[run_required.len..].*;
+    const interpreters = got[run_required.len..][0..langs.table.len].*;
     for (runners.items) |r| {
         const k = langs.byName(r[0]) orelse continue;
         if (interpreters[k] != null) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s} and {s} both bind `{s}`", .{ r[0], langs.table[k].flag, r[0] }));
@@ -424,6 +429,7 @@ fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags
         .runners = runners.items,
         .interpreters = interpreters,
         .tools = tools.items,
+        .mojo = got[run_once.len - 1],
     } };
 }
 
@@ -480,7 +486,7 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: Ho
     const work_path = if (std.fs.path.isAbsolute(args.work)) args.work else try std.fs.path.join(alloc, &.{ host.cwd, args.work });
     var bound: usize = 0;
     for (args.interpreters) |p| bound += @intFromBool(p != null);
-    const table = try alloc.alloc(runner.Runner, shown.len + args.runners.len + bound);
+    const table = try alloc.alloc(runner.Runner, shown.len + args.runners.len + bound + @intFromBool(args.mojo != null));
     const links = try alloc.alloc(runner.Link, bound + args.tools.len);
     for (shown, table[0..shown.len]) |l, *row| row.* = .{ .lang = l };
     for (args.runners, table[shown.len..][0..args.runners.len]) |r, *row| {
@@ -496,6 +502,7 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: Ho
     for (args.tools, links[bound..]) |tl, *link| {
         link.* = .{ .path = try std.fs.path.join(alloc, &.{ "bin", tl[0] }), .target = try absolute(alloc, host.cwd, tl[1]) };
     }
+    if (args.mojo) |compiler| table[table.len - 1] = try runner.mojoRunner(alloc, try absolute(alloc, host.cwd, compiler));
     const outcome = try runner.run(alloc, host.spawner, .{
         .page = args.page,
         .text = text,

@@ -1,0 +1,2 @@
+hidden-marker.md:3:hidden-marker: `<!-- mojo_hidden`: the hidden-lines marker is exactly `<!-- mojo-hidden`
+hidden-marker.md:9:hidden-marker: a `<!-- mojo` comment inside the HTML comment opened on line 8 is part of it and runs nowhere; close that comment with `-->` first
