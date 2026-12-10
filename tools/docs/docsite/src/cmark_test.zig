@@ -109,3 +109,41 @@ test "a raw HTML block made by hand renders its literal, where it is put" {
     defer mem.free(@ptrCast(got));
     try t.expectEqualStrings("<hr id=\"x\">\n<p>a</p>\n", std.mem.span(got));
 }
+
+test "a link's destination and line, its new destination rendered, and a heading's level" {
+    // The link is on line 3 of its paragraph, which starts on line 3 of the page; the line is the link's own (where its `](` is), and the
+    // destination is given with its entity decoded.
+    const mem = cmark.cmark_get_default_mem_allocator();
+    const parser = cmark.cmark_parser_new(cmark.OPT_UNSAFE);
+    defer cmark.cmark_parser_free(parser);
+    const page = "## h\n\none\ntwo\n[x](a&amp;b.md) and ![i](p.png)\n";
+    cmark.cmark_parser_feed(parser, page.ptr, page.len);
+    const doc = cmark.cmark_parser_finish(parser);
+    defer cmark.cmark_node_free(doc);
+    const iter = cmark.cmark_iter_new(doc);
+    defer cmark.cmark_iter_free(iter);
+    var seen: usize = 0;
+    while (true) {
+        const event = cmark.cmark_iter_next(iter);
+        if (event == cmark.EVENT_DONE) break;
+        if (event != cmark.EVENT_ENTER) continue;
+        const node = cmark.cmark_iter_get_node(iter);
+        const kind = cmark.cmark_node_get_type(node);
+        if (kind == cmark.NODE_HEADING) {
+            try t.expectEqual(@as(c_int, 2), cmark.cmark_node_get_heading_level(node));
+        } else if (kind == cmark.NODE_LINK) {
+            seen += 1;
+            try t.expectEqualStrings("a&b.md", std.mem.span(cmark.cmark_node_get_url(node)));
+            try t.expectEqual(@as(c_int, 5), cmark.cmark_node_get_start_line(node));
+            try t.expectEqual(@as(c_int, 1), cmark.cmark_node_set_url(node, "/a b/"));
+        } else if (kind == cmark.NODE_IMAGE) {
+            seen += 1;
+            try t.expectEqualStrings("p.png", std.mem.span(cmark.cmark_node_get_url(node)));
+            try t.expectEqual(@as(c_int, 0), cmark.cmark_node_get_heading_level(node));
+        }
+    }
+    try t.expectEqual(@as(usize, 2), seen);
+    const got = cmark.cmark_render_html(doc, cmark.OPT_UNSAFE, null);
+    defer mem.free(@ptrCast(got));
+    try t.expectEqualStrings("<h2>h</h2>\n<p>one\ntwo\n<a href=\"/a%20b/\">x</a> and <img src=\"p.png\" alt=\"i\" /></p>\n", std.mem.span(got));
+}

@@ -12,6 +12,7 @@
 const std = @import("std");
 const P = @import("pg_prefix.zig");
 const fx = @import("conda_fixture.zig");
+const outside_scratch = @import("outside_scratch");
 const t = std.testing;
 const Ent = fx.Ent;
 
@@ -21,8 +22,10 @@ const Case = struct {
     arena: std.heap.ArenaAllocator,
     tmp: t.TmpDir,
 
-    fn init() Case {
-        return .{ .arena = std.heap.ArenaAllocator.init(t.allocator), .tmp = t.tmpDir(.{ .iterate = true }) };
+    /// The scratch directory is outside the checkout (tools/testkit/README.md): a case writes links, `a/b` to `..` among them, and buck2's file watcher
+    /// fails the next command on a link loop below the root, `.zig-cache` included, even after the directory is gone.
+    fn init() !Case {
+        return .{ .arena = std.heap.ArenaAllocator.init(t.allocator), .tmp = try outside_scratch.tmpDir() };
     }
     fn deinit(c: *Case) void {
         c.tmp.cleanup();
@@ -65,8 +68,18 @@ const Case = struct {
 const base = [_][]const u8{ "--out", "out", "--postgres", "pg.conda" };
 const two = base ++ [_][]const u8{"other.conda"};
 
+test "the cases' scratch directory is outside the working directory, which a build runs in the checkout" {
+    var c = try Case.init();
+    defer c.deinit();
+    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const cwd = try std.fs.cwd().realpath(".", &cwd_buf);
+    const dir = try c.tmp.dir.realpath(".", &dir_buf);
+    try t.expect(!std.mem.startsWith(u8, dir, cwd));
+}
+
 test "unpacks every package into one tree: modes, links, directories, tidied names; drops what a server never reads" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     try c.pkg("pg.conda", &.{
         .{ .name = "./", .flag = '5' },
@@ -123,7 +136,7 @@ test "unpacks every package into one tree: modes, links, directories, tidied nam
 }
 
 test "a path two packages hold is kept once when they agree, and refused naming both when they differ in bytes, in kind, or in a link's target" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     try c.pkg("pg.conda", &.{ .{ .name = "etc/x", .body = "ONE" }, .{ .name = "lib/l", .flag = '2', .link = "a" }, .{ .name = "d/", .flag = '5' }, .{ .name = "e", .body = "E" } });
     try c.pkg("other.conda", &.{.{ .name = "etc/x", .body = "TWO" }});
@@ -140,7 +153,7 @@ test "a path two packages hold is kept once when they agree, and refused naming 
 }
 
 test "a member that is not a plain relative path, a link out of the tree, a hard link, an oversized member: refused naming it, nothing left" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     try c.pkg("pg.conda", &.{.{ .name = "/etc/passwd", .body = "x" }});
     try c.expectRefused(&base, "pg_prefix: pg.conda: member /etc/passwd is not a relative path without .. components\n");
@@ -166,7 +179,7 @@ test "a member that is not a plain relative path, a link out of the tree, a hard
 }
 
 test "a package that is not readable, a zip with no payload, a corrupt archive, a body cut short: refused naming the package" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     try c.expectRefused(&base, "pg_prefix: cannot read pg.conda: FileNotFound\n");
     try c.put("pg.conda", "not a zip");
@@ -198,7 +211,7 @@ test "a package that is not readable, a zip with no payload, a corrupt archive, 
 }
 
 test "the info/paths.json of the postgres package: missing, not a file, too large, absolute, wrong in content: each refused naming the package" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     const files = [_]Ent{.{ .name = "bin/postgres", .body = "x" }};
     try c.put("pg.conda", try fx.conda(c.a(), &files, &.{.{ .name = "info/index.json", .body = "{}" }}));
@@ -225,7 +238,7 @@ test "the info/paths.json of the postgres package: missing, not a file, too larg
 }
 
 test "the output directory: an empty one is used, one with anything in it or that is a file is refused and left alone, one that cannot be made is refused" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     try c.pkg("pg.conda", &.{.{ .name = "bin/postgres", .body = "x" }});
     try c.tmp.dir.makePath("out/deep");
@@ -251,7 +264,7 @@ test "the output directory: an empty one is used, one with anything in it or tha
 }
 
 test "a path that cannot be written is refused naming the package and the path: a file under a file, a file that is a directory, a link that is there" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     try c.pkg("pg.conda", &.{ .{ .name = "a", .body = "x" }, .{ .name = "a/b", .body = "y" } });
     try c.expectRefused(&base, "pg_prefix: pg.conda: cannot write a/b: NotDir\n");
@@ -264,7 +277,7 @@ test "a path that cannot be written is refused naming the package and the path: 
 }
 
 test "the command line: a missing or repeated option, an unknown one, a missing value are exit 2 with the usage line, and nothing is made" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     const usage = "pg_prefix: usage: pg_prefix --out DIR --postgres POSTGRESQL.conda [OTHER.conda]...\n";
     const bad = [_][]const []const u8{
@@ -285,7 +298,7 @@ test "the command line: a missing or repeated option, an unknown one, a missing 
 }
 
 test "messages go nowhere when stderr is closed, and the status is still right" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     var shut: [0]u8 = undefined;
     var closed = std.Io.Writer.fixed(&shut);
@@ -316,7 +329,7 @@ fn sweep(c: *Case, args: []const []const u8, want_lib: []const u8, want_body: []
 }
 
 test "every allocation failing in turn is out of memory and exit 1, and no tree is left, with one package and with two" {
-    var c = Case.init();
+    var c = try Case.init();
     defer c.deinit();
     try c.pkg("pg.conda", &.{ .{ .name = "bin/postgres", .body = "POSTGRES", .mode = 0o755 }, .{ .name = "lib/l", .flag = '2', .link = "m" }, .{ .name = "include/h", .body = "H" }, .{ .name = "d/", .flag = '5' } });
     try c.pkg("other.conda", &.{ .{ .name = "lib/m", .body = "M" }, .{ .name = "bin/postgres", .body = "POSTGRES", .mode = 0o755 } });
