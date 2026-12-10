@@ -17,8 +17,9 @@
 //! (`--allow-writes`). `tools/list` returns them all in the catalog's order, with no cursor; a request that sends a cursor is -32602,
 //! since this server never hands one out. `tools/call` of a name the catalog does not hold (a hidden method is not in it) is -32602
 //! `Unknown tool: <name>`, the tools pages' example; of a write tool without writes allowed, -32602 too. Arguments that do not fit the
-//! tool's input schema (args.zig) are a tool result with `isError: true`; arguments that fit go to the runner (`Runner`), whose reply is
-//! the tool result. Any other method is -32601.
+//! tool's input schema (args.zig) are a tool result with `isError: true`; arguments that fit are a `Call` the stdio loop hands to the
+//! runner (`Runner`, cli.zig and calls.zig), whose reply becomes the tool result (`callResult`). A `notifications/cancelled` whose
+//! `requestId` is an id gives that id to the loop, which stops the call and writes nothing for it. Any other method is -32601.
 //!
 //! The server never writes a request or a notification: no `ping` of its own, no sampling, elicitation, roots, logging or progress,
 //! and it declares only the `tools` capability (no resources, prompts, tasks or list-changed notifications).
@@ -41,18 +42,26 @@ pub const meta_protocol_version = "io.modelcontextprotocol/protocolVersion";
 pub const meta_client_capabilities = "io.modelcontextprotocol/clientCapabilities";
 pub const meta_server_info = "io.modelcontextprotocol/serverInfo";
 
-/// What a call returned: the text of its one content item, its structured content when it has one, and whether it failed.
-pub const Reply = struct { text: []const u8, structured: ?Value = null, is_error: bool = false };
+/// What a call returned: the text of its one content item, its structured content when it has one, whether it failed, and whether
+/// the command said the call may have taken effect without confirming it (`"unconfirmed": true` in the result).
+pub const Reply = struct { text: []const u8, structured: ?Value = null, is_error: bool = false, unconfirmed: bool = false };
 
-/// What runs a call whose arguments fit: `call` gets the tool and the arguments (a JSON object) and returns the call's reply.
+/// Set once to ask a running call to stop: the runner then ends what it started, and its reply is never written.
+pub const Stop = std.atomic.Value(bool);
+
+/// What runs a call whose arguments fit: `call` gets the tool, the arguments (a JSON object) and the call's stop flag, and returns the
+/// call's reply. It is called from the threads of calls.zig, several at once, so it keeps no state of its own between calls.
 pub const Runner = struct {
     ptr: *anyopaque,
-    callFn: *const fn (ptr: *anyopaque, a: Allocator, tool: *const catalog.Tool, arguments: Value) Allocator.Error!Reply,
+    callFn: *const fn (ptr: *anyopaque, a: Allocator, tool: *const catalog.Tool, arguments: Value, stop: *const Stop) Allocator.Error!Reply,
 
-    pub fn call(self: Runner, a: Allocator, tool: *const catalog.Tool, arguments: Value) Allocator.Error!Reply {
-        return self.callFn(self.ptr, a, tool, arguments);
+    pub fn call(self: Runner, a: Allocator, tool: *const catalog.Tool, arguments: Value, stop: *const Stop) Allocator.Error!Reply {
+        return self.callFn(self.ptr, a, tool, arguments, stop);
     }
 };
+
+/// A `tools/call` whose arguments fit, for the runner: the request's id, the tool, the arguments, and the era its result is written in.
+pub const Call = struct { id: Value, tool: *const catalog.Tool, arguments: Value, modern: bool };
 
 pub const Config = struct {
     /// Whether write tools are listed and called (`--allow-writes`).
@@ -61,8 +70,9 @@ pub const Config = struct {
     version: []const u8,
 };
 
-/// What one line gives: the reply line to write to stdout (no newline), and a line to log to stderr; either may be null.
-pub const Answer = struct { reply: ?[]const u8 = null, log: ?[]const u8 = null };
+/// What one line gives: the reply line to write to stdout (no newline), a line to log to stderr, a call to run (its reply is written
+/// when it ends), and the id of a call to stop (`notifications/cancelled`); each may be null.
+pub const Answer = struct { reply: ?[]const u8 = null, log: ?[]const u8 = null, call: ?Call = null, cancel: ?Value = null };
 
 pub const Server = struct {
     cat: catalog.Catalog,
@@ -84,41 +94,60 @@ pub const Server = struct {
             .invalid => |e| return .{ .reply = try rpc.errorLine(a, e.id, e.code, e.message, null) },
             .response => return .{ .log = "protomcp: a response, passed over: protomcp sends no requests" },
             .notification => |n| {
-                if (std.mem.eql(u8, n.method, "notifications/initialized") or std.mem.eql(u8, n.method, "notifications/cancelled")) return .{};
+                if (std.mem.eql(u8, n.method, "notifications/initialized")) return .{};
+                if (std.mem.eql(u8, n.method, "notifications/cancelled")) return cancelled(n.params);
                 return .{ .log = try std.fmt.allocPrint(a, "protomcp: the notification {s}, passed over", .{n.method}) };
             },
-            .request => |r| return .{ .reply = try self.request(a, r) },
+            .request => |r| return self.request(a, r),
         }
     }
 
-    fn request(self: *Server, a: Allocator, r: rpc.Request) Allocator.Error![]const u8 {
+    fn request(self: *Server, a: Allocator, r: rpc.Request) Allocator.Error!Answer {
         const params: ?std.json.ObjectMap = if (r.params) |p| switch (p) {
             .object => |o| o,
-            else => return rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: params is not an object", null),
+            else => return .{ .reply = try rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: params is not an object", null) },
         } else null;
-        const meta = if (params) |p| p.get("_meta") else null;
-        if (meta) |m| if (m == .object) if (m.object.get(meta_protocol_version)) |version| {
-            return self.modern(a, r, params.?, m.object, version);
-        };
-        if (std.mem.eql(u8, r.method, "initialize")) return self.initialize(a, r, params);
-        if (self.legacy == null and !std.mem.eql(u8, r.method, "ping")) {
-            return rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: no _meta " ++ meta_protocol_version ++ ", and no initialize before this request", null);
+        if (std.mem.eql(u8, r.method, "tools/call")) {
+            const meta = modernMeta(params);
+            const refused = if (meta) |m|
+                try self.modernError(a, r, m)
+            else if (self.legacy == null)
+                try rpc.errorLine(a, r.id, rpc.invalid_params, no_era, null)
+            else
+                null;
+            if (refused) |line| return .{ .reply = line };
+            return self.call(a, r.id, params, meta != null);
         }
+        return .{ .reply = try self.other(a, r, params) };
+    }
+
+    /// The answer to every request but `tools/call`.
+    fn other(self: *Server, a: Allocator, r: rpc.Request, params: ?std.json.ObjectMap) Allocator.Error![]const u8 {
+        if (modernMeta(params)) |meta| return self.modern(a, r, params.?, meta);
+        if (std.mem.eql(u8, r.method, "initialize")) return self.initialize(a, r, params);
+        if (self.legacy == null and !std.mem.eql(u8, r.method, "ping")) return rpc.errorLine(a, r.id, rpc.invalid_params, no_era, null);
         if (std.mem.eql(u8, r.method, "ping")) return rpc.resultLine(a, r.id, rpc.emptyObject(a));
         if (std.mem.eql(u8, r.method, "tools/list")) return self.list(a, r.id, params, false);
-        if (std.mem.eql(u8, r.method, "tools/call")) return self.call(a, r.id, params, false);
         return methodNotFound(a, r);
     }
 
-    fn modern(self: *Server, a: Allocator, r: rpc.Request, params: std.json.ObjectMap, meta: std.json.ObjectMap, version: Value) Allocator.Error![]const u8 {
-        if (version != .string) return rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_protocol_version ++ " is not a string", null);
+    /// The error line of a modern request whose `_meta` this server does not serve: a version that is not a string or not `modern_revision`,
+    /// or client capabilities missing or not an object; null when it serves it.
+    fn modernError(_: *Server, a: Allocator, r: rpc.Request, meta: Meta) Allocator.Error!?[]const u8 {
+        const version = meta.version;
+        if (version != .string) return try rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_protocol_version ++ " is not a string", null);
         if (!std.mem.eql(u8, version.string, modern_revision)) {
             const data = try rpc.object(a, &.{ .{ "supported", try revisions(a) }, .{ "requested", version } });
-            return rpc.errorLine(a, r.id, rpc.unsupported_protocol_version, "Unsupported protocol version", data);
+            return try rpc.errorLine(a, r.id, rpc.unsupported_protocol_version, "Unsupported protocol version", data);
         }
-        const caps = meta.get(meta_client_capabilities) orelse
-            return rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_client_capabilities ++ " is required", null);
-        if (caps != .object) return rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_client_capabilities ++ " is not an object", null);
+        const caps = meta.object.get(meta_client_capabilities) orelse
+            return try rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_client_capabilities ++ " is required", null);
+        if (caps != .object) return try rpc.errorLine(a, r.id, rpc.invalid_params, "Invalid params: _meta " ++ meta_client_capabilities ++ " is not an object", null);
+        return null;
+    }
+
+    fn modern(self: *Server, a: Allocator, r: rpc.Request, params: std.json.ObjectMap, meta: Meta) Allocator.Error![]const u8 {
+        if (try self.modernError(a, r, meta)) |line| return line;
         if (std.mem.eql(u8, r.method, "server/discover")) {
             return rpc.resultLine(a, r.id, try rpc.object(a, &.{
                 .{ "resultType", .{ .string = "complete" } },
@@ -128,7 +157,6 @@ pub const Server = struct {
             }));
         }
         if (std.mem.eql(u8, r.method, "tools/list")) return self.list(a, r.id, params, true);
-        if (std.mem.eql(u8, r.method, "tools/call")) return self.call(a, r.id, params, true);
         return methodNotFound(a, r);
     }
 
@@ -179,35 +207,60 @@ pub const Server = struct {
         return rpc.resultLine(a, id, result);
     }
 
-    fn call(self: *Server, a: Allocator, id: Value, params: ?std.json.ObjectMap, is_modern: bool) Allocator.Error![]const u8 {
+    fn call(self: *Server, a: Allocator, id: Value, params: ?std.json.ObjectMap, is_modern: bool) Allocator.Error!Answer {
         const name = if (params) |p| p.get("name") else null;
-        if (name == null or name.? != .string) return rpc.errorLine(a, id, rpc.invalid_params, "Invalid params: name is not a string", null);
+        if (name == null or name.? != .string) return .{ .reply = try rpc.errorLine(a, id, rpc.invalid_params, "Invalid params: name is not a string", null) };
         const tool = self.cat.find(name.?.string) orelse
-            return rpc.errorLine(a, id, rpc.invalid_params, try std.fmt.allocPrint(a, "Unknown tool: {s}", .{name.?.string}), null);
+            return .{ .reply = try rpc.errorLine(a, id, rpc.invalid_params, try std.fmt.allocPrint(a, "Unknown tool: {s}", .{name.?.string}), null) };
         if (!self.serves(tool)) {
-            return rpc.errorLine(a, id, rpc.invalid_params, try std.fmt.allocPrint(a, "Tool {s} changes state, and this server was started without --allow-writes", .{tool.name}), null);
+            return .{ .reply = try rpc.errorLine(a, id, rpc.invalid_params, try std.fmt.allocPrint(a, "Tool {s} changes state, and this server was started without --allow-writes", .{tool.name}), null) };
         }
         const arguments = params.?.get("arguments") orelse rpc.emptyObject(a);
-        if (arguments != .object) return rpc.errorLine(a, id, rpc.invalid_params, "Invalid params: arguments is not an object", null);
-        const reply = if (try args.check(a, tool.input_schema, arguments)) |why|
-            Reply{ .text = why, .is_error = true }
-        else
-            try self.runner.call(a, tool, arguments);
-        const text = try rpc.object(a, &.{ .{ "type", .{ .string = "text" } }, .{ "text", .{ .string = reply.text } } });
-        var entries: [4]rpc.Entry = undefined;
-        var n: usize = 0;
-        for ([_]?rpc.Entry{
-            if (is_modern) complete else null,
-            .{ "content", try rpc.array(a, &.{text}) },
-            if (reply.structured) |s| .{ "structuredContent", s } else null,
-            .{ "isError", .{ .bool = reply.is_error } },
-        }) |entry| if (entry) |e| {
-            entries[n] = e;
-            n += 1;
-        };
-        return rpc.resultLine(a, id, try rpc.object(a, entries[0..n]));
+        if (arguments != .object) return .{ .reply = try rpc.errorLine(a, id, rpc.invalid_params, "Invalid params: arguments is not an object", null) };
+        if (try args.check(a, tool.input_schema, arguments)) |why| return .{ .reply = try callResult(a, id, is_modern, .{ .text = why, .is_error = true }) };
+        return .{ .call = .{ .id = id, .tool = tool, .arguments = arguments, .modern = is_modern } };
     }
 };
+
+/// The result line of a `tools/call` whose reply is `reply`: `content` of one text item, `structuredContent` when the reply has one,
+/// `isError`, and `"unconfirmed": true` when the reply is unconfirmed; a modern result starts with `"resultType": "complete"`.
+pub fn callResult(a: Allocator, id: Value, is_modern: bool, reply: Reply) Allocator.Error![]const u8 {
+    const text = try rpc.object(a, &.{ .{ "type", .{ .string = "text" } }, .{ "text", .{ .string = reply.text } } });
+    var entries: [5]rpc.Entry = undefined;
+    var n: usize = 0;
+    for ([_]?rpc.Entry{
+        if (is_modern) complete else null,
+        .{ "content", try rpc.array(a, &.{text}) },
+        if (reply.structured) |s| .{ "structuredContent", s } else null,
+        .{ "isError", .{ .bool = reply.is_error } },
+        if (reply.unconfirmed) .{ "unconfirmed", .{ .bool = true } } else null,
+    }) |entry| if (entry) |e| {
+        entries[n] = e;
+        n += 1;
+    };
+    return rpc.resultLine(a, id, try rpc.object(a, entries[0..n]));
+}
+
+/// The answer to `notifications/cancelled`: its `requestId` to stop when it is an id (a string or an integer), else nothing.
+fn cancelled(params: ?Value) Answer {
+    const p = params orelse return .{};
+    if (p != .object) return .{};
+    const id = p.object.get("requestId") orelse return .{};
+    return if (rpc.validId(id)) .{ .cancel = id } else .{};
+}
+
+/// The `_meta` of a modern request and the value of its protocol version key.
+const Meta = struct { object: std.json.ObjectMap, version: Value };
+
+/// The `_meta` of `params` when it holds the modern era's protocol version key (whatever its value), which makes the request modern.
+fn modernMeta(params: ?std.json.ObjectMap) ?Meta {
+    const meta = (if (params) |p| p.get("_meta") else null) orelse return null;
+    if (meta != .object) return null;
+    const version = meta.object.get(meta_protocol_version) orelse return null;
+    return .{ .object = meta.object, .version = version };
+}
+
+const no_era = "Invalid params: no _meta " ++ meta_protocol_version ++ ", and no initialize before this request";
 
 /// The answer to a line longer than the `limit` bytes the reader holds: -32600 with no id (the id was not read), and a log line.
 pub fn tooLong(a: Allocator, limit: usize) Allocator.Error!Answer {

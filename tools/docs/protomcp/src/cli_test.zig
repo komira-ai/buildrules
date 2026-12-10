@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! cli.zig: each refusal of the flag grammar and its line, the settings a full command line gives, the exit status and stderr of each
-//! outcome of `run` (bad usage, a catalog that cannot be read, a refused catalog, a session to the end of stdin, with and without
-//! --allow-writes), the answer of this version's runner, a line over the reader's buffer, and stdin or stdout failing. Each test works in
-//! a directory of its own (std.testing.tmpDir).
+//! outcome of `run` (bad usage, a catalog that cannot be read, a refused catalog, a `--call` that is no program, a session to the end of
+//! stdin, with and without --allow-writes), a call run through fake_child with the settings of the command line, a call, a cancel and a
+//! ping served under every allocation failure, a line over the reader's buffer, and stdin or stdout failing. Each test works in a directory of its own (std.testing.tmpDir).
 
 const std = @import("std");
 const cli = @import("cli.zig");
+const server = @import("server.zig");
 const K = @import("kit_test.zig");
 const t = std.testing;
 
@@ -96,12 +97,21 @@ test "cli: the settings of a full command line, in either flag form; the default
 
 const Ran = struct { code: u8, stdout: []const u8, stderr: []const u8 };
 
-/// `run` in `dir` with `argv` and `input` on stdin.
+/// The environment of the runs below: a HOME, and a PATH of the working directory alone (where `hk`, an empty executable file, is made
+/// by the tests that start serving).
+const env: cli.Env = .{ .home = "the-home", .path = "." };
+
+/// Makes `hk` in `dir`: an empty file anyone may execute, which `--call hk` finds in the PATH of `env` (no call runs it).
+fn makeHk(dir: std.fs.Dir) !void {
+    try dir.writeFile(.{ .sub_path = "hk", .data = "", .flags = .{ .mode = 0o755 } });
+}
+
+/// `run` in `dir` with `argv` and `input` on stdin; then again under every allocation failure (no call runs a command in these).
 fn runIn(a: std.mem.Allocator, dir: std.fs.Dir, argv: []const []const u8, input: []const u8) !Ran {
     var in = std.Io.Reader.fixed(input);
     var out = std.Io.Writer.Allocating.init(a);
     var log = std.Io.Writer.Allocating.init(a);
-    const code = try cli.run(a, dir, argv, "0.0-dev", &in, &out.writer, &log.writer);
+    const code = try cli.run(t.allocator, dir, argv, env, "0.0-dev", &in, &out.writer, &log.writer);
     try K.everyAllocationFails(runOnly, .{ dir, argv, input });
     return .{ .code = code, .stdout = out.written(), .stderr = log.written() };
 }
@@ -114,7 +124,7 @@ fn runOnly(a: std.mem.Allocator, dir: std.fs.Dir, argv: []const []const u8, inpu
     defer out.deinit();
     var log = std.Io.Writer.Allocating.init(t.allocator);
     defer log.deinit();
-    _ = try cli.run(a, dir, argv, "0.0-dev", &in, &out.writer, &log.writer);
+    _ = try cli.run(a, dir, argv, env, "0.0-dev", &in, &out.writer, &log.writer);
 }
 
 /// A writer that holds what fits in `buffer` and fails when it has to pass anything on: a write past the buffer, or a flush of what
@@ -140,9 +150,9 @@ fn serveFile(a: std.mem.Allocator, dir: std.fs.Dir, file: []const u8) !void {
     defer out.deinit();
     var log = std.Io.Writer.Allocating.init(t.allocator);
     defer log.deinit();
-    cli.serve(a, &srv, &reader.interface, &out.writer, &log.writer) catch |e| switch (e) {
+    cli.serve(a, &srv, &reader.interface, &out.writer, &log.writer, 1) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.ReadFailed, error.WriteFailed => return error.Unexpected,
+        else => return error.Unexpected,
     };
 }
 
@@ -164,30 +174,47 @@ test "cli: run: bad usage is exit 2 with the usage; a catalog that cannot be rea
     try t.expectEqual(@as(u8, 1), other.code);
     try t.expectEqualStrings("protomcp: other.json: schema 2: this protomcp reads schema 1 only\n", other.stderr);
     try t.expectEqualStrings("", other.stdout);
+    // a --call that is no executable file, looked up in PATH or taken as a path, is bad usage: exit 2 before anything is served
+    try tmp.dir.writeFile(.{ .sub_path = "hk.json", .data = K.hostkeeper });
+    try tmp.dir.writeFile(.{ .sub_path = "data", .data = "", .flags = .{ .mode = 0o644 } });
+    const ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
+    const bare = try runIn(a, tmp.dir, &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "hk" }, ping);
+    try t.expectEqual(@as(u8, 2), bare.code);
+    try t.expectEqualStrings("protomcp: --call hk: no executable file of that name in PATH\n", bare.stderr);
+    try t.expectEqualStrings("", bare.stdout);
+    const path = try runIn(a, tmp.dir, &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "./data" }, ping);
+    try t.expectEqual(@as(u8, 2), path.code);
+    try t.expectEqualStrings("protomcp: --call ./data: no executable file of that name\n", path.stderr);
 }
 
-test "cli: run serves stdin to its end: the start line, a call whose arguments fit answered by this version's runner, and exit 0" {
+test "cli: run serves stdin to its end: the start line, a call run through --call with its --call-arg and HOME, and exit 0" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(.{ .sub_path = "hk.json", .data = K.hostkeeper });
+    try makeHk(tmp.dir);
     const input =
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}\n" ++
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"releases_converge\",\"arguments\":{\"service\":\"s\"}}}\n" ++
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}";
-    const off = try runIn(a, tmp.dir, &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "hk" }, input);
-    try t.expectEqual(@as(u8, 0), off.code);
-    try t.expectEqualStrings(
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"hostkeeper\",\"version\":\"0.0-dev\"}}}\n" ++
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" ++ cli.not_run_text ++ "\"}],\"isError\":true}}\n",
-        off.stdout,
-    );
+    var in = std.Io.Reader.fixed(input);
+    var out = std.Io.Writer.Allocating.init(a);
+    var log = std.Io.Writer.Allocating.init(a);
+    const argv = [_][]const u8{ "protomcp", "serve", "--catalog", "hk.json", "--call", try K.fakeChild(a), "--call-arg", "echo", "--max-concurrent", "1" };
+    try t.expectEqual(@as(u8, 0), try cli.run(t.allocator, tmp.dir, &argv, env, "0.0-dev", &in, &out.writer, &log.writer));
+    const said = "{\"argv\":[\"releases\",\"converge\",\"--request\",\"-\"],\"stdin\":\"{\\\"service\\\":\\\"s\\\"}\\n\",\"env\":[\"HOME=the-home\"]}";
+    try t.expectEqualStrings(try std.mem.concat(a, u8, &.{
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"hostkeeper\",\"version\":\"0.0-dev\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":",
+        try std.json.Stringify.valueAlloc(a, said, .{}),
+        "}],\"structuredContent\":" ++ said ++ ",\"isError\":false}}\n",
+    }), out.written());
     try t.expectEqualStrings(
         "protomcp: serving hostkeeper: 1 of 2 tools listed, write tools left out (no --allow-writes)\n" ++
             "protomcp: the notification notifications/progress, passed over\n",
-        off.stderr,
+        log.written(),
     );
     const on = try runIn(a, tmp.dir, &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "hk", "--allow-writes" }, "");
     try t.expectEqual(@as(u8, 0), on.code);
@@ -212,7 +239,7 @@ test "cli: a line longer than the reader's buffer is answered with -32600 and pa
     var srv = try K.serverOf(a, K.hostkeeper, false, &fake);
     var out = std.Io.Writer.Allocating.init(a);
     var log = std.Io.Writer.Allocating.init(a);
-    try cli.serve(a, &srv, &reader.interface, &out.writer, &log.writer);
+    try cli.serve(a, &srv, &reader.interface, &out.writer, &log.writer, 1);
     const too_long = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request: a line over 64 bytes\"}}\n";
     const pong = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
     try t.expectEqualStrings(pong ++ too_long ++ pong ++ too_long, out.written());
@@ -235,17 +262,60 @@ test "cli: stdin that cannot be read, and stdout or stderr that cannot be writte
     var buf: [64]u8 = undefined;
     var reader = dir_file.reader(&buf);
     var sink = std.Io.Writer.Allocating.init(a);
-    try t.expectError(error.ReadFailed, cli.serve(a, &srv, &reader.interface, &sink.writer, &sink.writer));
+    try t.expectError(error.ReadFailed, cli.serve(a, &srv, &reader.interface, &sink.writer, &sink.writer, 1));
     var small: [8]u8 = undefined;
     var full = std.Io.Writer.fixed(&small);
     var in = std.Io.Reader.fixed("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
-    try t.expectError(error.WriteFailed, cli.serve(a, &srv, &in, &full, &sink.writer));
+    try t.expectError(error.WriteFailed, cli.serve(a, &srv, &in, &full, &sink.writer, 1));
     var log_small: [8]u8 = undefined;
     var log_full = std.Io.Writer.fixed(&log_small);
     var blank = std.Io.Reader.fixed("\n");
-    try t.expectError(error.WriteFailed, cli.serve(a, &srv, &blank, &sink.writer, &log_full));
+    try t.expectError(error.WriteFailed, cli.serve(a, &srv, &blank, &sink.writer, &log_full, 1));
     var none = std.Io.Reader.fixed("");
-    try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, &.{"protomcp"}, "0.0-dev", &none, &sink.writer, &log_full));
+    try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, &.{"protomcp"}, env, "0.0-dev", &none, &sink.writer, &log_full));
+}
+
+const meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"" ++ server.modern_revision ++ "\",\"io.modelcontextprotocol/clientCapabilities\":{}}";
+
+/// A call, a cancel that matches no call, and a ping, in the modern era (no state between runs; ping is not one of its methods).
+const call_cancel_ping =
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{" ++ meta ++ ",\"name\":\"releases_converge\",\"arguments\":{\"service\":\"web\"}}}\n" ++
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}\n" ++
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\",\"params\":{" ++ meta ++ "}}\n";
+
+/// `serve` of `call_cancel_ping` by a copy of `srv` whose calls go to a fake of its own, with `a` as its allocator and its replies
+/// returned (made with the testing allocator): what a test runs again under every allocation failure.
+fn serveOnce(a: std.mem.Allocator, srv: server.Server) ![]u8 {
+    var copy = srv;
+    var fake: K.Fake = .{};
+    copy.runner = fake.runner();
+    var in = std.Io.Reader.fixed(call_cancel_ping);
+    var out = std.Io.Writer.Allocating.init(t.allocator);
+    errdefer out.deinit();
+    var log = std.Io.Writer.Allocating.init(t.allocator);
+    defer log.deinit();
+    try cli.serve(a, &copy, &in, &out.writer, &log.writer, 1);
+    return out.toOwnedSlice();
+}
+
+fn serveDropped(a: std.mem.Allocator, srv: server.Server) !void {
+    t.allocator.free(try serveOnce(a, srv));
+}
+
+test "cli: serve answers a call and a ping and passes over a cancel of no call; memory failing at any allocation of it is error.OutOfMemory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var fake: K.Fake = .{};
+    const srv = try K.serverOf(arena.allocator(), K.hostkeeper, false, &fake);
+    const got = try serveOnce(t.allocator, srv);
+    defer t.allocator.free(got);
+    // the ping is answered while the call runs or after it: the two lines come in either order
+    const call = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"desired\\\":\\\"1.2\\\"}\"}],\"structuredContent\":{\"desired\":\"1.2\"},\"isError\":false}}\n";
+    // ping is not a method of the modern era
+    const pong = "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601,\"message\":\"Method not found: ping\"}}\n";
+    try t.expectEqual(call.len + pong.len, got.len);
+    try t.expect(std.mem.indexOf(u8, got, call) != null and std.mem.indexOf(u8, got, pong) != null);
+    try K.everyAllocationFailsThreaded(serveDropped, .{srv});
 }
 
 test "cli: a reply or a log line that cannot be written or flushed ends run with WriteFailed, at each line run writes" {
@@ -256,15 +326,17 @@ test "cli: a reply or a log line that cannot be written or flushed ends run with
     defer tmp.cleanup();
     try tmp.dir.writeFile(.{ .sub_path = "hk.json", .data = K.hostkeeper });
     try tmp.dir.writeFile(.{ .sub_path = "other.json", .data = "{\"schema\": 2}" });
+    try makeHk(tmp.dir);
     const ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
     const pong_len = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}".len;
     const serve_hk = [_][]const u8{ "protomcp", "serve", "--catalog", "hk.json", "--call", "hk" };
-    // stderr: each line run writes (the usage, a catalog not read, a catalog refused, the start line), failing as it is written (no
-    // buffer) and as it is flushed (a buffer it fits in)
+    // stderr: each line run writes (the usage, a catalog not read, a catalog refused, a --call that is no program, the start line),
+    // failing as it is written (no buffer) and as it is flushed (a buffer it fits in)
     const outcomes = [_][]const []const u8{
         &.{"protomcp"},
         &.{ "protomcp", "serve", "--catalog", "missing.json", "--call", "hk" },
         &.{ "protomcp", "serve", "--catalog", "other.json", "--call", "hk" },
+        &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "absent" },
         &serve_hk,
     };
     for (outcomes) |argv| {
@@ -273,7 +345,7 @@ test "cli: a reply or a log line that cannot be written or flushed ends run with
             var log = failingWriter(buf);
             var sink = std.Io.Writer.Allocating.init(a);
             var in = std.Io.Reader.fixed("");
-            try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, argv, "0.0-dev", &in, &sink.writer, &log));
+            try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, argv, env, "0.0-dev", &in, &sink.writer, &log));
         }
     }
     // stderr in the loop: the log line of a line passed over, failing as it is flushed
@@ -284,7 +356,7 @@ test "cli: a reply or a log line that cannot be written or flushed ends run with
         var in = std.Io.Reader.fixed("\n");
         var fake: K.Fake = .{};
         var srv = try K.serverOf(a, K.hostkeeper, false, &fake);
-        try t.expectError(error.WriteFailed, cli.serve(a, &srv, &in, &sink.writer, &log));
+        try t.expectError(error.WriteFailed, cli.serve(a, &srv, &in, &sink.writer, &log, 1));
     }
     // stdout: the reply failing as it is written, as its newline is written (a buffer the reply alone fills), and as it is flushed
     for ([_]usize{ 0, pong_len, 4096 }) |size| {
@@ -292,6 +364,6 @@ test "cli: a reply or a log line that cannot be written or flushed ends run with
         var out = failingWriter(buf);
         var log = std.Io.Writer.Allocating.init(a);
         var in = std.Io.Reader.fixed(ping);
-        try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, &serve_hk, "0.0-dev", &in, &out, &log.writer));
+        try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, &serve_hk, env, "0.0-dev", &in, &out, &log.writer));
     }
 }

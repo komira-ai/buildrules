@@ -4,8 +4,10 @@
 //! one program. Each file is also a test target of its own (BUCK). main_test.zig is not here: it runs the built program.
 test {
     _ = @import("args_test.zig");
+    _ = @import("calls_test.zig");
     _ = @import("catalog_test.zig");
     _ = @import("cli_test.zig");
+    _ = @import("exec_test.zig");
     _ = @import("kit_test.zig");
     _ = @import("rpc_test.zig");
     _ = @import("server_test.zig");
