@@ -210,6 +210,7 @@ test "render names the pages from the directory of --docs, and renders the fixtu
     try tmp.dir.access("out/index.html", .{});
     try tmp.dir.access("out/docs/faq/index.html", .{});
     try tmp.dir.access("out/examples/examples/site.toml", .{});
+    for ([_][]const u8{ "out/404.html", "out/robots.txt", "out/sitemap.xml" }) |f| try tmp.dir.access(f, .{});
 }
 
 test "render: a docs.toml that cannot be read, is not TOML or fails its schema is exit 2, nothing written" {

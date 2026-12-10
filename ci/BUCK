@@ -1521,6 +1521,7 @@ group(name = "all", deps = [
     "//tools/docs/docblocks:docblocks_linux_aarch64",
     "//tools/docs/docblocks:docblocks_linux_x86_64",
     "//tools/docs/docblocks:docblocks_macos_arm64",
+    "//tools/docs/docblocks:langs_integration",
     "//tools/docs/docblocks:linux_aarch64_is_aarch64_linux_musl",
     "//tools/docs/docblocks:linux_x86_64_is_x86_64_linux_musl",
     "//tools/docs/docblocks:macos_arm64_is_aarch64_macos",

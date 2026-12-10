@@ -45,7 +45,8 @@ const Host = struct {
 };
 
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
-    "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--mojo PROGRAM]\n" ++
+    "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]\n" ++
+    "                     [--mojo PROGRAM] [--tool NAME=PROGRAM...]\n" ++
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links --docs FILE --report FILE [--page FILE...] [--example-root DIR...]\n" ++
@@ -591,6 +592,69 @@ test "run: --mojo runs a ```mojo block as its program with the compiler given, a
         "\ndef main() raises:\n    print(x)\n", try read(&arena, tmp.dir, "abs/text/b3.mojo"));
 }
 
+test "run: --sh and --python bind the interpreter of their language, linked in lang/, and each --tool is linked in bin/" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try runTree(&tmp, run_docs);
+    try tmp.dir.writeFile(.{ .sub_path = "docs/sh.md", .data = "# Sh\n\n```sh\necho hi\n```\n\n```sh no_run\nfalse\n```\n" });
+    try tmp.dir.writeFile(.{ .sub_path = "docs/py.md", .data = "# Py\n\n```python\nprint(1)\n```\n" });
+    var host: Host = .{};
+    // The last spawn of the sh page is its no_run block: `sh -n`.
+    const sh = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/sh.md", "--work", "w1", "--report", "r.json", "--sh", "tools/interp", "--tool", "keycheck=tools/kc", "zz=/abs/zz" });
+    try t.expectEqual(@as(u8, 0), sh.code);
+    try t.expectEqual(@as(usize, 2), host.spawns);
+    try t.expectEqual(@as(usize, 3), host.argv.len);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "w1/lang/sh" }), host.argv[0]);
+    try t.expectEqualStrings("-n", host.argv[1]);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "w1/text/7.sh" }), host.argv[2]);
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "tools/interp" }), try tmp.dir.readLink("w1/lang/sh", &buf));
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "tools/kc" }), try tmp.dir.readLink("w1/bin/keycheck", &buf));
+    try t.expectEqualStrings("/abs/zz", try tmp.dir.readLink("w1/bin/zz", &buf));
+    // python with its own interpreter, given as an absolute path, beside a bare --runner of a language runner whose flag is not given.
+    const py = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/py.md", "--work", "w2", "--report", "r.json", "--python=/abs/python3.12", "--runner", "sh=tools/mysh" });
+    try t.expectEqual(@as(u8, 0), py.code);
+    try t.expectEqual(@as(usize, 3), host.argv.len);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "w2/lang/python3" }), host.argv[0]);
+    try t.expectEqualStrings("-I", host.argv[1]);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "w2/text/3.python" }), host.argv[2]);
+    try t.expectEqualStrings("/abs/python3.12", try tmp.dir.readLink("w2/lang/python3", &buf));
+    try t.expectError(error.FileNotFound, tmp.dir.access("w2/lang/sh", .{}));
+    // Without --python, python is no language of the table: its fence is refused, and nothing runs.
+    const none = try runIn(&arena, &tmp, &host, &.{ "--docs", "docs.toml", "--page", "docs/py.md", "--work", "w3", "--report", "r.json", "--sh", "tools/interp" });
+    try t.expectEqual(@as(u8, 1), none.code);
+    try t.expect(std.mem.startsWith(u8, none.stdout, "docs/py.md:3:fence-unknown-lang: "));
+    try t.expectEqual(@as(usize, 3), host.spawns);
+}
+
+test "run: the flags of the language runners and the tools, and their refusals" {
+    const base: []const []const u8 = &.{ "run", "--docs", "d.toml", "--page", "p.md", "--work", "w", "--report", "r.json" };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const with = struct {
+        fn f(al: std.mem.Allocator, b: []const []const u8, more: []const []const u8) ![]const []const u8 {
+            return std.mem.concat(al, []const u8, &.{ b, more });
+        }
+    }.f;
+    try refused(try with(a, base, &.{ "--sh", "a", "--sh", "b" }), "--sh given twice");
+    try refused(try with(a, base, &.{"--sh="}), "--sh takes one value, not empty");
+    try refused(try with(a, base, &.{ "--python", "a", "b" }), "--python takes one value, not empty");
+    try refused(try with(a, base, &.{"--python"}), "--python needs a value");
+    try refused(try with(a, base, &.{ "--tool", "=x" }), "--tool =x is not NAME=PROGRAM");
+    try refused(try with(a, base, &.{ "--tool", "x=" }), "--tool x= is not NAME=PROGRAM");
+    try refused(try with(a, base, &.{ "--tool", "x" }), "--tool x is not NAME=PROGRAM");
+    const not_a_name = "is not a tool name: 1 to 64 letters, digits, `_`, `-`, `.` and `+`, not starting with `.` or `-`";
+    try refused(try with(a, base, &.{ "--tool", "../x=/p" }), "--tool ../x=/p: `../x` " ++ not_a_name);
+    try refused(try with(a, base, &.{ "--tool=-v=/p" }), "--tool -v=/p: `-v` " ++ not_a_name);
+    try refused(try with(a, base, &.{ "--tool", "a=x", "b=y", "--tool=a=z" }), "--tool a given twice");
+    try refused(try with(a, base, &.{ "--runner", "sh=x", "--sh", "y" }), "--runner sh and --sh both bind `sh`");
+    try refused(try with(a, base, &.{ "--python", "y", "--runner", "fixture=x", "python=x" }), "--runner python and --python both bind `python`");
+}
+
 /// One outcome of `run` under an allocation-failure sweep: `args` (WORK a fresh work directory for each try), the runner's result
 /// (ran with `stdout`, or refused with `refused`), and the exit code once nothing fails.
 const SweepCase = struct { args: []const []const u8, stdout: []const u8 = "hi\n", refused: ?[]const u8 = null, code: u8 };
@@ -627,6 +691,10 @@ fn sweepRun(c: SweepCase) !void {
 
 test "run: every allocation that fails is OutOfMemory: a page that passes, with two runners" {
     try sweepRun(.{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx", "b=y" }, .code = 0 });
+}
+
+test "run: every allocation that fails is OutOfMemory: a page that passes, with the language runners and tools bound" {
+    try sweepRun(.{ .args = &.{ "--docs", "docs.toml", "--page", "docs/index.md", "--work", "WORK", "--report", "r.json", "--runner", "fixture=fx", "--sh", "bb", "--python", "/py", "--tool", "kc=kc", "zz=/zz" }, .code = 0 });
 }
 
 test "run: every allocation that fails is OutOfMemory: a block whose output differs" {

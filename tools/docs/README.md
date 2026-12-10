@@ -8,7 +8,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line. Planned: the other language runners of `run`. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the raw twin of each page, its Markdown with its links made absolute; the style sheets under the hash of their bytes; the example files the pages link to; and `llms.txt` and `llms-full.txt`. `llms-lint` holds those two files to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -309,7 +309,8 @@ a bare link after a `[` still open in its paragraph is not read.
 
 ### docblocks run
 
-    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--mojo PROGRAM]
+    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]
+                  [--mojo PROGRAM] [--tool NAME=PROGRAM...]
 
 Runs the code blocks of one page and holds what they print to the page (`src/run.zig`). Its steps:
 
@@ -325,9 +326,12 @@ Runs the code blocks of one page and holds what they print to the page (`src/run
 5. A page of a `blocks = "run"` section of which no block ran is refused with `blocks-none` at line 1.
 6. The report goes to `--report`; each row that failed is printed as `README.md:27: output differs` and the diff.
 
-**Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run), `text/<line>.<lang>` (the text of each block that runs
-or is checked; `text/b<line>.mojo` for the program of a Mojo block, a name Mojo can import) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share
-`dirs/g-NAME/` and run in it in page order, so one can write a file the next reads. `bin`, `text` and `dirs` must not be there yet when the page has blocks to run (a page with a `fence-*` refusal makes none of them).
+**Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run: a link `bin/NAME` to each `--tool NAME=PROGRAM`, and
+nothing else), `lang/` (a link to the interpreter of each language runner bound, outside PATH), `text/<line>.<lang>` (the text of each
+block that runs or is checked; `text/b<line>.mojo` for the program of a Mojo block, a name Mojo can import) and `dirs/`: a block runs
+in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share `dirs/g-NAME/` and run in it in page
+order, so one can write a file the next reads. `bin`, `lang`, `text` and `dirs` must not be there yet when the page has blocks to run (a
+page with a `fence-*` refusal makes none of them), and a link that cannot be made stops the run (exit 2).
 
 **The runner contract** (`src/sandbox.zig`). A runner is a program given the path of the block's text. It runs with the block's
 directory as its working directory and HOME, an environment of exactly `PATH`, `HOME`, `LC_ALL=C` and `NO_COLOR=1`, standard input
@@ -366,10 +370,27 @@ means no output. No trim, no case fold, no ellipsis. A difference names the page
     hellp
 
 **The runner table.** It is the interface of the language runners (`run.Runner`): for each language, the program that runs a block and
-the one that checks it without running it, each given the path of the text as its last argument. Today it holds `text`, `message` and
-`diagram`, which are only shown, a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked
-without running, and `mojo` with `--mojo PROGRAM` (`--runner mojo=` is refused: it would run the block without its program). The other
-language runners (sh, python, and the others) come later, each with its own flags.
+the one that checks it without running it, each given the path of the text as its last argument. It holds `text`, `message` and
+`diagram`, which are only shown, a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked without
+running, `mojo` with `--mojo PROGRAM` (`--runner mojo=` is refused: it would run the block without its program; see Mojo blocks below),
+and the language runners of `src/langs.zig` whose flag is given:
+
+| language | flag | runs | `no_run` and a `file=` block are checked by |
+|---|---|---|---|
+| `sh` | `--sh PROGRAM` | `sh -eu FILE` | `sh -n FILE`: read, not run |
+| `python` | `--python PROGRAM` | `python3 -I FILE` | `python3 -I -c '<compile the file>' FILE`: compiled, not run, no `.pyc` written |
+
+The interpreter is linked as `lang/sh` or `lang/python3` and run through that link, so `--sh` may be a busybox (it picks its applet by
+the name it runs as). `-e` stops a block at the first command that fails, `-u` makes a name that is not set an error. `-I` is Python's
+isolated mode: no `PYTHON*` variable is read, the user's site directory (under HOME, the block's directory) is not added, and neither
+the working directory nor the script's directory (`text/`) is on `sys.path`. A
+language whose flag is not given is not in the table, so its fences are refused as `fence-unknown-lang`; `--runner sh=PROGRAM` is the
+bare form (run as `PROGRAM FILE`, no `no_run`), and giving it with `--sh` is bad usage. No Python was pinned before these runners; the
+tests pin conda-forge CPython 3.12.8 (`docs/pins.md`), and nothing binds an interpreter by default.
+
+Each `--tool NAME=PROGRAM` is linked as `bin/NAME`, and `bin` is the PATH of every block, so a block finds the tools bound and no
+other: an sh block that calls a name not bound exits 127. A tool name is 1 to 64 letters, digits, `_`, `-`, `.` and `+`, not starting
+with `.` or `-`; a name given twice is bad usage. A relative PROGRAM of any of these flags is taken from the working directory.
 
 **Mojo blocks** (`src/mojo.zig`, `src/hidden.zig`). The compiler is the program of `--mojo`, never looked for on the PATH. A Mojo block
 runs as a program written to `text/b<line>.mojo` in which line n is page line n: a header comment on line 1 when there is room, blank
@@ -405,6 +426,16 @@ hand-written fixture runner (`testdata/fixture_runner.zig`) and a fake Mojo comp
 among them `error_on_line_41_reports_page_line_41`, `class_for_each_of_six_results`, `hang_is_not_exit_124`,
 `environment_is_exactly_the_contract` and `run_cannot_write_outside_dir`, and holds the report of `testdata/run/page.md` to the
 hand-written `testdata/run/expect.json` byte for byte.
+
+`langs_unit` holds the rows of the language runners word for word and the tool names, and
+`every_language_has_pass_syntax_error_and_run_error_fixtures` fails when a language of the table has no `pass`, `syntax_error` or
+`run_error` fixture in `testdata/langs/<lang>/`, or a directory there is no language. `langs_integration` (`src/langs_os_test.zig`) runs
+each fixture page through `docblocks run` with the pinned busybox as `--sh`, the pinned CPython as `--python` and the tool
+`testdata/keycheck.zig` bound, and holds its report to the hand-written `expect.txt` beside it (for each block: line, class, exit
+status, passed or failed, and a text the failure holds): `sh_pass`, `sh_syntax_error`, `sh_run_error`, `sh_no_run_syntax_only`,
+`sh_tools_on_path_only_bound_names`, `py_pass`, `py_syntax_error`, `py_run_error`, `py_no_run_compiles_only`,
+`py_isolated_mode_ignores_cwd_module`, and `block_goes_red_when_tool_refuses`: a page that says keycheck refuses the key `bad` passes
+with keycheck and goes red with `testdata/keycheck_accepts_all.zig`, the same tool with that refusal taken out.
 
 ## docsite
 
@@ -464,11 +495,25 @@ pinned zig and nothing else):
 
   A path is cut at `?` and percent-decoded before it is resolved; an empty path is the page itself. A link written as raw HTML
   (`<a href>`) is left as written: `docblocks manifest` refuses such tags in a page (`page-raw-html`).
+- under a link (not an image) to an example file of 80 lines or fewer that is text (UTF-8, no NUL byte, at most 1 MiB), the file itself,
+  folded: `<details class="example-file"><summary>` its path and count of lines, then the file in `<pre><code>`, escaped; a click opens
+  it, with no script. It goes after the block the link is in (the paragraph, the heading, or the whole table), inside the list item, quote
+  or footnote that holds that block, each file once per block in the order linked. 80 lines is `max_view_lines` (`src/render.zig`).
+
+Besides the pages, `--out` gets (`src/dist.zig`):
+
+- `404.html`, the page of an address the site does not have: laid out as a page, with the navigation, its body and title from
+  `docsite/assets/404.html` (written by hand), no raw twin and `<meta name="robots" content="noindex">`;
+- each example file a page links to, once, at `examples/<its path from the tree's root>`, byte for byte as it is in the tree;
+- `robots.txt`: every crawler allowed everything, the sitemap named by its full URL, and `llms.txt` named in a comment;
+- `sitemap.xml`: the URL of each page once, `https://<domain><url>`, in the order of `docs.toml`, and no date (no `<lastmod>`), so a
+  build on another day writes the same bytes (`src/sitemap.zig`). `domain` is the one key `docs.toml` may leave out that docsite needs.
 
 A site is refused, exit 1, nothing written, and one line printed for each refusal: `domain-missing` (a `docs.toml` with no `domain`, which
-the raw twins and the llms files name the site by), `home-excluded` (a home page `[pages] exclude` names: the site would have no `/`),
-`link-escape` (with the page and line of the link), a diagram that cannot be drawn, `page-h1` (a page with no H1, which is the title the
-navigation lists it by), `page-url-twice` (two pages at one URL), and `csp-inline` (a page holding a `<script>` or `<style>` element, a `style` or `on...` attribute, or a `javascript:` URL, which
+the raw twins, the llms files, `robots.txt` and `sitemap.xml` name the site by), `home-excluded` (a home page `[pages] exclude` names: the
+site would have no `/`), `link-escape` (with the page and line of the link), a diagram that cannot be drawn, `page-h1` (a page with no H1,
+which is the title the navigation lists it by), `page-url-twice` (two pages at one URL), `page-url-reserved` (a page at `/404.html/`,
+`/robots.txt/` or `/sitemap.xml/`, where a file of that name is written), and `csp-inline` (a page holding a `<script>` or `<style>` element, a `style` or `on...` attribute, or a `javascript:` URL, which
 the Content-Security-Policy would block; `src/csp.zig`). A page or example file that cannot be read (a directory under an example root,
 and a file over 16 MiB, among them; each is read before anything is written), and an `--out` that cannot be written, is exit 2; bad usage is exit 2 with the usage. Everything printed goes to stdout, and no environment variable is read.
 

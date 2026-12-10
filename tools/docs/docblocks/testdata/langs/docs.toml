@@ -1,0 +1,12 @@
+schema = 1
+name = "langs"
+summary = "The fixtures of the language runners of docblocks run."
+license = "Apache-2.0"
+lang = "en"
+home = "sh/pass/page.md"
+
+[pages]
+roots = ["python", "sh"]
+
+[code]
+timeout_secs = 60
