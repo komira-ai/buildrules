@@ -117,6 +117,47 @@ test "run: --rustc, --zig, and --node with --tsc bind their languages: each prog
     try t.expect(std.mem.startsWith(u8, bad.stdout, "docs/rust.md:3: build: exit 1, expected 0\n"));
 }
 
+/// docs.toml of `docs`, with a runner it binds for zig and a skip for rust and typescript.
+const docs_bound = docs ++
+    \\runner = { zig = "demo-zig" }
+    \\skip = { rust = "No Rust toolchain on the docs runner.", typescript = "No node on the docs runner." }
+    \\
+    \\[[binding]]
+    \\name = "demo-zig"
+    \\kind = "command"
+    \\
+;
+
+test "the flags of rust, zig and typescript give rows under docs.toml's: a skip and a bound runner replace them, as bound.table orders" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(&tmp);
+    try tmp.dir.writeFile(.{ .sub_path = "docs.toml", .data = docs_bound });
+    var host: Host = .{ .alloc = a };
+    // A skipped language does not run, though its flags are given: the row is skipped with the reason of docs.toml.
+    const flags: []const []const u8 = &.{ "--rustc", "/abs/rustc", "--node", "/abs/node", "--tsc", "/abs/tsc", "--zig", "/abs/zig", "--bind", "demo-zig=/abs/demo-zig" };
+    const rust = try runLang(a, &tmp, &host, "rust", "w1", flags);
+    try t.expectEqual(@as(u8, 0), rust.code);
+    try t.expect(std.mem.indexOf(u8, try tmp.dir.readFileAlloc(a, "r.json", 1 << 16), "\"skipped\"") != null);
+    try t.expect(std.mem.indexOf(u8, try tmp.dir.readFileAlloc(a, "r.json", 1 << 16), "No Rust toolchain on the docs runner.") != null);
+    const ts = try runLang(a, &tmp, &host, "typescript", "w2", flags);
+    try t.expectEqual(@as(u8, 0), ts.code);
+    try t.expect(std.mem.indexOf(u8, try tmp.dir.readFileAlloc(a, "r.json", 1 << 16), "\"reason\":\"No node on the docs runner.\"") != null);
+    try t.expectEqual(@as(usize, 0), host.spawned.items.len);
+    // A language docs.toml binds a runner to runs on that runner, as RUNNER FILE DIR, not on --zig.
+    const zig = try runLang(a, &tmp, &host, "zig", "w3", flags);
+    try t.expectEqual(@as(u8, 0), zig.code);
+    try t.expectEqual(@as(usize, 1), host.spawned.items.len);
+    const got = host.spawned.items[0];
+    try t.expectEqual(@as(usize, 3), got.len);
+    try t.expectEqualStrings("/abs/demo-zig", got[0]);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "w3/text/3.zig" }), got[1]);
+    try t.expectEqualStrings(try std.fs.path.join(a, &.{ host.cwd, "w3/dirs/b3" }), got[2]);
+}
+
 /// `docblocks run` with the required flags and `more`, refused with exit 2 and `why` first, the usage after it (cli_test.zig holds
 /// the usage's bytes), and no report written.
 fn refused(more: []const []const u8, why: []const u8) !void {

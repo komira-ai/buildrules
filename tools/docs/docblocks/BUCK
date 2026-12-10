@@ -83,7 +83,7 @@ zig_test(
 )
 
 # The flags --rustc, --zig, and --node with --tsc: the links and rows they give, their refusals (typescript bound in part among them),
-# language_without_runner_or_reason_fails (a block of each language of the table, with no runner and no skip reason, is
+# the rows of docs.toml over theirs (a [code] skip and a bound runner replace them), language_without_runner_or_reason_fails (a block of each language of the table, with no runner and no skip reason, is
 # fence-unknown-lang), and every allocation failing.
 zig_test(
     name = "cli_langs_unit",

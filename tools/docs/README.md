@@ -438,8 +438,8 @@ of these that has it:
    `skipped` with the reason.
 2. the `runner` of the first section that lists the page;
 3. `[code] runner`;
-4. `--runner`, `--sh`, `--python`, `--mojo`, and `text`, `message` and `diagram`, which are only shown (docs.toml gives them no runner
-   and no skip, nor `output`, an output fence: `type`);
+4. `--runner`, `--sh`, `--python`, `--rustc`, `--zig`, `--node` with `--tsc`, `--mojo`, and `text`, `message` and `diagram`, which are
+   only shown (docs.toml gives them no runner and no skip, nor `output`, an output fence: `type`);
 5. toml and json, which docblocks checks itself.
 
 So a bound runner replaces the check of toml or json and the runner a flag gives its language, and a language with none of these is
@@ -492,8 +492,8 @@ among them `error_on_line_41_reports_page_line_41`, `class_for_each_of_six_resul
 hand-written `testdata/run/expect.json` byte for byte.
 
 `langs_unit` holds the rows of the language runners and their flags word for word and the tool names, `program_unit` the file of a
-Rust, Zig or TypeScript block byte for byte, `cli_langs_unit` the flags of rust, zig and typescript and their refusals and
-`language_without_runner_or_reason_fails` (a block of each language of the table, with no runner bound and no skip reason, is
+Rust, Zig or TypeScript block byte for byte, `cli_langs_unit` the flags of rust, zig and typescript, their refusals, the rows of docs.toml over theirs (a `[code] skip` and a
+bound runner replace them) and `language_without_runner_or_reason_fails` (a block of each language of the table, with no runner bound and no skip reason, is
 `fence-unknown-lang`), and
 `every_language_has_pass_syntax_error_and_run_error_fixtures` fails when a language of the table has no `pass`, `syntax_error` or
 `run_error` fixture in `testdata/langs/<lang>/`, or a directory there is no language. `langs_integration` (`src/langs_os_test.zig`) runs
