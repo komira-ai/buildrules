@@ -154,9 +154,9 @@ test "check-dist: the fixture site render wrote holds no refusal (exit 0, nothin
     try t.expectEqual(@as(u8, 0), clean.code);
     // `<script>alert(1)</script>` before the end of the head of the home page: one line, the code, the file and the line.
     const home = try tmp.dir.readFileAlloc(arena.allocator(), "out/index.html", 1 << 20);
-    const head = std.mem.indexOf(u8, home, "</head>").?;
-    try tmp.dir.writeFile(.{ .sub_path = "out/index.html", .data = try std.mem.concat(arena.allocator(), u8, &.{ home[0..head], "<script>alert(1)</script>\n", home[head..] }) });
-    const line = 1 + std.mem.count(u8, home[0..head], "\n");
+    const head_end = std.mem.indexOf(u8, home, "</head_end>").?;
+    try tmp.dir.writeFile(.{ .sub_path = "out/index.html", .data = try std.mem.concat(arena.allocator(), u8, &.{ home[0..head_end], "<script>alert(1)</script>\n", home[head_end..] }) });
+    const line = 1 + std.mem.count(u8, home[0..head_end], "\n");
     const got = try run(&arena, tmp.dir, &.{ "check-dist", "--dist", "out" });
     try t.expectEqual(@as(u8, 1), got.code);
     try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "docsite: script-inline: index.html:{d}: an inline <script>: the policy runs no script written into a page\n", .{line}), got.stdout);
