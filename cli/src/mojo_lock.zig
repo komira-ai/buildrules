@@ -321,8 +321,9 @@ fn field(o: std.json.ObjectMap, k: []const u8) ?std.json.Value {
 }
 
 /// The newest unit graph format this reads: 4 adds `provided`, 5 adds `link`, 6 names every package by its full name, `<namespace>/<name>`, and gives each unit its
-/// `import` (mopm's spec/unit-graph.md, "Names").
-pub const newest_format: i64 = 6;
+/// `import` (mopm's spec/unit-graph.md, "Names"), 7 adds where a program runs (`runs_on`, `host` in the profile of a `bin` or `test` unit, mopm's "Build setting"):
+/// `mopm unit build` reads them from the unit's slice, so the table keeps the graph as mopm printed it and nothing here reads them.
+pub const newest_format: i64 = 7;
 
 /// The first format whose packages have full names and whose units have `import`.
 pub const names_format: i64 = 6;
@@ -423,9 +424,10 @@ pub fn parseGraph(a: std.mem.Allocator, name: []const u8, text: []const u8, diag
         return error.Invalid;
     };
     if (version != .integer or version.integer < 1 or version.integer > newest_format) {
-        diag.add("{s}: unit_graph format is not 1, 2, 3, 4, 5 or 6 (this buildrules reads 1, 2, which adds the native unit of a member's own library, 3, which adds the system libraries a test loads, " ++
+        diag.add("{s}: unit_graph format is not 1, 2, 3, 4, 5, 6 or 7 (this buildrules reads 1, 2, which adds the native unit of a member's own library, 3, which adds the system libraries a test loads, " ++
             "4, which adds the native unit whose archive a rule of the build system supplies (`provided`), 5, which adds the system libraries of a final link (`link`), " ++
-            "and 6, which names each package `<namespace>/<name>` and gives each unit its `import`); a newer format needs a newer buildrules: update buildrules", .{name});
+            "6, which names each package `<namespace>/<name>` and gives each unit its `import`, and 7, which says where a program runs (`runs_on`, `host`)); " ++
+            "a newer format needs a newer buildrules: update buildrules", .{name});
         return error.Invalid;
     }
     const format: i64 = version.integer;

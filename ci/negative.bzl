@@ -14,6 +14,7 @@ load("//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST", rust_vname = "vname
 load(":native_library.bzl", "native_library_problems", "native_link_cfg_problems")
 load(":native_macos.bzl", "native_macos_problems")
 load(":system_libs.bzl", "system_libs_problems")
+load(":build_setting.bzl", "setting_problems")
 load(":mojo_versions.bzl", "versions_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
 load("//examples/mojo/member_native:buildrules.mojo.lock.bzl", MEMBER_NATIVE_GRAPH = "GRAPH")
@@ -122,6 +123,7 @@ def negative_problems(ctx):
             problems.append("{} analysed on {}: the known defect is no longer red".format(label, platform))
         elif reason not in str(got.unwrap_err()):
             problems.append("{} is red on {}, but not for the reason it carries (expected \"{}\"): {}".format(label, platform, reason, str(got.unwrap_err())))
+    problems += setting_problems(ctx)
     return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx)
 
 # Coverage fixtures that fail when their actions run, not at analysis (so CASES cannot hold them): built here, each must FAIL and say why. The partner
@@ -488,6 +490,7 @@ def gate_problems(ctx):
 # `TEST FAILED: ` only after it started the test, and that is what the Mojo test run (which has no control) is held to.
 FAULTY = [
     ("//ci/faulty:run_check_of_other_stdout", "//examples/hello:hello_runs", "run_check: expected output equal to 'not what it prints' but"),
+    ("//ci/faulty:setting_at_of_the_package_setting", "//ci:build_setting_programs", "setting_at: expected output equal to 'runs-on machine, host owned' but"),
     ("//ci/faulty:c_check_of_other_stdout", "//ci/faulty:c_check_of_its_stdout", "c_check: expected output equal to 'not what it prints' but"),
     ("//ci/faulty:mojo_same_of_other_bytes", "//ci/mojo_gate:consumer_of_green", "differ at byte 1"),
     ("//ci/faulty:table_of_other_bytes", "//ci/faulty:table_in_sync", "STALE ci/faulty/empty.txt"),
@@ -498,6 +501,8 @@ FAULTY = [
     # The graph of a library (rules/graph): the driver refuses an indexer that read a file which is not a declared input of the action, and says which. The indexer of the fixture
     # (ci/faulty/undeclared_indexer.zig) prints that it read ci/faulty/undeclared_input.txt and writes otherwise valid outputs. The control is the same module with the default indexer.
     ("//ci/faulty:graph_reads_undeclared[graph]", "//ci/faulty:graph_reads_declared[graph]", "graph_index: the indexer read ci/faulty/undeclared_input.txt, which is not a declared input of this action"),
+    # A VM black-box test (rules/blackbox) whose guest image's reference names another digest than its manifest's: its `check digest` is red.
+    ("//ci/faulty:blackbox_vm_test_of_another_manifest", "//rules/blackbox/tests:toy_vm", "is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; expected d53174c1b791ed2908b6f9b8c506a1020af2b9eb3a97c24c5507c865fedd67b9"),
     ("//ci/faulty:host_run_of_a_failing_test", "//ci/faulty:host_run_of_a_passing_test", "FailsByDesign"),
     ("//ci/faulty:pgdemo_row_without_postgres", "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", "PGDEMO_URL names no Postgres server"),
     ("//ci/faulty:lib_behind_a_failing_test", "//examples/hello:hello_lib", "this test fails by design"),

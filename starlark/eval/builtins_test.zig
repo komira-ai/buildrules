@@ -135,12 +135,12 @@ test "print with nowhere to write writes nothing, and a writer that fails is an 
     const a = arena.allocator();
     const p = try kit.predeclared(a, .{ .names = &.{}, .values = &.{} });
     var s: eval.module.Session = undefined;
-    s.init(t.allocator, .{ .dialect = kit.Dialect.bzl });
+    s.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe) });
     _ = try s.run(.{ .path = "a.star", .text = "print('nowhere')", .predeclared = p });
     s.deinit();
     var buf: [1]u8 = undefined;
     var full: std.Io.Writer = .fixed(&buf);
-    s.init(t.allocator, .{ .dialect = kit.Dialect.bzl, .out = &full });
+    s.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe), .out = &full });
     defer s.deinit();
     try t.expectError(error.Starlark, s.run(.{ .path = "b.star", .text = "print('too long')", .predeclared = p }));
     try t.expectEqualStrings("print: cannot write the output", s.failure().message);
@@ -216,7 +216,7 @@ test "repr, str and type of each kind of value" {
         \\d["self"] = d
         \\assert_eq(repr(d), "{\"self\": {...}}")
     );
-    try kit.expectError("struct(1)", "struct: got 1 positional arguments, want none");
+    try kit.expectError("struct(1)", "Wrong number of positional arguments, expected 0, got 1");
     try kit.expectError("str()", "str: missing argument for a");
     try kit.expectError("repr(1, 2)", "repr: got 2 arguments, want at most 1");
     try kit.expectError("type()", "type: missing argument for a");

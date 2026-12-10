@@ -84,6 +84,12 @@ MOPM_VERSIONS = {
         "size": 1712374,
         "dir": "mopm-0.0.151-linux-x86_64",
     },
+    "0.0.159": {
+        "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.159/mopm-0.0.159-linux-x86_64.tar.gz",
+        "sha256": "6000fa0fca0de2b91fd44230abbc8431cdb0227b024a680b7954f8b1a6369383",
+        "size": 1730312,
+        "dir": "mopm-0.0.159-linux-x86_64",
+    },
 }
 
 def vname(version):

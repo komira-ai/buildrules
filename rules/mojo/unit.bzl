@@ -9,8 +9,10 @@ graph declares (sources and natives by sha256, each dependency's `.mojoc`, the t
     --deps       `<import>.mojoc` of every unit in the closure, flat: the outputs of the dependency targets (the import name: rules/mojo/names.bzl)
     --natives    the native libraries by soname (built by buildrules, checked by mopm against the graph's sha256)
     --toolchain  `mojo_compile` (mojo_launch.zig), the wrapper, the compiler closure, the zig, CLOSURE_SHA256, toolchain.cfg
+    --runs-on, --host  the per-build override of where a program runs, when the target platform asks for one (rules/mojo/setting.bzl)
 
-A unit's output directory is the action's single output. A library's `.mojoc` is `out/<import>.mojoc`; a test or binary is
+A unit's output directory is the action's single output, named by the configured target and never by the unit's `key`: two builds of one unit with
+different flags are two configured targets with two outputs. A library's `.mojoc` is `out/<import>.mojoc`; a test or binary is
 `out/<name>` with its native libraries in `out/lib/`.
 """
 
@@ -24,6 +26,7 @@ load("//rules/rust:providers.bzl", "ExecIsaInfo")
 load(":providers.bzl", "MojoExeInfo", "MojoLibInfo", "MojoNativeArchiveInfo", "MojoSystemLibsInfo", "MojoTestRunInfo", "MojoToolchainInfo")
 load("//rules/core:hang_limit.bzl", "HANG_LIMIT_S", "check_hang_limit", "hang_limit_args")
 load("//rules/core:test_runtime.bzl", "check_data_destinations", "macos_library_dirs")
+load(":setting.bzl", "HOSTS", "RUNS_ON", "setting_args")
 load(":system_libs.bzl", "MojoSystemLibInfo", "lib_dir_args")
 load(":test_data.bzl", "DATA_ENV", "LAYOUT_DEFAULT", "LAYOUT_INSTALLED", "check_installed_tree", "check_test_env", "check_test_layout")
 
@@ -192,6 +195,7 @@ def _unit_impl(ctx):
         cmd.add("--deps", ctx.actions.copied_dir("deps", {name + ".mojoc": art for name, art in closure.items()}))
     if natives:
         cmd.add("--natives", ctx.actions.copied_dir("natives", natives))
+    cmd.add(setting_args(ctx.attrs.runs_on, ctx.attrs.host))
     ctx.actions.run(
         cmd,
         category = "mojo_unit",
@@ -248,6 +252,10 @@ mojo_unit_rule = rule(
         "srcs": attrs.list(attrs.source(), default = []),
         "toolchain": attrs.exec_dep(providers = [MojoToolchainInfo]),
         "unit_id": attrs.string(),
+        # The per-build override of where a program runs (rules/mojo/setting.bzl): `--runs-on`, `--host` of `mopm unit build`, over the setting of the unit's profile.
+        # None (a platform that asks for none, and every library) gives no flag.
+        "host": attrs.option(attrs.enum(HOSTS), default = None),
+        "runs_on": attrs.option(attrs.enum(RUNS_ON), default = None),
         # The compile wrapper of the host that runs the unit: mojo_compile on Linux, mojo_compile_macos on macOS.
         "wrapper": attrs.exec_dep(default = "buildrules//rules/mojo:mojo_compile_host"),
         # The host identities a macOS compile may run on (see _MACOS_HOSTS).

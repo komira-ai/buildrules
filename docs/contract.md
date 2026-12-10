@@ -784,7 +784,7 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
   not named in the BUCK file: it is the sub-target `:prebuilt_<import>[<soname>]` of the package's unpacked `.conda`, chosen from the graph (`kind` static, the package of the unit that ships it). Every other
   native is a target of `natives = {...}`, and one the lock provides may not be named there. mopm lists the libraries of a unit in link order (a library before every library it needs), `native_sonames` keeps
   that order, and mopm links them in it; `--natives` itself is a flat directory. A static library a workspace member builds from its own C (`[native.<id>] kind = "static"` in its `mopm.toml`) is a
-  native unit of the graph (format 2; these rules read formats 1 to 6, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
+  native unit of the graph (format 2; these rules read formats 1 to 7, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
   naming that unit and no `sha256`: it is a product of this build. It is not named in the BUCK file either. `mojo_package` of the member compiles the unit's `srcs` with the pinned zig into `:native_<id>_cxx`
   (a `cxx_library`, at the platform's baseline CPU whatever ISA level the rest of the program is built for, optimised, with `-I` for each of the unit's `includes`, `cflags` and then the
   flags of the OS) and writes `lib<id>.a` as `:native_<id>` (`native_archive`, rules/cxx/native.bzl); a dependent's units take the member's target. These two names are stable: a repository that lists
@@ -1170,13 +1170,41 @@ full name. buildrules reads the lock for the toolchain closures it records alone
   refuses the closure), so the name is enough within a package's build. A package of a graph before format 6 has no namespace, its name is its import name, and every name is as it was.
 - the `.conda` `mojo_conda` makes is `mojo-<namespace>.<name>-<version>-mojo<Mojo>_0.conda`, the name `mopm pack` gives it.
 - a native unit's id is its package's full name and then the id of `[native.<id>]`: `native:example/json/shim` is `:native_shim`.
-- the slice `mopm unit build` is given says format 6: the mopm that prints such a graph reads no other format. A graph of an older format is sliced as before (format 2, or 4 with a
-  provided native), since the mopm that printed it reads those.
+- the slice `mopm unit build` is given says format 6: the mopm that prints such a graph reads format 6 and no older one (a newer mopm reads 7 as well, section 12.14). A graph of
+  an older format is sliced as before (format 2, or 4 with a provided native), since the mopm that printed it reads those.
 - a unit of a format 6 graph without `import`, or with one that is not the name of its package's full name, and `import` in an older graph, are refused by `buildrules mojo sync` and when
   the table is loaded: the rules would name a library otherwise than its importers look for it.
 
 `examples/mojo/namespaced` (`example/nsuser` over the member `example/nsshim`, which builds a C shim) names mopm 0.0.113 in its `mopm-toolchain.toml`; the other examples keep the mopm
 they name and the formats it prints.
+
+### 12.14 Where a program runs: unit graph format 7
+
+mopm 0.0.159 and later read `[build]` in the `mopm.toml` of a package with programs (`runs-on = "aws-lambda" | "cloud-run" | "machine"`, and `host = "shared" | "owned"` on a machine;
+mopm's `docs/design/build-settings.md`). Its `plan --unit-graph` writes the setting, as written, into the `profile` of each `bin` and `test` unit of the package (`"runs_on": "machine",
+"host": "owned"`), never into a `lib` unit's, and prints such a graph as format 7; a graph in which no unit has the setting is format 6, byte for byte as before. Its `mopm unit build`
+reads 6 and 7, writes `-D MOPM_RUNS_ON=<place>` (and on a machine `-D MOPM_HOST=<host>`) on the compile of a program or a test, and takes `--runs-on` and `--host` to replace the
+profile's setting for one build. buildrules (rules/mojo/setting.bzl):
+
+- reads format 7 beside formats 1 to 6, in `buildrules mojo sync` and when the table is loaded, and refuses `runs_on` or `host` in the profile of a graph older than 7 (an older mopm
+  would build the program for no place). The slice of a format 7 graph says 7.
+- passes nothing for the manifest's setting: it is in the profile of the unit's slice, and mopm writes the defines from it. The coverage build of a test, whose profile is replaced
+  (-O0, every assertion, debug information; the bitcode of branch coverage likewise), keeps the setting of the test's own profile, so it measures the program the test run ran.
+- takes the per-build override from the target platform, as the ISA level (section 11): the constraint `buildrules//platforms:runs_on` (`runs_on_aws_lambda`, `runs_on_cloud_run`,
+  `runs_on_machine`) and `buildrules//platforms:host` (`host_shared`, `host_owned`). A program's or a test's unit built for a platform with either is given `--runs-on <place>`,
+  `--host <host>` or both, after every input; a library's unit is given neither (its `.mojoc` is the same for every setting), and a platform with neither gives no flag, so every
+  action of a package without `[build]` is what it was. mopm merges the flags over the profile (`--runs-on` replaces both keys, `--host` alone keeps the profile's place) and refuses
+  a pair it would not accept (`--runs-on machine` without `--host`, a host off a machine) before it reads an input. The platforms `linux_x86_64_runs_on_aws_lambda`,
+  `linux_x86_64_runs_on_cloud_run`, `linux_x86_64_runs_on_machine_host_<host>` and `linux_x86_64_host_<host>` are linux x86_64 with those values.
+- names a unit's output by the configured target, never by the unit's `key`: the flags are on the action's command, so its key moves with them, and a platform with another value is
+  another configuration, so its output is at another path. Two overrides of one unit are two outputs, side by side. The whole closure is configured for the platform, as for
+  an ISA level: a program's `:lib` there waits for the package's tests built and run for the same place (section 12.8), and a library's compile, given no flag, is the same
+  command at that configuration's path.
+
+`examples/mojo/build_setting` (`runs-on = "machine"`, `host = "owned"`) names mopm 0.0.159; its test asserts the place is defined and a host is defined exactly on a machine. ci/build_setting.bzl holds that its
+compiles are given no flag on a platform without the setting (so the profile's `machine` and `owned` are what mopm writes) and the platform's flags on one with it, and that the program built for two places is two outputs; `//ci:build_setting_programs` builds it for
+AWS Lambda and Cloud Run in one build and runs it there and as the default platform builds it, each held to the line it prints (`runs-on aws-lambda`, `runs-on cloud-run`,
+`runs-on machine, host owned`).
 
 ## 13. npm packages: `npm_package(path = ".")` **[chosen]**
 
@@ -1277,7 +1305,7 @@ the lockfile's `os`/`cpu`/`libc` and nothing finer.
 
 `[buildrules_re] mode` (`-c buildrules_re.mode=...` or the root cell's `.buckconfig.local`) picks the executor of the execution platforms (`rules/platforms.bzl`).
 
-Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`, and the access properties of a Mac
+Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`, the booking of a VM black-box test, `vm_properties`, and the access properties of a Mac
 black-box test, `macos_loopback_properties` and `macos_mount_properties`, section 16) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
 
 | mode | meaning | refused when |
@@ -1331,9 +1359,12 @@ The tests: `rules/affected/tests` (the refusals, and the table cases that fail t
 its full contract; this section is its summary.
 
 Load path: `load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")`. `blackbox_test(name, image = None, packages = None, driver = None,
-devices = [], visibility = None, platform = "linux-x86_64", labels = [], access = [], driver_in_package = None)`; `packages` is required, and the
-driver is given once, as `driver` or as `driver_in_package`. `image` is by digest only, required on
-`linux-x86_64` and refused on `macos-arm64`. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
+devices = [], visibility = None, platform = "linux-x86_64", labels = [], access = [], driver_in_package = None, vm_image = None, cpus = None,
+memory_gib = None)`; `packages` is required, and the driver is given once, as `driver` or as `driver_in_package`. `image` is by digest only, required on
+`linux-x86_64` unless `vm_image` is given, and refused on `macos-arm64`. `vm_image`, in its place on `linux-x86_64` alone, is the label of a guest
+image (a target that returns `VmImageInfo`: a reference `<name>@sha256:<64 lower-case hex>`, the SHA-256 of the image's manifest, and the manifest;
+`blackbox_vm_image(name, reference, manifest)` makes one): the test books a VM of its own of `cpus` whole CPUs and `memory_gib` GiB, each a whole
+number from 1 to 4294967295, required with `vm_image` and refused without it. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
 "sha256", "size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all
 three or none; an empty one is refused), or a target label. `driver` is a binary target; `driver_in_package`, in its place, is the path of a
 program one of the packages ships (relative, as the package names it, with no empty, `.` or `..` part), so a driver built elsewhere, such as a Rust
@@ -1344,10 +1375,13 @@ such as an NFS export served on 127.0.0.1); macOS only, each by the platform pro
 `macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
 what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily, and in each release before it is archived, where a red run stops the release). The refusals
 are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
-`devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no
-image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed), each naming the target.
+`devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image, a `vm_image` or a device on a Mac test, no
+image and no `vm_image`, both, or an `access` on a Linux test, a VM test without its sizes, with a size that is not a whole number from 1 to 4294967295
+or with a device, a size without `vm_image`, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed; a guest image's reference that is
+not `<name>@sha256:<64 lower-case hex>`), each naming the target.
 
-The run is `blackbox_run run` (rules/blackbox): it requires to be a farm job that received the test's image, checks every pinned package, unpacks each
+The run is `blackbox_run run` (rules/blackbox): a container test's requires to be a farm job that received the test's image (a VM test's, in its
+guest, takes no `--farm`), and it checks every pinned package, unpacks each
 package's files over the job's root without dpkg, and runs the driver with that root as its one argument (a `driver_in_package` from the root,
 once it has checked, before anything is written, that a package ships that path). Its status is the test's: the driver's when
 it failed, 1 for anything else that failed, 2 for a wrong command line, 0 for a pass. A Mac test's run (`--macos-job`) runs no image: it requires
@@ -1356,5 +1390,10 @@ it makes. What the service is, how it is started and pointed at its fakes, is th
 
 The test's `ExternalRunnerTestInfo.default_executor` is the workers' property set (every key, as Buck2 replaces the platform's executor with the
 test's) with `container-image` set to the image and the properties of each device; a Mac test's is the Mac workers' set (`[buildrules_re]
-macos_aarch64_properties`) with the properties of each of its `access`, and the test is incompatible while that key is not set. It runs on a farm and nowhere else; `buck2 build` of it
-runs nothing, so a check calls `buck2 test`.
+macos_aarch64_properties`) with the properties of each of its `access`, and the test is incompatible while that key is not set. A VM test's is the workers' set as it is with the properties of `[buildrules_re] vm_properties`
+(the farm's own words for a VM lease, its guest image and its booking, configured as `access`'s are: `key=value` pairs whose values `{image}`,
+`{cpus}` and `{memory_gib}` are filled with the guest image's reference and the test's sizes; unset in remote mode, the test is incompatible, as a Mac test is without
+Macs, and `//ci:all` names it only once it is set), remote only in local mode too; its run is `blackbox_run run` without `--farm` in
+the guest, and the runner, the packages and the driver are its command's inputs, so they reach the guest as the action's inputs (the image is not
+one). It runs on a farm and nowhere else; `buck2 build` of it runs nothing (a VM test's one action is `check digest`, which holds the reference's digest
+to the SHA-256 of the manifest; its stamp is the target's output and a hidden input of the test's command), so a check calls `buck2 test`.

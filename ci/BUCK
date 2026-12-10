@@ -4,9 +4,25 @@ load("@buildrules//rules:matrix.bzl", "group", "isa_at", "macos_at", "rust_at")
 load("@buildrules//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
+load(":build_setting.bzl", "setting_at")
 load(":workflow_lint.bzl", "actionlint_check")
 load(":no_shell.bzl", "no_shell")
 load(":lock_hashes.bzl", "lock_hashes")
+
+# The program of examples/mojo/build_setting run as the target platform builds it (the package's setting, a machine of its owner), and built for AWS Lambda and for
+# Cloud Run in one build (ci/build_setting.bzl): one unit, three outputs, each compiled by the pinned mopm, each run, and each printing the place its compile was given
+# (`--runs-on` replaces the place and the host, so a place that is not a machine prints no host). Built by //ci:mojo.
+setting_at(
+    name = "build_setting_programs",
+    aws_lambda = "//examples/mojo/build_setting:bin_where",
+    aws_lambda_prints = "runs-on aws-lambda",
+    cloud_run = "//examples/mojo/build_setting:bin_where",
+    cloud_run_prints = "runs-on cloud-run",
+    prints = "runs-on machine, host owned",
+    program = "//examples/mojo/build_setting:bin_where",
+    toolchain = "toolchains//:mojo_1_0_0",
+)
 
 # The CI matrix (docs/contract.md, section 10). Every cell builds AND tests: a test of these examples is a build action that
 # writes a `.passed` marker, a library is welded to its tests, and `run_check` executes the binary.
@@ -209,8 +225,8 @@ group(name = "refusals", deps = [
     "//rules/mojo/tests:mojo_version_holding_the_graph_of_another_is_refused",
     "//rules/mojo/tests:graph_with_a_unit_more_is_refused",
     "//rules/mojo/tests:graph_with_other_dependencies_is_refused",
-    "//rules/mojo/tests:graph_formats_1_to_6_are_accepted",
-    "//rules/mojo/tests:graph_format_7_is_refused",
+    "//rules/mojo/tests:graph_formats_1_to_7_are_accepted",
+    "//rules/mojo/tests:graph_format_8_is_refused",
     "//rules/mojo/tests:graph_format_that_is_no_number_is_refused",
     "//rules/mojo/tests:system_libs_are_read_by_name",
     "//rules/mojo/tests:system_lib_entry_without_a_size_is_refused",
@@ -258,18 +274,27 @@ group(name = "refusals", deps = [
     "//rules/mojo/tests:provided_native_that_no_natives_entry_supplies_is_refused",
     "//rules/mojo/tests:archives_alone_keep_one_value_for_every_subdir",
     "//rules/mojo/tests:built_or_provided_native_is_accepted",
+    "//rules/mojo/tests:coverage_slice_keeps_the_setting_of_the_test",
+    "//rules/mojo/tests:coverage_slice_of_a_unit_without_a_setting_is_as_it_was",
+    "//rules/mojo/tests:host_in_a_graph_older_than_format_7_is_refused",
+    "//rules/mojo/tests:keep_setting_takes_only_the_setting",
     "//rules/mojo/tests:library_without_a_native_unit_keeps_its_name_in_every_subdir",
     "//rules/mojo/tests:loaded_archive_is_refused",
     "//rules/mojo/tests:loaded_archive_named_by_its_soname_alone_is_refused",
     "//rules/mojo/tests:loaded_shared_library_is_accepted",
     "//rules/mojo/tests:mode_other_than_load_is_refused",
+    "//rules/mojo/tests:mopm_graph_of_format_7_is_read",
     "//rules/mojo/tests:native_unit_without_a_soname_is_renamed_nowhere",
+    "//rules/mojo/tests:override_is_given_as_mopms_flags",
     "//rules/mojo/tests:packed_native_names_are_mopms",
+    "//rules/mojo/tests:place_in_a_graph_older_than_format_7_is_refused",
     "//rules/mojo/tests:provided_shared_native_supplied_by_natives_is_accepted",
     "//rules/mojo/tests:provided_shared_native_without_an_entry_is_refused",
+    "//rules/mojo/tests:setting_absent_from_a_graph_older_than_format_7_is_accepted",
     "//rules/mojo/tests:shared_native_built_from_sources_is_refused",
     "//rules/mojo/tests:shared_native_is_its_dylib_on_macos",
     "//rules/mojo/tests:shared_sonames_are_every_name_but_an_archive",
+    "//rules/mojo/tests:slice_of_a_graph_of_format_7_keeps_the_setting",
     "//rules/mojo/tests:toolchain_closure_the_graph_pins_is_held",
     "//rules/mojo/tests:toolchain_closure_of_a_single_pin_is_held",
     "//rules/mojo/tests:toolchain_closure_the_graph_pins_and_the_toolchain_lacks_is_refused",
@@ -328,6 +353,11 @@ group(name = "mojo", deps = [
     "//examples/mojo/branch_shapes:ci",
     "//examples/mojo/branch_shapes:coverage",
     "//examples/mojo/branch_shapes:coverage_floor",
+    "//examples/mojo/build_setting:ci",
+    "//examples/mojo/build_setting:coverage",
+    "//examples/mojo/build_setting:sync",
+    "//examples/mojo/build_setting:sync_check",
+    ":build_setting_programs",
     "//examples/mojo/copy_of_base:ci",
     "//examples/mojo/copy_of_base:coverage",
     "//examples/mojo/copy_of_base:same_bytes",
@@ -1002,6 +1032,7 @@ _PACKAGES = [
     "//examples/hello:scrub_files",
     "//examples/isa:scrub_files",
     "//examples/mojo/branch_shapes:scrub_files",
+    "//examples/mojo/build_setting:scrub_files",
     "//examples/mojo/copy_of_base:scrub_files",
     "//examples/mojo/copy_of_cshim:scrub_files",
     "//examples/mojo/member_native/cshim:scrub_files",
@@ -1122,6 +1153,7 @@ _PACKAGES = [
     "//starlark/conformance:scrub_files",
     "//starlark/eval:scrub_files",
     "//starlark/syntax:scrub_files",
+    "//starlark/tests:scrub_files",
     "//starlark:scrub_files",
     "toolchains//:scrub_files",
     "//tools/bootstrap:scrub_files",
@@ -1317,6 +1349,7 @@ group(name = "floors", deps = [
 # unlike the rest of the Mojo examples (//ci:mojo).
 group(name = "mojo_tables", deps = [
     "//examples/mojo/branch_shapes:table",
+    "//examples/mojo/build_setting:table",
     "//examples/mojo/copy_of_base:table",
     "//examples/mojo/installed:table",
     "//examples/mojo/rooted/data:table",
@@ -1433,6 +1466,7 @@ group(name = "all", deps = [
     "//starlark/conformance:run_goldens",
     "//infra/site:test",
     "//infra/site:typecheck",
+    "//starlark/conformance:run_ours",
     "//starlark/conformance:run_starlark",
     "//starlark/conformance:run_stub",
     "//starlark/conformance:run_syntax",
@@ -1539,6 +1573,7 @@ group(name = "all", deps = [
     "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
     "//rules/blackbox/tests:toy_driver_in_package",
+    ":blackbox_vm_tests",
     # The release's command line as a Linux black-box test, built in the same build (cli/blackbox).
     "//cli/blackbox:release_driver_linux_x86_64",
     "//cli/blackbox:release_linux_x86_64",
@@ -1614,7 +1649,15 @@ group(name = "all", deps = [
     "toolchains//:mopm_0_0_138",
     # The mopm whose unit graph carries a member's provided shared native (docs/pins.md "mopm 0.0.151"), which examples/mojo/shared_native names.
     "toolchains//:mopm_0_0_151",
+    # The mopm whose unit graph says where a program runs (format 7) and whose `mopm unit build` takes --runs-on and --host (docs/pins.md "mopm 0.0.159"), which
+    # examples/mojo/build_setting names.
+    "toolchains//:mopm_0_0_159",
 ])
+
+# The VM black-box test, built (its check of the guest image's reference) and never run: no step gives it to `buck2 test`. Named where it is compatible
+# (rules/blackbox/defs.bzl, `vm_booking_configured`): in local mode, as the PR check builds, and on a farm that sets `[buildrules_re] vm_properties`; on a
+# farm that books no VM yet it is incompatible, this group is empty, and the rest of //ci:all builds.
+group(name = "blackbox_vm_tests", deps = ["//rules/blackbox/tests:toy_vm"] if vm_booking_configured() else [])
 
 # Read by //ci/negative:negative_check, which holds the known defect's files to each other.
 export_file(

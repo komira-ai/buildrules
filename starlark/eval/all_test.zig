@@ -12,19 +12,25 @@ test {
     _ = @import("comprehension_test.zig");
     _ = @import("control_test.zig");
     _ = @import("defaults_test.zig");
+    _ = @import("enums_test.zig");
     _ = @import("equality_test.zig");
     _ = @import("float_test.zig");
     _ = @import("frozen_test.zig");
     _ = @import("heap_test.zig");
+    _ = @import("json_test.zig");
     _ = @import("limits_test.zig");
+    _ = @import("loader_test.zig");
     _ = @import("loads_test.zig");
     _ = @import("operators_test.zig");
+    _ = @import("partial_test.zig");
     _ = @import("propagation_test.zig");
+    _ = @import("records_test.zig");
     _ = @import("recursion_test.zig");
     _ = @import("render_test.zig");
     _ = @import("scoping_test.zig");
     _ = @import("str_methods_test.zig");
     _ = @import("strings_test.zig");
+    _ = @import("structs_test.zig");
     _ = @import("unpack_test.zig");
     _ = @import("writers_test.zig");
 }

@@ -3,6 +3,9 @@
 //!
 //!   starlark_conformance --interp PROGRAM --data DIR --asserts FILE --expected-pass FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]
 //!   starlark_conformance --mode syntax --interp PROGRAM --data DIR [--out FILE] [--dialect standard|bzl|buck]
+//!   starlark_conformance --mode ours --interp PROGRAM --tests DIR --asserts FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]
+//!
+//! `--mode ours` runs the second suite, the scripts of starlark/tests/ours that follow starlark-rust's own Rust tests (ours.zig).
 //!
 //! `--mode syntax` runs `PROGRAM parse --dialect D DIR/parse/<file>.star` for every corpus file PINS.tsv pins under `parse/`, each checked
 //! against its pin first, and reports a line per file and `parse N/M`; every file must parse (exit 0), else it exits 1. The rest of this
@@ -24,6 +27,7 @@ const std = @import("std");
 const text = @import("text.zig");
 const tables = @import("tables.zig");
 const script = @import("script.zig");
+const ours = @import("ours.zig");
 
 pub const Alloc = std.mem.Allocator;
 
@@ -46,23 +50,43 @@ pub const Sys = struct {
 pub const Io = struct { out: *std.Io.Writer, err: *std.Io.Writer };
 
 pub const usage = "usage: starlark_conformance --interp PROGRAM --data DIR --asserts FILE --expected-pass FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]\n" ++
-    "       starlark_conformance --mode syntax --interp PROGRAM --data DIR [--out FILE] [--dialect standard|bzl|buck]";
+    "       starlark_conformance --mode syntax --interp PROGRAM --data DIR [--out FILE] [--dialect standard|bzl|buck]\n" ++
+    "       starlark_conformance --mode ours --interp PROGRAM --tests DIR --asserts FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]";
 
 const dialects = [_][]const u8{ "standard", "bzl", "buck" };
 
-/// The flags, in the order of `usage`; the first five are required in the default mode, the first two with `--mode syntax`, which takes
-/// none of the next three.
-const Flag = enum { interp, data, asserts, expected_pass, work, out, dialect, mode };
-const flag_names = [_][]const u8{ "--interp", "--data", "--asserts", "--expected-pass", "--work", "--out", "--dialect", "--mode" };
-const required = 5;
-const required_syntax = 2;
+/// The flags, in the order of `usage`, then `--tests`. Each mode requires some and refuses others (`Mode`'s tables); the rest are optional.
+pub const Flag = enum { interp, data, asserts, expected_pass, work, out, dialect, mode, tests };
+const flag_names = [_][]const u8{ "--interp", "--data", "--asserts", "--expected-pass", "--work", "--out", "--dialect", "--mode", "--tests" };
 
-const Mode = enum { chunks, syntax };
+const Mode = enum {
+    chunks,
+    syntax,
+    ours,
 
-const Options = struct {
+    /// The flags the mode requires, in the order a missing one is named.
+    fn required(m: Mode) []const Flag {
+        return switch (m) {
+            .chunks => &.{ .interp, .data, .asserts, .expected_pass, .work },
+            .syntax => &.{ .interp, .data },
+            .ours => &.{ .interp, .tests, .asserts, .work },
+        };
+    }
+
+    /// The flags the mode refuses.
+    fn refused(m: Mode) []const Flag {
+        return switch (m) {
+            .chunks => &.{.tests},
+            .syntax => &.{ .asserts, .expected_pass, .work, .tests },
+            .ours => &.{ .data, .expected_pass },
+        };
+    }
+};
+
+pub const Options = struct {
     values: [flag_names.len]?[]const u8 = .{null} ** flag_names.len,
 
-    fn get(o: Options, f: Flag) []const u8 {
+    pub fn get(o: Options, f: Flag) []const u8 {
         return o.values[@intFromEnum(f)].?;
     }
 };
@@ -77,7 +101,7 @@ pub fn entry(a: Alloc, io: Io, sys: Sys, args: []const []const u8) u8 {
 }
 
 /// Writes `parts` to `w`; a write that fails ends it (a message that cannot be written has nowhere else to go).
-fn emit(w: *std.Io.Writer, parts: []const []const u8) void {
+pub fn emit(w: *std.Io.Writer, parts: []const []const u8) void {
     for (parts) |p| w.writeAll(p) catch return;
 }
 
@@ -95,16 +119,13 @@ fn parse(args: []const []const u8, d: *text.Diag) error{Data}!Options {
         return d.fail("unknown argument {s}\n" ++ usage, .{args[i]});
     }
     const mode_name = o.values[@intFromEnum(Flag.mode)] orelse "chunks";
-    const mode = std.meta.stringToEnum(Mode, mode_name) orelse return d.fail("--mode {s}: want chunks or syntax", .{mode_name});
+    const mode = std.meta.stringToEnum(Mode, mode_name) orelse return d.fail("--mode {s}: want chunks, syntax or ours", .{mode_name});
     o.values[@intFromEnum(Flag.mode)] = mode_name;
-    const n: usize = if (mode == .syntax) required_syntax else required;
-    for (o.values[0..n], flag_names[0..n]) |v, name| {
-        if (v == null) return d.fail("{s} is required\n" ++ usage, .{name});
+    for (mode.required()) |f| {
+        if (o.values[@intFromEnum(f)] == null) return d.fail("{s} is required\n" ++ usage, .{flag_names[@intFromEnum(f)]});
     }
-    if (mode == .syntax) {
-        for (o.values[required_syntax..required], flag_names[required_syntax..required]) |v, name| {
-            if (v != null) return d.fail("{s} is not a flag of --mode syntax\n" ++ usage, .{name});
-        }
+    for (mode.refused()) |f| {
+        if (o.values[@intFromEnum(f)] != null) return d.fail("{s} is not a flag of --mode {s}\n" ++ usage, .{ flag_names[@intFromEnum(f)], mode_name });
     }
     const dialect = o.values[@intFromEnum(Flag.dialect)] orelse "bzl";
     for (dialects) |known| {
@@ -114,11 +135,11 @@ fn parse(args: []const []const u8, d: *text.Diag) error{Data}!Options {
     return o;
 }
 
-fn read(a: Alloc, sys: Sys, path: []const u8, d: *text.Diag) error{Data}![]const u8 {
+pub fn read(a: Alloc, sys: Sys, path: []const u8, d: *text.Diag) error{Data}![]const u8 {
     return sys.readFile(sys.ctx, a, path) catch |e| return d.fail("cannot read {s}: {s}", .{ path, @errorName(e) });
 }
 
-fn write(sys: Sys, path: []const u8, bytes: []const u8, d: *text.Diag) error{Data}!void {
+pub fn write(sys: Sys, path: []const u8, bytes: []const u8, d: *text.Diag) error{Data}!void {
     return sys.writeFile(sys.ctx, path, bytes) catch |e| return d.fail("cannot write {s}: {s}", .{ path, @errorName(e) });
 }
 
@@ -186,7 +207,7 @@ fn load(a: Alloc, sys: Sys, o: Options, d: *text.Diag) text.Error![]Script {
 }
 
 /// The first line of `stderr` that is not blank, trimmed and cut at 200 bytes, for the report.
-fn firstLine(stderr: []const u8) []const u8 {
+pub fn firstLine(stderr: []const u8) []const u8 {
     var it = std.mem.splitScalar(u8, stderr, '\n');
     while (it.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
@@ -195,35 +216,36 @@ fn firstLine(stderr: []const u8) []const u8 {
     return "(nothing on stderr)";
 }
 
-/// Reports the chunk `c` of `s` that ended as `o`, and gives whether it passed.
-fn judge(r: *text.Report, s: Script, c: script.Chunk, o: Outcome) bool {
+/// Reports the chunk `c` of the script `name` that ended as `o`, and gives whether it passed.
+pub fn judge(r: *text.Report, name: []const u8, c: script.Chunk, o: Outcome) bool {
     const head = "{s} chunk {d} (line {d}) ";
     const failed: []const u8 = if (c.tolerated != null) "FAIL (tolerated)" else "FAIL";
     const msg = firstLine(o.stderr);
     const code = o.exited orelse {
-        r.line(head ++ "{s}: killed by a signal: {s}", .{ s.name, c.index, c.start, failed, msg });
+        r.line(head ++ "{s}: killed by a signal: {s}", .{ name, c.index, c.start, failed, msg });
         return false;
     };
     if (c.expect) |e| {
         if (code == 0) {
-            r.line(head ++ "{s}: exited 0, want an error matching \"{s}\"", .{ s.name, c.index, c.start, failed, e.source });
+            r.line(head ++ "{s}: exited 0, want an error matching \"{s}\"", .{ name, c.index, c.start, failed, e.source });
             return false;
         }
         if (!e.pattern.matchesSomeLine(o.stderr)) {
-            r.line(head ++ "{s}: exited {d}, and the error does not match \"{s}\": {s}", .{ s.name, c.index, c.start, failed, code, e.source, msg });
+            r.line(head ++ "{s}: exited {d}, and the error does not match \"{s}\": {s}", .{ name, c.index, c.start, failed, code, e.source, msg });
             return false;
         }
     } else if (code != 0) {
-        r.line(head ++ "{s}: exited {d}, want 0: {s}", .{ s.name, c.index, c.start, failed, code, msg });
+        r.line(head ++ "{s}: exited {d}, want 0: {s}", .{ name, c.index, c.start, failed, code, msg });
         return false;
     }
-    r.line(head ++ "PASS", .{ s.name, c.index, c.start });
+    r.line(head ++ "PASS", .{ name, c.index, c.start });
     return true;
 }
 
 fn run(a: Alloc, io: Io, sys: Sys, args: []const []const u8, d: *text.Diag) text.Error!u8 {
     const o = try parse(args, d);
     if (std.mem.eql(u8, o.get(.mode), "syntax")) return runSyntax(a, io, sys, o, d);
+    if (std.mem.eql(u8, o.get(.mode), "ours")) return ours.run(a, io, sys, o, d);
     const scripts = try load(a, sys, o, d);
     const work = o.get(.work);
     const modules = try std.fmt.allocPrint(a, "{s}/modules", .{work});
@@ -241,7 +263,7 @@ fn run(a: Alloc, io: Io, sys: Sys, args: []const []const u8, d: *text.Diag) text
             try write(sys, path, c.code, d);
             const argv = [_][]const u8{ o.get(.interp), "run", "--dialect", o.get(.dialect), "--module-dir", modules, path };
             const outcome = sys.runInterp(sys.ctx, a, &argv) catch |e| return d.fail("cannot run the interpreter {s}: {s}", .{ o.get(.interp), @errorName(e) });
-            if (judge(&r, s.*, c, outcome)) {
+            if (judge(&r, s.name, c, outcome)) {
                 passed += 1;
             } else if (c.tolerated == null) {
                 s.passed = false;

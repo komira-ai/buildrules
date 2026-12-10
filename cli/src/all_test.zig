@@ -34,6 +34,7 @@ test {
     _ = @import("lockreaders_test.zig");
     _ = @import("mojo_cmd_test.zig");
     _ = @import("mojo_format6_test.zig");
+    _ = @import("mojo_format7_test.zig");
     _ = @import("mojo_generated_test.zig");
     _ = @import("mojo_lock_test.zig");
     _ = @import("mojo_subdir_test.zig");

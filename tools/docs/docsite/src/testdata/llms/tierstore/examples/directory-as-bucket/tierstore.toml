@@ -1,0 +1,8 @@
+[hot_store]
+kind   = "dir"
+path   = "/srv/fast/tierstore"
+budget = "200GiB"
+
+[cold_store]
+kind = "dir"
+path = "/srv/big/tierstore"

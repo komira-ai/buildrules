@@ -120,6 +120,14 @@ is a native unit of its `plan --unit-graph` (`lib<id>.so` on Linux, `lib<id>.dyl
 itself; `mopm unit build` links a linked one and copies both kinds beside a test or program, and `mopm pack` takes one as `lib<id>.so` or `lib<id>.dylib`. The unit graph stays format 6
 (`mode` is a new optional key), so `rules/mojo` and `buildrules mojo sync` read the graphs of older releases unchanged. `examples/mojo/shared_native` names it in its `mopm-toolchain.toml`.
 
+## mopm 0.0.159
+
+mopm 0.0.159 is the published release, https://github.com/komira-ai/mopm/releases/tag/v0.0.159, pinned for all three hosts beside 0.0.151 in the same two tables, with the sizes and digests of its assets
+as in the release's `SHA256SUMS` (downloaded and `sha256sum -c` checked; `mopm-pin / verify` checks each tarball's Sigstore bundle). It reads `[build]` in the `mopm.toml` of a package with programs
+(`runs-on`, `host`): its `plan --unit-graph` writes the setting into the profile of each `bin` and `test` unit and prints such a graph as format 7, and its `mopm unit build` writes `-D MOPM_RUNS_ON`
+and `-D MOPM_HOST` from it and takes `--runs-on` and `--host` to replace it for one build. A package without `[build]` keeps format 6, byte for byte. `rules/mojo` and `buildrules mojo sync` read
+format 7 (docs/contract.md, section 12.14); `examples/mojo/build_setting` names it in its `mopm-toolchain.toml`.
+
 ## Postgres 17.12 (the fixture of the Rust tests)
 
 `rules/postgres/pins.bzl` `POSTGRES_PACKAGES`: conda-forge's `postgresql 17.12` for linux-64 (`hfefc96f_0`) and every package of its run closure but one, one build per name, 27 packages and 41267099 bytes.

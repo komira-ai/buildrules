@@ -1,0 +1,15 @@
+[package]
+name = "example/build_setting"
+version = "0.1.0"
+mojo = ["1.0.0"]
+
+# Where the package's programs run (mopm 0.0.159): the profile of its program and of its test in the unit graph says so, the graph is format 7, and
+# `mopm unit build` gives each of their compiles -D MOPM_RUNS_ON=machine -D MOPM_HOST=owned. The library is compiled the same for every setting.
+[build]
+runs-on = "machine"
+host = "owned"
+
+[targets]
+lib = { path = "src/build_setting" }
+bins = [{ name = "where", path = "src/where.mojo" }]
+tests = ["tests"]
