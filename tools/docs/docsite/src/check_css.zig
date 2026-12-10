@@ -34,8 +34,9 @@ pub fn check(o: *out.Out, sheets: []const Sheet) Allocator.Error!void {
         const clean = try uncomment(o.alloc, s.text);
         try imports(o, s.path, clean);
         try urls(o, s.path, clean);
+        const shape = try unstring(o.alloc, clean);
         var i: usize = 0;
-        while (i < clean.len) i = try block(o.alloc, &rules, s.path, clean, i, "");
+        while (i < clean.len) i = try block(o.alloc, &rules, .{ .path = s.path, .text = clean, .shape = shape }, i, "");
     }
     for ([_]Scheme{ .light, .dark }) |scheme| {
         const c = Colours{ .rules = rules.items, .scheme = scheme };
@@ -66,10 +67,31 @@ fn uncomment(alloc: Allocator, text: []const u8) Allocator.Error![]const u8 {
     return clean;
 }
 
+/// `clean` with the bytes inside each string made `_`, so a `{`, `;` or `}` in a string is not read as one; an offset of the result is
+/// one of `clean`.
+fn unstring(alloc: Allocator, clean: []const u8) Allocator.Error![]const u8 {
+    const shape = try alloc.dupe(u8, clean);
+    var i: usize = 0;
+    while (i < shape.len) {
+        if (shape[i] != '"' and shape[i] != '\'') {
+            i += 1;
+            continue;
+        }
+        const end = stringEnd(shape, i);
+        for (shape[i + 1 .. end]) |*b| b.* = '_';
+        i = end;
+    }
+    return shape;
+}
+
+/// A style sheet as `block` reads it: its text without comments, and the same with its strings blanked (`unstring`), which the
+/// structure is read from.
+const Text = struct { path: []const u8, text: []const u8, shape: []const u8 };
+
 /// The index after the string whose quote is at `i` (a `\` escapes the byte after it), or the end of `s`.
 fn stringEnd(s: []const u8, i: usize) usize {
     var j = i + 1;
-    while (j < s.len and s[j] != s[i]) j += 1 + @intFromBool(s[j] == '\\');
+    while (j < s.len and s[j] != s[i]) j += 1 + @as(usize, @intFromBool(s[j] == '\\'));
     return @min(j + 1, s.len);
 }
 
@@ -153,31 +175,32 @@ const Rule = struct {
     }
 };
 
-/// Reads the rules of `clean` from `from` into `rules`, `media` being the condition of the block they are in, until the `}` that
-/// closes that block or the end; returns the index after it.
-fn block(alloc: Allocator, rules: *std.ArrayList(Rule), path: []const u8, clean: []const u8, from: usize, media: []const u8) Allocator.Error!usize {
+/// Reads the rules of `t` from `from` into `rules`, `media` being the condition of the block they are in, until the `}` that closes
+/// that block or the end; returns the index after it.
+fn block(alloc: Allocator, rules: *std.ArrayList(Rule), t: Text, from: usize, media: []const u8) Allocator.Error!usize {
+    const clean = t.text;
     var i = from;
-    while (std.mem.indexOfAnyPos(u8, clean, i, "{;}")) |j| {
+    while (std.mem.indexOfAnyPos(u8, t.shape, i, "{;}")) |j| {
         if (clean[j] == '}') return j + 1;
         const prelude = std.mem.trim(u8, clean[i..j], " \t\r\n\x0c");
         if (clean[j] == ';') {
             i = j + 1;
             continue;
         }
-        const close = closeOf(clean, j);
+        const close = closeOf(t.shape, j);
         const start = j - std.mem.trimLeft(u8, clean[i..j], " \t\r\n\x0c").len;
         if (media.len == 0 and std.ascii.startsWithIgnoreCase(prelude, "@media")) {
-            i = try block(alloc, rules, path, clean, j + 1, std.mem.trim(u8, prelude["@media".len..], " \t\r\n\x0c"));
+            i = try block(alloc, rules, t, j + 1, std.mem.trim(u8, prelude["@media".len..], " \t\r\n\x0c"));
             continue;
         }
         i = @min(close + 1, clean.len);
         if (prelude.len == 0 or prelude[0] == '@') continue;
         try rules.append(alloc, .{
-            .path = path,
+            .path = t.path,
             .line = lineOf(clean, start),
             .selector = prelude,
             .media = media,
-            .decls = try declarations(alloc, clean[j + 1 .. close]),
+            .decls = try declarations(alloc, clean[j + 1 .. close], t.shape[j + 1 .. close]),
         });
     }
     return clean.len;
@@ -193,14 +216,20 @@ fn closeOf(clean: []const u8, open: usize) usize {
     return clean.len;
 }
 
-fn declarations(alloc: Allocator, body: []const u8) Allocator.Error![]const Decl {
+/// The declarations of the rule body `body`, split at each `;` of `shape`, the same body with its strings blanked.
+fn declarations(alloc: Allocator, body: []const u8, shape: []const u8) Allocator.Error![]const Decl {
     var decls: std.ArrayList(Decl) = .empty;
-    var it = std.mem.splitScalar(u8, body, ';');
-    while (it.next()) |d| {
+    var from: usize = 0;
+    while (from <= body.len) {
+        const end = std.mem.indexOfScalarPos(u8, shape, from, ';') orelse body.len;
+        const d = body[from..end];
+        from = end + 1;
         const colon = std.mem.indexOfScalar(u8, d, ':') orelse continue;
         var value = std.mem.trim(u8, d[colon + 1 ..], " \t\r\n\x0c");
         if (std.ascii.endsWithIgnoreCase(value, "!important")) value = std.mem.trimRight(u8, value[0 .. value.len - "!important".len], " \t\r\n\x0c");
-        const name = try std.ascii.allocLowerString(alloc, std.mem.trim(u8, d[0..colon], " \t\r\n\x0c"));
+        // A custom property's name is case-sensitive; any other is not.
+        const raw = std.mem.trim(u8, d[0..colon], " \t\r\n\x0c");
+        const name = if (std.mem.startsWith(u8, raw, "--")) raw else try std.ascii.allocLowerString(alloc, raw);
         try decls.append(alloc, .{ .name = name, .value = value });
     }
     return decls.items;

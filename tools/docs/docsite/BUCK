@@ -21,8 +21,8 @@ load(":sources.bzl", "check_sources", "zig_sources_test")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
-    "src/check_css.zig",
     "src/check_csp.zig",
+    "src/check_css.zig",
     "src/check_dist.zig",
     "src/check_html.zig",
     "src/check_js.zig",
@@ -299,8 +299,8 @@ zig_test(
 # What check-dist (src/check_dist.zig) compiles: its checks, the codes, and llms-lint, whose rules it runs on the same files. Nothing of
 # the writer: :check_dist_has_no_dependency_on_writer holds that in the build graph.
 _CHECK = [
-    "src/check_css.zig",
     "src/check_csp.zig",
+    "src/check_css.zig",
     "src/check_dist.zig",
     "src/check_html.zig",
     "src/check_js.zig",

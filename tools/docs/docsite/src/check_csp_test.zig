@@ -57,6 +57,7 @@ test "the directive each tag that loads something is governed by, and default-sr
         .{ tag("audio", &.{}), "media-src 'none'" },
         .{ tag("video", &.{}), "media-src 'none'" },
         .{ tag("source", &.{}), "media-src 'none'" },
+        .{ tag("source", &.{.{ .name = "srcset", .value = "/a.png" }}), "img-src 'self'" },
         .{ tag("track", &.{}), "media-src 'none'" },
         .{ tag("form", &.{}), "form-action 'none'" },
         .{ tag("base", &.{}), "base-uri 'none'" },

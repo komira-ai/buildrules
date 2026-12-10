@@ -192,7 +192,7 @@ const Scanner = struct {
             const attr_start = j;
             j += 1;
             while (j < h.len and !isSpace(h[j]) and h[j] != '/' and h[j] != '>' and h[j] != '=') j += 1;
-            const attr = try std.ascii.allocLowerString(s.alloc, h[attr_start..j]);
+            const attr_name = try std.ascii.allocLowerString(s.alloc, h[attr_start..j]);
             while (j < h.len and isSpace(h[j])) j += 1;
             var value: []const u8 = "";
             if (j < h.len and h[j] == '=') {
@@ -208,7 +208,7 @@ const Scanner = struct {
                     value = h[start..j];
                 }
             }
-            try attrs.append(s.alloc, .{ .name = attr, .value = value });
+            try attrs.append(s.alloc, .{ .name = attr_name, .value = value });
         }
         try s.problem(lt, "the tag {f} is not closed before the page ends", .{quote(h[lt..])});
         return null;
@@ -280,7 +280,7 @@ pub fn decode(alloc: Allocator, raw: []const u8) Allocator.Error!?[]const u8 {
             continue;
         }
         const hex = body[1] == 'x' or body[1] == 'X';
-        const cp = std.fmt.parseInt(u21, body[1 + @intFromBool(hex) ..], if (hex) 16 else 10) catch 0;
+        const cp = std.fmt.parseInt(u21, body[1 + @as(usize, @intFromBool(hex)) ..], if (hex) 16 else 10) catch 0;
         const ok = cp != 0 and cp <= 0x10FFFF and (cp < 0xD800 or cp > 0xDFFF);
         try out.print(alloc, "{u}", .{if (ok) cp else 0xFFFD});
     }
@@ -294,7 +294,7 @@ fn reference(s: []const u8) []const u8 {
     var j: usize = 1;
     if (s[1] == '#') {
         const hex = s.len > 2 and (s[2] == 'x' or s[2] == 'X');
-        j = 2 + @intFromBool(hex);
+        j = 2 + @as(usize, @intFromBool(hex));
         const digits = j;
         while (j < s.len and (if (hex) std.ascii.isHex(s[j]) else std.ascii.isDigit(s[j]))) j += 1;
         if (j == digits) return "";

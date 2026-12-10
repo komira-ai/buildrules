@@ -134,6 +134,21 @@ test "the contrast of each rule that gives text a colour, in both schemes, from 
     });
 }
 
+test "a `}`, `{` or `;` in a string ends nothing, a custom property's name keeps its case, and a block with no selector is not read" {
+    // Were `--Ink` lower-cased, the `--ink` after it would take its place and `var(--Ink)` would name nothing; were the `}` in the
+    // string read, `a::before` would end before its colour.
+    try expect(&one(
+        \\:root { --Ink: #bbbbbb; --ink: #000000; }
+        \\body { background: #ffffff; }
+        \\a::before { content: "}"; color: var(--Ink); }
+        \\b::after { content: ';{'; color: var(--ink); }
+        \\{ color: #fff; }
+    ), &.{
+        "contrast a.css:3: in the light scheme the text of `a::before`, var(--Ink) (#bbbbbb), on #ffffff (#ffffff) is 1.92:1; text needs at least 4.5:1",
+        "contrast a.css:3: in the dark scheme the text of `a::before`, var(--Ink) (#bbbbbb), on #ffffff (#ffffff) is 1.92:1; text needs at least 4.5:1",
+    });
+}
+
 test "with no body background, a rule that gives only a colour is not judged" {
     try expect(&one("a { color: #fff; }\nbody { color: #000; }"), &.{});
 }

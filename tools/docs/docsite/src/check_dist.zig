@@ -219,8 +219,8 @@ const Dist = struct {
             if (csp.governs(tag)) |g| {
                 if (!csp.allowsSelf(g.sources)) try o.add(.csp, f.path, tag.line, "a <{s}>, governed by {s} {s}, which does not allow the site itself", .{ tag.name, g.directive, g.sources });
             }
-            if (std.mem.eql(u8, tag.name, "link") and std.mem.eql(u8, html.attr(tag, "rel") orelse "", "stylesheet")) {
-                sheets += d.sizeOf(try links.resolve(a, f.path, html.attr(tag, "href") orelse ""));
+            if (std.mem.eql(u8, tag.name, "link") and csp.hasWord(html.attr(tag, "rel") orelse "", "stylesheet")) {
+                if (html.attr(tag, "href")) |href| sheets += d.sizeOf(try links.resolve(a, f.path, href));
             }
             for (tag.attrs) |at| try attribute(o, f.path, tag, at);
         }

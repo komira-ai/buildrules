@@ -62,6 +62,8 @@ fn directiveOf(tag: html.Tag) ?[]const u8 {
     if (eqlAny(n, &.{ "img", "image" })) return "img-src";
     if (eqlAny(n, &.{ "iframe", "frame" })) return "frame-src";
     if (eqlAny(n, &.{ "object", "embed" })) return "object-src";
+    // A <source> with srcset is one of a <picture>, an image; one with src is one of <audio> or <video>.
+    if (eqlAny(n, &.{"source"}) and html.attr(tag, "srcset") != null) return "img-src";
     if (eqlAny(n, &.{ "audio", "video", "source", "track" })) return "media-src";
     if (eqlAny(n, &.{"form"})) return "form-action";
     if (eqlAny(n, &.{"base"})) return "base-uri";
@@ -79,8 +81,8 @@ fn eqlAny(name: []const u8, names: []const []const u8) bool {
     return false;
 }
 
-/// Whether the space-separated list `list` holds `word`, in any case.
-fn hasWord(list: []const u8, word: []const u8) bool {
+/// Whether the space-separated `list` holds `word`, case ignored, as a browser reads `rel`.
+pub fn hasWord(list: []const u8, word: []const u8) bool {
     var it = std.mem.tokenizeAny(u8, list, " \t\n\r\x0c");
     while (it.next()) |w| if (std.ascii.eqlIgnoreCase(w, word)) return true;
     return false;

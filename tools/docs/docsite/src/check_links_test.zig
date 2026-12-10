@@ -101,9 +101,8 @@ const a_html =
     \\<a href="/docs/a/#pname">p</a>
 ;
 
-/// The pages of the dist the tests below check, and its files.
+/// The pages of the dist the tests below check, in the order of their paths as `check` takes them, and its files.
 const dist_pages = [_][2][]const u8{
-    .{ "index.html", index_html },
     .{ "docs/a/index.html", a_html },
     // No raw-twin link, and no page links here.
     .{ "docs/b/index.html", "<p>b</p>" },
@@ -114,6 +113,7 @@ const dist_pages = [_][2][]const u8{
     // A raw-twin link to another page's twin, and one to another origin.
     .{ "docs/e/index.html", "<link rel=\"alternate\" type=\"text/markdown\" href=\"/docs/a.md\">" },
     .{ "docs/f/index.html", "<link rel=\"alternate\" type=\"text/markdown\" href=\"https://e.example/f.md\">" },
+    .{ "index.html", index_html },
 };
 
 const dist_files = [_][]const u8{
@@ -172,11 +172,11 @@ fn expectRefusals(given: []const [2][]const u8, files: []const []const u8, want:
 
 test "link-dead, anchor-dead, orphan and twin, each with its file, line and message" {
     try expectRefusals(&dist_pages, &dist_files, &.{
+        "anchor-dead docs/a/index.html:3: <a href=\"../../index.html#gone\"> names #gone, which `index.html` has no id for",
+        "anchor-dead docs/a/index.html:4: <a href=\"/docs/a/#pname\"> names #pname, which `docs/a/index.html` has no id for",
         "link-dead index.html:3: <a href=\"/docs/gone/\"> names `docs/gone/index.html`, which dist does not hold",
         "anchor-dead index.html:4: <a href=\"/docs/a/#nowhere\"> names #nowhere, which `docs/a/index.html` has no id for",
         "link-dead index.html:5: <a href=\"/../x\"> climbs above the root of dist",
-        "anchor-dead docs/a/index.html:3: <a href=\"../../index.html#gone\"> names #gone, which `index.html` has no id for",
-        "anchor-dead docs/a/index.html:4: <a href=\"/docs/a/#pname\"> names #pname, which `docs/a/index.html` has no id for",
         "orphan docs/b/index.html:0: no chain of links from index.html reaches the page `docs/b/index.html`",
         "orphan docs/d/index.html:0: no chain of links from index.html reaches the page `docs/d/index.html`",
         "orphan docs/e/index.html:0: no chain of links from index.html reaches the page `docs/e/index.html`",

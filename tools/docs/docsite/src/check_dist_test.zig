@@ -285,7 +285,8 @@ test "each budget at its edge: a file one byte over, and what one page loads" {
     const head =
         \\<title>t</title>
         \\<link rel="stylesheet" href="/assets/h/a.css">
-        \\<link rel="stylesheet" href="/assets/h/b.css">
+        \\<link rel="Alternate Stylesheet" href="/assets/h/b.css">
+        \\<link rel="stylesheet">
         \\<link rel="stylesheet" href="https://e.example/c.css">
         \\<link rel="stylesheet" href="/assets/h/none.css">
         \\<script src="/assets/h/m.js"></script>
