@@ -498,6 +498,8 @@ FAULTY = [
     # The graph of a library (rules/graph): the driver refuses an indexer that read a file which is not a declared input of the action, and says which. The indexer of the fixture
     # (ci/faulty/undeclared_indexer.zig) prints that it read ci/faulty/undeclared_input.txt and writes otherwise valid outputs. The control is the same module with the default indexer.
     ("//ci/faulty:graph_reads_undeclared[graph]", "//ci/faulty:graph_reads_declared[graph]", "graph_index: the indexer read ci/faulty/undeclared_input.txt, which is not a declared input of this action"),
+    # A VM black-box test (rules/blackbox) whose guest image's reference names another digest than its manifest's: its `check digest` is red.
+    ("//ci/faulty:blackbox_vm_test_of_another_manifest", "//rules/blackbox/tests:toy_vm", "is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; expected d53174c1b791ed2908b6f9b8c506a1020af2b9eb3a97c24c5507c865fedd67b9"),
     ("//ci/faulty:host_run_of_a_failing_test", "//ci/faulty:host_run_of_a_passing_test", "FailsByDesign"),
     ("//ci/faulty:pgdemo_row_without_postgres", "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", "PGDEMO_URL names no Postgres server"),
     ("//ci/faulty:lib_behind_a_failing_test", "//examples/hello:hello_lib", "this test fails by design"),

@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `docblocks run`, for one page: reads its blocks (page.zig) against the runner table, runs each in a directory of its own under the
+//! runner contract (sandbox.zig, through the spawner it is given), compares what it printed with its output fences (compare.zig) and
+//! gives the report of the page (results.zig): one row for each block, in page order.
+//!
+//! The runner table is the interface to the language runners: for each language, the program that runs a block and the one that checks
+//! a block without running it, each given the path of the block's text as its last argument; a language without the first is only
+//! shown.
+//!
+//! The work directory, empty at the start and absolute, holds what a run makes:
+//!
+//!     bin/            PATH of every run (empty: the tools a runner binds come with the runners)
+//!     text/<line>.<lang>
+//!                     the text of each block that is run or checked, outside every block directory
+//!     dirs/b<line>/   the directory of a block in no group
+//!     dirs/g-<NAME>/  the one directory of the blocks of group NAME, which run in it in page order
+//!
+//! For each block, in page order:
+//!
+//! - `ignore (reason)`: row `ignored` with its reason; nothing runs.
+//! - a language that is only shown: row `shown`.
+//! - `file=PATH`: the text is written to PATH in the block's directory and not run; the language's check runs on that file when the
+//!   language has one (the row is the check's), else the row is `written`.
+//! - `no_run`: the check runs on the text (row `no_run`).
+//! - else the block runs. It passes when its class is `ran`, its exit status is its `exit=N` (0 without one), and each stream with an
+//!   output fence printed exactly the fence's bytes (compare.zig); a stream without a fence is not compared.
+//!
+//! A check passes when its class is `ran` and it exits 0. A row that fails holds a `diff` that says why, the first line of which is what
+//! `docblocks run` prints after `<page>:<line>: ` (`output differs`, `exit 1, expected 0`, `hang: ...`).
+//!
+//! A page with a refusal of page.zig runs nothing: its report is those refusals. A page in a section of `blocks = "run"` (`require`)
+//! of which no block ran is refused with `blocks-none` at line 1. A directory or file of the work directory that cannot be made is the
+//! row `refused` of that block; the work directory's own layout that cannot be made stops the run (`Outcome.unwritable`).
+
+const std = @import("std");
+const compare = @import("compare.zig");
+const info = @import("info.zig");
+const page = @import("page.zig");
+const report = @import("report.zig");
+const results = @import("results.zig");
+const sandbox = @import("sandbox.zig");
+const Allocator = std.mem.Allocator;
+
+/// A language of the runner table.
+pub const Runner = struct {
+    lang: []const u8,
+    /// The program and its first arguments that run a block; the path of the block's text is added. Null: the language is only shown.
+    run: ?[]const []const u8 = null,
+    /// The same for checking a block without running it (`no_run`, `file=`). Null: the language cannot be checked so. A language
+    /// without `run` is only shown, whatever its check.
+    check: ?[]const []const u8 = null,
+};
+
+/// The languages of `table` as the fence reader knows them.
+pub fn langs(alloc: Allocator, table: []const Runner) Allocator.Error![]const info.Lang {
+    const out = try alloc.alloc(info.Lang, table.len);
+    for (table, out) |r, *l| l.* = .{ .name = r.lang, .runs = r.run != null, .no_run = r.run != null and r.check != null };
+    return out;
+}
+
+/// What runs one program under the runner contract: `spawn(ctx, alloc, spec)` (os.zig: with the kernel; the tests: fakes). A value
+/// and not a generic parameter, so that this file is compiled once, whoever calls it.
+pub const Spawner = struct {
+    ctx: ?*anyopaque,
+    spawn: *const fn (ctx: ?*anyopaque, alloc: Allocator, spec: sandbox.Spec) Allocator.Error!sandbox.Result,
+};
+
+pub const Input = struct {
+    /// The page, relative to the repository (the report names it so).
+    page: []const u8,
+    /// The bytes of the page.
+    text: []const u8,
+    table: []const Runner,
+    timeout_secs: u32,
+    /// The page is in a section of `blocks = "run"`: a block of it must run.
+    require: bool,
+    /// The work directory, empty, and its absolute path.
+    work: std.fs.Dir,
+    work_path: []const u8,
+};
+
+pub const Outcome = union(enum) {
+    report: results.Report,
+    /// The layout of the work directory could not be made, said for a person.
+    unwritable: []const u8,
+};
+
+const Page = struct {
+    alloc: Allocator,
+    in: Input,
+    /// Some block was run (not checked, written, ignored or shown).
+    ran: bool = false,
+
+    fn abs(p: *const Page, rel: []const u8) Allocator.Error![]const u8 {
+        return std.fs.path.join(p.alloc, &.{ p.in.work_path, rel });
+    }
+
+    fn spec(p: *Page, argv: []const []const u8, file: []const u8, dir: []const u8) Allocator.Error!sandbox.Spec {
+        return .{
+            .argv = try std.mem.concat(p.alloc, []const u8, &.{ argv, &.{try p.abs(file)} }),
+            .dir = try p.abs(dir),
+            .path = try p.abs("bin"),
+            .timeout_secs = p.in.timeout_secs,
+        };
+    }
+};
+
+/// The runner of `lang`; a language the table does not have is only shown (page.read refused every block of one, so none comes here).
+pub fn findRunner(table: []const Runner, lang: []const u8) Runner {
+    var found: Runner = .{ .lang = lang };
+    for (table) |r| {
+        if (std.mem.eql(u8, r.lang, lang)) found = r;
+    }
+    return found;
+}
+
+fn refusedRow(alloc: Allocator, b: page.Block, what: []const u8, e: anyerror) Allocator.Error!results.Row {
+    const why = try std.fmt.allocPrint(alloc, "{s}: {s}", .{ what, @errorName(e) });
+    return .{ .line = b.line, .lang = b.lang, .class = .refused, .reason = why, .diff = try std.fmt.allocPrint(alloc, "refused: {s}", .{why}) };
+}
+
+/// The row of a run or check of `b` that ended as `got`. `fence` compares the output; a check has none and expects exit 0.
+fn rowOf(p: *Page, b: page.Block, got: sandbox.Result, check: bool) Allocator.Error!results.Row {
+    const a = p.alloc;
+    var row: results.Row = .{ .line = b.line, .lang = b.lang, .class = undefined, .no_run = b.attrs.no_run };
+    switch (got.class) {
+        .ran => {
+            row.class = .ran;
+            row.exit = got.exit;
+        },
+        .hang => {
+            row.class = .hang;
+            row.diff = try std.fmt.allocPrint(a, "hang: ran past timeout_secs {d} and was killed; a hang has no exit status", .{p.in.timeout_secs});
+            return row;
+        },
+        .@"output-too-big" => {
+            row.class = .@"output-too-big";
+            row.diff = try std.fmt.allocPrint(a, "output-too-big: printed more than {d} bytes, stdout and stderr together, and was killed", .{sandbox.max_output});
+            return row;
+        },
+        .signal => {
+            row.class = .signal;
+            row.signal = got.signal;
+            row.diff = try std.fmt.allocPrint(a, "signal: killed by signal {d}", .{got.signal.?});
+            return row;
+        },
+        .oom => {
+            row.class = .oom;
+            row.diff = "oom: killed by a SIGKILL docblocks did not send, as the kernel's out-of-memory killer sends one";
+            return row;
+        },
+        .refused => {
+            row.class = .refused;
+            row.reason = got.refused.?;
+            row.diff = try std.fmt.allocPrint(a, "refused: the runner of `{s}` did not start: {s}", .{ b.lang, got.refused.? });
+            return row;
+        },
+    }
+    // The parts of the diff, each made whole and joined once: the exit status, then each output fence that differs.
+    var parts = [3][]const u8{ "", "", "" };
+    const want: u8 = if (check) 0 else b.attrs.exit orelse 0;
+    const compare_stderr = !check and b.stderr != null;
+    if (got.exit.? != want) {
+        const stderr: []const u8 = if (!compare_stderr and got.stderr.len > 0) try std.fmt.allocPrint(a, "stderr:\n{s}{s}", .{
+            try compare.printable(a, got.stderr),
+            if (got.stderr[got.stderr.len - 1] != '\n') "\n" else "",
+        }) else "";
+        parts[0] = try std.fmt.allocPrint(a, "exit {d}, expected {d}\n{s}", .{ got.exit.?, want, stderr });
+    }
+    if (!check) {
+        const fences = [_]struct { ?page.Output, []const u8, []const u8 }{ .{ b.stdout, got.stdout, "output" }, .{ b.stderr, got.stderr, "output stderr" } };
+        for (fences, parts[1..]) |f, *part| {
+            const fence = f[0] orelse continue;
+            if (try compare.diff(a, p.in.page, fence.line, fence.text, f[1])) |d| part.* = try std.fmt.allocPrint(a, "{s} differs\n{s}", .{ f[2], d });
+        }
+    }
+    const joined = try std.mem.concat(a, u8, &parts);
+    if (joined.len > 0) row.diff = joined;
+    return row;
+}
+
+/// The row of block `b` of the page, in the directory `dir` (relative to the work directory).
+fn block(p: *Page, spawner: Spawner, b: page.Block, dir: []const u8) Allocator.Error!results.Row {
+    const a = p.alloc;
+    if (b.attrs.ignore) |why| return .{ .line = b.line, .lang = b.lang, .class = .ignored, .reason = why };
+    const r = findRunner(p.in.table, b.lang);
+    const run_argv = r.run orelse return .{ .line = b.line, .lang = b.lang, .class = .shown };
+    p.in.work.makePath(dir) catch |e| return refusedRow(a, b, "cannot make its directory", e);
+    const text = try page.text(a, b.body);
+    if (b.attrs.file) |path| {
+        const rel = try std.fs.path.join(a, &.{ dir, path });
+        p.in.work.makePath(std.fs.path.dirname(rel).?) catch |e| return refusedRow(a, b, "cannot make the directory of its file", e);
+        p.in.work.writeFile(.{ .sub_path = rel, .data = text }) catch |e| return refusedRow(a, b, "cannot write its file", e);
+        const check = r.check orelse return .{ .line = b.line, .lang = b.lang, .class = .written, .file = path };
+        var row = try rowOf(p, b, try spawner.spawn(spawner.ctx, a, try p.spec(check, rel, dir)), true);
+        row.file = path;
+        return row;
+    }
+    const file = try std.fmt.allocPrint(a, "text/{d}.{s}", .{ b.line, b.lang });
+    p.in.work.writeFile(.{ .sub_path = file, .data = text }) catch |e| return refusedRow(a, b, "cannot write its text", e);
+    // A block that says no_run has a check: page.read refused no_run for a language without one.
+    if (b.attrs.no_run) return rowOf(p, b, try spawner.spawn(spawner.ctx, a, try p.spec(r.check.?, file, dir)), true);
+    p.ran = true;
+    return rowOf(p, b, try spawner.spawn(spawner.ctx, a, try p.spec(run_argv, file, dir)), false);
+}
+
+/// The directory of block `b`, relative to the work directory.
+fn dirOf(alloc: Allocator, b: page.Block) Allocator.Error![]const u8 {
+    if (b.attrs.group) |g| return std.fmt.allocPrint(alloc, "dirs/g-{s}", .{g});
+    return std.fmt.allocPrint(alloc, "dirs/b{d}", .{b.line});
+}
+
+/// Runs the blocks of `in.page` and gives its report; `spawner` runs each program. Allocates with `alloc`, an arena.
+pub fn run(alloc: Allocator, spawner: Spawner, in: Input) Allocator.Error!Outcome {
+    const read = try page.read(alloc, in.page, in.text, try langs(alloc, in.table));
+    if (read.refusals.len > 0) return .{ .report = .{ .page = in.page, .rows = &.{}, .refusals = read.refusals } };
+    for ([_][]const u8{ "bin", "text", "dirs" }) |d| {
+        in.work.makeDir(d) catch |e| return .{ .unwritable = try std.fmt.allocPrint(alloc, "cannot make {s} in the work directory: {s}", .{ d, @errorName(e) }) };
+    }
+    var p: Page = .{ .alloc = alloc, .in = in };
+    const rows = try alloc.alloc(results.Row, read.blocks.len);
+    for (read.blocks, rows) |b, *row| row.* = try block(&p, spawner, b, try dirOf(alloc, b));
+    var refusals: std.ArrayList(report.Refusal) = .empty;
+    if (in.require and !p.ran) {
+        try refusals.append(alloc, .{ .file = in.page, .line = 1, .code = "blocks-none", .message = "the page is in a section of " ++
+            "`blocks = \"run\"` and no block of it ran: it holds no block of a language that runs, or every such block is no_run, " ++
+            "ignored or written to a file" });
+    }
+    return .{ .report = .{ .page = in.page, .rows = rows, .refusals = refusals.items } };
+}

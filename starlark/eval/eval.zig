@@ -18,4 +18,5 @@ pub const record = @import("record.zig");
 pub const enums = @import("enums.zig");
 pub const partial = @import("partial.zig");
 pub const json = @import("json.zig");
+pub const loader = @import("loader.zig");
 pub const module = @import("module.zig");

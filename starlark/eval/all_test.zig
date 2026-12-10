@@ -19,6 +19,7 @@ test {
     _ = @import("heap_test.zig");
     _ = @import("json_test.zig");
     _ = @import("limits_test.zig");
+    _ = @import("loader_test.zig");
     _ = @import("loads_test.zig");
     _ = @import("operators_test.zig");
     _ = @import("partial_test.zig");

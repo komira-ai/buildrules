@@ -59,10 +59,10 @@ test "repr and str of every kind of value fail in a writer too short for them" {
     defer arena.deinit();
     const a = arena.allocator();
     var session: eval.module.Session = undefined;
-    session.init(t.allocator, .{ .dialect = kit.Dialect.bzl });
+    session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe) });
     defer session.deinit();
-    const m = try session.run(.{ .path = "main.star", .text = program, .predeclared = eval.builtins.universe });
-    const values = m.exported("values").?;
+    const m = try session.run(.{ .path = "main.star", .text = program });
+    const values = m.symbol("values").exported;
     const want = [_][]const u8{
         "None",
         "True",
@@ -112,8 +112,8 @@ test "repr and str of every kind of value fail in a writer too short for them" {
     try t.expectEqual(want.len, values.list.items.items.len);
     for (values.list.items.items, want) |v, w| try expectEachLength(w, Of{ .v = v }, Of.repr);
     try expectEachLength(try std.fmt.allocPrint(a, "[{s}]", .{try std.mem.join(a, ", ", &want)}), Of{ .v = values }, Of.repr);
-    try expectEachLength("[[...]]", Of{ .v = m.exported("looped").? }, Of.repr);
-    try expectEachLength("{\"self\": {...}}", Of{ .v = m.exported("cyclic").? }, Of.repr);
+    try expectEachLength("[[...]]", Of{ .v = m.symbol("looped").exported }, Of.repr);
+    try expectEachLength("{\"self\": {...}}", Of{ .v = m.symbol("cyclic").exported }, Of.repr);
     // str is repr but for a string, which is itself.
     try expectEachLength("q\"\\\n\r\t\x01\x7fé", Of{ .v = values.list.items.items[11] }, Of.str);
     try expectEachLength("(1, 2)", Of{ .v = values.list.items.items[14] }, Of.str);
@@ -142,9 +142,9 @@ const Rendered = struct {
 
 fn expectRenderEachLength(src: []const u8, limits: eval.interp.Limits, want: []const u8) !void {
     var session: eval.module.Session = undefined;
-    session.init(t.allocator, .{ .dialect = kit.Dialect.bzl, .limits = limits });
+    session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe), .limits = limits });
     defer session.deinit();
-    const err = if (session.run(.{ .path = "main.star", .text = src, .predeclared = eval.builtins.universe })) |_| unreachable else |e| e;
+    const err = if (session.run(.{ .path = "main.star", .text = src })) |_| unreachable else |e| e;
     try expectEachLength(want, Rendered{ .session = &session, .err = err }, Rendered.write);
 }
 
@@ -163,7 +163,7 @@ test "a rendered error, of each kind, fails in a writer too short for it" {
 
 test "a rendered failure with no location, and running out of memory, fail in a writer too short for them" {
     var session: eval.module.Session = undefined;
-    session.init(t.allocator, .{ .dialect = kit.Dialect.bzl });
+    session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe) });
     defer session.deinit();
     session.ev.failure = .{ .message = "no place" };
     try expectEachLength("error: no place\n", Rendered{ .session = &session, .err = error.Starlark }, Rendered.write);
