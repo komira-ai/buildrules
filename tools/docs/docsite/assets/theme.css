@@ -1,0 +1,33 @@
+/* The colours and type of the docs site, written by hand: the light theme, then the dark one the reader's system asks for. site.css lays
+   the page out with these names only. docsite writes this file into dist under assets/<16 hex digits>/ (assets/assets.zig). */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --text: #1b1f24;
+  --muted: #4a5560;
+  --border: #d0d7de;
+  --code-bg: #f3f5f7;
+  --accent: #0b5cad;
+  --header-bg: #f7f9fb;
+  --note-bg: #fff4d6;
+  --note-edge: #8a5a00;
+  --measure: 50rem;
+  --nav-width: 15rem;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1217;
+    --text: #e6e9ed;
+    --muted: #aab3bd;
+    --border: #2c353f;
+    --code-bg: #161c23;
+    --accent: #7db7ff;
+    --header-bg: #121820;
+    --note-bg: #2b2410;
+    --note-edge: #e0b050;
+  }
+}

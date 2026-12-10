@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A Markdown page as the HTML of its body: what cmark-gfm makes of it, with an id on each heading and each diagram block drawn. No I/O;
-//! the parse and the HTML are cmark-gfm's (cmark.zig), the ids are slug.zig's, the pictures diagram.zig's.
+//! A Markdown page as the HTML of its body: what cmark-gfm makes of it, with an id on each heading, each diagram block drawn, each link
+//! to a page or an example file made its URL on the site, and the reason of each block the build does not run shown above it. No I/O;
+//! the parse and the HTML are cmark-gfm's (cmark.zig), the ids are slug.zig's, the pictures diagram.zig's, where a link goes links.zig's.
 //!
 //! The page is read as GitHub reads it: every extension cmark-gfm has is on (table, strikethrough, autolink, tagfilter, tasklist), and so
 //! are footnotes. Raw HTML is passed through (CMARK_OPT_UNSAFE), so an HTML comment, `<details>` or `<kbd>` of a page reaches the site;
 //! the tagfilter extension still writes the tags GitHub never passes (`<script>`, `<style>`, `<iframe>`, ...) as text. A GitHub alert
 //! (`> [!NOTE]`) is a block quote whose first paragraph starts with `[!NOTE]`, as cmark-gfm renders it: it is not refused and not
-//! restyled. Code blocks are `<pre><code class="language-x">`, cmark-gfm's own form, except a diagram block (below).
+//! restyled. Code blocks are `<pre><code class="language-x">`, cmark-gfm's own form, `x` the first word of the info string, except a
+//! diagram block (below): that class is what the highlighter (highlight/) is to replace the block by.
 //!
 //! The id of a heading. cmark-gfm writes `<h2>`; GitHub gives the heading an anchor after the parse. Here each heading's own HTML is
 //! rendered by cmark-gfm alone, `id="..."` is put into its start tag, and the heading is replaced in the tree by that HTML as a raw HTML
@@ -19,10 +21,25 @@
 //! by diagram.zig and replaced in the tree, the same way, by a raw HTML block of its picture: a `<figure>` with the inline SVG and the
 //! caption. A block that cannot be drawn refuses the page, with diagram.zig's message. The Markdown of the page is not changed: a raw
 //! copy of the page, and GitHub, show the block as its text.
+//!
+//! The title of the page is the text of its first H1 (the same text its id is made from); docs.toml's schema has every page start with
+//! its one H1 (`page-h1`).
+//!
+//! A link or an image, given the site (links.zig): its destination is replaced in the tree by its URL on the site, a page's or an
+//! example file's, before anything is rendered, so a link in a heading is rewritten too; a link that leaves dist refuses the page,
+//! `link-escape`, at the link's line (the line of its `](`). Without the site every destination is kept as written (the fixtures of
+//! cmark-gfm's own output, render_test.zig). A link written as raw HTML (`<a href>`) is left as written: docs.toml's schema refuses such
+//! tags in a page (`page-raw-html`), and csp.zig refuses a `javascript:` one.
+//!
+//! A code block whose info string holds `ignore (reason)` (after its first word, the language; the grammar is docblocks' info.zig, which
+//! refuses a malformed one) gets `<p class="not-run">Not run by the build: <reason></p>` as a raw HTML block before it, the reason
+//! escaped.
 
 const std = @import("std");
 const cmark = @import("cmark");
 const diagram = @import("diagram.zig");
+const layout = @import("layout.zig");
+const links = @import("links.zig");
 const slug = @import("slug.zig");
 const Allocator = std.mem.Allocator;
 
@@ -56,16 +73,31 @@ pub fn parse(page: []const u8) Doc {
     return .{ .parser = parser, .all = all, .root = cmark.cmark_parser_finish(parser), .mem = mem };
 }
 
-/// What a page renders to: its HTML, or why it cannot be rendered.
-pub const Html = union(enum) { html: []u8, refused: []const u8 };
+/// A page rendered.
+pub const Page = struct {
+    /// The HTML of its body.
+    html: []u8,
+    /// The text of its first H1; null when it has none.
+    title: ?[]const u8,
+    /// The example files it links to, from the tree's root, in the order linked (a file linked twice is here twice).
+    examples: []const []const u8,
+};
 
-/// The HTML of `page`, allocated with `alloc`; `name` (the page's path) is in a refusal.
-pub fn html(alloc: Allocator, name: []const u8, page: []const u8) Allocator.Error!Html {
+/// What a page renders to: the page, or why it cannot be rendered, one line per refusal (without its newline).
+pub const Html = union(enum) { page: Page, refused: []const []const u8 };
+
+/// The HTML of `page`, allocated with `alloc`. `name` is the page's path from the tree's root: what its links are resolved from, and
+/// what a refusal names. `site`: what its links may reach (null: every link as written).
+pub fn html(alloc: Allocator, name: []const u8, page: []const u8, site: ?links.Site) Allocator.Error!Html {
     const doc = parse(page);
     defer doc.deinit();
     const extensions = cmark.cmark_parser_get_syntax_extensions(doc.parser);
+    var refused = std.ArrayList([]const u8).empty;
+    var examples = std.ArrayList([]const u8).empty;
+    if (site) |s| try rewriteLinks(alloc, doc.root, s, name, &refused, &examples);
     var headings = std.ArrayList(*cmark.Node).empty;
     var diagrams = std.ArrayList(*cmark.Node).empty;
+    var ignored = std.ArrayList(Ignored).empty;
     {
         const iter = cmark.cmark_iter_new(doc.root);
         defer cmark.cmark_iter_free(iter);
@@ -79,28 +111,98 @@ pub fn html(alloc: Allocator, name: []const u8, page: []const u8) Allocator.Erro
                 try headings.append(alloc, node);
                 // What is under a heading is inline: no heading there.
                 cmark.cmark_iter_reset(iter, node, cmark.EVENT_EXIT);
-            } else if (kind == cmark.NODE_CODE_BLOCK and isDiagram(node)) {
-                try diagrams.append(alloc, node);
+            } else if (kind == cmark.NODE_CODE_BLOCK) {
+                const info = std.mem.span(cmark.cmark_node_get_fence_info(node));
+                if (std.mem.eql(u8, info[0 .. std.mem.indexOfAny(u8, info, " \t{") orelse info.len], "diagram")) {
+                    try diagrams.append(alloc, node);
+                } else if (ignoreReason(info)) |reason| {
+                    try ignored.append(alloc, .{ .block = node, .reason = reason });
+                }
             }
         }
     }
     for (diagrams.items) |block| {
         const d = switch (try diagram.parse(alloc, std.mem.span(cmark.cmark_node_get_literal(block)), name)) {
             .diagram => |ok| ok,
-            .refused => |why| return .{ .refused = why },
+            .refused => |why| {
+                try refused.append(alloc, why);
+                continue;
+            },
         };
         var figure = std.Io.Writer.Allocating.init(alloc);
         diagram.write(&figure.writer, d, .page) catch return error.OutOfMemory;
         replace(doc.mem, block, try alloc.dupeZ(u8, figure.written()));
     }
-    try headingIds(alloc, doc.mem, headings.items, extensions);
-    return .{ .html = try take(alloc, doc.mem, cmark.cmark_render_html(doc.root, options, extensions)) };
+    if (refused.items.len > 0) return .{ .refused = refused.items };
+    for (ignored.items) |i| {
+        var note = std.Io.Writer.Allocating.init(alloc);
+        notRun(&note.writer, i.reason) catch return error.OutOfMemory;
+        insertBefore(doc.mem, i.block, try alloc.dupeZ(u8, note.written()));
+    }
+    const title = try headingIds(alloc, doc.mem, headings.items, extensions);
+    return .{ .page = .{
+        .html = try take(alloc, doc.mem, cmark.cmark_render_html(doc.root, options, extensions)),
+        .title = title,
+        .examples = examples.items,
+    } };
 }
 
-/// Whether the code block `node` is a diagram: its language is `diagram`.
-fn isDiagram(node: *cmark.Node) bool {
-    const info = std.mem.span(cmark.cmark_node_get_fence_info(node));
-    return std.mem.eql(u8, info[0 .. std.mem.indexOfAny(u8, info, " \t{") orelse info.len], "diagram");
+/// A code block the build does not run, and why.
+const Ignored = struct { block: *cmark.Node, reason: []const u8 };
+
+/// Replaces the destination of each link and image under `root` by where it goes on `site` (links.zig), from the page `name`; a link
+/// that leaves dist is added to `refused`, and each example file reached to `examples`.
+fn rewriteLinks(
+    alloc: Allocator,
+    root: *cmark.Node,
+    site: links.Site,
+    name: []const u8,
+    refused: *std.ArrayList([]const u8),
+    examples: *std.ArrayList([]const u8),
+) Allocator.Error!void {
+    const iter = cmark.cmark_iter_new(root);
+    defer cmark.cmark_iter_free(iter);
+    while (true) {
+        const event = cmark.cmark_iter_next(iter);
+        if (event == cmark.EVENT_DONE) break;
+        if (event != cmark.EVENT_ENTER) continue;
+        const node = cmark.cmark_iter_get_node(iter);
+        const kind = cmark.cmark_node_get_type(node);
+        if (kind != cmark.NODE_LINK and kind != cmark.NODE_IMAGE) continue;
+        const dest = std.mem.span(cmark.cmark_node_get_url(node));
+        switch (try links.resolve(alloc, site, name, dest)) {
+            .keep => {},
+            .page => |url| _ = cmark.cmark_node_set_url(node, try alloc.dupeZ(u8, url)),
+            .example => |e| {
+                try examples.append(alloc, e.path);
+                _ = cmark.cmark_node_set_url(node, try alloc.dupeZ(u8, e.url));
+            },
+            .escape => |why| try refused.append(alloc, try std.fmt.allocPrint(alloc, "link-escape: {s}:{d}: `{s}` {s}", .{
+                name, cmark.cmark_node_get_start_line(node), dest, why,
+            })),
+        }
+    }
+}
+
+/// The reason of `ignore (reason)` in the info string `info`: the word `ignore` after the first word, white space, and the text between
+/// `(` and the first `)`; null when the info string holds no such attribute.
+pub fn ignoreReason(info: []const u8) ?[]const u8 {
+    var words = std.mem.tokenizeAny(u8, info, " \t");
+    _ = words.next();
+    while (words.next()) |w| {
+        if (!std.mem.eql(u8, w, "ignore")) continue;
+        const rest = words.rest();
+        if (!std.mem.startsWith(u8, rest, "(")) return null;
+        const close = std.mem.indexOfScalar(u8, rest, ')') orelse return null;
+        return rest[1..close];
+    }
+    return null;
+}
+
+fn notRun(w: *std.Io.Writer, reason: []const u8) std.Io.Writer.Error!void {
+    try w.writeAll("<p class=\"not-run\">Not run by the build: ");
+    try layout.text(w, reason);
+    try w.writeAll("</p>\n");
 }
 
 /// A string cmark-gfm returned, copied into `alloc`'s memory and freed.
@@ -109,23 +211,32 @@ fn take(alloc: Allocator, mem: *cmark.Mem, s: [*:0]u8) Allocator.Error![]u8 {
     return alloc.dupe(u8, std.mem.span(s));
 }
 
-/// Puts a raw HTML block of `literal` where `node` is, and frees `node`.
-fn replace(mem: *cmark.Mem, node: *cmark.Node, literal: [:0]const u8) void {
+/// Puts a raw HTML block of `literal` before `node`.
+fn insertBefore(mem: *cmark.Mem, node: *cmark.Node, literal: [:0]const u8) void {
     const block = cmark.cmark_node_new_with_mem(cmark.NODE_HTML_BLOCK, mem);
     _ = cmark.cmark_node_set_literal(block, literal.ptr);
     _ = cmark.cmark_node_insert_before(node, block);
+}
+
+/// Puts a raw HTML block of `literal` where `node` is, and frees `node`.
+fn replace(mem: *cmark.Mem, node: *cmark.Node, literal: [:0]const u8) void {
+    insertBefore(mem, node, literal);
     cmark.cmark_node_free(node);
 }
 
-/// Replaces each of `headings` with the raw HTML block of the same heading with its id.
-fn headingIds(alloc: Allocator, mem: *cmark.Mem, headings: []const *cmark.Node, extensions: ?*cmark.LList) Allocator.Error!void {
+/// Replaces each of `headings` with the raw HTML block of the same heading with its id; returns the text of the first H1.
+fn headingIds(alloc: Allocator, mem: *cmark.Mem, headings: []const *cmark.Node, extensions: ?*cmark.LList) Allocator.Error!?[]const u8 {
     var ids = slug.Slugger{};
+    var title: ?[]const u8 = null;
     for (headings) |heading| {
-        const id = try ids.next(alloc, try text(alloc, heading));
+        const words = try text(alloc, heading);
+        if (title == null and cmark.cmark_node_get_heading_level(heading) == 1) title = words;
+        const id = try ids.next(alloc, words);
         // "<hN>" ++ the heading's content ++ "</hN>\n": a heading rendered alone starts with its start tag.
         const own = try take(alloc, mem, cmark.cmark_render_html(heading, options, extensions));
         replace(mem, heading, try std.mem.concatWithSentinel(alloc, u8, &.{ own[0..3], " id=\"", id, "\"", own[3..] }, 0));
     }
+    return title;
 }
 
 /// The text of a heading the id is made from (see the file comment).

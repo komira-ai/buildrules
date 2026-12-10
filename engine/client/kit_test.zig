@@ -1,6 +1,5 @@
 //! What the tests of the client module share: an object store in memory that logs every write and every question and can fail them,
-//! helpers that make the files of a working tree in a test's scratch directory, and the check that a directory is outside the one the test
-//! runs in.
+//! and helpers that make the files of a working tree in a test's scratch directory.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const graph = @import("graph");
@@ -102,46 +101,4 @@ pub fn sha(bytes: []const u8) [32]u8 {
 /// `cas/l/<hex of the SHA-256 of bytes>`: the key of a file's bytes.
 pub fn blobKey(a: Allocator, bytes: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "cas/l/{s}", .{std.fmt.bytesToHex(sha(bytes), .lower)});
-}
-
-/// The system's directory for temporary files, outside every checkout. Not `TMPDIR`: a zig_test's launcher points it at the action's
-/// scratch directory, which a local build keeps under `buck-out`, below the project root (rules/zig/zig_launch.zig).
-pub const system_tmp = "/tmp";
-
-/// A new scratch directory `<system_tmp>/<random name>`, opened to be iterated, outside the directory the test runs in: the place for a
-/// name that is not UTF-8 (`expectOutsideCwd`). `cleanup` removes it and everything in it, as `std.testing.tmpDir`'s does.
-pub fn outsideScratch() !std.testing.TmpDir {
-    return scratchIn(system_tmp);
-}
-
-/// A new scratch directory with a random name in the directory at the absolute path `parent_path`, opened to be iterated.
-pub fn scratchIn(parent_path: []const u8) !std.testing.TmpDir {
-    var name: @FieldType(std.testing.TmpDir, "sub_path") = undefined;
-    var random: [name.len / 4 * 3]u8 = undefined;
-    std.crypto.random.bytes(&random);
-    _ = std.fs.base64_encoder.encode(&name, &random);
-    var parent = try std.fs.openDirAbsolute(parent_path, .{});
-    errdefer parent.close();
-    const dir = try parent.makeOpenPath(&name, .{ .iterate = true });
-    return .{ .dir = dir, .parent_dir = parent, .sub_path = name };
-}
-
-/// Whether `path` is `dir` or below it; both are absolute and resolved, as `realpath` gives them.
-pub fn below(dir: []const u8, path: []const u8) bool {
-    if (!std.mem.startsWith(u8, path, dir)) return false;
-    return path.len == dir.len or std.mem.endsWith(u8, dir, "/") or path[dir.len] == '/';
-}
-
-/// Fails with `error.InsideWorkingDirectory` when `dir` is the directory the test runs in or below it. A local buck2 build runs a test in
-/// the project root, and buck2's file watcher refuses the whole tree, `.zig-cache` and `buck-out` included, once a name below the root
-/// is not UTF-8: such a name is made only outside it.
-pub fn expectOutsideCwd(dir: std.fs.Dir) !void {
-    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const cwd = try std.fs.cwd().realpath(".", &cwd_buf);
-    const path = try dir.realpath(".", &dir_buf);
-    if (below(cwd, path)) {
-        std.debug.print("{s} is below the working directory {s}\n", .{ path, cwd });
-        return error.InsideWorkingDirectory;
-    }
 }

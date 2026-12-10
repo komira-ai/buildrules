@@ -1,6 +1,7 @@
 # The render fixtures
 
-Twelve pages (`NN_name.md`) and, beside each, the HTML `docsite render` must write for it (`NN_name.html`). The test
+Twelve pages (`NN_name.md`) and, beside each, the HTML of its body `src/render.zig` must write for it (`NN_name.html`), every link as
+written. The test
 `html_equals_cmark_gfm_for_12_pages` (`src/render_test.zig`) renders each page and holds the result, byte for byte, to its `.html` file;
 `fences_equal_cmark_gfm_code_blocks` (`src/fences_cmark_test.zig`) reads the same pages with docblocks' fence reader and with cmark-gfm.
 

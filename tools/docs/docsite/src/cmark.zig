@@ -42,6 +42,7 @@ pub const NODE_HTML_BLOCK: c_int = type_block | 0x0006;
 pub const NODE_HEADING: c_int = type_block | 0x0009;
 pub const NODE_TEXT: c_int = type_inline | 0x0001;
 pub const NODE_CODE: c_int = type_inline | 0x0004;
+pub const NODE_LINK: c_int = type_inline | 0x0009;
 pub const NODE_IMAGE: c_int = type_inline | 0x000a;
 
 // cmark_event_type.
@@ -91,6 +92,12 @@ pub extern fn cmark_node_get_fence_info(node: *Node) [*:0]const u8;
 /// Whether a code block is fenced (1) or indented (0); the out-parameters are the fence's length, indentation and character.
 pub extern fn cmark_node_get_fenced(node: *Node, length: *c_int, offset: *c_int, character: *u8) c_int;
 pub extern fn cmark_node_get_start_line(node: *Node) c_int;
+/// The level of a heading, 1 to 6; 0 for any other node.
+pub extern fn cmark_node_get_heading_level(node: *Node) c_int;
+/// The destination of a link or an image, entities and backslash escapes decoded (owned by the node). Not for other nodes: they have none.
+pub extern fn cmark_node_get_url(node: *Node) [*:0]const u8;
+/// Copies `url` into a link or an image as its destination; 1 on success, 0 for any other node.
+pub extern fn cmark_node_set_url(node: *Node, url: [*:0]const u8) c_int;
 pub extern fn cmark_node_new_with_mem(node_type: c_int, mem: *Mem) *Node;
 /// Copies `content` into the node; 1 on success, 0 for a node that has no literal.
 pub extern fn cmark_node_set_literal(node: *Node, content: [*:0]const u8) c_int;
