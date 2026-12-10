@@ -28,7 +28,11 @@
 //!
 //! `BR_DRIVER=<path>` in the environment runs that program (clippy-driver) instead of the sysroot's rustc.
 //!
-//! Exit status: rustc's (128 + N for signal N); 2 for a refusal of the launcher itself.
+//! A shim runs its zig tool as a child and waits for it (an exec would leave nothing to speak for a tool that dies silently). A tool killed by
+//! signal N gives 128 + N, after the shim prints which signal, the output the tool was making, and each input it was given read again in full
+//! (`killedReport`): rustc shows the linker's standard error in its own error, where an exec'd zig cc that aborted left it an empty note.
+//!
+//! Exit status: rustc's (128 + N for signal N); a shim's, its tool's (128 + N for signal N); 2 for a refusal of the launcher itself.
 
 const std = @import("std");
 
@@ -90,14 +94,14 @@ fn shim(a: std.mem.Allocator, args: []const []const u8, tool: []const u8) noretu
     const root = it.next() orelse "";
     var argv = std.ArrayList([]const u8).empty;
     argv.append(a, std.fs.path.join(a, &.{ zig_dir, "zig" }) catch die("oom", .{})) catch die("oom", .{});
+    const given = withResponseFiles(a, std.fs.cwd(), args[1..]) catch die("oom", .{});
     if (std.mem.eql(u8, tool, "ar") or std.mem.eql(u8, tool, "ranlib")) {
         argv.append(a, tool) catch die("oom", .{});
     } else {
         // `cc` and `c++`: a compile (-c, -S, -E) gets the reproducibility flags, a link gets --strip-debug.
         const compile = isCompile(args[1..]);
         if (!compile) {
-            const link = withResponseFiles(a, std.fs.cwd(), args[1..]) catch die("oom", .{});
-            if (staticGlibcRefusal(a, target, link) catch die("oom", .{})) |m| die("{s}", .{m});
+            if (staticGlibcRefusal(a, target, given) catch die("oom", .{})) |m| die("{s}", .{m});
         }
         argv.appendSlice(a, &.{ tool, "-target", target }) catch die("oom", .{});
         if (compile) {
@@ -109,27 +113,98 @@ fn shim(a: std.mem.Allocator, args: []const []const u8, tool: []const u8) noretu
     }
     passArgs(a, args[1..], !(std.mem.eql(u8, tool, "ar") or std.mem.eql(u8, tool, "ranlib")), &argv) catch die("oom", .{});
     var env = privateEnv(a, cache) catch die("oom", .{});
-    const e = std.process.execve(a, argv.items, &env);
-    die("cannot run zig: {s}", .{@errorName(e)});
+    // Run and wait rather than exec: a tool killed by a signal is then reported (runTool), where an exec'd one left rustc an empty note.
+    const done = runTool(a, tool, argv.items, &env, std.fs.cwd(), given) catch |e| die("cannot run zig: {s}", .{@errorName(e)});
+    if (done.report) |m| std.debug.print("{s}\n", .{m});
+    std.process.exit(done.code);
 }
 
 /// What a shim's tool came to: the status to exit with and, when a signal killed it, what to say.
 pub const Outcome = struct { code: u8, report: ?[]const u8 = null };
 
-/// Runs a shim's tool and waits for it.
+/// Runs a shim's tool (`argv`: zig and its arguments) with `env` and the shim's own standard streams, waits for it, and gives `outcome`.
+/// An error is a tool that could not be started.
 pub fn runTool(a: std.mem.Allocator, tool: []const u8, argv: []const []const u8, env: *const std.process.EnvMap, dir: std.fs.Dir, args: []const []const u8) !Outcome {
     var child = std.process.Child.init(argv, a);
     child.env_map = env;
-    return switch (try child.spawnAndWait()) {
+    return outcome(a, tool, try child.spawnAndWait(), dir, args);
+}
+
+/// What a tool's end comes to. A tool that exits gives its status. A tool killed by signal N gives 128 + N and `killedReport` (`tool` is
+/// its name, `args` the shim's arguments with their response files read, relative to `dir`).
+pub fn outcome(a: std.mem.Allocator, tool: []const u8, term: std.process.Child.Term, dir: std.fs.Dir, args: []const []const u8) !Outcome {
+    return switch (term) {
         .Exited => |c| .{ .code = c },
-        .Signal, .Stopped, .Unknown => |s| .{ .code = @truncate(128 +% s), .report = if (false) try killedReport(a, tool, s, dir, args) else null },
+        // Stopped and Unknown need a wait with WUNTRACED, which spawnAndWait does not ask for; they are given like a signal.
+        .Signal, .Stopped, .Unknown => |s| .{ .code = @truncate(128 +% s), .report = try killedReport(a, tool, s, dir, args) },
     };
 }
 
-/// What the shim says when its tool was killed by signal `sig`.
+/// The names of the signals a tool is killed by, after their numbers (Linux).
+const signal_names = [_]struct { u32, []const u8 }{
+    .{ 1, "SIGHUP" },   .{ 2, "SIGINT" },   .{ 3, "SIGQUIT" }, .{ 4, "SIGILL" },   .{ 5, "SIGTRAP" },  .{ 6, "SIGABRT" },
+    .{ 7, "SIGBUS" },   .{ 8, "SIGFPE" },   .{ 9, "SIGKILL" }, .{ 11, "SIGSEGV" }, .{ 13, "SIGPIPE" }, .{ 15, "SIGTERM" },
+    .{ 24, "SIGXCPU" }, .{ 25, "SIGXFSZ" }, .{ 31, "SIGSYS" },
+};
+
+/// Options of a C driver, linker or archiver whose value is the next argument and is not an input.
+const takes_value = [_][]const u8{ "-o", "-L", "-l", "-u", "-z", "-e", "-x", "-Xlinker", "-target", "--target", "-I", "-D", "-include", "-isystem", "-MF", "-MT", "-MQ" };
+
+/// How one input reads now: opened, its size, the bytes read, and the error that stopped the read.
+const ReadBack = struct { opened: bool = false, size: u64 = 0, got: u64 = 0, err: ?anyerror = null };
+
+fn readBack(dir: std.fs.Dir, path: []const u8, buf: []u8) ReadBack {
+    const f = dir.openFile(path, .{}) catch |e| return .{ .err = e };
+    defer f.close();
+    const size = (f.stat() catch |e| return .{ .err = e }).size;
+    var got: u64 = 0;
+    while (true) {
+        const n = f.read(buf) catch |e| return .{ .opened = true, .size = size, .got = got, .err = e };
+        if (n == 0) return .{ .opened = true, .size = size, .got = got };
+        got += n;
+    }
+}
+
+/// What the shim says when its tool was killed by signal `sig`: the signal, the output the tool was making (`-o`), and each input it was
+/// given read again in full, from `dir`. An input is an argument that is not an option nor the value of one (`takes_value`), and the file of
+/// an `@<path>`. A tool that dies by a signal often prints nothing (zig cc aborting in a link); what it was killed by, and whether an input
+/// that is missing, shorter than it says or unreadable now, is then the only thing that says why.
 pub fn killedReport(a: std.mem.Allocator, tool: []const u8, sig: u32, dir: std.fs.Dir, args: []const []const u8) ![]const u8 {
-    _ = .{ a, tool, sig, dir, args };
-    return "";
+    var name: []const u8 = "";
+    for (signal_names) |s| {
+        if (s[0] == sig) name = s[1];
+    }
+    var output: []const u8 = "no -o";
+    for (args, 0..) |x, i| {
+        if (std.mem.eql(u8, x, "-o") and i + 1 < args.len) output = try std.fmt.allocPrint(a, "output {s}", .{args[i + 1]});
+    }
+    var out = std.ArrayList(u8).empty;
+    try out.print(a, "rustc_launch: `zig {s}` ({s}) was killed by signal {d}{s}{s}{s}; anything it printed is above. Its inputs, read again after it died:", .{
+        tool, output, sig, if (name.len > 0) " (" else "", name, if (name.len > 0) ")" else "",
+    });
+    var buf: [1 << 16]u8 = undefined;
+    var named: usize = 0;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const x = args[i];
+        if (isOneOf(x, &takes_value)) i += 1;
+        if (isOneOf(x, &takes_value) or x.len == 0 or x[0] == '-') continue;
+        const path = if (x[0] == '@') x[1..] else x;
+        const r = readBack(dir, path, &buf);
+        named += 1;
+        if (!r.opened) try out.print(a, "\n  {s}: cannot be opened: {s}", .{ path, @errorName(r.err.?) });
+        if (r.opened and r.err != null) try out.print(a, "\n  {s}: read failed after {d} bytes: {s}", .{ path, r.got, @errorName(r.err.?) });
+        if (r.opened and r.err == null) try out.print(a, "\n  {s}: read {d} of {d} bytes", .{ path, r.got, r.size });
+    }
+    if (named == 0) try out.appendSlice(a, " none named");
+    return out.items;
+}
+
+fn isOneOf(x: []const u8, set: []const []const u8) bool {
+    for (set) |s| {
+        if (std.mem.eql(u8, x, s)) return true;
+    }
+    return false;
 }
 
 /// Whether a call of the C driver compiles (`-c`, `-S`, `-E`) rather than links.

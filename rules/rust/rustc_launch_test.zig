@@ -71,7 +71,12 @@ test "a tool killed by a signal is reported: the signal, the output, and each in
     var env = try std.process.getEnvMap(x);
 
     // A tool that aborts and prints nothing (zig cc on the farm): the launcher says which signal, for which output, and how each input reads now.
-    const killed = try launch.runTool(x, "cc", &.{ "sh", "-c", "kill -s ABRT $$" }, &env, tmp.dir, args);
+    // The tool here is `cat` waiting on a pipe that is never written, sent SIGABRT before it is waited for; nothing depends on timing.
+    var tool = std.process.Child.init(&.{"cat"}, x);
+    tool.stdin_behavior = .Pipe;
+    try tool.spawn();
+    try std.posix.kill(tool.id, std.posix.SIG.ABRT);
+    const killed = try launch.outcome(x, "cc", try tool.wait(), tmp.dir, args);
     try std.testing.expectEqual(@as(u8, 128 + 6), killed.code);
     try std.testing.expectEqualStrings(
         "rustc_launch: `zig cc` (output out/prog) was killed by signal 6 (SIGABRT); anything it printed is above. Its inputs, read again after it died:\n" ++
@@ -84,8 +89,8 @@ test "a tool killed by a signal is reported: the signal, the output, and each in
     );
 
     // A tool that exits, whatever its status, is passed on as it is, with nothing added.
-    const exited = try launch.runTool(x, "cc", &.{ "sh", "-c", "exit 3" }, &env, tmp.dir, args);
-    try std.testing.expectEqual(@as(u8, 3), exited.code);
+    const exited = try launch.runTool(x, "cc", &.{"false"}, &env, tmp.dir, args);
+    try std.testing.expectEqual(@as(u8, 1), exited.code);
     try std.testing.expectEqual(@as(?[]const u8, null), exited.report);
 
     // A tool that cannot be started is an error (the shim says it cannot run zig), not a status.
