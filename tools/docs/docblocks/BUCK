@@ -5,7 +5,8 @@
 # (every file under an example root is listed) and `digest` (the marker), src/examples.zig, the verb `links`, which checks every link
 # and anchor of the pages (src/linkcheck.zig, src/scan.zig, src/slug.zig, src/inline.zig), and the verb `run`, which runs the blocks of
 # one page (src/run.zig) under the runner contract (src/sandbox.zig, with the kernel of src/os.zig), compares their output
-# (src/compare.zig) and writes the report of the page (src/results.zig). `selftest-refuse` writes one fixed refusal and `selftest-pass`
+# (src/compare.zig) and writes the report of the page (src/results.zig); a Mojo block runs as its program (src/mojo.zig), with the
+# hidden lines of the comments next to it (src/hidden.zig). `selftest-refuse` writes one fixed refusal and `selftest-pass`
 # the report of none, for the tests and for `docs_check` (rules/docs/defs.bzl). `run` reads a page with the fence reader (src/fence.zig,
 # src/info.zig, src/page.zig), and `links` calls src/fence.zig through src/scan.zig; `manifest` reads the fences it needs with
 # src/pages.zig, a lighter line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module,
@@ -25,6 +26,7 @@ _SRCS = [
     "src/inline.zig",
     "src/linkcheck.zig",
     "src/manifest.zig",
+    "src/mojo.zig",
     "src/pages.zig",
     "src/proto.zig",
     "src/report.zig",
@@ -37,9 +39,9 @@ _SRCS = [
     "src/toml.zig",
 ]
 
-# The fence reader: where the fences of a page are (fence.zig), what an info string says (info.zig), the blocks and refusals of a page
-# (page.zig).
-_READER = ["src/fence.zig", "src/info.zig", "src/page.zig"]
+# The fence reader: where the fences and comments of a page are (fence.zig), the hidden lines of its Mojo blocks (hidden.zig), what an
+# info string says (info.zig), the blocks and refusals of a page (page.zig).
+_READER = ["src/fence.zig", "src/hidden.zig", "src/info.zig", "src/page.zig"]
 
 _TOML = "//engine/toml:toml"
 
@@ -129,7 +131,7 @@ zig_test(
 
 # fence_in_list_and_quote_found, line_of_fence_is_page_line, fences_equal_cmark_gfm_code_blocks over the 20 pages of
 # src/testdata/corpus (against the hand-written .blocks beside each; docsite's test of the same name holds the reader to cmark-gfm itself),
-# and the table of pages that reaches every rule of fence.zig.
+# the table of pages that reaches every rule of fence.zig, and the HTML comment blocks findAll gives.
 zig_test(
     name = "fence_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -206,8 +208,8 @@ zig_test(
     zig = _ZIG,
 )
 
-# A fixture per refusal code (src/testdata/refuse), output_stderr_fence_attached, empty_output_fence_means_no_output,
-# attrs_survive_raw_text, line_of_fence_is_page_line.
+# A fixture per refusal code (src/testdata/refuse, the hidden-* codes among them), output_stderr_fence_attached,
+# empty_output_fence_means_no_output, attrs_survive_raw_text, line_of_fence_is_page_line, and the hidden lines a Mojo block takes.
 zig_test(
     name = "page_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -226,6 +228,27 @@ zig_test(
     imports = ["src/report.zig", "src/toml.zig"],
     deps = [_TOML],
     data = {"toml": "testdata/toml"},
+    zig = _ZIG,
+)
+
+# The hidden lines of Mojo blocks: each form of a mojo-hidden comment, the fence each goes to, each refusal (hidden-marker, hidden-layout,
+# hidden-orphan), and every allocation failing.
+zig_test(
+    name = "hidden_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/hidden_test.zig",
+    imports = ["src/fence.zig", "src/hidden.zig", "src/report.zig"],
+    zig = _ZIG,
+)
+
+# The program of a Mojo block: the wrapper, module mode, `pass`, the header and the line map; the compiler's paths written as the page;
+# programs_equal_the_hand_written_programs_of_20_blocks (src/testdata/mojo_corpus: 20 blocks of the pages of the project this repository
+# grew out of, each page with the program written by hand by that project's rule beside it); and every allocation failing.
+zig_test(
+    name = "mojo_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/mojo_test.zig",
+    imports = _READER + ["src/mojo.zig", "src/report.zig"] + glob(["src/testdata/mojo_corpus/*"]),
     zig = _ZIG,
 )
 
@@ -258,12 +281,14 @@ zig_test(
 )
 
 # A page's blocks against a fake spawner: the directories, groups, file=, no_run, ignore, exit=N, the output compare, each class as a
-# row, blocks-none, and a directory or file that cannot be made.
+# row, blocks-none, a directory or file that cannot be made, and Mojo: mojo_wrapper_wraps_in_main, mojo_module_is_whole_program,
+# hidden_lines_run_but_are_not_in_raw_twin_text_changes, error_on_line_41_reports_page_line_41, mojo_no_run_compile_only,
+# two_blocks_one_group_share_a_file.
 zig_test(
     name = "run_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/run_test.zig",
-    imports = _READER + ["src/compare.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    imports = _READER + ["src/compare.zig", "src/mojo.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
     zig = _ZIG,
 )
 
@@ -276,16 +301,26 @@ zig_exe(
     zig = _ZIG,
 )
 
+# The fake Mojo compiler of the tests of `run --mojo` (testdata/fake_mojo.zig says what it does): a stand-in for a repository's pinned
+# Mojo, not code of the package, and not in the coverage `expect`; run_integration and docblocks_driver run it.
+zig_exe(
+    name = "fake_mojo",
+    exec_compatible_with = LINUX_X86_64,
+    src = "testdata/fake_mojo.zig",
+    zig = _ZIG,
+)
+
 # `run` with the kernel and the fixture runner (src/os_test.zig): class_for_each_of_six_results, hang_is_not_exit_124,
 # one_byte_more_or_less_fails_output_compare, group_blocks_share_one_directory_in_order, file_block_written_not_run,
 # exit_n_expected_nonzero_passes, environment_is_exactly_the_contract, require_blocks_with_only_text_fences_fails,
-# run_cannot_write_outside_dir, and the report of testdata/run/page.md against the hand-written testdata/run/expect.json.
+# run_cannot_write_outside_dir, the report of testdata/run/page.md against the hand-written testdata/run/expect.json, and Mojo blocks
+# with the fake compiler (testdata/fake_mojo.zig): the wrapper, module mode, hidden lines, an error's page line, no_run and a group's file.
 zig_test(
     name = "run_integration",
     exec_compatible_with = LINUX_X86_64,
     src = "src/os_test.zig",
-    imports = _READER + ["src/compare.zig", "src/os.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
-    exec_tools = {"FIXTURE_RUNNER": ":fixture_runner"},
+    imports = _READER + ["src/compare.zig", "src/mojo.zig", "src/os.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    exec_tools = {"FAKE_MOJO": ":fake_mojo", "FIXTURE_RUNNER": ":fixture_runner"},
     data = {"run": "testdata/run"},
     zig = _ZIG,
     visibility = ["//ci:"],
@@ -297,10 +332,12 @@ _UNIT_TESTS = [
     ":compare_unit",
     ":examples_unit",
     ":fence_unit",
+    ":hidden_unit",
     ":info_unit",
     ":inline_unit",
     ":linkcheck_unit",
     ":manifest_unit",
+    ":mojo_unit",
     ":page_unit",
     ":pages_unit",
     ":proto_unit",
@@ -381,13 +418,14 @@ zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":docblocks_mac
 # The built program end to end: selftest_refuse_writes_the_exact_report_and_exits_1,
 # selftest_pass_writes_an_empty_report_and_exits_0_end_to_end, manifest_end_to_end (a clean run writes the marker,
 # a refused one the report and no marker), links_end_to_end (a clean run and a refused one, the external link listed), run_end_to_end
-# (with the fixture runner), examples_end_to_end (an untested file is exit 1 and its line), digest_end_to_end (the marker line), and exit 2
+# (with the fixture runner), run_mojo_end_to_end (with the fake Mojo compiler: an error on line 41 of README.md is README.md:41),
+# examples_end_to_end (an untested file is exit 1 and its line), digest_end_to_end (the marker line), and exit 2
 # for an unknown verb and for an unknown flag.
 zig_test(
     name = "docblocks_driver",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main_test.zig",
-    exec_tools = {"DOCBLOCKS": ":docblocks", "FIXTURE_RUNNER": ":fixture_runner"},
+    exec_tools = {"DOCBLOCKS": ":docblocks", "FAKE_MOJO": ":fake_mojo", "FIXTURE_RUNNER": ":fixture_runner"},
     zig = _ZIG,
     visibility = ["//ci:"],
 )
@@ -425,10 +463,12 @@ zig_coverage(
         ":compare_unit",
         ":examples_unit",
         ":fence_unit",
+        ":hidden_unit",
         ":info_unit",
         ":inline_unit",
         ":linkcheck_unit",
         ":manifest_unit",
+        ":mojo_unit",
         ":page_unit",
         ":pages_unit",
         ":proto_unit",
