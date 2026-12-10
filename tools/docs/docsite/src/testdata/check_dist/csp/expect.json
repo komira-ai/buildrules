@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "csp",
+      "file": "docs/a/index.html",
+      "line": 35
+    }
+  ]
+}

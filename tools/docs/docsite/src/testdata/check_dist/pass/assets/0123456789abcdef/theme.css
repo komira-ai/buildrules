@@ -1,0 +1,17 @@
+/* The colours of the fixture site: the light scheme, then the dark one. */
+
+:root {
+  --bg: #ffffff;
+  --text: #1b1f24;
+  --muted: #4a5560;
+  --accent: #0b5cad;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1217;
+    --text: #e6e9ed;
+    --muted: #aab3bd;
+    --accent: #7db7ff;
+  }
+}

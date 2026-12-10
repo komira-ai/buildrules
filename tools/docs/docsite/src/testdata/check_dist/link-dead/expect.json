@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "link-dead",
+      "file": "docs/a/index.html",
+      "line": 26
+    }
+  ]
+}

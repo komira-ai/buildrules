@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "url-scheme",
+      "file": "docs/b/index.html",
+      "line": 29
+    }
+  ]
+}

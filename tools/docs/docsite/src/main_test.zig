@@ -1,5 +1,6 @@
-//! //tools/docs/docsite:docsite_driver: the built program end to end, as the build runs it. The program is the environment variable
-//! DOCSITE of the test action (`exec_tools` in the BUCK file), and the files go to the writable directory BUILDRULES_TEST_WORK.
+//! //tools/docs/docsite:docsite_driver: the built program end to end, as the build runs it: render, llms-lint and check-dist. The program
+//! is the environment variable DOCSITE of the test action (`exec_tools` in the BUCK file), and the files go to the writable directory
+//! BUILDRULES_TEST_WORK.
 //!
 //! The two variables are how the build rule hands a test its inputs, not settings of the tool: `zig_test` (rules/zig/zig.bzl) gives a
 //! built program only as `exec_tools` (an absolute path in the environment) and the writable directory only as BUILDRULES_TEST_WORK
@@ -107,7 +108,7 @@ test "the program exits 2 with the usage for an unknown verb, and 1 for a refuse
     const root = try tree(a, "refused");
     const verb = try docsite(a, root, &.{"publish"});
     try t.expectEqual(@as(u8, 2), verb.code);
-    try t.expectEqualStrings("docsite: unknown verb publish\nusage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n", verb.stdout);
+    try t.expectEqualStrings("docsite: unknown verb publish\nusage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n", verb.stdout);
     try std.fs.cwd().writeFile(.{ .sub_path = try std.fs.path.join(a, &.{ root, "docs/faq.md" }), .data = "# FAQ\n\n[x](/x)\n" });
     const refused = try docsite(a, root, &.{ "render", "--docs", "docs.toml", "--out", "out" });
     try t.expectEqual(@as(u8, 1), refused.code);
@@ -127,4 +128,22 @@ test "llms_lint_end_to_end: the site render wrote passes llms-lint, exit 0; a di
     const missing = try docsite(a, root, &.{ "llms-lint", "--dist", "out" });
     try t.expectEqual(@as(u8, 2), missing.code);
     try t.expect(std.mem.startsWith(u8, missing.stdout, "docsite: "));
+}
+
+test "check_dist_end_to_end: the site render wrote passes check-dist, exit 0; one with a page left without its raw twin is exit 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tree(a, "check");
+    try t.expectEqual(@as(u8, 0), (try docsite(a, root, &.{ "render", "--docs", "docs.toml", "--out", "out" })).code);
+    const clean = try docsite(a, root, &.{ "check-dist", "--dist", "out" });
+    try t.expectEqualStrings("", clean.stdout);
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try std.fs.cwd().deleteFile(try std.fs.path.join(a, &.{ root, "out/docs/faq.md" }));
+    const refused = try docsite(a, root, &.{ "check-dist", "--dist", "out" });
+    try t.expectEqual(@as(u8, 1), refused.code);
+    // Two lines: the page without its twin, and the line of llms.txt that names the twin.
+    try t.expect(std.mem.startsWith(u8, refused.stdout, "docsite: twin: docs/faq/index.html: the page has no raw twin `docs/faq.md`\n" ++
+        "docsite: llms-dead-url: llms.txt:"));
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, refused.stdout, "\n"));
 }

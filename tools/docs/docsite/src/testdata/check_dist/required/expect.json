@@ -1,0 +1,12 @@
+{
+  "remove": [
+    "llms-full.txt"
+  ],
+  "refusals": [
+    {
+      "code": "required",
+      "file": "llms-full.txt",
+      "line": 0
+    }
+  ]
+}

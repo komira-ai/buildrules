@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "file-kind",
+      "file": "robots.txt",
+      "line": 0
+    }
+  ]
+}

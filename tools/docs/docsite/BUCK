@@ -1,4 +1,5 @@
-# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verbs `render` and `llms-lint`.
+# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verbs `render`, `llms-lint` and
+# `check-dist`.
 # `render` writes the site a docs.toml describes (src/site.zig, read through docblocks' schema) into a directory (src/dist.zig): each page
 # as an HTML document (src/layout.zig) with the navigation of the sections of docs.toml, its H1 as its title and a link to its raw twin, its
 # body by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark) with every GFM extension and
@@ -6,9 +7,10 @@
 # as an inline SVG (src/diagram.zig), each link to a page or an example file made its URL on the site (src/links.zig), and nothing the
 # Content-Security-Policy would block (src/csp.zig); the raw twin of each page, its Markdown with its links made absolute (src/twin.zig);
 # the hand-written style sheets (assets/) under the hash of their bytes; the example files the pages link to; and llms.txt and llms-full.txt
-# (src/llms.zig). The verb `llms-lint` holds those two files to their rules with a parser of its own (src/llms_lint.zig). And the
-# highlighter of code blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in highlight/theme/, which no verb calls
-# yet.
+# (src/llms.zig). The verb `llms-lint` holds those two files to their rules with a parser of its own (src/llms_lint.zig); the verb
+# `check-dist` holds the whole dist to the rules of a published site (src/check_dist.zig and the src/check_*.zig it reads with), the llms
+# rules among them. And the highlighter of code blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in
+# highlight/theme/, which no verb calls yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
@@ -19,6 +21,13 @@ load(":sources.bzl", "check_sources", "zig_sources_test")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
+    "src/check_css.zig",
+    "src/check_csp.zig",
+    "src/check_dist.zig",
+    "src/check_html.zig",
+    "src/check_js.zig",
+    "src/check_links.zig",
+    "src/check_out.zig",
     "src/cli.zig",
     "src/csp.zig",
     "src/diagram.zig",
@@ -287,9 +296,107 @@ zig_test(
     zig = _ZIG,
 )
 
+# What check-dist (src/check_dist.zig) compiles: its checks, the codes, and llms-lint, whose rules it runs on the same files. Nothing of
+# the writer: :check_dist_has_no_dependency_on_writer holds that in the build graph.
+_CHECK = [
+    "src/check_css.zig",
+    "src/check_csp.zig",
+    "src/check_dist.zig",
+    "src/check_html.zig",
+    "src/check_js.zig",
+    "src/check_links.zig",
+    "src/check_out.zig",
+    "src/llms_lint.zig",
+]
+
+# The fixture sites of check-dist (src/testdata/check_dist/README.md): the site that breaks no rule, and for each code the files that make
+# it break that rule alone, with the refusals it must give, written by hand. :check_dist_unit reads them as `check_dist/` of its work
+# directory.
+filegroup(
+    name = "check_dist_fixtures",
+    srcs = {f[len("src/testdata/check_dist/"):]: f for f in glob(["src/testdata/check_dist/**"])},
+)
+
+# html_scan_reads_tags_as_a_browser_does (a table of odd tags written by hand), each problem with its line, the text of the elements
+# whose text is not markup, svg and math, attribute values decoded, URLs read as a browser's URL parser reads them, and every allocation
+# failing.
+zig_test(
+    name = "check_html_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_html_test.zig",
+    imports = ["src/check_html.zig"],
+    zig = _ZIG,
+)
+
+# csp_default_self_only, and the directive each kind of tag is governed by.
+zig_test(
+    name = "check_csp_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_csp_test.zig",
+    imports = ["src/check_csp.zig", "src/check_html.zig"],
+    zig = _ZIG,
+)
+
+# A refusal added: its code, file, line and formatted message, and an allocation that fails.
+zig_test(
+    name = "check_out_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_out_test.zig",
+    imports = ["src/check_out.zig"],
+    zig = _ZIG,
+)
+
+# @import and url(), the rules and the colours of the style sheets, contrast in both schemes, and every allocation failing.
+zig_test(
+    name = "check_css_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_css_test.zig",
+    imports = ["src/check_css.zig", "src/check_html.zig", "src/check_out.zig"],
+    zig = _ZIG,
+)
+
+# What no script may use, the modules a script imports, and every allocation failing.
+zig_test(
+    name = "check_js_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_js_test.zig",
+    imports = ["src/check_js.zig"],
+    zig = _ZIG,
+)
+
+# Where a link goes, link-dead, anchor-dead, orphan and twin, and every allocation failing.
+zig_test(
+    name = "check_links_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_links_test.zig",
+    imports = ["src/check_html.zig", "src/check_js.zig", "src/check_links.zig", "src/check_out.zig"],
+    zig = _ZIG,
+)
+
+# check_dist_every_code_has_a_fixture, each fixture site refused with exactly the refusals of its expect.json and the clean one not at all,
+# budget_default_values_table, the kinds of file, the refusals of a page, the order of the refusals, a dist read from disk and one that
+# cannot be read, and every allocation failing.
+zig_test(
+    name = "check_dist_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_dist_test.zig",
+    imports = _CHECK,
+    data = {"check_dist": ":check_dist_fixtures"},
+    zig = _ZIG,
+)
+
+# check_dist_has_no_dependency_on_writer: the sources :check_dist_unit compiles hold check_dist.zig and nothing of the writer, in the build
+# graph (sources.bzl).
+zig_sources_test(
+    name = "check_dist_has_no_dependency_on_writer",
+    test = ":check_dist_unit",
+    required = ["tools/docs/docsite/src/check_dist.zig"],
+    forbidden = ["tools/docs/docsite/" + f for f in _SRCS if f not in _CHECK and f != "src/cli.zig"],
+)
+
 # The flag grammar and its refusals, the site written, the tree named from --docs, a docs.toml that cannot be read, is not TOML or fails
-# its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), llms-lint on a site written, on
-# one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), and every allocation failing on every path.
+# its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), llms-lint and check-dist on a site
+# written, on one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), and every allocation failing on every path.
 zig_test(
     name = "cli_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -364,6 +471,14 @@ zig_exe(
     zig = _ZIG,
     unit_tests = [
         ":assets_unit",
+        ":check_csp_unit",
+        ":check_css_unit",
+        ":check_dist_has_no_dependency_on_writer",
+        ":check_dist_unit",
+        ":check_html_unit",
+        ":check_js_unit",
+        ":check_links_unit",
+        ":check_out_unit",
         ":cli_unit",
         ":cmark_unit",
         ":csp_unit",
@@ -386,7 +501,7 @@ zig_exe(
 )
 
 # The built program end to end: site_of_12_pages_identical_in_two_runs_and_at_two_paths, render_is_order_independent, exit 2 for an
-# unknown verb and exit 1 for a refused site, and llms_lint_end_to_end.
+# unknown verb and exit 1 for a refused site, llms_lint_end_to_end and check_dist_end_to_end.
 zig_test(
     name = "docsite_driver",
     exec_compatible_with = LINUX_X86_64,
@@ -403,6 +518,13 @@ zig_test(
 zig_coverage(
     test_targets = [
         ":assets_unit",
+        ":check_csp_unit",
+        ":check_css_unit",
+        ":check_dist_unit",
+        ":check_html_unit",
+        ":check_js_unit",
+        ":check_links_unit",
+        ":check_out_unit",
         ":cli_unit",
         ":cmark_unit",
         ":csp_unit",

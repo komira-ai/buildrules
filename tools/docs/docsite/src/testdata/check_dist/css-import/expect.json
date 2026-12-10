@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "css-import",
+      "file": "assets/0123456789abcdef/site.css",
+      "line": 2
+    }
+  ]
+}

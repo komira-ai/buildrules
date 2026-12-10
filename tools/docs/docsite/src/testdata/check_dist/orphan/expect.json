@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "orphan",
+      "file": "docs/c/index.html",
+      "line": 0
+    }
+  ]
+}

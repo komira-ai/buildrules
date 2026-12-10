@@ -1,0 +1,12 @@
+{
+  "remove": [
+    "docs/b.md"
+  ],
+  "refusals": [
+    {
+      "code": "twin",
+      "file": "docs/b/index.html",
+      "line": 0
+    }
+  ]
+}

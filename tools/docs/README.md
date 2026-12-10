@@ -8,7 +8,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block. Planned: the language runners of `run`. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the raw twin of each page, its Markdown with its links made absolute; the style sheets under the hash of their bytes; the example files the pages link to; and `llms.txt` and `llms-full.txt`. `llms-lint` holds those two files to their rules, a parser of its own. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the raw twin of each page, its Markdown with its links made absolute; the style sheets under the hash of their bytes; the example files the pages link to; and `llms.txt` and `llms-full.txt`. `llms-lint` holds those two files to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -518,6 +518,56 @@ under `examples/` or `skills/`; a site URL is a URL that starts with the Base UR
 Each code has a fixture under `docsite/src/testdata/llms_lint/`, a dist written by hand that breaks that rule alone, and one fixture
 breaks none. Each refusal is printed as `docsite: <code>: <file>:<line>: <message>`. Exit status: 0 and nothing printed when there is
 no refusal; 1 with one; 2 on bad usage, or a `DIR`, a file of it, or its `llms.txt` or `llms-full.txt` that cannot be read.
+
+### docsite check-dist
+
+    docsite check-dist --dist DIR
+
+Holds the built site in `DIR` to the rules of a published site, before anything publishes it: what a reader's browser and the site's
+server would make of each file, and llms-lint's rules of `llms.txt` and `llms-full.txt` (above) on the same files. It is the port of the
+checks of the TypeScript site generators (`check-dist.ts`, `csp.ts` and `links.ts` of the tierstore site), written from the rules and not
+from the writer: `check_dist_has_no_dependency_on_writer` holds, in the build graph, that its tests compile nothing of the writer
+(`docsite/sources.bzl`). A page is an `.html` file outside `examples/`; a raw page, as for llms-lint, a `.md` file outside `examples/` and
+`skills/`.
+
+Each page is read by a scanner that reads tags as a browser's tokenizer does and fails closed (`src/check_html.zig`): a comment runs to
+`-->` or `--!>`, the text of `script`, `style`, `title`, `textarea`, `xmp`, `iframe`, `noembed` and `noframes` runs to its own end tag, an
+attribute value is decoded as a browser decodes it, and a URL is read as its URL parser reads it (tabs and line feeds taken out, leading
+control characters too).
+
+| code | refused |
+|---|---|
+| `html-scan` | a `<` the scanner does not read as a browser would: one that starts no tag, comment or doctype; one inside a tag; a tag, comment or element the page ends inside; `<noscript>`, `<plaintext>`; inside `<svg>` or `<math>`, an element whose text is not markup; a script whose text holds `<!--` |
+| `script-inline` | a `<script>` with text, or without one `src` under `/assets/` |
+| `style-inline` | a `<style>` element or a `style` attribute |
+| `handler-attr` | an attribute named `on...` |
+| `url-scheme` | an `href` (or any attribute ending in `href`), `src`, `action`, `formaction` or `data` whose URL is `javascript:`, `data:` or `vbscript:`, or holds a character reference the scanner does not know |
+| `origin` | such an attribute, on any tag but `<a>`, that names another origin (a scheme, or two of `/` and `\` first); a `url()` of a style sheet that does, or that holds a `\` escape |
+| `csp` | a tag that loads what the policy does not allow from the site itself: a frame, a form, a `<base>`, a plug-in, audio or video, a `<link>` of a kind the policy names no directive for |
+| `css-import` | an `@import` in a style sheet |
+| `script-api` | a script that uses `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `eval`, `Function`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `importScripts` or a dynamic `import(` |
+| `link-dead` | an `href` or `src` of a page that climbs above `DIR` or names no file of it (a path ending in `/`, `.` or `..` names its `index.html`; one without its `/` names no directory); a module a script imports that `DIR` does not hold |
+| `anchor-dead` | a link with a `#fragment` to a page with no `id`, nor `<a name>`, equal to it as written or percent-decoded |
+| `orphan` | a page no chain of links from `index.html` reaches |
+| `twin` | a page without its raw twin (`x/index.html`'s is `x.md`), or without one `<link rel="alternate" type="text/markdown">` that names it; a raw page without its page |
+| `title` | a page without exactly one `<title>`, or with one that holds only white space |
+| `contrast` | text below 4.5:1 on its background in the light or the dark colour scheme, or a `var()` colour of a property no `:root` declares |
+| `file-kind` | outside `examples/`, a file that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt` or `llms-full.txt` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/` |
+| `required` | no `index.html`, `llms.txt` or `llms-full.txt` |
+| `budget` | a page over 512 KiB, a script over 64 KiB, a style sheet over 24 KiB, the scripts one page loads (with every module they import) over 128 KiB, or the style sheets it links over 40 KiB |
+| `llms-h1` ... `llms-template` | llms-lint's refusals, when `DIR` holds both llms files |
+
+The policy (`src/check_csp.zig`) is the one of the docs design: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
+base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`, which `csp_default_self_only` holds directive by
+directive. The colours (`src/check_css.zig`) are read from the rules of every style sheet: the custom properties of the `:root` rules, the
+dark scheme being the light one with the `:root` rules of a `prefers-color-scheme: dark` block over it; each rule that gives `color` is
+judged on its own background or, without one, on the last `body` rule's; a block for print is not read, and a colour that is not `#rgb`,
+`#rrggbb` or a `var()` of one is not judged.
+
+Each code has a fixture site under `docsite/src/testdata/check_dist/`, the files that make the site `pass` break that rule alone with the
+refusals it must give written by hand beside them, and a code with no fixture fails the build. Each refusal is printed as `docsite: <code>:
+<file>:<line>: <message>` (no `:<line>` for a whole file), in the order of file, line and code. Exit status: 0 and nothing printed when there
+is no refusal; 1 with one; 2 on bad usage, or a `DIR` or a file of it that cannot be read.
 
 ### Diagrams
 

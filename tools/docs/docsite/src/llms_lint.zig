@@ -117,15 +117,28 @@ pub fn check(alloc: Allocator, llms: []const u8, full: []const u8, files: []cons
 /// exits 2) with a one-line reason when dist cannot be walked, a file cannot be read, or `llms.txt` or `llms-full.txt` is not there.
 /// Allocates from `alloc` and frees nothing: give it an arena.
 pub fn lint(alloc: Allocator, dist: std.fs.Dir) Allocator.Error!Outcome {
+    const files = switch (try read(alloc, dist)) {
+        .files => |f| f,
+        .failed => |why| return .{ .failed = why },
+    };
+    const llms = findFile(files, llms_name) orelse return missing(alloc, llms_name);
+    const full = findFile(files, full_name) orelse return missing(alloc, full_name);
+    return .{ .refusals = try check(alloc, llms, full, files) };
+}
+
+/// What `read` found: every regular file of dist, in the order of the walk, or why dist could not be read.
+pub const Read = union(enum) { files: []const File, failed: []const u8 };
+
+/// Every regular file under `dist` (opened with `.iterate = true`), read as `lint` says; check-dist (check_dist.zig) reads dist with it
+/// too. Allocates from `alloc` and frees nothing: give it an arena.
+pub fn read(alloc: Allocator, dist: std.fs.Dir) Allocator.Error!Read {
     var files: std.ArrayList(File) = .empty;
     var doing: []const u8 = "";
     collect(alloc, dist, &doing, &files) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return .{ .failed = try std.fmt.allocPrint(alloc, "{s}: {s}", .{ doing, @errorName(e) }) },
     };
-    const llms = findFile(files.items, llms_name) orelse return missing(alloc, llms_name);
-    const full = findFile(files.items, full_name) orelse return missing(alloc, full_name);
-    return .{ .refusals = try check(alloc, llms, full, files.items) };
+    return .{ .files = files.items };
 }
 
 /// "<code>: <file>:<line>: <message>", or "<code>: <file>: <message>" when line is 0.

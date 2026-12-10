@@ -1,0 +1,12 @@
+/* The layout of the fixture site. */
+
+body { margin: 0; background: var(--bg); color: var(--text); }
+a { color: var(--accent); }
+.nav-section { color: var(--muted); }
+.faint { color: #bbbbbb; }
+.diagram-scroll { background: #fbfcfd; }
+.brand { background: url(/examples/logo.svg) no-repeat; }
+
+@media print {
+  body { color: #000; background: #fff; }
+}

@@ -15,15 +15,21 @@
 //!         code with their writer), and prints one line per refusal, `docsite: <code>: <file>:<line>: <message>`, and nothing when there
 //!         is none.
 //!
+//!     docsite check-dist --dist <dir>
+//!         Holds the site in --dist to the rules of a published site (check_dist.zig: what a reader's browser and the site's server would
+//!         make of each file, llms-lint's rules among them), and prints one line per refusal, `docsite: <code>: <file>:<line>: <message>`,
+//!         and nothing when there is none.
+//!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused.
-//! Everything goes to stdout. Exit status: 0 when the site was written, or the llms files hold no refusal; 1 when the site, or a rule of
-//! the llms files, is refused; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest`
+//! Everything goes to stdout. Exit status: 0 when the site was written, or the llms files or the dist hold no refusal; 1 when the site, or a
+//! rule of the llms files or of the dist, is refused; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest`
 //! names why), a page or example file that cannot be read, an --out that cannot be written, or a --dist, a file of it, its llms.txt or
 //! its llms-full.txt that cannot be read. Every setting is a flag; no environment variable is read.
 //!
 //! `flags` is docblocks' flag parser (tools/docs/docblocks/src/cli.zig), the same grammar and the same messages.
 
 const std = @import("std");
+const check_dist = @import("check_dist.zig");
 const dist = @import("dist.zig");
 const llms_lint = @import("llms_lint.zig");
 const site = @import("site.zig");
@@ -32,7 +38,7 @@ const Allocator = std.mem.Allocator;
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n";
+const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docsite: ", why, "\n", USAGE }) };
@@ -119,7 +125,8 @@ fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Alloc
     };
 }
 
-fn llmsLintVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+/// `llms-lint` (`m` is llms_lint.zig) and `check-dist` (check_dist.zig): the refusals of the dist `--dist` names, one line each.
+fn distVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, comptime m: type) Allocator.Error!Outcome {
     const v = switch (try flags(alloc, argv, &.{"dist"})) {
         .values => |v| v,
         .refused => |o| return o,
@@ -127,12 +134,12 @@ fn llmsLintVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) All
     const name = v[0];
     var d = dir.openDir(name, .{ .iterate = true }) catch |e| return failed(alloc, "cannot read {s}: {s}", .{ name, @errorName(e) });
     defer d.close();
-    const found = switch (try llms_lint.lint(alloc, d)) {
+    const found = switch (try m.lint(alloc, d)) {
         .refusals => |r| r,
         .failed => |why| return failed(alloc, "{s}", .{why}),
     };
     const lines = try alloc.alloc([]const u8, found.len);
-    for (found, lines) |r, *l| l.* = try llms_lint.format(alloc, r);
+    for (found, lines) |r, *l| l.* = try m.format(alloc, r);
     if (lines.len == 0) return .{ .code = 0, .stdout = "" };
     return refusedLines(alloc, lines);
 }
@@ -142,6 +149,7 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     if (argv.len < 2) return usage(alloc, "no verb");
     const verb = argv[1];
     if (std.mem.eql(u8, verb, "render")) return renderVerb(alloc, dir, argv);
-    if (std.mem.eql(u8, verb, "llms-lint")) return llmsLintVerb(alloc, dir, argv);
+    if (std.mem.eql(u8, verb, "llms-lint")) return distVerb(alloc, dir, argv, llms_lint);
+    if (std.mem.eql(u8, verb, "check-dist")) return distVerb(alloc, dir, argv, check_dist);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }
