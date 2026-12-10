@@ -113,8 +113,8 @@ test "importName: the name after the namespace, or the whole of a bare name" {
 const head6 = "{\"unit_graph\": 6, \"toolchain\": {}, \"units\": [";
 
 // Defect caught: a graph mopm would not print (a format 6 unit without its import name, or with one that is not its package's) accepted, so the rules stage a
-// library under a name its importers do not use; a format 7 graph read by a buildrules that does not know what it adds.
-test "parseGraph: an `import` mopm would not print, and a format above 6, are refused, one reason each" {
+// library under a name its importers do not use; a format 8 graph read by a buildrules that does not know what it adds.
+test "parseGraph: an `import` mopm would not print, and a format above 7, are refused, one reason each" {
     var e = Env.init();
     defer e.deinit();
     const a = e.a();
@@ -126,8 +126,8 @@ test "parseGraph: an `import` mopm would not print, and a format above 6, are re
         // A bare name is no package of a format 6 graph, even when `import` repeats it.
         .{ .text = head6 ++ "{\"id\": \"u\", \"package\": \"json\", \"import\": \"json\"}]}", .needle = "g: u: `import` is json but the package is json: in a graph of format 6 a package is `<namespace>/<name>`" },
         .{ .text = "{\"unit_graph\": 5, \"toolchain\": {}, \"units\": [{\"id\": \"u\", \"package\": \"json\", \"import\": \"json\"}]}", .needle = "g: u: has `import` in a graph of format 5; it is a format 6 key" },
-        .{ .text = "{\"unit_graph\": 7}", .needle = "g: unit_graph format is not 1, 2, 3, 4, 5 or 6" },
-        .{ .text = "{\"unit_graph\": 7}", .needle = "and 6, which names each package `<namespace>/<name>` and gives each unit its `import`); a newer format needs a newer buildrules: update buildrules" },
+        .{ .text = "{\"unit_graph\": 8}", .needle = "g: unit_graph format is not 1, 2, 3, 4, 5, 6 or 7" },
+        .{ .text = "{\"unit_graph\": 8}", .needle = "6, which names each package `<namespace>/<name>` and gives each unit its `import`, and 7, which says where a program runs (`runs_on`, `host`)); a newer format needs a newer buildrules: update buildrules" },
     };
     for (cases) |c| {
         var d = Diag.init(a);

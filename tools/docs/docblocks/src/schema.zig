@@ -13,8 +13,9 @@
 //!     lang = "en"                     required; a language tag: en, en-GB, fr, yue                  lang-bad
 //!     home = "docs/index.md"          required; a relative path                                      home-missing
 //!     [pages] roots, exclude          roots required, each a relative path                           root-missing
-//!     [[section]] name, pages, blocks ("run" or "text"), runner = { <lang> = "<binding>" }, note
+//!     [[section]] name, pages, blocks ("run" or "text"), runner = { <lang> = "<binding>" }, note, optional (a boolean)
 //!                                     name one line; not Reference or Skills (case ignored)          section-reserved
+//!                                     not Optional (case ignored) unless optional = true             section-reserved
 //!                                     no two sections of one name (case ignored)                     section-twice
 //!                                     at least one page                                              section-empty
 //!                                     note one line of 1 to 160 characters                           note-bad
@@ -106,6 +107,10 @@ pub const Section = struct {
     pages: []const Text = &.{},
     /// `blocks = "run"`: each page must hold a block to run.
     run: bool = false,
+    /// `note`: the note llms.txt gives each page of the section in place of the page's first sentence.
+    note: ?Text = null,
+    /// `optional = true`: llms.txt lists the section's pages under its one `## Optional`, for links an agent can skip.
+    optional: bool = false,
 };
 
 pub const Binding = struct { name: Text, kind: Text };
@@ -272,6 +277,9 @@ pub fn pathOk(s: []const u8) bool {
 
 /// The names the docs tools give sections of their own (llms.txt's `## Reference` and `## Skills`).
 const reserved = [_][]const u8{ "Reference", "Skills" };
+
+/// The section llms.txt merges every `optional = true` section under: a section may have the name only when it is optional itself.
+const optional_name = "Optional";
 
 /// The decoder: where its refusals go, and the file they name.
 const D = struct {
@@ -532,6 +540,8 @@ fn decodeSection(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allo
     var named = false;
     var pages: []const Text = &.{};
     var run = false;
+    var note: ?Text = null;
+    var optional = false;
     for (t.keys.items, t.values.items, t.lines.items) |key, v, line| {
         if (eql(key, "name")) {
             named = true;
@@ -556,8 +566,14 @@ fn decodeSection(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allo
             try runners.appendSlice(d.f.arena, try d.pairs(v, line, "section.", key));
         } else if (eql(key, "note")) {
             if (try d.string(v, line, "section.", key)) |s| {
-                if (!oneLine(s.text, 1, 160)) try d.refuse(line, .@"note-bad", std.fmt.allocPrint(d.f.arena, "`section.note` is not one line of 1 to 160 characters", .{}));
+                if (oneLine(s.text, 1, 160)) {
+                    note = s;
+                } else {
+                    try d.refuse(line, .@"note-bad", std.fmt.allocPrint(d.f.arena, "`section.note` is not one line of 1 to 160 characters", .{}));
+                }
             }
+        } else if (eql(key, "optional")) {
+            if (try d.boolean(v, line, "section.", key)) |b| optional = b;
         } else {
             try d.unknown(line, "section.", key);
         }
@@ -565,11 +581,11 @@ fn decodeSection(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allo
     if (!named) try d.absent(t.line, "section.", "name");
     const n = name orelse return null;
     if (pages.len == 0) try d.refuse(n.line, .@"section-empty", std.fmt.allocPrint(d.f.arena, "the section `{s}` lists no page", .{n.text}));
-    return .{ .name = n, .pages = pages, .run = run };
+    return .{ .name = n, .pages = pages, .run = run, .note = note, .optional = optional };
 }
 
-/// section-reserved and section-twice: each section whose name is a name the tools use, and each whose name another section has too
-/// (every one of them, so that the report does not depend on which came first).
+/// section-reserved and section-twice: each section whose name is a name the tools use (`Optional` unless it is optional), and each
+/// whose name another section has too (every one of them, so that the report does not depend on which came first).
 fn sectionNames(d: D, sections: []const Section) Allocator.Error!void {
     for (sections, 0..) |s, i| {
         for (reserved) |r| {
@@ -577,6 +593,10 @@ fn sectionNames(d: D, sections: []const Section) Allocator.Error!void {
                 try d.refuse(s.name.line, .@"section-reserved", std.fmt.allocPrint(d.f.arena, "the section name `{s}` is reserved: the docs tools write the sections " ++
                     "`Reference` and `Skills` themselves", .{s.name.text}));
             }
+        }
+        if (!s.optional and std.ascii.eqlIgnoreCase(s.name.text, optional_name)) {
+            try d.refuse(s.name.line, .@"section-reserved", std.fmt.allocPrint(d.f.arena, "the section name `{s}` is the one llms.txt merges every " ++
+                "`optional = true` section under: set `optional = true` on this section, or name it otherwise", .{s.name.text}));
         }
         for (sections, 0..) |o, j| {
             if (i != j and std.ascii.eqlIgnoreCase(s.name.text, o.name.text)) {

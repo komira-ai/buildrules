@@ -3,8 +3,10 @@
 //!
 //! A value is a `Value`, a tagged union: `None`, booleans, integers (int.zig), floats and strings are held inline (a string is a slice of
 //! bytes that never changes); tuples are slices of values; lists, dicts and sets are objects that can change until they are frozen;
-//! functions, builtins, methods bound to their receiver, structs and ranges are objects that never change, and so are the values of a
-//! type the host defines (`Host`). Every object lives in the arena of the module that made it (heap.zig) and is never freed before the
+//! functions, builtins, methods bound to their receiver, structs, ranges, records, fields, enum values and partial applications are
+//! objects that never change, and so are the values of a type the host defines (`Host`); a record type and an enum type change once, when the first global they are assigned to names them
+//! (record.zig, `exportAs`). A struct's `writing` flag is the one other change: `repr` sets it while it writes the struct, to find the struct
+//! inside itself, and clears it after; the evaluator runs on one thread. Every object lives in the arena of the module that made it (heap.zig) and is never freed before the
 //! evaluation ends, so a value is copied freely.
 //!
 //! Where starlark-rust and the Starlark spec differ, this follows starlark-rust (the commit starlark/conformance/data/PINS.tsv pins):
@@ -16,6 +18,10 @@
 //!   and is not hashable.
 //! - Every NaN equals every NaN, is greater than every other number (infinity too), and hashes alike (starlark-rust's `float.rs`,
 //!   `compare_impl`, and `num/value.rs`, `get_hash_64`); `0.0` and `-0.0` are equal and hash alike.
+//! - A struct is equal to a struct with the same fields whatever their order, and hashes alike (`structs/value.rs`); structs are
+//!   ordered by their number of fields, then by their fields sorted by name. A record is equal to a record of the same record type
+//!   object with equal fields (`record/instance.rs`). Record types, enum types, enum values, fields, partial applications and
+//!   namespaces are equal only to themselves; an enum value hashes as its string, a record type as its identity (record.zig).
 //!
 //! An operation that fails sets the evaluator's failure (interp.zig, `Eval.fail`) and returns `error.Starlark`.
 
@@ -45,10 +51,21 @@ pub const Value = union(enum) {
     function: *Function,
     builtin: *const Builtin,
     bound: *const Bound,
-    structure: *const Struct,
+    /// A struct, or a namespace (`json`, `typing`): Struct.kind.
+    structure: *Struct,
     range: *const Range,
     /// A type that is only a type (`typing.Any`); a type annotation reads it (types.zig).
     type: *const types.Type,
+    /// What `record(...)` makes, and what calling it makes (record.zig).
+    record_type: *RecordType,
+    record: *const Record,
+    /// What `field(...)` makes: a field of a record type.
+    field: *const Field,
+    /// What `enum(...)` makes, and its values (enums.zig).
+    enum_type: *EnumType,
+    enum_value: *const EnumValue,
+    /// What `partial(...)` makes (partial.zig).
+    partial: *const Partial,
     /// A value of a type the host defines (`Host`).
     host: Host,
 
@@ -71,10 +88,16 @@ pub const Value = union(enum) {
             .list => "list",
             .dict => "dict",
             .set => "set",
-            .function, .builtin, .bound => "function",
-            .structure => "struct",
+            .function, .builtin, .bound, .record_type, .enum_type, .partial => "function",
+            .structure => |s| switch (s.kind) {
+                .structure => "struct",
+                .namespace => "namespace",
+            },
             .range => "range",
             .type => "type",
+            .record => "record",
+            .field => "field",
+            .enum_value => "enum",
             .host => |h| h.kind.name,
         };
     }
@@ -92,7 +115,7 @@ pub const Value = union(enum) {
             .dict => |d| d.map.count() != 0,
             .set => |s| s.map.count() != 0,
             .range => |r| r.len() != 0,
-            .function, .builtin, .bound, .structure, .type, .host => true,
+            .function, .builtin, .bound, .structure, .type, .record_type, .record, .field, .enum_type, .enum_value, .partial, .host => true,
         };
     }
 };
@@ -209,10 +232,15 @@ pub const Bound = struct {
     method: *const Builtin,
 };
 
-/// A struct: names and values, in the order of the call that made it.
+/// A struct: names and values, in the order of the call that made it. A namespace (`json`, `typing`) is a struct of the builtins that
+/// is equal only to itself.
 pub const Struct = struct {
     names: []const []const u8,
     values: []const Value,
+    kind: enum { structure, namespace } = .structure,
+    /// Set while `writeRepr` writes this struct, so a struct met again inside itself is written `struct(...)`; set on a frozen struct too,
+    /// and never on a namespace, which is shared by every session (`json`, `typing`). The evaluator runs on one thread.
+    writing: bool = false,
 
     pub fn field(s: *const Struct, name: []const u8) ?Value {
         for (s.names, s.values) |n, v| {
@@ -236,6 +264,54 @@ pub const HostKind = struct {
     name: []const u8,
     /// Writes `repr(v)`, which is also `str(v)`.
     repr: *const fn (ptr: *const anyopaque, w: *Writer) Writer.Error!void,
+};
+
+/// A record type: the fields of its records, in the order `record(...)` named them, each with its type and its default.
+pub const RecordType = struct {
+    /// The name of the first global it was assigned to (record.zig, `exportAs`); null until then.
+    name: ?[]const u8 = null,
+    /// Its identity as a type: the file and the span of the `record(...)` call that made it (record.zig, `siteId`). Two record types
+    /// made by one call match the same annotations.
+    id: u64,
+    names: []const []const u8,
+    fields: []const *const Field,
+    frozen: bool = false,
+};
+
+/// A record: its type and the value of each field, in the order of the type's fields.
+pub const Record = struct {
+    ty: *RecordType,
+    values: []const Value,
+};
+
+/// A field of a record type: its type, and its default when it has one.
+pub const Field = struct {
+    ty: *const types.Type,
+    default: ?Value,
+};
+
+/// An enum type: its values (each an `enum_value`), in the order `enum(...)` was given their strings.
+pub const EnumType = struct {
+    /// The name of the first global it was assigned to (record.zig, `exportAs`); null until then.
+    name: ?[]const u8 = null,
+    /// Its identity as a type, as a record type's (enums.zig).
+    id: u64,
+    values: []const Value,
+    frozen: bool = false,
+};
+
+/// A value of an enum type: its index among the type's values, and its string.
+pub const EnumValue = struct {
+    ty: *EnumType,
+    index: usize,
+    value: []const u8,
+};
+
+/// `partial(func, *args, **kwargs)`: a call of `func` with these arguments before the call's own (partial.zig).
+pub const Partial = struct {
+    func: Value,
+    positional: []const Value,
+    named: []const Named,
 };
 
 /// `range(start, stop, step)`: step is never 0.
@@ -277,21 +353,38 @@ pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
             for (t) |x| h = (h ^ try hashOf(ev, x)) *% 1000003;
             return h ^ t.len;
         },
+        // The hash of a struct does not depend on the order of its fields (upstream's `UnorderedHasher`): its equality does not either.
         .structure => |s| {
-            var h: u64 = 0x5717;
-            for (s.names, s.values) |n, x| h = (h ^ std.hash.Wyhash.hash(2, n) ^ try hashOf(ev, x)) *% 1000003;
+            if (s.kind == .namespace) return std.hash.int(@intFromPtr(s));
+            var sum: u64 = 0;
+            for (s.names, s.values) |n, x| sum +%= (std.hash.Wyhash.hash(2, n) ^ try hashOf(ev, x)) *% 1000003;
+            return sum ^ s.names.len;
+        },
+        .record => |r| {
+            var h: u64 = r.ty.id;
+            for (r.values) |x| h = (h ^ try hashOf(ev, x)) *% 1000003;
             return h;
         },
-        .function, .builtin, .bound, .type => switch (v) {
-            .function => |p| std.hash.int(@intFromPtr(p)),
-            .builtin => |p| std.hash.int(@intFromPtr(p)),
-            .bound => |p| std.hash.int(@intFromPtr(p)),
-            else => std.hash.int(@intFromPtr(v.type)),
-        },
+        .record_type => |t| t.id,
+        .enum_value => |e| std.hash.Wyhash.hash(1, e.value),
+        .function, .builtin, .bound, .type, .field, .enum_type, .partial => identityHash(v),
         .range => ev.fail("unhashable: range", &.{}),
         .host => |h| ev.fail("Value of type `{}` is not hashable", &.{.{ .s = h.kind.name }}),
         .list, .dict, .set => ev.fail("unhashable type: {}", &.{.{ .t = v }}),
     };
+}
+
+/// The hash of a value equal only to itself: of its address.
+fn identityHash(v: Value) u64 {
+    return std.hash.int(switch (v) {
+        .function => |p| @intFromPtr(p),
+        .builtin => |p| @intFromPtr(p),
+        .bound => |p| @intFromPtr(p),
+        .field => |p| @intFromPtr(p),
+        .enum_type => |p| @intFromPtr(p),
+        .partial => |p| @intFromPtr(p),
+        else => @intFromPtr(v.type),
+    });
 }
 
 /// A float's hash: a whole number hashes as the int it equals, so `1.0` and `1` are the same key (and `-0.0` and `0.0`); every NaN hashes
@@ -305,24 +398,31 @@ fn floatHash(f: f64) u64 {
 /// Equality of two hashable values (keys): never fails, as a hashable value holds no list, dict or set and so no cycle.
 pub fn keyEql(a: Value, b: Value) bool {
     if (scalarEql(a, b)) |e| return e;
-    // A tuple or a struct: no other container is hashable.
+    // A tuple, a struct or a record: no other container is hashable.
     return switch (a) {
-        .tuple => |x| switch (b) {
-            .tuple => |y| x.len == y.len and for (x, y) |p, q| {
-                if (!keyEql(p, q)) break false;
-            } else true,
-            else => false,
-        },
-        else => switch (b) {
-            .structure => |y| a.structure.names.len == y.names.len and for (a.structure.names, y.names, a.structure.values, y.values) |n, m, p, q| {
-                if (!std.mem.eql(u8, n, m) or !keyEql(p, q)) break false;
-            } else true,
-            else => false,
+        .tuple => |x| b == .tuple and sliceKeyEql(x, b.tuple),
+        .record => |x| b == .record and x.ty == b.record.ty and sliceKeyEql(x.values, b.record.values),
+        else => {
+            if (b != .structure) return false;
+            const x = a.structure;
+            const y = b.structure;
+            if (x.names.len != y.names.len) return false;
+            for (x.names, x.values) |n, p| {
+                const q = y.field(n) orelse return false;
+                if (!keyEql(p, q)) return false;
+            }
+            return true;
         },
     };
 }
 
-/// Equality of two values that are not containers: null when either is a tuple, list, dict, set or struct.
+fn sliceKeyEql(x: []const Value, y: []const Value) bool {
+    return x.len == y.len and for (x, y) |p, q| {
+        if (!keyEql(p, q)) break false;
+    } else true;
+}
+
+/// Equality of two values that are not containers: null when `a` is a tuple, list, dict, set, struct (not a namespace) or record.
 fn scalarEql(a: Value, b: Value) ?bool {
     return switch (a) {
         .none => b == .none,
@@ -344,7 +444,13 @@ fn scalarEql(a: Value, b: Value) ?bool {
         .range => |x| b == .range and rangeEql(x.*, b.range.*),
         .type => |x| b == .type and b.type == x,
         .host => |x| b == .host and b.host.kind == x.kind and b.host.ptr == x.ptr,
-        .tuple, .list, .dict, .set, .structure => null,
+        .record_type => |x| b == .record_type and b.record_type == x,
+        .field => |x| b == .field and b.field == x,
+        .enum_type => |x| b == .enum_type and b.enum_type == x,
+        .enum_value => |x| b == .enum_value and b.enum_value == x,
+        .partial => |x| b == .partial and b.partial == x,
+        .structure => |x| if (x.kind == .namespace) b == .structure and b.structure == x else null,
+        .tuple, .list, .dict, .set, .record => null,
     };
 }
 
@@ -391,14 +497,17 @@ fn equalsAt(ev: *Eval, a: Value, b: Value, depth: usize) Error!bool {
             for (x.map.keys()) |k| if (!b.set.map.contains(k)) return false;
             return true;
         },
+        // Equal records are of one record type object (not only of one identity: upstream's `Record::equals`).
+        .record => |x| return b == .record and x.ty == b.record.ty and try sliceEql(ev, x.values, b.record.values, depth),
         else => {
-            // A struct: scalarEql gives null for nothing else.
+            // A struct: scalarEql gives null for nothing else. Its fields are compared by name, in any order.
             if (b != .structure) return false;
             const x = a.structure;
             const y = b.structure;
             if (x.names.len != y.names.len) return false;
-            for (x.names, y.names, x.values, y.values) |n, m, p, q| {
-                if (!std.mem.eql(u8, n, m) or !try equalsAt(ev, p, q, depth + 1)) return false;
+            for (x.names, x.values) |n, p| {
+                const q = y.field(n) orelse return false;
+                if (!try equalsAt(ev, p, q, depth + 1)) return false;
             }
             return true;
         },
@@ -437,6 +546,7 @@ fn compareAt(ev: *Eval, a: Value, b: Value, op: []const u8, depth: usize) Error!
         .bool => |x| if (b == .bool) return std.math.order(@intFromBool(x), @intFromBool(b.bool)),
         .tuple => |x| if (b == .tuple) return compareSlices(ev, x, b.tuple, op, depth),
         .list => |x| if (b == .list) return compareSlices(ev, x.items.items, b.list.items.items, op, depth),
+        .structure => |x| if (b == .structure and x.kind == .structure and b.structure.kind == .structure) return compareStructs(ev, x, b.structure, op, depth),
         else => {},
     }
     return ev.fail("{} {} {} not implemented", &.{ .{ .t = a }, .{ .s = op }, .{ .t = b } });
@@ -446,6 +556,35 @@ fn compareAt(ev: *Eval, a: Value, b: Value, op: []const u8, depth: usize) Error!
 fn floatOrder(a: f64, b: f64) std.math.Order {
     if (std.math.isNan(a) or std.math.isNan(b)) return std.math.order(@intFromBool(std.math.isNan(a)), @intFromBool(std.math.isNan(b)));
     return std.math.order(a, b);
+}
+
+/// The order of two structs (upstream `Struct::compare`): the one with fewer fields first, else by their fields sorted by name: the
+/// first pair of names that differ, else the first pair of values that differ.
+fn compareStructs(ev: *Eval, x: *const Struct, y: *const Struct, op: []const u8, depth: usize) Error!std.math.Order {
+    if (x.names.len != y.names.len) return std.math.order(x.names.len, y.names.len);
+    const xs = try sortedFields(ev, x);
+    const ys = try sortedFields(ev, y);
+    for (xs, ys) |i, j| {
+        const by_name = std.mem.order(u8, x.names[i], y.names[j]);
+        if (by_name != .eq) return by_name;
+        const p = x.values[i];
+        const q = y.values[j];
+        if (try equalsAt(ev, p, q, depth + 1)) continue;
+        return compareAt(ev, p, q, op, depth + 1);
+    }
+    return .eq;
+}
+
+/// The indexes of the fields of `s`, sorted by their names.
+fn sortedFields(ev: *Eval, s: *const Struct) Error![]usize {
+    const order = try ev.arena.alloc(usize, s.names.len);
+    for (order, 0..) |*o, i| o.* = i;
+    std.mem.sort(usize, order, s, struct {
+        fn less(c: *const Struct, i: usize, j: usize) bool {
+            return std.mem.order(u8, c.names[i], c.names[j]) == .lt;
+        }
+    }.less);
+    return order;
 }
 
 fn compareSlices(ev: *Eval, x: []const Value, y: []const Value, op: []const u8, depth: usize) Error!std.math.Order {
@@ -530,13 +669,61 @@ pub fn writeRepr(w: *Writer, v: Value, depth: usize) Writer.Error!void {
         .builtin => |b| try w.print("<built-in function {s}>", .{b.name}),
         .bound => |b| try w.print("<built-in method {s} of {s} value>", .{ b.method.name, b.receiver.typeName() }),
         .structure => |s| {
-            try w.writeAll("struct(");
-            for (s.names, s.values, 0..) |n, x, i| {
+            const kind: []const u8 = if (s.kind == .structure) "struct" else "namespace";
+            // A struct met again inside itself (through a list or a dict) is written `struct(...)`, as upstream writes it.
+            if (s.writing) return w.print("{s}(...)", .{kind});
+            if (s.kind == .structure) s.writing = true;
+            defer s.writing = false;
+            try w.print("{s}(", .{kind});
+            try writeKeyed(w, s.names, s.values, depth);
+            try w.writeByte(')');
+        },
+        .record_type => |t| {
+            try w.writeAll("record(");
+            for (t.names, t.fields, 0..) |n, f, i| {
                 if (i != 0) try w.writeAll(", ");
                 try w.print("{s}=", .{n});
-                try writeRepr(w, x, depth + 1);
+                try writeField(w, f, depth);
             }
             try w.writeByte(')');
+        },
+        .record => |r| {
+            try w.print("record[{s}](", .{r.ty.name orelse "anon"});
+            try writeKeyed(w, r.ty.names, r.values, depth);
+            try w.writeByte(')');
+        },
+        .field => |f| try writeField(w, f, depth),
+        .enum_type => |t| {
+            try w.writeAll("enum(");
+            for (t.values, 0..) |x, i| {
+                if (i != 0) try w.writeAll(", ");
+                try writeQuoted(w, x.enum_value.value);
+            }
+            try w.writeByte(')');
+        },
+        .enum_value => |e| {
+            // A value of an enum type no global names is written `enum()("x")`, as upstream writes it.
+            try w.writeAll(e.ty.name orelse "enum()");
+            try w.writeByte('(');
+            try writeQuoted(w, e.value);
+            try w.writeByte(')');
+        },
+        // As upstream's `Partial` displays itself: no space after a comma or a colon, the names unquoted.
+        .partial => |p| {
+            try w.writeAll("partial(");
+            try writeRepr(w, p.func, depth + 1);
+            try w.writeAll(", *[");
+            for (p.positional, 0..) |x, i| {
+                if (i != 0) try w.writeByte(',');
+                try writeRepr(w, x, depth + 1);
+            }
+            try w.writeAll("], **{");
+            for (p.named, 0..) |n, i| {
+                if (i != 0) try w.writeByte(',');
+                try w.print("{s}:", .{n.name});
+                try writeRepr(w, n.value, depth + 1);
+            }
+            try w.writeAll("})");
         },
         // As upstream's `Display` for a range writes it: the start only when it is not 0, the step only when it is not 1.
         .range => |r| {
@@ -553,6 +740,26 @@ pub fn writeRepr(w: *Writer, v: Value, depth: usize) Writer.Error!void {
         .type => |t| try t.format(w),
         .host => |h| try h.kind.repr(h.ptr, w),
     }
+}
+
+/// `name=value, ...`, each value by its `repr`.
+fn writeKeyed(w: *Writer, names: []const []const u8, values: []const Value, depth: usize) Writer.Error!void {
+    for (names, values, 0..) |n, x, i| {
+        if (i != 0) try w.writeAll(", ");
+        try w.print("{s}=", .{n});
+        try writeRepr(w, x, depth + 1);
+    }
+}
+
+/// `field(T)`, or `field(T, default)`.
+fn writeField(w: *Writer, f: *const Field, depth: usize) Writer.Error!void {
+    try w.writeAll("field(");
+    try f.ty.format(w);
+    if (f.default) |d| {
+        try w.writeAll(", ");
+        try writeRepr(w, d, depth + 1);
+    }
+    try w.writeByte(')');
 }
 
 fn writeItems(w: *Writer, xs: []const Value, depth: usize) Writer.Error!void {
@@ -603,6 +810,20 @@ pub fn freeze(v: Value) void {
         },
         .set => |s| s.frozen = true,
         .structure => |s| for (s.values) |x| freeze(x),
+        .record => |r| {
+            freeze(.{ .record_type = r.ty });
+            for (r.values) |x| freeze(x);
+        },
+        .record_type => |t| if (!t.frozen) {
+            t.frozen = true;
+            for (t.fields) |f| freeze(.{ .field = f });
+        },
+        .field => |f| if (f.default) |d| freeze(d),
+        .partial => |p| {
+            freeze(p.func);
+            for (p.positional) |x| freeze(x);
+            for (p.named) |n| freeze(n.value);
+        },
         .bound => |b| freeze(b.receiver),
         .function => |f| if (!f.frozen) {
             f.frozen = true;
@@ -610,6 +831,8 @@ pub fn freeze(v: Value) void {
             var env = f.env;
             while (env) |e| : (env = e.parent) e.freeze();
         },
+        .enum_type => |t| t.frozen = true,
+        .enum_value => |e| e.ty.frozen = true,
         .none, .bool, .int, .float, .string, .builtin, .range, .type, .host => {},
     }
 }

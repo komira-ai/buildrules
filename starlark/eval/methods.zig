@@ -1,6 +1,6 @@
-//! The methods of the built-in types: `x.name` of a string, a list, a dict or a set is the method `name` of its type's table, bound to
-//! `x` (ops.zig, `getAttr`), and `dir(x)` lists the table's names. The tables are str_methods.zig's, list_methods.zig's,
-//! dict_methods.zig's and set_methods.zig's, each sorted by name.
+//! The methods of the built-in types: `x.name` of a string, a list, a dict, a set or an enum type is the method `name` of its type's
+//! table, bound to `x` (ops.zig, `getAttr`), and `dir(x)` lists the table's names. The tables are str_methods.zig's, list_methods.zig's,
+//! dict_methods.zig's, set_methods.zig's and enums.zig's, each sorted by name.
 
 const std = @import("std");
 const value = @import("value.zig");
@@ -24,6 +24,7 @@ pub fn table(v: Value) []const Method {
         .list => &@import("list_methods.zig").table,
         .dict => &@import("dict_methods.zig").table,
         .set => &@import("set_methods.zig").table,
+        .enum_type => &@import("enums.zig").table,
         else => &.{},
     };
 }

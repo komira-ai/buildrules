@@ -17,6 +17,10 @@ const methods = @import("methods.zig");
 const format = @import("format.zig");
 const dict_methods = @import("dict_methods.zig");
 const set_methods = @import("set_methods.zig");
+const record = @import("record.zig");
+const enums = @import("enums.zig");
+const resolve = @import("resolve.zig");
+const types = @import("types.zig");
 const Eval = interp.Eval;
 const Error = interp.Error;
 
@@ -97,6 +101,7 @@ pub fn iterator(v: Value) ?Iter {
             return .{ .over = .{ .set = s } };
         },
         .range => |r| return .{ .over = .{ .range = r.* } },
+        .enum_type => |t| return .{ .over = .{ .slice = t.values } },
         else => return null,
     }
 }
@@ -402,9 +407,12 @@ pub fn getIndex(ev: *Eval, object: Value, index: Value) Error!Value {
             return .{ .string = rest[0..syntax.token.charLen(rest)] };
         },
         .range => |r| return Value.of(r.at(try indexOf(ev, object, index, @intCast(r.len())))),
+        .enum_type => |t| return t.values[try indexOf(ev, object, index, t.values.len)],
+        .builtin => |b| if (b.as_type) |t| if (try types.appliedValue(ev, t, index)) |a| return .{ .type = a },
         .dict => |d| return try d.get(ev, index) orelse ev.fail("key {} not in dict", &.{.{ .v = index }}),
-        else => return ev.fail("unhandled index operation {}[{}]", &.{ .{ .t = object }, .{ .t = index } }),
+        else => {},
     }
+    return ev.fail("unhandled index operation {}[{}]", &.{ .{ .t = object }, .{ .t = index } });
 }
 
 /// The byte offset of the `n`th character of `s`.
@@ -513,13 +521,42 @@ fn fitsI64(ev: *Eval, n: i128) Error!i64 {
     return std.math.cast(i64, n) orelse ev.fail("Integer overflow", &.{});
 }
 
-/// `object.name`: a field of a struct, or a method of the value bound to it.
+/// The attribute `name` of `x`, if it has one: a field of a struct or a record, an attribute of a record type, an enum type or an enum
+/// value (record.zig, enums.zig), or a method of its type, bound to it.
+pub fn attr(ev: *Eval, x: Value, name: []const u8) Error!?Value {
+    switch (x) {
+        .structure => |s| if (s.field(name)) |v| return v,
+        .record_type, .record => if (record.attr(x, name)) |v| return v,
+        .enum_type, .enum_value => if (enums.attr(x, name)) |v| return v,
+        else => {},
+    }
+    const m = methods.find(x, name) orelse return null;
+    const b = try ev.arena.create(value.Bound);
+    b.* = .{ .receiver = x, .method = m };
+    return .{ .bound = b };
+}
+
+/// The names of the attributes of `x` (`dir(x)`, unsorted): its fields and attributes, then the methods of its type.
+pub fn attrNames(ev: *Eval, x: Value) Error![]const []const u8 {
+    const fields: []const []const u8 = switch (x) {
+        .structure => |s| s.names,
+        .record_type, .record => record.attrNames(x),
+        .enum_type, .enum_value => try enums.attrNames(ev, x),
+        else => &.{},
+    };
+    const table = methods.table(x);
+    const out = try ev.arena.alloc([]const u8, fields.len + table.len);
+    @memcpy(out[0..fields.len], fields);
+    for (out[fields.len..], table) |*o, m| o.* = m.name;
+    return out;
+}
+
+/// `object.name`: `attr`, or the error ``Object of type `T` has no attribute `name` ``, with the closest name it has (upstream's
+/// `NoAttrDidYouMean`).
 pub fn getAttr(ev: *Eval, object: Value, name: []const u8) Error!Value {
-    if (object == .structure) if (object.structure.field(name)) |v| return v;
-    if (methods.find(object, name)) |m| {
-        const b = try ev.arena.create(value.Bound);
-        b.* = .{ .receiver = object, .method = m };
-        return .{ .bound = b };
+    if (try attr(ev, object, name)) |v| return v;
+    if (try resolve.didYouMean(ev.arena, name, try attrNames(ev, object))) |better| {
+        return ev.fail("Object of type `{}` has no attribute `{}`, did you mean `{}`?", &.{ .{ .t = object }, .{ .s = name }, .{ .s = better } });
     }
     return ev.fail("Object of type `{}` has no attribute `{}`", &.{ .{ .t = object }, .{ .s = name } });
 }

@@ -4,9 +4,9 @@
 //! type annotation `str` for argument `x`` (`for return type` for a return value, and also for an assignment, as upstream writes it).
 //!
 //! The types: `int`, `str`, `bool`, `float`, `None`, `list` and `list[T]`, `dict` and `dict[K, V]`, `tuple`, `tuple[A, B]` and
-//! `tuple[T, ...]`, `A | B` (a union; `T | None` is an optional T), `typing.Any` and `typing.Callable`. A host type (a record or an
-//! enum of the builtins) is a `Custom` type: a name and a test of a value. Only these run-time checks are made: none of starlark-rust's
-//! static type checking is (starlark/README.md, "Types").
+//! `tuple[T, ...]`, `A | B` (a union; `T | None` is an optional T), `typing.Any` and `typing.Callable`. A record type and an enum type
+//! that a global names (record.zig, enums.zig) are `Custom` types: a name, an identity and a test of a value. Only these run-time
+//! checks are made: none of starlark-rust's static type checking is (starlark/README.md, "Types").
 
 const std = @import("std");
 const Writer = std.Io.Writer;
@@ -94,7 +94,10 @@ pub const Type = union(enum) {
             .int => v == .int,
             .float => v == .float,
             .str => v == .string,
-            .callable => v == .function or v == .builtin or v == .bound,
+            .callable => switch (v) {
+                .function, .builtin, .bound, .record_type, .enum_type, .partial => true,
+                else => false,
+            },
             .list => |x| v == .list and all(x, v.list.items.items),
             .dict => |kv| v == .dict and for (v.dict.map.keys(), v.dict.map.values()) |k, x| {
                 if (!kv[0].matches(k.value) or !kv[1].matches(x)) break false;
@@ -107,7 +110,7 @@ pub const Type = union(enum) {
             .@"union" => |xs| for (xs) |x| {
                 if (x.matches(v)) break true;
             } else false,
-            .custom => |c| c.matches(v),
+            .custom => |c| c.matches(c.id, v),
         };
     }
 };
@@ -117,10 +120,12 @@ fn all(t: *const Type, xs: []const Value) bool {
     return true;
 }
 
-/// A type the host defines (a record or an enum type, in the builtins): its name, and the test of a value.
+/// A type the host defines (a record type or an enum type of the builtins): its name, its identity, and the test of a value, which is
+/// given the identity.
 pub const Custom = struct {
     name: []const u8,
-    matches: *const fn (v: Value) bool,
+    id: u64,
+    matches: *const fn (id: u64, v: Value) bool,
 };
 
 pub const any: Type = .any;
@@ -197,13 +202,15 @@ fn union2(ev: *Eval, a: *const Type, b: *const Type) Error!*const Type {
 }
 
 /// The type a value names, as starlark-rust's `TypeCompiled::new` reads one: `None`; a builtin that is a type (`int`, `list`); a type
-/// value (`typing.Any`); a tuple of types; a list of two or more types (a union). Anything else is refused, a string, a dict and a short
-/// list with upstream's hint.
-fn fromValue(ev: *Eval, v: Value) Error!*const Type {
+/// value (`typing.Any`); a record type or an enum type a global names (its records, its values); a tuple of types; a list of two or
+/// more types (a union). Anything else is refused, a string, a dict and a short list with upstream's hint.
+pub fn fromValue(ev: *Eval, v: Value) Error!*const Type {
     switch (v) {
         .none => return new(ev, .none),
         .type => |t| return t,
         .builtin => |b| if (b.as_type) |t| return t,
+        .record_type => |r| if (r.name) |n| return custom(ev, n, r.id, isRecordOf),
+        .enum_type => |e| if (e.name) |n| return custom(ev, n, e.id, isEnumOf),
         .string => |s| return ev.fail("String literals are not allowed in type expressions: `{}`", &.{.{ .s = s }}),
         .tuple => |xs| {
             const members = try ev.arena.alloc(*const Type, xs.len);
@@ -221,6 +228,36 @@ fn fromValue(ev: *Eval, v: Value) Error!*const Type {
         else => {},
     }
     return invalid(ev, try value.toStr(ev, v));
+}
+
+fn custom(ev: *Eval, name: []const u8, id: u64, matches: *const fn (id: u64, v: Value) bool) Error!*const Type {
+    const c = try ev.arena.create(Custom);
+    c.* = .{ .name = name, .id = id, .matches = matches };
+    return new(ev, .{ .custom = c });
+}
+
+/// Whether `v` is a record of a record type of the identity `id` (upstream's `RecordTypeMatcher`).
+fn isRecordOf(id: u64, v: Value) bool {
+    return v == .record and v.record.ty.id == id;
+}
+
+/// Whether `v` is a value of an enum type of the identity `id` (upstream's `EnumTypeMatcher`).
+fn isEnumOf(id: u64, v: Value) bool {
+    return v == .enum_value and v.enum_value.ty.id == id;
+}
+
+/// `list[T]`, `dict[K, V]` and `tuple[A, B]` evaluated as values, as `field(list[int])` does: the type the annotation compiles to, or null
+/// for any other base or a `dict` not given two types.
+pub fn appliedValue(ev: *Eval, base: *const Type, index: Value) Error!?*const Type {
+    switch (base.*) {
+        .list => return try new(ev, .{ .list = try fromValue(ev, index) }),
+        .dict => if (index == .tuple and index.tuple.len == 2) {
+            return try new(ev, .{ .dict = .{ try fromValue(ev, index.tuple[0]), try fromValue(ev, index.tuple[1]) } });
+        },
+        .tuple => return try fromValue(ev, if (index == .tuple) index else Value{ .tuple = &.{index} }),
+        else => {},
+    }
+    return null;
 }
 
 /// `base[args]`: `list[T]`, `dict[K, V]`, `tuple[A, B, ...]` or `tuple[T, ...]`; anything else is refused, named by its text.

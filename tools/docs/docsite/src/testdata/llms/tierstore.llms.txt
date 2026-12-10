@@ -1,0 +1,33 @@
+# tierstore
+
+> tierstore is an open source S3 server in front of a small, fast store and a large, cheap one.
+
+Base URL: https://tierstore.dev/
+
+## Start
+
+- [tierstore](https://tierstore.dev/index.md): tierstore serves one S3 bucket from two tiers: a small, fast directory for the objects in use, and a large, cheap store for the rest.
+- [Overview](https://tierstore.dev/docs/overview.md): How a request moves between the hot tier and the cold tier, and what each tier keeps.
+- [Install](https://tierstore.dev/docs/install.md): Install the tierstore binary from a release, or build it from source.
+
+## Guide
+
+- [Configure tierstore](https://tierstore.dev/docs/configure.md): Write a tierstore.toml for one node, check it, and start the server with it.
+- [Configuration reference](https://tierstore.dev/docs/configuration.md): Every key and its default.
+- [Access keys](https://tierstore.dev/docs/keys.md): Each client signs its requests with an access key and its secret, as S3 clients do; tierstore reads the keys from a file it is given.
+- [Limits](https://tierstore.dev/docs/limits.md): The largest object, the most objects in one listing, the longest key, the most parts of a multipart upload, and the most requests a node serves at once, each wi
+- [Operations](https://tierstore.dev/docs/operations.md): Start, stop and drain a node without losing a write!
+- [Metrics](https://tierstore.dev/docs/metrics.md): The server exports its metrics at /metrics, in the text format of Prometheus; operations says which to alert on.
+- [Clients](https://tierstore.dev/docs/clients.md): Any S3 client works: the AWS command line, boto3 and rclone among them.
+- [Troubleshooting](https://tierstore.dev/docs/troubleshooting.md): Which log line says what went wrong?
+- [The update hook](https://tierstore.dev/docs/update-hook.md): The hook runs after each update of the configuration, before the new one is served.
+
+## Examples
+
+- [Two directories as one S3 bucket](https://tierstore.dev/docs/examples/directory-as-bucket.md): A hot directory on a fast disk and a cold directory on a big disk, served as one S3 bucket.
+- [A cache of hot objects in front of a cold store](https://tierstore.dev/docs/examples/cache-hot-cold.md): A fast directory that holds the objects read most, in front of a slow one that holds them all.
+- [A cache in front of S3](https://tierstore.dev/docs/examples/cache-in-front-of-s3.md): A local directory in front of a remote bucket, so that a read of an object in use does not leave the node.
+
+## Optional
+
+- [The tree manifest](https://tierstore.dev/docs/tree-manifest.md): The manifest of the files of a tree, which a cold tier reads to list a directory without listing its store.

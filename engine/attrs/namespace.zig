@@ -87,8 +87,8 @@ const values = blk: {
     break :blk vs;
 };
 
-/// The namespace: a struct of the constructors.
-pub const namespace: eval.value.Struct = .{ .names = &names, .values = &values };
+/// The namespace of the constructors (`type(attrs)` is `namespace`), shared by every session as the interpreter's own namespaces are.
+pub var namespace: eval.value.Struct = .{ .names = &names, .values = &values, .kind = .namespace };
 
 /// The names a `.bzl` file of the build engine predeclares from this module: `attrs`.
 pub const predeclared: eval.resolve.Predeclared = .{ .names = &.{"attrs"}, .values = &.{.{ .structure = &namespace }} };

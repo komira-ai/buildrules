@@ -52,6 +52,7 @@ versioned_named	repr	attrs.versioned(value_type = attrs.int())	-	attrs.list(attr
 default_only_repr	repr	attrs.default_only(attrs.int(default=3), doc="d")	-	attrs.int(default=3)
 default_only_of_default_only	repr	attrs.default_only(attrs.default_only(attrs.int(default=1)))	-	attrs.int(default=1)
 attr_type_name	repr	type(attrs.int())	-	"Attr"
+attrs_type_name	repr	type(attrs)	-	"namespace"
 attr_module_registered	repr	getattr(attrs, "string") != None	-	True
 attrs_names	repr	dir(attrs)	-	["any", "bool", "default_only", "dict", "enum", "int", "list", "named_set", "one_of", "option", "regex", "set", "string", "tuple", "versioned"]
 string_default_int	made	attrs.string(default=1)	-	Error coercing attribute default: Error coercing 1: Expected `str`, but got `int (repr: 1)`
