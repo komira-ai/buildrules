@@ -56,8 +56,7 @@ test "the modules a script imports, from its directory, `.` and `..` taken out" 
         \\import { a } from './a.js';
         \\import b from "../b.js";
         \\import './c/./d.js';
-        \\const e = await import ( './e.js' );
-        \\export * from './f.js';
+        \\const e = await import ( './e.js' ); export * from './f.js';
         \\import g from 'g';
         \\import h from '/assets/h.js';
         \\from 'x
