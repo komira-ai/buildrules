@@ -335,7 +335,7 @@ fn langBefore(_: void, a: [2][]const u8, b: [2][]const u8) bool {
 }
 
 /// Sorts `pairs` by key and gives the first key that is there twice, or null.
-fn twice(pairs: [][2][]const u8) ?[]const u8 {
+fn repeatedKey(pairs: [][2][]const u8) ?[]const u8 {
     std.mem.sort([2][]const u8, pairs, {}, langBefore);
     for (pairs[@min(1, pairs.len)..], 1..) |p, k| {
         if (std.mem.eql(u8, p[0], pairs[k - 1][0])) return p[0];
@@ -409,8 +409,8 @@ fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags
     for (run_required[0..2], got[0..2]) |o, v| {
         if (!schema.pathOk(v.?)) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} {s} is not a relative path of the tree", .{ o, v.? }));
     }
-    if (twice(runners.items)) |l| return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s} given twice", .{l}));
-    if (twice(tools.items)) |n| return runRefused(alloc, std.fmt.allocPrint(alloc, "--tool {s} given twice", .{n}));
+    if (repeatedKey(runners.items)) |l| return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s} given twice", .{l}));
+    if (repeatedKey(tools.items)) |n| return runRefused(alloc, std.fmt.allocPrint(alloc, "--tool {s} given twice", .{n}));
     const interpreters = got[run_required.len..].*;
     for (runners.items) |r| {
         const k = langs.byName(r[0]) orelse continue;
