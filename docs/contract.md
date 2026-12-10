@@ -784,7 +784,7 @@ every declared input, then executes `T/mojo_compile` with an empty environment).
   not named in the BUCK file: it is the sub-target `:prebuilt_<import>[<soname>]` of the package's unpacked `.conda`, chosen from the graph (`kind` static, the package of the unit that ships it). Every other
   native is a target of `natives = {...}`, and one the lock provides may not be named there. mopm lists the libraries of a unit in link order (a library before every library it needs), `native_sonames` keeps
   that order, and mopm links them in it; `--natives` itself is a flat directory. A static library a workspace member builds from its own C (`[native.<id>] kind = "static"` in its `mopm.toml`) is a
-  native unit of the graph (format 2; these rules read formats 1 to 6, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
+  native unit of the graph (format 2; these rules read formats 1 to 7, and refuse a newer one: update buildrules), `native:<package>/<id>`, and every unit that links it (the member's library, tests and binaries, and every dependent member's) lists it in `natives` with a `built` field
   naming that unit and no `sha256`: it is a product of this build. It is not named in the BUCK file either. `mojo_package` of the member compiles the unit's `srcs` with the pinned zig into `:native_<id>_cxx`
   (a `cxx_library`, at the platform's baseline CPU whatever ISA level the rest of the program is built for, optimised, with `-I` for each of the unit's `includes`, `cflags` and then the
   flags of the OS) and writes `lib<id>.a` as `:native_<id>` (`native_archive`, rules/cxx/native.bzl); a dependent's units take the member's target. These two names are stable: a repository that lists
@@ -1170,13 +1170,41 @@ full name. buildrules reads the lock for the toolchain closures it records alone
   refuses the closure), so the name is enough within a package's build. A package of a graph before format 6 has no namespace, its name is its import name, and every name is as it was.
 - the `.conda` `mojo_conda` makes is `mojo-<namespace>.<name>-<version>-mojo<Mojo>_0.conda`, the name `mopm pack` gives it.
 - a native unit's id is its package's full name and then the id of `[native.<id>]`: `native:example/json/shim` is `:native_shim`.
-- the slice `mopm unit build` is given says format 6: the mopm that prints such a graph reads no other format. A graph of an older format is sliced as before (format 2, or 4 with a
-  provided native), since the mopm that printed it reads those.
+- the slice `mopm unit build` is given says format 6: the mopm that prints such a graph reads format 6 and no older one (a newer mopm reads 7 as well, section 12.14). A graph of
+  an older format is sliced as before (format 2, or 4 with a provided native), since the mopm that printed it reads those.
 - a unit of a format 6 graph without `import`, or with one that is not the name of its package's full name, and `import` in an older graph, are refused by `buildrules mojo sync` and when
   the table is loaded: the rules would name a library otherwise than its importers look for it.
 
 `examples/mojo/namespaced` (`example/nsuser` over the member `example/nsshim`, which builds a C shim) names mopm 0.0.113 in its `mopm-toolchain.toml`; the other examples keep the mopm
 they name and the formats it prints.
+
+### 12.14 Where a program runs: unit graph format 7
+
+mopm 0.0.159 and later read `[build]` in the `mopm.toml` of a package with programs (`runs-on = "aws-lambda" | "cloud-run" | "machine"`, and `host = "shared" | "owned"` on a machine;
+mopm's `docs/design/build-settings.md`). Its `plan --unit-graph` writes the setting, as written, into the `profile` of each `bin` and `test` unit of the package (`"runs_on": "machine",
+"host": "owned"`), never into a `lib` unit's, and prints such a graph as format 7; a graph in which no unit has the setting is format 6, byte for byte as before. Its `mopm unit build`
+reads 6 and 7, writes `-D MOPM_RUNS_ON=<place>` (and on a machine `-D MOPM_HOST=<host>`) on the compile of a program or a test, and takes `--runs-on` and `--host` to replace the
+profile's setting for one build. buildrules (rules/mojo/setting.bzl):
+
+- reads format 7 beside formats 1 to 6, in `buildrules mojo sync` and when the table is loaded, and refuses `runs_on` or `host` in the profile of a graph older than 7 (an older mopm
+  would build the program for no place). The slice of a format 7 graph says 7.
+- passes nothing for the manifest's setting: it is in the profile of the unit's slice, and mopm writes the defines from it. The coverage build of a test, whose profile is replaced
+  (-O0, every assertion, debug information; the bitcode of branch coverage likewise), keeps the setting of the test's own profile, so it measures the program the test run ran.
+- takes the per-build override from the target platform, as the ISA level (section 11): the constraint `buildrules//platforms:runs_on` (`runs_on_aws_lambda`, `runs_on_cloud_run`,
+  `runs_on_machine`) and `buildrules//platforms:host` (`host_shared`, `host_owned`). A program's or a test's unit built for a platform with either is given `--runs-on <place>`,
+  `--host <host>` or both, after every input; a library's unit is given neither (its `.mojoc` is the same for every setting), and a platform with neither gives no flag, so every
+  action of a package without `[build]` is what it was. mopm merges the flags over the profile (`--runs-on` replaces both keys, `--host` alone keeps the profile's place) and refuses
+  a pair it would not accept (`--runs-on machine` without `--host`, a host off a machine) before it reads an input. The platforms `linux_x86_64_runs_on_aws_lambda`,
+  `linux_x86_64_runs_on_cloud_run`, `linux_x86_64_runs_on_machine_host_<host>` and `linux_x86_64_host_<host>` are linux x86_64 with those values.
+- names a unit's output by the configured target, never by the unit's `key`: the flags are on the action's command, so its key moves with them, and a platform with another value is
+  another configuration, so its output is at another path. Two overrides of one unit are two outputs, side by side. The whole closure is configured for the platform, as for
+  an ISA level: a program's `:lib` there waits for the package's tests built and run for the same place (section 12.8), and a library's compile, given no flag, is the same
+  command at that configuration's path.
+
+`examples/mojo/build_setting` (`runs-on = "machine"`, `host = "owned"`) names mopm 0.0.159; its test asserts the place is defined and a host is defined exactly on a machine. ci/build_setting.bzl holds that its
+compiles are given no flag on a platform without the setting (so the profile's `machine` and `owned` are what mopm writes) and the platform's flags on one with it, and that the program built for two places is two outputs; `//ci:build_setting_programs` builds it for
+AWS Lambda and Cloud Run in one build and runs it there and as the default platform builds it, each held to the line it prints (`runs-on aws-lambda`, `runs-on cloud-run`,
+`runs-on machine, host owned`).
 
 ## 13. npm packages: `npm_package(path = ".")` **[chosen]**
 

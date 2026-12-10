@@ -1,0 +1,12 @@
+[package]
+name = "example/base"
+version = "0.1.0"
+mojo = ["1.0.0"]
+
+[build]
+runs-on = "aws-lambda"
+
+[targets]
+lib = { path = "src/base" }
+bins = [{ name = "serve_base", path = "src/serve_base.mojo" }]
+tests = ["tests"]

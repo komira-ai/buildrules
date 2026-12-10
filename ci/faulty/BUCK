@@ -1,4 +1,5 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load("@buildrules//ci:build_setting.bzl", "setting_at")
 load("@buildrules//ci/faulty:applets.bzl", "archive_files_over_applets")
 load("@buildrules//ci/mojo_gate:fixture.bzl", "gate_fixture_lib")
 load("@buildrules//rules:isa.bzl", "test_exec_compatible_with")
@@ -35,6 +36,15 @@ run_check(
     name = "run_check_of_other_stdout",
     exe = "//examples/hello:hello",
     expected_stdout = "not what it prints",
+)
+
+# setting_at (ci/build_setting.bzl): the program of examples/mojo/build_setting built for AWS Lambda prints `runs-on aws-lambda`, not the line of the package's own
+# setting, which a compile that dropped `--runs-on` would print. (Control: //ci:build_setting_programs.)
+setting_at(
+    name = "setting_at_of_the_package_setting",
+    aws_lambda = "//examples/mojo/build_setting:bin_where",
+    aws_lambda_prints = "runs-on machine, host owned",
+    toolchain = "toolchains//:mojo_1_0_0",
 )
 
 # c_check: the program prints `hello from C`. The validation is left out (`validate = False`): a failure of its result, a dynamic output, is an error of the whole
