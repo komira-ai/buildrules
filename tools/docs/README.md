@@ -310,7 +310,7 @@ a bare link after a `[` still open in its paragraph is not read.
 ### docblocks run
 
     docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]
-                  [--mojo PROGRAM] [--tool NAME=PROGRAM...]
+                  [--rustc PROGRAM] [--node PROGRAM --tsc FILE] [--zig PROGRAM] [--mojo PROGRAM] [--tool NAME=PROGRAM...]
 
 Runs the code blocks of one page and holds what they print to the page (`src/run.zig`). Its steps:
 
@@ -320,15 +320,17 @@ Runs the code blocks of one page and holds what they print to the page (`src/run
    is those refusals.
 3. For each block, in page order: `ignore (reason)` is the row `ignored` with its reason; a language that is only shown is `shown`;
    `file=PATH` writes the text to PATH in the block's directory and does not run it (the language's check runs on the file when it has
-   one, else the row is `written`); `no_run` runs the check on the text; any other block runs.
+   one, else the row is `written`); `no_run` runs the check on the text; any other block runs (a language with a build step builds it
+   first, and the block runs only when the build passes).
 4. A block that runs passes when it exits with its `exit=N` (0 without one) and each stream with an output fence printed exactly the
    fence's bytes; a check passes when it exits 0.
 5. A page of a `blocks = "run"` section of which no block ran is refused with `blocks-none` at line 1.
 6. The report goes to `--report`; each row that failed is printed as `README.md:27: output differs` and the diff.
 
 **Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run: a link `bin/NAME` to each `--tool NAME=PROGRAM`, and
-nothing else), `lang/` (a link to the interpreter of each language runner bound, outside PATH), `text/<line>.<lang>` (the text of each
-block that runs or is checked; `text/b<line>.mojo` for the program of a Mojo block, a name Mojo can import) and `dirs/`: a block runs
+nothing else), `lang/` (a link to each program of each language runner bound, outside PATH), `text/<line>.<lang>` (the text of each
+block that runs or is checked; `text/b<line>.<ext>` for a language that compiles it, `mojo`, `rs`, `zig` or `ts`, a name its compiler
+takes for a module's or a crate's) and `dirs/`: a block runs
 in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share `dirs/g-NAME/` and run in it in page
 order, so one can write a file the next reads. `bin`, `lang`, `text` and `dirs` must not be there yet when the page has blocks to run (a
 page with a `fence-*` refusal makes none of them), and a link that cannot be made stops the run (exit 2).
@@ -373,20 +375,48 @@ means no output. No trim, no case fold, no ellipsis. A difference names the page
 the one that checks it without running it, each given the path of the text as its last argument. It holds `text`, `message` and
 `diagram`, which are only shown, a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked without
 running, `mojo` with `--mojo PROGRAM` (`--runner mojo=` is refused: it would run the block without its program; see Mojo blocks below),
-and the language runners of `src/langs.zig` whose flag is given:
+and the language runners of `src/langs.zig` whose flags are given:
 
-| language | flag | runs | `no_run` and a `file=` block are checked by |
+| language | flags | runs | `no_run` and a `file=` block are checked by |
 |---|---|---|---|
-| `sh` | `--sh PROGRAM` | `sh -eu FILE` | `sh -n FILE`: read, not run |
 | `python` | `--python PROGRAM` | `python3 -I FILE` | `python3 -I -c '<compile the file>' FILE`: compiled, not run, no `.pyc` written |
+| `rust` | `--rustc PROGRAM` | `rustc --edition 2024 --crate-name docblocks_block -o docblocks-run.out FILE`, then `docblocks-run.out` | the same rustc with `--crate-type lib --emit=metadata=docblocks-check.rmeta`: type-checked, not linked or run |
+| `sh` | `--sh PROGRAM` | `sh -eu FILE` | `sh -n FILE`: read, not run |
+| `typescript` | `--node PROGRAM --tsc FILE` | `node tsc --noEmit --strict --target es2022 --erasableSyntaxOnly FILE`, then `node --disable-warning=ExperimentalWarning FILE` | the same tsc: type-checked, not run |
+| `zig` | `--zig PROGRAM` | `zig run FILE`, or `zig test FILE` for a block with no `pub fn main(` | `zig ast-check FILE`: parsed and lowered, not compiled |
 
-The interpreter is linked as `lang/sh` or `lang/python3` and run through that link, so `--sh` may be a busybox (it picks its applet by
-the name it runs as). `-e` stops a block at the first command that fails, `-u` makes a name that is not set an error. `-I` is Python's
+Each program is linked as `lang/<name>` (`lang/sh`, `lang/python3`, `lang/rustc`, `lang/node`, `lang/tsc`, `lang/zig`) and run through
+that link, so `--sh` may be a busybox (it picks its applet by the name it runs as). `-e` stops a block at the first command that fails, `-u` makes a name that is not set an error. `-I` is Python's
 isolated mode: no `PYTHON*` variable is read, the user's site directory (under HOME, the block's directory) is not added, and neither
 the working directory nor the script's directory (`text/`) is on `sys.path`. A
 language whose flag is not given is not in the table, so its fences are refused as `fence-unknown-lang`; `--runner sh=PROGRAM` is the
-bare form (run as `PROGRAM FILE`, no `no_run`), and giving it with `--sh` is bad usage. No Python was pinned before these runners; the
-tests pin conda-forge CPython 3.12.8 (`docs/pins.md`), and nothing binds an interpreter by default.
+bare form (run as `PROGRAM FILE`, no `no_run`), and giving it with `--sh` is bad usage. `--node` and `--tsc` bind `typescript` together:
+one without the other is bad usage. No Python was pinned before these runners; the tests pin conda-forge CPython 3.12.8
+(`docs/pins.md`), and nothing binds an interpreter by default.
+
+A Rust, Zig or TypeScript block is compiled, so its text is written as a file in which line n is page line n (`src/program.zig`): a
+comment naming the page on line 1 when there is room, blank lines, and the block's lines on their page lines, so a compiler's
+`b27.rs:29:5` is page line 29. The step before the run, when a language has one (rustc's build, tsc's check), runs on that file as a
+check does; when it does not pass, the row is its, its diff starting `build: `, and nothing runs. A check's stdout is in its diff, as
+tsc writes what it refuses there.
+
+- **Rust.** A block is statements, as rustdoc reads one: unless a line of it starts (after its spaces) with `fn main(` or
+  `pub fn main(`, or it says `module`, its lines go inside `fn main() {`, written on the line of the opening fence, and `}`, written on
+  the line after its last. Edition 2024, the standard library only. `--rustc` is a rustc that links on its own: rustc runs `cc` to
+  link, and PATH holds only the tools bound, so a page binds a launcher that gives rustc its linker, as this repository's pinned rustc is
+  run through `rules/rust/rustc_launch.zig`. The build writes `docblocks-run.out` in the block's directory, and that program runs, with
+  no argument. `no_run` and a `file=` block are compiled as a library to its metadata: types and borrows are checked, nothing is linked,
+  and a module with no `main` passes. All blocks take one crate name, `docblocks_block`, so a `file=` path need not be one.
+- **Zig.** `zig run` of the one file, the standard library only; a block with no line starting with `pub fn main(` is a file of tests
+  and runs as `zig test`. `zig ast-check` parses a block and lowers it: what only the compiler finds, such as a `@compileError` or a
+  type that does not hold, passes it. Zig's cache is under HOME, the block's directory.
+- **TypeScript.** tsc checks the block, strict, against the language and libraries of ES2022 (whose default libraries hold the DOM's
+  `console`), and with `--erasableSyntaxOnly`, which refuses what Node cannot strip (an `enum`, a `namespace`); then node runs the
+  block, stripping its types. `--tsc` is the `lib/tsc.js` (or `bin/tsc`) of the typescript package, run by `--node`. The block cannot
+  import a package or Node's own modules with types, as no `@types` are given.
+
+A block that needs a crate, an npm package or a browser (jsdom) is not these runners' to run: the page binds a runner of its own for
+its language (`--runner LANG=PROGRAM`, in place of the language runner's flags), or the block is `no_run` or `ignore (reason)`.
 
 Each `--tool NAME=PROGRAM` is linked as `bin/NAME`, and `bin` is the PATH of every block, so a block finds the tools bound and no
 other: an sh block that calls a name not bound exits 127. A tool name is 1 to 64 letters, digits, `_`, `-`, `.` and `+`, not starting
@@ -427,14 +457,21 @@ among them `error_on_line_41_reports_page_line_41`, `class_for_each_of_six_resul
 `environment_is_exactly_the_contract` and `run_cannot_write_outside_dir`, and holds the report of `testdata/run/page.md` to the
 hand-written `testdata/run/expect.json` byte for byte.
 
-`langs_unit` holds the rows of the language runners word for word and the tool names, and
+`langs_unit` holds the rows of the language runners and their flags word for word and the tool names, `program_unit` the file of a
+Rust, Zig or TypeScript block byte for byte, `cli_langs_unit` the flags of rust, zig and typescript and their refusals and
+`language_without_runner_or_reason_fails` (a block of each language of the table, with no runner bound and no skip reason, is
+`fence-unknown-lang`), and
 `every_language_has_pass_syntax_error_and_run_error_fixtures` fails when a language of the table has no `pass`, `syntax_error` or
 `run_error` fixture in `testdata/langs/<lang>/`, or a directory there is no language. `langs_integration` (`src/langs_os_test.zig`) runs
-each fixture page through `docblocks run` with the pinned busybox as `--sh`, the pinned CPython as `--python` and the tool
-`testdata/keycheck.zig` bound, and holds its report to the hand-written `expect.txt` beside it (for each block: line, class, exit
-status, passed or failed, and a text the failure holds): `sh_pass`, `sh_syntax_error`, `sh_run_error`, `sh_no_run_syntax_only`,
-`sh_tools_on_path_only_bound_names`, `py_pass`, `py_syntax_error`, `py_run_error`, `py_no_run_compiles_only`,
-`py_isolated_mode_ignores_cwd_module`, and `block_goes_red_when_tool_refuses`: a page that says keycheck refuses the key `bad` passes
+each fixture page through `docblocks run` with the pinned toolchains (the busybox as `--sh`, the CPython as `--python`, the rustc of
+`rules/rust` through its launcher as `--rustc`, zig 0.15.2 as `--zig`, the node of `rules/node` and the typescript the site pins as
+`--node` and `--tsc`; rustc's launcher and node, which needs its C++ runtime on LD_LIBRARY_PATH, through copies of the stand-in
+`testdata/launch.zig`) and the tool `testdata/keycheck.zig` bound, and holds its report to the hand-written `expect.txt` beside it (for
+each block: line, class, exit status, passed or failed, and a text the failure holds): `sh_pass`, `sh_syntax_error`, `sh_run_error`,
+`sh_no_run_syntax_only`, `sh_tools_on_path_only_bound_names`, `py_pass`, `py_syntax_error`, `py_run_error`,
+`py_no_run_compiles_only`, `py_isolated_mode_ignores_cwd_module`, `rust_pass`, `rust_syntax_error`, `rust_run_error`,
+`rust_no_run_compiles_only`, `zig_pass`, `zig_syntax_error`, `zig_run_error`, `zig_no_run_ast_check_only`, `ts_pass`,
+`ts_syntax_error`, `ts_type_error`, `ts_run_error`, `ts_no_run_type_checks_only`, and `block_goes_red_when_tool_refuses`: a page that says keycheck refuses the key `bad` passes
 with keycheck and goes red with `testdata/keycheck_accepts_all.zig`, the same tool with that refusal taken out.
 
 ## docsite

@@ -6,7 +6,7 @@ lang = "en"
 home = "sh/pass/page.md"
 
 [pages]
-roots = ["python", "sh"]
+roots = ["python", "rust", "sh", "typescript", "zig"]
 
 [code]
-timeout_secs = 60
+timeout_secs = 300
