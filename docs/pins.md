@@ -164,8 +164,8 @@ Left out: `libedit` (only krb5's `bin/ktutil` and `bin/kadmin` link it, read fro
 `3f0e0518c992d8ccfe62b189125721309836fe48a010dc424240583e157f9ff0`, the size and digest of the anaconda.org listing of the file; it was downloaded
 and `sha256sum`/`stat` computed independently, and the copy at the mirror prefix below (`repo.prefix.dev`) has the same bytes. It is the only Python
 the farm pins, and its one user is `//tools/docs/docblocks:langs_integration`: `tools/docs/docblocks/python.bzl` writes the package's payload
-(`pkg-*.tar.zst`) as a tar with `conda_payload` and unpacks that with the pinned `unpack`, which requires the tar's 116357120 bytes and sha256
-`1f3db32d48bcfd8e05ca0d5d2a923fde50d8bf78a7b3ea3d427f2d0ff3e55c61` (the member decompressed with zstd and hashed). Its `bin/python3.12` links
+(`pkg-*.tar.zst`) as a tar with `conda_payload` and unpacks that with the pinned `unpack`, which requires the tar's size and sha256
+(`_PAYLOAD_SIZE` and `_PAYLOAD_SHA256` in that file: 116357120 bytes, the member decompressed with zstd and hashed). Its `bin/python3.12` links
 libpython statically and needs only glibc (its other dependencies are libraries of extension modules those tests do not import). A
 repository's own python blocks run with the interpreter its `--python` names; nothing binds this one by default.
 
