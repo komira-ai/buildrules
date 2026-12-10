@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "server": "jobs",
+  "tools": [
+    {
+      "name": "jobs_get",
+      "method": "example.jobs.v1.Jobs/Get",
+      "access": "read",
+      "argv": [
+        "call",
+        "example.jobs.v1.Jobs/Get"
+      ],
+      "description": "The job of an id. Changes nothing.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  ]
+}

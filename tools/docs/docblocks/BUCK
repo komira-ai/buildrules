@@ -2,12 +2,14 @@
 # report (src/report.zig: JSON of file, line, code and message, sorted, exit 1 when it holds a refusal), the reader of docs.toml
 # (src/toml.zig) over the TOML parser of engine/toml, the verb `manifest`, which holds docs.toml to its schema (src/schema.zig) and to the
 # pages on disk (src/manifest.zig, src/pages.zig, src/proto.zig), the verbs of the doc_examples rules (rules/docs/defs.bzl): `examples`
-# (every file under an example root is listed) and `digest` (the marker), src/examples.zig, and the verb `links`, which checks every link
-# and anchor of the pages (src/linkcheck.zig, src/scan.zig, src/slug.zig, src/inline.zig). `run` exits 2 as not implemented;
-# `selftest-refuse` writes one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check`
-# (rules/docs/defs.bzl). The fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig) is in place: `links` calls
-# src/fence.zig (through src/scan.zig), and no verb calls the rest yet; `manifest` reads the fences it needs with src/pages.zig, a lighter
-# line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module, :docblocks_lib, for skillbundle.
+# (every file under an example root is listed) and `digest` (the marker), src/examples.zig, the verb `links`, which checks every link
+# and anchor of the pages (src/linkcheck.zig, src/scan.zig, src/slug.zig, src/inline.zig), and the verb `run`, which runs the blocks of
+# one page (src/run.zig) under the runner contract (src/sandbox.zig, with the kernel of src/os.zig), compares their output
+# (src/compare.zig) and writes the report of the page (src/results.zig). `selftest-refuse` writes one fixed refusal and `selftest-pass`
+# the report of none, for the tests and for `docs_check` (rules/docs/defs.bzl). `run` reads a page with the fence reader (src/fence.zig,
+# src/info.zig, src/page.zig), and `links` calls src/fence.zig through src/scan.zig; `manifest` reads the fences it needs with
+# src/pages.zig, a lighter line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module,
+# :docblocks_lib, for skillbundle.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
@@ -18,6 +20,7 @@ _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
     "src/cli.zig",
+    "src/compare.zig",
     "src/examples.zig",
     "src/inline.zig",
     "src/linkcheck.zig",
@@ -25,6 +28,9 @@ _SRCS = [
     "src/pages.zig",
     "src/proto.zig",
     "src/report.zig",
+    "src/results.zig",
+    "src/run.zig",
+    "src/sandbox.zig",
     "src/scan.zig",
     "src/schema.zig",
     "src/slug.zig",
@@ -37,8 +43,9 @@ _READER = ["src/fence.zig", "src/info.zig", "src/page.zig"]
 
 _TOML = "//engine/toml:toml"
 
-# What a target that compiles cli.zig imports: the sources and the fence reader, which scan.zig reads a page's fences with.
-_PROGRAM = _SRCS + ["src/fence.zig"]
+# What a target that compiles cli.zig imports: the sources and the fence reader, which run.zig reads a page with and scan.zig reads a
+# page's fences with.
+_PROGRAM = _SRCS + _READER
 
 # report_sorted_by_file_line_code, report_has_no_absolute_path, exit_one_on_refusal_zero_on_none, and the order of each key, the escaping
 # of strings and a failed allocation.
@@ -102,7 +109,7 @@ zig_test(
     name = "manifest_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/manifest_test.zig",
-    imports = _SRCS,
+    imports = _PROGRAM,
     deps = [_TOML],
     data = {"manifest": "testdata/manifest"},
     zig = _ZIG,
@@ -222,9 +229,72 @@ zig_test(
     zig = _ZIG,
 )
 
+# The runner contract against a fake kernel: the child's every step in order and each one failing, the mounts made read-only but the
+# block directory's, the environment of the contract, and each class (ran, hang, output-too-big, signal, oom, refused) from the parent.
+zig_test(
+    name = "sandbox_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/sandbox_test.zig",
+    imports = ["src/sandbox.zig"],
+    zig = _ZIG,
+)
+
+# one_byte_more_or_less_fails_output_compare, the empty fence, the first line that differs, bytes that are not UTF-8.
+zig_test(
+    name = "compare_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/compare_test.zig",
+    imports = ["src/compare.zig", "src/report.zig"],
+    zig = _ZIG,
+)
+
+# The report of `run` byte for byte, its lines, its exit status, and what is not written.
+zig_test(
+    name = "results_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/results_test.zig",
+    imports = ["src/report.zig", "src/results.zig"],
+    zig = _ZIG,
+)
+
+# A page's blocks against a fake spawner: the directories, groups, file=, no_run, ignore, exit=N, the output compare, each class as a
+# row, blocks-none, and a directory or file that cannot be made.
+zig_test(
+    name = "run_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/run_test.zig",
+    imports = _READER + ["src/compare.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    zig = _ZIG,
+)
+
+# The fixture runner of the tests of `run` (testdata/fixture_runner.zig says what it does): a stand-in for a language runner, not code of
+# the package, and not in the coverage `expect`; run_integration and docblocks_driver run it.
+zig_exe(
+    name = "fixture_runner",
+    exec_compatible_with = LINUX_X86_64,
+    src = "testdata/fixture_runner.zig",
+    zig = _ZIG,
+)
+
+# `run` with the kernel and the fixture runner (src/os_test.zig): class_for_each_of_six_results, hang_is_not_exit_124,
+# one_byte_more_or_less_fails_output_compare, group_blocks_share_one_directory_in_order, file_block_written_not_run,
+# exit_n_expected_nonzero_passes, environment_is_exactly_the_contract, require_blocks_with_only_text_fences_fails,
+# run_cannot_write_outside_dir, and the report of testdata/run/page.md against the hand-written testdata/run/expect.json.
+zig_test(
+    name = "run_integration",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/os_test.zig",
+    imports = _READER + ["src/compare.zig", "src/os.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    exec_tools = {"FIXTURE_RUNNER": ":fixture_runner"},
+    data = {"run": "testdata/run"},
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
 # The unit tests every docblocks executable waits for: this one and each of a release below.
 _UNIT_TESTS = [
     ":cli_unit",
+    ":compare_unit",
     ":examples_unit",
     ":fence_unit",
     ":info_unit",
@@ -235,6 +305,9 @@ _UNIT_TESTS = [
     ":pages_unit",
     ":proto_unit",
     ":report_unit",
+    ":results_unit",
+    ":run_unit",
+    ":sandbox_unit",
     ":scan_unit",
     ":schema_unit",
     ":slug_unit",
@@ -267,7 +340,7 @@ zig_exe(
     name = "docblocks",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main.zig",
-    imports = _PROGRAM,
+    imports = _PROGRAM + ["src/os.zig"],
     deps = [_TOML],
     zig = _ZIG,
     unit_tests = _UNIT_TESTS,
@@ -289,7 +362,7 @@ _CROSS = {
         name = "docblocks_" + name,
         exec_compatible_with = LINUX_X86_64,
         src = "src/main.zig",
-        imports = _PROGRAM,
+        imports = _PROGRAM + ["src/os.zig"],
         deps = [_TOML],
         zig = _ZIG,
         target = triple,
@@ -307,14 +380,14 @@ zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":docblocks_mac
 
 # The built program end to end: selftest_refuse_writes_the_exact_report_and_exits_1,
 # selftest_pass_writes_an_empty_report_and_exits_0_end_to_end, manifest_end_to_end (a clean run writes the marker,
-# a refused one the report and no marker), links_end_to_end (a clean run and a refused one, the external link listed), examples_end_to_end
-# (an untested file is exit 1 and its line), digest_end_to_end (the marker line), and exit 2 for a verb not implemented yet and for an
-# unknown flag.
+# a refused one the report and no marker), links_end_to_end (a clean run and a refused one, the external link listed), run_end_to_end
+# (with the fixture runner), examples_end_to_end (an untested file is exit 1 and its line), digest_end_to_end (the marker line), and exit 2
+# for an unknown verb and for an unknown flag.
 zig_test(
     name = "docblocks_driver",
     exec_compatible_with = LINUX_X86_64,
     src = "src/main_test.zig",
-    exec_tools = {"DOCBLOCKS": ":docblocks"},
+    exec_tools = {"DOCBLOCKS": ":docblocks", "FIXTURE_RUNNER": ":fixture_runner"},
     zig = _ZIG,
     visibility = ["//ci:"],
 )
@@ -341,11 +414,15 @@ zig_test(
 )
 
 # The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
-# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it. src/lib.zig is left out
-# too: it holds no code, only the names of the module :docblocks_lib, and :lib_unit holds it.
+# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it. src/os.zig is left out: each
+# method of its kernel is one system call returning the kernel's raw result, with no decision (every decision is in src/sandbox.zig, whose
+# tests drive each outcome through a fake), and running it under a unit test would make real system calls (a user namespace, mounts, a
+# fork); :run_integration runs it. No unit test compiles sandbox.zig with that kernel, so no block of it counts here unrun.
+# src/lib.zig is left out too: it holds no code, only the names of the module :docblocks_lib, and :lib_unit holds it.
 zig_coverage(
     test_targets = [
         ":cli_unit",
+        ":compare_unit",
         ":examples_unit",
         ":fence_unit",
         ":info_unit",
@@ -356,6 +433,9 @@ zig_coverage(
         ":pages_unit",
         ":proto_unit",
         ":report_unit",
+        ":results_unit",
+        ":run_unit",
+        ":sandbox_unit",
         ":scan_unit",
         ":schema_unit",
         ":slug_unit",

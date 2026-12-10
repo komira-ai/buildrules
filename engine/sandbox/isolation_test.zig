@@ -60,7 +60,10 @@ const Case = struct {
         return .{ .arena = arena, .dir = dir, .escape = escape };
     }
 
+    /// Deletes the test's directory (`deleteTree`, which removes a link, never what it leads to): it would live on in the build's own
+    /// directory, where the next buck2 command walks it following links, and a test leaves links out of it there.
     fn deinit(c: *Case) void {
+        std.fs.cwd().deleteTree(c.dir) catch {};
         c.arena.deinit();
     }
 
