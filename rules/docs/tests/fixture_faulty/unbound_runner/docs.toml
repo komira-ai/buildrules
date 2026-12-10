@@ -1,0 +1,19 @@
+# The docs.toml of the docs_site fixture unbound_runner (rules/docs/tests/fixture_faulty/BUCK), written by hand with one defect.
+schema = 1
+name = "docs-site-unbound-runner"
+summary = "A docs_site fixture with one defect."
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/unbound_runner/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/unbound_runner"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/unbound_runner/index.md"]
+runner = { sh = "shel" }
+
+[[binding]]
+name = "shell"
+kind = "runner"

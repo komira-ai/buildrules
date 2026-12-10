@@ -5,7 +5,7 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
-load(":checks.bzl", "check_dump")
+load(":checks.bzl", "check_dump", "check_page_actions", "check_program")
 load(":defs.bzl", "proto_descriptors")
 
 # Zig 0.15 code (std.Io, ArrayList.empty): built with the pinned zig_next, behind the check that the pin is that release.
@@ -95,5 +95,35 @@ accepts("dump_with_one_output_is_accepted", check_dump, ["//app:descriptors", "/
 refuses("dump_with_no_output_is_refused", check_dump, ["//app:descriptors", "//app:dump", 0], ["//app:descriptors: dump //app:dump has 0 default outputs", "its one default output"])
 
 refuses("dump_with_two_outputs_is_refused", check_dump, ["//app:descriptors", "//app:dump", 2], ["has 2 default outputs"])
+
+# The refusal of docs_site's analysis (checks.bzl): a tool or runner bound by a target that is not one program.
+accepts("program_with_one_output_is_accepted", check_program, ["//app:docs_blocks_index", "//app:cli", 1])
+
+refuses("program_with_no_output_is_refused", check_program, ["//app:docs_blocks_index", "//app:cli", 0], ["//app:docs_blocks_index: //app:cli has 0 default outputs", "its one default output"])
+
+refuses("program_with_two_outputs_is_refused", check_program, ["//app:docs_blocks_index", "//app:cli", 2], ["has 2 default outputs"])
+
+# one_page_change_reruns_one_action, the check //ci:completeness.bxl:check holds the action graph of the docs_site fixture to
+# (ci/docs_site.bzl): each block action takes one page, and each page is taken by its own block action and no other.
+_PAGES = {"docs/a.md": ":docs_blocks_docs_a", "docs/b.md": ":docs_blocks_docs_b"}
+
+accepts("page_in_its_own_action_only_is_accepted", check_page_actions, ["fixture", {":docs_blocks_docs_a": ["docs/a.md"], ":docs_blocks_docs_b": ["docs/b.md"]}, _PAGES])
+
+refuses("action_taking_two_pages_is_refused", check_page_actions, ["fixture", {":docs_blocks_docs_a": ["docs/a.md", "docs/b.md"], ":docs_blocks_docs_b": ["docs/b.md"]}, _PAGES], [
+    "fixture: the block action of :docs_blocks_docs_a takes 2 pages (docs/a.md, docs/b.md); it must take exactly one",
+    "an edit of docs/b.md re-runs 2 block action(s) (:docs_blocks_docs_a, :docs_blocks_docs_b); it must re-run exactly one, that of :docs_blocks_docs_b",
+])
+
+refuses("page_in_no_action_is_refused", check_page_actions, ["fixture", {":docs_blocks_docs_a": ["docs/a.md"]}, _PAGES], [
+    "an edit of docs/b.md re-runs 0 block action(s) (); it must re-run exactly one, that of :docs_blocks_docs_b",
+])
+
+refuses("page_in_another_action_is_refused", check_page_actions, ["fixture", {":docs_blocks_docs_a": ["docs/b.md"], ":docs_blocks_docs_b": ["docs/a.md"]}, _PAGES], [
+    "an edit of docs/a.md re-runs 1 block action(s) (:docs_blocks_docs_b); it must re-run exactly one, that of :docs_blocks_docs_a",
+])
+
+refuses("action_taking_no_page_is_refused", check_page_actions, ["fixture", {":docs_blocks_docs_a": ["docs/a.md"], ":docs_blocks_docs_b": ["docs/b.md"], ":docs_blocks_docs_c": []}, _PAGES], [
+    "the block action of :docs_blocks_docs_c takes 0 pages ()",
+])
 
 scrub_files()

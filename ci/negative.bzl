@@ -15,6 +15,7 @@ load(":native_library.bzl", "native_library_problems", "native_link_cfg_problems
 load(":native_macos.bzl", "native_macos_problems")
 load(":system_libs.bzl", "system_libs_problems")
 load(":build_setting.bzl", "setting_problems")
+load(":docs_site.bzl", "docs_site_problems")
 load(":mojo_versions.bzl", "versions_problems")
 load(":subdirs.bzl", "subdir_problems", UNSUPPORTED_SUBDIR_PLATFORM = "UNSUPPORTED", UNSUPPORTED_SUBDIR_PLATFORMS = "UNSUPPORTED_PLATFORMS")
 load("//examples/mojo/member_native:buildrules.mojo.lock.bzl", MEMBER_NATIVE_GRAPH = "GRAPH")
@@ -124,7 +125,7 @@ def negative_problems(ctx):
         elif reason not in str(got.unwrap_err()):
             problems.append("{} is red on {}, but not for the reason it carries (expected \"{}\"): {}".format(label, platform, reason, str(got.unwrap_err())))
     problems += setting_problems(ctx)
-    return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx)
+    return problems + subdir_problems(ctx) + versions_problems(ctx) + gate_problems(ctx) + faulty_problems(ctx) + coverage_red_problems(ctx) + coverage_floor_wiring_problems(ctx) + coverage_branch_wiring_problems(ctx) + native_link_problems(ctx) + native_macos_problems(ctx) + native_library_problems(ctx) + native_link_cfg_problems(ctx) + test_defines_problems(ctx) + hang_limit_problems(ctx) + system_libs_problems(ctx, GATE_PLATFORM) + unpack_problems(ctx) + docs_site_problems(ctx)
 
 # Coverage fixtures that fail when their actions run, not at analysis (so CASES cannot hold them): built here, each must FAIL and say why. The partner
 # that is green is //examples/mojo/reexport:coverage, built by //ci:mojo: the same package with a __init__.mojo that only re-exports.
@@ -567,6 +568,15 @@ FAULTY = [
     ("//rules/docs/tests:bad_key_in_example_file_turns_examples_red", "//rules/docs/tests:greet", "example_check: rules/docs/tests/refused/bad_key.conf:2: unknown key `nmae`"),
     ("//rules/docs/tests:absent_expected_file_fails", "//rules/docs/tests:greet", "example_check: rules/docs/tests/refused/no_expected.conf.expected: cannot read: FileNotFound"),
     ("//rules/docs/tests:marker_absent_when_run_fails", "//rules/docs/tests:greet", "check marker: TEST FAILED: "),
+    # docs_site (rules/docs/defs.bzl, rules/docs/tests/fixture_faulty/BUCK): a block whose output differs, a dead link, a page in no section, a runner naming no
+    # binding, a binding the build gives that docs.toml does not declare, and one docs.toml declares that the build does not give, each red at its line with its code
+    # (a block that fails: `output differs`). The control of each is the same check of the green fixture.
+    ("//rules/docs/tests/fixture_faulty:dead_link_links", "//rules/docs/tests/fixture:docs_links", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
+    ("//rules/docs/tests/fixture_faulty:failing_block_blocks_failing_block_index", "//rules/docs/tests/fixture:docs_blocks_docs_guide", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
+    ("//rules/docs/tests/fixture_faulty:missing_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/missing_binding/docs.toml:17:binding-missing: the binding `greet` is not given to docblocks"),
+    ("//rules/docs/tests/fixture_faulty:unbound_runner_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unbound_runner/docs.toml:15:runner-unbound: the runner of `sh` is `shel`"),
+    ("//rules/docs/tests/fixture_faulty:unlisted_page_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unlisted_page/extra.md:1:page-unlisted: "),
+    ("//rules/docs/tests/fixture_faulty:unused_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unused_binding/docs.toml:1:binding-unused: `--bind greet=command` names no [[binding]]"),
     # A commit stamp is an input of the build script's run (cargo_package's stamp_env and stamp_rustc_env, examples/crates/crates/stamped/BUCK): the same
     # units run without it find no `git`, say `unknown`, and the library's test refuses that. The control is the package's test, given the stamp.
     ("crates//crates/stamped:test_without_the_stamps", "crates//crates/stamped:test", "the commit is not the stamp given as an input"),

@@ -1,0 +1,32 @@
+# The docs.toml of the docs_site fixture (rules/docs/tests/fixture/BUCK), written by hand. Its paths are relative to the repository, as in a
+# docs.toml at its root. The build binds `shell` (a runner) and `example-check` (a tool) to targets; this file names them and no label.
+schema = 1
+name = "docs-site-fixture"
+summary = "The fixture of the docs_site macro."
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture/docs/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture/docs"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture/docs/index.md"]
+
+[[section]]
+name = "Run"
+pages = ["rules/docs/tests/fixture/docs/guide.md"]
+blocks = "run"
+runner = { sh = "shell" }
+
+[[binding]]
+name = "shell"
+kind = "runner"
+
+[[binding]]
+name = "example-check"
+kind = "command"
+
+[examples]
+roots = ["rules/docs/tests/fixture/examples"]

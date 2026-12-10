@@ -12,6 +12,9 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
   docs_check          runs the docblocks a repository pins (a release's executable, by its sha256 and size) on a linux x86_64 execution
                       platform: `docblocks selftest-pass --report <name>.json` (rules/docs/README.md, "docs_check"; RELEASING.md, "The docs
                       tools").
+  docs_site           a macro: the checks of a repository's documentation (`docblocks manifest`, `docblocks links`, `doc_examples_check`, and
+                      one `docblocks run` action per page) and a target that groups them; `docs_runner` names the program of a language's
+                      blocks (rules/docs/README.md, "docs_site").
   proto_descriptors   runs `<dump> --out descriptors.binpb` (proto_descriptors_run.zig) with an empty environment in an empty directory,
                       and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default
                       output is the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes it
@@ -19,7 +22,7 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
 """
 
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
-load(":checks.bzl", "check_dump")
+load(":checks.bzl", "check_dump", "check_program")
 
 # files: the repository paths of the files the target lists (its srcs), sorted. marker: the sha256 of the srcs, written only after the run
 # passed.
@@ -161,3 +164,214 @@ def proto_descriptors(**kwargs):
     if "exec_compatible_with" not in kwargs:
         kwargs["exec_compatible_with"] = TOOL_EXEC
     proto_descriptors_rule(**kwargs)
+
+# ---- docs_site ------------------------------------------------------------------------------------------------------------------------
+# The checks of a repository's documentation, one target each (rules/docs/README.md, "docs_site"). Every action runs the docblocks of this
+# commit on a linux x86_64 execution platform, and each writes its report only when it found nothing, so a cached build of a check means it
+# passed on exactly the same inputs.
+
+# The languages `docblocks run` binds by a flag of their own (tools/docs/README.md, "docblocks run"); any other is `--runner LANG=PROGRAM`.
+_LANG_FLAGS = {"mojo": "--mojo", "python": "--python", "sh": "--sh"}
+
+# The kind of a binding (`[[binding]] kind`, `docblocks manifest --bind NAME=KIND`): each name of `tools` is a command, each of `runners` a runner.
+_TOOL_KIND = "command"
+_RUNNER_KIND = "runner"
+
+def _program(where, dep):
+    """The one default output of `dep`: the path docblocks links (a tool) or runs (a runner)."""
+    outputs = dep[DefaultInfo].default_outputs
+    check_program(where, str(dep.label.raw_target()), len(outputs))
+    return outputs[0]
+
+def _docs_manifest_impl(ctx):
+    report = ctx.actions.declare_output(ctx.label.name + ".json")
+
+    # `manifest` writes its marker beside the report, `<report>.sha256`, only when it found nothing.
+    marker = ctx.actions.declare_output(ctx.label.name + ".json.sha256")
+    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "manifest", "--docs", ctx.attrs.docs, "--report", report.as_output(), hidden = [marker.as_output()])
+    if ctx.attrs.pages:
+        cmd.add("--page", ctx.attrs.pages)
+    if ctx.attrs.binds:
+        cmd.add("--bind", ["{}={}".format(n, ctx.attrs.binds[n]) for n in sorted(ctx.attrs.binds.keys())])
+    ctx.actions.run(cmd, category = "docs_manifest")
+    return [DefaultInfo(default_output = report, other_outputs = [marker])]
+
+_docs_manifest = rule(
+    impl = _docs_manifest_impl,
+    attrs = {
+        # Each name the build binds and its kind: `--bind NAME=KIND`, held both ways to the `[[binding]]`s of `docs`.
+        "binds": attrs.dict(attrs.string(), attrs.string(), default = {}),
+        "docs": attrs.source(),
+        # The Markdown files on disk: every page under a root, excluded ones too.
+        "pages": attrs.list(attrs.source(), default = []),
+        "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
+    },
+)
+
+def _docs_links_impl(ctx):
+    report = ctx.actions.declare_output(ctx.label.name + ".json")
+
+    # The files under the example roots are read where a link names one, so they are inputs.
+    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "links", "--docs", ctx.attrs.docs, "--report", report.as_output(), hidden = ctx.attrs.example_files)
+    if ctx.attrs.pages:
+        cmd.add("--page", ctx.attrs.pages)
+    if ctx.attrs.example_roots:
+        cmd.add("--example-root", ctx.attrs.example_roots)
+    ctx.actions.run(cmd, category = "docs_links")
+    return [DefaultInfo(default_output = report)]
+
+_docs_links = rule(
+    impl = _docs_links_impl,
+    attrs = {
+        "docs": attrs.source(),
+        # The repository paths of the example roots: `[examples] roots` of `docs`, held both ways by docblocks.
+        "example_roots": attrs.list(attrs.string(), default = []),
+        # The files under the example roots.
+        "example_files": attrs.list(attrs.source(), default = []),
+        "pages": attrs.list(attrs.source(), default = []),
+        "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
+    },
+)
+
+def _docs_blocks_impl(ctx):
+    where = str(ctx.label.raw_target())
+    report = ctx.actions.declare_output(ctx.label.name + ".json")
+
+    # The work directory of the run: bin/ (the tools), lang/ (the interpreters), text/ and dirs/ (each block's own); made by docblocks.
+    work = ctx.actions.declare_output(ctx.label.name + ".work", dir = True)
+    cmd = cmd_args(
+        ctx.attrs._docblocks[RunInfo],
+        "run",
+        "--docs",
+        ctx.attrs.docs,
+        "--page",
+        ctx.attrs.page,
+        "--work",
+        work.as_output(),
+        "--report",
+        report.as_output(),
+    )
+    others = []
+    for lang in sorted(ctx.attrs.runners.keys()):
+        dep = ctx.attrs.runners[lang]
+        program = cmd_args(_program(where, dep), hidden = dep[RunInfo])
+        if lang in _LANG_FLAGS:
+            cmd.add(_LANG_FLAGS[lang], program)
+        else:
+            others.append(cmd_args(program, format = lang + "={}"))
+    if others:
+        cmd.add("--runner", others)
+    if ctx.attrs.tools:
+        cmd.add("--tool", [
+            cmd_args(_program(where, ctx.attrs.tools[n]), hidden = ctx.attrs.tools[n][RunInfo], format = n + "={}")
+            for n in sorted(ctx.attrs.tools.keys())
+        ])
+    ctx.actions.run(cmd, category = "docs_blocks", identifier = ctx.attrs.page.short_path)
+    return [DefaultInfo(default_output = report, other_outputs = [work])]
+
+_docs_blocks = rule(
+    impl = _docs_blocks_impl,
+    attrs = {
+        "docs": attrs.source(),
+        # The one page whose blocks this target runs: its action takes no other page, so an edit of another page does not re-run it.
+        "page": attrs.source(),
+        # The program of each language a runner binds, by language.
+        "runners": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RunInfo]), default = {}),
+        # The tools on the PATH of every block, by name.
+        "tools": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RunInfo]), default = {}),
+        "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
+    },
+)
+
+def _docs_group_impl(ctx):
+    outputs = []
+    for d in ctx.attrs.checks:
+        outputs.extend(d[DefaultInfo].default_outputs)
+    return [DefaultInfo(default_outputs = outputs)]
+
+_docs_group = rule(
+    impl = _docs_group_impl,
+    attrs = {
+        "checks": attrs.list(attrs.dep(), default = []),
+    },
+)
+
+def docs_runner(lang, program):
+    """A runner of `docs_site`: the program that runs the blocks of `lang` (`sh`, `python` and `mojo` by their own flags, any other as
+    `--runner LANG=PROGRAM`), a target whose one default output is the program."""
+    return struct(lang = lang, program = program)
+
+def docs_page_target(name, page):
+    """The name of the block target of `page` (a path relative to the package) in the docs_site `name`: `<name>_blocks_` and the path without
+    `.md`, each character but a letter or digit made `_`: `docs/run-a-query.md` is `docs_blocks_docs_run_a_query`."""
+    stem = page[:-len(".md")] if page.endswith(".md") else page
+    return name + "_blocks_" + "".join([c if c.isalnum() else "_" for c in stem.elems()])
+
+def docs_site(
+        name,
+        manifest,
+        tools = {},
+        runners = {},
+        examples = [],
+        example_roots = [],
+        pages = None,
+        visibility = None):
+    """The checks of a repository's documentation (rules/docs/README.md, "docs_site"):
+
+      <name>_manifest          `docblocks manifest`: docs.toml against its schema and the pages, and each binding both ways
+      <name>_links             `docblocks links`: every link and anchor of the pages
+      <name>_examples          `doc_examples_check`: every file under an example root is listed by a doc_examples target that passed
+      <name>_blocks_<page>     `docblocks run`: the blocks of one page, one action and one report per page
+      <name>_check             all of the above
+
+    `manifest` is the docs.toml; `tools` and `runners` bind the names of its `[[binding]]`s to targets (docs.toml holds no label): a tool is
+    on the PATH of every block by its name, a runner (`docs_runner`) runs the blocks of its language. `examples` are the doc_examples targets
+    and `example_roots` the directories (relative to the package) of `[examples] roots`. `pages` are the Markdown files on disk, every
+    `.md` file of the package by default.
+    """
+    for n in tools:
+        if n in runners:
+            fail("docs_site {}: `{}` is bound as a tool and as a runner; a [[binding]] has one kind".format(name, n))
+    by_lang = {}
+    for n in sorted(runners.keys()):
+        r = runners[n]
+        if r.lang in by_lang:
+            fail("docs_site {}: the runners `{}` and `{}` both run `{}`; a language has one runner".format(name, by_lang[r.lang], n, r.lang))
+        by_lang[r.lang] = n
+    package = native.package_name()
+    prefix = package + "/" if package else ""
+    pages = native.glob(["**/*.md"]) if pages == None else pages
+    extra = {} if visibility == None else {"visibility": visibility}
+    binds = {n: _TOOL_KIND for n in tools}
+    binds.update({n: _RUNNER_KIND for n in runners})
+    example_files = native.glob([r + "/**" for r in example_roots]) if example_roots else []
+
+    _docs_manifest(name = name + "_manifest", docs = manifest, pages = pages, binds = binds, exec_compatible_with = LINUX_X86_64, **extra)
+    _docs_links(
+        name = name + "_links",
+        docs = manifest,
+        pages = pages,
+        example_roots = [prefix + r for r in example_roots],
+        example_files = example_files,
+        exec_compatible_with = LINUX_X86_64,
+        **extra
+    )
+    doc_examples_check(name = name + "_examples", docs = manifest, files = example_files, examples = examples, exec_compatible_with = LINUX_X86_64, **extra)
+    checks = [":" + name + "_manifest", ":" + name + "_links", ":" + name + "_examples"]
+    seen = {}
+    for page in sorted(pages):
+        target = docs_page_target(name, page)
+        if target in seen:
+            fail("docs_site {}: the pages {} and {} are both the target {}; rename one".format(name, seen[target], page, target))
+        seen[target] = page
+        _docs_blocks(
+            name = target,
+            docs = manifest,
+            page = page,
+            runners = {r.lang: r.program for r in runners.values()},
+            tools = tools,
+            exec_compatible_with = LINUX_X86_64,
+            **extra
+        )
+        checks.append(":" + target)
+    _docs_group(name = name + "_check", checks = checks, **extra)

@@ -1,0 +1,23 @@
+# The docs_site fixture (rules/docs/README.md, "docs_site"): a docs.toml, two pages and an example, all written by hand, and the checks the
+# macro makes of them. :docs_check builds green (//ci:all). rules/docs/tests/fixture_faulty holds the same with one defect each.
+load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_runner", "docs_site")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+doc_examples(
+    name = "greet",
+    srcs = ["examples/greet.conf", "examples/greet.conf.expected"],
+    run = "//rules/docs/tests:example_check",
+    args = ["rules/docs/tests/fixture/examples/greet.conf"],
+)
+
+docs_site(
+    name = "docs",
+    manifest = "docs.toml",
+    tools = {"example-check": "//rules/docs/tests:example_check"},
+    runners = {"shell": docs_runner("sh", "buildrules//rules/pins:busybox")},
+    examples = [":greet"],
+    example_roots = ["examples"],
+    visibility = ["//ci:"],
+)
+
+scrub_files()

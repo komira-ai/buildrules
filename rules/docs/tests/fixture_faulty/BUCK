@@ -1,0 +1,57 @@
+# The docs_site fixtures with one defect each (rules/docs/README.md, "docs_site"), all written by hand: each directory is a docs.toml and its
+# pages, and each check that holds the defect is red with its code. They are left out of //ci:all (ci/all.bzl), and
+# `buck2 bxl //ci:completeness.bxl:check` builds each red one, requires its code in the failure, and requires its control in the green
+# fixture (rules/docs/tests/fixture) to build (ci/negative.bzl, FAULTY).
+load("@buildrules//rules/docs:defs.bzl", "docs_runner", "docs_site")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_SHELL = {"shell": docs_runner("sh", "buildrules//rules/pins:busybox")}
+
+# failing_block: the one block prints `hello` and its output fence holds `hellp`. :failing_block_blocks_failing_block_index is red with
+# `output differs`.
+docs_site(
+    name = "failing_block",
+    manifest = "failing_block/docs.toml",
+    runners = _SHELL,
+    pages = glob(["failing_block/**/*.md"]),
+)
+
+# dead_link: the page links to missing.md, which is not there. :dead_link_links is red with `link-dead`.
+docs_site(
+    name = "dead_link",
+    manifest = "dead_link/docs.toml",
+    pages = glob(["dead_link/**/*.md"]),
+)
+
+# unlisted_page: extra.md is under the root and no section lists it. :unlisted_page_manifest is red with `page-unlisted`.
+docs_site(
+    name = "unlisted_page",
+    manifest = "unlisted_page/docs.toml",
+    pages = glob(["unlisted_page/**/*.md"]),
+)
+
+# unbound_runner: the runner of sh is `shel`, and the one binding is `shell`. :unbound_runner_manifest is red with `runner-unbound`.
+docs_site(
+    name = "unbound_runner",
+    manifest = "unbound_runner/docs.toml",
+    runners = _SHELL,
+    pages = glob(["unbound_runner/**/*.md"]),
+)
+
+# unused_binding: the build binds the tool `greet`, which no [[binding]] declares. :unused_binding_manifest is red with `binding-unused`.
+docs_site(
+    name = "unused_binding",
+    manifest = "unused_binding/docs.toml",
+    tools = {"greet": "//rules/docs/tests:example_check"},
+    pages = glob(["unused_binding/**/*.md"]),
+)
+
+# missing_binding: docs.toml declares the binding `greet`, which the build does not bind. :missing_binding_manifest is red with
+# `binding-missing`.
+docs_site(
+    name = "missing_binding",
+    manifest = "missing_binding/docs.toml",
+    pages = glob(["missing_binding/**/*.md"]),
+)
+
+scrub_files()
