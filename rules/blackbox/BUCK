@@ -107,4 +107,10 @@ zig_coverage(
     expect = ["rules/blackbox/" + f for f in _SRCS],
 )
 
+# A VM test (defs.bzl) in remote mode while `[buildrules_re] vm_properties` is unset requires this value, which no platform has: it is incompatible,
+# and a wildcard build skips it naming this, the key it waits on.
+constraint_setting(name = "vm_properties", visibility = ["PUBLIC"])
+
+constraint_value(name = "waiting_on_vm_properties", constraint_setting = ":vm_properties", visibility = ["PUBLIC"])
+
 scrub_files()

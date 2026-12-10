@@ -24,8 +24,12 @@ pub const Dialect = syntax.dialect.Dialect;
 pub const Options = struct {
     dialect: Dialect = Dialect.bzl,
     limits: eval.interp.Limits = .{},
-    /// The modules a `load` finds: each a name and its text. None: the session has no loader.
+    /// The files the loader has: each its place (as `loader.Path` writes it, `cell//path`) and its text. None: the session has no loader.
     modules: ?[]const [2][]const u8 = null,
+    /// The kind of each type of file; null: `dialect` and the kit's predeclared names for every type.
+    kinds: ?eval.loader.Kinds = null,
+    /// The type of `main.star`.
+    file_type: eval.loader.FileType = .bzl,
     /// The allocator under the session (the testing allocator when null).
     backing: ?Allocator = null,
     /// Whether to run the sweep too.
@@ -37,9 +41,10 @@ pub const Options = struct {
 };
 
 /// How one evaluation ended: its error (null when it evaluated), the error as `render` writes it, the failure's message, what `print`
-/// printed, the steps it took and the budget it ended with.
+/// printed, the places the loader was asked for (in order), the steps it took and the budget it ended with.
 pub const Ran = struct {
     err: ?Error,
+    read: []const []const u8,
     rendered: []const u8,
     message: []const u8,
     out: []const u8,
@@ -79,13 +84,27 @@ fn assertFails(ev: *Eval, _: ?Value, args: Args) Error!Value {
     return ev.fail("assert_fails: no error, want {}", &.{.{ .v = .{ .string = want } }});
 }
 
+/// The same kind, `d` and `p`, for every type of file.
+pub fn kindsOf(d: Dialect, p: eval.resolve.Predeclared) eval.loader.Kinds {
+    return .all(.{ .dialect = d, .predeclared = p });
+}
+
+/// The bzl dialect and `p` for every type of file.
+pub fn bzlKinds(p: eval.resolve.Predeclared) eval.loader.Kinds {
+    return kindsOf(Dialect.bzl, p);
+}
+
+/// The fake loader: a table of files, and the record of every place it was asked for.
 const Modules = struct {
     list: []const [2][]const u8,
-    p: eval.resolve.Predeclared,
+    arena: Allocator,
+    read: std.ArrayList([]const u8) = .empty,
 
-    fn find(ctx: *anyopaque, _: Allocator, name: []const u8) Allocator.Error!?eval.module.Source {
+    fn readFile(ctx: *anyopaque, arena: Allocator, path: eval.loader.Path) Allocator.Error!?eval.loader.File {
         const self: *Modules = @ptrCast(@alignCast(ctx));
-        for (self.list) |m| if (std.mem.eql(u8, m[0], name)) return .{ .path = m[0], .text = m[1], .predeclared = self.p };
+        const key = try std.fmt.allocPrint(arena, "{f}", .{path});
+        try self.read.append(self.arena, try self.arena.dupe(u8, key));
+        for (self.list) |m| if (std.mem.eql(u8, m[0], key)) return .{ .text = m[1] };
         return null;
     }
 };
@@ -93,13 +112,13 @@ const Modules = struct {
 /// Evaluates `src` (the file `main.star`) once. What it returns lives in `a`.
 pub fn runOnce(a: Allocator, src: []const u8, o: Options) !Ran {
     const p = try predeclared(a, o.extra);
-    var modules: Modules = .{ .list = o.modules orelse &.{}, .p = p };
+    var modules: Modules = .{ .list = o.modules orelse &.{}, .arena = a };
     var out: std.Io.Writer.Allocating = .init(a);
     var session: eval.module.Session = undefined;
     session.init(o.backing orelse t.allocator, .{
-        .dialect = o.dialect,
+        .kinds = o.kinds orelse kindsOf(o.dialect, p),
         .limits = o.limits,
-        .loader = if (o.modules != null) .{ .ctx = &modules, .find = Modules.find } else null,
+        .loader = if (o.modules != null) .{ .ctx = &modules, .read = Modules.readFile } else null,
         .out = &out.writer,
     });
     defer session.deinit();
@@ -107,13 +126,13 @@ pub fn runOnce(a: Allocator, src: []const u8, o: Options) !Ran {
     var rendered: std.Io.Writer.Allocating = .init(a);
     var err: ?Error = null;
     var message: []const u8 = "";
-    if (session.run(.{ .path = "main.star", .text = src, .predeclared = p })) |_| {} else |e| {
+    if (session.run(.{ .path = "main.star", .text = src, .file_type = o.file_type })) |_| {} else |e| {
         err = e;
         try session.render(&rendered.writer, e);
         if (e == error.Starlark) message = try a.dupe(u8, session.failure().message);
     }
     betweenRuns();
-    return .{ .err = err, .rendered = rendered.written(), .message = message, .out = out.written(), .steps = session.ev.steps, .refused = session.budget.refused, .induced = session.budget.exhausted };
+    return .{ .err = err, .read = modules.read.items, .rendered = rendered.written(), .message = message, .out = out.written(), .steps = session.ev.steps, .refused = session.budget.refused, .induced = session.budget.exhausted };
 }
 
 /// Evaluates `src`, and (unless `o.sweep` is false) sweeps it, refusing each of its allocations in turn; returns the run with none refused.

@@ -14,4 +14,5 @@ pub const call = @import("call.zig");
 pub const types = @import("types.zig");
 pub const methods = @import("methods.zig");
 pub const builtins = @import("builtins.zig");
+pub const loader = @import("loader.zig");
 pub const module = @import("module.zig");

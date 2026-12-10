@@ -1305,7 +1305,7 @@ the lockfile's `os`/`cpu`/`libc` and nothing finer.
 
 `[buildrules_re] mode` (`-c buildrules_re.mode=...` or the root cell's `.buckconfig.local`) picks the executor of the execution platforms (`rules/platforms.bzl`).
 
-Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`, and the access properties of a Mac
+Every key of `[buildrules_re]` (`mode`, `linux_arm64_enabled`, the property sets, `darwin_macos_hosts`, `macos_library_dirs`, the booking of a VM black-box test, `vm_properties`, and the access properties of a Mac
 black-box test, `macos_loopback_properties` and `macos_mount_properties`, section 16) is read from the root cell's configuration, in every rule and macro that reads one, and not from the cell that evaluates the file: a repository that consumes buildrules through a cell of another repository sets them in that repository's root `.buckconfig` or `.buckconfig.local` and its platforms see them. Local mode's refusal reads `[buck2_re_client] engine_address` and `cas_address` from the root cell too, because that section is Buck2's own client configuration, which Buck2 takes from the root cell. For a repository that is its own root nothing changes. `ci/root_keys.bxl` holds this at analysis with `ci/rootcell`, a cell whose configuration has no such section.
 
 | mode | meaning | refused when |
@@ -1359,9 +1359,12 @@ The tests: `rules/affected/tests` (the refusals, and the table cases that fail t
 its full contract; this section is its summary.
 
 Load path: `load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")`. `blackbox_test(name, image = None, packages = None, driver = None,
-devices = [], visibility = None, platform = "linux-x86_64", labels = [], access = [], driver_in_package = None)`; `packages` is required, and the
-driver is given once, as `driver` or as `driver_in_package`. `image` is by digest only, required on
-`linux-x86_64` and refused on `macos-arm64`. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
+devices = [], visibility = None, platform = "linux-x86_64", labels = [], access = [], driver_in_package = None, vm_image = None, cpus = None,
+memory_gib = None)`; `packages` is required, and the driver is given once, as `driver` or as `driver_in_package`. `image` is by digest only, required on
+`linux-x86_64` unless `vm_image` is given, and refused on `macos-arm64`. `vm_image`, in its place on `linux-x86_64` alone, is the label of a guest
+image (a target that returns `VmImageInfo`: a reference `<name>@sha256:<64 lower-case hex>`, the SHA-256 of the image's manifest, and the manifest;
+`blackbox_vm_image(name, reference, manifest)` makes one): the test books a VM of its own of `cpus` whole CPUs and `memory_gib` GiB, each a whole
+number from 1 to 4294967295, required with `vm_image` and refused without it. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
 "sha256", "size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all
 three or none; an empty one is refused), or a target label. `driver` is a binary target; `driver_in_package`, in its place, is the path of a
 program one of the packages ships (relative, as the package names it, with no empty, `.` or `..` part), so a driver built elsewhere, such as a Rust
@@ -1372,10 +1375,13 @@ such as an NFS export served on 127.0.0.1); macOS only, each by the platform pro
 `macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
 what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily, and in each release before it is archived, where a red run stops the release). The refusals
 are made when the BUCK file loads (the image, an empty `packages`, a package that is neither a pin nor a label, a malformed pin or candidate, a
-`devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image or a device on a Mac test, no
-image or an `access` on a Linux test, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed), each naming the target.
+`devices` or `access` that is not a list of known names, each once, a platform that is not one of the two, an image, a `vm_image` or a device on a Mac test, no
+image and no `vm_image`, both, or an `access` on a Linux test, a VM test without its sizes, with a size that is not a whole number from 1 to 4294967295
+or with a device, a size without `vm_image`, no driver or two, a `driver_in_package` that is absolute or has an empty, `.` or `..` part) or when the target is analysed (in remote mode, an unset `[buildrules_re] linux_x86_64_properties`; an `access` whose key is unset or malformed; a guest image's reference that is
+not `<name>@sha256:<64 lower-case hex>`), each naming the target.
 
-The run is `blackbox_run run` (rules/blackbox): it requires to be a farm job that received the test's image, checks every pinned package, unpacks each
+The run is `blackbox_run run` (rules/blackbox): a container test's requires to be a farm job that received the test's image (a VM test's, in its
+guest, takes no `--farm`), and it checks every pinned package, unpacks each
 package's files over the job's root without dpkg, and runs the driver with that root as its one argument (a `driver_in_package` from the root,
 once it has checked, before anything is written, that a package ships that path). Its status is the test's: the driver's when
 it failed, 1 for anything else that failed, 2 for a wrong command line, 0 for a pass. A Mac test's run (`--macos-job`) runs no image: it requires
@@ -1384,5 +1390,10 @@ it makes. What the service is, how it is started and pointed at its fakes, is th
 
 The test's `ExternalRunnerTestInfo.default_executor` is the workers' property set (every key, as Buck2 replaces the platform's executor with the
 test's) with `container-image` set to the image and the properties of each device; a Mac test's is the Mac workers' set (`[buildrules_re]
-macos_aarch64_properties`) with the properties of each of its `access`, and the test is incompatible while that key is not set. It runs on a farm and nowhere else; `buck2 build` of it
-runs nothing, so a check calls `buck2 test`.
+macos_aarch64_properties`) with the properties of each of its `access`, and the test is incompatible while that key is not set. A VM test's is the workers' set as it is with the properties of `[buildrules_re] vm_properties`
+(the farm's own words for a VM lease, its guest image and its booking, configured as `access`'s are: `key=value` pairs whose values `{image}`,
+`{cpus}` and `{memory_gib}` are filled with the guest image's reference and the test's sizes; unset in remote mode, the test is incompatible, as a Mac test is without
+Macs, and `//ci:all` names it only once it is set), remote only in local mode too; its run is `blackbox_run run` without `--farm` in
+the guest, and the runner, the packages and the driver are its command's inputs, so they reach the guest as the action's inputs (the image is not
+one). It runs on a farm and nowhere else; `buck2 build` of it runs nothing (a VM test's one action is `check digest`, which holds the reference's digest
+to the SHA-256 of the manifest; its stamp is the target's output and a hidden input of the test's command), so a check calls `buck2 test`.

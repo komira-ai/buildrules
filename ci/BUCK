@@ -4,6 +4,7 @@ load("@buildrules//rules:matrix.bzl", "group", "isa_at", "macos_at", "rust_at")
 load("@buildrules//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_OLDEST")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
 load(":build_setting.bzl", "setting_at")
 load(":workflow_lint.bzl", "actionlint_check")
 load(":no_shell.bzl", "no_shell")
@@ -1521,6 +1522,7 @@ group(name = "all", deps = [
     "//tools/docs/docblocks:linux_aarch64_is_aarch64_linux_musl",
     "//tools/docs/docblocks:linux_x86_64_is_x86_64_linux_musl",
     "//tools/docs/docblocks:macos_arm64_is_aarch64_macos",
+    "//tools/docs/docblocks:run_integration",
     "//tools/docs/docsite:docsite",
     "//tools/docs/docsite:docsite_driver",
     "//tools/docs/protodoc:linux_aarch64_is_aarch64_linux_musl",
@@ -1568,6 +1570,7 @@ group(name = "all", deps = [
     "//rules/blackbox/tests:fuse",
     "//rules/blackbox/tests:toy",
     "//rules/blackbox/tests:toy_driver_in_package",
+    ":blackbox_vm_tests",
     # The release's command line as a Linux black-box test, built in the same build (cli/blackbox).
     "//cli/blackbox:release_driver_linux_x86_64",
     "//cli/blackbox:release_linux_x86_64",
@@ -1647,6 +1650,11 @@ group(name = "all", deps = [
     # examples/mojo/build_setting names.
     "toolchains//:mopm_0_0_159",
 ])
+
+# The VM black-box test, built (its check of the guest image's reference) and never run: no step gives it to `buck2 test`. Named where it is compatible
+# (rules/blackbox/defs.bzl, `vm_booking_configured`): in local mode, as the PR check builds, and on a farm that sets `[buildrules_re] vm_properties`; on a
+# farm that books no VM yet it is incompatible, this group is empty, and the rest of //ci:all builds.
+group(name = "blackbox_vm_tests", deps = ["//rules/blackbox/tests:toy_vm"] if vm_booking_configured() else [])
 
 # Read by //ci/negative:negative_check, which holds the known defect's files to each other.
 export_file(

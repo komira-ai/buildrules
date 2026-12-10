@@ -81,7 +81,7 @@ test "run --module-dir: load reads DIR/NAME, and asserts.star gets catch, matche
 
     const missing = try file(a, "missing.bzl", "load('nope.star', 'x')\n");
     const r2 = run(a, &.{ "run", "--dialect", "bzl", "--module-dir", dir, missing });
-    try t.expect(std.mem.startsWith(u8, r2.err, "error: cannot load nope.star: no such module\n"));
+    try t.expect(std.mem.startsWith(u8, r2.err, "error: cannot load nope.star: file nope.star not found\n"));
     try t.expectEqual(@as(u8, 1), r2.code);
     const r3 = run(a, &.{ "run", "--dialect", "bzl", missing });
     try t.expect(std.mem.startsWith(u8, r3.err, "error: cannot load nope.star: this evaluation loads no modules\n"));
@@ -203,24 +203,46 @@ test "run: output or errors that cannot be written are an error, exit 1" {
     }
 }
 
-test "the module directory's loader: a module's path and text, the harness for asserts.star, nothing for a missing module, and each allocation failing" {
+test "run --module-dir: FILE is at the top of DIR's tree, each module is read once, a buck FILE loads .bzl files, and a cycle is refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dir = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"), "tree" });
+    _ = try file(a, "tree/defs/rules.bzl", "load(':common.bzl', 'n')\nprint('rules')\ndef double():\n    return n * 2\n");
+    _ = try file(a, "tree/defs/common.bzl", "n = 21\n");
+    _ = try file(a, "tree/a.bzl", "load('//:b.bzl', 'b')\na = 1\n");
+    _ = try file(a, "tree/b.bzl", "load('a.bzl', 'a')\nb = 1\n");
+    const buck = try file(a, "BUCK", "load('//defs:rules.bzl', 'double')\nload('defs/rules.bzl', two = 'double')\nprint(double(), two())\n");
+    var r = run(a, &.{ "run", "--dialect", "buck", "--module-dir", dir, buck });
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqualStrings("rules\n42 42\n", r.out);
+    try t.expectEqual(@as(u8, 0), r.code);
+    const cyclic = try file(a, "cyclic.bzl", "load(':a.bzl', 'a')\n");
+    r = run(a, &.{ "run", "--dialect", "bzl", "--module-dir", dir, cyclic });
+    try t.expect(std.mem.startsWith(u8, r.err, "error: load cycle: a.bzl -> b.bzl -> a.bzl\n --> b.bzl:1:1\n"));
+    try t.expectEqual(@as(u8, 1), r.code);
+}
+
+test "the module directory's loader: a file's text, the harness for asserts.star, nothing for a missing file or another cell, and each allocation failing" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const dir = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"), "loader" });
     _ = try file(a, "loader/asserts.star", "x = 1\n");
+    _ = try file(a, "loader/sub/lib.star", "value = 5\n");
     var loader: cli.DirLoader = .{ .dir = dir };
-    const lib = (try cli.DirLoader.find(&loader, a, "../modules/lib.star")).?;
-    try t.expectEqualStrings("value = len('abcde')\n", lib.text);
-    try t.expectEqualStrings(try std.fs.path.join(a, &.{ dir, "../modules/lib.star" }), lib.path);
-    const asserts = (try cli.DirLoader.find(&loader, a, "asserts.star")).?;
-    try t.expect(asserts.predeclared.find("catch") != null);
-    try t.expect(lib.predeclared.find("catch") == null);
-    try t.expect((try cli.DirLoader.find(&loader, a, "missing.star")) == null);
+    const lib = (try cli.DirLoader.read(&loader, a, .{ .path = "sub/lib.star" })).?;
+    try t.expectEqualStrings("value = 5\n", lib.text);
+    try t.expect(lib.predeclared == null);
+    const asserts = (try cli.DirLoader.read(&loader, a, .{ .path = "asserts.star" })).?;
+    try t.expectEqualStrings("x = 1\n", asserts.text);
+    try t.expect(asserts.predeclared.?.find("catch") != null);
+    try t.expect((try cli.DirLoader.read(&loader, a, .{ .path = "missing.star" })) == null);
+    try t.expect((try cli.DirLoader.read(&loader, a, .{ .cell = "other", .path = "asserts.star" })) == null);
     var k: usize = 0;
     while (true) : (k += 1) {
         var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = k });
-        const found = cli.DirLoader.find(&loader, failing.allocator(), "asserts.star");
+        const found = cli.DirLoader.read(&loader, failing.allocator(), .{ .path = "asserts.star" });
         if (!failing.has_induced_failure) {
             try t.expect((try found) != null);
             break;
