@@ -1,7 +1,8 @@
 //! dist.zig, on the fixture site of twelve pages (testdata/site/README.md): the files written, the navigation, title and raw-twin link of
-//! every page, links and example files, the note of a block the build does not run, the Content-Security-Policy check; each refusal of
-//! the site, which writes nothing; each file that cannot be read or written; and every allocation failing. What the raw twins, llms.txt
-//! and llms-full.txt hold is llms_dist_test.zig's.
+//! every page, links and example files (published byte for byte, a short one shown under its link), 404.html, robots.txt and
+//! sitemap.xml, the note of a block the build does not run, the Content-Security-Policy check; each refusal of the site, which writes
+//! nothing; each file that cannot be read or written; and every allocation failing. What the raw twins, llms.txt and llms-full.txt hold
+//! is llms_dist_test.zig's.
 
 const std = @import("std");
 const assets = @import("assets");
@@ -115,13 +116,14 @@ fn expectContains(html: []const u8, part: []const u8) !void {
     }
 }
 
-test "the site is every page and its raw twin, the style sheets under their hash, each example file linked, once, and the llms files" {
+test "the site is every page and its raw twin, 404.html, the style sheets under their hash, each example file linked, once, the llms files, robots.txt and sitemap.xml" {
     var r = try Run.init();
     defer r.deinit();
     try t.expectEqual(dist.Outcome.written, try r.render());
     const hash = assets.hashOf(&assets.files);
     const a = r.arena.allocator();
     const want = [_][]const u8{
+        "404.html",
         try std.mem.concat(a, u8, &.{ "assets/", &hash, "/site.css" }),
         try std.mem.concat(a, u8, &.{ "assets/", &hash, "/theme.css" }),
         "docs/faq.md",
@@ -152,6 +154,8 @@ test "the site is every page and its raw twin, the style sheets under their hash
         "index.md",
         "llms-full.txt",
         "llms.txt",
+        "robots.txt",
+        "sitemap.xml",
     };
     const got = try r.files();
     try t.expectEqual(want.len, got.len);
@@ -248,6 +252,121 @@ test "example_link_rewritten" {
     try expectContains(try r.read("docs/quickstart/index.html"), "<a href=\"/examples/examples/site.toml\">site.toml</a>");
     try t.expectEqualStrings(try r.tree.readFileAlloc(r.arena.allocator(), "examples/site.toml", 1 << 20), try r.read("examples/examples/site.toml"));
     try t.expectEqualStrings(try r.tree.readFileAlloc(r.arena.allocator(), "examples/logo.svg", 1 << 20), try r.read("examples/examples/logo.svg"));
+}
+
+/// The fixture's pages by URL, in the order of docs.toml: what sitemap.xml lists.
+const urls = [_][]const u8{
+    "/",                     "/docs/quickstart/",       "/docs/install/",          "/docs/guide/",
+    "/docs/guide/links/",    "/docs/guide/examples/",   "/docs/guide/blocks/",     "/docs/guide/diagrams/",
+    "/docs/reference/flags/", "/docs/reference/codes/", "/docs/reference/output/", "/docs/faq/",
+};
+
+test "sitemap_lists_each_page_once" {
+    // The home page is listed by a section too, and is in sitemap.xml once; each page's URL at the domain of docs.toml, in the order of
+    // docs.toml, and nothing else: no raw twin, no example file, no 404.html.
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const a = r.arena.allocator();
+    var want = std.ArrayList(u8).empty;
+    try want.appendSlice(a, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+    for (urls) |u| try want.appendSlice(a, try std.mem.concat(a, u8, &.{ "<url><loc>https://docs.example.org", u, "</loc></url>\n" }));
+    try want.appendSlice(a, "</urlset>\n");
+    const got = try r.read("sitemap.xml");
+    try t.expectEqualStrings(want.items, got);
+    for (urls) |u| try t.expectEqual(@as(usize, 1), std.mem.count(u8, got, try std.mem.concat(a, u8, &.{ "org", u, "</loc>" })));
+    try t.expectEqual(urls.len, std.mem.count(u8, got, "<loc>"));
+}
+
+test "sitemap_has_no_date" {
+    // No lastmod, and no digit but those of the XML version, the encoding's name and the protocol's version: nothing in it depends on
+    // when the site is built.
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const got = try r.read("sitemap.xml");
+    try t.expect(std.mem.indexOf(u8, got, "lastmod") == null);
+    const a = r.arena.allocator();
+    var bare: []const u8 = got;
+    for ([_][]const u8{ "sitemap/0.9", "UTF-8", "version=\"1.0\"" }) |allowed| bare = try std.mem.replaceOwned(u8, a, bare, allowed, "");
+    for (bare) |c| try t.expect(!std.ascii.isDigit(c));
+}
+
+test "robots_names_sitemap" {
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    try t.expectEqualStrings("User-agent: *\nAllow: /\nSitemap: https://docs.example.org/sitemap.xml\n# llms.txt: https://docs.example.org/llms.txt\n",
+        try r.read("robots.txt"));
+}
+
+test "404.html is laid out as a page, with the navigation, the body of assets/404.html, no raw twin and not indexed" {
+    var r = try Run.init();
+    defer r.deinit();
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const html = try r.read("404.html");
+    const a = r.arena.allocator();
+    try expectContains(html, "<title>Page not found</title>\n");
+    try expectContains(html, "<meta name=\"robots\" content=\"noindex\">\n</head>\n");
+    try t.expect(std.mem.indexOf(u8, html, "rel=\"alternate\"") == null);
+    try expectContains(html, nav);
+    try t.expect(std.mem.indexOf(u8, html, "aria-current") == null);
+    try expectContains(html, try std.mem.concat(a, u8, &.{ "<main>\n", assets.not_found, "</main>\n" }));
+    const hash = assets.hashOf(&assets.files);
+    try expectContains(html, try std.mem.concat(a, u8, &.{ "<link rel=\"stylesheet\" href=\"/assets/", &hash, "/site.css\">\n" }));
+}
+
+test "example_file_published_raw_byte_equal" {
+    // Bytes that are not text, CR LF line ends, no newline at the end, and a file over the size whose view is read: each copied to
+    // /examples/<its path> as it is in the tree.
+    var r = try Run.init();
+    defer r.deinit();
+    const a = r.arena.allocator();
+    const big = try a.alloc(u8, dist.max_view_bytes + 1);
+    for (big, 0..) |*c, i| c.* = @truncate(i *% 31);
+    const odd = [_][2][]const u8{
+        .{ "examples/bin.dat", "\x00\x01\xff\xfe\r\n\x7f" },
+        .{ "examples/crlf.txt", "a\r\nb\r\n" },
+        .{ "examples/no newline.txt", "last line" },
+        .{ "examples/big.txt", big },
+    };
+    for (odd) |f| try r.tree.writeFile(.{ .sub_path = f[0], .data = f[1] });
+    try r.tree.writeFile(.{ .sub_path = "docs/faq.md", .data = "# FAQ\n\n[bin](../examples/bin.dat), [crlf](../examples/crlf.txt), " ++
+        "[no newline](../examples/no%20newline.txt) and [big](../examples/big.txt).\n" });
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    for (odd) |f| {
+        const got = try r.out.readFileAlloc(a, try std.mem.concat(a, u8, &.{ "examples/", f[0] }), 2 << 20);
+        try t.expectEqualSlices(u8, f[1], got);
+    }
+    // Of the four, the two short text files are shown under the link; the file not text and the one too large to read are not.
+    const faq = try r.read("docs/faq/index.html");
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, faq, "<details class=\"example-file\">"));
+    try expectContains(faq, "<summary>examples/crlf.txt (2 lines)</summary>\n<pre><code>a\r\nb\r\n</code></pre>");
+    try expectContains(faq, "<summary>examples/no newline.txt (1 line)</summary>\n<pre><code>last line</code></pre>");
+}
+
+test "collapsible_only_up_to_80_lines" {
+    // The fixture's links to its example files show each, folded, under the paragraph of the link; a file of 81 lines is not shown.
+    var r = try Run.init();
+    defer r.deinit();
+    const a = r.arena.allocator();
+    const site_toml = "<details class=\"example-file\">\n<summary>examples/site.toml (2 lines)</summary>\n<pre><code># An example configuration " ++
+        "the pages link to.\nname = &quot;demo&quot;\n</code></pre>\n</details>\n";
+    var eighty = std.ArrayList(u8).empty;
+    for (0..80) |_| try eighty.appendSlice(a, "x\n");
+    try r.tree.writeFile(.{ .sub_path = "examples/80.txt", .data = eighty.items });
+    try r.tree.writeFile(.{ .sub_path = "examples/81.txt", .data = try std.mem.concat(a, u8, &.{ eighty.items, "x\n" }) });
+    try r.tree.writeFile(.{ .sub_path = "docs/faq.md", .data = "# FAQ\n\n[80](../examples/80.txt)\n\n[81](../examples/81.txt)\n" });
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    try expectContains(try r.read("docs/quickstart/index.html"), "<a href=\"/examples/examples/site.toml\">site.toml</a>.</p>\n" ++ site_toml);
+    const examples = try r.read("docs/guide/examples/index.html");
+    try expectContains(examples, "<a href=\"/examples/examples/logo.svg\">logo</a>, shown here:</p>\n" ++ site_toml ++
+        "<details class=\"example-file\">\n<summary>examples/logo.svg (1 line)</summary>\n");
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, examples, "<details"));
+    const faq = try r.read("docs/faq/index.html");
+    try expectContains(faq, "<p><a href=\"/examples/examples/80.txt\">80</a></p>\n<details class=\"example-file\">\n<summary>examples/80.txt (80 lines)</summary>\n");
+    try expectContains(faq, "<p><a href=\"/examples/examples/81.txt\">81</a></p>\n</main>\n");
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, faq, "<details"));
 }
 
 test "a block the build does not run says why, its reason escaped; a block it runs says nothing" {
@@ -398,6 +517,21 @@ const failures = [_]Failure{
             try r.out.makePath("examples/examples/logo.svg");
         }
     }.f, .want = "cannot copy examples/logo.svg to out/examples/examples/logo.svg: IsDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("404.html");
+        }
+    }.f, .want = "cannot write out/404.html: IsDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("robots.txt");
+        }
+    }.f, .want = "cannot write out/robots.txt: IsDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("sitemap.xml");
+        }
+    }.f, .want = "cannot write out/sitemap.xml: IsDir", .wrote = true },
 };
 
 test "a page or example file that cannot be read is failed before anything is written; a file that cannot be written, named" {

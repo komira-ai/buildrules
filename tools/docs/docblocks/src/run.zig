@@ -5,7 +5,17 @@
 //!
 //! The runner table is the interface to the language runners: for each language, the program that runs a block and the one that checks
 //! a block without running it, each given the path of the block's text as its last argument; a language without the first is only
-//! shown.
+//! shown. Three more kinds of row run no program of the table that way:
+//!
+//! - A bound runner (`Runner.binding`), a program a repository binds to a language in docs.toml (`[code] runner`, a section's
+//!   `runner`; bound.zig): a block runs as `RUNNER FILE DIR`, the path of its text and of its directory, and passes on exit 0 (its
+//!   `exit=N`) with what its output fences hold; its stderr is in the diff of a failure. A bound runner cannot check without running.
+//!   A runner that did not run the block to its end (absent, not executable or past a limit: class `refused`, `hang` or
+//!   `output-too-big` of the contract) is the row `refused`, whose reason says which, and the page's refusal `runner-failed` at the
+//!   block's line: the runner failed, not the block.
+//! - A language docblocks checks itself (`Runner.syntax`; syntax.zig: toml and json): nothing runs; the text is parsed, and the row is
+//!   `checked`, with a diff naming the page line of a syntax error. It prints nothing, so an output fence of it must be empty.
+//! - A language of `[code] skip` (`Runner.skip`): no block of it runs, and each is the row `skipped` with the reason.
 //!
 //! The work directory, empty at the start and absolute, holds what a run makes:
 //!
@@ -19,6 +29,8 @@
 //! For each block, in page order:
 //!
 //! - `ignore (reason)`: row `ignored` with its reason; nothing runs.
+//! - a language of `[code] skip`: row `skipped` with the skip's reason; nothing runs.
+//! - a language docblocks checks itself: row `checked`, the text parsed (and with `file=PATH` written to PATH first).
 //! - a language that is only shown: row `shown`.
 //! - `file=PATH`: the text is written to PATH in the block's directory and not run; the language's check runs on that file when the
 //!   language has one (the row is the check's), else the row is `written`.
@@ -37,7 +49,8 @@
 //! `docblocks run` prints after `<page>:<line>: ` (`output differs`, `exit 1, expected 0`, `hang: ...`).
 //!
 //! A page with a refusal of page.zig runs nothing: its report is those refusals. A page in a section of `blocks = "run"` (`require`)
-//! of which no block ran is refused with `blocks-none` at line 1. A directory or file of the work directory that cannot be made is the
+//! of which no block ran (a block checked by docblocks itself, not written to a file, counts as run) is refused with `blocks-none` at
+//! line 1. A directory or file of the work directory that cannot be made is the
 //! row `refused` of that block; the work directory's own layout that cannot be made, or a link of it, stops the run (`Outcome.unwritable`).
 
 const std = @import("std");
@@ -60,7 +73,21 @@ pub const Runner = struct {
     check: ?[]const []const u8 = null,
     /// What the runner is given: the block's text, or the Mojo program of the block.
     wrap: enum { none, mojo } = .none,
+    /// The `[[binding]]` of docs.toml whose program `run` is: the block's directory is given after its text (`RUNNER FILE DIR`), and a
+    /// runner that does not run the block to its end is `runner-failed`. Null for a runner of a flag.
+    binding: ?[]const u8 = null,
+    /// The check docblocks does itself, with no process (syntax.zig); `run` and `check` are then null.
+    syntax: ?Syntax = null,
+    /// The reason of `[code] skip`: no block of the language runs.
+    skip: ?[]const u8 = null,
 };
+
+/// Where a syntax check found the text is not of its language: the line of the text (from 1; one past its last line at its end), the
+/// column, and what is wrong.
+pub const Fault = struct { line: u32, column: u32, message: []const u8 };
+
+/// A syntax check of the text of a block: null when it is of the language.
+pub const Syntax = *const fn (alloc: Allocator, text: []const u8) Allocator.Error!?Fault;
 
 /// The name of what `mojo build` writes when it checks a block (`no_run`), in the block's directory: the program is compiled, not run.
 pub const mojo_check_out = "docblocks-check.out";
@@ -79,7 +106,11 @@ pub fn mojoRunner(alloc: Allocator, program: []const u8) Allocator.Error!Runner 
 /// The languages of `table` as the fence reader knows them.
 pub fn langs(alloc: Allocator, table: []const Runner) Allocator.Error![]const info.Lang {
     const out = try alloc.alloc(info.Lang, table.len);
-    for (table, out) |r, *l| l.* = .{ .name = r.lang, .runs = r.run != null, .no_run = r.run != null and r.check != null };
+    for (table, out) |r, *l| {
+        const runs = r.run != null or r.syntax != null or r.skip != null;
+        // A block of a skipped language takes any attribute: it does not run, whatever it says.
+        l.* = .{ .name = r.lang, .runs = runs, .no_run = r.skip != null or (r.run != null and r.check != null) };
+    }
     return out;
 }
 
@@ -119,18 +150,23 @@ pub const Outcome = union(enum) {
 const Page = struct {
     alloc: Allocator,
     in: Input,
-    /// Some block was run (not checked, written, ignored or shown).
+    /// Some block was run, or checked by docblocks itself and not written to a file (not checked by a runner, written, ignored, skipped or
+    /// shown).
     ran: bool = false,
     /// The absolute paths of the Mojo programs written so far.
     programs: std.ArrayList([]const u8) = .empty,
+    /// `runner-failed`: a refusal for each block a bound runner did not run to its end.
+    failed: std.ArrayList(report.Refusal) = .empty,
 
     fn abs(p: *const Page, rel: []const u8) Allocator.Error![]const u8 {
         return std.fs.path.join(p.alloc, &.{ p.in.work_path, rel });
     }
 
-    fn spec(p: *Page, argv: []const []const u8, file: []const u8, dir: []const u8) Allocator.Error!sandbox.Spec {
+    /// The spec that runs `argv` on `file` in `dir`; with `bound`, `dir` is given after `file` (`RUNNER FILE DIR`).
+    fn spec(p: *Page, argv: []const []const u8, file: []const u8, dir: []const u8, bound: bool) Allocator.Error!sandbox.Spec {
+        const args: []const []const u8 = if (bound) &.{ try p.abs(file), try p.abs(dir) } else &.{try p.abs(file)};
         return .{
-            .argv = try std.mem.concat(p.alloc, []const u8, &.{ argv, &.{try p.abs(file)} }),
+            .argv = try std.mem.concat(p.alloc, []const u8, &.{ argv, args }),
             .dir = try p.abs(dir),
             .path = try p.abs("bin"),
             .timeout_secs = p.in.timeout_secs,
@@ -214,7 +250,7 @@ fn rowOf(p: *Page, b: page.Block, got: sandbox.Result, check: bool) Allocator.Er
 
 /// Runs `argv` on `file` in `dir` for a block of runner `r`; the output of a Mojo block names the page for its programs' paths.
 fn spawnOf(p: *Page, spawner: Spawner, r: Runner, argv: []const []const u8, file: []const u8, dir: []const u8) Allocator.Error!sandbox.Result {
-    var got = try spawner.spawn(spawner.ctx, p.alloc, try p.spec(argv, file, dir));
+    var got = try spawner.spawn(spawner.ctx, p.alloc, try p.spec(argv, file, dir, r.binding != null));
     if (r.wrap == .mojo) {
         got.stdout = try mojo.mapPaths(p.alloc, got.stdout, p.programs.items, p.in.page);
         got.stderr = try mojo.mapPaths(p.alloc, got.stderr, p.programs.items, p.in.page);
@@ -234,20 +270,77 @@ fn writeText(p: *Page, r: Runner, rel: []const u8, text: []const u8) !void {
     if (r.wrap == .mojo) try p.programs.append(p.alloc, try p.abs(rel));
 }
 
+/// Writes `text`, of block `b` of runner `r`, to `path` in its directory `dir` (relative to the work directory), which it makes; gives
+/// the path relative to the work directory, or the row `refused` that says what could not be made.
+fn writeFileOf(p: *Page, r: Runner, b: page.Block, dir: []const u8, path: []const u8, text: []const u8) Allocator.Error!union(enum) { rel: []const u8, refused: results.Row } {
+    const a = p.alloc;
+    p.in.work.makePath(dir) catch |e| return .{ .refused = try refusedRow(a, b, "cannot make its directory", e) };
+    const rel = try std.fs.path.join(a, &.{ dir, path });
+    p.in.work.makePath(std.fs.path.dirname(rel).?) catch |e| return .{ .refused = try refusedRow(a, b, "cannot make the directory of its file", e) };
+    writeText(p, r, rel, text) catch |e| switch (e) {
+        error.OutOfMemory => |oom| return oom,
+        else => return .{ .refused = try refusedRow(a, b, "cannot write its file", e) },
+    };
+    return .{ .rel = rel };
+}
+
+/// The row of block `b` of a language docblocks checks itself with `check`: its text (written to its `file=` path first, when it has
+/// one) parsed, and each output fence of it held to the nothing a check prints.
+fn checkedRow(p: *Page, r: Runner, b: page.Block, dir: []const u8, check: Syntax) Allocator.Error!results.Row {
+    const a = p.alloc;
+    const text = try page.text(a, b.body);
+    var row: results.Row = .{ .line = b.line, .lang = b.lang, .class = .checked, .file = b.attrs.file };
+    if (b.attrs.file) |path| {
+        switch (try writeFileOf(p, r, b, dir, path, text)) {
+            .rel => {},
+            .refused => |refused| return refused,
+        }
+    } else {
+        p.ran = true;
+    }
+    var parts = [3][]const u8{ "", "", "" };
+    if (try check(a, text)) |f| {
+        parts[0] = try std.fmt.allocPrint(a, "{s} syntax error at {s}:{d}, column {d}: {s}\n", .{ b.lang, p.in.page, b.line + f.line, f.column, f.message });
+    }
+    const fences = [_]struct { ?page.Output, []const u8 }{ .{ b.stdout, "output" }, .{ b.stderr, "output stderr" } };
+    for (fences, parts[1..]) |f, *part| {
+        const fence = f[0] orelse continue;
+        if (try compare.diff(a, p.in.page, fence.line, fence.text, "")) |d| part.* = try std.fmt.allocPrint(a, "{s} differs: a block docblocks checks itself prints nothing\n{s}", .{ f[1], d });
+    }
+    const joined = try std.mem.concat(a, u8, &parts);
+    if (joined.len > 0) row.diff = joined;
+    return row;
+}
+
+/// The row of block `b`, which bound runner `r` ran as `got`: a runner that did not run it to its end (absent, not executable, past a
+/// limit) is the row `refused` and the page's refusal `runner-failed`; else the row of the run.
+fn boundRow(p: *Page, r: Runner, b: page.Block, got: sandbox.Result) Allocator.Error!results.Row {
+    const a = p.alloc;
+    const why = switch (got.class) {
+        .refused => got.refused.?,
+        .hang => try std.fmt.allocPrint(a, "hang: ran past timeout_secs {d} and was killed", .{p.in.timeout_secs}),
+        .@"output-too-big" => try std.fmt.allocPrint(a, "output-too-big: printed more than {d} bytes, stdout and stderr together, and was killed", .{sandbox.max_output}),
+        .ran, .signal, .oom => return rowOf(p, b, got, false),
+    };
+    const what = try std.fmt.allocPrint(a, "the runner `{s}` of `{s}` failed: {s}", .{ r.binding.?, b.lang, why });
+    try p.failed.append(a, .{ .file = p.in.page, .line = b.line, .code = "runner-failed", .message = what });
+    return .{ .line = b.line, .lang = b.lang, .class = .refused, .reason = why, .diff = try std.fmt.allocPrint(a, "refused: {s}", .{what}) };
+}
+
 /// The row of block `b` of the page, in the directory `dir` (relative to the work directory).
 fn block(p: *Page, spawner: Spawner, b: page.Block, dir: []const u8) Allocator.Error!results.Row {
     const a = p.alloc;
     if (b.attrs.ignore) |why| return .{ .line = b.line, .lang = b.lang, .class = .ignored, .reason = why };
     const r = findRunner(p.in.table, b.lang);
+    if (r.skip) |why| return .{ .line = b.line, .lang = b.lang, .class = .skipped, .reason = why };
+    if (r.syntax) |check| return checkedRow(p, r, b, dir, check);
     const run_argv = r.run orelse return .{ .line = b.line, .lang = b.lang, .class = .shown };
     p.in.work.makePath(dir) catch |e| return refusedRow(a, b, "cannot make its directory", e);
     const text = try textOf(p, r, b);
     if (b.attrs.file) |path| {
-        const rel = try std.fs.path.join(a, &.{ dir, path });
-        p.in.work.makePath(std.fs.path.dirname(rel).?) catch |e| return refusedRow(a, b, "cannot make the directory of its file", e);
-        writeText(p, r, rel, text) catch |e| switch (e) {
-            error.OutOfMemory => |oom| return oom,
-            else => return refusedRow(a, b, "cannot write its file", e),
+        const rel = switch (try writeFileOf(p, r, b, dir, path, text)) {
+            .rel => |rel| rel,
+            .refused => |refused| return refused,
         };
         const check = (if (r.wrap == .mojo) null else r.check) orelse return .{ .line = b.line, .lang = b.lang, .class = .written, .file = path };
         var row = try rowOf(p, b, try spawnOf(p, spawner, r, check, rel, dir), true);
@@ -262,7 +355,9 @@ fn block(p: *Page, spawner: Spawner, b: page.Block, dir: []const u8) Allocator.E
     // A block that says no_run has a check: page.read refused no_run for a language without one.
     if (b.attrs.no_run) return rowOf(p, b, try spawnOf(p, spawner, r, r.check.?, file, dir), true);
     p.ran = true;
-    return rowOf(p, b, try spawnOf(p, spawner, r, run_argv, file, dir), false);
+    const got = try spawnOf(p, spawner, r, run_argv, file, dir);
+    if (r.binding != null) return boundRow(p, r, b, got);
+    return rowOf(p, b, got, false);
 }
 
 /// The directory of block `b`, relative to the work directory.
@@ -284,7 +379,7 @@ pub fn run(alloc: Allocator, spawner: Spawner, in: Input) Allocator.Error!Outcom
     var p: Page = .{ .alloc = alloc, .in = in };
     const rows = try alloc.alloc(results.Row, read.blocks.len);
     for (read.blocks, rows) |b, *row| row.* = try block(&p, spawner, b, try dirOf(alloc, b));
-    var refusals: std.ArrayList(report.Refusal) = .empty;
+    var refusals = p.failed;
     if (in.require and !p.ran) {
         try refusals.append(alloc, .{ .file = in.page, .line = 1, .code = "blocks-none", .message = "the page is in a section of " ++
             "`blocks = \"run\"` and no block of it ran: it holds no block of a language that runs, or every such block is no_run, " ++

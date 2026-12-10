@@ -27,6 +27,7 @@
 //!     [[binding]] name, kind          both required
 //!     [code] timeout_secs (1 to 3600), runner = { <lang> = "<binding>" }, skip = { <lang> = "<reason>" }
 //!                                     a reason is one line of 8 to 160 characters                    skip-reason-bad
+//!                                     no runner or skip of `text`, `message`, `diagram` or `output`  type
 //!     [examples] roots                relative paths (`docblocks examples` reports example-untested, examples.zig)
 //!     [api] protos, cli, [api.mcp] server_name and instructions, [api.excluded] "<Service>/<Method>" = "<reason>"
 //!                                     each proto a relative path                                     api-proto-missing
@@ -111,6 +112,8 @@ pub const Section = struct {
     note: ?Text = null,
     /// `optional = true`: llms.txt lists the section's pages under its one `## Optional`, for links an agent can skip.
     optional: bool = false,
+    /// The section's `runner`: the runner of each language for the blocks of its pages (`docblocks run`, bound.zig).
+    runners: []const Pair = &.{},
 };
 
 pub const Binding = struct { name: Text, kind: Text };
@@ -156,6 +159,11 @@ pub const Manifest = struct {
     bindings: []const Binding = &.{},
     /// The runner of every language, of `[code]` and of every section: the key is the language, the value the binding.
     runners: []const Pair = &.{},
+    /// `[code] runner` alone: the runner of each language for every page that no section's runner of the language covers.
+    code_runners: []const Pair = &.{},
+    /// `[code] skip`, each reason one line of 8 to 160 characters (one that is not is refused and left out): no block of the language
+    /// runs, and the reason is in the report of each block of it.
+    skips: []const Pair = &.{},
     /// `[code] timeout_secs`, when it is given and from 1 to 3600.
     timeout_secs: ?u32 = null,
     api: ?Api = null,
@@ -191,6 +199,15 @@ pub fn nameOk(s: []const u8) bool {
     }
     return s[0] != '-' and s[s.len - 1] != '-' and std.mem.indexOf(u8, s, "--") == null;
 }
+
+/// A reason of `[code.skip]` or `[api.excluded]`: one line of 8 to 160 characters.
+pub fn reasonOk(s: []const u8) bool {
+    return oneLine(s, 8, 160);
+}
+
+/// The languages that take no runner and no skip: `text`, `message` and `diagram` are only shown (cli.zig), and ```output is an output
+/// fence, not a language.
+pub const not_run = [_][]const u8{ "text", "message", "diagram", "output" };
 
 /// One line of 1 to 200 characters ending in `.`.
 pub fn summaryOk(s: []const u8) bool {
@@ -389,7 +406,7 @@ const D = struct {
     }
 
     /// A table of strings: `runner`, `skip`, `excluded`. `where` ends in `.`.
-    fn pairs(d: D, v: toml.Value, line: u32, where: []const u8, key: []const u8) Allocator.Error![]const Pair {
+    fn pairs(d: D, v: toml.Value, line: u32, where: []const u8, key: []const u8) Allocator.Error![]Pair {
         const t = (try d.table(v, line, where, key)) orelse return &.{};
         const inner = try std.mem.concat(d.f.arena, u8, &.{ where, key, "." });
         var out: std.ArrayList(Pair) = .empty;
@@ -412,10 +429,28 @@ const D = struct {
     /// A reason (of `[code.skip]` or `[api.excluded]`): one line of 8 to 160 characters.
     fn reasons(d: D, all: []const Pair, where: []const u8) Allocator.Error!void {
         for (all) |p| {
-            if (!oneLine(p.value.text, 8, 160)) {
+            if (!reasonOk(p.value.text)) {
                 try d.refuse(p.value.line, .@"skip-reason-bad", std.fmt.allocPrint(d.f.arena, "the reason of `{s}` `{s}` is not one line of 8 to 160 characters", .{ where, p.key }));
             }
         }
+    }
+
+    /// The pairs of `runner` or `skip` (`where` is `code.runner.`, `section.runner.` or `code.skip.`) whose language takes one: each of
+    /// `not_run` is refused and left out.
+    fn langs(d: D, all: []Pair, where: []const u8) Allocator.Error![]Pair {
+        var good: usize = 0;
+        for (all) |p| {
+            const shown = for (not_run) |l| {
+                if (eql(l, p.key)) break true;
+            } else false;
+            if (shown) {
+                try d.wrong(p.value.line, where, p.key, "of a language that runs: `text`, `message` and `diagram` are only shown and `output` is an output fence");
+            } else {
+                all[good] = p;
+                good += 1;
+            }
+        }
+        return all[0..good];
     }
 };
 
@@ -542,6 +577,7 @@ fn decodeSection(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allo
     var run = false;
     var note: ?Text = null;
     var optional = false;
+    var own: []const Pair = &.{};
     for (t.keys.items, t.values.items, t.lines.items) |key, v, line| {
         if (eql(key, "name")) {
             named = true;
@@ -563,7 +599,8 @@ fn decodeSection(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allo
                 }
             }
         } else if (eql(key, "runner")) {
-            try runners.appendSlice(d.f.arena, try d.pairs(v, line, "section.", key));
+            own = try d.langs(try d.pairs(v, line, "section.", key), "section.runner.");
+            try runners.appendSlice(d.f.arena, own);
         } else if (eql(key, "note")) {
             if (try d.string(v, line, "section.", key)) |s| {
                 if (oneLine(s.text, 1, 160)) {
@@ -581,7 +618,7 @@ fn decodeSection(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair)) Allo
     if (!named) try d.absent(t.line, "section.", "name");
     const n = name orelse return null;
     if (pages.len == 0) try d.refuse(n.line, .@"section-empty", std.fmt.allocPrint(d.f.arena, "the section `{s}` lists no page", .{n.text}));
-    return .{ .name = n, .pages = pages, .run = run, .note = note, .optional = optional };
+    return .{ .name = n, .pages = pages, .run = run, .note = note, .optional = optional, .runners = own };
 }
 
 /// section-reserved and section-twice: each section whose name is a name the tools use (`Optional` unless it is optional), and each
@@ -672,9 +709,18 @@ fn decodeCode(d: D, t: *const toml.Table, runners: *std.ArrayList(Pair), m: *Man
                 else => try d.wrong(line, "code.", key, "an integer from 1 to 3600"),
             }
         } else if (eql(key, "runner")) {
-            try runners.appendSlice(d.f.arena, try d.pairs(v, line, "code.", key));
+            m.code_runners = try d.langs(try d.pairs(v, line, "code.", key), "code.runner.");
+            try runners.appendSlice(d.f.arena, m.code_runners);
         } else if (eql(key, "skip")) {
-            try d.reasons(try d.pairs(v, line, "code.", key), "code.skip");
+            const skips = try d.langs(try d.pairs(v, line, "code.", key), "code.skip.");
+            try d.reasons(skips, "code.skip");
+            var good: usize = 0;
+            for (skips) |p| {
+                if (!reasonOk(p.value.text)) continue;
+                skips[good] = p;
+                good += 1;
+            }
+            m.skips = skips[0..good];
         } else {
             try d.unknown(line, "code.", key);
         }

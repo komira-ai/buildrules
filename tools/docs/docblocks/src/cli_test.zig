@@ -46,7 +46,7 @@ const Host = struct {
 
 const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
     "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]\n" ++
-    "                     [--mojo PROGRAM] [--tool NAME=PROGRAM...]\n" ++
+    "                     [--mojo PROGRAM] [--tool NAME=PROGRAM...] [--bind NAME=PROGRAM...]\n" ++
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links --docs FILE --report FILE [--page FILE...] [--example-root DIR...]\n" ++
@@ -411,7 +411,7 @@ const run_docs =
 const run_page = "# Demo\n\n```fixture\nout hi\n```\n\n```output\nhi\n```\n\n```text\nshown\n```\n";
 
 const run_report = "{\"page\":\"docs/index.md\",\"counts\":{\"blocks\":2,\"failed\":0,\"ran\":1,\"hang\":0,\"output-too-big\":0,\"signal\":0," ++
-    "\"oom\":0,\"refused\":0,\"ignored\":0,\"written\":0,\"shown\":1,\"refusals\":0},\"rows\":[{\"line\":3,\"lang\":\"fixture\"," ++
+    "\"oom\":0,\"refused\":0,\"ignored\":0,\"written\":0,\"shown\":1,\"checked\":0,\"skipped\":0,\"refusals\":0},\"rows\":[{\"line\":3,\"lang\":\"fixture\"," ++
     "\"class\":\"ran\",\"exit\":0},{\"line\":11,\"lang\":\"text\",\"class\":\"shown\"}],\"refusals\":[]}\n";
 
 /// A tree for `run`: docs.toml, the page docs/index.md and the text-only page docs/text.md.
@@ -651,6 +651,7 @@ test "run: the flags of the language runners and the tools, and their refusals" 
     try refused(try with(a, base, &.{ "--tool", "../x=/p" }), "--tool ../x=/p: `../x` " ++ not_a_name);
     try refused(try with(a, base, &.{ "--tool=-v=/p" }), "--tool -v=/p: `-v` " ++ not_a_name);
     try refused(try with(a, base, &.{ "--tool", "a=x", "b=y", "--tool=a=z" }), "--tool a given twice");
+    try refused(try with(a, base, &.{ "--bind", "a=x", "--bind=a=y" }), "--bind a given twice");
     try refused(try with(a, base, &.{ "--runner", "sh=x", "--sh", "y" }), "--runner sh and --sh both bind `sh`");
     try refused(try with(a, base, &.{ "--python", "y", "--runner", "fixture=x", "python=x" }), "--runner python and --python both bind `python`");
 }

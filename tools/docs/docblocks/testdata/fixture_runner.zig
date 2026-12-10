@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fixture runner of the tests of `docblocks run` (os_test.zig, main_test.zig): a stand-in for a language runner, not code of the
-//! package. It is run as `fixture_runner FILE` (run the block) or `fixture_runner --check FILE` (check it without running it), and FILE
-//! holds one command per line; a blank line and a line starting with `#` are skipped.
+//! package. It is run as `fixture_runner FILE` (run the block), `fixture_runner --check FILE` (check it without running it) or
+//! `fixture_runner FILE DIR` (run the block, as a runner docs.toml binds is run: bound_os_test.zig), and FILE holds one command per
+//! line; a blank line and a line starting with `#` are skipped.
 //!
 //!     out [TEXT]          TEXT and a newline on stdout
 //!     err [TEXT]          TEXT and a newline on stderr
@@ -14,13 +15,14 @@
 //!     ls                  the names in its working directory, sorted, a line each
 //!     write PATH [TEXT]   PATH made with TEXT and a newline; one that cannot be made is `write PATH: <error>` on stderr and exit 1
 //!     cat PATH            the bytes of PATH
+//!     argv PATH           PATH made with each of its own arguments after its name, a line each
 //!
 //! Past the last line it exits 0. A command it does not know is `line N: unknown command <word>` on stderr and exit 2 when run, and the
 //! same with exit 1 when checked; a check runs nothing and prints nothing else.
 
 const std = @import("std");
 
-const commands = [_][]const u8{ "out", "err", "exit", "hang", "flood", "signal", "env", "pwd", "ls", "write", "cat" };
+const commands = [_][]const u8{ "out", "err", "exit", "hang", "flood", "signal", "env", "pwd", "ls", "write", "cat", "argv" };
 
 fn say(file: std.fs.File, parts: []const []const u8) void {
     for (parts) |p| file.writeAll(p) catch std.process.exit(3);
@@ -35,8 +37,8 @@ pub fn main() u8 {
     const a = arena.allocator();
     const args = std.process.argsAlloc(a) catch return 3;
     const check = args.len == 3 and std.mem.eql(u8, args[1], "--check");
-    if (args.len != 2 and !check) return 3;
-    const path = args[args.len - 1];
+    if (args.len != 2 and args.len != 3) return 3;
+    const path = if (check) args[2] else args[1];
     const text = std.fs.cwd().readFileAlloc(a, path, 1 << 20) catch return 3;
     const stdout = std.fs.File.stdout();
     const stderr = std.fs.File.stderr();
@@ -101,6 +103,10 @@ pub fn main() u8 {
                 say(stderr, &.{ "write ", target, ": ", @errorName(e), "\n" });
                 return 1;
             };
+        } else if (std.mem.eql(u8, word, "argv")) {
+            var lines_of: std.ArrayList(u8) = .empty;
+            for (args[1..]) |arg| lines_of.print(a, "{s}\n", .{arg}) catch return 3;
+            std.fs.cwd().writeFile(.{ .sub_path = rest, .data = lines_of.items }) catch return 3;
         } else {
             const bytes = std.fs.cwd().readFileAlloc(a, rest, 1 << 20) catch return 3;
             say(stdout, &.{bytes});

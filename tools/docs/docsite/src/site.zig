@@ -17,10 +17,11 @@
 //!
 //! and its raw twin, the Markdown an agent reads, is at the URL without its trailing `/` and with `.md` (`/index.md` for the home page);
 //! each page links to it. Two pages at one URL (`docs/x.md` and `docs/x/index.md`, or `index.md` beside a home page elsewhere) are
-//! refused, `page-url-twice`: one would overwrite the other in dist.
+//! refused, `page-url-twice`: one would overwrite the other in dist. So is a page at `/404.html/`, `/robots.txt/` or `/sitemap.xml/`,
+//! `page-url-reserved`: dist writes a file of that name where the page's directory would be.
 //!
-//! The raw twins, llms.txt and llms-full.txt name the site by `domain`, `https://<domain>/`: a docs.toml without one is refused,
-//! `domain-missing`.
+//! The raw twins, llms.txt, llms-full.txt, sitemap.xml and robots.txt name the site by `domain`, `https://<domain>/`: a docs.toml without
+//! one is refused, `domain-missing`.
 
 const std = @import("std");
 const toml = @import("toml");
@@ -75,8 +76,8 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
     var pages = std.ArrayList(links.Page).empty;
     var refused = std.ArrayList([]const u8).empty;
     const domain = if (root.get("domain")) |d| d.string else blk: {
-        try refused.append(alloc, try std.fmt.allocPrint(alloc, "domain-missing: {s} has no `domain`: the raw twins, llms.txt and " ++
-            "llms-full.txt name the site by it", .{docs}));
+        try refused.append(alloc, try std.fmt.allocPrint(alloc, "domain-missing: {s} has no `domain`: the raw twins, llms.txt, " ++
+            "llms-full.txt, sitemap.xml and robots.txt name the site by it", .{docs}));
         break :blk "";
     };
     if (excludedBy(m, home)) |e| try refused.append(alloc, try std.fmt.allocPrint(alloc, "home-excluded: {s} is the home page and " ++
@@ -104,6 +105,9 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
     } };
 }
 
+/// The URLs no page may be at: a file dist writes at the root of the site has the name of each (see the file comment).
+const reserved = [_][]const u8{ "/404.html/", "/robots.txt/", "/sitemap.xml/" };
+
 /// The entry of `[pages] exclude` that names `path` (the path itself, or a directory it is under), or null.
 fn excludedBy(m: schema.Manifest, path: []const u8) ?[]const u8 {
     for (m.exclude) |e| {
@@ -119,6 +123,10 @@ fn add(alloc: Allocator, pages: *std.ArrayList(links.Page), refused: *std.ArrayL
         if (std.mem.eql(u8, p.path, path)) return i;
     }
     const url = try urlOf(alloc, home, path);
+    for (reserved) |r| {
+        if (std.mem.eql(u8, url, r)) try refused.append(alloc, try std.fmt.allocPrint(alloc, "page-url-reserved: {s} would be at {s}, " ++
+            "where dist writes the file {s}", .{ path, url, r[1 .. r.len - 1] }));
+    }
     for (pages.items) |p| {
         if (std.mem.eql(u8, p.url, url)) try refused.append(alloc, try std.fmt.allocPrint(alloc, "page-url-twice: {s} and {s} are both at {s}", .{ p.path, path, url }));
     }

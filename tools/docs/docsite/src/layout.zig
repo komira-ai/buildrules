@@ -6,7 +6,9 @@
 //! - The style sheets are assets/theme.css and assets/site.css under `/assets/<hash>/` (assets/assets.zig); there is no script, no
 //!   inline style and no event attribute (csp.zig checks the whole document), and the Content-Security-Policy (`csp`) allows only
 //!   'self': a page loads nothing from another site and runs nothing written into it.
-//! - `<link rel="alternate" type="text/markdown">` names the page's raw twin (site.zig, `rawUrlOf`), the Markdown an agent reads.
+//! - `<link rel="alternate" type="text/markdown">` names the page's raw twin (site.zig, `rawUrlOf`), the Markdown an agent reads. A
+//!   page with no twin, 404.html (the page of an address the site does not have), has no such link and carries
+//!   `<meta name="robots" content="noindex">` instead, so a search engine does not list it.
 //! - The navigation lists each section of docs.toml by its name and its pages by their titles, in the order of docs.toml; the link to
 //!   the page itself carries `aria-current="page"`.
 //!
@@ -30,7 +32,8 @@ pub const Page = struct {
     /// The page's H1, as text.
     title: []const u8,
     url: []const u8,
-    raw_url: []const u8,
+    /// The URL of its raw twin; null for 404.html (see the file comment).
+    raw_url: ?[]const u8,
     /// The directory of the style sheets: assets/assets.zig's hash.
     assets: []const u8,
     nav: []const NavSection,
@@ -57,9 +60,12 @@ fn document(w: *Writer, p: Page) Writer.Error!void {
         try url(w, p.assets);
         try w.print("/{s}\">\n", .{sheet});
     }
-    try w.writeAll("<link rel=\"alternate\" type=\"text/markdown\" href=\"");
-    try url(w, p.raw_url);
-    try w.writeAll("\">\n</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"/\">");
+    if (p.raw_url) |raw| {
+        try w.writeAll("<link rel=\"alternate\" type=\"text/markdown\" href=\"");
+        try url(w, raw);
+        try w.writeAll("\">\n");
+    } else try w.writeAll("<meta name=\"robots\" content=\"noindex\">\n");
+    try w.writeAll("</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"/\">");
     try text(w, p.site);
     try w.writeAll("</a></header>\n<div class=\"layout\">\n<nav class=\"docs-nav\" aria-label=\"Documentation\">\n");
     for (p.nav) |section| {
@@ -92,7 +98,7 @@ pub fn text(w: *Writer, s: []const u8) Writer.Error!void {
 }
 
 /// `s` percent-encoded but for letters, digits, `-`, `.`, `_`, `~` and `/`.
-fn url(w: *Writer, s: []const u8) Writer.Error!void {
+pub fn url(w: *Writer, s: []const u8) Writer.Error!void {
     for (s) |c| {
         if (std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "-._~/", c) != null) {
             try w.writeByte(c);
