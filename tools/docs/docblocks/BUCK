@@ -7,8 +7,8 @@
 # one page (src/run.zig) under the runner contract (src/sandbox.zig, with the kernel of src/os.zig), compares their output
 # (src/compare.zig) and writes the report of the page (src/results.zig); a Mojo block runs as its program (src/mojo.zig), with the
 # hidden lines of the comments next to it (src/hidden.zig), and the blocks of the language runners (src/langs.zig) with the programs a
-# page binds, a Rust, Zig or TypeScript block as the file in which line n is page line n (src/program.zig). `selftest-refuse` writes one fixed refusal and `selftest-pass`
-# the report of none, for the tests and for `docs_check` (rules/docs/defs.bzl). `run` reads a page with the fence reader (src/fence.zig,
+# page binds, a Rust, Zig or TypeScript block as the file in which line n is page line n (src/program.zig). `selftest-refuse` writes
+# one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check` (rules/docs/defs.bzl). `run` reads a page with the fence reader (src/fence.zig,
 # src/info.zig, src/page.zig), and `links` calls src/fence.zig through src/scan.zig; `manifest` reads the fences it needs with
 # src/pages.zig, a lighter line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module,
 # :docblocks_lib, for skillbundle.
@@ -26,6 +26,7 @@ load(":python.bzl", "conda_python")
 _ZIG = "buildrules//rules/pins:zig_next"
 
 _SRCS = [
+    "src/bound.zig",
     "src/cli.zig",
     "src/compare.zig",
     "src/examples.zig",
@@ -44,6 +45,7 @@ _SRCS = [
     "src/scan.zig",
     "src/schema.zig",
     "src/slug.zig",
+    "src/syntax.zig",
     "src/toml.zig",
 ]
 
@@ -323,8 +325,32 @@ zig_test(
     zig = _ZIG,
 )
 
+# The checks docblocks does itself (syntax.zig): toml and json texts that parse, each fault's line, column and message, the rows of the
+# table, and every allocation failing.
+zig_test(
+    name = "syntax_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/syntax_test.zig",
+    imports = _PROGRAM,
+    deps = [_TOML],
+    zig = _ZIG,
+)
+
+# The runners and skips of docs.toml (bound.zig) and `run` with them (cli.zig), against a spawn that starts nothing: runner-unbound,
+# the row of a language (skip, a section's runner, [code]'s, a flag's, docblocks' own check), --bind and its refusals,
+# toml_block_syntax_error_refused, json_block_syntax_error_refused, skip_reason_shown_in_report,
+# unknown_language_without_runner_or_skip_refused, and every allocation failing.
+zig_test(
+    name = "bound_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/bound_test.zig",
+    imports = _PROGRAM,
+    deps = [_TOML],
+    zig = _ZIG,
+)
+
 # The fixture runner of the tests of `run` (testdata/fixture_runner.zig says what it does): a stand-in for a language runner, not code of
-# the package, and not in the coverage `expect`; run_integration and docblocks_driver run it.
+# the package, and not in the coverage `expect`; run_integration, bound_integration and docblocks_driver run it.
 zig_exe(
     name = "fixture_runner",
     exec_compatible_with = LINUX_X86_64,
@@ -453,8 +479,24 @@ zig_test(
     visibility = ["//ci:"],
 )
 
+# Runners a repository binds, with the kernel (src/bound_os_test.zig): each page of testdata/bound run by `docblocks run` with the
+# binding of its sql runner given as the fixture runner, a path that is not there or a file that is not executable: bound_runner_pass,
+# bound_runner_fail, bound_runner_absent, bound_runner_not_executable, bound_runner_over_limit, runner_gets_file_and_dir_args.
+zig_test(
+    name = "bound_integration",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/bound_os_test.zig",
+    imports = _PROGRAM + ["src/os.zig"],
+    deps = [_TOML],
+    exec_tools = {"FIXTURE_RUNNER": ":fixture_runner"},
+    data = {"bound": "testdata/bound"},
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
 # The unit tests every docblocks executable waits for: this one and each of a release below.
 _UNIT_TESTS = [
+    ":bound_unit",
     ":cli_langs_unit",
     ":cli_unit",
     ":compare_unit",
@@ -478,6 +520,7 @@ _UNIT_TESTS = [
     ":scan_unit",
     ":schema_unit",
     ":slug_unit",
+    ":syntax_unit",
     ":toml_unit",
     "buildrules//rules/pins:zig_next_version",
 ]
@@ -589,6 +632,7 @@ zig_test(
 # src/lib.zig is left out too: it holds no code, only the names of the module :docblocks_lib, and :lib_unit holds it.
 zig_coverage(
     test_targets = [
+        ":bound_unit",
         ":cli_langs_unit",
         ":cli_unit",
         ":compare_unit",
@@ -612,6 +656,7 @@ zig_coverage(
         ":scan_unit",
         ":schema_unit",
         ":slug_unit",
+        ":syntax_unit",
         ":toml_unit",
     ],
     expect = ["tools/docs/docblocks/" + f for f in _SRCS + _READER],

@@ -1,5 +1,6 @@
-//! layout.zig: the document of a page equals the one written by hand (testdata/layout/README.md), every text escaped and every URL
-//! encoded, the colours of the diagrams are in site.css, and every allocation failing.
+//! layout.zig: the document of a page equals the one written by hand (testdata/layout/README.md), and 404.html's differs from it only
+//! in naming no raw twin and not being indexed; every text escaped and every URL encoded, the colours of the diagrams are in site.css,
+//! and every allocation failing.
 
 const std = @import("std");
 const assets = @import("assets");
@@ -25,6 +26,18 @@ test "layout_equals_hand_written_page" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expectEqualStrings(@embedFile("testdata/layout/page.html"), try layout.write(arena.allocator(), page));
+}
+
+test "a page with no raw twin, 404.html, names none and is not indexed" {
+    // The hand-written page with its one alternate link replaced by the robots meta; nothing else moves.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var p = page;
+    p.raw_url = null;
+    const want = try std.mem.replaceOwned(u8, arena.allocator(), @embedFile("testdata/layout/page.html"),
+        "<link rel=\"alternate\" type=\"text/markdown\" href=\"/docs/b.md\">\n", "<meta name=\"robots\" content=\"noindex\">\n");
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, want, "noindex"));
+    try t.expectEqualStrings(want, try layout.write(arena.allocator(), p));
 }
 
 test "the policy allows only 'self'" {
@@ -72,64 +85,32 @@ test "every allocation that fails is returned as OutOfMemory" {
     }
 }
 
-/// An allocator whose `fail_at`th allocation fails and which never grows a block in place, so every growth of the output is one
-/// allocation the loop below can fail.
-const Flaky = struct {
-    backing: std.mem.Allocator,
-    fail_at: usize,
-    calls: usize = 0,
-    failed: bool = false,
-
-    fn allocator(self: *Flaky) std.mem.Allocator {
-        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
-    }
-
-    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
-        const self: *Flaky = @ptrCast(@alignCast(ctx));
-        const i = self.calls;
-        self.calls += 1;
-        if (i == self.fail_at) {
-            self.failed = true;
-            return null;
-        }
-        return self.backing.rawAlloc(len, alignment, ra);
-    }
-
-    fn resize(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) bool {
-        return false;
-    }
-
-    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
-        return null;
-    }
-
-    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
-        const self: *Flaky = @ptrCast(@alignCast(ctx));
-        self.backing.rawFree(memory, alignment, ra);
-    }
-};
+const Flaky = @import("flaky_test.zig").Flaky;
 
 test "the output failing to grow at any byte of the document is returned as OutOfMemory" {
     // The output grows geometrically, so a failing growth falls on a different write as the text before it gets longer: lengthening
     // the language by one byte at a time makes every write of the document, every escape and every encoded byte in turn the one
     // that finds the buffer full.
-    var pad: usize = 0;
-    while (pad < 1200) : (pad += 1) {
-        const lang = try t.allocator.alloc(u8, pad);
-        defer t.allocator.free(lang);
-        @memset(lang, 'x');
-        var p = page;
-        p.lang = lang;
-        var n: usize = 0;
-        while (true) : (n += 1) {
-            var arena = std.heap.ArenaAllocator.init(t.allocator);
-            defer arena.deinit();
-            var flaky: Flaky = .{ .backing = arena.allocator(), .fail_at = n };
-            if (layout.write(flaky.allocator(), p)) |doc| {
-                try t.expect(!flaky.failed);
-                try t.expect(std.mem.endsWith(u8, doc, "</main>\n</div>\n</body>\n</html>\n"));
-                break;
-            } else |err| try t.expectEqual(error.OutOfMemory, err);
+    // Both heads: a page's, with its raw twin, and 404.html's, without.
+    for ([_]?[]const u8{ page.raw_url, null }) |raw| {
+        for (0..1200) |pad| {
+            const lang = try t.allocator.alloc(u8, pad);
+            defer t.allocator.free(lang);
+            @memset(lang, 'x');
+            var p = page;
+            p.lang = lang;
+            p.raw_url = raw;
+            var n: usize = 0;
+            while (true) : (n += 1) {
+                var arena = std.heap.ArenaAllocator.init(t.allocator);
+                defer arena.deinit();
+                var flaky: Flaky = .{ .backing = arena.allocator(), .fail_at = n };
+                if (layout.write(flaky.allocator(), p)) |doc| {
+                    try t.expect(!flaky.failed);
+                    try t.expect(std.mem.endsWith(u8, doc, "</main>\n</div>\n</body>\n</html>\n"));
+                    break;
+                } else |err| try t.expectEqual(error.OutOfMemory, err);
+            }
         }
     }
 }

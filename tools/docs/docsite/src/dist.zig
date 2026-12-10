@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The site written into dist: every page of docs.toml as its HTML document and its raw twin, the style sheets, a copy of each example
-//! file a page links to, llms.txt and llms-full.txt. Nothing is written until every page is rendered and checked, so a refused site
-//! leaves no page behind.
+//! The site written into dist: every page of docs.toml as its HTML document and its raw twin, 404.html, the style sheets, a copy of each
+//! example file a page links to, llms.txt and llms-full.txt, robots.txt and sitemap.xml. Nothing is written until every page is rendered
+//! and checked, so a refused site leaves no page behind.
 //!
 //! 1. Each page (site.zig, in its order) is read from the tree and rendered (render.zig), its links resolved on the site (links.zig).
 //!    A page that refuses (a diagram, `link-escape`) or has no H1, the title it is listed by (`page-h1`), refuses the site.
-//! 2. The navigation is the sections of docs.toml, each page by its title (layout.zig); each page is laid out in its document, and a
+//! 2. The example files the pages link to are each read, once: one that is not there, is not a file, or is larger than a page may be,
+//!    is exit 2 before anything is written. A page that links to one is rendered again with those of at most `max_view_bytes`, so a
+//!    link to a short one shows it (render.zig, `max_view_lines`).
+//! 3. The navigation is the sections of docs.toml, each page by its title (layout.zig); each page is laid out in its document, and a
 //!    document holding what the Content-Security-Policy would block (csp.zig) refuses the site, `csp-inline`.
-//! 3. Written, each under `out`: the page at `/` to `index.html`, the page at `/docs/x/` to `docs/x/index.html` (site.zig, `fileOf`);
-//!    the raw twin of each page (twin.zig) to the path of its raw URL, `index.md` and `docs/x.md`; assets/theme.css and assets/site.css
-//!    to `assets/<hash>/` (assets/assets.zig); each example file linked, once, copied to `examples/<its path from the tree's root>`, the
-//!    path of its URL (links.zig), in the order of the paths; and llms.txt and llms-full.txt (llms.zig). Each example file is read
-//!    first: one that is not there, is not a file, or is larger than a page may be, is exit 2 before anything is written.
+//! 4. Written, each under `out`: the page at `/` to `index.html`, the page at `/docs/x/` to `docs/x/index.html` (site.zig, `fileOf`);
+//!    `404.html`, the page of an address the site does not have, with the same navigation and the body and title of
+//!    assets/404.html (assets/assets.zig); the raw twin of each page (twin.zig) to the path of its raw URL, `index.md` and `docs/x.md`;
+//!    assets/theme.css and assets/site.css to `assets/<hash>/`; each example file linked, once, copied byte for byte to
+//!    `examples/<its path from the tree's root>`, the path of its URL (links.zig), in the order of the paths; llms.txt and llms-full.txt
+//!    (llms.zig); and `robots.txt` and `sitemap.xml` (sitemap.zig), which list the pages by their URL at `domain` of docs.toml.
 //!
 //! llms.txt lists the sections of docs.toml with each page's title, the URL of its raw twin and its note (the section's `note`, else the
 //! first sentence of the page's first paragraph, render.zig); the pages of the optional sections go under one `## Optional`. A home
@@ -28,11 +32,18 @@ const layout = @import("layout.zig");
 const llms = @import("llms.zig");
 const render = @import("render.zig");
 const site = @import("site.zig");
+const sitemap = @import("sitemap.zig");
 const twin = @import("twin.zig");
 const Allocator = std.mem.Allocator;
 
 /// A page larger than this is not read (exit 2).
 pub const max_page_bytes = 16 << 20;
+
+/// An example file larger than this gets no view: 80 lines of it would be lines no page shows well.
+pub const max_view_bytes = 1 << 20;
+
+/// The URL of 404.html: on no page's navigation, so no link is marked as the page itself.
+const not_found_url = "/404.html";
 
 pub const Outcome = union(enum) {
     written,
@@ -51,11 +62,8 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
     const sources = try alloc.alloc([]const u8, pages.len);
     var refused = std.ArrayList([]const u8).empty;
     for (pages, rendered, sources) |p, *r, *bytes| {
-        bytes.* = tree.readFileAlloc(alloc, p.path, max_page_bytes) catch |e| switch (e) {
-            error.OutOfMemory => |oom| return oom,
-            else => return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: {s}", .{ p.path, @errorName(e) }) },
-        };
-        r.* = switch (try render.html(alloc, p.path, bytes.*, s.links)) {
+        bytes.* = tree.readFileAlloc(alloc, p.path, max_page_bytes) catch |e| return cannotRead(alloc, p.path, e);
+        r.* = switch (try render.html(alloc, p.path, bytes.*, s.links, &.{})) {
             .page => |ok| ok,
             .refused => |why| {
                 try refused.appendSlice(alloc, why);
@@ -65,6 +73,28 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
         if (r.title == null) try refused.append(alloc, try std.fmt.allocPrint(alloc, "page-h1: {s}: has no H1, the title the page is listed by", .{p.path}));
     }
     if (refused.items.len > 0) return .{ .refused = refused.items };
+
+    // Each example file linked, once, in the order of the paths, read before anything is written; the ones small enough, given a view.
+    var examples = std.ArrayList([]const u8).empty;
+    for (rendered) |r| {
+        for (r.examples) |e| {
+            if (!contains(examples.items, e)) try examples.append(alloc, e);
+        }
+    }
+    std.mem.sort([]const u8, examples.items, {}, lessThan);
+    const example_bytes = try alloc.alloc([]const u8, examples.items.len);
+    var files = std.ArrayList(render.File).empty;
+    for (examples.items, example_bytes) |e, *b| {
+        const st = tree.statFile(e) catch |err| return cannotRead(alloc, e, err);
+        if (st.kind != .file) return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: not a file", .{e}) };
+        b.* = tree.readFileAlloc(alloc, e, max_page_bytes) catch |err| return cannotRead(alloc, e, err);
+        if (b.len <= max_view_bytes) try files.append(alloc, .{ .path = e, .bytes = b.* });
+    }
+    // A page that links to an example file, rendered again with the files: the same page (it rendered once), with their views.
+    for (pages, rendered, sources) |p, *r, bytes| {
+        if (r.examples.len == 0) continue;
+        r.* = (try render.html(alloc, p.path, bytes, s.links, files.items)).page;
+    }
 
     const hash = assets.hashOf(&assets.files);
     const nav = try alloc.alloc(layout.NavSection, s.sections.len);
@@ -89,24 +119,16 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
             "which the Content-Security-Policy of the site blocks", .{ p.path, f.line, @tagName(f.kind), f.name }));
     }
     if (refused.items.len > 0) return .{ .refused = refused.items };
-
-    // Each example file linked, once, in the order of the paths, read before anything is written.
-    var examples = std.ArrayList([]const u8).empty;
-    for (rendered) |r| {
-        for (r.examples) |e| {
-            if (!contains(examples.items, e)) try examples.append(alloc, e);
-        }
-    }
-    std.mem.sort([]const u8, examples.items, {}, lessThan);
-    const example_bytes = try alloc.alloc([]const u8, examples.items.len);
-    for (examples.items, example_bytes) |e, *b| {
-        const st = tree.statFile(e) catch |err| return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: {s}", .{ e, @errorName(err) }) };
-        if (st.kind != .file) return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: not a file", .{e}) };
-        b.* = tree.readFileAlloc(alloc, e, max_page_bytes) catch |err| switch (err) {
-            error.OutOfMemory => |oom| return oom,
-            else => return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: {s}", .{ e, @errorName(err) }) },
-        };
-    }
+    const not_found = try layout.write(alloc, .{
+        .lang = s.lang,
+        .site = s.name,
+        .title = assets.not_found_title,
+        .url = not_found_url,
+        .raw_url = null,
+        .assets = &hash,
+        .nav = nav,
+        .body = assets.not_found,
+    });
 
     const twins = try alloc.alloc([]u8, pages.len);
     for (pages, sources, twins) |p, bytes, *t| t.* = try twin.write(alloc, p.path, bytes, s.links, s.domain);
@@ -117,6 +139,7 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
     for (pages, documents) |p, d| {
         if (try put(alloc, out, out_name, try site.fileOf(alloc, p.url), d)) |why| return .{ .failed = why };
     }
+    if (try put(alloc, out, out_name, not_found_url[1..], not_found)) |why| return .{ .failed = why };
     for (pages, twins) |p, t| {
         if (try put(alloc, out, out_name, (try site.rawUrlOf(alloc, p.url))[1..], t)) |why| return .{ .failed = why };
     }
@@ -130,6 +153,10 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
     }
     if (try put(alloc, out, out_name, "llms.txt", index)) |why| return .{ .failed = why };
     if (try put(alloc, out, out_name, "llms-full.txt", full)) |why| return .{ .failed = why };
+    const urls = try alloc.alloc([]const u8, pages.len);
+    for (pages, urls) |p, *u| u.* = p.url;
+    if (try put(alloc, out, out_name, "robots.txt", try sitemap.robots(alloc, s.domain))) |why| return .{ .failed = why };
+    if (try put(alloc, out, out_name, "sitemap.xml", try sitemap.sitemap(alloc, s.domain, urls))) |why| return .{ .failed = why };
     return .written;
 }
 
@@ -208,6 +235,12 @@ fn put(alloc: Allocator, out: std.fs.Dir, out_name: []const u8, file: []const u8
     out.makePath(dir) catch |e| return try cannotWrite(alloc, out_name, file, e);
     out.writeFile(.{ .sub_path = file, .data = bytes }) catch |e| return try cannotWrite(alloc, out_name, file, e);
     return null;
+}
+
+/// The outcome of `path` that cannot be read for `e`: OutOfMemory returned as itself.
+fn cannotRead(alloc: Allocator, path: []const u8, e: anyerror) Allocator.Error!Outcome {
+    if (e == error.OutOfMemory) return error.OutOfMemory;
+    return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: {s}", .{ path, @errorName(e) }) };
 }
 
 fn cannotWrite(alloc: Allocator, out_name: []const u8, file: []const u8, e: anyerror) Allocator.Error![]const u8 {

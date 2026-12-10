@@ -1,0 +1,19 @@
+# The docs.toml of the fixtures of bound_integration (src/bound_os_test.zig): the runner of sql is the binding fixture-sql, which each
+# test binds with --bind to the fixture runner, to a path that is not there, or to a file that is not executable. Written by hand.
+schema = 1
+name = "bound"
+summary = "The fixtures of the runners a repository binds for docblocks run."
+license = "Apache-2.0"
+lang = "en"
+home = "pass.md"
+
+[pages]
+roots = ["pages"]
+
+[[binding]]
+name = "fixture-sql"
+kind = "command"
+
+[code]
+timeout_secs = 60
+runner = { sql = "fixture-sql" }

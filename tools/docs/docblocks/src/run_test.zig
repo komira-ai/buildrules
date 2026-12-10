@@ -15,11 +15,27 @@ const table = [_]run.Runner{
     .{ .lang = "shell", .run = &.{"/r/shell"} },
     .{ .lang = "text" },
     .{ .lang = "mojo", .run = &.{ "/r/mojo", "run", "-I", "." }, .check = &.{ "/r/mojo", "build", "-I", ".", "-o", "docblocks-check.out" }, .wrap = .mojo, .ext = "mojo" },
+    // A runner docs.toml binds (bound.zig), a language it skips, and one docblocks checks itself (with the stand-in `fakeSyntax`).
+    .{ .lang = "sql", .run = &.{"/r/sql"}, .binding = "demo-sql" },
+    .{ .lang = "yaml", .skip = "no yaml runner is pinned yet" },
+    .{ .lang = "conf", .syntax = fakeSyntax },
     // A runner of each shape of langs.zig: built and run (rust), checked then run (typescript), run or tested by its main (zig).
     .{ .lang = "rusty", .run = &.{}, .check = &.{ "/r/rustc", "--lib" }, .wrap = .rust, .ext = "rs", .mains = &.{"fn main("}, .build = &.{ "/r/rustc", "-o", "out" }, .built = "out" },
     .{ .lang = "tsy", .run = &.{"/r/node"}, .check = &.{"/r/tsc"}, .wrap = .lines, .ext = "ts", .build = &.{"/r/tsc"} },
     .{ .lang = "ziggy", .run = &.{ "/r/zig", "run" }, .check = &.{ "/r/zig", "ast-check" }, .wrap = .lines, .ext = "zig", .mains = &.{"pub fn main("}, .no_main = &.{ "/r/zig", "test" } },
 };
+
+/// A syntax check that refuses the first line holding `bad`, at the column of `bad`, and accepts any other text.
+fn fakeSyntax(alloc: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?run.Fault {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var n: u32 = 0;
+    while (lines.next()) |line| {
+        n += 1;
+        const k = std.mem.indexOf(u8, line, "bad") orelse continue;
+        return .{ .line = n, .column = @intCast(k + 1), .message = try std.fmt.allocPrint(alloc, "`{s}` is bad", .{line}) };
+    }
+    return null;
+}
 
 /// A spawn as the spawner saw it, its paths relative to the work directory.
 const Spawned = struct { argv: []const []const u8, dir: []const u8 };
@@ -669,4 +685,180 @@ test "build then run: a checked block runs with the path of its text, after the 
     });
     try t.expectEqualStrings(comptime slashHeader("3") ++ "\n\nconsole.log(1);\n", try r.file("text/b3.ts"));
     try expectRow(.{ .line = 3, .lang = "tsy", .class = .ran, .exit = 0 }, r.report().rows[0]);
+}
+
+// ---- Runners docs.toml binds, languages it skips, and checks docblocks does itself ------------------------------------------------------
+
+test "runner_gets_file_and_dir_args: a bound runner runs as RUNNER FILE DIR, the paths of the block's text and of its directory" {
+    const r = try runPage("# P\n\n```sql\nselect 1;\n```\n\n```sql group=g\nselect 2;\n```\n\n```sql group=g\nselect 3;\n```\n", .{});
+    defer done(r);
+    try expectSpawned(r, &.{
+        .{ .argv = &.{ "/r/sql", "text/3.sql", "dirs/b3" }, .dir = "dirs/b3" },
+        .{ .argv = &.{ "/r/sql", "text/7.sql", "dirs/g-g" }, .dir = "dirs/g-g" },
+        .{ .argv = &.{ "/r/sql", "text/11.sql", "dirs/g-g" }, .dir = "dirs/g-g" },
+    });
+    try t.expectEqualStrings("select 1;\n", try r.file("text/3.sql"));
+}
+
+test "bound_runner_pass and bound_runner_fail: exit 0 and the output fences passes; any other status fails with the runner's stderr" {
+    const page = "# P\n\n```sql\nselect 1;\n```\n\n```output\n1\n```\n\n```sql\nselect x;\n```\n\n```sql exit=1\nselect x;\n```\n";
+    const r = try runPage(page, .{ .script = &.{
+        .{ .class = .ran, .exit = 0, .stdout = "1\n" },
+        .{ .class = .ran, .exit = 1, .stderr = "no column x" },
+        .{ .class = .ran, .exit = 1, .stderr = "no column x\n" },
+    } });
+    defer done(r);
+    try expectRow(.{ .line = 3, .lang = "sql", .class = .ran, .exit = 0 }, r.report().rows[0]);
+    try expectRow(.{ .line = 11, .lang = "sql", .class = .ran, .exit = 1, .diff = "exit 1, expected 0\nstderr:\nno column x\n" }, r.report().rows[1]);
+    try expectRow(.{ .line = 15, .lang = "sql", .class = .ran, .exit = 1 }, r.report().rows[2]);
+    try t.expectEqual(@as(usize, 0), r.report().refusals.len);
+}
+
+test "bound_runner_absent, not_executable and over_limit: the row is refused and the page fails with runner-failed at the block" {
+    const page = "# P\n\n```sql\na\n```\n\n```sql\nb\n```\n\n```sql\nc\n```\n\n```sql\nd\n```\n\n```sql\ne\n```\n\n```sql\nf\n```\n";
+    const r = try runPage(page, .{
+        .script = &.{
+            .{ .class = .refused, .refused = "exec: ENOENT" },
+            .{ .class = .refused, .refused = "exec: EACCES" },
+            .{ .class = .hang, .stdout = "partial\n" },
+            .{ .class = .@"output-too-big" },
+            // A signal or the out-of-memory killer ends the block, not the runner: those are rows of their own, as for any runner.
+            .{ .class = .signal, .signal = 15 },
+            .{ .class = .oom },
+        },
+    });
+    defer done(r);
+    const rows = r.report().rows;
+    const whys = [_][]const u8{
+        "exec: ENOENT",
+        "exec: EACCES",
+        "hang: ran past timeout_secs 7 and was killed",
+        "output-too-big: printed more than 1048576 bytes, stdout and stderr together, and was killed",
+    };
+    const lines = [_]u32{ 3, 7, 11, 15 };
+    for (whys, lines, rows[0..4]) |why, line, row| {
+        const what = try std.fmt.allocPrint(r.arena.allocator(), "the runner `demo-sql` of `sql` failed: {s}", .{why});
+        try expectRow(.{ .line = line, .lang = "sql", .class = .refused, .reason = why, .diff = try std.fmt.allocPrint(r.arena.allocator(), "refused: {s}", .{what}) }, row);
+    }
+    try expectRow(.{ .line = 19, .lang = "sql", .class = .signal, .signal = 15, .diff = "signal: killed by signal 15" }, rows[4]);
+    try t.expectEqual(results.Class.oom, rows[5].class);
+    const refusals = r.report().refusals;
+    try t.expectEqual(@as(usize, 4), refusals.len);
+    for (refusals, lines, whys) |x, line, why| {
+        try t.expectEqualStrings("docs/p.md", x.file);
+        try t.expectEqual(line, x.line);
+        try t.expectEqualStrings("runner-failed", x.code);
+        try t.expectEqualStrings(try std.fmt.allocPrint(r.arena.allocator(), "the runner `demo-sql` of `sql` failed: {s}", .{why}), x.message);
+    }
+    try t.expectEqual(@as(u8, 1), results.exitCode(r.report()));
+}
+
+test "a bound runner cannot check without running: its no_run is refused, and a file= block of it is written, not run" {
+    const refused = try runPage("# P\n\n```sql no_run\nselect 1;\n```\n", .{});
+    defer done(refused);
+    try t.expectEqualStrings("fence-no-run-unsupported", refused.report().refusals[0].code);
+    const written = try runPage("# P\n\n```sql group=g file=schema.sql\ncreate table t (x int);\n```\n\n```sql group=g\nselect 1;\n```\n", .{});
+    defer done(written);
+    try expectRow(.{ .line = 3, .lang = "sql", .class = .written, .file = "schema.sql" }, written.report().rows[0]);
+    try t.expectEqualStrings("create table t (x int);\n", try written.file("dirs/g-g/schema.sql"));
+    try expectSpawned(written, &.{.{ .argv = &.{ "/r/sql", "text/7.sql", "dirs/g-g" }, .dir = "dirs/g-g" }});
+}
+
+test "skip_reason_shown_in_report: no block of a skipped language runs, whatever it says, and each row holds the reason" {
+    const r = try runPage("# P\n\n```yaml\na: 1\n```\n\n```output\nnot compared\n```\n\n```yaml no_run group=g file=x.yaml\nb: 2\n```\n\n" ++
+        "```yaml group=g ignore (an ignore reason wins)\nc: 3\n```\n", .{ .require = true });
+    defer done(r);
+    try expectSpawned(r, &.{});
+    const reason = "no yaml runner is pinned yet";
+    try expectRow(.{ .line = 3, .lang = "yaml", .class = .skipped, .reason = reason }, r.report().rows[0]);
+    try expectRow(.{ .line = 11, .lang = "yaml", .class = .skipped, .reason = reason }, r.report().rows[1]);
+    try expectRow(.{ .line = 15, .lang = "yaml", .class = .ignored, .reason = "an ignore reason wins" }, r.report().rows[2]);
+    try t.expectError(error.FileNotFound, r.tmp.dir.access("dirs/g-g", .{}));
+    // A skipped block did not run: a page of a `blocks = "run"` section that holds only those is blocks-none.
+    try t.expectEqualStrings("blocks-none", r.report().refusals[0].code);
+}
+
+test "a language docblocks checks itself: nothing runs, the row is checked, and a fault names its page line and column" {
+    const r = try runPage("# P\n\n```conf\nok\n```\n\n```conf\nok\nis bad\n```\n\n- in a list:\n\n  ```conf\n  bad\n  ```\n", .{});
+    defer done(r);
+    try expectSpawned(r, &.{});
+    try expectRow(.{ .line = 3, .lang = "conf", .class = .checked }, r.report().rows[0]);
+    try expectRow(.{ .line = 7, .lang = "conf", .class = .checked, .diff = "conf syntax error at docs/p.md:9, column 4: `is bad` is bad\n" }, r.report().rows[1]);
+    try expectRow(.{ .line = 14, .lang = "conf", .class = .checked, .diff = "conf syntax error at docs/p.md:15, column 1: `bad` is bad\n" }, r.report().rows[2]);
+    try t.expectError(error.FileNotFound, r.tmp.dir.access("text/3.conf", .{}));
+}
+
+test "a checked block prints nothing: an empty output fence passes and one that holds a line differs" {
+    const r = try runPage("# P\n\n```conf\nok\n```\n\n```output\n```\n\n```conf\nok\n```\n\n```output\nhi\n```\n\n```output stderr\n```\n\n" ++
+        "```conf\nbad\n```\n\n```output stderr\nwarn\n```\n", .{});
+    defer done(r);
+    try expectRow(.{ .line = 3, .lang = "conf", .class = .checked }, r.report().rows[0]);
+    const row = r.report().rows[1];
+    try t.expect(std.mem.startsWith(u8, row.diff.?, "output differs: a block docblocks checks itself prints nothing\n"));
+    const third = r.report().rows[2].diff.?;
+    try t.expect(std.mem.startsWith(u8, third, "conf syntax error at docs/p.md:22, column 1: `bad` is bad\noutput stderr differs: a block docblocks checks itself prints nothing\n"));
+}
+
+test "a checked file= block is written to its path and checked there; it does not count as run, and a path it cannot make is refused" {
+    const r = try runPage("# P\n\n```conf group=g file=etc/a.conf\nbad\n```\n\n```conf group=g file=etc\nok\n```\n", .{ .require = true });
+    defer done(r);
+    try expectRow(.{ .line = 3, .lang = "conf", .class = .checked, .file = "etc/a.conf", .diff = "conf syntax error at docs/p.md:4, column 1: `bad` is bad\n" }, r.report().rows[0]);
+    try t.expectEqualStrings("bad\n", try r.file("dirs/g-g/etc/a.conf"));
+    try expectPrefix("cannot write its file: ", r.report().rows[1].reason.?);
+    try t.expectEqualStrings("blocks-none", r.report().refusals[0].code);
+    // A checked block that is not written to a file counts as run.
+    const ran = try runPage("# P\n\n```conf\nok\n```\n", .{ .require = true });
+    defer done(ran);
+    try t.expectEqual(@as(usize, 0), ran.report().refusals.len);
+    // Its directory cannot be made (a file is there), nor the directory of its file (a file is there too).
+    const nodir = try runPage("# P\n\n```fixture\nout\n```\n\n```conf file=a.conf\nok\n```\n", .{ .hook = .{ .at = 0, .f = fileAtB7 } });
+    defer done(nodir);
+    try expectPrefix("cannot make its directory: ", nodir.report().rows[1].reason.?);
+    const nofile = try runPage("# P\n\n```conf group=g file=a\nok\n```\n\n```conf group=g file=a/b.conf\nok\n```\n", .{});
+    defer done(nofile);
+    try expectPrefix("cannot make the directory of its file: ", nofile.report().rows[1].reason.?);
+}
+
+test "the languages of the fence reader: a skipped language takes no_run, a checked one does not, and both run" {
+    const l = try run.langs(t.allocator, &table);
+    defer t.allocator.free(l);
+    try t.expect(l[4].runs and !l[4].no_run); // sql: bound, no check
+    try t.expect(l[5].runs and l[5].no_run); // yaml: skipped
+    try t.expect(l[6].runs and !l[6].no_run); // conf: checked
+}
+
+test "every allocation failing is OutOfMemory, for the rows of bound, skipped and checked languages" {
+    const cases = [_]Case{
+        .{
+            .page = "# P\n\n```sql\na\n```\n\n```sql\nb\n```\n\n```sql\nc\n```\n\n```sql\nd\n```\n\n```sql\ne\n```\n\n```yaml\nf\n```\n",
+            .script = &.{
+                .{ .class = .ran, .exit = 1, .stderr = "e" },
+                .{ .class = .refused, .refused = "exec: ENOENT" },
+                .{ .class = .hang },
+                .{ .class = .@"output-too-big" },
+                .{ .class = .signal, .signal = 15 },
+            },
+        },
+        .{
+            .page = "# P\n\n```conf\nok\n```\n\n```output\nx\n```\n\n```output stderr\ny\n```\n\n```conf group=g file=a/b.conf\nbad\n```\n\n" ++
+                "```conf group=g file=a/b.conf/c\nok\n```\n\n```conf group=g file=a\nok\n```\n",
+            .require = true,
+        },
+        .{ .page = "# P\n\n```fixture\nout\n```\n\n```conf file=a.conf\nok\n```\n", .hook = .{ .at = 0, .f = fileAtB7 } },
+    };
+    for (cases) |c| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var tmp = t.tmpDir(.{});
+            defer tmp.cleanup();
+            const a = arena.allocator();
+            const work_path = try tmp.dir.realpathAlloc(a, ".");
+            var spawner: Spawner = .{ .a = a, .work = tmp.dir, .work_path = work_path, .script = c.script, .hook = c.hook };
+            var failing = t.FailingAllocator.init(a, .{ .fail_index = n });
+            const in: run.Input = .{ .page = "p.md", .text = c.page, .table = &table, .timeout_secs = 7, .require = c.require, .work = tmp.dir, .work_path = work_path };
+            if (run.run(failing.allocator(), spawner.of(), in)) |_| break else |e| try t.expectEqual(error.OutOfMemory, e);
+        }
+    }
 }

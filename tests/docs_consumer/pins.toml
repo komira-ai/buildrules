@@ -21,16 +21,16 @@ version = "0.0.0"
 url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-docblocks-{version}-{platform}"
 
 [docblocks.platform.linux-aarch64]
-sha256 = "0e68421f85635819b35b757ed957bed3a394b568a55769ab8241c2e96f124519"
-size = 477008
+sha256 = "9aa03421542b9f250aad3941d22fd93d81a89f215084c1015a851a6bed8d6d15"
+size = 503600
 
 [docblocks.platform.linux-x86_64]
-sha256 = "6a228d3cc19be19145a93ac6078561fa217ba2232a19391841234f4517b9643b"
-size = 547376
+sha256 = "3e6628f1761ec5100f5b6b7e616e87d8ebe60efcda304678cac08b30b3106604"
+size = 577648
 
 [docblocks.platform.macos-arm64]
-sha256 = "d504be6b92fd84f94cb2a419756acf93fdd799cdc959bcc7af51fd1f05c2dba7"
-size = 533592
+sha256 = "bff47642c0987ed9da0811f7eb0023c912e5f51f9b2346f38f135a8b68fd0549"
+size = 551192
 
 [protodoc]
 version = "0.0.0"

@@ -200,6 +200,11 @@ test "a docs.toml with every key decodes to its Manifest, with no refusal" {
         try t.expectEqualStrings(v, r.value.text);
     }
     try t.expectEqual(@as(u32, 23), m.runners[0].value.line);
+    try t.expectEqual(@as(usize, 2), m.sections[1].runners.len);
+    try t.expectEqual(@as(usize, 0), m.sections[0].runners.len);
+    try t.expectEqualStrings("py", m.code_runners[0].key);
+    try t.expectEqualStrings("mojo", m.skips[0].key);
+    try t.expectEqualStrings("No Mojo toolchain on the docs runner.", m.skips[0].value.text);
     try t.expectEqual(@as(?u32, 60), m.timeout_secs);
     const skill = m.skill.?;
     try t.expectEqual(@as(u32, 30), skill.line);
@@ -557,10 +562,55 @@ test "a section's note and optional are kept; the name Optional is an optional s
     try t.expect(!sections[3].optional);
 }
 
+const run_keys =
+    \\schema = 1
+    \\name = "demo"
+    \\summary = "A demo."
+    \\license = "MIT"
+    \\lang = "en"
+    \\home = "docs/index.md"
+    \\[pages]
+    \\roots = ["docs"]
+    \\[[section]]
+    \\name = "Start"
+    \\pages = ["docs/index.md"]
+    \\runner = { sql = "demo-sql", text = "demo-sql" }
+    \\[code]
+    \\runner = { output = "x", toml = "demo-config" }
+    \\skip = { yaml = "No YAML runner is pinned yet.", diagram = "Drawn, not run.", message = "A message, not run.", json = "short" }
+    \\
+;
+
+test "the runners and skips of a language: a section's and [code]'s apart, the skips with a good reason, none of a language that is not run" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try decode(arena.allocator(), run_keys);
+    const why = " must be of a language that runs: `text`, `message` and `diagram` are only shown and `output` is an output fence\n";
+    try t.expectEqualStrings(
+        "12 type `section.runner.text`" ++ why ++
+            "14 type `code.runner.output`" ++ why ++
+            "15 type `code.skip.diagram`" ++ why ++
+            "15 type `code.skip.message`" ++ why ++
+            "15 skip-reason-bad the reason of `code.skip` `json` is not one line of 8 to 160 characters\n",
+        got.found,
+    );
+    const m = got.m;
+    try t.expectEqual(@as(usize, 1), m.sections[0].runners.len);
+    try t.expectEqualStrings("sql", m.sections[0].runners[0].key);
+    try t.expectEqual(@as(usize, 1), m.code_runners.len);
+    try t.expectEqualStrings("toml", m.code_runners[0].key);
+    try t.expectEqualStrings("demo-config", m.code_runners[0].value.text);
+    try t.expectEqual(@as(usize, 2), m.runners.len);
+    try t.expectEqual(@as(usize, 1), m.skips.len);
+    try t.expectEqualStrings("yaml", m.skips[0].key);
+    try t.expectEqualStrings("No YAML runner is pinned yet.", m.skips[0].value.text);
+    try t.expectEqual(@as(u32, 15), m.skips[0].value.line);
+}
+
 test "every allocation that fails is returned as OutOfMemory" {
     // `code_runner`: the runners of [code] where no section has added any, so that adding them allocates.
     const code_runner = "[code]\nrunner = { py = \"demo-py\" }\n";
-    for ([_][]const u8{ full, wrong_root, wrong_inner, missing, rules, code_runner, optional_sections }) |src| {
+    for ([_][]const u8{ full, wrong_root, wrong_inner, missing, rules, code_runner, optional_sections, run_keys }) |src| {
         var n: usize = 0;
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);
