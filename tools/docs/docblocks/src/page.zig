@@ -58,8 +58,8 @@ const Refusals = struct {
     }
 };
 
-/// Each line of `body` and one "\n" after it.
-fn text(alloc: Allocator, body: []const fence.Line) Allocator.Error![]const u8 {
+/// Each line of `body` and one "\n" after it: the text of a block, or the bytes of an output fence.
+pub fn text(alloc: Allocator, body: []const fence.Line) Allocator.Error![]const u8 {
     var n: usize = 0;
     for (body) |l| n += l.text.len + 1;
     const out = try alloc.alloc(u8, n);
