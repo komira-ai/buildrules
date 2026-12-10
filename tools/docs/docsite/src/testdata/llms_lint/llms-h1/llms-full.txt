@@ -1,0 +1,36 @@
+# Fixture Docs: the docs in one file
+
+> A small site that holds every kind of line the lint reads.
+
+<!-- https://fixture.example/index.md -->
+# Home
+
+The home page of the fixture site.
+
+---
+
+<!-- https://fixture.example/docs/a.md -->
+# Page A
+
+The first page. It links to [the site file](../examples/examples/site.toml).
+
+```toml ignore (an excerpt of the linked file)
+name = "fixture"
+```
+
+<!-- file: examples/examples/site.toml -->
+```toml
+name = "fixture"
+lang = "en"
+```
+
+---
+
+<!-- https://fixture.example/docs/b.md -->
+# Page B
+
+The second page. A fenced block shows a template line as text:
+
+```text
+{{ site.name }}
+```

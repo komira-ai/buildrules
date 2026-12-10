@@ -3,6 +3,7 @@
 schema = 1
 name = "fixture"
 summary = "A site of twelve pages for the tests of docsite."
+domain = "docs.example.org"
 license = "Apache-2.0"
 lang = "en"
 domain = "docs.example.org"

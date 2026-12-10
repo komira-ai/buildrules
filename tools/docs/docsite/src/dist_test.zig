@@ -1,7 +1,8 @@
 //! dist.zig, on the fixture site of twelve pages (testdata/site/README.md): the files written, the navigation, title and raw-twin link of
 //! every page, links and example files (published byte for byte, a short one shown under its link), 404.html, robots.txt and
 //! sitemap.xml, the note of a block the build does not run, the Content-Security-Policy check; each refusal of the site, which writes
-//! nothing; each file that cannot be read or written; and every allocation failing.
+//! nothing; each file that cannot be read or written; and every allocation failing. What the raw twins, llms.txt and llms-full.txt hold
+//! is llms_dist_test.zig's.
 
 const std = @import("std");
 const assets = @import("assets");
@@ -115,7 +116,7 @@ fn expectContains(html: []const u8, part: []const u8) !void {
     }
 }
 
-test "the site is every page, 404.html, the style sheets under their hash, each example file linked, once, robots.txt and sitemap.xml" {
+test "the site is every page and its raw twin, 404.html, the style sheets under their hash, each example file linked, once, the llms files, robots.txt and sitemap.xml" {
     var r = try Run.init();
     defer r.deinit();
     try t.expectEqual(dist.Outcome.written, try r.render());
@@ -125,20 +126,34 @@ test "the site is every page, 404.html, the style sheets under their hash, each 
         "404.html",
         try std.mem.concat(a, u8, &.{ "assets/", &hash, "/site.css" }),
         try std.mem.concat(a, u8, &.{ "assets/", &hash, "/theme.css" }),
+        "docs/faq.md",
         "docs/faq/index.html",
+        "docs/guide.md",
+        "docs/guide/blocks.md",
         "docs/guide/blocks/index.html",
+        "docs/guide/diagrams.md",
         "docs/guide/diagrams/index.html",
+        "docs/guide/examples.md",
         "docs/guide/examples/index.html",
         "docs/guide/index.html",
+        "docs/guide/links.md",
         "docs/guide/links/index.html",
+        "docs/install.md",
         "docs/install/index.html",
+        "docs/quickstart.md",
         "docs/quickstart/index.html",
+        "docs/reference/codes.md",
         "docs/reference/codes/index.html",
+        "docs/reference/flags.md",
         "docs/reference/flags/index.html",
+        "docs/reference/output.md",
         "docs/reference/output/index.html",
         "examples/examples/logo.svg",
         "examples/examples/site.toml",
         "index.html",
+        "index.md",
+        "llms-full.txt",
+        "llms.txt",
         "robots.txt",
         "sitemap.xml",
     };
@@ -459,9 +474,29 @@ const failures = [_]Failure{
     }.f, .want = "cannot read examples/deep: not a file", .wrote = false },
     .{ .setup = struct {
         fn f(r: *Run) !void {
+            try r.tree.writeFile(.{ .sub_path = "examples/site.toml", .data = "x" ** (dist.max_page_bytes + 1) });
+        }
+    }.f, .want = "cannot read examples/site.toml: FileTooBig", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
             try r.out.makePath("index.html");
         }
     }.f, .want = "cannot write out/index.html: IsDir", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("index.md");
+        }
+    }.f, .want = "cannot write out/index.md: IsDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("llms.txt");
+        }
+    }.f, .want = "cannot write out/llms.txt: IsDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try r.out.makePath("llms-full.txt");
+        }
+    }.f, .want = "cannot write out/llms-full.txt: IsDir", .wrote = true },
     .{ .setup = struct {
         fn f(r: *Run) !void {
             try r.out.writeFile(.{ .sub_path = "docs", .data = "" });
@@ -558,8 +593,7 @@ test "every allocation that fails is returned as OutOfMemory" {
             defer out.close();
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
-            const s = (try site.load(arena.allocator(), "docs.toml", "schema = 1\nname = \"d\"\nsummary = \"D.\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
-                "domain = \"docs.example.org\"\n" ++
+            const s = (try site.load(arena.allocator(), "docs.toml", "schema = 1\nname = \"d\"\nsummary = \"D.\"\ndomain = \"d.org\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
                 "home = \"docs/index.md\"\n[pages]\nroots = [\"docs\"]\n[examples]\nroots = [\"examples\"]\n[[section]]\nname = \"S\"\n" ++
                 "pages = [\"docs/index.md\", \"docs/b.md\"]\n")).site;
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });

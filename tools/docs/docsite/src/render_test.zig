@@ -113,6 +113,7 @@ test "every allocation that fails is returned as OutOfMemory" {
         link_page,
         "[x](/abs) and [y](../../out)\n",
         "```py ignore (a reason)\nx\n```\n",
+        first_page,
     }) |page| {
         var n: usize = 0;
         while (true) : (n += 1) {
@@ -253,6 +254,42 @@ test "the title is the text of the first H1" {
     try t.expectEqualStrings("Install the cli", (try render.html(a, "p.md", "# Install *the* `cli`\n", null, &.{})).page.title.?);
     try t.expect((try render.html(a, "p.md", "## No H1\n\ntext\n", null, &.{})).page.title == null);
     try t.expect((try render.html(a, "p.md", "", null, &.{})).page.title == null);
+}
+
+/// A page whose first paragraph comes after blocks of other kinds, and holds every kind of inline content.
+const first_page =
+    \\# Title
+    \\
+    \\> A quote, not the first paragraph.
+    \\
+    \\- A list item, nor this.
+    \\
+    \\| a table |
+    \\|---|
+    \\| nor this |
+    \\
+    \\```sh
+    \\echo nor this
+    \\```
+    \\
+    \\The *first* `paragraph`, with [a link](x.md),
+    \\a soft break, a hard one\
+    \\![an image](i.png) <b>raw</b> and a note[^1]. A second sentence.
+    \\
+    \\The second paragraph.
+    \\
+    \\[^1]: The footnote.
+    \\
+;
+
+test "the first paragraph: the first not inside another block, its text and code, each line break one space, no image or HTML" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("The first paragraph, with a link, a soft break, a hard one  raw and a note. A second sentence.", (try render.html(a, "p.md", first_page, null, &.{})).page.first);
+    try t.expectEqualStrings("", (try render.html(a, "p.md", "# Only a title\n\n- and a list\n", null, &.{})).page.first);
+    try t.expectEqualStrings("", (try render.html(a, "p.md", "", null, &.{})).page.first);
+    try t.expectEqualStrings("Text before the title.", (try render.html(a, "p.md", "Text before the title.\n\n# Title\n", null, &.{})).page.first);
 }
 
 test "ignore_reason_shown" {
@@ -401,5 +438,22 @@ test "every allocation that fails while the views of a block grow is returned as
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);
         }
+    }
+}
+
+test "an allocation that fails as the first paragraph grows by a line break is returned as OutOfMemory" {
+    // 128 bytes of text fill the first buffer of the paragraph's text (std.ArrayList's first capacity on a target whose cache line is
+    // 128 bytes); the line break after them makes it grow, and with no in-place growth that is a new allocation, failed in turn.
+    const page = "a" ** 128 ++ "\nb\n";
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = 0 });
+        if (render.html(failing.allocator(), "p.md", page, null, &.{})) |got| {
+            try t.expect(!failing.has_induced_failure);
+            try t.expectEqualStrings("a" ** 128 ++ " b", got.page.first);
+            break;
+        } else |err| try t.expectEqual(error.OutOfMemory, err);
     }
 }

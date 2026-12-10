@@ -1,12 +1,13 @@
-//! cli.zig: the verb, the flag grammar and its refusals, the site it writes, a docs.toml that cannot be read, is not TOML or fails its
-//! schema, a site refused (exit 1) and a file of it that cannot be read or written (exit 2), and an allocation that fails on every path.
+//! cli.zig: the verbs, the flag grammar and its refusals, the site it writes, a docs.toml that cannot be read, is not TOML or fails its
+//! schema, a site refused (exit 1) and a file of it that cannot be read or written (exit 2); llms-lint on a site written, on one whose
+//! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); and an allocation that fails on every path.
 
 const std = @import("std");
 const cli = @import("cli.zig");
 const fixture = @import("fixture_test.zig");
 const t = std.testing;
 
-const usage_text = "usage: docsite render --docs FILE --out DIR\n";
+const usage_text = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n";
 
 /// `docsite <args>` in `dir`; the outcome's bytes live in `arena`.
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
@@ -15,7 +16,7 @@ fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u
     return cli.run(a, dir, argv);
 }
 
-const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\ndomain = \"docs.example.org\"\n";
+const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\ndomain = \"docs.example.org\"\nlicense = \"MIT\"\nlang = \"en\"\n";
 
 /// A tree under `root` of `dir`: docs.toml (the page docs/a.md, `# A`), and beside it a docs.toml for each way a site fails: bad.toml (a
 /// diagram with a box off the grid), twice.toml (two pages at one URL), escape.toml (a link out of the tree), missing.toml (a page that
@@ -81,6 +82,52 @@ test "flags: a missing value, a flag given twice, a required flag left out or em
 test "verbs: none and an unknown one" {
     try refused(&.{}, "no verb");
     try refused(&.{"publish"}, "unknown verb publish");
+}
+
+test "llms-lint: the flags of the verb" {
+    try refused(&.{"llms-lint"}, "--dist is required");
+    try refused(&.{ "llms-lint", "--dist", "out", "--docs", "docs.toml" }, "unknown flag --docs");
+    try refused(&.{ "llms-lint", "--dist" }, "--dist needs a value");
+    try refused(&.{ "llms-lint", "--dist=" }, "--dist is required");
+    try refused(&.{ "llms-lint", "--dist", "a", "--dist=b" }, "--dist given twice");
+    try refused(&.{ "llms-lint", "dist", "out" }, "unknown flag dist");
+}
+
+test "llms-lint: a site render wrote holds no refusal (exit 0, nothing printed); one whose llms.txt breaks a rule is exit 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("site");
+    var root = try tmp.dir.openDir("site", .{});
+    defer root.close();
+    try fixture.write(root);
+    try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "render", "--docs", "site/docs.toml", "--out", "out" })).code);
+    const clean = try run(&arena, tmp.dir, &.{ "llms-lint", "--dist=out" });
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try t.expectEqualStrings("", clean.stdout);
+    // Its first line no H1: one line, the code, the file and the line.
+    const llms = try tmp.dir.readFileAlloc(arena.allocator(), "out/llms.txt", 1 << 20);
+    try tmp.dir.writeFile(.{ .sub_path = "out/llms.txt", .data = llms[2..] });
+    const got = try run(&arena, tmp.dir, &.{ "llms-lint", "--dist", "out" });
+    try t.expectEqual(@as(u8, 1), got.code);
+    try t.expect(std.mem.startsWith(u8, got.stdout, "docsite: llms-h1: llms.txt:1: "));
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, got.stdout, "\n"));
+}
+
+test "llms-lint: a --dist that cannot be read, or that has no llms.txt, is exit 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const none = try run(&arena, tmp.dir, &.{ "llms-lint", "--dist", "none" });
+    try t.expectEqual(@as(u8, 2), none.code);
+    try t.expectEqualStrings("docsite: cannot read none: FileNotFound\n", none.stdout);
+    try tmp.dir.makePath("empty");
+    const empty = try run(&arena, tmp.dir, &.{ "llms-lint", "--dist", "empty" });
+    try t.expectEqual(@as(u8, 2), empty.code);
+    try t.expect(std.mem.startsWith(u8, empty.stdout, "docsite: "));
+    try t.expect(std.mem.indexOf(u8, empty.stdout, "llms.txt") != null);
 }
 
 test "render writes the site into --out and prints nothing, with either flag spelling" {
@@ -151,7 +198,28 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try tree(tmp.dir, ".");
+    {
+        // A site written, for llms-lint, and a copy whose llms.txt breaks a rule.
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--out", "written" })).code);
+        try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--out", "broken" })).code);
+        try tmp.dir.writeFile(.{ .sub_path = "broken/llms.txt", .data = "no H1\n" });
+        try tmp.dir.makePath("empty");
+    }
     for ([_][]const []const u8{
+        &.{ "docsite", "llms-lint", "--dist", "written" },
+        &.{ "docsite", "llms-lint", "--dist", "broken" },
+        &.{ "docsite", "llms-lint", "--dist", "empty" },
+        &.{ "docsite", "llms-lint", "--dist", "none" },
+        &.{ "docsite", "llms-lint" },
+        &.{ "docsite", "llms-lint", "--dist" },
+        &.{ "docsite", "llms-lint", "--dist=" },
+        &.{ "docsite", "llms-lint", "--bogus=x" },
+        &.{ "docsite", "llms-lint", "--dist", "written", "--bogus", "x" },
+        &.{ "docsite", "llms-lint", "--dist", "a", "--dist", "b" },
+        &.{ "docsite", "llms-lint", "--dist=a", "--dist=b" },
+        &.{ "docsite", "llms-lint", "dist", "out" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out" },
         &.{ "docsite", "render", "--docs", "bad.toml", "--out", "out" },
         &.{ "docsite", "render", "--docs", "twice.toml", "--out", "out" },

@@ -26,6 +26,10 @@
 //! The title of the page is the text of its first H1 (the same text its id is made from); docs.toml's schema has every page start with
 //! its one H1 (`page-h1`).
 //!
+//! The first paragraph of the page, for its note in llms.txt (llms.zig), is the text of the first paragraph that is not inside another
+//! block (a quote, a list, a table), read from the page as written: its text and code spans, a line break in it as one space, and no
+//! image, raw HTML or footnote reference.
+//!
 //! A link or an image, given the site (links.zig): its destination is replaced in the tree by its URL on the site, a page's or an
 //! example file's, before anything is rendered, so a link in a heading is rewritten too; a link that leaves dist refuses the page,
 //! `link-escape`, at the link's line (the line of its `](`). Without the site every destination is kept as written (the fixtures of
@@ -94,6 +98,8 @@ pub const Page = struct {
     html: []u8,
     /// The text of its first H1; null when it has none.
     title: ?[]const u8,
+    /// The text of its first paragraph (see the file comment); empty when it has none.
+    first: []const u8,
     /// The example files it links to, from the tree's root, in the order linked (a file linked twice is here twice).
     examples: []const []const u8,
 };
@@ -108,6 +114,7 @@ pub fn html(alloc: Allocator, name: []const u8, page: []const u8, site: ?links.S
     const doc = parse(page);
     defer doc.deinit();
     const extensions = cmark.cmark_parser_get_syntax_extensions(doc.parser);
+    const first = try firstParagraph(alloc, doc.root);
     var refused = std.ArrayList([]const u8).empty;
     var examples = std.ArrayList([]const u8).empty;
     var views = std.ArrayList(View).empty;
@@ -161,6 +168,7 @@ pub fn html(alloc: Allocator, name: []const u8, page: []const u8, site: ?links.S
     return .{ .page = .{
         .html = try take(alloc, doc.mem, cmark.cmark_render_html(doc.root, options, extensions)),
         .title = title,
+        .first = first,
         .examples = examples.items,
     } };
 }
@@ -328,6 +336,44 @@ fn headingIds(alloc: Allocator, mem: *cmark.Mem, headings: []const *cmark.Node, 
         replace(mem, heading, try std.mem.concatWithSentinel(alloc, u8, &.{ own[0..3], " id=\"", id, "\"", own[3..] }, 0));
     }
     return title;
+}
+
+/// The text of the first paragraph of the document `root` that is not inside another block (see the file comment).
+fn firstParagraph(alloc: Allocator, root: *cmark.Node) Allocator.Error![]const u8 {
+    const iter = cmark.cmark_iter_new(root);
+    defer cmark.cmark_iter_free(iter);
+    // The document is entered first; then each block of its own, whose content is skipped up to its paragraph.
+    _ = cmark.cmark_iter_next(iter);
+    while (true) {
+        const event = cmark.cmark_iter_next(iter);
+        if (event == cmark.EVENT_DONE) return "";
+        if (event != cmark.EVENT_ENTER) continue;
+        const node = cmark.cmark_iter_get_node(iter);
+        if (cmark.cmark_node_get_type(node) == cmark.NODE_PARAGRAPH) return paragraphText(alloc, node);
+        cmark.cmark_iter_reset(iter, node, cmark.EVENT_EXIT);
+    }
+}
+
+/// The text of `paragraph`: its text and code spans, each line break as one space; an image, raw HTML and a footnote reference add none.
+fn paragraphText(alloc: Allocator, paragraph: *cmark.Node) Allocator.Error![]const u8 {
+    var out = std.ArrayList(u8).empty;
+    const iter = cmark.cmark_iter_new(paragraph);
+    defer cmark.cmark_iter_free(iter);
+    while (true) {
+        const event = cmark.cmark_iter_next(iter);
+        if (event == cmark.EVENT_DONE) break;
+        if (event != cmark.EVENT_ENTER) continue;
+        const node = cmark.cmark_iter_get_node(iter);
+        const kind = cmark.cmark_node_get_type(node);
+        if (kind == cmark.NODE_TEXT or kind == cmark.NODE_CODE) {
+            try out.appendSlice(alloc, std.mem.span(cmark.cmark_node_get_literal(node)));
+        } else if (kind == cmark.NODE_SOFTBREAK or kind == cmark.NODE_LINEBREAK) {
+            try out.append(alloc, ' ');
+        } else if (kind == cmark.NODE_IMAGE) {
+            cmark.cmark_iter_reset(iter, node, cmark.EVENT_EXIT);
+        }
+    }
+    return out.items;
 }
 
 /// The text of a heading the id is made from (see the file comment).

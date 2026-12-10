@@ -77,8 +77,9 @@ test "site_of_12_pages_identical_in_two_runs_and_at_two_paths" {
     const far = try docsite(a, left, &.{ "render", "--docs", try std.fs.path.join(a, &.{ right, "docs.toml" }), "--out", try std.fs.path.join(a, &.{ right, "out" }) });
     try t.expectEqual(@as(u8, 0), far.code);
     const first = try files(a, try std.fs.path.join(a, &.{ left, "one" }));
-    // Twelve pages, 404.html, two style sheets, two example files, robots.txt and sitemap.xml.
-    try t.expectEqual(@as(usize, 19), first.len);
+    // Twelve pages and their twelve raw twins, 404.html, two style sheets, two example files, llms.txt, llms-full.txt, robots.txt and
+    // sitemap.xml.
+    try t.expectEqual(@as(usize, 33), first.len);
     try expectSameFiles(first, try files(a, try std.fs.path.join(a, &.{ left, "two" })));
     try expectSameFiles(first, try files(a, try std.fs.path.join(a, &.{ right, "out" })));
     for (first) |f| {
@@ -107,9 +108,24 @@ test "the program exits 2 with the usage for an unknown verb, and 1 for a refuse
     const root = try tree(a, "refused");
     const verb = try docsite(a, root, &.{"publish"});
     try t.expectEqual(@as(u8, 2), verb.code);
-    try t.expectEqualStrings("docsite: unknown verb publish\nusage: docsite render --docs FILE --out DIR\n", verb.stdout);
+    try t.expectEqualStrings("docsite: unknown verb publish\nusage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n", verb.stdout);
     try std.fs.cwd().writeFile(.{ .sub_path = try std.fs.path.join(a, &.{ root, "docs/faq.md" }), .data = "# FAQ\n\n[x](/x)\n" });
     const refused = try docsite(a, root, &.{ "render", "--docs", "docs.toml", "--out", "out" });
     try t.expectEqual(@as(u8, 1), refused.code);
     try t.expectEqualStrings("docsite: link-escape: docs/faq.md:3: `/x` starts with `/`; a link of a page is relative to the page\n", refused.stdout);
+}
+
+test "llms_lint_end_to_end: the site render wrote passes llms-lint, exit 0; a dist whose llms.txt is not there is exit 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tree(a, "lint");
+    try t.expectEqual(@as(u8, 0), (try docsite(a, root, &.{ "render", "--docs", "docs.toml", "--out", "out" })).code);
+    const clean = try docsite(a, root, &.{ "llms-lint", "--dist", "out" });
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try t.expectEqualStrings("", clean.stdout);
+    try std.fs.cwd().deleteFile(try std.fs.path.join(a, &.{ root, "out/llms.txt" }));
+    const missing = try docsite(a, root, &.{ "llms-lint", "--dist", "out" });
+    try t.expectEqual(@as(u8, 2), missing.code);
+    try t.expect(std.mem.startsWith(u8, missing.stdout, "docsite: "));
 }

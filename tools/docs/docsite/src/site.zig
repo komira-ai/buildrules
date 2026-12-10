@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The site docs.toml describes: its name and language, its pages and the URL of each, the sections the navigation lists them in, and
-//! the example roots a page may link into. docs.toml is read with the TOML parser of engine/toml and decoded by docblocks' schema
-//! (tools/docs/docblocks/src/schema.zig), the same reading `docblocks manifest` holds it to; a docs.toml the schema refuses is not
-//! rendered, and `docblocks manifest` names every refusal. Pure: no I/O.
+//! The site docs.toml describes: its name, summary, domain and language, its pages and the URL of each, the sections the navigation and
+//! llms.txt list them in, and the example roots a page may link into. docs.toml is read with the TOML parser of engine/toml and decoded by
+//! docblocks' schema (tools/docs/docblocks/src/schema.zig), the same reading `docblocks manifest` holds it to; a docs.toml the schema
+//! refuses is not rendered, and `docblocks manifest` names every refusal. Pure: no I/O.
 //!
 //! The pages are the home page, then every page each `[[section]]` lists, in the order of docs.toml, each once (the home page is usually
-//! in a section too). The URL of a page:
+//! in a section too), less every page `[pages] exclude` names (the page itself, or a directory it is under): the site does not publish
+//! an excluded page, so no section lists it, a section all of whose pages are excluded is left out, and a link to one leaves the site
+//! (links.zig). A home page that is excluded is refused, `home-excluded`: the site would have no page at `/`. The URL of a page:
 //!
 //! | page | URL | written to |
 //! |---|---|---|
@@ -18,8 +20,8 @@
 //! refused, `page-url-twice`: one would overwrite the other in dist. So is a page at `/404.html/`, `/robots.txt/` or `/sitemap.xml/`,
 //! `page-url-reserved`: dist writes a file of that name where the page's directory would be.
 //!
-//! The site is served at `domain` of docs.toml, over https: sitemap.xml and robots.txt name its pages by their full URL (sitemap.zig).
-//! A docs.toml without one, which docblocks' schema allows, is refused here, `site-domain`.
+//! The raw twins, llms.txt, llms-full.txt, sitemap.xml and robots.txt name the site by `domain`, `https://<domain>/`: a docs.toml without
+//! one is refused, `domain-missing`.
 
 const std = @import("std");
 const toml = @import("toml");
@@ -27,16 +29,19 @@ const schema = @import("docs_schema");
 const links = @import("links.zig");
 const Allocator = std.mem.Allocator;
 
-/// A section of the navigation: its name and its pages, as indices into `Site.pages`.
-pub const Section = struct { name: []const u8, pages: []const usize };
+/// A section of the navigation and of llms.txt: its name, its pages (as indices into `Site.links.pages`), its `note` and whether it is
+/// `optional`.
+pub const Section = struct { name: []const u8, pages: []const usize, note: ?[]const u8 = null, optional: bool = false };
 
 pub const Site = struct {
     /// `name` of docs.toml.
     name: []const u8,
+    /// `summary` of docs.toml.
+    summary: []const u8,
+    /// `domain` of docs.toml: the site is `https://<domain>/`.
+    domain: []const u8,
     /// `lang` of docs.toml.
     lang: []const u8,
-    /// `domain` of docs.toml: the host the site is served at.
-    domain: []const u8,
     /// The pages, home first (see the file comment), and the example roots.
     links: links.Site,
     sections: []const Section,
@@ -70,30 +75,47 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
     const home = m.home.?.text;
     var pages = std.ArrayList(links.Page).empty;
     var refused = std.ArrayList([]const u8).empty;
-    const domain = root.get("domain");
-    if (domain == null) try refused.append(alloc, "site-domain: docs.toml has no `domain`, the host the site is served at, " ++
-        "which sitemap.xml and robots.txt name its pages by");
+    const domain = if (root.get("domain")) |d| d.string else blk: {
+        try refused.append(alloc, try std.fmt.allocPrint(alloc, "domain-missing: {s} has no `domain`: the raw twins, llms.txt, " ++
+            "llms-full.txt, sitemap.xml and robots.txt name the site by it", .{docs}));
+        break :blk "";
+    };
+    if (excludedBy(m, home)) |e| try refused.append(alloc, try std.fmt.allocPrint(alloc, "home-excluded: {s} is the home page and " ++
+        "`pages.exclude` names `{s}`: the site would have no page at /", .{ home, e }));
     _ = try add(alloc, &pages, &refused, home, home);
-    const sections = try alloc.alloc(Section, m.sections.len);
-    for (m.sections, sections) |s, *out| {
-        const at = try alloc.alloc(usize, s.pages.len);
-        for (s.pages, at) |p, *i| i.* = try add(alloc, &pages, &refused, home, p.text);
-        out.* = .{ .name = s.name.text, .pages = at };
+    var sections = std.ArrayList(Section).empty;
+    for (m.sections) |s| {
+        var at = std.ArrayList(usize).empty;
+        for (s.pages) |p| {
+            if (excludedBy(m, p.text) == null) try at.append(alloc, try add(alloc, &pages, &refused, home, p.text));
+        }
+        if (at.items.len == 0) continue;
+        try sections.append(alloc, .{ .name = s.name.text, .pages = at.items, .note = if (s.note) |n| n.text else null, .optional = s.optional });
     }
     if (refused.items.len > 0) return .{ .refused = refused.items };
     const examples = try alloc.alloc([]const u8, m.examples.len);
     for (m.examples, examples) |e, *out| out.* = e.text;
     return .{ .site = .{
         .name = root.get("name").?.string,
+        .summary = m.summary.?.text,
+        .domain = domain,
         .lang = root.get("lang").?.string,
-        .domain = domain.?.string,
         .links = .{ .pages = pages.items, .examples = examples },
-        .sections = sections,
+        .sections = sections.items,
     } };
 }
 
 /// The URLs no page may be at: a file dist writes at the root of the site has the name of each (see the file comment).
 const reserved = [_][]const u8{ "/404.html/", "/robots.txt/", "/sitemap.xml/" };
+
+/// The entry of `[pages] exclude` that names `path` (the path itself, or a directory it is under), or null.
+fn excludedBy(m: schema.Manifest, path: []const u8) ?[]const u8 {
+    for (m.exclude) |e| {
+        const dir = e.text;
+        if (std.mem.startsWith(u8, path, dir) and (path.len == dir.len or path[dir.len] == '/')) return dir;
+    }
+    return null;
+}
 
 /// The index of `path` in `pages`, added with its URL when it is not there yet; a refusal in `refused` when another page has its URL.
 fn add(alloc: Allocator, pages: *std.ArrayList(links.Page), refused: *std.ArrayList([]const u8), home: []const u8, path: []const u8) Allocator.Error!usize {
