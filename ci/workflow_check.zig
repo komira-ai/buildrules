@@ -5,8 +5,9 @@
 //!  - an action referenced by a tag or branch (a moved tag changes what runs with the repository's token): every `uses:` is an
 //!    owner/repo@<40 hex>;
 //!  - a token with more than read access, or a trigger that runs fork code with secrets (`pull_request_target`);
-//!  - a CI that stops building the target it promises (//ci:all), stops running the completeness check or the check of which package a black-box test
-//!    runs (ci/blackbox_candidate.bxl), runs in remote mode (every
+//!  - a CI that stops building what it promises (the targets ci/pr_targets.bxl selects from the files of the change: for a pull request those
+//!    the change can affect, for every other run, a merge group's among them, the whole set //ci:all), stops running the completeness check or
+//!    the check of which package a black-box test runs (ci/blackbox_candidate.bxl), runs in remote mode (every
 //!    `./buck2` command that loads the graph, which is every one but `kill` and `--version`, build and bxl and audit and query and test
 //!    alike, must pass `-c buildrules_re.mode=local`, because the execution platforms are analysed by all of them and fail without a mode;
 //!    any other value of that key anywhere is refused; and buck2 is run only as the literal `./buck2`: a bare `buck2`, `/path/buck2`,
@@ -20,10 +21,26 @@
 const std = @import("std");
 const t = std.testing;
 
-/// The one target the workflow builds: //ci:all covers the tree, and ci/completeness.bxl (run by the workflow) fails when it does not.
-pub const targets = [_][]const u8{
-    "//ci:all",
+/// The whole set: //ci:all covers the tree, and ci/completeness.bxl (run by the workflow) fails when it does not. ci/pr_targets.bxl answers it for
+/// every run but a pull request's, and for a pull request whose change it cannot narrow.
+const aggregate = "//ci:all";
+
+/// How a run comes to what it builds, each a command of its own: the files of the change (a pull request's checkout is its merge commit, whose
+/// first parent is the base it merges into), the targets ci/pr_targets.bxl selects from them for the event of the run, and the build of those
+/// targets. A part missing is a run that builds something else than the selection, or selects from something else than the change.
+const selection = [_]struct { cmd: []const u8, does: []const u8 }{
+    .{ .cmd = "git diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"", .does = "write the files of its change" },
+    .{ .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" > \"$RUNNER_TEMP/targets.txt\"", .does = "select the targets it builds" },
+    .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=local --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
 };
+
+/// Whether the command `cmd` (an element of `commands`) is `want` itself, written alone or as the value of a `run:` key.
+fn runs(cmd: []const u8, want: []const u8) bool {
+    var c = cmd;
+    if (std.mem.startsWith(u8, c, "- ")) c = c[2..];
+    if (std.mem.startsWith(u8, c, "run: ")) c = c["run: ".len..];
+    return std.mem.eql(u8, std.mem.trim(u8, c, " "), want);
+}
 
 /// The workflow runs the completeness check before it builds.
 const completeness = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check";
@@ -608,6 +625,8 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     // A push to main is tested by release.yml (its gate stage calls this workflow), not twice.
     if (!hasLine(workflow, "  workflow_call:")) try add(a, &f, "`on: workflow_call` is missing (release.yml calls this workflow as its gate stage)", .{});
     if (hasLine(workflow, "  push:")) try add(a, &f, "`on: push` is present: a push to main is tested through release.yml, and would run this workflow twice", .{});
+    // A merge queue, when the repository turns one on, waits for this check on the group's commit, which builds the whole set.
+    if (!hasLine(workflow, "  merge_group:")) try add(a, &f, "`on: merge_group` is missing (a merge group's commit is checked with the whole set before it lands)", .{});
     if (std.mem.indexOf(u8, workflow, "runs-on: ubuntu-latest") == null) try add(a, &f, "`runs-on: ubuntu-latest` is missing", .{});
 
     // The tiers (RELEASING.md): a pull request runs build and unit tests (with coverage, where there is coverage) and nothing else. The beta, the gamma, the
@@ -633,27 +652,28 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     // Local mode, never a remote-execution endpoint, every promised target.
     const builds = try localMode(a, &f, workflow);
     if (builds == 0) try add(a, &f, "no `./buck2 build` command found (the build does not pass `-c buildrules_re.mode=local`; or this parser is blind)", .{});
-    for (targets) |tg| {
-        if (!hasTargetLine(workflow, tg)) try add(a, &f, "target {s} is not built", .{tg});
-    }
     var ran_completeness = false;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
+    var ran_selection = [_]bool{false} ** selection.len;
     for (try commands(a, workflow)) |cmd| {
         for (blackbox_candidate, 0..) |want, k| {
             if (std.mem.endsWith(u8, cmd, want)) ran_candidate[k] = true;
         }
+        for (selection, 0..) |part, k| {
+            if (runs(cmd, part.cmd)) ran_selection[k] = true;
+        }
         if (std.mem.indexOf(u8, cmd, completeness) != null) ran_completeness = true;
+    }
+    for (selection, ran_selection) |part, ran| {
+        if (!ran) try add(a, &f, "the workflow does not {s}, `{s}`", .{ part.does, part.cmd });
     }
     if (!ran_completeness) try add(a, &f, "the workflow does not run `{s}`", .{completeness});
     for (blackbox_candidate, ran_candidate) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not check which package a black-box test runs, `{s}`", .{want});
     }
-    // `//ci:` targets exist in ci/BUCK.
-    for (targets) |tg| {
-        if (!std.mem.startsWith(u8, tg, "//ci:")) continue;
-        const want = try std.fmt.allocPrint(a, "name = \"{s}\"", .{tg["//ci:".len..]});
-        if (std.mem.indexOf(u8, ci_buck, want) == null) try add(a, &f, "{s} is not declared in ci/BUCK", .{tg});
-    }
+    // The whole set exists in ci/BUCK.
+    const want = try std.fmt.allocPrint(a, "name = \"{s}\"", .{aggregate["//ci:".len..]});
+    if (std.mem.indexOf(u8, ci_buck, want) == null) try add(a, &f, "{s} is not declared in ci/BUCK", .{aggregate});
     if (hasTargetLine(workflow, "//ci:mojo")) try add(a, &f, "//ci:mojo is built, and it needs a mirror a public runner does not have", .{});
     if (std.mem.indexOf(u8, workflow, "# //ci:mojo is not built") == null) try add(a, &f, "the comment that says why //ci:mojo is not built is missing", .{});
 
@@ -721,6 +741,7 @@ const fixture_wf =
     \\on:
     \\  pull_request:
     \\  workflow_call:
+    \\  merge_group:
     \\
     \\permissions:
     \\  contents: read
@@ -749,10 +770,14 @@ const fixture_wf =
     \\      - name: Every target of the tree is covered
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
     \\      # //ci:mojo is not built: its packages need a mirror.
+    \\      - name: The files of the change
+    \\        run: git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+    \\      - name: The targets this run builds and tests
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" > "$RUNNER_TEMP/targets.txt"
     \\      - name: Build and test
     \\        run: |
     \\          ./buck2 build --console simple -c buildrules_re.mode=local \
-    \\            //ci:all
+    \\            --skip-incompatible-targets @"$RUNNER_TEMP/targets.txt"
     \\      - name: The pinned package, with no candidate
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent
     \\      - name: The candidate
@@ -923,6 +948,7 @@ test "a missing trigger or runner is found" {
     const r = try fx(a);
     try expectFinding(a, r, try mutate(a, r.wf, "  pull_request:\n", ""), "pull_request");
     try expectFinding(a, r, try mutate(a, r.wf, "  workflow_call:\n", ""), "workflow_call");
+    try expectFinding(a, r, try mutate(a, r.wf, "  merge_group:\n", ""), "`on: merge_group` is missing");
     try expectFinding(a, r, try mutate(a, r.wf, "  workflow_call:\n", "  push:\n    branches: [main]\n"), "`on: push` is present");
     try expectFinding(a, r, try mutate(a, r.wf, "runs-on: ubuntu-latest", "runs-on: self-hosted"), "ubuntu-latest");
 }
@@ -984,7 +1010,7 @@ test "a pull-request check that runs more than build and unit tests is found" {
     for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "pull-request checks name") == null);
 }
 
-test "a build in remote mode, an endpoint, or a dropped target is found (also when only a comment names it)" {
+test "a build in remote mode or an endpoint is found" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
@@ -992,11 +1018,30 @@ test "a build in remote mode, an endpoint, or a dropped target is found (also wh
     try expectFinding(a, r, try mutateLast(a, r.wf, "-c buildrules_re.mode=local", "-c buildrules_re.mode=remote"), "mode=local");
     try expectFinding(a, r, try mutate(a, r.wf, "--console simple", "--console simple -c buck2_re_client.engine_address=x"), "engine_address");
     try expectFinding(a, r, try mutate(a, r.wf, "--console simple", "--console simple --no-remote-cache"), "--no-remote-cache");
-    // each target, dropped on its own, is named: the line holding it is rewritten to another target's name
-    for (targets) |tg| {
-        const wf = try std.mem.replaceOwned(u8, a, r.wf, tg, "//elsewhere:x");
-        try expectFinding(a, r, wf, tg);
-    }
+}
+
+test "a run that does not read its change, select its targets from it, or build what it selected is found" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const change = "the workflow does not write the files of its change";
+    const select = "the workflow does not select the targets it builds";
+    const build = "the workflow does not build the targets it selected";
+    // the change with renames folded (the old path of a renamed file is not named), or read against another base than the merge commit's first parent
+    try expectFinding(a, r, try mutate(a, r.wf, "git diff --no-renames --name-only", "git diff --name-only"), change);
+    try expectFinding(a, r, try mutate(a, r.wf, "HEAD^1 HEAD >", "origin/main HEAD >"), change);
+    // the selection without the event (every run would be read as a pull request's, or none), from another file, or only echoed
+    try expectFinding(a, r, try mutate(a, r.wf, " --event \"$GITHUB_EVENT_NAME\"", ""), select);
+    try expectFinding(a, r, try mutate(a, r.wf, "@\"$RUNNER_TEMP/changed.txt\" --event", "@ci/pr_targets.args --event"), select);
+    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets"), select);
+    // the build of the whole set whatever the selection says, of another file, or without skipping what only a transition builds
+    try expectFinding(a, r, try mutate(a, r.wf, "--skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n", "//ci:all\n"), build);
+    try expectFinding(a, r, try mutateLast(a, r.wf, "@\"$RUNNER_TEMP/targets.txt\"\n", "@\"$RUNNER_TEMP/changed.txt\"\n"), build);
+    try expectFinding(a, r, try mutate(a, r.wf, "--skip-incompatible-targets @", "@"), build);
+    // each finding is its own: the fixture's other parts stay green
+    const f = try check(a, try mutate(a, r.wf, "git diff --no-renames --name-only", "git diff --name-only"), r.ds, r.cb);
+    try t.expectEqual(@as(usize, 1), f.items.len);
 }
 
 test "the mode flag must be on the build command, and no other mode may appear" {
@@ -1072,14 +1117,16 @@ test "the check of which package a black-box test runs must run, in both states"
     try expectFinding(a, r, try mutate(a, r.wf, "--config-file ci/blackbox_candidate.buckconfig ", ""), "which package a black-box test runs");
 }
 
-test "a target named only in a comment is not built" {
+test "a selection or a build named only in a comment is not run" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    // a comment names //ci:all; the build line is removed
-    try t.expect(std.mem.indexOf(u8, r.wf, "//ci:all") != null);
-    try expectFinding(a, r, try mutate(a, r.wf, "            //ci:all\n", "            #//ci:all\n"), "//ci:all is not built");
+    // the line that names what the build builds is a comment; the command left is the build of nothing
+    const target_line = "            --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n";
+    try expectFinding(a, r, try mutate(a, r.wf, target_line, "            # --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n"), "the workflow does not build the targets it selected");
+    // the selection after a comment mark
+    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets", "run: true # ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets"), "the workflow does not select the targets it builds");
 }
 
 test "mojo may only appear with its reason" {
@@ -1087,7 +1134,7 @@ test "mojo may only appear with its reason" {
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    try expectFinding(a, r, try mutate(a, r.wf, "            //ci:all\n", "            //ci:all \\\n            //ci:mojo\n"), "//ci:mojo is built");
+    try expectFinding(a, r, try mutate(a, r.wf, "@\"$RUNNER_TEMP/targets.txt\"\n", "@\"$RUNNER_TEMP/targets.txt\" \\\n            //ci:mojo\n"), "//ci:mojo is built");
     try expectFinding(a, r, try mutate(a, r.wf, "# //ci:mojo is not built", "# //ci:mojo is built"), "comment that says why");
 }
 

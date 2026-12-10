@@ -1394,7 +1394,7 @@ group(name = "mojo_tables", deps = [
     "//examples/mojo/ws/util/base:table",
 ])
 
-# Everything the public runner can build: the public CI builds this one target. It names what the other groups do not reach: the C/C++ rules and
+# Everything the public runner can build: the public CI builds this one target, and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
 # aws-lc, the gate and kpin tools, the Node toolchain, the type checks of the sites, the cargo units outside the matrix. ci/completeness.bxl
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [

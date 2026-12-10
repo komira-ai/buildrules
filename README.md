@@ -53,7 +53,7 @@ Without a farm, opt in to running every action on this machine, with the same pi
 
     buck2 build -c buildrules_re.mode=local examples/hello:hello_runs
 
-`.github/workflows/ci.yml` does that on GitHub's hosted runners; `.github/workflows/release.yml` calls it for every push to main, then the beta stage (`beta.yml`: hello-world repositories per language built as a user would, twice) and the gamma stage (our repositories on the farm), and releases a green one automatically (RELEASING.md: a tag and a source archive with its sha256; no binaries). `//ci:workflow` checks the three workflows.
+`.github/workflows/ci.yml` does that on GitHub's hosted runners (a pull request builds the targets its change can affect, `ci/pr_targets.bzl`); `.github/workflows/release.yml` calls it for every push to main, then the beta stage (`beta.yml`: hello-world repositories per language built as a user would, twice) and the gamma stage (our repositories on the farm), and releases a green one automatically (RELEASING.md: a tag and a source archive with its sha256; no binaries). `//ci:workflow` checks the three workflows.
 
 `rust-toolchain.toml` selects the Rust version (1.95.0 here); `rules/rust/pins.bzl` holds every version buildrules can fetch (1.95.0 default, 1.85.0 oldest),
 and `buildrules-pins.toml` adds your own (docs/contract.md section 6).
