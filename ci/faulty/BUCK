@@ -2,7 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//ci/faulty:applets.bzl", "archive_files_over_applets")
 load("@buildrules//ci/mojo_gate:fixture.bzl", "gate_fixture_lib")
 load("@buildrules//rules:isa.bzl", "test_exec_compatible_with")
-load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test", "blackbox_vm_image")
 load("@buildrules//rules/core:run_check.bzl", "run_check")
 load("@buildrules//rules/cxx:archive.bzl", "archive_files")
 load("@buildrules//rules/cxx:defs.bzl", "c_check")
@@ -845,6 +845,24 @@ blackbox_test(
     image = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b",
     packages = ["//rules/blackbox/toy:toy_fuse_deb"],
     driver = "//rules/blackbox/toy:toy_fuse_driver",
+)
+
+# A VM test whose guest image's reference is not its manifest's: the reference of //rules/blackbox/tests:vm_image over another manifest (empty.txt).
+# Red by design when it is built: `check digest`, the one action of a VM test, finds the manifest's SHA-256 is not the reference's digest, and no VM is
+# booked. (Control: //rules/blackbox/tests:toy_vm, the same test over the manifest of its reference.)
+blackbox_vm_image(
+    name = "vm_image_of_another_manifest",
+    reference = "blackbox@sha256:d53174c1b791ed2908b6f9b8c506a1020af2b9eb3a97c24c5507c865fedd67b9",
+    manifest = "empty.txt",
+)
+
+blackbox_test(
+    name = "blackbox_vm_test_of_another_manifest",
+    vm_image = ":vm_image_of_another_manifest",
+    cpus = 2,
+    memory_gib = 4,
+    packages = ["//rules/blackbox/toy:toy_service_deb", "//rules/blackbox/toy:toy_fake_deb"],
+    driver = "//rules/blackbox/toy:toy_driver",
 )
 
 # The Mac black-box test that serves NFS and mounts it (//rules/blackbox/tests:nfs_macos) without asking for loopback and a mount: red by design when
