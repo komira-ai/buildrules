@@ -1,11 +1,11 @@
-//! The scratch directory of a test that makes a file name that is not UTF-8: outside the checkout, in the system's directory for
-//! temporary files.
+//! The scratch directory of a test that makes a file name that is not UTF-8, or a symbolic link loop: outside the checkout, in the
+//! system's directory for temporary files.
 //!
 //! A local buck2 build runs a zig test in the project root, so `std.testing.tmpDir` puts its directory under `./.zig-cache/tmp`, and the
 //! zig_test launcher points TMPDIR at the action's scratch directory under `buck-out` (rules/zig/zig_launch.zig): both are below the
-//! root. buck2's file watcher fails the next command once a name below the root is not UTF-8, `.zig-cache` and `buck-out` included,
-//! whether or not the file is still there. A test that makes such a name makes it in `tmpDir()` instead: on a real file system as
-//! before, only not where buck2 watches.
+//! root. buck2's file watcher fails the next command once a name below the root is not UTF-8, or a link below it loops, `.zig-cache`
+//! and `buck-out` included, whether or not the file is still there. A test that makes such a name or link makes it in `tmpDir()`
+//! instead: on a real file system as before, only not where buck2 watches.
 const std = @import("std");
 
 /// The system's directory for temporary files, outside every checkout. Not TMPDIR, which a zig_test's launcher points below the root.

@@ -50,11 +50,15 @@ _SUPPORT = ["conda_fixture.zig"]
 _TESTS = ["conda", "pg_plat", "pg_prefix", "pg_run"]
 _TOOLS = {"TOOLBOX": _TOOLBOX, "FAKE_PG": ":fake_pg"}
 
+# The scratch directory, outside the checkout, of pg_prefix's cases, which write link loops (tools/testkit/README.md).
+_OUTSIDE = "//tools/testkit:outside_scratch"
+
 [
     zig_test(
         name = name + "_unit",
         src = name + "_test.zig",
         imports = _SRCS + _SUPPORT,
+        deps = [_OUTSIDE] if name == "pg_prefix" else [],
         env_tools = _TOOLS,
         zig = _ZIG,
     )
@@ -67,6 +71,7 @@ zig_test(
     name = "all_unit",
     src = "all_test.zig",
     imports = _SRCS + _SUPPORT + [name + "_test.zig" for name in _TESTS],
+    deps = [_OUTSIDE],
     env_tools = _TOOLS,
     zig = _ZIG,
 )
