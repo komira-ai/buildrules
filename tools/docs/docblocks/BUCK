@@ -13,12 +13,12 @@
 # src/pages.zig, a lighter line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module,
 # :docblocks_lib, for skillbundle.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
-load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
 load("@buildrules//rules/node:defs.bzl", "npm_tarball")
 load("@buildrules//rules/pins:pins.bzl", "PINS")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
 load("@buildrules//site:pins.lock.bzl", SITE_NPM = "NPM")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load(":python.bzl", "conda_python")

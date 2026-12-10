@@ -446,7 +446,7 @@ test "every allocation failing is OutOfMemory, for every kind of row" {
         // Built and run, wrapped; a build that fails with stdout; one that passes; a file= block of a wrapped language; no_run.
         .{
             .page = "# P\n\n```rusty\nlet x = 1;\n```\n\n```rusty\nfn main() {}\n```\n\n```rusty file=h.rs\npub fn f() {}\n```\n\n```rusty no_run\nx\n```\n",
-            .script = &.{ .{ .class = .ran, .exit = 0 }, .{ .class = .ran, .exit = 0 }, .{ .class = .ran, .exit = 1, .stdout = "o" }, .{ .class = .ran, .exit = 0 } },
+            .script = &.{ .{ .class = .ran, .exit = 0 }, .{ .class = .ran, .exit = 0 }, .{ .class = .ran, .exit = 1, .stdout = "o", .stderr = "e" }, .{ .class = .ran, .exit = 0 } },
         },
         // Checked then run; run as tests for want of a main, and run for its main.
         .{ .page = "# P\n\n```tsy\nlet x = 1;\n```\n\n```ziggy\ntest {}\n```\n\n```ziggy\npub fn main() void {}\n```\n" },
@@ -602,6 +602,27 @@ test "a build that fails is the block's row, its diff after `build: ` with what 
     try expectRow(.{ .line = 11, .lang = "tsy", .class = .ran, .exit = 2, .diff = "build: exit 2, expected 0\nstdout:\nb11.ts(12,5): error TS2322\n" }, r.report().rows[2]);
     // The blocks were to run: the page is not blocks-none.
     try t.expectEqual(@as(usize, 0), r.report().refusals.len);
+}
+
+test "what a Rust, Zig or TypeScript block's compiler prints names its file relative to the work directory, not where that is" {
+    // The compile of the fake spawner says `<absolute path>:<line>:<column>: error: ...` of the file it is given.
+    const r = try runPage("# P\n\n```rusty\nlet x = undefined_name;\n```\n\n```tsy file=t.ts\nundefined_name;\n```\n", .{ .compile = true });
+    defer done(r);
+    try expectRow(.{
+        .line = 3,
+        .lang = "rusty",
+        .class = .ran,
+        .exit = 1,
+        .diff = "build: exit 1, expected 0\nstderr:\ntext/b3.rs:4:9: error: use of unknown declaration 'undefined_name'\n",
+    }, r.report().rows[0]);
+    try expectRow(.{
+        .line = 7,
+        .lang = "tsy",
+        .class = .ran,
+        .exit = 1,
+        .file = "t.ts",
+        .diff = "exit 1, expected 0\nstderr:\ndirs/b7/t.ts:1:1: error: use of unknown declaration 'undefined_name'\n",
+    }, r.report().rows[1]);
 }
 
 test "a Rust block that declares its main, or says module, is not wrapped; no_run checks the wrapped text; a file= block is its text" {

@@ -330,9 +330,8 @@ Runs the code blocks of one page and holds what they print to the page (`src/run
 **Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run: a link `bin/NAME` to each `--tool NAME=PROGRAM`, and
 nothing else), `lang/` (a link to each program of each language runner bound, outside PATH), `text/<line>.<lang>` (the text of each
 block that runs or is checked; `text/b<line>.<ext>` for a language that compiles it, `mojo`, `rs`, `zig` or `ts`, a name its compiler
-takes for a module's or a crate's) and `dirs/`: a block runs
-in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share `dirs/g-NAME/` and run in it in page
-order, so one can write a file the next reads. `bin`, `lang`, `text` and `dirs` must not be there yet when the page has blocks to run (a
+takes for a module's or a crate's) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the
+same `group=NAME` share `dirs/g-NAME/` and run in it in page order, so one can write a file the next reads. `bin`, `lang`, `text` and `dirs` must not be there yet when the page has blocks to run (a
 page with a `fence-*` refusal makes none of them), and a link that cannot be made stops the run (exit 2).
 
 **The runner contract** (`src/sandbox.zig`). A runner is a program given the path of the block's text. It runs with the block's
@@ -386,8 +385,8 @@ and the language runners of `src/langs.zig` whose flags are given:
 | `zig` | `--zig PROGRAM` | `zig run FILE`, or `zig test FILE` for a block with no `pub fn main(` | `zig ast-check FILE`: parsed and lowered, not compiled |
 
 Each program is linked as `lang/<name>` (`lang/sh`, `lang/python3`, `lang/rustc`, `lang/node`, `lang/tsc`, `lang/zig`) and run through
-that link, so `--sh` may be a busybox (it picks its applet by the name it runs as). `-e` stops a block at the first command that fails, `-u` makes a name that is not set an error. `-I` is Python's
-isolated mode: no `PYTHON*` variable is read, the user's site directory (under HOME, the block's directory) is not added, and neither
+that link, so `--sh` may be a busybox (it picks its applet by the name it runs as). `-e` stops a block at the first command that
+fails, `-u` makes a name that is not set an error. `-I` is Python's isolated mode: no `PYTHON*` variable is read, the user's site directory (under HOME, the block's directory) is not added, and neither
 the working directory nor the script's directory (`text/`) is on `sys.path`. A
 language whose flag is not given is not in the table, so its fences are refused as `fence-unknown-lang`; `--runner sh=PROGRAM` is the
 bare form (run as `PROGRAM FILE`, no `no_run`), and giving it with `--sh` is bad usage. `--node` and `--tsc` bind `typescript` together:
@@ -396,7 +395,8 @@ one without the other is bad usage. No Python was pinned before these runners; t
 
 A Rust, Zig or TypeScript block is compiled, so its text is written as a file in which line n is page line n (`src/program.zig`): a
 comment naming the page on line 1 when there is room, blank lines, and the block's lines on their page lines, so a compiler's
-`b27.rs:29:5` is page line 29. The step before the run, when a language has one (rustc's build, tsc's check), runs on that file as a
+`b27.rs:29:5` is page line 29. In what these runners print, a path in `DIR` is written relative to it (`text/b27.rs:29:5`), so the
+report does not hold where `DIR` is. The step before the run, when a language has one (rustc's build, tsc's check), runs on that file as a
 check does; when it does not pass, the row is its, its diff starting `build: `, and nothing runs. A check's stdout is in its diff, as
 tsc writes what it refuses there.
 

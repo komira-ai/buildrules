@@ -10,9 +10,11 @@
 //! The work directory, empty at the start and absolute, holds what a run makes:
 //!
 //!     bin/            PATH of every run: a link `bin/NAME` to each tool bound (`Input.links`), and nothing else
-//!     lang/           a link to the interpreter of each language runner (langs.zig), outside PATH
+//!     lang/           a link to each program of each language runner bound (langs.zig), outside PATH
 //!     text/<line>.<lang>
 //!                     the text of each block that is run or checked, outside every block directory
+//!     text/b<line>.<ext>
+//!                     the same, for a runner with a file extension (Mojo, Rust, Zig, TypeScript), a name its compiler takes
 //!     dirs/b<line>/   the directory of a block in no group
 //!     dirs/g-<NAME>/  the one directory of the blocks of group NAME, which run in it in page order
 //!
@@ -119,7 +121,7 @@ pub const Spawner = struct {
 };
 
 /// A symbolic link the run makes in the work directory before any block runs: `path`, relative to the work directory (`bin/NAME` for a
-/// tool, `lang/NAME` for an interpreter), to `target`, an absolute path.
+/// tool, `lang/NAME` for a program of a language runner), to `target`, an absolute path.
 pub const Link = struct { path: []const u8, target: []const u8 };
 
 pub const Input = struct {
@@ -248,12 +250,21 @@ fn rowOf(p: *Page, b: page.Block, got: sandbox.Result, check: bool) Allocator.Er
 }
 
 /// Runs `argv` on `file` (none: no argument) in `dir` for a block of runner `r`; the output of a Mojo block names the page for its
-/// programs' paths.
+/// programs' paths, and in the output of a Rust, Zig or TypeScript block a path in the work directory is relative to it
+/// (`/work/text/b6.rs:8:9` reads `text/b6.rs:8:9`), so the report does not hold where the work directory is.
 fn spawnOf(p: *Page, spawner: Spawner, r: Runner, argv: []const []const u8, file: ?[]const u8, dir: []const u8) Allocator.Error!sandbox.Result {
     var got = try spawner.spawn(spawner.ctx, p.alloc, try p.spec(argv, file, dir));
-    if (r.wrap == .mojo) {
-        got.stdout = try mojo.mapPaths(p.alloc, got.stdout, p.programs.items, p.in.page);
-        got.stderr = try mojo.mapPaths(p.alloc, got.stderr, p.programs.items, p.in.page);
+    switch (r.wrap) {
+        .none => {},
+        .mojo => {
+            got.stdout = try mojo.mapPaths(p.alloc, got.stdout, p.programs.items, p.in.page);
+            got.stderr = try mojo.mapPaths(p.alloc, got.stderr, p.programs.items, p.in.page);
+        },
+        .rust, .lines => {
+            const work = try std.fmt.allocPrint(p.alloc, "{s}/", .{std.mem.trimRight(u8, p.in.work_path, "/")});
+            got.stdout = try std.mem.replaceOwned(u8, p.alloc, got.stdout, work, "");
+            got.stderr = try std.mem.replaceOwned(u8, p.alloc, got.stderr, work, "");
+        },
     }
     return got;
 }
