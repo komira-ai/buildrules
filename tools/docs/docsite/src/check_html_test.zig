@@ -33,6 +33,7 @@ fn everyAllocationFails(page: []const u8) !void {
     while (true) : (n += 1) {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
+        betweenRuns();
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
         if (html.scan(failing.allocator(), page)) |_| {
             try t.expect(!failing.has_induced_failure);
@@ -169,6 +170,24 @@ test "a quote is cut at a UTF-8 boundary, with each control byte shown as a spac
     try t.expectEqualStrings("`a b`", try std.fmt.bufPrint(&buf, "{f}", .{html.quote("a\nb")}));
     try t.expectEqualStrings("`" ++ "x" ** 60 ++ "`", try std.fmt.bufPrint(&buf, "{f}", .{html.quote("x" ** 60)}));
     try t.expectEqualStrings("``", try std.fmt.bufPrint(&buf, "{f}", .{html.quote("")}));
+    // Bytes that are all continuation bytes have no boundary to cut at but the start.
+    try t.expectEqualStrings("``...", try std.fmt.bufPrint(&buf, "{f}", .{html.quote("\x80" ** 70)}));
+    // A writer without room for the whole quote (65 bytes): its first backtick, a byte of its text, or its end fails.
+    for ([_]usize{ 0, 1, 61, 64 }) |n| {
+        var small: [64]u8 = undefined;
+        var w = std.Io.Writer.fixed(small[0..n]);
+        try t.expectError(error.WriteFailed, w.print("{f}", .{html.quote("abcdef" ** 11)}));
+    }
+}
+
+test "tab, line feed, form feed, carriage return and space each part the name of a tag from its attributes, and attributes from each other" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const s = try html.scan(arena.allocator(), "<p\ta=1\nb=2\x0cc=3\rd=4 e=5>");
+    try t.expectEqual(@as(usize, 0), s.problems.len);
+    try t.expectEqualStrings("p", s.tags[0].name);
+    try t.expectEqual(@as(usize, 5), s.tags[0].attrs.len);
+    for (s.tags[0].attrs, [_][]const u8{ "a", "b", "c", "d", "e" }) |at, name| try t.expectEqualStrings(name, at.name);
 }
 
 
@@ -235,6 +254,7 @@ test "every allocation of decode and of reading a URL failing is OutOfMemory" {
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
+            betweenRuns();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
             const a = failing.allocator();
             if (html.isScriptUrl(a, raw)) |_| {
@@ -245,4 +265,11 @@ test "every allocation of decode and of reading a URL failing is OutOfMemory" {
             } else |err| try t.expectEqual(error.OutOfMemory, err);
         }
     }
+}
+
+/// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): a block that runs once in each of the many
+/// runs of a sweep must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

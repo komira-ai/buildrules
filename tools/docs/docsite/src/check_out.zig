@@ -45,7 +45,12 @@ pub const Out = struct {
     list: std.ArrayList(Refusal) = .empty,
 
     pub fn add(o: *Out, code: Code, file: []const u8, line: usize, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-        const message = try std.fmt.allocPrint(o.alloc, fmt, args);
+        return o.put(code, file, line, std.fmt.allocPrint(o.alloc, fmt, args));
+    }
+
+    /// The one body of every `add`, whatever its format: the message is formatted by the caller, so its failure is handled here once.
+    fn put(o: *Out, code: Code, file: []const u8, line: usize, formatted: Allocator.Error![]u8) Allocator.Error!void {
+        const message = try formatted;
         try o.list.append(o.alloc, .{ .code = code, .file = file, .line = @intCast(line), .message = message });
     }
 };

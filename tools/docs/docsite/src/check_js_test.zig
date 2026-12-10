@@ -93,6 +93,7 @@ test "every allocation failing is OutOfMemory" {
     while (true) : (n += 1) {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
+        betweenRuns();
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
         const a = failing.allocator();
         if (js.uses(a, text)) |_| {
@@ -102,4 +103,11 @@ test "every allocation failing is OutOfMemory" {
             } else |err| try t.expectEqual(error.OutOfMemory, err);
         } else |err| try t.expectEqual(error.OutOfMemory, err);
     }
+}
+
+/// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): a block that runs once in each of the many
+/// runs of a sweep must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

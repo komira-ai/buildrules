@@ -88,6 +88,7 @@ fn everyAllocationFails(files: []const cd.File) !void {
     while (true) : (n += 1) {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
+        betweenRuns();
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
         if (cd.check(failing.allocator(), files)) |_| {
             try t.expect(!failing.has_induced_failure);
@@ -287,6 +288,7 @@ test "each budget at its edge: a file one byte over, and what one page loads" {
         \\<link rel="stylesheet" href="/assets/h/a.css">
         \\<link rel="Alternate Stylesheet" href="/assets/h/b.css">
         \\<link rel="stylesheet">
+        \\<link href="/assets/h/a.css">
         \\<link rel="stylesheet" href="https://e.example/c.css">
         \\<link rel="stylesheet" href="/assets/h/none.css">
         \\<script src="/assets/h/m.js"></script>
@@ -344,10 +346,18 @@ test "lint: a dist with a file that cannot be read fails, by the file's name" {
     while (true) : (n += 1) {
         var inner = std.heap.ArenaAllocator.init(t.allocator);
         defer inner.deinit();
+        betweenRuns();
         var failing = t.FailingAllocator.init(inner.allocator(), .{ .fail_index = n });
         if (cd.lint(failing.allocator(), tmp.dir)) |_| {
             try t.expect(!failing.has_induced_failure);
             break;
         } else |err| try t.expectEqual(error.OutOfMemory, err);
     }
+}
+
+/// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): a block that runs once in each of the many
+/// runs of a sweep must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

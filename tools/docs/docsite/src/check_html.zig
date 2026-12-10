@@ -92,8 +92,13 @@ const Scanner = struct {
     }
 
     fn problem(s: *Scanner, offset: usize, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
+        return s.put(offset, std.fmt.allocPrint(s.alloc, fmt, args));
+    }
+
+    /// The one body of every `problem`, whatever its format.
+    fn put(s: *Scanner, offset: usize, formatted: Allocator.Error![]u8) Allocator.Error!void {
         const line = s.lineOf(offset);
-        try s.problems.append(s.alloc, .{ .line = line, .message = try std.fmt.allocPrint(s.alloc, fmt, args) });
+        try s.problems.append(s.alloc, .{ .line = line, .message = try formatted });
     }
 
     /// Reads what starts at the `<` at `lt`; returns where the scan goes on.

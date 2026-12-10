@@ -33,6 +33,7 @@ fn everyAllocationFails(sheets: []const css.Sheet) !void {
     while (true) : (n += 1) {
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
+        betweenRuns();
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
         var o: out.Out = .{ .alloc = failing.allocator() };
         if (css.check(&o, sheets)) |_| {
@@ -174,4 +175,11 @@ test "ratio: 21 for black on white, 1 for a colour on itself, the same either wa
     try t.expectApproxEqAbs(@as(f64, 21), css.ratio(black, white), 1e-9);
     try t.expectApproxEqAbs(@as(f64, 21), css.ratio(white, black), 1e-9);
     try t.expectApproxEqAbs(@as(f64, 1), css.ratio(white, white), 1e-9);
+}
+
+/// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): a block that runs once in each of the many
+/// runs of a sweep must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

@@ -113,6 +113,8 @@ const dist_pages = [_][2][]const u8{
     // A raw-twin link to another page's twin, and one to another origin.
     .{ "docs/e/index.html", "<link rel=\"alternate\" type=\"text/markdown\" href=\"/docs/a.md\">" },
     .{ "docs/f/index.html", "<link rel=\"alternate\" type=\"text/markdown\" href=\"https://e.example/f.md\">" },
+    // A raw-twin link with no href.
+    .{ "docs/g.html", "<link rel=\"alternate\" type=\"text/markdown\">" },
     .{ "index.html", index_html },
 };
 
@@ -161,6 +163,7 @@ fn expectRefusals(given: []const [2][]const u8, files: []const []const u8, want:
     while (true) : (n += 1) {
         var inner = std.heap.ArenaAllocator.init(t.allocator);
         defer inner.deinit();
+        betweenRuns();
         var failing = t.FailingAllocator.init(inner.allocator(), .{ .fail_index = n });
         var f: out.Out = .{ .alloc = failing.allocator() };
         if (links.check(&f, pages, files)) |_| {
@@ -181,11 +184,13 @@ test "link-dead, anchor-dead, orphan and twin, each with its file, line and mess
         "orphan docs/d/index.html:0: no chain of links from index.html reaches the page `docs/d/index.html`",
         "orphan docs/e/index.html:0: no chain of links from index.html reaches the page `docs/e/index.html`",
         "orphan docs/f/index.html:0: no chain of links from index.html reaches the page `docs/f/index.html`",
+        "orphan docs/g.html:0: no chain of links from index.html reaches the page `docs/g.html`",
         "twin docs/b/index.html:0: the page has 0 links to a raw twin (<link rel=\"alternate\" type=\"text/markdown\">); it has one, to `docs/b.md`",
         "twin docs/c.html:0: the page has no raw twin `docs/c.md`",
         "twin docs/d/index.html:2: the page has 2 links to a raw twin (<link rel=\"alternate\" type=\"text/markdown\">); it has one, to `docs/d.md`",
         "twin docs/e/index.html:1: the page's link to its raw twin names `docs/a.md`, not its raw twin `docs/e.md`",
         "twin docs/f/index.html:1: the page's link to its raw twin names ``, not its raw twin `docs/f.md`",
+        "twin docs/g.html:1: the page's link to its raw twin names ``, not its raw twin `docs/g.md`",
         "twin docs/orphan.md:0: the raw page has no HTML page, `docs/orphan/index.html` or `docs/orphan.html`",
     });
 }
@@ -194,4 +199,11 @@ test "with no index.html no page is an orphan, and index.md has no page" {
     try expectRefusals(&.{.{ "docs/a/index.html", "<link rel=\"alternate\" type=\"text/markdown\" href=\"/docs/a.md\">" }}, &.{ "docs/a.md", "docs/a/index.html", "index.md" }, &.{
         "twin index.md:0: the raw page has no HTML page `index.html`",
     });
+}
+
+/// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): a block that runs once in each of the many
+/// runs of a sweep must not count round to zero. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }
