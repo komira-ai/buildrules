@@ -1,0 +1,11 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# The second suite of the conformance runner (README.md): Starlark scripts written here, each following one #[test] function of
+# starlark-rust's own Rust tests, and their table, ours/PORTED.tsv. `//starlark/conformance:run_ours` runs them on the `starlark` program.
+export_file(
+    name = "ours",
+    src = "ours",
+    visibility = ["//starlark/conformance:"],
+)
+
+scrub_files()

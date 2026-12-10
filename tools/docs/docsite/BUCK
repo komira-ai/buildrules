@@ -1,16 +1,20 @@
-# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verb `render`: the site a
-# docs.toml describes (src/site.zig, read through docblocks' schema), written into a directory (src/dist.zig): each page as an HTML document
-# (src/layout.zig) with the navigation of the sections of docs.toml, its H1 as its title and a link to its raw twin, its body by cmark-gfm
-# (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark) with every GFM extension and footnotes on, raw
-# HTML passed through, an id on each heading by GitHub's rule (src/render.zig, src/slug.zig), each ```diagram block drawn as an inline SVG
-# (src/diagram.zig), each link to a page or an example file made its URL on the site (src/links.zig), and nothing the
-# Content-Security-Policy would block (src/csp.zig); the hand-written style sheets (assets/) under the hash of their bytes; and the example
-# files the pages link to. And the highlighter of code blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in
-# highlight/theme/, which no verb calls yet.
+# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verbs `render` and `llms-lint`.
+# `render` writes the site a docs.toml describes (src/site.zig, read through docblocks' schema) into a directory (src/dist.zig): each page
+# as an HTML document (src/layout.zig) with the navigation of the sections of docs.toml, its H1 as its title and a link to its raw twin, its
+# body by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark) with every GFM extension and
+# footnotes on, raw HTML passed through, an id on each heading by GitHub's rule (src/render.zig, src/slug.zig), each ```diagram block drawn
+# as an inline SVG (src/diagram.zig), each link to a page or an example file made its URL on the site (src/links.zig), and nothing the
+# Content-Security-Policy would block (src/csp.zig); the raw twin of each page, its Markdown with its links made absolute (src/twin.zig);
+# the hand-written style sheets (assets/) under the hash of their bytes; the example files the pages link to; and llms.txt and llms-full.txt
+# (src/llms.zig). The verb `llms-lint` holds those two files to their rules with a parser of its own (src/llms_lint.zig). And the
+# highlighter of code blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in highlight/theme/, which no verb calls
+# yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":sources.bzl", "check_sources", "zig_sources_test")
 
 _ZIG = "buildrules//rules/pins:zig_next"
 
@@ -21,9 +25,12 @@ _SRCS = [
     "src/dist.zig",
     "src/layout.zig",
     "src/links.zig",
+    "src/llms.zig",
+    "src/llms_lint.zig",
     "src/render.zig",
     "src/site.zig",
     "src/slug.zig",
+    "src/twin.zig",
 ]
 
 # What render.zig imports beside it.
@@ -35,12 +42,24 @@ _RENDER = [
     "src/slug.zig",
 ]
 
-# The modules a compile of cli.zig imports: cmark-gfm, the style sheets, docs.toml's parser and its schema.
+# The modules a compile of cli.zig imports: cmark-gfm, the style sheets, docs.toml's parser and its schema, and docblocks' reader of the
+# links of a page (twin.zig).
 _DEPS = [
     ":assets",
     ":cmark",
     "//engine/toml:toml",
     "//tools/docs/docblocks:docs_schema",
+    "//tools/docs/docblocks:page_scan",
+]
+
+# What twin.zig imports: where a link goes (links.zig), the raw URL of a page (site.zig, with docs.toml's parser and schema), and
+# docblocks' reader of the links of a page.
+_TWIN = ["src/links.zig", "src/site.zig", "src/twin.zig"]
+
+_TWIN_DEPS = [
+    "//engine/toml:toml",
+    "//tools/docs/docblocks:docs_schema",
+    "//tools/docs/docblocks:page_scan",
 ]
 
 # The highlighter: the HTML of a code block (highlight.zig), the scanner every tokenizer is written with (scan.zig), a tokenizer for each
@@ -76,6 +95,9 @@ _DIAGRAMS = glob(["src/testdata/diagrams/*"])
 # The fixture site of twelve pages (src/testdata/site/README.md) and the helper that writes it into a scratch directory.
 _SITE = ["src/fixture_test.zig"] + glob(["src/testdata/site/**/*"])
 
+# The tierstore site of the docs design and the llms.txt written by hand for it (src/testdata/llms/README.md).
+_LLMS_SAMPLE = glob(["src/testdata/llms/**/*"])
+
 # The style sheets of the site, written by hand, and their hash: what every page links to under /assets/<hash>/.
 zig_module(
     name = "assets",
@@ -100,8 +122,8 @@ zig_module(
     c_libs = ["//third_party/cmark-gfm:cmark-gfm"],
 )
 
-# The library linked is the pinned cmark-gfm 0.29.0.gfm.14; the options, node types, events and fence accessors as the library acts on them, and a
-# raw HTML block made by hand.
+# The library linked is the pinned cmark-gfm 0.29.0.gfm.14; the options, node types, events and fence accessors as the library acts on them, a
+# soft and a hard line break, and a raw HTML block made by hand.
 zig_test(
     name = "cmark_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -130,8 +152,8 @@ zig_test(
 )
 
 # html_equals_cmark_gfm_for_12_pages, heading_ids_repeat_suffix, raw_html_comment_passthrough, the text of a heading, the extensions
-# attached, a diagram block drawn where it was, diagram_text_for_raw_twin, a diagram refusing the page, the title, each link given the
-# site and link-escape at its line, ignore_reason_shown, and every allocation failing.
+# attached, a diagram block drawn where it was, diagram_text_for_raw_twin, a diagram refusing the page, the title, the first paragraph,
+# each link given the site and link-escape at its line, ignore_reason_shown, and every allocation failing.
 zig_test(
     name = "render_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -150,8 +172,8 @@ zig_test(
     zig = _ZIG,
 )
 
-# The pages of docs.toml and their order, the URL, raw twin and file of each, page-url-twice, a docs.toml that is not TOML or fails its
-# schema, and every allocation failing.
+# The pages of docs.toml and their order, the URL, raw twin and file of each, page-url-twice, a section's note and optional, the pages
+# excluded, domain-missing and home-excluded, a docs.toml that is not TOML or fails its schema, and every allocation failing.
 zig_test(
     name = "site_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -175,6 +197,75 @@ zig_test(
     zig = _ZIG,
 )
 
+# raw_twin_links_absolute: each link to a page made the URL of its raw twin and each link to an example file the URL of its copy, both
+# from https://<domain>, the anchor as written; raw_twin_keeps_ignore_reason and every other byte of the page kept; a link the site cannot
+# hold, an external one and one in code left; the percent-encoding of a URL; and every allocation failing.
+zig_test(
+    name = "twin_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/twin_test.zig",
+    imports = _TWIN,
+    deps = _TWIN_DEPS,
+    zig = _ZIG,
+)
+
+# llms.txt and llms-full.txt from their input: the top lines, the order of the sections, optional_sections_merge, Reference and Skills
+# before Optional, an empty section left out, the escaping of a title, the note collapsed, note_is_first_sentence_cut_at_160 and its
+# boundaries, llms-full.txt's pages and separators, each example file in a fence longer than its backticks, and every allocation failing.
+zig_test(
+    name = "llms_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/llms_test.zig",
+    imports = ["src/llms.zig"] + _TWIN,
+    deps = _TWIN_DEPS,
+    zig = _ZIG,
+)
+
+# The site written with its raw twins and llms files: writer_matches_hand_written_sample (the tierstore site of the docs design and its
+# llms.txt, written by hand, src/testdata/llms/), excluded_page_in_neither_file, llms_full_holds_example_file_after_page, the raw twin of
+# each page of the fixture site at its URL, a home page no section lists, the files of both passing llms-lint, and every allocation
+# failing.
+zig_test(
+    name = "llms_dist_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/llms_dist_test.zig",
+    imports = _SRCS + _SITE + _LLMS_SAMPLE,
+    deps = _DEPS,
+    zig = _ZIG,
+)
+
+# llms-lint (src/llms_lint.zig), written from the rules of llms.txt and llms-full.txt (tools/docs/README.md) and not from their writer, so a
+# bug the two shared would still show: llms_lint_every_code_has_a_fixture, each fixture of src/testdata/llms_lint/ (a dist that breaks one
+# rule, and one that breaks none) refused with its own code alone, each rule's boundaries, a dist that cannot be read, and every
+# allocation failing. It imports nothing but std; :lint_has_no_dependency_on_writer holds that in the build graph.
+zig_test(
+    name = "llms_lint_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/llms_lint_test.zig",
+    imports = ["src/llms_lint.zig"] + glob(["src/testdata/llms_lint/**/*"]),
+    zig = _ZIG,
+)
+
+# lint_has_no_dependency_on_writer: the sources :llms_lint_unit compiles hold llms_lint.zig and nothing of docsite's own beside it (the
+# writer, llms.zig and twin.zig, and everything they are written with), in the build graph (sources.bzl). check_sources refusing a
+# forbidden file and a missing required one, and accepting a clean set, holds the check itself.
+zig_sources_test(
+    name = "lint_has_no_dependency_on_writer",
+    test = ":llms_lint_unit",
+    required = ["tools/docs/docsite/src/llms_lint.zig"],
+    forbidden = ["tools/docs/docsite/" + f for f in _SRCS if f != "src/llms_lint.zig"],
+)
+
+_SOURCES_CHECKS = [
+    accepts("check_sources_accepts_the_required_file_alone", check_sources, ["//x:t", ["a/lint.zig", "a/lint_test.zig"], ["a/lint.zig"], ["a/llms.zig"]]),
+    refuses("check_sources_refuses_a_forbidden_file", check_sources, ["//x:t", ["a/lint.zig", "a/llms.zig"], ["a/lint.zig"], ["a/llms.zig"]], [
+        "//x:t: the test compiles a/llms.zig, which it must not depend on",
+    ]),
+    refuses("check_sources_refuses_a_missing_required_file", check_sources, ["//x:t", ["a/other.zig"], ["a/lint.zig"], []], [
+        "//x:t: the test does not compile a/lint.zig, the file it is to hold apart; it compiles a/other.zig",
+    ]),
+]
+
 # Each thing the Content-Security-Policy blocks, found with its name and line, and what only looks like it, not.
 zig_test(
     name = "csp_unit",
@@ -184,9 +275,9 @@ zig_test(
     zig = _ZIG,
 )
 
-# On the fixture site: the files written, nav_order_is_manifest_order, title_is_h1, alternate_link_present_for_each_page, the links,
-# example_link_rewritten, the note of a block not run, no_inline_script_or_style_in_output, link_escape_refused and each other refusal
-# writing nothing, each file that cannot be read or written, and every allocation failing.
+# On the fixture site: the files written (the raw twins and the llms files among them), nav_order_is_manifest_order, title_is_h1,
+# alternate_link_present_for_each_page, the links, example_link_rewritten, the note of a block not run, no_inline_script_or_style_in_output,
+# link_escape_refused and each other refusal writing nothing, each file that cannot be read or written, and every allocation failing.
 zig_test(
     name = "dist_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -197,8 +288,8 @@ zig_test(
 )
 
 # The flag grammar and its refusals, the site written, the tree named from --docs, a docs.toml that cannot be read, is not TOML or fails
-# its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), and every allocation failing on
-# every path.
+# its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), llms-lint on a site written, on
+# one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), and every allocation failing on every path.
 zig_test(
     name = "cli_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -281,16 +372,21 @@ zig_exe(
         ":fences_unit",
         ":layout_unit",
         ":links_unit",
+        ":lint_has_no_dependency_on_writer",
+        ":llms_dist_unit",
+        ":llms_lint_unit",
+        ":llms_unit",
         ":render_unit",
         ":site_unit",
         ":slug_unit",
+        ":twin_unit",
         "buildrules//rules/pins:zig_next_version",
-    ],
+    ] + _SOURCES_CHECKS,
     visibility = ["PUBLIC"],
 )
 
 # The built program end to end: site_of_12_pages_identical_in_two_runs_and_at_two_paths, render_is_order_independent, exit 2 for an
-# unknown verb and exit 1 for a refused site.
+# unknown verb and exit 1 for a refused site, and llms_lint_end_to_end.
 zig_test(
     name = "docsite_driver",
     exec_compatible_with = LINUX_X86_64,
@@ -318,9 +414,13 @@ zig_coverage(
         ":hl_scan_unit",
         ":layout_unit",
         ":links_unit",
+        ":llms_dist_unit",
+        ":llms_lint_unit",
+        ":llms_unit",
         ":render_unit",
         ":site_unit",
         ":slug_unit",
+        ":twin_unit",
     ] + [":hl_" + l + "_unit" for l in _HL_LANGS],
     expect = ["tools/docs/docsite/" + f for f in _SRCS + _HL_SRCS + ["assets/assets.zig"]],
 )

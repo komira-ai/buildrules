@@ -22,6 +22,7 @@ A table without `MOJOS` has one version, the default: on a platform without the 
 
 load(":link.bzl", _check_link_keys = "check_link_keys", _check_same_links = "check_same_links", _is_provided = "is_provided", _unit_link = "unit_link")
 load(":names.bzl", _check_import_names = "check_import_names")
+load(":setting.bzl", _check_setting_keys = "check_setting_keys")
 load(":subdirs.bzl", "BASE_SUBDIR", "check_same_units", "table_graphs")
 load(":version_names.bzl", "MOJO_VERSIONS", "mojo_setting")
 load(":system_libs.bzl", _check_graph_format = "check_graph_format", _check_loads = "check_loads", _check_same_system_libs = "check_same_system_libs", _system_libs_of = "system_libs_of")
@@ -95,7 +96,7 @@ def _shape(graph):
     } for u in graph["units"]}
 
 def check_mojos(table, refuse = fail):
-    """Every graph of the table is what it says (the format, the keys of formats 3 to 6, the Mojo version, the subdir, the closure) and the graphs of each version are
+    """Every graph of the table is what it says (the format, the keys of formats 3 to 7, the Mojo version, the subdir, the closure) and the graphs of each version are
     one package: the same units in every subdir (rules/mojo/subdirs.bzl), and in every version the same units by slot, with the same subdirs and the same system
     libraries. `mojo_package` builds one set of targets whose attributes follow the version, so a version that builds other units is refused. Returns `table_mojos`."""
     mojos = table_mojos(table, refuse)
@@ -111,6 +112,7 @@ def check_mojos(table, refuse = fail):
             _check_graph_format(who, x["unit_graph"], refuse)
             _check_link_keys(who, x, refuse)
             _check_import_names(who, x, refuse)
+            _check_setting_keys(who, x, refuse)
             _check_loads(who, x, _system_libs_of(who, x, refuse), refuse)
             if x["mojo"] != v or x["toolchain"]["mojo"] != v:
                 refuse("{} is for Mojo {}, not {}: run `buildrules mojo sync`".format(who, x["mojo"], v))

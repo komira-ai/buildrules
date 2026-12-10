@@ -8,7 +8,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line. Planned: the other language runners of `run`. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the style sheets under the hash of their bytes; and the example files the pages link to. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); the raw twins, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the raw twin of each page, its Markdown with its links made absolute; the style sheets under the hash of their bytes; the example files the pages link to; and `llms.txt` and `llms-full.txt`. `llms-lint` holds those two files to their rules, a parser of its own. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -167,7 +167,8 @@ path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name giv
     pages = ["docs/index.md"]          # at least one
     blocks = "run"                     # or "text"
     runner = { sh = "demo-cli" }       # language = a [[binding]]
-    note = "One line."                 # 1 to 160 characters
+    note = "One line."                 # 1 to 160 characters; llms.txt's note of each page of the section
+    optional = true                    # llms.txt lists the pages under its one ## Optional; a section named Optional must be
 
     [skill]
     name = "tierstore"                 # required, as name
@@ -212,7 +213,7 @@ path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name giv
 | `root-missing` | no `[pages]` or no `roots`; a root that is not a relative path or holds no page |
 | `exclude-unused` | an exclude that is not a relative path or holds no page |
 | `section-twice` | each section whose name another section has too (case ignored) |
-| `section-reserved` | a section named `Reference` or `Skills` (case ignored): the tools write those sections |
+| `section-reserved` | a section named `Reference` or `Skills` (case ignored): the tools write those sections; a section named `Optional` (case ignored) that is not `optional = true`: llms.txt merges the optional sections under that name |
 | `type` | an unknown key, a value of the wrong type, a key a table needs and lacks; a timeout, blocks or MCP server name out of range |
 | `section-empty` | a section with no page |
 | `page-missing` | a page of a section, or `api.mcp.instructions`, that is not a relative path or not a page |
@@ -410,13 +411,16 @@ hand-written `testdata/run/expect.json` byte for byte.
     buck2 build //tools/docs/docsite:docsite
 
     docsite render --docs docs.toml --out dist
+    docsite llms-lint --dist dist
 
 Writes the site `docs.toml` describes into `--out` (made when it is not there), and prints nothing. `--docs` is the `docs.toml` of the
 tree; its directory is where the pages are named from. `docs.toml` is read through docblocks' schema (`src/site.zig`): one that is not TOML
 or that the schema refuses is exit 2, with its first fault (`docblocks manifest` names every one).
 
-The pages are the `home` page, then every page of each `[[section]]`, in the order of `docs.toml`, each once. Each is written as an HTML
-document at its URL:
+The pages are the `home` page, then every page of each `[[section]]`, in the order of `docs.toml`, each once, less every page
+`[pages] exclude` names (the page, or a directory it is under): the site does not publish an excluded page, so it has no HTML, no raw
+twin and no line in `llms.txt`, a section of excluded pages alone is left out, and a link to one leaves the site. Each page is written as
+an HTML document at its URL:
 
 | page | URL | file under `--out` |
 |---|---|---|
@@ -430,7 +434,7 @@ Each document (`src/layout.zig`) holds:
 - the navigation: each section of `docs.toml` by its name and its pages by their titles, in the order of `docs.toml`, the page's own link
   marked `aria-current="page"`;
 - `<link rel="alternate" type="text/markdown">` to its raw twin: its URL without the trailing `/` and with `.md` (`/index.md` for the home
-  page). The raw twin itself is not written yet;
+  page), below;
 - the style sheets `assets/theme.css` and `assets/site.css` (`docsite/assets/`, written by hand) at `/assets/<hash>/`, `<hash>` the first
   16 hex digits of one sha256 over the sheets in the order of their names (`assets/assets.zig`), so a changed byte moves them all;
 - no script, no inline style and no event attribute, and a Content-Security-Policy that allows only `'self'`;
@@ -461,17 +465,81 @@ pinned zig and nothing else):
   A path is cut at `?` and percent-decoded before it is resolved; an empty path is the page itself. A link written as raw HTML
   (`<a href>`) is left as written: `docblocks manifest` refuses such tags in a page (`page-raw-html`).
 
-A site is refused, exit 1, nothing written, and one line printed for each refusal: `link-escape` (with the page and line of the link), a
-diagram that cannot be drawn, `page-h1` (a page with no H1, which is the title the navigation lists it by), `page-url-twice` (two pages at
-one URL), and `csp-inline` (a page holding a `<script>` or `<style>` element, a `style` or `on...` attribute, or a `javascript:` URL, which
-the Content-Security-Policy would block; `src/csp.zig`). A page or example file that cannot be read (a directory under an example root among them; each is looked at
-before anything is written), and an `--out` that cannot be written, is exit 2; bad usage is exit 2 with the usage. Everything printed goes to stdout, and no environment variable is read.
+A site is refused, exit 1, nothing written, and one line printed for each refusal: `domain-missing` (a `docs.toml` with no `domain`, which
+the raw twins and the llms files name the site by), `home-excluded` (a home page `[pages] exclude` names: the site would have no `/`),
+`link-escape` (with the page and line of the link), a diagram that cannot be drawn, `page-h1` (a page with no H1, which is the title the
+navigation lists it by), `page-url-twice` (two pages at one URL), and `csp-inline` (a page holding a `<script>` or `<style>` element, a `style` or `on...` attribute, or a `javascript:` URL, which
+the Content-Security-Policy would block; `src/csp.zig`). A page or example file that cannot be read (a directory under an example root,
+and a file over 16 MiB, among them; each is read before anything is written), and an `--out` that cannot be written, is exit 2; bad usage is exit 2 with the usage. Everything printed goes to stdout, and no environment variable is read.
 
 What is written depends on the bytes of the tree alone: not on where the tree or `--out` is, the order of the flags, the clock or the user;
 `site_of_12_pages_identical_in_two_runs_and_at_two_paths` renders the fixture site of twelve pages (`docsite/src/testdata/site/`) twice
 and at two paths. The expected HTML of the twelve pages of cmark-gfm's own output is written by hand (`docsite/src/testdata/pages/README.md`
 says how each was checked), as is the document of `docsite/src/testdata/layout/`, and `fences_equal_cmark_gfm_code_blocks` holds
 docblocks' fence reader to the code blocks cmark-gfm finds on those pages and on docblocks' corpus.
+
+### Raw twins, llms.txt and llms-full.txt
+
+The raw twin of a page (`src/twin.zig`) is the Markdown an agent reads, at the page's URL without the trailing `/` and with `.md`
+(`dist/docs/configure.md` beside `dist/docs/configure/index.html`; `dist/index.md` for the home page). It is the page's own text, byte
+for byte, except the destination of each link to a page or an example file, which is made absolute: `https://<domain>` and the raw twin
+of the page linked, or the copy of the example file, then the link's `#anchor` as written. Fence lines keep their attributes, so
+`ignore (reason)` stays, and a `diagram` block stays its text. The links are the ones docblocks' reader of a page finds
+(`docblocks/src/scan.zig`, outside code and comments); a byte of a URL's path that is not a letter, a digit or one of `-._~/!$&'*+,;=:@`
+is written `%XX`.
+
+`llms.txt` (`src/llms.zig`), by the rules of the llms.txt proposal and of the docs design:
+
+    # <name>
+
+    > <summary>
+
+    Base URL: https://<domain>/
+
+    ## <section>
+
+    - [<title>](https://<domain>/<raw path>): <note>
+
+Line 1 is the H1, line 3 the blockquote, line 5 the Base URL. Then the sections in the order of `docs.toml`, then `## Reference`,
+`## Skills`, and one `## Optional` that merges the pages of every `optional = true` section; a section with no page is not written, and
+`render` is given no reference page or skill yet, so those two are not written yet. A line is a page's title (its H1, `\`, `[` and `]`
+escaped), the URL of its raw twin, and its note: the section's `note` when it has one, else the first sentence of the page's first
+paragraph (the first paragraph not inside a quote, list or table; its text and code spans, each line break a space, no image or HTML),
+up to and with the first `.`, `!` or `?` followed by a space or the end, cut at 160 characters; white space collapses to one space, and a
+page with no note has no `: `. A home page no section lists is the first line of the first section that is not optional, or of a
+section `Docs` written first when there is none.
+
+`llms-full.txt` is `# <name>: the docs in one file`, the blockquote, and each page of `llms.txt` in the same order: a line
+`<!-- <its URL> -->`, its raw twin whole, then each example file the page links to that is text (UTF-8 without a NUL byte), once, in the
+order first linked, under a line `<!-- file: <its path> -->` in a fence of backticks longer than any run in the file, its info string the
+file's extension. Pages are apart by a blank line, `---` and a blank line.
+
+`writer_matches_hand_written_sample` renders the tierstore site of the docs design (`docsite/src/testdata/llms/tierstore/`) and holds its
+`llms.txt` to the one written by hand beside it.
+
+### docsite llms-lint
+
+    docsite llms-lint --dist DIR
+
+Holds the `llms.txt` and `llms-full.txt` of the site in `DIR` to their rules. It is a parser of its own (`src/llms_lint.zig`), written
+from the rules above and not from their writer, so a bug the two shared would still be found; `lint_has_no_dependency_on_writer` holds,
+in the build graph, that its tests compile nothing of the writer (`docsite/sources.bzl`). A raw page is a `.md` file of `DIR` that is not
+under `examples/` or `skills/`; a site URL is a URL that starts with the Base URL.
+
+| code | refused |
+|---|---|
+| `llms-h1` | a first line of `llms.txt` that is not one H1, or an H1 anywhere else |
+| `llms-summary` | no blockquote after the H1, before the first section and the Base URL |
+| `llms-base-url` | no `Base URL: https://<host>/` line, one more, one after the first section, or one of another form |
+| `llms-item` | a line under a section that is not blank, an H2 or `- [title](https://...)` with an optional `: note` |
+| `llms-dead-url` | a site URL that names no file of `DIR` |
+| `llms-unlisted` | a raw page of `DIR` that no line of `llms.txt` lists |
+| `llms-full-order` | a page of `llms.txt` that `llms-full.txt` does not hold, whole, after its URL, in the order of `llms.txt` |
+| `llms-template` | a `.source.md`, front matter, or a template directive (`{{`, `{%`, `:::`, `<!-- include`) outside code, in either file |
+
+Each code has a fixture under `docsite/src/testdata/llms_lint/`, a dist written by hand that breaks that rule alone, and one fixture
+breaks none. Each refusal is printed as `docsite: <code>: <file>:<line>: <message>`. Exit status: 0 and nothing printed when there is
+no refusal; 1 with one; 2 on bad usage, or a `DIR`, a file of it, or its `llms.txt` or `llms-full.txt` that cannot be read.
 
 ### Diagrams
 

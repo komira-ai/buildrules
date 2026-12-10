@@ -4,7 +4,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//rules:matrix.bzl", "group")
-load(":defs.bzl", "conformance_run", "syntax_run")
+load(":defs.bzl", "conformance_run", "ours_run", "syntax_run")
 load(":golden.bzl", "golden_run")
 
 # Zig 0.15 code (std.Io, ArrayList.empty): it builds with the pinned zig_next, as the command line and check do.
@@ -13,6 +13,7 @@ _ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
 
 # The sources of the runner. sys.zig is the real filesystem and processes; main.zig only forwards to runner.zig and is compiled into no unit test.
 _SRCS = [
+    "ours.zig",
     "regex.zig",
     "runner.zig",
     "script.zig",
@@ -45,7 +46,8 @@ zig_exe(
 )
 
 # One test target per part (README.md, "Tests"). Each is given the package's own files at their paths (`data`: the vendored data, asserts.star,
-# excluded_syntax.tsv, expected_pass.txt, stub_expected_pass.txt) and the two fixture interpreters (`exec_tools`).
+# excluded_syntax.tsv, expected_pass.txt, stub_expected_pass.txt), the second suite's scripts (starlark/tests/ours) and the two fixture
+# interpreters (`exec_tools`).
 _TESTS = [
     "asserts",
     "chunks",
@@ -53,12 +55,20 @@ _TESTS = [
     "exclusions",
     "expect",
     "fake",
+    "ours",
     "pins",
     "ratchet",
     "stub",
     "syntax",
 ]
-_DATA = ["data", "asserts.star", "excluded_syntax.tsv", "expected_pass.txt", "stub_expected_pass.txt"]
+_DATA = {
+    "starlark/conformance/asserts.star": "asserts.star",
+    "starlark/conformance/data": "data",
+    "starlark/conformance/excluded_syntax.tsv": "excluded_syntax.tsv",
+    "starlark/conformance/expected_pass.txt": "expected_pass.txt",
+    "starlark/conformance/stub_expected_pass.txt": "stub_expected_pass.txt",
+    "starlark/tests/ours": "//starlark/tests:ours",
+}
 _TOOLS = {"FAKE_INTERP": ":fake_interp", "STUB_INTERP": ":stub_interp"}
 
 [
@@ -118,6 +128,17 @@ conformance_run(
     data = "data",
     asserts = "asserts.star",
     expected_pass = "expected_pass.txt",
+    visibility = ["//ci:"],
+)
+
+# The runner's `--mode ours` on the `starlark` program: the scripts of starlark/tests/ours, each following one of starlark-rust's Rust tests
+# (starlark/tests/README.md), `ours N/M`; every script listed in their PORTED.tsv must pass. The PR check builds it (//ci:all) and prints it
+# (`buck2 build //starlark/conformance:run_ours --out -`).
+ours_run(
+    name = "run_ours",
+    interp = "//starlark/cmd:starlark",
+    scripts = "//starlark/tests:ours",
+    asserts = "asserts.star",
     visibility = ["//ci:"],
 )
 

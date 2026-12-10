@@ -109,7 +109,7 @@ test "an annotation that is not a type is refused when the def or the assignment
     try kit.expectError("def f(x: dict[str]):\n    pass", "Type `dict[str]` is not a valid type annotation");
     try kit.expectError("def f(x: int[str]):\n    pass", "Type `int[str]` is not a valid type annotation");
     try kit.expectError("def f(x: tuple[...]):\n    pass", "Type `...` is not a valid type annotation");
-    try kit.expectError("def f(x: typing.Nothing):\n    pass", "Object of type `struct` has no attribute `Nothing`");
+    try kit.expectError("def f(x: typing.Nothing):\n    pass", "Object of type `namespace` has no attribute `Nothing`");
 }
 
 test "a tuple of types is a tuple type and a list of types a union, written in the annotation or held by a global" {
@@ -138,11 +138,11 @@ test "in a dialect that parses annotations and does not check them, none is chec
 }
 
 /// A host type: the values it accepts are the ints from 0 to 9.
-fn digit(v: eval.value.Value) bool {
+fn digit(_: u64, v: eval.value.Value) bool {
     return v == .int and v.int == .small and v.int.small >= 0 and v.int.small <= 9;
 }
 
-const digit_type: eval.types.Type = .{ .custom = &.{ .name = "Digit", .matches = digit } };
+const digit_type: eval.types.Type = .{ .custom = &.{ .name = "Digit", .id = 0, .matches = digit } };
 const digit_builtin: eval.value.Builtin = .{ .name = "Digit", .call = undefined, .as_type = &digit_type };
 
 test "a host type (a record or an enum of the builtins) is checked by its own test and named by its own name" {

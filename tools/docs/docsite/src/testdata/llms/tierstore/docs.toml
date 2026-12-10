@@ -1,0 +1,74 @@
+# The docs.toml of tierstore in the docs design ("A complete file for tierstore"), in the schema docblocks reads (tools/docs/README.md,
+# "docblocks manifest"): the same name, summary, domain, home, roots, sections, pages and order. What the schema writes otherwise: the
+# design's one page note, `{ path = "docs/configuration.md", note = "Every key and its default." }`, is the first sentence of that page
+# (a note is a section's here); the skill is one [skill] table whose `include` holds its references; `repo` is left out, and so are the
+# design's [code] require_blocks and [api] mcp, which the schema has no key for. Written by hand, like every file of this tree.
+
+schema  = 1
+name    = "tierstore"
+summary = "tierstore is an open source S3 server in front of a small, fast store and a large, cheap one."
+domain  = "tierstore.dev"
+license = "Apache-2.0"
+lang    = "en"
+home    = "docs/index.md"
+
+[pages]
+roots   = ["README.md", "docs", "skills"]
+exclude = []
+
+[[section]]
+name  = "Start"
+pages = ["docs/index.md", "docs/overview.md", "docs/install.md"]
+
+[[section]]
+name  = "Guide"
+pages = [
+  "docs/configure.md",
+  "docs/configuration.md",
+  "docs/keys.md", "docs/limits.md", "docs/operations.md", "docs/metrics.md",
+  "docs/clients.md", "docs/troubleshooting.md", "docs/update-hook.md",
+]
+
+[[section]]
+name  = "Examples"
+pages = [
+  "docs/examples/directory-as-bucket.md",
+  "docs/examples/cache-hot-cold.md",
+  "docs/examples/cache-in-front-of-s3.md",
+]
+
+[[section]]
+name     = "Optional"
+optional = true
+pages    = ["docs/tree-manifest.md"]
+
+[code]
+timeout_secs = 60
+
+[code.runner]
+toml = "tierstore-config"
+
+[code.skip]
+promql = "The queries need a live Prometheus."
+rust   = "The snippet needs the crate and a toolchain."
+
+[examples]
+roots = ["examples"]
+
+[skill]
+name          = "tierstore"
+use_when      = "Configure, run and check tierstore, an S3 server in front of a hot and a cold tier. Use when the user mentions tierstore, a hot and cold S3 cache, or needs a tierstore.toml."
+text          = "skills/tierstore/skill.md"
+include       = ["docs/configure.md", "docs/configuration.md", "cli"]
+compatibility = "Needs a tierstore binary on PATH. Linux or macOS."
+
+[[binding]]
+name = "tierstore-config"
+kind = "config"
+
+[[binding]]
+name = "tierstore"
+kind = "command"
+
+[api]
+cli = "tierstore"

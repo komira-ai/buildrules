@@ -1,0 +1,114 @@
+# The upstream tests of the second suite (README.md): one row per #[test] function of starlark-rust (the commit
+# starlark/conformance/data/PINS.tsv pins) in the files this suite follows. Columns, separated by tabs: the file (its path in starlark-rust),
+# the function, the script here that follows it (- when it is not ported), and why it is not ported (- for a ported test).
+# file	function	script	reason
+starlark/src/stdlib/json.rs	test_json_128bit_and_beyond	json_128bit_and_beyond.star	-
+starlark/src/stdlib/json.rs	test_json_decode	json_decode.star	-
+starlark/src/stdlib/json.rs	test_json_decode_int_exact	json_decode_int_exact.star	-
+starlark/src/stdlib/json.rs	test_json_decode_long_int	json_decode_long_int.star	-
+starlark/src/stdlib/json.rs	test_json_encode	json_encode.star	-
+starlark/src/stdlib/json.rs	test_json_encode_deeply_nested	json_encode_deeply_nested.star	-
+starlark/src/stdlib/json.rs	test_json_encode_int_beyond_64bit_exact	json_encode_int_beyond_64bit_exact.star	-
+starlark/src/stdlib/json.rs	test_json_very_large_int	json_very_large_int.star	-
+starlark/src/stdlib/partial.rs	test_no_args_to_partial	partial_no_args_to_partial.star	-
+starlark/src/stdlib/partial.rs	test_simple	partial_simple.star	-
+starlark/src/stdlib/partial.rs	test_star_to_partial	partial_star_to_partial.star	-
+starlark/src/stdlib/partial.rs	test_start_to_returned_func	partial_start_to_returned_func.star	-
+starlark/src/stdlib/partial.rs	test_typecheck_bug	partial_typecheck_bug.star	-
+starlark/src/values/types/dict/value.rs	test_a_dict_type_is_remembered_from_sixteen_entries	-	tests the Rust typechecker cache that remembers a checked dict type (the Cell checked, IsDictOf and IsInt matchers); no Starlark-visible behaviour
+starlark/src/values/types/dict/value.rs	test_dict_add	dict_dict_add.star	-
+starlark/src/values/types/dict/value.rs	test_dict_pop_default_named	dict_dict_pop_default_named.star	-
+starlark/src/values/types/dict/value.rs	test_dict_update_with_self_as_kwargs	dict_dict_update_with_self_as_kwargs.star	-
+starlark/src/values/types/dict/value.rs	test_dict_update_with_self_pos	dict_dict_update_with_self_pos.star	-
+starlark/src/values/types/dict/value.rs	test_dict_with_duplicates	dict_dict_with_duplicates.star	-
+starlark/src/values/types/dict/value.rs	test_entries_a_matcher_accepted_are_not_tested_again	-	tests the Rust typechecker cache of dict entries already matched (DictMatcherId, MutableDict, DictMut::remove_hashed); no Starlark-visible behaviour
+starlark/src/values/types/dict/value.rs	test_error_codes	dict_error_codes.star	-
+starlark/src/values/types/dict/value.rs	test_frozen_dict_cannot_be_updated_with_self_as_kwargs	dict_frozen_dict_cannot_be_updated_with_self_as_kwargs.star	-
+starlark/src/values/types/dict/value.rs	test_frozen_dict_cannot_be_updated_with_self_pos	dict_frozen_dict_cannot_be_updated_with_self_pos.star	-
+starlark/src/values/types/dict/value.rs	test_get_str	-	uses the Rust API Heap::temp, SmallMap, Dict::new and Dict::get_str, with no Starlark-visible behaviour
+starlark/src/values/types/dict/value.rs	test_mutate_dict	dict_mutate_dict.star	-
+starlark/src/values/types/dict/value.rs	test_repr_cycle	dict_repr_cycle.star	-
+starlark/src/values/types/dict/value.rs	test_update_with_self_among_pairs	dict_update_with_self_among_pairs.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_attribute_access	enum_enum_attribute_access.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_attribute_access_invalid	enum_enum_attribute_access_invalid.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_attribute_access_type	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_call	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_index	enum_enum_index.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_index_fail	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_is_callable	enum_enum_is_callable.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_type_as_type_pass	enum_enum_type_as_type_pass.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_type_fail_compile_time	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_type_fail_runtime	enum_enum_type_fail_runtime.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_types_made_at_one_call_site	enum_enum_types_made_at_one_call_site.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_types_made_at_one_call_site_for_two_modules	enum_enum_types_made_at_one_call_site_for_two_modules.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_value_index	enum_enum_value_index.star	-
+starlark/src/values/types/enumeration/enum_type.rs	test_enum_value_index_correct_type	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/enumeration/globals.rs	test_enum	enum_enum.star	-
+starlark/src/values/types/enumeration/globals.rs	test_enum_equality	enum_enum_equality.star	-
+starlark/src/values/types/enumeration/globals.rs	test_enum_repr	enum_enum_repr.star	-
+starlark/src/values/types/list/value.rs	recursive_list	list_recursive_list.star	-
+starlark/src/values/types/list/value.rs	test_arithmetic_on_list	list_arithmetic_on_list.star	-
+starlark/src/values/types/list/value.rs	test_compare	list_compare.star	-
+starlark/src/values/types/list/value.rs	test_error_codes	list_error_codes.star	-
+starlark/src/values/types/list/value.rs	test_index	list_index.star	-
+starlark/src/values/types/list/value.rs	test_index_error_prints_a_list_that_contains_itself	list_index_error_prints_a_list_that_contains_itself.star	-
+starlark/src/values/types/list/value.rs	test_mutate_list	list_mutate_list.star	-
+starlark/src/values/types/list/value.rs	test_mutating_imports	list_mutating_imports.star	-
+starlark/src/values/types/list/value.rs	test_remove_equality_error	list_remove_equality_error.star	-
+starlark/src/values/types/list/value.rs	test_repr_cycle	list_repr_cycle.star	-
+starlark/src/values/types/list/value.rs	test_to_str	list_to_str.star	-
+starlark/src/values/types/list/value.rs	test_value_alias	list_value_alias.star	-
+starlark/src/values/types/record/globals.rs	test_field_invalid	record_field_invalid.star	-
+starlark/src/values/types/record/globals.rs	test_record_equality	record_record_equality.star	-
+starlark/src/values/types/record/globals.rs	test_record_fail_0	record_record_fail_0.star	-
+starlark/src/values/types/record/globals.rs	test_record_fail_1	record_record_fail_1.star	-
+starlark/src/values/types/record/globals.rs	test_record_fail_2	record_record_fail_2.star	-
+starlark/src/values/types/record/globals.rs	test_record_fail_3	record_record_fail_3.star	-
+starlark/src/values/types/record/globals.rs	test_record_fail_4	record_record_fail_4.star	-
+starlark/src/values/types/record/globals.rs	test_record_fail_5	record_record_fail_5.star	-
+starlark/src/values/types/record/globals.rs	test_record_mutated_default_is_rechecked	record_record_mutated_default_is_rechecked.star	-
+starlark/src/values/types/record/globals.rs	test_record_pass	record_record_pass.star	-
+starlark/src/values/types/record/globals.rs	test_record_with_list_default_is_hashable	record_record_with_list_default_is_hashable.star	-
+starlark/src/values/types/record/instance.rs	test_alloc_creates_record	-	calls the Rust API Record::alloc on a Module heap, which a Starlark script cannot reach
+starlark/src/values/types/record/instance.rs	test_alloc_rejects_ill_typed_values	-	calls the Rust API Record::alloc on a Module heap, which a Starlark script cannot reach
+starlark/src/values/types/record/instance.rs	test_alloc_rejects_unnamed_record_type	-	calls the Rust API Record::alloc on a Module heap, which a Starlark script cannot reach
+starlark/src/values/types/record/instance.rs	test_alloc_rejects_wrong_number_of_values	-	calls the Rust API Record::alloc on a Module heap, which a Starlark script cannot reach
+starlark/src/values/types/record/instance.rs	test_alloc_requires_values_for_defaulted_fields	-	calls the Rust API Record::alloc on a Module heap, which a Starlark script cannot reach
+starlark/src/values/types/record/instance.rs	test_alloc_with_frozen_record_type	-	calls the Rust API Record::alloc on a Module heap, which a Starlark script cannot reach
+starlark/src/values/types/record/instance.rs	test_empty_record	record_empty_record.star	-
+starlark/src/values/types/record/instance.rs	test_freeze_with_self_referential_default	record_freeze_with_self_referential_default.star	-
+starlark/src/values/types/record/instance.rs	test_gc_with_self_referential_default	record_gc_with_self_referential_default.star	-
+starlark/src/values/types/record/record_type.rs	test_anon_record	record_anon_record.star	-
+starlark/src/values/types/record/record_type.rs	test_missing_field_error	record_missing_field_error.star	-
+starlark/src/values/types/record/record_type.rs	test_record_type_as_type_compile_time	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/record/record_type.rs	test_record_type_as_type_pass	record_record_type_as_type_pass.star	-
+starlark/src/values/types/record/record_type.rs	test_record_type_as_type_runtime	record_record_type_as_type_runtime.star	-
+starlark/src/values/types/record/record_type.rs	test_record_types_made_at_one_call_site	record_record_types_made_at_one_call_site.star	-
+starlark/src/values/types/record/record_type.rs	test_record_types_made_at_one_call_site_for_two_modules	record_record_types_made_at_one_call_site_for_two_modules.star	-
+starlark/src/values/types/record/ty_record_type.rs	test_fail_compile_time	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/record/ty_record_type.rs	test_fail_runtime_time	record_fail_runtime_time.star	-
+starlark/src/values/types/record/ty_record_type.rs	test_good	record_good.star	-
+starlark/src/values/types/record/ty_record_type.rs	test_record_instance_typechecker_ty	record_record_instance_typechecker_ty.star	-
+starlark/src/values/types/record/ty_record_type.rs	test_typecheck_field_fail	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/record/ty_record_type.rs	test_typecheck_field_pass	record_typecheck_field_pass.star	-
+starlark/src/values/types/record/ty_record_type.rs	test_typecheck_record_type_call	-	checks starlark-rust's static typechecker, which this interpreter does not have
+starlark/src/values/types/string/methods.rs	test_case_predicates_with_uncased_and_titlecase_letters	str_case_predicates_with_uncased_and_titlecase_letters.star	-
+starlark/src/values/types/string/methods.rs	test_codepoints_yields_ints	str_codepoints_yields_ints.star	-
+starlark/src/values/types/string/methods.rs	test_count	str_count.star	-
+starlark/src/values/types/string/methods.rs	test_endswith_with_start_end	str_endswith_with_start_end.star	-
+starlark/src/values/types/string/methods.rs	test_error_codes	str_error_codes.star	-
+starlark/src/values/types/string/methods.rs	test_find	str_find.star	-
+starlark/src/values/types/string/methods.rs	test_join_parts_of_different_lengths	str_join_parts_of_different_lengths.star	-
+starlark/src/values/types/string/methods.rs	test_opaque_iterator	str_opaque_iterator.star	-
+starlark/src/values/types/string/methods.rs	test_search_with_two_negative_indices_clamped_to_zero	str_search_with_two_negative_indices_clamped_to_zero.star	-
+starlark/src/values/types/string/methods.rs	test_split_empty_separator	str_split_empty_separator.star	-
+starlark/src/values/types/string/methods.rs	test_split_max_maxsplit	str_split_max_maxsplit.star	-
+starlark/src/values/types/string/methods.rs	test_startswith_with_start_end	str_startswith_with_start_end.star	-
+starlark/src/values/types/string/methods.rs	test_strip_chars	str_strip_chars.star	-
+starlark/src/values/types/string/methods.rs	test_title_with_uncased_letters	str_title_with_uncased_letters.star	-
+starlark/src/values/types/structs/unordered_hasher.rs	test_unordered_hasher	-	calls the Rust API UnorderedHasher.write_hash and finish, which a Starlark script cannot reach
+starlark/src/values/types/structs/value.rs	test_comparison_bug	struct_comparison_bug.star	-
+starlark/src/values/types/structs/value.rs	test_repr	struct_repr.star	-
+starlark/src/values/types/structs/value.rs	test_repr_cycle	struct_repr_cycle.star	-
+starlark/src/values/types/structs/value.rs	test_to_json	struct_to_json.star	-
+starlark/src/values/types/structs/value.rs	test_to_json_cycle	struct_to_json_cycle.star	-

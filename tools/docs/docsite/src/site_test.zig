@@ -1,11 +1,12 @@
-//! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, a docs.toml that is not
-//! TOML or that its schema refuses, and every allocation failing.
+//! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, the summary, domain, note
+//! and optional of a section, pages excluded, a docs.toml with no domain or an excluded home page, a docs.toml that is not TOML or that
+//! its schema refuses, and every allocation failing.
 
 const std = @import("std");
 const site = @import("site.zig");
 const t = std.testing;
 
-const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"Apache-2.0\"\nlang = \"en-GB\"\n";
+const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\ndomain = \"docs.example.org\"\nlicense = \"Apache-2.0\"\nlang = \"en-GB\"\n";
 
 fn load(arena: *std.heap.ArenaAllocator, src: []const u8) !site.Loaded {
     return site.load(arena.allocator(), "docs.toml", src);
@@ -29,6 +30,8 @@ test "the pages are the home page, then each section's in the order of docs.toml
         \\
     )).site;
     try t.expectEqualStrings("demo", got.name);
+    try t.expectEqualStrings("A demo.", got.summary);
+    try t.expectEqualStrings("docs.example.org", got.domain);
     try t.expectEqualStrings("en-GB", got.lang);
     const want = [_][2][]const u8{
         .{ "docs/start.md", "/" },
@@ -120,6 +123,51 @@ test "a section listing only the home page, and a page listed by two sections, a
     try t.expectEqualSlices(usize, &.{ 1, 0 }, got.sections[2].pages);
 }
 
+test "a section keeps its note and optional; an excluded page is in no section, and a section of excluded pages is left out" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = (try load(&arena, head ++
+        \\home = "d/h.md"
+        \\[pages]
+        \\roots = ["d"]
+        \\exclude = ["d/design", "d/old.md"]
+        \\[[section]]
+        \\name = "S"
+        \\pages = ["d/h.md", "d/design/a.md", "d/x.md", "d/old.md"]
+        \\note = "Read these first."
+        \\[[section]]
+        \\name = "Gone"
+        \\pages = ["d/design/b.md"]
+        \\[[section]]
+        \\name = "Optional"
+        \\pages = ["d/design.md", "d/old.md.txt"]
+        \\optional = true
+        \\
+    )).site;
+    // d/design.md and d/old.md.txt are not under an exclude: an exclude is a path or a directory, not a prefix of a name.
+    try t.expectEqual(@as(usize, 4), got.links.pages.len);
+    for ([_][]const u8{ "d/h.md", "d/x.md", "d/design.md", "d/old.md.txt" }, got.links.pages) |w, p| try t.expectEqualStrings(w, p.path);
+    try t.expectEqual(@as(usize, 2), got.sections.len);
+    try t.expectEqualStrings("S", got.sections[0].name);
+    try t.expectEqualSlices(usize, &.{ 0, 1 }, got.sections[0].pages);
+    try t.expectEqualStrings("Read these first.", got.sections[0].note.?);
+    try t.expect(!got.sections[0].optional);
+    try t.expectEqualStrings("Optional", got.sections[1].name);
+    try t.expectEqualSlices(usize, &.{ 2, 3 }, got.sections[1].pages);
+    try t.expect(got.sections[1].note == null);
+    try t.expect(got.sections[1].optional);
+}
+
+test "a docs.toml with no domain, and one whose home page is excluded, are refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const no_domain = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n";
+    const got = (try load(&arena, no_domain ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\nexclude = [\"d\"]\n")).refused;
+    try t.expectEqual(@as(usize, 2), got.len);
+    try t.expectEqualStrings("domain-missing: docs.toml has no `domain`: the raw twins, llms.txt and llms-full.txt name the site by it", got[0]);
+    try t.expectEqualStrings("home-excluded: d/h.md is the home page and `pages.exclude` names `d`: the site would have no page at /", got[1]);
+}
+
 test "urlOf, rawUrlOf and fileOf" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -143,6 +191,10 @@ test "every allocation that fails is returned as OutOfMemory" {
         head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n",
         head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/h.md\"]\n[[section]]\nname = \"T\"\npages = [\"d/x.md\", \"d/x/index.md\", \"d/x/README.md\", \"h.md\"]\n",
         head ++ "home = \"index.md\"\n[pages]\nroots = [\"d\"]\n[[section]]\nname = \"S\"\npages = [\"d/index.md\", \"d/README.md\"]\n",
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\nexclude = [\"d/e\"]\n[[section]]\nname = \"S\"\npages = [\"d/e/a.md\"]\nnote = \"N.\"\n" ++
+            "[[section]]\nname = \"T\"\npages = [\"d/e/b.md\", \"d/x.md\"]\noptional = true\n",
+        "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\nhome = \"d/h.md\"\n[pages]\nroots = [\"d\"]\nexclude = [\"d/h.md\"]\n",
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\nexclude = [\"d/h.md\"]\n",
         "name\n",
     }) |src| {
         var n: usize = 0;

@@ -72,8 +72,8 @@ zig_test(
     zig = _ZIG,
 )
 
-# The rules of each value (name, summary, domain, repo, license, lang, path, one line), the decoded Manifest of a full docs.toml, every
-# key of the wrong type, unknown or missing, and every allocation failing.
+# The rules of each value (name, summary, domain, repo, license, lang, path, one line), the decoded Manifest of a full docs.toml, a
+# section's note and optional and the name Optional, every key of the wrong type, unknown or missing, and every allocation failing.
 zig_test(
     name = "schema_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -157,6 +157,16 @@ zig_module(
     imports = ["src/report.zig"],
     deps = [_TOML],
     unit_tests = [":schema_unit"],
+    visibility = ["//tools/docs/docsite:"],
+)
+
+# The headings and links of a page, outside code (src/scan.zig, which skips code with the fence reader): docsite writes the raw twin of a
+# page by replacing the bytes of each link's destination it finds (tools/docs/docsite/src/twin.zig).
+zig_module(
+    name = "page_scan",
+    src = "src/scan.zig",
+    imports = ["src/fence.zig", "src/inline.zig"],
+    unit_tests = [":scan_unit"],
     visibility = ["//tools/docs/docsite:"],
 )
 

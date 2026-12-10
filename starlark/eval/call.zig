@@ -54,8 +54,8 @@ pub fn code(ev: *Eval, at: usize, name: []const u8, params: []const ast.Paramete
     return c;
 }
 
-/// Evaluates the call `c`: its callee, then its arguments, then the call.
-pub fn callExpr(ev: *Eval, c: ast.Expr.Call) Error!Value {
+/// Evaluates the call `c` at `span`: its callee, then its arguments, then the call.
+pub fn callExpr(ev: *Eval, c: ast.Expr.Call, span: ast.Span) Error!Value {
     const callee = try ev.eval(c.callee);
     var positional: std.ArrayList(Value) = .empty;
     defer positional.deinit(ev.gpa);
@@ -88,6 +88,7 @@ pub fn callExpr(ev: *Eval, c: ast.Expr.Call) Error!Value {
         },
         .positional, .named => {},
     };
+    ev.call_span = span;
     return callValue(ev, callee, .{ .positional = positional.items, .named = named.items });
 }
 
@@ -110,6 +111,9 @@ pub fn callValue(ev: *Eval, callee: Value, args: value.Args) Error!Value {
         .function => |f| callFunction(ev, f, args),
         .builtin => |b| b.call(ev, null, args),
         .bound => |b| b.method.call(ev, b.receiver, args),
+        .record_type => |t| @import("record.zig").call(ev, t, args),
+        .enum_type => |t| @import("enums.zig").call(ev, t, args),
+        .partial => |p| @import("partial.zig").call(ev, p, args),
         else => ev.fail("invalid call of non-function ({})", &.{.{ .t = callee }}),
     };
 }

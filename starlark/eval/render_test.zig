@@ -54,7 +54,7 @@ test "a failure with no location, and the limits and the machine's memory, rende
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var s: eval.module.Session = undefined;
-    s.init(t.allocator, .{ .dialect = kit.Dialect.bzl, .limits = .{ .max_steps = 7, .max_bytes = 9 } });
+    s.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe), .limits = .{ .max_steps = 7, .max_bytes = 9 } });
     defer s.deinit();
     var out: std.Io.Writer.Allocating = .init(arena.allocator());
     s.ev.failure = .{ .message = "no place" };
@@ -73,9 +73,9 @@ test "a failure with no location, and the limits and the machine's memory, rende
 
 test "rendering an error with a location stops with out of memory when its scratch allocation is refused" {
     var session: eval.module.Session = undefined;
-    session.init(t.allocator, .{ .dialect = kit.Dialect.bzl });
+    session.init(t.allocator, .{ .kinds = kit.bzlKinds(eval.builtins.universe) });
     defer session.deinit();
-    const err = if (session.run(.{ .path = "main.star", .text = "x = 1 // 0", .predeclared = eval.builtins.universe })) |_| unreachable else |e| e;
+    const err = if (session.run(.{ .path = "main.star", .text = "x = 1 // 0" })) |_| unreachable else |e| e;
     var buf: [256]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
     // Only the render's scratch arena allocates from the backing allocator now; the module's arena keeps its own.
