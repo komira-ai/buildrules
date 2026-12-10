@@ -39,6 +39,9 @@ _KIT = ["src/kit_test.zig"]
 
 _LIB = "//tools/docs/docblocks:docblocks_lib"
 
+# The scratch directory, outside the checkout, of a test that makes a file name that is not UTF-8 (tools/testkit/README.md).
+_OUTSIDE = "//tools/testkit:outside_scratch"
+
 # The fixture repository of the design's worked example 3 and the tree `assemble` must give, written by hand
 # (testdata/assemble/tierstore), as `assemble/` of BUILDRULES_TEST_WORK.
 _DATA = {"assemble": "testdata/assemble"}
@@ -130,7 +133,7 @@ zig_test(
     exec_compatible_with = LINUX_X86_64,
     src = "src/assemble_test.zig",
     imports = _SRCS,
-    deps = [_LIB],
+    deps = [_LIB, _OUTSIDE],
     data = _DATA,
     zig = _ZIG,
 )
@@ -167,7 +170,7 @@ zig_test(
     exec_compatible_with = LINUX_X86_64,
     src = "src/cli_assemble_test.zig",
     imports = _SRCS,
-    deps = [_LIB],
+    deps = [_LIB, _OUTSIDE],
     data = _DATA,
     zig = _ZIG,
 )
