@@ -58,7 +58,9 @@ The run passes only if every check does:
 2. each output file `--show-full-output` names holds exactly `stand-in output of <path>` and a newline, for the path the stand-in was asked for. buck2
    names an output in the Command (`buck-out/v2/art/root/__a__/output_artifacts/out.txt`) and puts it under the configuration's hash
    (`buck-out/v2/art/root/<hash>/__a__/out.txt`), so the printed file is matched to the asked-for path by its `__<target>__` directory and file name;
-3. buck2's stderr does not say `RE channel error`;
+3. buck2's stderr does not say `RE channel error` other than in a warning that it retries the call: buck2 logs each retry of a call whose connection was
+   lost as one line, `Remote execution failed (retry 1/5), retrying in 102ms: RE channel error: ...`, and goes on, while a build that fails with the error
+   says it on a line with no retry before it;
 4. the stand-in was asked to `Execute` four times;
 5. in a fault scenario, the fault was made once, and for each of the four operations a `WaitExecution` came on a connection made after the fault and was
    answered finished; in the control, there was no fault and no `WaitExecution`.
@@ -66,13 +68,12 @@ The run passes only if every check does:
 If buck2 has not exited 480 s after it started, the driver kills it and its process group, and the run is red, saying that it waited out the bound (after
 the fault, in a fault scenario). The bound is a watchdog and never a way to pass.
 
-## Why the fault tests are not labelled
+## All three are labelled
 
-The buck2 that `tools/buck2` pins does not ask for an operation again when its connection is lost, so `buck2_reattach_contract_reset` and
-`buck2_reattach_contract_blackhole` are expected red on it, by design. They do not carry the label `blackbox-scheduled`, which the daily run and the release gate
-wait for (`rules/blackbox/README.md`, "Daily and before each release"): a test that is red for something not given yet is not labelled. The control carries
-it: it needs no re-attach, so it is expected green on the pinned buck2. When `tools/buck2` pins a buck2 that re-attaches, the same change that moves the pin (and `buck2_zst` in `BUCK`, which
-`pin_test.zig` holds to it) adds the label to the two.
+The buck2 that `tools/buck2` pins (upstream 2026-11-15) asks for each operation again over a new connection when its connection is lost, so
+`buck2_reattach_contract_reset` and `buck2_reattach_contract_blackhole` are expected green on it, like the control. All three carry the label
+`blackbox-scheduled`, which the daily run and the release gate run (`rules/blackbox/README.md`, "Daily and before each release"). A change that moves the
+pin in `tools/buck2` moves `buck2_zst` in `BUCK` with it (`pin_test.zig` holds the two together), and runs the three on a farm.
 
 ## Running it
 

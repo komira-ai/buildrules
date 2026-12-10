@@ -40,6 +40,9 @@ engine_module(
         "toml-test": ":toml-test",
         "toml-test.tar.gz": ":toml-test.tar.gz",
     },
-    # docblocks reads docs.toml through this parser (tools/docs/README.md).
-    visibility = ["//tools/docs/docblocks:"],
+    # docblocks and docsite read docs.toml through this parser (tools/docs/README.md).
+    visibility = [
+        "//tools/docs/docblocks:",
+        "//tools/docs/docsite:",
+    ],
 )

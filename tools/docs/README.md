@@ -8,7 +8,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the style sheets under the hash of their bytes; and the example files the pages link to. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); the raw twins, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -306,11 +306,35 @@ a bare link after a `[` still open in its paragraph is not read.
 
     buck2 build //tools/docs/docsite:docsite
 
-    docsite render --docs docs.toml --page docs/index.md --out index.html
+    docsite render --docs docs.toml --out dist
 
-Writes the HTML of the body of one page to `--out`. `--docs` is the `docs.toml` of the tree, and its directory is where `--page` is named
-from (a relative path without `..`). The HTML is cmark-gfm's (`//third_party/cmark-gfm`, github/cmark-gfm 0.29.0.gfm.14, built as a static
-archive by the pinned zig and nothing else):
+Writes the site `docs.toml` describes into `--out` (made when it is not there), and prints nothing. `--docs` is the `docs.toml` of the
+tree; its directory is where the pages are named from. `docs.toml` is read through docblocks' schema (`src/site.zig`): one that is not TOML
+or that the schema refuses is exit 2, with its first fault (`docblocks manifest` names every one).
+
+The pages are the `home` page, then every page of each `[[section]]`, in the order of `docs.toml`, each once. Each is written as an HTML
+document at its URL:
+
+| page | URL | file under `--out` |
+|---|---|---|
+| `home` | `/` | `index.html` |
+| `<dir>/index.md` or `<dir>/README.md` | `/<dir>/` | `<dir>/index.html` |
+| `<path>.md` | `/<path>/` | `<path>/index.html` |
+
+Each document (`src/layout.zig`) holds:
+
+- its title, the text of the page's H1 (`src/render.zig`);
+- the navigation: each section of `docs.toml` by its name and its pages by their titles, in the order of `docs.toml`, the page's own link
+  marked `aria-current="page"`;
+- `<link rel="alternate" type="text/markdown">` to its raw twin: its URL without the trailing `/` and with `.md` (`/index.md` for the home
+  page). The raw twin itself is not written yet;
+- the style sheets `assets/theme.css` and `assets/site.css` (`docsite/assets/`, written by hand) at `/assets/<hash>/`, `<hash>` the first
+  16 hex digits of one sha256 over the sheets in the order of their names (`assets/assets.zig`), so a changed byte moves them all;
+- no script, no inline style and no event attribute, and a Content-Security-Policy that allows only `'self'`;
+- the page's body, below.
+
+The body is cmark-gfm's HTML of the page (`//third_party/cmark-gfm`, github/cmark-gfm 0.29.0.gfm.14, built as a static archive by the
+pinned zig and nothing else):
 
 - every GFM extension is on (tables, task lists, strikethrough, autolinks, the tag filter) and so are footnotes;
 - raw HTML is passed through, so a comment, `<details>` or `<kbd>` reaches the page; the tag filter writes `<script>`, `<style>`,
@@ -319,14 +343,32 @@ archive by the pinned zig and nothing else):
 - each heading gets an `id` by GitHub's rule: its text in lower case, every character but letters, digits, `_`, `-` and spaces taken
   out, each space made a `-`, and a repeat suffixed `-1`, `-2`, ... (counted per id before the suffix, as GitHub counts). Letters and
   punctuation outside ASCII are kept as they are (`src/slug.zig`);
-- a fenced block whose language is `diagram` is drawn as an inline SVG in a `<figure>`, with its caption (`src/diagram.zig`, below).
+- a code block is `<pre><code class="language-<word>">`, the first word of its info string: the hook the highlighter (`highlight/`) is to
+  use. A block whose info string holds `ignore (reason)` has `<p class="not-run">Not run by the build: <reason></p>` before it;
+- a fenced block whose language is `diagram` is drawn as an inline SVG in a `<figure>`, with its caption (`src/diagram.zig`, below);
+- each link and image is resolved as GitHub resolves it, from the page (`src/links.zig`), and written as its URL on the site:
 
-The HTML depends on the page's bytes alone: not on where the tree is, the order of the flags, the clock or the user. Exit status: 0 when
-the page was written, 1 when a diagram of the page cannot be drawn (its message is printed, nothing is written), 2 on bad usage or a file
-that cannot be read or written; everything printed goes to stdout, and no environment
-variable is read. The expected HTML of its twelve fixture pages is written by hand (`docsite/src/testdata/pages/README.md` says how each
-was checked), and `fences_equal_cmark_gfm_code_blocks` holds docblocks' fence reader to the code blocks cmark-gfm finds on those pages and
-on docblocks' corpus.
+| destination | on the site | code |
+|---|---|---|
+| `#anchor`; `https:`, `http:`, `mailto:` | as written | |
+| a page of the site | its URL, then the `#anchor` | |
+| a file under an `[examples]` root | `/examples/<its path from the tree's root>`, then the `#anchor`; the file is copied there | |
+| any other scheme, `//host`, a path from `/`, a path that climbs above the tree, any other path | refused: it leaves the site | `link-escape` |
+
+  A path is cut at `?` and percent-decoded before it is resolved; an empty path is the page itself. A link written as raw HTML
+  (`<a href>`) is left as written: `docblocks manifest` refuses such tags in a page (`page-raw-html`).
+
+A site is refused, exit 1, nothing written, and one line printed for each refusal: `link-escape` (with the page and line of the link), a
+diagram that cannot be drawn, `page-h1` (a page with no H1, which is the title the navigation lists it by), `page-url-twice` (two pages at
+one URL), and `csp-inline` (a page holding a `<script>` or `<style>` element, a `style` or `on...` attribute, or a `javascript:` URL, which
+the Content-Security-Policy would block; `src/csp.zig`). A page or example file that cannot be read (a directory under an example root among them; each is looked at
+before anything is written), and an `--out` that cannot be written, is exit 2; bad usage is exit 2 with the usage. Everything printed goes to stdout, and no environment variable is read.
+
+What is written depends on the bytes of the tree alone: not on where the tree or `--out` is, the order of the flags, the clock or the user;
+`site_of_12_pages_identical_in_two_runs_and_at_two_paths` renders the fixture site of twelve pages (`docsite/src/testdata/site/`) twice
+and at two paths. The expected HTML of the twelve pages of cmark-gfm's own output is written by hand (`docsite/src/testdata/pages/README.md`
+says how each was checked), as is the document of `docsite/src/testdata/layout/`, and `fences_equal_cmark_gfm_code_blocks` holds
+docblocks' fence reader to the code blocks cmark-gfm finds on those pages and on docblocks' corpus.
 
 ### Diagrams
 

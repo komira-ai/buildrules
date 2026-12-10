@@ -1,4 +1,5 @@
-//! The tests of outputs.zig. `check` reads real directories made in the test's scratch directory (BUILDRULES_TEST_WORK), through the
+//! The tests of outputs.zig. `check` reads real directories made in the test's scratch directory (BUILDRULES_TEST_WORK; the case with a
+//! link loop in one outside the checkout, tools/testkit/README.md), through the
 //! fake kernel in `forward` mode, which passes every call on except the one a test makes fail or answer otherwise.
 
 const std = @import("std");
@@ -7,12 +8,13 @@ const spec = @import("spec.zig");
 const outputs = @import("outputs.zig");
 const sys = @import("os.zig");
 const Fake = @import("fake_test.zig").Fake;
+const outside_scratch = @import("outside_scratch");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
 /// A new directory `outputs/<name>` of the test's scratch directory. Each test deletes its own when it ends (`deleteTree`, which removes
 /// a link, never what it leads to): the scratch lives on in the build's own directory, where the next buck2 command walks it following
-/// links, and the tests leave links out of it (to /, to /etc/passwd) and links that loop.
+/// links. The test of links out of the outputs directory and of a loop makes them outside the checkout instead (`outside_scratch`).
 fn scratch(a: Allocator, name: []const u8) ![]const u8 {
     const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
     const p = try std.fs.path.join(a, &.{ work, "outputs", name });
@@ -105,10 +107,12 @@ test "outputs: a link out of the outputs directory escapes, at the output, on th
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const dir = try scratch(a, "escape");
-    defer std.fs.cwd().deleteTree(dir) catch {};
-    var d = try std.fs.cwd().openDir(dir, .{});
-    defer d.close();
+    // Outside the checkout (tools/testkit/README.md): `out4/self` is a link loop, and buck2's file watcher fails the next command on one below
+    // the root, BUILDRULES_TEST_WORK included.
+    var tmp = try outside_scratch.tmpDir();
+    defer tmp.cleanup();
+    const dir = try std.fs.path.join(a, &.{ outside_scratch.system_tmp, &tmp.sub_path });
+    const d = tmp.dir;
     try d.symLink("/etc/passwd", "absolute", .{});
     try d.symLink("../x", "up", .{});
     try d.makePath("sub/deep");
