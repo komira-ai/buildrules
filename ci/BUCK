@@ -705,7 +705,7 @@ group(name = "gitcrates", deps = [
 ])
 
 # The public CI workflow (.github/workflows/ci.yml, docs/contract.md section 14): the pinned actionlint accepts it, and ci/workflow_check.zig
-# checks what actionlint does not know about this repository (actions pinned by commit, read-only token, local mode, every promised target,
+# checks what actionlint does not know about this repository (actions pinned by commit, read-only token, local mode, the selection of the targets and the build of what it selects,
 # the buck2 release of tools/buck2). Each rule of the check is itself tested against faulty text.
 actionlint_check(
     name = "workflow_lint",

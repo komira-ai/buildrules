@@ -2,8 +2,9 @@
 
 The table cases hold `pr_labels`, the decision, over answers written out here. The real-graph cases hold `pr_targets`, the shipped
 configuration over Buck2's answers for this repository at the checked-out commit: a pull request that touches only engine/ builds engine's
-targets and the checks that read engine's files; a shared rule file, the list of //ci:all and a file no target owns build //ci:all; a run
-that is not a pull request, and a pull request that names no file, build //ci:all.
+targets and the checks that read engine's files, one that touches engine/query also the command line, one that touches the command line
+nothing of engine; a shared rule file, the list of //ci:all, a deleted BUCK file, a .bzl no BUCK file loads and a file no target owns build
+//ci:all; a run that is not a pull request, and a pull request that names no file, build //ci:all.
 
 `pr_targets_problems(ctx)` returns one line per case that answered otherwise. ci/completeness.bxl reports them (the public CI runs it);
 alone: `buck2 bxl //ci:pr_targets.bxl:check`.
@@ -89,25 +90,25 @@ def _table_problems():
     )
     return problems
 
-# The two files of an engine-only pull request (engine/client's tests), and what it builds: the targets of engine/client, the tree of
-# engine, and the checks of the whole tree that read engine's files. Nothing of the command line, the other modules or //ci:all.
+# The two files of an engine-only pull request (engine/client's tests; a case names real files, so a rename of one renames it here too). It
+# builds the targets of engine/client, the tree of engine, and checks of the whole tree that read engine's files (in ci/ and tools/scrub/):
+# nothing of the command line, of the other modules, no group and not //ci:all. A new check of the tree that reads engine's files joins the
+# answer without a change here.
 _ENGINE_CHANGE = ["engine/client/capture_test.zig", "engine/client/kit_test.zig"]
-_ENGINE_TARGETS = [
-    "buildrules//ci:docs_check",
-    "buildrules//ci:engine_coverage",
-    "buildrules//ci:engine_coverage_floor",
+_ENGINE_PACKAGES = ["ci", "engine", "engine/client", "tools/scrub"]
+_ENGINE_MUST = [
     "buildrules//ci:engine_names_check",
-    "buildrules//ci:lock_hashes",
     "buildrules//ci:no_shell",
-    "buildrules//engine/client:client",
-    "buildrules//engine/client:coverage",
     "buildrules//engine/client:coverage_floor",
-    "buildrules//engine/client:scrub_files",
     "buildrules//engine/client:tests",
     "buildrules//engine/client:unit",
     "buildrules//engine:tree",
     "buildrules//tools/scrub:scrub",
 ]
+_ENGINE_NEVER = [AGGREGATE, "buildrules//ci:floors", "buildrules//ci:workflow", "buildrules//engine:modules", "buildrules//engine:tests"]
+
+def _package(label):
+    return label.split("//", 1)[1].split(":", 1)[0]
 
 # Files every target depends on in a way the graph does not show, or that nearly every BUCK file loads, the check itself and its selector:
 # each builds //ci:all.
@@ -131,12 +132,24 @@ _SHARED = [
 
 def _real_problems(ctx):
     problems = []
-    _expect(
-        problems,
-        "a pull request that touches only engine/client builds engine/client's targets and the checks that read engine's files",
-        pr_targets(ctx, "pull_request", _ENGINE_CHANGE),
-        _ENGINE_TARGETS,
-    )
+    engine = pr_targets(ctx, "pull_request", _ENGINE_CHANGE)
+    name = "a pull request that touches only engine/client builds engine/client's targets and the checks that read engine's files"
+    for label in engine.labels:
+        if not label.startswith("buildrules//") or _package(label) not in _ENGINE_PACKAGES:
+            problems.append("{}: {} is built, outside {} ({})".format(name, label, ", ".join(_ENGINE_PACKAGES), engine.why))
+    for want in _ENGINE_MUST:
+        if want not in engine.labels:
+            problems.append("{}: {} is not built ({})".format(name, want, engine.why))
+    for gone in _ENGINE_NEVER:
+        if gone in engine.labels:
+            problems.append("{}: {} is built, the whole set or a group ({})".format(name, gone, engine.why))
+
+    cli = pr_targets(ctx, "pull_request", ["cli/src/autopin.zig"])
+    if "buildrules//cli:all_unit" not in cli.labels:
+        problems.append("a change to the command line builds its tests: buildrules//cli:all_unit is not built ({})".format(cli.why))
+    for label in cli.labels:
+        if label == AGGREGATE or label.startswith("buildrules//engine"):
+            problems.append("a change to the command line builds {}, which depends on nothing of it ({})".format(label, cli.why))
 
     query = pr_targets(ctx, "pull_request", ["engine/query/query.zig"])
     for want in ["buildrules//cli:all_unit", "buildrules//engine/query:unit"]:
@@ -159,6 +172,20 @@ def _real_problems(ctx):
     _expect(problems, "a change to the list of //ci:all builds every target", listed, [AGGREGATE])
     if "is in the aggregate's own package: its list changed" not in listed.why:
         problems.append("a change to the list of //ci:all builds every target: why {!r} does not name the aggregate's package".format(listed.why))
+    _expect(
+        problems,
+        "a deleted BUCK file builds every target",
+        pr_targets(ctx, "pull_request", ["engine/no_such_module/BUCK"]),
+        [AGGREGATE],
+        "the whole set: 'engine/no_such_module/BUCK' was deleted: its package is gone",
+    )
+    _expect(
+        problems,
+        "a .bzl file no BUCK file loads builds every target",
+        pr_targets(ctx, "pull_request", ["prelude.bzl"]),
+        [AGGREGATE],
+        "the whole set: the .bzl file 'prelude.bzl' is loaded by no BUCK file",
+    )
     _expect(
         problems,
         "a file no target owns builds every target",

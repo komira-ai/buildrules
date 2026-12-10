@@ -25,13 +25,15 @@ const t = std.testing;
 /// every run but a pull request's, and for a pull request whose change it cannot narrow.
 const aggregate = "//ci:all";
 
-/// How a run comes to what it builds, each a command of its own: the files of the change (a pull request's checkout is its merge commit, whose
-/// first parent is the base it merges into), the targets ci/pr_targets.bxl selects from them for the event of the run, and the build of those
-/// targets. A part missing is a run that builds something else than the selection, or selects from something else than the change.
+/// How a run comes to what it builds, each a command of its own and in this order: the files of the change (a pull request's checkout is its
+/// merge commit, whose first parent is the base it merges into; a path as it is, not quoted), the targets ci/pr_targets.bxl selects from them for
+/// the event of the run, and the build of those targets (with nothing skipped: a selected target that is incompatible fails, as it fails the build
+/// of //ci:all). A part missing, or out of order, is a run that builds something else than the selection, or selects from something else than the
+/// change.
 const selection = [_]struct { cmd: []const u8, does: []const u8 }{
-    .{ .cmd = "git diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"", .does = "write the files of its change" },
+    .{ .cmd = "git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"", .does = "write the files of its change" },
     .{ .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" > \"$RUNNER_TEMP/targets.txt\"", .does = "select the targets it builds" },
-    .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=local --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
+    .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=local @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
 };
 
 /// Whether the command `cmd` (an element of `commands`) is `want` itself, written alone or as the value of a `run:` key.
@@ -654,18 +656,22 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     if (builds == 0) try add(a, &f, "no `./buck2 build` command found (the build does not pass `-c buildrules_re.mode=local`; or this parser is blind)", .{});
     var ran_completeness = false;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
-    var ran_selection = [_]bool{false} ** selection.len;
-    for (try commands(a, workflow)) |cmd| {
+    var ran_selection = [_]?usize{null} ** selection.len;
+    for (try commands(a, workflow), 0..) |cmd, at| {
         for (blackbox_candidate, 0..) |want, k| {
             if (std.mem.endsWith(u8, cmd, want)) ran_candidate[k] = true;
         }
         for (selection, 0..) |part, k| {
-            if (runs(cmd, part.cmd)) ran_selection[k] = true;
+            if (ran_selection[k] == null and runs(cmd, part.cmd)) ran_selection[k] = at;
         }
         if (std.mem.indexOf(u8, cmd, completeness) != null) ran_completeness = true;
     }
-    for (selection, ran_selection) |part, ran| {
-        if (!ran) try add(a, &f, "the workflow does not {s}, `{s}`", .{ part.does, part.cmd });
+    for (selection, ran_selection, 0..) |part, ran, k| {
+        if (ran == null) {
+            try add(a, &f, "the workflow does not {s}, `{s}`", .{ part.does, part.cmd });
+        } else if (k > 0 and ran_selection[k - 1] != null and ran_selection[k - 1].? > ran.?) {
+            try add(a, &f, "the workflow does not {s} after it does {s}: the steps are out of order", .{ part.does, selection[k - 1].does });
+        }
     }
     if (!ran_completeness) try add(a, &f, "the workflow does not run `{s}`", .{completeness});
     for (blackbox_candidate, ran_candidate) |want, ran| {
@@ -771,13 +777,13 @@ const fixture_wf =
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
     \\      # //ci:mojo is not built: its packages need a mirror.
     \\      - name: The files of the change
-    \\        run: git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+    \\        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
     \\      - name: The targets this run builds and tests
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" > "$RUNNER_TEMP/targets.txt"
     \\      - name: Build and test
     \\        run: |
     \\          ./buck2 build --console simple -c buildrules_re.mode=local \
-    \\            --skip-incompatible-targets @"$RUNNER_TEMP/targets.txt"
+    \\            @"$RUNNER_TEMP/targets.txt"
     \\      - name: The pinned package, with no candidate
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent
     \\      - name: The candidate
@@ -1028,19 +1034,29 @@ test "a run that does not read its change, select its targets from it, or build 
     const change = "the workflow does not write the files of its change";
     const select = "the workflow does not select the targets it builds";
     const build = "the workflow does not build the targets it selected";
-    // the change with renames folded (the old path of a renamed file is not named), or read against another base than the merge commit's first parent
-    try expectFinding(a, r, try mutate(a, r.wf, "git diff --no-renames --name-only", "git diff --name-only"), change);
+    // the change with renames folded (the old path of a renamed file is not named), with a path that is not plain ASCII quoted (no file has that
+    // name), or read against another base than the merge commit's first parent
+    try expectFinding(a, r, try mutate(a, r.wf, "git -c core.quotePath=false diff --no-renames --name-only", "git -c core.quotePath=false diff --name-only"), change);
+    try expectFinding(a, r, try mutate(a, r.wf, "git -c core.quotePath=false diff", "git diff"), change);
     try expectFinding(a, r, try mutate(a, r.wf, "HEAD^1 HEAD >", "origin/main HEAD >"), change);
     // the selection without the event (every run would be read as a pull request's, or none), from another file, or only echoed
     try expectFinding(a, r, try mutate(a, r.wf, " --event \"$GITHUB_EVENT_NAME\"", ""), select);
     try expectFinding(a, r, try mutate(a, r.wf, "@\"$RUNNER_TEMP/changed.txt\" --event", "@ci/pr_targets.args --event"), select);
     try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets"), select);
-    // the build of the whole set whatever the selection says, of another file, or without skipping what only a transition builds
-    try expectFinding(a, r, try mutate(a, r.wf, "--skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n", "//ci:all\n"), build);
+    // the build of the whole set whatever the selection says, of another file, or one that skips a selected target that is incompatible (a change
+    // that makes a target incompatible would pass, where the build of //ci:all fails)
+    try expectFinding(a, r, try mutate(a, r.wf, "            @\"$RUNNER_TEMP/targets.txt\"\n", "            //ci:all\n"), build);
     try expectFinding(a, r, try mutateLast(a, r.wf, "@\"$RUNNER_TEMP/targets.txt\"\n", "@\"$RUNNER_TEMP/changed.txt\"\n"), build);
-    try expectFinding(a, r, try mutate(a, r.wf, "--skip-incompatible-targets @", "@"), build);
+    try expectFinding(a, r, try mutate(a, r.wf, "            @\"$RUNNER_TEMP/targets.txt\"\n", "            --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n"), build);
+    // the build before the selection, and the selection before the files of the change: each reads a file not written yet
+    const select_step = "      - name: The targets this run builds and tests\n        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" > \"$RUNNER_TEMP/targets.txt\"\n";
+    const change_step = "      - name: The files of the change\n        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"\n";
+    const late_select = try mutate(a, try mutate(a, r.wf, select_step, ""), "      - name: The pinned package, with no candidate\n", select_step ++ "      - name: The pinned package, with no candidate\n");
+    try expectFinding(a, r, late_select, "does not build the targets it selected after it does select the targets it builds");
+    const late_change = try mutate(a, try mutate(a, r.wf, change_step, ""), select_step, select_step ++ change_step);
+    try expectFinding(a, r, late_change, "does not select the targets it builds after it does write the files of its change");
     // each finding is its own: the fixture's other parts stay green
-    const f = try check(a, try mutate(a, r.wf, "git diff --no-renames --name-only", "git diff --name-only"), r.ds, r.cb);
+    const f = try check(a, try mutate(a, r.wf, "git -c core.quotePath=false diff --no-renames", "git -c core.quotePath=false diff"), r.ds, r.cb);
     try t.expectEqual(@as(usize, 1), f.items.len);
 }
 
@@ -1123,8 +1139,8 @@ test "a selection or a build named only in a comment is not run" {
     const a = ar.allocator();
     const r = try fx(a);
     // the line that names what the build builds is a comment; the command left is the build of nothing
-    const target_line = "            --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n";
-    try expectFinding(a, r, try mutate(a, r.wf, target_line, "            # --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n"), "the workflow does not build the targets it selected");
+    const target_line = "            @\"$RUNNER_TEMP/targets.txt\"\n";
+    try expectFinding(a, r, try mutate(a, r.wf, target_line, "            # @\"$RUNNER_TEMP/targets.txt\"\n"), "the workflow does not build the targets it selected");
     // the selection after a comment mark
     try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets", "run: true # ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets"), "the workflow does not select the targets it builds");
 }
