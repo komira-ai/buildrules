@@ -154,16 +154,13 @@ fn orphans(o: *out.Out, pages: []const Page, paths: []const []const u8, edges: [
     const root = indexOf(paths, "index.html") orelse return;
     const seen = try o.alloc.alloc(bool, pages.len);
     @memset(seen, false);
+    // A page is marked when it is taken from the queue; a page reached twice is in it twice, and taken once.
     var queue: std.ArrayList(usize) = .empty;
     try queue.append(o.alloc, root);
-    seen[root] = true;
     while (queue.pop()) |k| {
-        for (edges[k].items) |to| {
-            const s = &seen[to];
-            if (s.*) continue;
-            s.* = true;
-            try queue.append(o.alloc, to);
-        }
+        if (seen[k]) continue;
+        seen[k] = true;
+        try queue.appendSlice(o.alloc, edges[k].items);
     }
     for (pages, seen) |p, reached| {
         if (!reached) try o.add(.orphan, p.path, 0, std.fmt.allocPrint(o.alloc, "no chain of links from index.html reaches the page {f}", .{quote(p.path)}));

@@ -38,8 +38,8 @@ pub fn check(o: *out.Out, sheets: []const Sheet) Allocator.Error!void {
         var i: usize = 0;
         while (i < clean.len) i = try block(o.alloc, &rules, .{ .path = s.path, .text = clean, .shape = shape }, i, "");
     }
-    for ([_]Scheme{ .light, .dark }) |scheme| {
-        const c = Colours{ .rules = rules.items, .scheme = scheme };
+    for ([_]Scheme{ .light, .dark }, [_][]const u8{ "light", "dark" }) |scheme, name| {
+        const c = Colours{ .rules = rules.items, .scheme = scheme, .name = name };
         for (rules.items) |r| {
             if (!r.holds(scheme) or std.mem.eql(u8, r.selector, ":root")) continue;
             try c.judge(o, r);
@@ -275,6 +275,8 @@ const Value = union(enum) { colour: Rgb, unknown, undeclared: []const u8 };
 const Colours = struct {
     rules: []const Rule,
     scheme: Scheme,
+    /// The name of `scheme`, as a message writes it.
+    name: []const u8,
 
     /// The value of the custom property `name` in the scheme: the last `:root` declaration of it, or null.
     fn property(c: Colours, name: []const u8) ?[]const u8 {
@@ -317,7 +319,7 @@ const Colours = struct {
         const fg_hex = hexText(fg);
         const bg_hex = hexText(bg);
         if (k < min_ratio) try o.add(.contrast, r.path, r.line, std.fmt.allocPrint(o.alloc, "in the {s} scheme the text of {f}, {s} ({s}), on {s} ({s}) is {d:.2}:1; text needs at least 4.5:1", .{
-            @tagName(c.scheme), quote(r.selector), fg_text, &fg_hex, bg_text, &bg_hex, k,
+            c.name, quote(r.selector), fg_text, &fg_hex, bg_text, &bg_hex, k,
         }));
     }
 
@@ -338,7 +340,6 @@ const Colours = struct {
 
 /// `c` as `#rrggbb`, in lower case.
 fn hexText(c: Rgb) [7]u8 {
-    var b: [7]u8 = undefined;
-    _ = std.fmt.bufPrint(&b, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch unreachable;
-    return b;
+    const digits = "0123456789abcdef";
+    return .{ '#', digits[c.r >> 4], digits[c.r & 15], digits[c.g >> 4], digits[c.g & 15], digits[c.b >> 4], digits[c.b & 15] };
 }

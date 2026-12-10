@@ -63,8 +63,8 @@ test "the modules a script imports, from its directory, `.` and `..` taken out" 
         \\from 'x
         \\import(i)
         \\reimport './no.js'
-        \\from
         \\from 'unclosed
+        \\from
     ;
     const got = try js.imports(a, "assets/abc/menu.js", text);
     const want = [_][]const u8{ "assets/abc/a.js", "assets/b.js", "assets/abc/c/d.js", "assets/abc/e.js", "assets/abc/f.js" };
