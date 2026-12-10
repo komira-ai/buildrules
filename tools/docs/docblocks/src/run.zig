@@ -9,7 +9,8 @@
 //!
 //! The work directory, empty at the start and absolute, holds what a run makes:
 //!
-//!     bin/            PATH of every run (empty: the tools a runner binds come with the runners)
+//!     bin/            PATH of every run: a link `bin/NAME` to each tool bound (`Input.links`), and nothing else
+//!     lang/           a link to the interpreter of each language runner (langs.zig), outside PATH
 //!     text/<line>.<lang>
 //!                     the text of each block that is run or checked, outside every block directory
 //!     dirs/b<line>/   the directory of a block in no group
@@ -37,7 +38,7 @@
 //!
 //! A page with a refusal of page.zig runs nothing: its report is those refusals. A page in a section of `blocks = "run"` (`require`)
 //! of which no block ran is refused with `blocks-none` at line 1. A directory or file of the work directory that cannot be made is the
-//! row `refused` of that block; the work directory's own layout that cannot be made stops the run (`Outcome.unwritable`).
+//! row `refused` of that block; the work directory's own layout that cannot be made, or a link of it, stops the run (`Outcome.unwritable`).
 
 const std = @import("std");
 const compare = @import("compare.zig");
@@ -89,6 +90,10 @@ pub const Spawner = struct {
     spawn: *const fn (ctx: ?*anyopaque, alloc: Allocator, spec: sandbox.Spec) Allocator.Error!sandbox.Result,
 };
 
+/// A symbolic link the run makes in the work directory before any block runs: `path`, relative to the work directory (`bin/NAME` for a
+/// tool, `lang/NAME` for an interpreter), to `target`, an absolute path.
+pub const Link = struct { path: []const u8, target: []const u8 };
+
 pub const Input = struct {
     /// The page, relative to the repository (the report names it so).
     page: []const u8,
@@ -101,6 +106,8 @@ pub const Input = struct {
     /// The work directory, empty, and its absolute path.
     work: std.fs.Dir,
     work_path: []const u8,
+    /// Made in `bin` and `lang` once they are made.
+    links: []const Link = &.{},
 };
 
 pub const Outcome = union(enum) {
@@ -268,8 +275,11 @@ fn dirOf(alloc: Allocator, b: page.Block) Allocator.Error![]const u8 {
 pub fn run(alloc: Allocator, spawner: Spawner, in: Input) Allocator.Error!Outcome {
     const read = try page.read(alloc, in.page, in.text, try langs(alloc, in.table));
     if (read.refusals.len > 0) return .{ .report = .{ .page = in.page, .rows = &.{}, .refusals = read.refusals } };
-    for ([_][]const u8{ "bin", "text", "dirs" }) |d| {
+    for ([_][]const u8{ "bin", "lang", "text", "dirs" }) |d| {
         in.work.makeDir(d) catch |e| return .{ .unwritable = try std.fmt.allocPrint(alloc, "cannot make {s} in the work directory: {s}", .{ d, @errorName(e) }) };
+    }
+    for (in.links) |l| {
+        in.work.symLink(l.target, l.path, .{}) catch |e| return .{ .unwritable = try std.fmt.allocPrint(alloc, "cannot link {s} to {s} in the work directory: {s}", .{ l.path, l.target, @errorName(e) }) };
     }
     var p: Page = .{ .alloc = alloc, .in = in };
     const rows = try alloc.alloc(results.Row, read.blocks.len);

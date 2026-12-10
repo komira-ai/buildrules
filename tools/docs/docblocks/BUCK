@@ -15,7 +15,9 @@
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
+load("@buildrules//rules/pins:pins.bzl", "PINS")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":python.bzl", "conda_python")
 
 _ZIG = "buildrules//rules/pins:zig_next"
 
@@ -24,6 +26,7 @@ _SRCS = [
     "src/compare.zig",
     "src/examples.zig",
     "src/inline.zig",
+    "src/langs.zig",
     "src/linkcheck.zig",
     "src/manifest.zig",
     "src/mojo.zig",
@@ -326,6 +329,64 @@ zig_test(
     visibility = ["//ci:"],
 )
 
+# The language runners sh and python, word for word (langs.zig), the names a tool may be bound as, every allocation failing, and
+# every_language_has_pass_syntax_error_and_run_error_fixtures: each language of the table has the three fixtures of testdata/langs and
+# each directory there is a language (with the faults it reports on a tree that lacks some).
+zig_test(
+    name = "langs_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/langs_test.zig",
+    imports = _READER + ["src/compare.zig", "src/langs.zig", "src/mojo.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    data = {"langs": "testdata/langs"},
+    zig = _ZIG,
+)
+
+# The tool the tests of the language runners bind (testdata/keycheck.zig says what it does), and the same tool with a defect: it accepts
+# the key it should refuse. Stand-ins, not code of the package, and not in the coverage `expect`; langs_integration runs them.
+zig_exe(
+    name = "keycheck",
+    exec_compatible_with = LINUX_X86_64,
+    src = "testdata/keycheck.zig",
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "keycheck_accepts_all",
+    exec_compatible_with = LINUX_X86_64,
+    src = "testdata/keycheck_accepts_all.zig",
+    imports = ["testdata/keycheck.zig"],
+    zig = _ZIG,
+)
+
+# The CPython of the tests of the python runner: the conda-forge package pinned in rules/pins/pins.bzl, unpacked (python.bzl).
+conda_python(
+    name = "python",
+    exec_compatible_with = LINUX_X86_64,
+    package = "buildrules//rules/pins:" + PINS["python"]["name"],
+)
+
+# The language runners with the kernel (src/langs_os_test.zig): each fixture of testdata/langs run by `docblocks run` with the pinned
+# busybox as --sh, the pinned CPython as --python and keycheck as a tool, its report held to the hand-written expect.txt beside it:
+# sh_pass, sh_syntax_error, sh_run_error, sh_no_run_syntax_only, sh_tools_on_path_only_bound_names, block_goes_red_when_tool_refuses,
+# py_pass, py_syntax_error, py_run_error, py_no_run_compiles_only, py_isolated_mode_ignores_cwd_module, and the three fixtures of every
+# language of the table.
+zig_test(
+    name = "langs_integration",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/langs_os_test.zig",
+    imports = _PROGRAM + ["src/os.zig"],
+    deps = [_TOML],
+    exec_tools = {
+        "BUSYBOX": "buildrules//rules/pins:busybox",
+        "KEYCHECK": ":keycheck",
+        "KEYCHECK_ACCEPTS_ALL": ":keycheck_accepts_all",
+        "PYTHON": ":python",
+    },
+    data = {"langs": "testdata/langs"},
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
 # The unit tests every docblocks executable waits for: this one and each of a release below.
 _UNIT_TESTS = [
     ":cli_unit",
@@ -335,6 +396,7 @@ _UNIT_TESTS = [
     ":hidden_unit",
     ":info_unit",
     ":inline_unit",
+    ":langs_unit",
     ":linkcheck_unit",
     ":manifest_unit",
     ":mojo_unit",
@@ -466,6 +528,7 @@ zig_coverage(
         ":hidden_unit",
         ":info_unit",
         ":inline_unit",
+        ":langs_unit",
         ":linkcheck_unit",
         ":manifest_unit",
         ":mojo_unit",

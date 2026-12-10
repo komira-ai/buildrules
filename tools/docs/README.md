@@ -309,7 +309,8 @@ a bare link after a `[` still open in its paragraph is not read.
 
 ### docblocks run
 
-    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--mojo PROGRAM]
+    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]
+                  [--mojo PROGRAM] [--tool NAME=PROGRAM...]
 
 Runs the code blocks of one page and holds what they print to the page (`src/run.zig`). Its steps:
 
@@ -325,9 +326,12 @@ Runs the code blocks of one page and holds what they print to the page (`src/run
 5. A page of a `blocks = "run"` section of which no block ran is refused with `blocks-none` at line 1.
 6. The report goes to `--report`; each row that failed is printed as `README.md:27: output differs` and the diff.
 
-**Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run), `text/<line>.<lang>` (the text of each block that runs
-or is checked; `text/b<line>.mojo` for the program of a Mojo block, a name Mojo can import) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share
-`dirs/g-NAME/` and run in it in page order, so one can write a file the next reads. `bin`, `text` and `dirs` must not be there yet when the page has blocks to run (a page with a `fence-*` refusal makes none of them).
+**Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run: a link `bin/NAME` to each `--tool NAME=PROGRAM`, and
+nothing else), `lang/` (a link to the interpreter of each language runner bound, outside PATH), `text/<line>.<lang>` (the text of each
+block that runs or is checked; `text/b<line>.mojo` for the program of a Mojo block, a name Mojo can import) and `dirs/`: a block runs
+in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share `dirs/g-NAME/` and run in it in page
+order, so one can write a file the next reads. `bin`, `lang`, `text` and `dirs` must not be there yet when the page has blocks to run (a
+page with a `fence-*` refusal makes none of them), and a link that cannot be made stops the run (exit 2).
 
 **The runner contract** (`src/sandbox.zig`). A runner is a program given the path of the block's text. It runs with the block's
 directory as its working directory and HOME, an environment of exactly `PATH`, `HOME`, `LC_ALL=C` and `NO_COLOR=1`, standard input
@@ -366,10 +370,27 @@ means no output. No trim, no case fold, no ellipsis. A difference names the page
     hellp
 
 **The runner table.** It is the interface of the language runners (`run.Runner`): for each language, the program that runs a block and
-the one that checks it without running it, each given the path of the text as its last argument. Today it holds `text`, `message` and
-`diagram`, which are only shown, a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked
-without running, and `mojo` with `--mojo PROGRAM` (`--runner mojo=` is refused: it would run the block without its program). The other
-language runners (sh, python, and the others) come later, each with its own flags.
+the one that checks it without running it, each given the path of the text as its last argument. It holds `text`, `message` and
+`diagram`, which are only shown, a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked without
+running, `mojo` with `--mojo PROGRAM` (`--runner mojo=` is refused: it would run the block without its program; see Mojo blocks below),
+and the language runners of `src/langs.zig` whose flag is given:
+
+| language | flag | runs | `no_run` and a `file=` block are checked by |
+|---|---|---|---|
+| `sh` | `--sh PROGRAM` | `sh -eu FILE` | `sh -n FILE`: read, not run |
+| `python` | `--python PROGRAM` | `python3 -I FILE` | `python3 -I -c '<compile the file>' FILE`: compiled, not run, no `.pyc` written |
+
+The interpreter is linked as `lang/sh` or `lang/python3` and run through that link, so `--sh` may be a busybox (it picks its applet by
+the name it runs as). `-e` stops a block at the first command that fails, `-u` makes a name that is not set an error. `-I` is Python's
+isolated mode: no `PYTHON*` variable is read, the user's site directory (under HOME, the block's directory) is not added, and neither
+the working directory nor the script's directory (`text/`) is on `sys.path`. A
+language whose flag is not given is not in the table, so its fences are refused as `fence-unknown-lang`; `--runner sh=PROGRAM` is the
+bare form (run as `PROGRAM FILE`, no `no_run`), and giving it with `--sh` is bad usage. No Python was pinned before these runners; the
+tests pin conda-forge CPython 3.12.8 (`docs/pins.md`), and nothing binds an interpreter by default.
+
+Each `--tool NAME=PROGRAM` is linked as `bin/NAME`, and `bin` is the PATH of every block, so a block finds the tools bound and no
+other: an sh block that calls a name not bound exits 127. A tool name is 1 to 64 letters, digits, `_`, `-`, `.` and `+`, not starting
+with `.` or `-`; a name given twice is bad usage. A relative PROGRAM of any of these flags is taken from the working directory.
 
 **Mojo blocks** (`src/mojo.zig`, `src/hidden.zig`). The compiler is the program of `--mojo`, never looked for on the PATH. A Mojo block
 runs as a program written to `text/b<line>.mojo` in which line n is page line n: a header comment on line 1 when there is room, blank
@@ -405,6 +426,16 @@ hand-written fixture runner (`testdata/fixture_runner.zig`) and a fake Mojo comp
 among them `error_on_line_41_reports_page_line_41`, `class_for_each_of_six_results`, `hang_is_not_exit_124`,
 `environment_is_exactly_the_contract` and `run_cannot_write_outside_dir`, and holds the report of `testdata/run/page.md` to the
 hand-written `testdata/run/expect.json` byte for byte.
+
+`langs_unit` holds the rows of the language runners word for word and the tool names, and
+`every_language_has_pass_syntax_error_and_run_error_fixtures` fails when a language of the table has no `pass`, `syntax_error` or
+`run_error` fixture in `testdata/langs/<lang>/`, or a directory there is no language. `langs_integration` (`src/langs_os_test.zig`) runs
+each fixture page through `docblocks run` with the pinned busybox as `--sh`, the pinned CPython as `--python` and the tool
+`testdata/keycheck.zig` bound, and holds its report to the hand-written `expect.txt` beside it (for each block: line, class, exit
+status, passed or failed, and a text the failure holds): `sh_pass`, `sh_syntax_error`, `sh_run_error`, `sh_no_run_syntax_only`,
+`sh_tools_on_path_only_bound_names`, `py_pass`, `py_syntax_error`, `py_run_error`, `py_no_run_compiles_only`,
+`py_isolated_mode_ignores_cwd_module`, and `block_goes_red_when_tool_refuses`: a page that says keycheck refuses the key `bad` passes
+with keycheck and goes red with `testdata/keycheck_accepts_all.zig`, the same tool with that refusal taken out.
 
 ## docsite
 
