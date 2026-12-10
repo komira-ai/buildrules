@@ -6,7 +6,8 @@
 //! The golden fixture is testdata/assemble/tierstore (tools/docs/skillbundle/BUCK copies the directory to `assemble/` of
 //! BUILDRULES_TEST_WORK, the directory the build rule hands a test; skillbundle itself reads no environment variable): a repository, and
 //! `expect/tierstore/`, the bundle it must give, written by hand. Every other case is a small repository the test writes into a directory
-//! of its own (`std.testing.tmpDir`), from a docs.toml whose lines are numbered below (`head`).
+//! of its own (`std.testing.tmpDir`; outside the checkout when a file name is not UTF-8, `repoOutside`), from a docs.toml whose lines are
+//! numbered below (`head`).
 
 const std = @import("std");
 const lib = @import("docblocks_lib");
@@ -14,6 +15,7 @@ const assemble = @import("assemble.zig");
 const cli_assemble = @import("cli_assemble.zig");
 const tarball = @import("tarball.zig");
 const validate = @import("validate.zig");
+const outside_scratch = @import("outside_scratch");
 const report = lib.report;
 const t = std.testing;
 const Allocator = std.mem.Allocator;
@@ -75,7 +77,16 @@ fn put(dir: std.fs.Dir, path: []const u8, data: []const u8) !void {
 
 /// A directory holding `files`, and `docs.toml` of `head` and `tail`.
 fn repo(a: Allocator, tail: []const u8, files: []const F) !t.TmpDir {
-    var tmp = t.tmpDir(.{ .iterate = true });
+    return fill(t.tmpDir(.{ .iterate = true }), a, tail, files);
+}
+
+/// As `repo`, outside the checkout (tools/testkit/README.md): for `files` with a name that is not UTF-8.
+fn repoOutside(a: Allocator, tail: []const u8, files: []const F) !t.TmpDir {
+    return fill(try outside_scratch.tmpDir(), a, tail, files);
+}
+
+fn fill(dir: t.TmpDir, a: Allocator, tail: []const u8, files: []const F) !t.TmpDir {
+    var tmp = dir;
     errdefer tmp.cleanup();
     try put(tmp.dir, "docs.toml", try std.mem.concat(a, u8, &.{ head, tail }));
     for (files) |f| try put(tmp.dir, f[0], f[1]);
@@ -443,7 +454,7 @@ test "a link or a path that is not UTF-8 is refused with a message that is, whic
     const a = arena.allocator();
     // Line 3 is not UTF-8 once decoded, line 4 as written (a raw byte 0xFF); line 5 is under no root; line 6 is no file of the example
     // root and line 7 a directory there; line 8 links two example files of one basename.
-    var tmp = try repo(a, "", &.{
+    var tmp = try repoOutside(a, "", &.{
         .{ text_path, "# Demo\n\n[bad](../../docs/%FF.md)\n[raw](../../docs/\xff.md)\n[out](../../%FF.txt)\n[gone](../../examples/%FF.bin)\n" ++
             "[dir](../../examples/%FF)\n[one](../../examples/one/%FF.toml) [two](../../examples/two/%FF.toml)\n" },
         .{ "examples/\xff/a.toml", "a = 1\n" },
@@ -738,7 +749,7 @@ test "a path too long for the tarball is skill-invalid" {
     try t.expectEqualStrings("docs.toml:18:skill-invalid: the bundle path `demo/examples/" ++ name ++ "` is too long for the tarball: at most 100 bytes after its last " ++
         "`/` and 155 before it\n", try refusalsOf(a, try run(a, tmp.dir, small(&.{}))));
     // A path that is not UTF-8 is shown with U+FFFD for the byte, so the report can be written.
-    var raw = try repo(a, "", &.{
+    var raw = try repoOutside(a, "", &.{
         .{ text_path, "# Demo\n\n[long](../../examples/%FF" ++ name ++ ")\n" },
         .{ "examples/\xff" ++ name, "a\n" },
     });

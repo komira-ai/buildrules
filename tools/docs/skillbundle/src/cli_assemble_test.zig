@@ -5,12 +5,14 @@
 //!
 //! The fixture is testdata/assemble/tierstore (tools/docs/skillbundle/BUCK copies testdata/assemble to `assemble/` of BUILDRULES_TEST_WORK,
 //! the directory the build rule hands a test; skillbundle itself reads no environment variable). It is only read: every run writes its
-//! bundle and report into a directory of its own (t.tmpDir), named by an absolute path.
+//! bundle and report into a directory of its own (t.tmpDir), named by an absolute path; a run whose --docs name is not UTF-8, in one outside
+//! the checkout (outside_scratch.tmpDir, tools/testkit/README.md).
 
 const std = @import("std");
 const cli = @import("cli.zig");
 const cli_assemble = @import("cli_assemble.zig");
 const assemble = @import("assemble.zig");
+const outside_scratch = @import("outside_scratch");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -222,7 +224,8 @@ test "assemble: a refused run prints its refusals, writes the report and no bund
 test "assemble: a refusal the report cannot hold (a --docs name that is not UTF-8) is exit 2 and no report" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    var tmp = t.tmpDir(.{});
+    // Outside the checkout: the name is not UTF-8 (tools/testkit/README.md).
+    var tmp = try outside_scratch.tmpDir();
     defer tmp.cleanup();
     try refusedRepo(tmp.dir);
     try tmp.dir.rename("docs.toml", "d\xff.toml");
@@ -370,7 +373,7 @@ test "every allocation that fails is returned as OutOfMemory, on every path" {
     try tmp.dir.makePath("unwritable/tierstore/SKILL.md");
     try everyAllocationFails(fix, try fixtureArgs(a, try std.fs.path.join(a, &.{ root, "unwritable" }), report), 2);
     // A refusal the report cannot hold: a --docs name that is not UTF-8.
-    var odd = t.tmpDir(.{});
+    var odd = try outside_scratch.tmpDir();
     defer odd.cleanup();
     try refusedRepo(odd.dir);
     try odd.dir.rename("docs.toml", "d\xff.toml");
