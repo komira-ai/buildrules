@@ -7,7 +7,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | tool | what it does | where it lives |
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line. Planned: the other language runners of `run`. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line; a block of a language docs.toml binds a runner to runs as `RUNNER FILE DIR`, toml and json blocks are checked by docblocks itself, and a language of `[code] skip` is not run, with its reason in the report. Planned: the other language runners of `run`. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
@@ -214,7 +214,7 @@ path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name giv
 | `exclude-unused` | an exclude that is not a relative path or holds no page |
 | `section-twice` | each section whose name another section has too (case ignored) |
 | `section-reserved` | a section named `Reference` or `Skills` (case ignored): the tools write those sections; a section named `Optional` (case ignored) that is not `optional = true`: llms.txt merges the optional sections under that name |
-| `type` | an unknown key, a value of the wrong type, a key a table needs and lacks; a timeout, blocks or MCP server name out of range |
+| `type` | an unknown key, a value of the wrong type, a key a table needs and lacks; a timeout, blocks or MCP server name out of range; a runner or skip of `text`, `message`, `diagram` or `output` |
 | `section-empty` | a section with no page |
 | `page-missing` | a page of a section, or `api.mcp.instructions`, that is not a relative path or not a page |
 | `page-twice` | each listing of a page listed more than once |
@@ -310,20 +310,23 @@ a bare link after a `[` still open in its paragraph is not read.
 ### docblocks run
 
     docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]
-                  [--mojo PROGRAM] [--tool NAME=PROGRAM...]
+                  [--mojo PROGRAM] [--tool NAME=PROGRAM...] [--bind NAME=PROGRAM...]
 
 Runs the code blocks of one page and holds what they print to the page (`src/run.zig`). Its steps:
 
 1. Read `docs.toml` (a refusal of it is the report's refusals, and nothing runs): the time limit of a run is `[code] timeout_secs` (60
-   when it says none), and the page must run a block when a section of `blocks = "run"` lists it.
+   when it says none), the page must run a block when a section of `blocks = "run"` lists it, and each runner of `[code]` and of a
+   section must be bound with `--bind` (`runner-unbound` at its line otherwise, a refusal of docs.toml).
 2. Read the page with the fence reader against the runner table. A page with a `fence-*` or `hidden-*` refusal runs nothing; its report
    is those refusals.
-3. For each block, in page order: `ignore (reason)` is the row `ignored` with its reason; a language that is only shown is `shown`;
+3. For each block, in page order: `ignore (reason)` is the row `ignored` with its reason; a language of `[code] skip` is `skipped` with
+   the reason of docs.toml; a language docblocks checks itself (toml, json) is `checked`; a language that is only shown is `shown`;
    `file=PATH` writes the text to PATH in the block's directory and does not run it (the language's check runs on the file when it has
    one, else the row is `written`); `no_run` runs the check on the text; any other block runs.
 4. A block that runs passes when it exits with its `exit=N` (0 without one) and each stream with an output fence printed exactly the
    fence's bytes; a check passes when it exits 0.
-5. A page of a `blocks = "run"` section of which no block ran is refused with `blocks-none` at line 1.
+5. A page of a `blocks = "run"` section of which no block ran is refused with `blocks-none` at line 1 (a block docblocks checks itself,
+   not written to a file, counts as run).
 6. The report goes to `--report`; each row that failed is printed as `README.md:27: output differs` and the diff.
 
 **Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run: a link `bin/NAME` to each `--tool NAME=PROGRAM`, and
@@ -356,7 +359,8 @@ namespace's capabilities and it cannot undo the mounts. What happened is its cla
 | `oom` | a SIGKILL `docblocks` did not send ended it: the kernel's out-of-memory killer sends one |
 | `refused` | it never started: the sandbox could not be made, or the runner could not be executed |
 
-Three more classes are for a block that does not run: `ignored`, `written` and `shown`.
+Five more classes are for a block that no runner runs: `ignored`, `written`, `shown`, `checked` (docblocks parsed it itself) and
+`skipped` (a language of `[code] skip`).
 
 **The output compare** (`src/compare.zig`). An output fence holds the bytes: each of its lines and one `\n` after it, so an empty fence
 means no output. No trim, no case fold, no ellipsis. A difference names the page line of the first fence line that differs:
@@ -391,6 +395,33 @@ tests pin conda-forge CPython 3.12.8 (`docs/pins.md`), and nothing binds an inte
 Each `--tool NAME=PROGRAM` is linked as `bin/NAME`, and `bin` is the PATH of every block, so a block finds the tools bound and no
 other: an sh block that calls a name not bound exits 127. A tool name is 1 to 64 letters, digits, `_`, `-`, `.` and `+`, not starting
 with `.` or `-`; a name given twice is bad usage. A relative PROGRAM of any of these flags is taken from the working directory.
+
+**Bound runners, checks and skips** (`src/bound.zig`, `src/syntax.zig`). docs.toml names the runner of a language by a `[[binding]]`
+(`[code] runner = { sql = "demo-sql" }`, or a section's `runner`, which goes for the pages of that section), never by a path, and the
+build gives the program of each binding as `--bind NAME=PROGRAM` (a name given twice is bad usage). The row of a language is the first
+of these that has it:
+
+1. `[code] skip = { yaml = "A reason of 8 to 160 characters." }`: no block of the language runs, whatever it says; each is the row
+   `skipped` with the reason.
+2. the `runner` of the first section that lists the page;
+3. `[code] runner`;
+4. `--runner`, `--sh`, `--python`, `--mojo`, and `text`, `message` and `diagram`, which are only shown (docs.toml gives them no runner
+   and no skip, nor `output`, an output fence: `type`);
+5. toml and json, which docblocks checks itself.
+
+So a bound runner replaces the check of toml or json and the runner a flag gives its language, and a language with none of these is
+refused as `fence-unknown-lang`. A diagram is not run here. A bound runner runs a block as `RUNNER FILE DIR`, the path of the block's
+text and of its directory, under the runner contract; the block passes when it exits with its `exit=N` (0 without one) and prints what
+its output fences hold, and the stderr of a failure is in the diff. A bound runner has no check, so `no_run` is refused and a `file=`
+block of it is `written`. A runner that does not run the block to its end, because it is absent (`exec: ENOENT`), not executable
+(`exec: EACCES`) or past a limit of the contract (`hang`, `output-too-big`), is the row `refused` with that reason, and the page has the
+refusal `runner-failed` at the block's line: the runner failed, not the block. A signal or the out-of-memory killer is the block's own
+row, as for any runner.
+
+A toml block is parsed by this repository's TOML parser (engine/toml) and a json block by Zig's JSON scanner, each whole, as one
+document; nothing runs. A fault is the row's diff, at its page line: `toml syntax error at README.md:13, column 1: a key is defined
+twice`. A `file=` block of either is written to its path and checked there. A checked block prints nothing, so an output fence after it
+must be empty.
 
 **Mojo blocks** (`src/mojo.zig`, `src/hidden.zig`). The compiler is the program of `--mojo`, never looked for on the PATH. A Mojo block
 runs as a program written to `text/b<line>.mojo` in which line n is page line n: a header comment on line 1 when there is room, blank
