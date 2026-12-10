@@ -233,6 +233,7 @@ scrub_test(
     "//tools/release:scrub_files",
     "//tools/scrub:scrub_files",
     "//tools/stage:scrub_files",
+    "//tools/testkit:scrub_files",
     "crates//:scrub_files",
     "crates//crates/covdemo:scrub_files",
     "crates//crates/hook:scrub_files",

@@ -1,11 +1,12 @@
-//! cli.zig: the verb, the flag grammar and its refusals, the page it writes, the files it cannot read or write, and an allocation that
-//! fails on every path.
+//! cli.zig: the verb, the flag grammar and its refusals, the site it writes, a docs.toml that cannot be read, is not TOML or fails its
+//! schema, a site refused (exit 1) and a file of it that cannot be read or written (exit 2), and an allocation that fails on every path.
 
 const std = @import("std");
 const cli = @import("cli.zig");
+const fixture = @import("fixture_test.zig");
 const t = std.testing;
 
-const usage_text = "usage: docsite render --docs FILE --page FILE --out FILE\n";
+const usage_text = "usage: docsite render --docs FILE --out DIR\n";
 
 /// `docsite <args>` in `dir`; the outcome's bytes live in `arena`.
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
@@ -14,50 +15,67 @@ fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u
     return cli.run(a, dir, argv);
 }
 
-/// A tree of a docs.toml at `docs`, its directory holding `docs/a.md` (`# A`) and `docs/bad.md` (a diagram with a box off the grid).
-fn tree(dir: std.fs.Dir, docs: []const u8) !void {
-    const root = std.fs.path.dirname(docs) orelse ".";
+const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n";
+
+/// A tree under `root` of `dir`: docs.toml (the page docs/a.md, `# A`), and beside it a docs.toml for each way a site fails: bad.toml (a
+/// diagram with a box off the grid), twice.toml (two pages at one URL), escape.toml (a link out of the tree), missing.toml (a page that
+/// is not there), broken.toml (not TOML) and schema.toml (no home).
+fn tree(dir: std.fs.Dir, root: []const u8) !void {
     try dir.makePath(root);
     var r = try dir.openDir(root, .{});
     defer r.close();
-    try r.makePath("docs");
-    try r.writeFile(.{ .sub_path = std.fs.path.basename(docs), .data = "schema = 1\n" });
-    try r.writeFile(.{ .sub_path = "docs/a.md", .data = "# A\n" });
-    try r.writeFile(.{ .sub_path = "docs/bad.md", .data = "# Bad\n\n```diagram\nalt: A.\nnode c 3 0 \"C\" \"c\"\n```\n" });
+    try r.makePath("docs/x");
+    const section = "[pages]\nroots = [\"docs\"]\n[[section]]\nname = \"S\"\n";
+    for ([_][2][]const u8{
+        .{ "docs.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" },
+        .{ "bad.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\", \"docs/bad.md\"]\n" },
+        .{ "twice.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/x.md\", \"docs/x/index.md\"]\n" },
+        .{ "escape.toml", head ++ "home = \"docs/out.md\"\n" ++ section ++ "pages = [\"docs/out.md\"]\n" },
+        .{ "missing.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/none.md\"]\n" },
+        .{ "broken.toml", "schema = \n" },
+        .{ "schema.toml", head ++ section ++ "pages = [\"docs/a.md\"]\n" },
+        .{ "docs/a.md", "# A\n" },
+        .{ "docs/bad.md", "# Bad\n\n```diagram\nalt: A.\nnode c 3 0 \"C\" \"c\"\n```\n" },
+        .{ "docs/out.md", "# Out\n\n[up](../../x.md)\n" },
+        .{ "docs/x.md", "# X\n" },
+        .{ "docs/x/index.md", "# X index\n" },
+    }) |f| try r.writeFile(.{ .sub_path = f[0], .data = f[1] });
 }
 
-/// `args` in a tree of `docs.toml` gives exit 2 and exactly `want`, and writes no `a.html`.
-fn exits2(args: []const []const u8, want: []const u8) !void {
+/// `args` in a fresh tree gives `code` and exactly `want`, and writes no `out/index.html`.
+fn expectNoSite(args: []const []const u8, code: u8, want: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try tree(tmp.dir, "docs.toml");
+    try tree(tmp.dir, ".");
     const got = try run(&arena, tmp.dir, args);
-    try t.expectEqual(@as(u8, 2), got.code);
+    try t.expectEqual(code, got.code);
     try t.expectEqualStrings(want, got.stdout);
-    try t.expectError(error.FileNotFound, tmp.dir.access("a.html", .{}));
+    try t.expectError(error.FileNotFound, tmp.dir.access("out/index.html", .{}));
 }
 
 /// `args` refused as bad usage, the reason `why` and the usage after it.
 fn refused(args: []const []const u8, why: []const u8) !void {
     var buf: [512]u8 = undefined;
-    try exits2(args, try std.fmt.bufPrint(&buf, "docsite: {s}\n{s}", .{ why, usage_text }));
+    try expectNoSite(args, 2, try std.fmt.bufPrint(&buf, "docsite: {s}\n{s}", .{ why, usage_text }));
 }
 
 test "flags_unknown_refused_exit_2" {
-    // An unknown flag is refused, not skipped: with it ignored, this run would write a.html and exit 0.
-    try refused(&.{ "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "a.html", "--bogus", "x" }, "unknown flag --bogus");
+    // An unknown flag is refused, not skipped: with it ignored, this run would write the site and exit 0.
+    try refused(&.{ "render", "--docs", "docs.toml", "--out", "out", "--bogus", "x" }, "unknown flag --bogus");
     try refused(&.{ "render", "--bogus=x" }, "unknown flag --bogus");
     try refused(&.{ "render", "docs", "docs.toml" }, "unknown flag docs");
+    // --page is a flag of no verb now: a page is rendered because docs.toml lists it.
+    try refused(&.{ "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "out" }, "unknown flag --page");
 }
 
 test "flags: a missing value, a flag given twice, a required flag left out or empty" {
     try refused(&.{ "render", "--docs" }, "--docs needs a value");
     try refused(&.{ "render", "--docs", "docs.toml", "--docs", "docs.toml" }, "--docs given twice");
-    try refused(&.{ "render", "--docs", "docs.toml", "--page", "docs/a.md" }, "--out is required");
-    try refused(&.{ "render", "--docs", "docs.toml", "--out", "a.html" }, "--page is required");
-    try refused(&.{ "render", "--docs=", "--page", "docs/a.md", "--out", "a.html" }, "--docs is required");
+    try refused(&.{ "render", "--docs", "docs.toml" }, "--out is required");
+    try refused(&.{ "render", "--out", "out" }, "--docs is required");
+    try refused(&.{ "render", "--docs=", "--out", "out" }, "--docs is required");
 }
 
 test "verbs: none and an unknown one" {
@@ -65,83 +83,89 @@ test "verbs: none and an unknown one" {
     try refused(&.{"publish"}, "unknown verb publish");
 }
 
-test "render writes the HTML of the page to --out and prints nothing, with either flag spelling" {
+test "render writes the site into --out and prints nothing, with either flag spelling" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try tree(tmp.dir, "docs.toml");
-    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "a.html" });
+    try tree(tmp.dir, ".");
+    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--out", "out" });
     try t.expectEqual(@as(u8, 0), got.code);
     try t.expectEqualStrings("", got.stdout);
-    try t.expectEqualStrings("<h1 id=\"a\">A</h1>\n", try tmp.dir.readFileAlloc(arena.allocator(), "a.html", 1 << 16));
-    const again = try run(&arena, tmp.dir, &.{ "render", "--out=b.html", "--page=docs/a.md", "--docs=docs.toml" });
+    const one = try tmp.dir.readFileAlloc(arena.allocator(), "out/index.html", 1 << 16);
+    try t.expect(std.mem.startsWith(u8, one, "<!DOCTYPE html>\n"));
+    try t.expect(std.mem.indexOf(u8, one, "<main>\n<h1 id=\"a\">A</h1>\n</main>\n") != null);
+    // --out made with its parents; the same bytes.
+    const again = try run(&arena, tmp.dir, &.{ "render", "--out=deep/er", "--docs=docs.toml" });
     try t.expectEqual(@as(u8, 0), again.code);
-    try t.expectEqualStrings("<h1 id=\"a\">A</h1>\n", try tmp.dir.readFileAlloc(arena.allocator(), "b.html", 1 << 16));
+    try t.expectEqualStrings(one, try tmp.dir.readFileAlloc(arena.allocator(), "deep/er/index.html", 1 << 16));
 }
 
-test "render names the page from the directory of --docs" {
+test "render names the pages from the directory of --docs, and renders the fixture site" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try tree(tmp.dir, "site/en/docs.toml");
-    // docs/a.md of the working directory does not exist: the page is site/en/docs/a.md.
-    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "site/en/docs.toml", "--page", "docs/a.md", "--out", "a.html" });
+    try tmp.dir.makePath("site/en");
+    var en = try tmp.dir.openDir("site/en", .{});
+    defer en.close();
+    try fixture.write(en);
+    // docs/index.md of the working directory does not exist: the pages are under site/en.
+    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "site/en/docs.toml", "--out", "out" });
     try t.expectEqual(@as(u8, 0), got.code);
-    try t.expectEqualStrings("<h1 id=\"a\">A</h1>\n", try tmp.dir.readFileAlloc(arena.allocator(), "a.html", 1 << 16));
+    try tmp.dir.access("out/index.html", .{});
+    try tmp.dir.access("out/docs/faq/index.html", .{});
+    try tmp.dir.access("out/examples/examples/site.toml", .{});
 }
 
-test "render refuses a page outside the tree of --docs" {
-    for ([_][]const u8{ "../a.md", "docs/../../a.md", "..", "/docs/a.md" }) |page| {
-        var buf: [256]u8 = undefined;
-        try refused(&.{ "render", "--docs", "docs.toml", "--page", page, "--out", "a.html" }, try std.fmt.bufPrint(&buf, "--page {s} is not a relative path inside the tree of --docs", .{page}));
-    }
-    // `..` inside a name is a name.
+test "render: a docs.toml that cannot be read, is not TOML or fails its schema is exit 2, nothing written" {
+    try expectNoSite(&.{ "render", "--docs", "none.toml", "--out", "out" }, 2, "docsite: cannot read none.toml: FileNotFound\n");
+    try expectNoSite(&.{ "render", "--docs", "none/docs.toml", "--out", "out" }, 2, "docsite: cannot read none/docs.toml: FileNotFound\n");
+    try expectNoSite(&.{ "render", "--docs", "broken.toml", "--out", "out" }, 2, "docsite: broken.toml:1: not TOML: expected a value\n");
+    try expectNoSite(&.{ "render", "--docs", "schema.toml", "--out", "out" }, 2,
+        "docsite: schema.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)\n");
+}
+
+test "render: a site refused is exit 1, one line per refusal, nothing written" {
+    try expectNoSite(&.{ "render", "--docs", "bad.toml", "--out", "out" }, 1, "docsite: diagram: docs/bad.md: node c is in column 3, not 0 to 2\n");
+    try expectNoSite(&.{ "render", "--docs", "twice.toml", "--out", "out" }, 1, "docsite: page-url-twice: docs/x.md and docs/x/index.md are both at /docs/x/\n");
+    try expectNoSite(&.{ "render", "--docs", "escape.toml", "--out", "out" }, 1, "docsite: link-escape: docs/out.md:3: `../../x.md` climbs above the tree of docs.toml\n");
+}
+
+test "render: a page that cannot be read, an --out that cannot be made or written, is exit 2" {
+    try expectNoSite(&.{ "render", "--docs", "missing.toml", "--out", "out" }, 2, "docsite: cannot read docs/none.md: FileNotFound\n");
+    try expectNoSite(&.{ "render", "--docs", "docs.toml", "--out", "docs/a.md" }, 2, "docsite: cannot write docs/a.md: NotDir\n");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try tree(tmp.dir, "docs.toml");
-    try tmp.dir.writeFile(.{ .sub_path = "docs/a..b.md", .data = "x\n" });
-    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--page", "docs/a..b.md", "--out", "a.html" });
-    try t.expectEqual(@as(u8, 0), got.code);
+    try tree(tmp.dir, ".");
+    try tmp.dir.makePath("out/index.html");
+    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--out", "out" });
+    try t.expectEqual(@as(u8, 2), got.code);
+    try t.expectEqualStrings("docsite: cannot write out/index.html: IsDir\n", got.stdout);
 }
 
-test "render: a --docs or --page that cannot be read, an --out that cannot be written" {
-    try exits2(&.{ "render", "--docs", "none.toml", "--page", "docs/a.md", "--out", "a.html" }, "docsite: cannot read none.toml: FileNotFound\n");
-    try exits2(&.{ "render", "--docs", "none/docs.toml", "--page", "docs/a.md", "--out", "a.html" }, "docsite: cannot read none/docs.toml: FileNotFound\n");
-    try exits2(&.{ "render", "--docs", "docs.toml", "--page", "docs/b.md", "--out", "a.html" }, "docsite: cannot read docs/b.md: FileNotFound\n");
-    try exits2(&.{ "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "none/a.html" }, "docsite: cannot write none/a.html: FileNotFound\n");
-}
-
-test "render: a diagram that cannot be drawn is exit 1, its message printed and no page written" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
+test "every allocation that fails is returned as OutOfMemory, whether or not a buffer can grow in place" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
-    try tree(tmp.dir, "docs.toml");
-    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--page", "docs/bad.md", "--out", "a.html" });
-    try t.expectEqual(@as(u8, 1), got.code);
-    try t.expectEqualStrings("docsite: diagram: docs/bad.md: node c is in column 3, not 0 to 2\n", got.stdout);
-    try t.expectError(error.FileNotFound, tmp.dir.access("a.html", .{}));
-}
-
-test "every allocation that fails is returned as OutOfMemory" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try tree(tmp.dir, "docs.toml");
+    try tree(tmp.dir, ".");
     for ([_][]const []const u8{
-        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "a.html" },
-        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/b.md", "--out", "a.html" },
-        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/bad.md", "--out", "a.html" },
-        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "../a.md", "--out", "a.html" },
-        &.{ "docsite", "render", "--docs", "none/docs.toml", "--page", "docs/a.md", "--out", "a.html" },
-        &.{ "docsite", "render", "--docs", "none.toml", "--page", "docs/a.md", "--out", "a.html" },
-        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/a.md", "--out", "none/a.html" },
-        &.{ "docsite", "render", "--docs", "docs.toml", "--page", "docs/a.md" },
-        &.{ "docsite", "render", "--docs", "docs.toml", "--out", "a.html" },
-        &.{ "docsite", "render", "--docs=", "--page", "docs/a.md", "--out", "a.html" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "bad.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "twice.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "missing.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "broken.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "none/docs.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "none.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--out", "docs/a.md" },
+        &.{ "docsite", "render", "--docs", "docs.toml" },
+        &.{ "docsite", "render", "--docs=", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "escape.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "schema.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--out=" },
+        &.{ "docsite", "render", "--out", "out" },
+        &.{ "docsite", "render", "--bogus=x" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--bogus", "x" },
         &.{ "docsite", "render", "--docs" },
         &.{ "docsite", "render", "--docs", "a", "--docs", "b" },
@@ -149,15 +173,61 @@ test "every allocation that fails is returned as OutOfMemory" {
         &.{ "docsite", "publish" },
         &.{"docsite"},
     }) |argv| {
-        var n: usize = 0;
-        while (true) : (n += 1) {
-            var arena = std.heap.ArenaAllocator.init(t.allocator);
-            defer arena.deinit();
-            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
-                try t.expect(!failing.has_induced_failure);
-                break;
-            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        // resize_fail_index 0 refuses every in-place growth, so a buffer that grows allocates a new one, and that allocation can fail.
+        for ([_]usize{ std.math.maxInt(usize), 0 }) |resize_fail| {
+            var n: usize = 0;
+            while (true) : (n += 1) {
+                var arena = std.heap.ArenaAllocator.init(t.allocator);
+                defer arena.deinit();
+                var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = resize_fail });
+                if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
+                    try t.expect(!failing.has_induced_failure);
+                    break;
+                } else |err| try t.expectEqual(error.OutOfMemory, err);
+            }
         }
+    }
+}
+
+test "two refusals whose lines are of every length print both, and each allocation of the printing that fails is OutOfMemory" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("docs");
+    try tmp.dir.writeFile(.{ .sub_path = "docs/a.md", .data = "# A\n" });
+    const bad = "# Bad\n\n```diagram\nalt: A.\nnode c 3 0 \"C\" \"c\"\n```\n";
+    var pad_b: [110]u8 = undefined;
+    var pad_c: [110]u8 = undefined;
+    @memset(&pad_b, 'b');
+    @memset(&pad_c, 'c');
+    var k: usize = 1;
+    while (k <= pad_b.len) : (k += 1) {
+        var b_buf: [128]u8 = undefined;
+        var c_buf: [128]u8 = undefined;
+        var toml: [1024]u8 = undefined;
+        const b = try std.fmt.bufPrint(&b_buf, "docs/{s}.md", .{pad_b[0..k]});
+        const c = try std.fmt.bufPrint(&c_buf, "docs/{s}.md", .{pad_c[0..k]});
+        try tmp.dir.writeFile(.{ .sub_path = b, .data = bad });
+        try tmp.dir.writeFile(.{ .sub_path = c, .data = bad });
+        try tmp.dir.writeFile(.{ .sub_path = "docs.toml", .data = try std.fmt.bufPrint(&toml, head ++
+            "home = \"docs/a.md\"\n[pages]\nroots = [\"docs\"]\n[[section]]\nname = \"S\"\npages = [\"docs/a.md\", \"{s}\", \"{s}\"]\n", .{ b, c }) });
+        const argv = [_][]const u8{ "docsite", "render", "--docs", "docs.toml", "--out", "out" };
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var counting = t.FailingAllocator.init(arena.allocator(), .{ .resize_fail_index = 0 });
+        const got = try cli.run(counting.allocator(), tmp.dir, &argv);
+        try t.expectEqual(@as(u8, 1), got.code);
+        try t.expectEqual(@as(usize, 2), std.mem.count(u8, got.stdout, "\n"));
+        try t.expect(std.mem.startsWith(u8, got.stdout, "docsite: diagram: docs/"));
+        // The printing is the last of the run: every one of its allocations is among the last few.
+        const total = counting.alloc_index;
+        var n = total -| 8;
+        while (n < total) : (n += 1) {
+            var again = std.heap.ArenaAllocator.init(t.allocator);
+            defer again.deinit();
+            var failing = t.FailingAllocator.init(again.allocator(), .{ .fail_index = n, .resize_fail_index = 0 });
+            try t.expectError(error.OutOfMemory, cli.run(failing.allocator(), tmp.dir, &argv));
+        }
+        try tmp.dir.deleteFile(b);
+        try tmp.dir.deleteFile(c);
     }
 }
