@@ -77,8 +77,9 @@ test "site_of_12_pages_identical_in_two_runs_and_at_two_paths" {
     const far = try docsite(a, left, &.{ "render", "--docs", try std.fs.path.join(a, &.{ right, "docs.toml" }), "--out", try std.fs.path.join(a, &.{ right, "out" }) });
     try t.expectEqual(@as(u8, 0), far.code);
     const first = try files(a, try std.fs.path.join(a, &.{ left, "one" }));
-    // Twelve pages and their twelve raw twins, two style sheets, two example files, llms.txt and llms-full.txt.
-    try t.expectEqual(@as(usize, 30), first.len);
+    // Twelve pages and their twelve raw twins, 404.html, two style sheets, two example files, llms.txt, llms-full.txt, robots.txt and
+    // sitemap.xml.
+    try t.expectEqual(@as(usize, 33), first.len);
     try expectSameFiles(first, try files(a, try std.fs.path.join(a, &.{ left, "two" })));
     try expectSameFiles(first, try files(a, try std.fs.path.join(a, &.{ right, "out" })));
     for (first) |f| {
