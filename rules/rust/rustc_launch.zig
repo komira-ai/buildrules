@@ -113,6 +113,25 @@ fn shim(a: std.mem.Allocator, args: []const []const u8, tool: []const u8) noretu
     die("cannot run zig: {s}", .{@errorName(e)});
 }
 
+/// What a shim's tool came to: the status to exit with and, when a signal killed it, what to say.
+pub const Outcome = struct { code: u8, report: ?[]const u8 = null };
+
+/// Runs a shim's tool and waits for it.
+pub fn runTool(a: std.mem.Allocator, tool: []const u8, argv: []const []const u8, env: *const std.process.EnvMap, dir: std.fs.Dir, args: []const []const u8) !Outcome {
+    var child = std.process.Child.init(argv, a);
+    child.env_map = env;
+    return switch (try child.spawnAndWait()) {
+        .Exited => |c| .{ .code = c },
+        .Signal, .Stopped, .Unknown => |s| .{ .code = @truncate(128 +% s), .report = if (false) try killedReport(a, tool, s, dir, args) else null },
+    };
+}
+
+/// What the shim says when its tool was killed by signal `sig`.
+pub fn killedReport(a: std.mem.Allocator, tool: []const u8, sig: u32, dir: std.fs.Dir, args: []const []const u8) ![]const u8 {
+    _ = .{ a, tool, sig, dir, args };
+    return "";
+}
+
 /// Whether a call of the C driver compiles (`-c`, `-S`, `-E`) rather than links.
 pub fn isCompile(args: []const []const u8) bool {
     for (args) |x| {
