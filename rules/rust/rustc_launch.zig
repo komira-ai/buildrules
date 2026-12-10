@@ -193,7 +193,7 @@ pub fn killedReport(a: std.mem.Allocator, tool: []const u8, sig: u32, dir: std.f
     while (i < args.len) : (i += 1) {
         const x = args[i];
         if (isOneOf(x, &takes_value)) i += 1;
-        if (isOneOf(x, &takes_value) or x.len == 0 or x[0] == '-') continue;
+        if (isOneOf(x, &takes_value) or x.len == 0 or x[0] == '-' or std.mem.eql(u8, x, "@")) continue;
         const path = if (x[0] == '@') x[1..] else x;
         const r = readBack(dir, path, &buf);
         named += 1;

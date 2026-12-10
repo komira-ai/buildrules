@@ -71,17 +71,16 @@ test "a tool killed by a signal is reported: the signal, the output, and each in
     var env = try std.process.getEnvMap(x);
 
     // A tool that aborts and prints nothing (zig cc on the farm): the launcher says which signal, for which output, and how each input reads now.
-    // The tool here is `cat` waiting on a pipe that is never written, sent SIGABRT before it is waited for; nothing depends on timing.
+    // The tool here is `cat` waiting on a pipe that is never written, sent SIGKILL (which writes no core file) before it is waited for;
+    // nothing depends on timing. The SIGABRT text is the next test's.
     var tool = std.process.Child.init(&.{"cat"}, x);
     tool.stdin_behavior = .Pipe;
     try tool.spawn();
-    try std.posix.kill(tool.id, std.posix.SIG.ABRT);
+    try std.posix.kill(tool.id, std.posix.SIG.KILL);
     const killed = try launch.outcome(x, "cc", try tool.wait(), tmp.dir, args);
-    try std.testing.expectEqual(@as(u8, 128 + 6), killed.code);
+    try std.testing.expectEqual(@as(u8, 128 + 9), killed.code);
     try std.testing.expectEqualStrings(
-        "rustc_launch: `zig cc` (output out/prog) was killed by signal 6 (SIGABRT); anything it printed is above." ++
-            " zig cc aborts without a word when its linker child (zig ld.lld) is killed by any signal, so the signal that stopped the linker is not known." ++
-            " Its inputs, read again after it died:\n" ++
+        "rustc_launch: `zig cc` (output out/prog) was killed by signal 9 (SIGKILL); anything it printed is above. Its inputs, read again after it died:\n" ++
             "  a.o: read 3 of 3 bytes\n" ++
             "  args: read 28 of 28 bytes\n" ++
             "  lib.rlib: read 5 of 5 bytes\n" ++
@@ -99,7 +98,7 @@ test "a tool killed by a signal is reported: the signal, the output, and each in
     try std.testing.expectError(error.FileNotFound, launch.runTool(x, "cc", &.{"rustc-launch-test-no-such-tool"}, &env, tmp.dir, args));
 }
 
-test "a signal with no name is given by number, and a tool with no output and no inputs says so" {
+test "a signal with no name is given by number, SIGABRT says zig cc hides its linker's signal, and a tool with no output and no inputs says so" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const x = arena.allocator();
@@ -107,7 +106,14 @@ test "a signal with no name is given by number, and a tool with no output and no
     defer tmp.cleanup();
     try std.testing.expectEqualStrings(
         "rustc_launch: `zig ar` (no -o) was killed by signal 64; anything it printed is above. Its inputs, read again after it died: none named",
-        try launch.killedReport(x, "ar", 64, tmp.dir, &.{ "-crs", "" }),
+        try launch.killedReport(x, "ar", 64, tmp.dir, &.{ "-crs", "", "@" }),
+    );
+    // A SIGABRT says why it alone tells little: zig cc aborts silently when its linker child is killed by any signal.
+    try std.testing.expectEqualStrings(
+        "rustc_launch: `zig cc` (no -o) was killed by signal 6 (SIGABRT); anything it printed is above." ++
+            " zig cc aborts without a word when its linker child (zig ld.lld) is killed by any signal, so the signal that stopped the linker is not known." ++
+            " Its inputs, read again after it died: none named",
+        try launch.killedReport(x, "cc", 6, tmp.dir, &.{}),
     );
     try std.testing.expectEqualStrings(
         "rustc_launch: `zig cc` (output o) was killed by signal 7 (SIGBUS); anything it printed is above. Its inputs, read again after it died: none named",
