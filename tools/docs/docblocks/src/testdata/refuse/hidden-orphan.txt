@@ -1,0 +1,3 @@
+hidden-orphan.md:3:hidden-orphan: a mojo-hidden comment must end on the line just before a ```mojo fence or start on the line just after its closing fence; this one runs nowhere
+hidden-orphan.md:8:hidden-orphan: a mojo-hidden comment both follows one block and precedes another; put a blank line on one side
+hidden-orphan.md:16:hidden-orphan: a mojo-hidden comment must end on the line just before a ```mojo fence or start on the line just after its closing fence; this one runs nowhere
