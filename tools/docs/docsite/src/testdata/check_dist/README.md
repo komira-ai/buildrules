@@ -11,7 +11,8 @@ a refusal of any code but its directory's.
 
 `pass` holds three pages (`index.html`, `docs/a/index.html`, `docs/b/index.html`) as `docsite render` lays them out, each with its raw
 twin (`index.md`, `docs/a.md`, `docs/b.md`), two style sheets and two scripts under `assets/0123456789abcdef/` (`menu.js` imports
-`open.js`), two example files, `llms.txt` and `llms-full.txt`. It holds what only looks like a refusal: a comment with an event attribute
+`open.js`), two example files, `llms.txt` and `llms-full.txt`, and what render writes besides: `404.html` (no page links to it and it
+has no raw twin), `robots.txt` and `sitemap.xml`. It holds what only looks like a refusal: a comment with an event attribute
 in it, an inline SVG, a link to another site, an anchor on another page, `@media print` colours, and a `url()` on the site.
 
 | directory | what differs from `pass` |
@@ -31,7 +32,7 @@ in it, an inline SVG, a link to another site, an anchor on another page, `@media
 | `twin` | `docs/b.md` is left out, as are its line in `llms.txt` and its page in `llms-full.txt`: an absent raw twin |
 | `title` | the `<title>` of `docs/b/index.html` holds only a space |
 | `contrast` | a rule `.faint { color: #bbbbbb; }` in `site.css`: 1.92:1 on the light background |
-| `file-kind` | a `robots.txt` |
+| `file-kind` | a `notes.txt` |
 | `required` | `llms-full.txt` is left out |
 | `budget` | `menu.js` is a script of 70 KiB (71680 bytes), over the budget of one script (64 KiB) |
 | `llms-h1` | a second H1 `# Again` in the top part of `llms.txt` |

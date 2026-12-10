@@ -103,6 +103,8 @@ const a_html =
 
 /// The pages of the dist the tests below check, in the order of their paths as `check` takes them, and its files.
 const dist_pages = [_][2][]const u8{
+    // The page of an address the site does not have: no page links to it, and it has no raw twin.
+    .{ "404.html", "<meta name=\"robots\" content=\"noindex\">\n<a href=\"/\">home</a>" },
     .{ "docs/a/index.html", a_html },
     // No raw-twin link, and no page links here.
     .{ "docs/b/index.html", "<p>b</p>" },
@@ -119,6 +121,7 @@ const dist_pages = [_][2][]const u8{
 };
 
 const dist_files = [_][]const u8{
+    "404.html",
     "docs/a.md",
     "docs/a/index.html",
     "docs/b.md",
@@ -173,7 +176,7 @@ fn expectRefusals(given: []const [2][]const u8, files: []const []const u8, want:
     }
 }
 
-test "link-dead, anchor-dead, orphan and twin, each with its file, line and message" {
+test "link-dead, anchor-dead, orphan and twin, each with its file, line and message; 404.html neither an orphan nor without its twin" {
     try expectRefusals(&dist_pages, &dist_files, &.{
         "anchor-dead docs/a/index.html:3: <a href=\"../../index.html#gone\"> names #gone, which `index.html` has no id for",
         "anchor-dead docs/a/index.html:4: <a href=\"/docs/a/#pname\"> names #pname, which `docs/a/index.html` has no id for",

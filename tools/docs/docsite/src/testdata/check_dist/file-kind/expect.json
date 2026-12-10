@@ -2,7 +2,7 @@
   "refusals": [
     {
       "code": "file-kind",
-      "file": "robots.txt",
+      "file": "notes.txt",
       "line": 0
     }
   ]

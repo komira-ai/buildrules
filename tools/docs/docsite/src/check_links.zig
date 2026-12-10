@@ -9,10 +9,11 @@
 //!
 //! - `link-dead`: a link whose path climbs above the dist root or names no file of dist.
 //! - `anchor-dead`: a link with a `#fragment` to a page that has no `id` (nor `<a name>`) equal to it, as written or percent-decoded.
-//! - `orphan`: a page no chain of links from `index.html` reaches.
-//! - `twin`: a page without its raw twin (`index.html`'s is `index.md`, `x/index.html`'s `x.md`, `x.html`'s `x.md`); a page without one
-//!   `<link rel="alternate" type="text/markdown">` naming that twin; and a raw page (a `.md` file outside `examples/` and `skills/`) with
-//!   no page. The raw-twin links are this check's: `link-dead` leaves them out.
+//! - `orphan`: a page no chain of links from `index.html` reaches, but `404.html` at the root, which the server shows for an address the
+//!   site does not have.
+//! - `twin`: a page other than `404.html` without its raw twin (`index.html`'s is `index.md`, `x/index.html`'s `x.md`, `x.html`'s
+//!   `x.md`); a page without one `<link rel="alternate" type="text/markdown">` naming that twin; and a raw page (a `.md` file outside
+//!   `examples/` and `skills/`) with no page. The raw-twin links are this check's: `link-dead` leaves them out.
 
 const std = @import("std");
 const html = @import("check_html.zig");
@@ -166,9 +167,13 @@ fn orphans(o: *out.Out, pages: []const Page, paths: []const []const u8, edges: [
         queue.appendSliceAssumeCapacity(edges[k].items);
     }
     for (pages, seen) |p, reached| {
-        if (!reached) try o.add(.orphan, p.path, 0, std.fmt.allocPrint(o.alloc, "no chain of links from index.html reaches the page {f}", .{quote(p.path)}));
+        if (!reached and !std.mem.eql(u8, p.path, not_found)) try o.add(.orphan, p.path, 0, std.fmt.allocPrint(o.alloc, "no chain of links from index.html reaches the page {f}", .{quote(p.path)}));
     }
 }
+
+/// The page the server answers an address the site does not have with: no link need reach it, and it has no raw twin (render gives it
+/// `<meta name="robots" content="noindex">` in place of the link to one).
+pub const not_found = "404.html";
 
 /// The raw twin of the page at `path`.
 pub fn twinOf(alloc: Allocator, path: []const u8) Allocator.Error![]const u8 {
@@ -185,6 +190,7 @@ pub fn isRawPage(path: []const u8) bool {
 fn twins(o: *out.Out, pages: []const Page, files: []const []const u8) Allocator.Error!void {
     const a = o.alloc;
     for (pages) |p| {
+        if (std.mem.eql(u8, p.path, not_found)) continue;
         const want = try twinOf(a, p.path);
         if (!has(files, want)) {
             try o.add(.twin, p.path, 0, std.fmt.allocPrint(o.alloc, "the page has no raw twin {f}", .{quote(want)}));

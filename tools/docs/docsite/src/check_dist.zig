@@ -20,8 +20,8 @@
 //!   that dist does not hold.
 //! - `css-import`, `contrast`: the style sheets (check_css.zig).
 //! - `script-api`: what no script may use (check_js.zig).
-//! - `file-kind`: a file outside `examples/` that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt` or `llms-full.txt` at the
-//!   root; a style sheet or a script outside `assets/`; an `.html` file under `examples/`, which would be served as a page no check
+//! - `file-kind`: a file outside `examples/` that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt`, `llms-full.txt`, `robots.txt`
+//!   or `sitemap.xml` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/`, which would be served as a page no check
 //!   reads.
 //! - `required`: no `index.html`, `llms.txt` or `llms-full.txt`.
 //! - `budget`: a file, or what one page loads, larger than `budgets` allows.
@@ -67,6 +67,9 @@ pub const budgets = struct {
 
 /// The files a site holds.
 pub const required = [_][]const u8{ "index.html", "llms-full.txt", "llms.txt" };
+
+/// The files besides pages, raw pages, style sheets and scripts that dist holds at its root, and only there.
+pub const root_files = [_][]const u8{ "llms-full.txt", "llms.txt", "robots.txt", "sitemap.xml" };
 
 /// What `lint` found: the refusals (none when dist holds every rule), or why dist could not be read.
 pub const Outcome = union(enum) { refusals: []const Refusal, failed: []const u8 };
@@ -174,8 +177,9 @@ fn kind(o: *out.Out, path: []const u8) Allocator.Error!Kind {
         try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "a {s} outside assets/", .{if (sheet) "style sheet" else "script"}));
         return .other;
     }
-    if (std.mem.eql(u8, ext, ".md") or std.mem.eql(u8, path, "llms.txt") or std.mem.eql(u8, path, "llms-full.txt")) return .other;
-    try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, llms.txt and llms-full.txt", .{}));
+    if (std.mem.eql(u8, ext, ".md")) return .other;
+    for (root_files) |r| if (std.mem.eql(u8, path, r)) return .other;
+    try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, and at its root llms.txt, llms-full.txt, robots.txt and sitemap.xml", .{}));
     return .other;
 }
 

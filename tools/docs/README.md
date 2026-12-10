@@ -615,11 +615,11 @@ control characters too).
 | `script-api` | a script that uses `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `eval`, `Function`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `importScripts` or a dynamic `import(` |
 | `link-dead` | an `href` or `src` of a page that climbs above `DIR` or names no file of it (a path ending in `/`, `.` or `..` names its `index.html`; one without its `/` names no directory); a module a script imports that `DIR` does not hold |
 | `anchor-dead` | a link with a `#fragment` to a page with no `id`, nor `<a name>`, equal to it as written or percent-decoded |
-| `orphan` | a page no chain of links from `index.html` reaches |
-| `twin` | a page without its raw twin (`x/index.html`'s is `x.md`), or without one `<link rel="alternate" type="text/markdown">` that names it; a raw page without its page |
+| `orphan` | a page no chain of links from `index.html` reaches, but `404.html` |
+| `twin` | a page other than `404.html` without its raw twin (`x/index.html`'s is `x.md`), or without one `<link rel="alternate" type="text/markdown">` that names it; a raw page without its page |
 | `title` | a page without exactly one `<title>`, or with one that holds only white space |
 | `contrast` | text below 4.5:1 on its background in the light or the dark colour scheme, or a `var()` colour of a property no `:root` declares |
-| `file-kind` | outside `examples/`, a file that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt` or `llms-full.txt` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/` |
+| `file-kind` | outside `examples/`, a file that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt`, `llms-full.txt`, `robots.txt` or `sitemap.xml` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/` |
 | `required` | no `index.html`, `llms.txt` or `llms-full.txt` |
 | `budget` | a page over 512 KiB, a script over 64 KiB, a style sheet over 24 KiB, the scripts one page loads (with every module they import) over 128 KiB, or the style sheets it links over 40 KiB |
 | `llms-h1` ... `llms-template` | llms-lint's refusals, when `DIR` holds both llms files |

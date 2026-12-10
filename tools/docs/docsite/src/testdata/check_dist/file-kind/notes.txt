@@ -1,0 +1,1 @@
+Notes that are not a page, a raw page, a style sheet, a script or a file of the root.

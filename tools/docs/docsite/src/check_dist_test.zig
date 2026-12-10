@@ -201,7 +201,7 @@ fn expectCodes(files: []const cd.File, codes: []const cd.Code, want: []const []c
     try everyAllocationFails(files);
 }
 
-test "file-kind: what dist publishes outside examples/, style sheets and scripts under assets/ alone, and no HTML under examples/" {
+test "file-kind: what dist publishes outside examples/, its four files at the root alone, style sheets and scripts under assets/ alone, and no HTML under examples/" {
     const files = [_]cd.File{
         .{ .path = "a.txt", .bytes = "" },
         .{ .path = "x.css", .bytes = "" },
@@ -214,13 +214,17 @@ test "file-kind: what dist publishes outside examples/, style sheets and scripts
         .{ .path = "assets/h/s.css", .bytes = "" },
         .{ .path = "assets/h/m.js", .bytes = "" },
         .{ .path = "llms.txt", .bytes = "" },
+        .{ .path = "robots.txt", .bytes = "" },
+        .{ .path = "sitemap.xml", .bytes = "" },
+        .{ .path = "docs/robots.txt", .bytes = "" },
         .{ .path = "docs/x.md", .bytes = "" },
     };
-    const other = "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, llms.txt and llms-full.txt";
+    const other = "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, and at its root llms.txt, llms-full.txt, robots.txt and sitemap.xml";
     try expectCodes(&files, &.{ .@"file-kind", .required }, &.{
         "file-kind a.txt:0: " ++ other,
         "file-kind docs/llms.txt:0: " ++ other,
         "file-kind docs/page.htm:0: " ++ other,
+        "file-kind docs/robots.txt:0: " ++ other,
         "file-kind examples/p.html:0: an HTML file under examples/, which would be served as a page no check reads",
         "required index.html:0: dist has no index.html, which every site holds",
         "required llms-full.txt:0: dist has no llms-full.txt, which every site holds",
