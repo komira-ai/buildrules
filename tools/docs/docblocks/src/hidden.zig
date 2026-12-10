@@ -78,8 +78,9 @@ const Reader = struct {
     file: []const u8,
     refusals: std.ArrayList(report.Refusal) = .empty,
 
-    fn refuse(r: *Reader, line: usize, code: []const u8, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-        try r.refusals.append(r.alloc, .{ .file = r.file, .line = @intCast(line), .code = code, .message = try std.fmt.allocPrint(r.alloc, fmt, args) });
+    /// `attach` reserved room for every refusal: at most one per line of a comment and two more, and one per comment for its place.
+    fn refuse(r: *Reader, line: usize, code: []const u8, message: []const u8) void {
+        r.refusals.appendAssumeCapacity(.{ .file = r.file, .line = @intCast(line), .code = code, .message = message });
     }
 
     /// The hidden lines of `c`, or null when it holds none: it is no hidden-lines comment, or one that is never closed.
@@ -92,14 +93,14 @@ const Reader = struct {
             (body.len == L or body[L] == ' ' or body[L] == '\t' or std.mem.startsWith(u8, body[L..], "-->"));
         if (!marked) {
             if (lowerStartsWith(body, "mojo")) {
-                try r.refuse(c.line, "hidden-marker", "`<!-- {s}`: the hidden-lines marker is exactly `<!-- mojo-hidden`", .{firstWord(body)});
+                r.refuse(c.line, "hidden-marker", try std.fmt.allocPrint(r.alloc, "`<!-- {s}`: the hidden-lines marker is exactly `<!-- mojo-hidden`", .{firstWord(body)}));
             }
             // A marker inside this comment is part of it, so its lines would run nowhere.
             for (lines[1..]) |l| {
                 const t = fence.strip(l.text);
                 if (std.mem.startsWith(u8, t, "<!--") and lowerStartsWith(fence.strip(t[4..]), "mojo")) {
-                    try r.refuse(l.number, "hidden-marker", "a `<!-- mojo` comment inside the HTML comment opened on line {d} is part of it" ++
-                        " and runs nowhere; close that comment with `-->` first", .{c.line});
+                    r.refuse(l.number, "hidden-marker", try std.fmt.allocPrint(r.alloc, "a `<!-- mojo` comment inside the HTML comment opened on line {d}" ++
+                        " is part of it and runs nowhere; close that comment with `-->` first", .{c.line}));
                 }
             }
             return null;
@@ -110,29 +111,35 @@ const Reader = struct {
             // One line: `<!-- mojo-hidden CODE -->`. The line holds the `-->` that closed it, after the marker.
             const end = std.mem.indexOf(u8, rest, "-->").?;
             const text = fence.strip(rest[0..end]);
-            if (fence.strip(rest[end + 3 ..]).len > 0) try r.refuse(c.line, "hidden-layout", "text after `-->` on a mojo-hidden line", .{});
+            if (fence.strip(rest[end + 3 ..]).len > 0) r.refuse(c.line, "hidden-layout", "text after `-->` on a mojo-hidden line");
             if (text.len > 0) try code.append(r.alloc, .{ .number = c.line, .text = text });
             return .{ .first = c.line, .last = c.line, .code = code.items };
         }
         if (fence.strip(rest).len > 0) {
-            try r.refuse(c.line, "hidden-layout", "a mojo-hidden comment of more than one line holds nothing after `<!-- mojo-hidden` on its first line", .{});
+            r.refuse(c.line, "hidden-layout", "a mojo-hidden comment of more than one line holds nothing after `<!-- mojo-hidden` on its first line");
         }
         const close = c.close_line orelse {
-            try r.refuse(c.line, "hidden-layout", "a mojo-hidden comment is never closed with `-->`", .{});
+            r.refuse(c.line, "hidden-layout", "a mojo-hidden comment is never closed with `-->`");
             return null;
         };
+        // The lines between the first and the last, and the code before `-->` on the last when it holds some.
         const last = lines[lines.len - 1];
-        try code.appendSlice(r.alloc, lines[1 .. lines.len - 1]);
         const e = std.mem.indexOf(u8, last.text, "-->").?;
-        if (!isBlank(last.text[0..e])) try code.append(r.alloc, .{ .number = close, .text = last.text[0..e] });
-        if (fence.strip(last.text[e + 3 ..]).len > 0) try r.refuse(close, "hidden-layout", "text after `-->` on a mojo-hidden line", .{});
-        return .{ .first = c.line, .last = close, .code = code.items };
+        const tail = !isBlank(last.text[0..e]);
+        const inner = lines[1 .. lines.len - 1];
+        const all = try r.alloc.alloc(fence.Line, inner.len + @intFromBool(tail));
+        @memcpy(all[0..inner.len], inner);
+        if (tail) all[inner.len] = .{ .number = close, .text = last.text[0..e] };
+        if (fence.strip(last.text[e + 3 ..]).len > 0) r.refuse(close, "hidden-layout", "text after `-->` on a mojo-hidden line");
+        return .{ .first = c.line, .last = close, .code = all };
     }
 };
 
 /// The hidden lines of each of `fences` (fence.findAll) from `comments`, and the refusals of the comments, each naming `file`.
 pub fn attach(alloc: Allocator, file: []const u8, fences: []const fence.Fence, comments: []const fence.Comment) Allocator.Error!Attached {
-    var r = Reader{ .alloc = alloc, .file = file };
+    var room: usize = 0;
+    for (comments) |c| room += c.lines.len + 3;
+    var r = Reader{ .alloc = alloc, .file = file, .refusals = try std.ArrayList(report.Refusal).initCapacity(alloc, room) };
     var hidden: std.ArrayList(Hidden) = .empty;
     for (comments) |c| {
         if (try r.comment(c)) |h| try hidden.append(alloc, h);
@@ -146,8 +153,8 @@ pub fn attach(alloc: Allocator, file: []const u8, fences: []const fence.Fence, c
         for (hidden.items, used) |h, *u| {
             if (h.last + 1 == f.line) {
                 // Fences come in page order, so a comment that follows an earlier block is used by now.
-                if (u.*) try r.refuse(h.first, "hidden-orphan", "a mojo-hidden comment both follows one block and precedes another;" ++
-                    " put a blank line on one side", .{});
+                if (u.*) r.refuse(h.first, "hidden-orphan", "a mojo-hidden comment both follows one block and precedes another;" ++
+                    " put a blank line on one side");
                 u.* = true;
                 o.before = h.code;
             }
@@ -158,8 +165,8 @@ pub fn attach(alloc: Allocator, file: []const u8, fences: []const fence.Fence, c
         }
     }
     for (hidden.items, used) |h, u| {
-        if (!u) try r.refuse(h.first, "hidden-orphan", "a mojo-hidden comment must end on the line just before a ```mojo fence or start" ++
-            " on the line just after its closing fence; this one runs nowhere", .{});
+        if (!u) r.refuse(h.first, "hidden-orphan", "a mojo-hidden comment must end on the line just before a ```mojo fence or start" ++
+            " on the line just after its closing fence; this one runs nowhere");
     }
     std.mem.sort(report.Refusal, r.refusals.items, {}, report.before);
     return .{ .lines = out, .refusals = r.refusals.items };

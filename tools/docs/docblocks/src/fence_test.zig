@@ -282,6 +282,7 @@ test "every allocation that fails is returned as OutOfMemory" {
         "- ```\n\tx\n  ```\n",
         "a\n```",
         "- <!-- a\n\tb\n-->\n<!-- c\n",
+        "<!-- a\nb\nc\nd\ne\nf\ng\nh\n-->\n",
     }) |page| {
         var n: usize = 0;
         while (true) : (n += 1) {

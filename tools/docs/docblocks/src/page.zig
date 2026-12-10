@@ -59,8 +59,8 @@ const Refusals = struct {
     file: []const u8,
     list: std.ArrayList(report.Refusal) = .empty,
 
-    /// `read` reserved room for every refusal of its fences: three per fence at most (fence-unclosed; its info string's refusal,
-    /// hidden-layout or fence-output-orphan; fence-group-single). The refusals of the hidden comments (hidden.zig) are added after.
+    /// `read` reserved room for every refusal a page can have: three per fence at most (fence-unclosed; its info string's refusal,
+    /// hidden-layout or fence-output-orphan; fence-group-single), and those of the hidden comments (hidden.zig), added last.
     fn add(self: *Refusals, line: usize, code: []const u8, message: []const u8) void {
         self.list.appendAssumeCapacity(.{ .file = self.file, .line = @intCast(line), .code = code, .message = message });
     }
@@ -96,7 +96,7 @@ pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const
     const found = try fence.findAll(alloc, page);
     const fs = found.fences;
     const hid = try hidden.attach(alloc, file, fs, found.comments);
-    var refusals = Refusals{ .file = file, .list = try std.ArrayList(report.Refusal).initCapacity(alloc, 3 * fs.len) };
+    var refusals = Refusals{ .file = file, .list = try std.ArrayList(report.Refusal).initCapacity(alloc, 3 * fs.len + hid.refusals.len) };
     var blocks = try std.ArrayList(Block).initCapacity(alloc, fs.len);
     // For each fence: the block it is (code), or the block its output went to (output), or null.
     const owner = try alloc.alloc(?usize, fs.len);
@@ -159,7 +159,7 @@ pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const
         }
         if (n == 1) refusals.add(b.line, "fence-group-single", try std.fmt.allocPrint(alloc, "only this block has group={s}; blocks of one group share a directory, so a group of one is a misspelt name", .{g}));
     }
-    try refusals.list.appendSlice(alloc, hid.refusals);
+    refusals.list.appendSliceAssumeCapacity(hid.refusals);
     std.mem.sort(report.Refusal, refusals.list.items, {}, report.before);
     return .{ .blocks = blocks.items, .refusals = refusals.list.items };
 }

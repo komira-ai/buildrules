@@ -419,10 +419,10 @@ const Scan = struct {
     /// The lines of the open comment.
     comment_lines: std.ArrayList(Line) = .empty,
 
-    /// Ends the open comment: `close` is the line of its `-->`, null when it ends without one.
-    fn endComment(self: *Scan, close: ?usize) void {
+    /// Ends the open comment: `end` is the line of its `-->`, null when it ends without one.
+    fn endComment(self: *Scan, end: ?usize) void {
         const k = &self.comments.items[self.comments.items.len - 1];
-        k.close_line = close;
+        k.close_line = end;
         k.lines = self.comment_lines.items;
         self.comment_lines = .empty;
         self.leaf = .none;
