@@ -282,6 +282,10 @@ changes, so an edit of one page runs one block action again. `check_page_actions
 this directory (`BUCK`): `page_in_its_own_action_only_is_accepted`, `action_taking_two_pages_is_refused`, `page_in_no_action_is_refused`,
 `page_in_another_action_is_refused` and `action_taking_no_page_is_refused`; and `check_program`, the refusal of a tool or runner that is not
 one program, has `program_with_one_output_is_accepted`, `program_with_no_output_is_refused` and `program_with_two_outputs_is_refused`.
+The refusals of a call when its BUCK file is loaded are `check_bindings` and `check_page_targets` (checks.bzl), held the same way:
+`tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`, `two_runners_of_one_language_are_refused`,
+`pages_of_distinct_targets_are_accepted` and `pages_of_one_target_are_refused` (`docs/a-b.md` and `docs/a_b.md`, both
+`docs_blocks_docs_a_b`).
 
 ### proto_descriptors
 

@@ -22,7 +22,7 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
 """
 
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
-load(":checks.bzl", "check_dump", "check_program")
+load(":checks.bzl", "check_bindings", "check_dump", "check_page_targets", "check_program")
 
 # files: the repository paths of the files the target lists (its srcs), sorted. marker: the sha256 of the srcs, written only after the run
 # passed.
@@ -329,15 +329,8 @@ def docs_site(
     and `example_roots` the directories (relative to the package) of `[examples] roots`. `pages` are the Markdown files on disk, every
     `.md` file of the package by default.
     """
-    for n in tools:
-        if n in runners:
-            fail("docs_site {}: `{}` is bound as a tool and as a runner; a [[binding]] has one kind".format(name, n))
-    by_lang = {}
-    for n in sorted(runners.keys()):
-        r = runners[n]
-        if r.lang in by_lang:
-            fail("docs_site {}: the runners `{}` and `{}` both run `{}`; a language has one runner".format(name, by_lang[r.lang], n, r.lang))
-        by_lang[r.lang] = n
+    who = "docs_site " + name
+    check_bindings(who, tools.keys(), {n: runners[n].lang for n in runners})
     package = native.package_name()
     prefix = package + "/" if package else ""
     pages = native.glob(["**/*.md"]) if pages == None else pages
@@ -358,12 +351,10 @@ def docs_site(
     )
     doc_examples_check(name = name + "_examples", docs = manifest, files = example_files, examples = examples, exec_compatible_with = LINUX_X86_64, **extra)
     checks = [":" + name + "_manifest", ":" + name + "_links", ":" + name + "_examples"]
-    seen = {}
+    targets = {page: docs_page_target(name, page) for page in pages}
+    check_page_targets(who, targets)
     for page in sorted(pages):
-        target = docs_page_target(name, page)
-        if target in seen:
-            fail("docs_site {}: the pages {} and {} are both the target {}; rename one".format(name, seen[target], page, target))
-        seen[target] = page
+        target = targets[page]
         _docs_blocks(
             name = target,
             docs = manifest,
