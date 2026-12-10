@@ -114,19 +114,19 @@ pub fn check(o: *out.Out, pages: []const Page, files: []const []const u8) Alloca
                 const to = switch (try resolve(a, p.path, at.value)) {
                     .away => continue,
                     .above => {
-                        try o.add(.@"link-dead", p.path, tag.line, "<{s} {s}=\"{s}\"> climbs above the root of dist", .{ tag.name, at.name, at.value });
+                        try o.add(.@"link-dead", p.path, tag.line, std.fmt.allocPrint(o.alloc, "<{s} {s}=\"{s}\"> climbs above the root of dist", .{ tag.name, at.name, at.value }));
                         continue;
                     },
                     .file => |f| f,
                 };
                 if (!has(files, to.path)) {
-                    try o.add(.@"link-dead", p.path, tag.line, "<{s} {s}=\"{s}\"> names {f}, which dist does not hold", .{ tag.name, at.name, at.value, quote(to.path) });
+                    try o.add(.@"link-dead", p.path, tag.line, std.fmt.allocPrint(o.alloc, "<{s} {s}=\"{s}\"> names {f}, which dist does not hold", .{ tag.name, at.name, at.value, quote(to.path) }));
                     continue;
                 }
                 const k = indexOf(paths, to.path) orelse continue;
                 try e.append(a, k);
                 if (to.fragment.len == 0 or has(ids[k], to.fragment) or has(ids[k], try percentDecode(a, to.fragment))) continue;
-                try o.add(.@"anchor-dead", p.path, tag.line, "<{s} {s}=\"{s}\"> names #{s}, which {f} has no id for", .{ tag.name, at.name, at.value, to.fragment, quote(to.path) });
+                try o.add(.@"anchor-dead", p.path, tag.line, std.fmt.allocPrint(o.alloc, "<{s} {s}=\"{s}\"> names #{s}, which {f} has no id for", .{ tag.name, at.name, at.value, to.fragment, quote(to.path) }));
             }
         }
     }
@@ -159,13 +159,14 @@ fn orphans(o: *out.Out, pages: []const Page, paths: []const []const u8, edges: [
     seen[root] = true;
     while (queue.pop()) |k| {
         for (edges[k].items) |to| {
-            if (seen[to]) continue;
-            seen[to] = true;
+            const s = &seen[to];
+            if (s.*) continue;
+            s.* = true;
             try queue.append(o.alloc, to);
         }
     }
     for (pages, seen) |p, reached| {
-        if (!reached) try o.add(.orphan, p.path, 0, "no chain of links from index.html reaches the page {f}", .{quote(p.path)});
+        if (!reached) try o.add(.orphan, p.path, 0, std.fmt.allocPrint(o.alloc, "no chain of links from index.html reaches the page {f}", .{quote(p.path)}));
     }
 }
 
@@ -186,7 +187,7 @@ fn twins(o: *out.Out, pages: []const Page, files: []const []const u8) Allocator.
     for (pages) |p| {
         const want = try twinOf(a, p.path);
         if (!has(files, want)) {
-            try o.add(.twin, p.path, 0, "the page has no raw twin {f}", .{quote(want)});
+            try o.add(.twin, p.path, 0, std.fmt.allocPrint(o.alloc, "the page has no raw twin {f}", .{quote(want)}));
             continue;
         }
         var n: usize = 0;
@@ -202,21 +203,21 @@ fn twins(o: *out.Out, pages: []const Page, files: []const []const u8) Allocator.
             };
         }
         if (n != 1) {
-            try o.add(.twin, p.path, line, "the page has {d} links to a raw twin (<link rel=\"alternate\" type=\"text/markdown\">); it has one, to {f}", .{ n, quote(want) });
+            try o.add(.twin, p.path, line, std.fmt.allocPrint(o.alloc, "the page has {d} links to a raw twin (<link rel=\"alternate\" type=\"text/markdown\">); it has one, to {f}", .{ n, quote(want) }));
         } else if (!std.mem.eql(u8, named, want)) {
-            try o.add(.twin, p.path, line, "the page's link to its raw twin names {f}, not its raw twin {f}", .{ quote(named), quote(want) });
+            try o.add(.twin, p.path, line, std.fmt.allocPrint(o.alloc, "the page's link to its raw twin names {f}, not its raw twin {f}", .{ quote(named), quote(want) }));
         }
     }
     for (files) |f| {
         if (!isRawPage(f)) continue;
         if (std.mem.eql(u8, f, "index.md")) {
-            if (!has(files, "index.html")) try o.add(.twin, f, 0, "the raw page has no HTML page `index.html`", .{});
+            if (!has(files, "index.html")) try o.add(.twin, f, 0, std.fmt.allocPrint(o.alloc, "the raw page has no HTML page `index.html`", .{}));
             continue;
         }
         const stem = f[0 .. f.len - ".md".len];
         const dir_page = try std.mem.concat(a, u8, &.{ stem, "/index.html" });
         const file_page = try std.mem.concat(a, u8, &.{ stem, ".html" });
         if (has(files, dir_page) or has(files, file_page)) continue;
-        try o.add(.twin, f, 0, "the raw page has no HTML page, {f} or {f}", .{ quote(dir_page), quote(file_page) });
+        try o.add(.twin, f, 0, std.fmt.allocPrint(o.alloc, "the raw page has no HTML page, {f} or {f}", .{ quote(dir_page), quote(file_page) }));
     }
 }

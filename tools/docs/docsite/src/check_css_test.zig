@@ -71,6 +71,10 @@ test "a url() that leaves the site or holds an escape is refused; one on the sit
         "origin a.css:1: the url(//e) names another origin; the policy allows images and fonts from the site alone",
     });
     try expect(&one("a { background: url(\""), &.{});
+    // A url( at the very start of the sheet.
+    try expect(&one("url(//e)"), &.{
+        "origin a.css:1: the url(//e) names another origin; the policy allows images and fonts from the site alone",
+    });
 }
 
 test "a comment hides what is in it, to its end or to the end of the sheet; a string keeps a `/*`" {

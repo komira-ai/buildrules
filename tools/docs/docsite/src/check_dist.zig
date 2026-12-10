@@ -98,7 +98,7 @@ pub fn check(alloc: Allocator, given: []const File) Allocator.Error![]const Refu
     const d = Dist{ .files = files, .paths = paths };
 
     for (required) |r| {
-        if (!links.has(paths, r)) try o.add(.required, r, 0, "dist has no {s}, which every site holds", .{r});
+        if (!links.has(paths, r)) try o.add(.required, r, 0, std.fmt.allocPrint(o.alloc, "dist has no {s}, which every site holds", .{r}));
     }
     var pages: std.ArrayList(links.Page) = .empty;
     var sheets: std.ArrayList(css.Sheet) = .empty;
@@ -153,7 +153,7 @@ fn same(a: Refusal, b: Refusal) bool {
 }
 
 fn over(o: *out.Out, path: []const u8, bytes: usize, limit: usize, what: []const u8) Allocator.Error!void {
-    if (bytes > limit) try o.add(.budget, path, 0, "{s} of {d} bytes; the budget is {d}", .{ what, bytes, limit });
+    if (bytes > limit) try o.add(.budget, path, 0, std.fmt.allocPrint(o.alloc, "{s} of {d} bytes; the budget is {d}", .{ what, bytes, limit }));
 }
 
 const Kind = enum { page, sheet, script, other };
@@ -163,7 +163,7 @@ fn kind(o: *out.Out, path: []const u8) Allocator.Error!Kind {
     const ext = std.fs.path.extension(path);
     const html_file = std.mem.eql(u8, ext, ".html");
     if (std.mem.startsWith(u8, path, "examples/")) {
-        if (html_file) try o.add(.@"file-kind", path, 0, "an HTML file under examples/, which would be served as a page no check reads", .{});
+        if (html_file) try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "an HTML file under examples/, which would be served as a page no check reads", .{}));
         return .other;
     }
     if (html_file) return .page;
@@ -171,11 +171,11 @@ fn kind(o: *out.Out, path: []const u8) Allocator.Error!Kind {
     const script = std.mem.eql(u8, ext, ".js");
     if (sheet or script) {
         if (std.mem.startsWith(u8, path, "assets/")) return if (sheet) .sheet else .script;
-        try o.add(.@"file-kind", path, 0, "a {s} outside assets/", .{if (sheet) "style sheet" else "script"});
+        try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "a {s} outside assets/", .{if (sheet) "style sheet" else "script"}));
         return .other;
     }
     if (std.mem.eql(u8, ext, ".md") or std.mem.eql(u8, path, "llms.txt") or std.mem.eql(u8, path, "llms-full.txt")) return .other;
-    try o.add(.@"file-kind", path, 0, "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, llms.txt and llms-full.txt", .{});
+    try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, llms.txt and llms-full.txt", .{}));
     return .other;
 }
 
@@ -191,10 +191,10 @@ const Dist = struct {
     fn script(d: Dist, o: *out.Out, f: File) Allocator.Error!void {
         try over(o, f.path, f.bytes.len, budgets.script, "a script");
         for (try js.uses(o.alloc, f.bytes)) |u| {
-            try o.add(.@"script-api", f.path, u.line, "the script uses {s}, which the policy or the rule of no markup from a string refuses", .{u.what});
+            try o.add(.@"script-api", f.path, u.line, std.fmt.allocPrint(o.alloc, "the script uses {s}, which the policy or the rule of no markup from a string refuses", .{u.what}));
         }
         for (try js.imports(o.alloc, f.path, f.bytes)) |m| {
-            if (!links.has(d.paths, m)) try o.add(.@"link-dead", f.path, 0, "the script imports {f}, which dist does not hold", .{quote(m)});
+            if (!links.has(d.paths, m)) try o.add(.@"link-dead", f.path, 0, std.fmt.allocPrint(o.alloc, "the script imports {f}, which dist does not hold", .{quote(m)}));
         }
     }
 
@@ -202,7 +202,7 @@ const Dist = struct {
     fn page(d: Dist, o: *out.Out, f: File) Allocator.Error![]const html.Tag {
         const a = o.alloc;
         const s = try html.scan(a, f.bytes);
-        for (s.problems) |p| try o.add(.@"html-scan", f.path, p.line, "{s}", .{p.message});
+        for (s.problems) |p| try o.add(.@"html-scan", f.path, p.line, std.fmt.allocPrint(o.alloc, "{s}", .{p.message}));
         try over(o, f.path, f.bytes.len, budgets.page, "a page");
         var titles: usize = 0;
         var title_line: usize = 0;
@@ -212,22 +212,22 @@ const Dist = struct {
             if (std.mem.eql(u8, tag.name, "title")) {
                 titles += 1;
                 title_line = tag.line;
-                if (std.mem.trim(u8, tag.text, " \t\r\n\x0c").len == 0) try o.add(.title, f.path, tag.line, "an empty <title>", .{});
+                if (std.mem.trim(u8, tag.text, " \t\r\n\x0c").len == 0) try o.add(.title, f.path, tag.line, std.fmt.allocPrint(o.alloc, "an empty <title>", .{}));
             }
-            if (std.mem.eql(u8, tag.name, "style")) try o.add(.@"style-inline", f.path, tag.line, "a <style> element", .{});
+            if (std.mem.eql(u8, tag.name, "style")) try o.add(.@"style-inline", f.path, tag.line, std.fmt.allocPrint(o.alloc, "a <style> element", .{}));
             if (std.mem.eql(u8, tag.name, "script")) try scriptTag(o, f.path, tag, &loaded);
             if (csp.governs(tag)) |g| {
-                if (!csp.allowsSelf(g.sources)) try o.add(.csp, f.path, tag.line, "a <{s}>, governed by {s} {s}, which does not allow the site itself", .{ tag.name, g.directive, g.sources });
+                if (!csp.allowsSelf(g.sources)) try o.add(.csp, f.path, tag.line, std.fmt.allocPrint(o.alloc, "a <{s}>, governed by {s} {s}, which does not allow the site itself", .{ tag.name, g.directive, g.sources }));
             }
             if (std.mem.eql(u8, tag.name, "link") and csp.hasWord(html.attr(tag, "rel") orelse "", "stylesheet")) {
                 if (html.attr(tag, "href")) |href| sheets += d.sizeOf(try links.resolve(a, f.path, href));
             }
             for (tag.attrs) |at| try attribute(o, f.path, tag, at);
         }
-        if (titles != 1) try o.add(.title, f.path, title_line, "{d} <title> elements; a page has one", .{titles});
-        if (sheets > budgets.page_sheets) try o.add(.budget, f.path, 0, "the page links {d} bytes of style sheets; the budget is {d}", .{ sheets, budgets.page_sheets });
+        if (titles != 1) try o.add(.title, f.path, title_line, std.fmt.allocPrint(o.alloc, "{d} <title> elements; a page has one", .{titles}));
+        if (sheets > budgets.page_sheets) try o.add(.budget, f.path, 0, std.fmt.allocPrint(o.alloc, "the page links {d} bytes of style sheets; the budget is {d}", .{ sheets, budgets.page_sheets }));
         const scripts = try d.scriptBytes(a, f.path, loaded.items);
-        if (scripts > budgets.page_scripts) try o.add(.budget, f.path, 0, "the page loads {d} bytes of scripts; the budget is {d}", .{ scripts, budgets.page_scripts });
+        if (scripts > budgets.page_scripts) try o.add(.budget, f.path, 0, std.fmt.allocPrint(o.alloc, "the page loads {d} bytes of scripts; the budget is {d}", .{ scripts, budgets.page_scripts }));
         return s.tags;
     }
 
@@ -268,23 +268,23 @@ fn contains(list: []const []const u8, s: []const u8) bool {
 }
 
 fn scriptTag(o: *out.Out, path: []const u8, tag: html.Tag, loaded: *std.ArrayList([]const u8)) Allocator.Error!void {
-    if (tag.text.len > 0) return o.add(.@"script-inline", path, tag.line, "an inline <script>: the policy runs no script written into a page", .{});
+    if (tag.text.len > 0) return o.add(.@"script-inline", path, tag.line, std.fmt.allocPrint(o.alloc, "an inline <script>: the policy runs no script written into a page", .{}));
     var srcs: usize = 0;
     for (tag.attrs) |at| srcs += @intFromBool(std.mem.eql(u8, at.name, "src"));
     const src = html.attr(tag, "src") orelse "";
     if (srcs != 1 or !std.mem.startsWith(u8, src, "/assets/")) {
-        return o.add(.@"script-inline", path, tag.line, "a <script> without one src under /assets/", .{});
+        return o.add(.@"script-inline", path, tag.line, std.fmt.allocPrint(o.alloc, "a <script> without one src under /assets/", .{}));
     }
     try loaded.append(o.alloc, src);
 }
 
 fn attribute(o: *out.Out, path: []const u8, tag: html.Tag, at: html.Attr) Allocator.Error!void {
-    if (std.mem.eql(u8, at.name, "style")) try o.add(.@"style-inline", path, tag.line, "a style attribute on <{s}>", .{tag.name});
-    if (at.name.len > 2 and std.mem.startsWith(u8, at.name, "on")) try o.add(.@"handler-attr", path, tag.line, "an event-handler attribute {s} on <{s}>", .{ at.name, tag.name });
+    if (std.mem.eql(u8, at.name, "style")) try o.add(.@"style-inline", path, tag.line, std.fmt.allocPrint(o.alloc, "a style attribute on <{s}>", .{tag.name}));
+    if (at.name.len > 2 and std.mem.startsWith(u8, at.name, "on")) try o.add(.@"handler-attr", path, tag.line, std.fmt.allocPrint(o.alloc, "an event-handler attribute {s} on <{s}>", .{ at.name, tag.name }));
     if (!html.isUrlAttr(at.name)) return;
     if (try html.isScriptUrl(o.alloc, at.value)) {
-        try o.add(.@"url-scheme", path, tag.line, "{s}={f} on <{s}> runs script or holds a document, or cannot be decoded", .{ at.name, quote(at.value), tag.name });
+        try o.add(.@"url-scheme", path, tag.line, std.fmt.allocPrint(o.alloc, "{s}={f} on <{s}> runs script or holds a document, or cannot be decoded", .{ at.name, quote(at.value), tag.name }));
     } else if (!std.mem.eql(u8, tag.name, "a") and try html.isExternalUrl(o.alloc, at.value)) {
-        try o.add(.origin, path, tag.line, "{s}={f} on <{s}> names another origin; only a link may leave the site", .{ at.name, quote(at.value), tag.name });
+        try o.add(.origin, path, tag.line, std.fmt.allocPrint(o.alloc, "{s}={f} on <{s}> names another origin; only a link may leave the site", .{ at.name, quote(at.value), tag.name }));
     }
 }

@@ -8,8 +8,8 @@ test "add keeps the code, the file and the line, and formats the message" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var o: out.Out = .{ .alloc = arena.allocator() };
-    try o.add(.orphan, "a.html", 0, "no link reaches {s}", .{"`a.html`"});
-    try o.add(.budget, "m.js", 7, "{d} bytes", .{65537});
+    try o.add(.orphan, "a.html", 0, std.fmt.allocPrint(o.alloc, "no link reaches {s}", .{"`a.html`"}));
+    try o.add(.budget, "m.js", 7, std.fmt.allocPrint(o.alloc, "{d} bytes", .{65537}));
     try t.expectEqual(@as(usize, 2), o.list.items.len);
     try t.expectEqual(out.Code.orphan, o.list.items[0].code);
     try t.expectEqualStrings("a.html", o.list.items[0].file);
@@ -28,7 +28,7 @@ test "add on every allocation failing is error.OutOfMemory" {
         betweenRuns();
         var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
         var o: out.Out = .{ .alloc = failing.allocator() };
-        if (o.add(.title, "p.html", 2, "{s}", .{"x"})) |_| {
+        if (o.add(.title, "p.html", 2, std.fmt.allocPrint(o.alloc, "{s}", .{"x"}))) |_| {
             try t.expect(!failing.has_induced_failure);
             return;
         } else |err| try t.expectEqual(error.OutOfMemory, err);

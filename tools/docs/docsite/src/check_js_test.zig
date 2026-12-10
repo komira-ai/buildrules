@@ -64,6 +64,7 @@ test "the modules a script imports, from its directory, `.` and `..` taken out" 
         \\import(i)
         \\reimport './no.js'
         \\from
+        \\from 'unclosed
     ;
     const got = try js.imports(a, "assets/abc/menu.js", text);
     const want = [_][]const u8{ "assets/abc/a.js", "assets/b.js", "assets/abc/c/d.js", "assets/abc/e.js", "assets/abc/f.js" };
@@ -88,7 +89,10 @@ test "join" {
 }
 
 test "every allocation failing is OutOfMemory" {
-    const text = "import './a.js'; import '../b.js'; fetch(x); import('./c.js')";
+    for ([_][]const u8{ "import './a.js'; import '../b.js'; fetch(x); import('./c.js')", "import('./c.js')" }) |text| try everyAllocationFails(text);
+}
+
+fn everyAllocationFails(text: []const u8) !void {
     var n: usize = 0;
     while (true) : (n += 1) {
         var arena = std.heap.ArenaAllocator.init(t.allocator);

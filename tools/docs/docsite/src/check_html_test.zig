@@ -249,7 +249,7 @@ test "isUrlAttr and attr" {
 }
 
 test "every allocation of decode and of reading a URL failing is OutOfMemory" {
-    for ([_][]const u8{ "&#106;a&amp;b", "&nbsp;", " java\tscript:x" }) |raw| {
+    for ([_][]const u8{ "&#106;a&amp;b", "&nbsp;", " java\tscript:x", "x&", "&amp;" }) |raw| {
         var n: usize = 0;
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);

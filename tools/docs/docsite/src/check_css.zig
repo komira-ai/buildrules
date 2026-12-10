@@ -102,7 +102,7 @@ fn lineOf(text: []const u8, offset: usize) usize {
 fn imports(o: *out.Out, path: []const u8, clean: []const u8) Allocator.Error!void {
     var i: usize = 0;
     while (indexOfIgnoreCase(clean, i, "@import")) |at| : (i = at + 1) {
-        try o.add(.@"css-import", path, lineOf(clean, at), "an `@import`, which loads a style sheet no page names and no budget counts", .{});
+        try o.add(.@"css-import", path, lineOf(clean, at), std.fmt.allocPrint(o.alloc, "an `@import`, which loads a style sheet no page names and no budget counts", .{}));
     }
 }
 
@@ -112,9 +112,9 @@ fn urls(o: *out.Out, path: []const u8, clean: []const u8) Allocator.Error!void {
         if (at > 0 and (std.ascii.isAlphanumeric(clean[at - 1]) or clean[at - 1] == '-' or clean[at - 1] == '_')) continue;
         const arg = urlArgument(clean[at + "url(".len ..]);
         if (std.mem.indexOfScalar(u8, arg, '\\') != null) {
-            try o.add(.origin, path, lineOf(clean, at), "the url({s}) holds a `\\` escape, which a browser decodes before it reads the URL", .{arg});
+            try o.add(.origin, path, lineOf(clean, at), std.fmt.allocPrint(o.alloc, "the url({s}) holds a `\\` escape, which a browser decodes before it reads the URL", .{arg}));
         } else if (html.isExternal(arg)) {
-            try o.add(.origin, path, lineOf(clean, at), "the url({s}) names another origin; the policy allows images and fonts from the site alone", .{arg});
+            try o.add(.origin, path, lineOf(clean, at), std.fmt.allocPrint(o.alloc, "the url({s}) names another origin; the policy allows images and fonts from the site alone", .{arg}));
         }
     }
 }
@@ -314,10 +314,11 @@ const Colours = struct {
         const fg = try c.known(o, r, fg_text) orelse return;
         const bg = try c.known(o, r, bg_text) orelse return;
         const k = ratio(fg, bg);
-        if (k >= min_ratio) return;
-        try o.add(.contrast, r.path, r.line, "in the {s} scheme the text of {f}, {s} ({f}), on {s} ({f}) is {d:.2}:1; text needs at least 4.5:1", .{
-            @tagName(c.scheme), quote(r.selector), fg_text, Hex{ .c = fg }, bg_text, Hex{ .c = bg }, k,
-        });
+        const fg_hex = hexText(fg);
+        const bg_hex = hexText(bg);
+        if (k < min_ratio) try o.add(.contrast, r.path, r.line, std.fmt.allocPrint(o.alloc, "in the {s} scheme the text of {f}, {s} ({s}), on {s} ({s}) is {d:.2}:1; text needs at least 4.5:1", .{
+            @tagName(c.scheme), quote(r.selector), fg_text, &fg_hex, bg_text, &bg_hex, k,
+        }));
     }
 
     /// The colour `text` gives, or null when it gives none read here; a `var()` of no property is refused.
@@ -326,19 +327,18 @@ const Colours = struct {
             .colour => |rgb| return rgb,
             .unknown => return null,
             .undeclared => |name| {
-                try o.add(.contrast, r.path, r.line, "the colour {s} of {f} names {s}, which no :root declares, so its contrast cannot be known", .{
+                try o.add(.contrast, r.path, r.line, std.fmt.allocPrint(o.alloc, "the colour {s} of {f} names {s}, which no :root declares, so its contrast cannot be known", .{
                     text, quote(r.selector), name,
-                });
+                }));
                 return null;
             },
         }
     }
 };
 
-const Hex = struct {
-    c: Rgb,
-
-    pub fn format(h: Hex, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        try w.print("#{x:0>2}{x:0>2}{x:0>2}", .{ h.c.r, h.c.g, h.c.b });
-    }
-};
+/// `c` as `#rrggbb`, in lower case.
+fn hexText(c: Rgb) [7]u8 {
+    var b: [7]u8 = undefined;
+    _ = std.fmt.bufPrint(&b, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch unreachable;
+    return b;
+}

@@ -303,7 +303,7 @@ test "each budget at its edge: a file one byte over, and what one page loads" {
         .{ .path = "assets/h/b.css", .bytes = try fill(a, "/* ", cd.budgets.page_sheets - cd.budgets.sheet) },
         .{ .path = "assets/h/m.js", .bytes = try fill(a, "import './n.js';\n//", cd.budgets.script + 1) },
         .{ .path = "assets/h/n.js", .bytes = try fill(a, "import './m.js'; import './o.js';\n//", 40000) },
-        .{ .path = "assets/h/o.js", .bytes = try fill(a, "//", 30000) },
+        .{ .path = "assets/h/o.js", .bytes = try fill(a, "import './p1.js'; import './p2.js'; import './p3.js'; import './p4.js'; import './p5.js'; import './p6.js'; import './p7.js'; import './p8.js'; import './p9.js';\n//", 30000) },
     };
     try expectCodes(&files, &.{.budget}, &.{
         "budget assets/h/a.css:0: a style sheet of 24577 bytes; the budget is 24576",
