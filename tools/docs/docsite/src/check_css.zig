@@ -318,7 +318,8 @@ const Colours = struct {
         const k = ratio(fg, bg);
         const fg_hex = hexText(fg);
         const bg_hex = hexText(bg);
-        if (std.math.order(k, min_ratio) == .lt) try o.add(.contrast, r.path, r.line, std.fmt.allocPrint(o.alloc, "in the {s} scheme the text of {f}, {s} ({s}), on {s} ({s}) is {d:.2}:1; text needs at least 4.5:1", .{
+        // A ratio is positive and finite, and two such floats order as their bits do: the test is one integer comparison.
+        if (@as(u64, @bitCast(k)) < @as(u64, @bitCast(@as(f64, min_ratio)))) try o.add(.contrast, r.path, r.line, std.fmt.allocPrint(o.alloc, "in the {s} scheme the text of {f}, {s} ({s}), on {s} ({s}) is {d:.2}:1; text needs at least 4.5:1", .{
             c.name, quote(r.selector), fg_text, &fg_hex, bg_text, &bg_hex, k,
         }));
     }
