@@ -1,0 +1,31 @@
+# tools/testkit: what the tests of several packages share (README.md).
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+zig_test(
+    name = "outside_scratch_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "outside_scratch_test.zig",
+    imports = ["outside_scratch.zig"],
+    zig = _ZIG,
+)
+
+# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to.
+zig_coverage(
+    test_targets = [":outside_scratch_unit"],
+    expect = ["tools/testkit/outside_scratch.zig"],
+)
+
+# The scratch directory, outside the checkout, of a test that makes a file name that is not UTF-8 (outside_scratch.zig).
+zig_module(
+    name = "outside_scratch",
+    src = "outside_scratch.zig",
+    unit_tests = [":outside_scratch_unit"],
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

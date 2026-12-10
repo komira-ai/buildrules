@@ -27,6 +27,8 @@ engine_module(
     ],
     # The program isolation_test.zig runs inside the sandbox, at BUILDRULES_TEST_WORK/escape.
     data = {"escape": ":escape"},
+    # The scratch directory, outside the checkout, of the outputs case with a link loop (tools/testkit/README.md).
+    test_deps = ["//tools/testkit:outside_scratch"],
 )
 
 # escape (fixture/escape.zig): a fixture of the isolation tests, built static so the sandbox needs nothing but it. It decides nothing (the
