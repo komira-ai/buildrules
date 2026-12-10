@@ -1,0 +1,40 @@
+# The targets a run of the public CI builds and tests (ci/pr_targets.bzl): stdout carries one label per line and nothing else, the log
+# (stderr) one line that says why. .github/workflows/ci.yml runs it after it writes the files of the change, and builds what it prints:
+#
+#   git diff --no-renames --name-only HEAD^1 HEAD > changed.txt
+#   buck2 bxl //ci:pr_targets.bxl:targets @ci/pr_targets.args @changed.txt --event "$GITHUB_EVENT_NAME" > targets.txt
+#
+# A BXL script reads no file, so the paths come in as arguments: Buck2's client expands `@file` (one argument per line), and
+# ci/pr_targets.args holds the lines `--` and `--changed`. The event comes last, so an empty changed.txt is an empty list.
+#
+# The cases (ci/pr_targets_cases.bzl) run in `buck2 bxl //ci:completeness.bxl:check`; alone:
+#
+#   buck2 bxl //ci:pr_targets.bxl:check
+
+load("@buildrules//ci:pr_targets.bzl", "pr_targets")
+load("@buildrules//ci:pr_targets_cases.bzl", "pr_targets_problems")
+
+def _targets(ctx):
+    answer = pr_targets(ctx, ctx.cli_args.event, [c for c in ctx.cli_args.changed if c])
+    print("pr_targets: " + answer.why)
+    for label in answer.labels:
+        ctx.output.print(label)
+
+targets = bxl_main(
+    impl = _targets,
+    cli_args = {
+        "changed": cli_args.list(cli_args.string(), default = []),
+        "event": cli_args.string(default = ""),
+    },
+)
+
+def _check(ctx):
+    problems = pr_targets_problems(ctx)
+    if problems:
+        fail("ci/pr_targets: {} problem(s):\n  ".format(len(problems)) + "\n  ".join(problems))
+    ctx.output.print("ok: the targets of a pull request are those its change can affect, and every other run, and every change that cannot be mapped, builds //ci:all")
+
+check = bxl_main(
+    impl = _check,
+    cli_args = {},
+)

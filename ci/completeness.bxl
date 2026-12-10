@@ -6,7 +6,8 @@
 # tests, so a test is in the closure of what it gates), when its rule only describes a configuration, or when ci/all.bzl lists it under
 # EXCLUDED with a reason. Anything else is an uncovered target: this fails and names it. It also fails when an exclusion matches nothing, or
 # when //ci:all builds a target that is excluded (the exclusion would be a lie). It also holds the known defect of ci/negative red (ci/negative.bzl).
-# It also runs the selector's cases over the real graph of its fixture (ci/affected.bzl).
+# It also runs the selector's cases over the real graph of its fixture (ci/affected.bzl), and the cases of the targets a pull request builds over the
+# real graph of the tree (ci/pr_targets_cases.bzl).
 # It also holds that every library rule has a `[graph]` sub-target made by one `graph_index` action that names its inputs by flags, and builds the comparison of
 # the BXL fallback's outputs with the sub-target's for a few libraries (ci/graph.bzl).
 # It also fails for a package that neither the scrub nor the no-shell lint (//ci:no_shell) is given, unless NO_SHELL_EXCLUDED (ci/no_shell.bzl) lists it with a reason.
@@ -17,6 +18,7 @@ load("@buildrules//ci:graph.bzl", "fallback_same", "graph_problems")
 load("@buildrules//ci:negative.bzl", "negative_problems")
 load("@buildrules//ci:negative.bzl", "farm_only_note")
 load("@buildrules//ci:no_shell.bzl", "NO_SHELL_EXCLUDED")
+load("@buildrules//ci:pr_targets_cases.bzl", "pr_targets_problems")
 
 def _targets(q, expr):
     return [str(t.label) for t in q.eval(expr)]
@@ -77,6 +79,9 @@ def _impl(ctx):
     # The selector's cases over the real graph of ci/affected_fixture (ci/affected.bzl).
     affected = affected_problems(ctx)
 
+    # The targets a run of the public CI builds: a pull request's change, and every other run (ci/pr_targets_cases.bzl).
+    pr = pr_targets_problems(ctx)
+
     # The `[graph]` sub-target of every library rule (ci/graph.bzl).
     graph = graph_problems(ctx)
     fallback, same = fallback_same(ctx)
@@ -91,6 +96,8 @@ def _impl(ctx):
             report.append("ci/negative: {} problem(s) with the known defect (ci/negative.bzl):\n  ".format(len(negative)) + "\n  ".join(negative))
     if affected:
         report.append("ci/affected: {} problem(s) with the selector's cases over its fixture (ci/affected.bzl):\n  ".format(len(affected)) + "\n  ".join(affected))
+    if pr:
+        report.append("ci/pr_targets: {} problem(s) with the targets a run of the public CI builds (ci/pr_targets_cases.bzl):\n  ".format(len(pr)) + "\n  ".join(pr))
     if graph:
         report.append("ci/graph: {} problem(s) with the [graph] of the library rules (ci/graph.bzl):\n  ".format(len(graph)) + "\n  ".join(graph))
     if report:
@@ -99,7 +106,7 @@ def _impl(ctx):
     # Built after the checks above hold: a byte that differs fails the command, and `check same` names the file and the byte.
     for out in same:
         ctx.output.ensure(out)
-    ctx.output.print("ok: every target of the tree is built by //ci:all or //ci:mojo, or excluded with a reason ({} exclusions); the known defects of ci/negative are red and the Mojo gate holds; the selector's cases over its fixture hold; every library rule has its [graph] and the fallback agrees with it on {} libraries{}".format(len(EXCLUDED), len(same) // 2, farm_only_note()))
+    ctx.output.print("ok: every target of the tree is built by //ci:all or //ci:mojo, or excluded with a reason ({} exclusions); the known defects of ci/negative are red and the Mojo gate holds; the selector's cases over its fixture hold; a pull request builds the targets its change can affect, and every other run //ci:all; every library rule has its [graph] and the fallback agrees with it on {} libraries{}".format(len(EXCLUDED), len(same) // 2, farm_only_note()))
 
 check = bxl_main(
     impl = _impl,
