@@ -1,5 +1,6 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("//rules:isa.bzl", "ISA_LEVELS", "exec_levels")
+load("//rules/mojo:setting.bzl", "HOSTS", "RUNS_ON", "value_name")
 load("//rules/mojo:version_names.bzl", "MOJO_VERSIONS", "mojo_vname")
 load("//rules/rust:pins.bzl", "RUST_VERSIONS", "vname")
 
@@ -175,6 +176,51 @@ constraint_setting(name = "mojo_version", visibility = ["PUBLIC"])
         ),
     ]
     for v in MOJO_VERSIONS
+]
+
+# ---- Where a Mojo program runs (rules/mojo/setting.bzl) ------------------------------------------------
+# The per-build override of the build setting of a package's programs and tests: a `bin` or `test` unit built for a platform with `runs_on_<place>` is given
+# `--runs-on <place>`, one with `host_<host>` is given `--host <host>`, and `mopm unit build` merges them over the setting of the unit's profile. No value = no flag
+# (today's action keys). `buck2 build --target-platforms buildrules//platforms:linux_x86_64_runs_on_aws_lambda //pkg:bin_app` builds the program for AWS Lambda;
+# `runs_on_machine` needs a host as well, and `host_<host>` alone keeps the place the package's mopm.toml says.
+constraint_setting(name = "runs_on", visibility = ["PUBLIC"])
+
+constraint_setting(name = "host", visibility = ["PUBLIC"])
+
+[
+    [
+        constraint_value(name = "runs_on_" + value_name(v), constraint_setting = ":runs_on", visibility = ["PUBLIC"]),
+        config_setting(name = "runs_on_is_" + value_name(v), constraint_values = [":runs_on_" + value_name(v)], visibility = ["PUBLIC"]),
+    ]
+    for v in RUNS_ON
+]
+
+[
+    [
+        constraint_value(name = "host_" + h, constraint_setting = ":host", visibility = ["PUBLIC"]),
+        config_setting(name = "host_is_" + h, constraint_values = [":host_" + h], visibility = ["PUBLIC"]),
+        platform(
+            name = "linux_x86_64_host_" + h,
+            constraint_values = [":linux", ":x86_64", ":host_" + h],
+            visibility = ["PUBLIC"],
+        ),
+        platform(
+            name = "linux_x86_64_runs_on_machine_host_" + h,
+            constraint_values = [":linux", ":x86_64", ":runs_on_machine", ":host_" + h],
+            visibility = ["PUBLIC"],
+        ),
+    ]
+    for h in HOSTS
+]
+
+[
+    platform(
+        name = "linux_x86_64_runs_on_" + value_name(v),
+        constraint_values = [":linux", ":x86_64", ":runs_on_" + value_name(v)],
+        visibility = ["PUBLIC"],
+    )
+    for v in RUNS_ON
+    if v != "machine"
 ]
 
 scrub_files()

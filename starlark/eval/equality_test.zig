@@ -292,9 +292,9 @@ test "keyEql, which a dict calls only for keys of equal hashes, tells apart keys
     const one = V.of(1);
     const pair = [_]V{ one, .{ .string = "a" } };
     const other_pair = [_]V{ one, .{ .string = "b" } };
-    const s: value.Struct = .{ .names = &.{"a"}, .values = &.{one} };
-    const renamed: value.Struct = .{ .names = &.{"b"}, .values = &.{one} };
-    const longer: value.Struct = .{ .names = &.{ "a", "b" }, .values = &.{ one, one } };
+    var s: value.Struct = .{ .names = &.{"a"}, .values = &.{one} };
+    var renamed: value.Struct = .{ .names = &.{"b"}, .values = &.{one} };
+    var longer: value.Struct = .{ .names = &.{ "a", "b" }, .values = &.{ one, one } };
     const t = @import("std").testing;
     try t.expect(value.keyEql(.{ .tuple = &pair }, .{ .tuple = &pair }));
     try t.expect(!value.keyEql(.{ .tuple = &pair }, .{ .tuple = &other_pair }));

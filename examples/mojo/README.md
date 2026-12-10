@@ -27,6 +27,7 @@
     installed/             a package whose tests run in the installed layout (`test_layout = "installed"`; docs/contract.md, section 12.9): each test from a fresh root, its binary at `<root>/bin/<exe>`, its data under `<root>/share`, `<root>` as the working directory, and a private `TMPDIR`, `TEST_TMPDIR` and `HOME`; the library finds its own files from `/proc/self/exe`; in `:ci` and `:coverage`, with branch records like any package (its instrumented binary is run from the installed tree too) and a `coverage_floor.txt` of `lines` and `branches`
     reexport/              a package whose `__init__.mojo` only re-exports (a docstring and `from .ops import ...`): the Mojo coverage report omits it and `:coverage` lists it `0/0`, and so it does `aliases.mojo`, a file of `comptime` aliases only; `ops.mojo` has two decisions (an `if` and a `for`, 4 of 4 branch arms), so its `coverage_floor.txt` has a `branches` figure
     branch_shapes/         three valid constructs the branch classifier once refused (a Bool converted to an Int, a per-lane `if` in an unrolled `comptime for` in two widths, an `and` of target queries), one test each; every line and branch arm is covered, so its `coverage_floor.txt` is `lines 100.00` and `branches 100.00` (rules/coverage/branch/README.md, "Bool to Int", "Unrolled loops", "Folded conditions")
+    build_setting/         a package that says where its programs run (`[build] runs-on = "machine"`, `host = "owned"`, mopm 0.0.159; docs/contract.md, section 12.14): its unit graph is format 7 and the profile of its program and its test says the setting, which `mopm unit build` writes as `-D MOPM_RUNS_ON` and `-D MOPM_HOST` (the test asserts the place is defined, and a host exactly on a machine); a target platform with `runs_on_<place>` or `host_<host>` gives the program and the test `--runs-on`, `--host`, each a configured target with its own output (ci/build_setting.bzl; `//ci:build_setting_programs` builds and runs the program here and for two places, each held to its line)
     partial/               a package whose test runs one arm of a function (60.00% of its lines, one of the two arms of its `if`: 50.00% of its branches), with a `coverage_floor.txt` of exactly that: its `:coverage_floor` is green
     uncompiled/            a library with a function no test calls (`never_called`) and a source marked `@generated` that nothing imports: `:coverage` counts the function's lines and decision words as found and not hit (`rules/coverage/tools/mojo_src.zig`) and leaves the generated source out; no floor file
     uncompiled_gate/       a library whose `entry` calls an inlined function and has a `comptime if False` arm that is the only use of another: `:coverage` leaves the gated function out and lists it (`:coverage[excluded_uncompiled]`), counts the inlined function nobody calls and the function nobody uses, and keeps the compiler's record of the inlined one a test reaches (`uncompiled_gate_test.zig`)
@@ -42,6 +43,17 @@
     buildrules mojo sync               # after a change to a mopm.toml, mopm.lock, mopm-toolchain.toml or any source
     buck2 build //examples/mojo/ws:ci //examples/mojo/ws:coverage
     buildrules mojo check              # offline
+
+`build_setting/`'s library has one function, `place_line`, the line its program `where` prints for the place and host its compile was given
+(`tests/test_build_setting.mojo` holds these two lines):
+
+    from build_setting import place_line
+
+    place_line("machine", "owned")    # "runs-on machine, host owned": the package's own setting
+    place_line("aws-lambda", "")      # "runs-on aws-lambda": a place that is not a machine has no host
+
+`//ci:build_setting_programs` (ci/build_setting.bzl) runs `where` as the target platform builds it and as it is built for AWS Lambda and for Cloud Run, and
+holds each to its line (`runs-on machine, host owned`, `runs-on aws-lambda`, `runs-on cloud-run`).
 
 On a machine that may not run a built binary, `mojo_sync` (rules/mojo/sync.bzl, docs/contract.md section 12.10) is the same sync as a farm action. `sibfake/chain/a` and `sibfake/diamond/top` carry it:
 `buck2 build //examples/mojo/sibfake/chain/a:sync_check` is red unless the committed `buildrules.mojo.lock.bzl` and `buildrules.mojo.bzl` are what a sync writes now, and

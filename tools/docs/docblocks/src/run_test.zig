@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The tests of run.zig: a page's blocks against `Spawner`, a stand-in for the runner contract that gives each spawn a scripted result
+//! and keeps what it was asked to run, so every row and every path of run.zig is driven here with no process started. The files run.zig
+//! writes are real, in a scratch directory of the test. os_test.zig runs the same with the kernel and the fixture runner.
+
+const std = @import("std");
+const run = @import("run.zig");
+const results = @import("results.zig");
+const sandbox = @import("sandbox.zig");
+const t = std.testing;
+
+const table = [_]run.Runner{
+    .{ .lang = "fixture", .run = &.{"/r/fixture"}, .check = &.{ "/r/fixture", "--check" } },
+    .{ .lang = "shell", .run = &.{"/r/shell"} },
+    .{ .lang = "text" },
+};
+
+/// A spawn as the spawner saw it, its paths relative to the work directory.
+const Spawned = struct { argv: []const []const u8, dir: []const u8 };
+
+const Spawner = struct {
+    a: std.mem.Allocator,
+    work: std.fs.Dir,
+    work_path: []const u8,
+    /// The result of each spawn in turn; past the end, `ran` with exit 0 and no output.
+    script: []const sandbox.Result = &.{},
+    /// Done to the work directory before the spawn of that number (from 0) gives its result.
+    hook: ?struct { at: usize, f: *const fn (std.fs.Dir) anyerror!void } = null,
+    spawned: std.ArrayList(Spawned) = .empty,
+
+    fn rel(s: *Spawner, p: []const u8) []const u8 {
+        if (std.mem.startsWith(u8, p, s.work_path)) return p[s.work_path.len + 1 ..];
+        return p;
+    }
+
+    fn spawn(ctx: ?*anyopaque, alloc: std.mem.Allocator, spec: sandbox.Spec) std.mem.Allocator.Error!sandbox.Result {
+        const s: *Spawner = @ptrCast(@alignCast(ctx.?));
+        // With the allocator of the run, so that a failed allocation is a failed spawn there.
+        const argv = try alloc.alloc([]const u8, spec.argv.len);
+        for (spec.argv, argv) |x, *y| y.* = s.rel(x);
+        std.debug.assert(spec.timeout_secs == 7);
+        std.debug.assert(std.mem.eql(u8, s.rel(spec.path), "bin"));
+        const n = s.spawned.items.len;
+        try s.spawned.append(s.a, .{ .argv = argv, .dir = s.rel(spec.dir) });
+        if (s.hook) |h| {
+            if (h.at == n) h.f(s.work) catch @panic("the hook failed");
+        }
+        if (n < s.script.len) return s.script[n];
+        return .{ .class = .ran, .exit = 0 };
+    }
+
+    fn of(s: *Spawner) run.Spawner {
+        return .{ .ctx = s, .spawn = spawn };
+    }
+};
+
+const Ran = struct {
+    arena: std.heap.ArenaAllocator,
+    tmp: std.testing.TmpDir,
+    spawner: Spawner,
+    outcome: run.Outcome,
+
+    fn deinit(r: *Ran) void {
+        r.tmp.cleanup();
+        r.arena.deinit();
+    }
+
+    fn report(r: *const Ran) results.Report {
+        return r.outcome.report;
+    }
+
+    fn file(r: *Ran, path: []const u8) ![]const u8 {
+        return r.tmp.dir.readFileAlloc(r.arena.allocator(), path, 1 << 20);
+    }
+};
+
+const Options = struct {
+    script: []const sandbox.Result = &.{},
+    require: bool = false,
+    hook: @FieldType(Spawner, "hook") = null,
+    /// Made in the work directory before the run.
+    before: []const []const u8 = &.{},
+};
+
+/// Runs `page` (named `docs/p.md`) in a fresh work directory with the spawner of `o`. The caller deinits the result.
+fn runPage(page: []const u8, o: Options) !*Ran {
+    const r = try t.allocator.create(Ran);
+    r.arena = std.heap.ArenaAllocator.init(t.allocator);
+    r.tmp = t.tmpDir(.{});
+    const a = r.arena.allocator();
+    for (o.before) |d| try r.tmp.dir.makePath(d);
+    const work_path = try r.tmp.dir.realpathAlloc(a, ".");
+    r.spawner = .{ .a = a, .work = r.tmp.dir, .work_path = work_path, .script = o.script, .hook = o.hook };
+    r.outcome = try run.run(a, r.spawner.of(), .{
+        .page = "docs/p.md",
+        .text = page,
+        .table = &table,
+        .timeout_secs = 7,
+        .require = o.require,
+        .work = r.tmp.dir,
+        .work_path = work_path,
+    });
+    return r;
+}
+
+fn done(r: *Ran) void {
+    r.deinit();
+    t.allocator.destroy(r);
+}
+
+fn expectRow(want: results.Row, got: results.Row) !void {
+    try t.expectEqual(want.line, got.line);
+    try t.expectEqualStrings(want.lang, got.lang);
+    try t.expectEqual(want.class, got.class);
+    try t.expectEqual(want.exit, got.exit);
+    try t.expectEqual(want.signal, got.signal);
+    try t.expectEqual(want.no_run, got.no_run);
+    for ([_][2]?[]const u8{ .{ want.file, got.file }, .{ want.reason, got.reason }, .{ want.diff, got.diff } }) |pair| {
+        if (pair[0]) |w| try t.expectEqualStrings(w, pair[1].?) else try t.expect(pair[1] == null);
+    }
+}
+
+fn expectSpawned(r: *const Ran, want: []const Spawned) !void {
+    try t.expectEqual(want.len, r.spawner.spawned.items.len);
+    for (want, r.spawner.spawned.items) |w, g| {
+        try t.expectEqualStrings(w.dir, g.dir);
+        try t.expectEqual(w.argv.len, g.argv.len);
+        for (w.argv, g.argv) |x, y| try t.expectEqualStrings(x, y);
+    }
+}
+
+test "each block runs in a directory of its own: the runner with the path of its text, which is written outside every block directory" {
+    const r = try runPage("# P\n\n```fixture\nout a\n```\n\n```shell\necho b\n```\n", .{});
+    defer done(r);
+    try expectSpawned(r, &.{
+        .{ .argv = &.{ "/r/fixture", "text/3.fixture" }, .dir = "dirs/b3" },
+        .{ .argv = &.{ "/r/shell", "text/7.shell" }, .dir = "dirs/b7" },
+    });
+    try t.expectEqualStrings("out a\n", try r.file("text/3.fixture"));
+    try t.expectEqualStrings("echo b\n", try r.file("text/7.shell"));
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ran, .exit = 0 }, r.report().rows[0]);
+    try expectRow(.{ .line = 7, .lang = "shell", .class = .ran, .exit = 0 }, r.report().rows[1]);
+    try t.expectEqual(@as(usize, 0), r.report().refusals.len);
+    var bin = try r.tmp.dir.openDir("bin", .{ .iterate = true });
+    defer bin.close();
+    var it = bin.iterate();
+    try t.expect(try it.next() == null);
+}
+
+test "group_blocks_share_one_directory_in_order" {
+    const r = try runPage("# P\n\n```fixture group=a\nwrite x 1\n```\n\n```fixture\nout\n```\n\n```fixture group=a\ncat x\n```\n", .{});
+    defer done(r);
+    try expectSpawned(r, &.{
+        .{ .argv = &.{ "/r/fixture", "text/3.fixture" }, .dir = "dirs/g-a" },
+        .{ .argv = &.{ "/r/fixture", "text/7.fixture" }, .dir = "dirs/b7" },
+        .{ .argv = &.{ "/r/fixture", "text/11.fixture" }, .dir = "dirs/g-a" },
+    });
+}
+
+test "file_block_written_not_run: the text goes to its path and only the language's check runs on it" {
+    const r = try runPage("# P\n\n```fixture group=g file=conf/x.txt\nwrite ran yes\n```\n\n```shell group=g file=s.sh\necho x\n```\n\n" ++
+        "```fixture group=g\ncat conf/x.txt\n```\n", .{});
+    defer done(r);
+    try t.expectEqualStrings("write ran yes\n", try r.file("dirs/g-g/conf/x.txt"));
+    try t.expectEqualStrings("echo x\n", try r.file("dirs/g-g/s.sh"));
+    try expectSpawned(r, &.{
+        .{ .argv = &.{ "/r/fixture", "--check", "dirs/g-g/conf/x.txt" }, .dir = "dirs/g-g" },
+        .{ .argv = &.{ "/r/fixture", "text/11.fixture" }, .dir = "dirs/g-g" },
+    });
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ran, .exit = 0, .file = "conf/x.txt" }, r.report().rows[0]);
+    try expectRow(.{ .line = 7, .lang = "shell", .class = .written, .file = "s.sh" }, r.report().rows[1]);
+    try t.expectError(error.FileNotFound, r.tmp.dir.access("text/3.fixture", .{}));
+}
+
+test "a file block whose check fails fails, with the check's status and stderr" {
+    const r = try runPage("# P\n\n```fixture file=x\nbogus\n```\n", .{ .script = &.{.{ .class = .ran, .exit = 1, .stderr = "line 1: unknown" }} });
+    defer done(r);
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ran, .exit = 1, .file = "x", .diff = "exit 1, expected 0\nstderr:\nline 1: unknown\n" }, r.report().rows[0]);
+}
+
+test "exit_n_expected_nonzero_passes, and any other status fails" {
+    const r = try runPage("# P\n\n```fixture exit=3\nexit 3\n```\n\n```fixture exit=3\nexit 0\n```\n\n```fixture\nexit 3\n```\n", .{ .script = &.{
+        .{ .class = .ran, .exit = 3 },
+        .{ .class = .ran, .exit = 0 },
+        .{ .class = .ran, .exit = 3, .stderr = "why\n" },
+    } });
+    defer done(r);
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ran, .exit = 3 }, r.report().rows[0]);
+    try expectRow(.{ .line = 7, .lang = "fixture", .class = .ran, .exit = 0, .diff = "exit 0, expected 3\n" }, r.report().rows[1]);
+    try expectRow(.{ .line = 11, .lang = "fixture", .class = .ran, .exit = 3, .diff = "exit 3, expected 0\nstderr:\nwhy\n" }, r.report().rows[2]);
+}
+
+test "no_run runs the check on the text and expects exit 0, whatever exit=N says" {
+    const r = try runPage("# P\n\n```fixture no_run\nout\n```\n\n```fixture no_run exit=2\nout\n```\n", .{ .script = &.{
+        .{ .class = .ran, .exit = 0 },
+        .{ .class = .ran, .exit = 2 },
+    } });
+    defer done(r);
+    try expectSpawned(r, &.{
+        .{ .argv = &.{ "/r/fixture", "--check", "text/3.fixture" }, .dir = "dirs/b3" },
+        .{ .argv = &.{ "/r/fixture", "--check", "text/7.fixture" }, .dir = "dirs/b7" },
+    });
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ran, .exit = 0, .no_run = true }, r.report().rows[0]);
+    try expectRow(.{ .line = 7, .lang = "fixture", .class = .ran, .exit = 2, .no_run = true, .diff = "exit 2, expected 0\n" }, r.report().rows[1]);
+}
+
+test "ignore records its reason and a language that is only shown is shown; neither runs" {
+    const r = try runPage("# P\n\n```fixture ignore (needs a cloud account)\nout\n```\n\n```text\nhello\n```\n\n```text ignore (only a picture of it)\nx\n```\n", .{});
+    defer done(r);
+    try expectSpawned(r, &.{});
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ignored, .reason = "needs a cloud account" }, r.report().rows[0]);
+    try expectRow(.{ .line = 7, .lang = "text", .class = .shown }, r.report().rows[1]);
+    try expectRow(.{ .line = 11, .lang = "text", .class = .ignored, .reason = "only a picture of it" }, r.report().rows[2]);
+}
+
+test "require_blocks_with_only_text_fences_fails, as does one whose blocks are only checked, ignored or written; a block that ran is enough" {
+    const pages = [_][]const u8{
+        "# P\n\n```text\nhello\n```\n",
+        "# P\n\n```fixture no_run\nout\n```\n\n```fixture ignore (not on this machine)\nout\n```\n\n```shell file=a.sh\nx\n```\n",
+    };
+    for (pages) |text| {
+        const r = try runPage(text, .{ .require = true });
+        defer done(r);
+        try t.expectEqual(@as(usize, 1), r.report().refusals.len);
+        const f = r.report().refusals[0];
+        try t.expectEqualStrings("docs/p.md", f.file);
+        try t.expectEqual(@as(u32, 1), f.line);
+        try t.expectEqualStrings("blocks-none", f.code);
+    }
+    const ran = try runPage("# P\n\n```text\nhello\n```\n\n```fixture\nexit 1\n```\n", .{ .require = true, .script = &.{.{ .class = .ran, .exit = 1 }} });
+    defer done(ran);
+    try t.expectEqual(@as(usize, 0), ran.report().refusals.len);
+    const free = try runPage("# P\n\n```text\nhello\n```\n", .{});
+    defer done(free);
+    try t.expectEqual(@as(usize, 0), free.report().refusals.len);
+}
+
+test "stdout and stderr are each compared with their output fence; a stream without a fence is not compared" {
+    const page = "# P\n\n```fixture\nout\n```\n\n```output\nhello\n```\n\n```fixture\nerr\n```\n\n```output stderr\nwarn\n```\n\n" ++
+        "```fixture\nout\n```\n\n```output\nhello\n```\n\n```output stderr\n```\n\n```fixture exit=1\nout\n```\n\n```output stderr\nbad\n```\n";
+    const r = try runPage(page, .{ .script = &.{
+        .{ .class = .ran, .exit = 0, .stdout = "hello\n", .stderr = "ignored, no fence\n" },
+        .{ .class = .ran, .exit = 0, .stdout = "not compared\n", .stderr = "warm\n" },
+        .{ .class = .ran, .exit = 0, .stdout = "hello", .stderr = "x\n" },
+        .{ .class = .ran, .exit = 2, .stderr = "bad\n" },
+    } });
+    defer done(r);
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ran, .exit = 0 }, r.report().rows[0]);
+    try expectRow(.{ .line = 11, .lang = "fixture", .class = .ran, .exit = 0, .diff = "output stderr differs\ndocs/p.md:16: the first line that differs\n" ++
+        "-warn\n+warm\nthe whole output, 5 bytes:\nwarm\n" }, r.report().rows[1]);
+    try expectRow(.{ .line = 19, .lang = "fixture", .class = .ran, .exit = 0, .diff = "output differs\ndocs/p.md:24: the first line that differs\n" ++
+        "-hello\n+hello (no newline at the end)\nthe whole output, 5 bytes:\nhello\n" ++
+        "output stderr differs\ndocs/p.md:28: the first line that differs\n- (the fence ends here)\n+x\nthe whole output, 2 bytes:\nx\n" }, r.report().rows[2]);
+    // A failed status with an stderr fence: the fence shows stderr, so it is not printed again.
+    try expectRow(.{ .line = 30, .lang = "fixture", .class = .ran, .exit = 2, .diff = "exit 2, expected 1\n" }, r.report().rows[3]);
+}
+
+test "class_for_each_of_six_results: each class but ran is a failure that says what happened" {
+    const page = "# P\n\n```fixture\nhang\n```\n\n```fixture\nflood\n```\n\n```fixture\nsignal 15\n```\n\n```fixture\nsignal 9\n```\n\n" ++
+        "```fixture\nout\n```\n\n```fixture\nout\n```\n";
+    const r = try runPage(page, .{ .script = &.{
+        .{ .class = .hang, .stdout = "partial\n" },
+        .{ .class = .@"output-too-big" },
+        .{ .class = .signal, .signal = 15 },
+        .{ .class = .oom },
+        .{ .class = .refused, .refused = "exec: ENOENT" },
+        .{ .class = .ran, .exit = 0 },
+    } });
+    defer done(r);
+    const rows = r.report().rows;
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .hang, .diff = "hang: ran past timeout_secs 7 and was killed; a hang has no exit status" }, rows[0]);
+    try expectRow(.{ .line = 7, .lang = "fixture", .class = .@"output-too-big", .diff = "output-too-big: printed more than 1048576 bytes, stdout and stderr together, and was killed" }, rows[1]);
+    try expectRow(.{ .line = 11, .lang = "fixture", .class = .signal, .signal = 15, .diff = "signal: killed by signal 15" }, rows[2]);
+    try expectRow(.{ .line = 15, .lang = "fixture", .class = .oom, .diff = "oom: killed by a SIGKILL docblocks did not send, as the kernel's out-of-memory killer sends one" }, rows[3]);
+    try expectRow(.{ .line = 19, .lang = "fixture", .class = .refused, .reason = "exec: ENOENT", .diff = "refused: the runner of `fixture` did not start: exec: ENOENT" }, rows[4]);
+    try expectRow(.{ .line = 23, .lang = "fixture", .class = .ran, .exit = 0 }, rows[5]);
+    try t.expectEqual(@as(u8, 1), results.exitCode(r.report()));
+}
+
+test "a page with a refused fence runs nothing and makes nothing: its report is the refusals" {
+    const r = try runPage("# P\n\n```fixture exit=300\nout\n```\n\n```fixture\nout\n```\n", .{});
+    defer done(r);
+    try expectSpawned(r, &.{});
+    try t.expectEqual(@as(usize, 0), r.report().rows.len);
+    try t.expectEqualStrings("fence-exit-bad", r.report().refusals[0].code);
+    try t.expectError(error.FileNotFound, r.tmp.dir.access("dirs", .{}));
+}
+
+test "a work directory that is not empty stops the run" {
+    const r = try runPage("# P\n\n```fixture\nout\n```\n", .{ .before = &.{"text"} });
+    defer done(r);
+    try t.expectEqualStrings("cannot make text in the work directory: PathAlreadyExists", r.outcome.unwritable);
+}
+
+fn fileAtB7(work: std.fs.Dir) anyerror!void {
+    try work.writeFile(.{ .sub_path = "dirs/b7", .data = "" });
+}
+
+fn dirAtText7(work: std.fs.Dir) anyerror!void {
+    try work.makePath("text/7.fixture");
+}
+
+test "a block directory or file that cannot be made is that block's row refused, and the next block runs" {
+    const r = try runPage("# P\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n", .{ .hook = .{ .at = 0, .f = fileAtB7 } });
+    defer done(r);
+    try t.expectEqual(results.Class.refused, r.report().rows[1].class);
+    try expectPrefix("cannot make its directory: ", r.report().rows[1].reason.?);
+    try expectPrefix("refused: cannot make its directory: ", r.report().rows[1].diff.?);
+    try expectRow(.{ .line = 11, .lang = "fixture", .class = .ran, .exit = 0 }, r.report().rows[2]);
+
+    const text = try runPage("# P\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n", .{ .hook = .{ .at = 0, .f = dirAtText7 } });
+    defer done(text);
+    try expectPrefix("cannot write its text: ", text.report().rows[1].reason.?);
+
+    const files = try runPage("# P\n\n```shell group=g file=a\nx\n```\n\n```shell group=g file=a/b\ny\n```\n\n```shell group=g file=c/d\nz\n```\n\n" ++
+        "```shell group=g file=c\nw\n```\n", .{});
+    defer done(files);
+    try expectPrefix("cannot make the directory of its file: ", files.report().rows[1].reason.?);
+    try t.expectEqual(results.Class.written, files.report().rows[2].class);
+    try expectPrefix("cannot write its file: ", files.report().rows[3].reason.?);
+}
+
+fn expectPrefix(prefix: []const u8, got: []const u8) !void {
+    if (!std.mem.startsWith(u8, got, prefix)) {
+        std.debug.print("expected `{s}` to start with `{s}`\n", .{ got, prefix });
+        return error.TestExpectedPrefix;
+    }
+}
+
+test "a language the table does not have is only shown" {
+    const r = run.findRunner(&table, "cobol");
+    try t.expectEqualStrings("cobol", r.lang);
+    try t.expect(r.run == null and r.check == null);
+    try t.expect(run.findRunner(&table, "shell").run != null);
+}
+
+test "a language with a check and no runner is only shown, so a no_run block of it is refused, never shown unchecked" {
+    const odd = [_]run.Runner{.{ .lang = "odd", .check = &.{"/c"} }};
+    const l = try run.langs(t.allocator, &odd);
+    defer t.allocator.free(l);
+    try t.expect(!l[0].runs and !l[0].no_run);
+}
+
+const Case = struct {
+    page: []const u8,
+    script: []const sandbox.Result = &.{},
+    hook: @FieldType(Spawner, "hook") = null,
+    require: bool = false,
+};
+
+test "every allocation failing is OutOfMemory, for every kind of row" {
+    const cases = [_]Case{
+        .{
+            .page = "# P\n\n```fixture group=a file=f\nout\n```\n\n```fixture group=a\nout\n```\n\n```output\nx\n```\n\n```fixture no_run\nout\n```\n\n" ++
+                "```text\nt\n```\n\n```fixture ignore (not here)\nout\n```\n",
+            .script = &.{ .{ .class = .ran, .exit = 0 }, .{ .class = .ran, .exit = 1, .stdout = "y\n", .stderr = "e" } },
+            .require = true,
+        },
+        .{
+            .page = "# P\n\n```fixture\nhang\n```\n\n```fixture\nflood\n```\n\n```fixture\nsignal 15\n```\n\n```fixture\nsignal 9\n```\n\n" ++
+                "```fixture\nout\n```\n\n```fixture\nout\n```\n\n```output stderr\nx\n```\n",
+            .script = &.{
+                .{ .class = .hang },
+                .{ .class = .@"output-too-big" },
+                .{ .class = .signal, .signal = 15 },
+                .{ .class = .oom },
+                .{ .class = .refused, .refused = "exec: ENOENT" },
+                .{ .class = .ran, .exit = 0, .stderr = "y\n" },
+            },
+        },
+        .{ .page = "# P\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n", .hook = .{ .at = 0, .f = fileAtB7 } },
+        .{ .page = "# P\n\n```fixture\nout\n```\n\n```fixture\nout\n```\n", .hook = .{ .at = 0, .f = dirAtText7 } },
+        .{ .page = "# P\n\n```shell group=g file=a\nx\n```\n\n```shell group=g file=a/b\ny\n```\n\n```shell group=g file=c/d\nz\n```\n\n" ++
+            "```shell group=g file=c\nw\n```\n" },
+        .{ .page = "# P\n\n```text\nt\n```\n", .require = true },
+        // A file= block whose check fails, so its row allocates its diff.
+        .{ .page = "# P\n\n```fixture file=f\nout\n```\n", .script = &.{.{ .class = .ran, .exit = 1, .stderr = "e" }} },
+    };
+    for (cases) |c| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var tmp = t.tmpDir(.{});
+            defer tmp.cleanup();
+            const a = arena.allocator();
+            const work_path = try tmp.dir.realpathAlloc(a, ".");
+            var spawner: Spawner = .{ .a = a, .work = tmp.dir, .work_path = work_path, .script = c.script, .hook = c.hook };
+            var failing = t.FailingAllocator.init(a, .{ .fail_index = n });
+            const in: run.Input = .{ .page = "p.md", .text = c.page, .table = &table, .timeout_secs = 7, .require = c.require, .work = tmp.dir, .work_path = work_path };
+            if (run.run(failing.allocator(), spawner.of(), in)) |_| break else |e| try t.expectEqual(error.OutOfMemory, e);
+        }
+    }
+}

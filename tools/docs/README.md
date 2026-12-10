@@ -7,10 +7,10 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | tool | what it does | where it lives |
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block. Planned: the language runners of `run`. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); the raw twins, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
-| protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema. Planned: running each call through the repository's own command line; in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
+| protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
 
 ## cli_reference
@@ -57,14 +57,14 @@ as one kind of program does, good or bad.
 
     buck2 build //tools/docs/docblocks:docblocks
 
-Its verbs: `manifest` and `links` (below); `examples` and `digest` (below), which the doc_examples rules run (rules/docs/README.md);
-`run`, which prints that it is not implemented and exits 2; and `selftest-refuse --report FILE`, which writes a report of one fixed
+Its verbs: `manifest`, `links` and `run` (below); `examples` and `digest` (below), which the doc_examples rules run (rules/docs/README.md);
+and `selftest-refuse --report FILE`, which writes a report of one fixed
 refusal and exits 1 and exists for the tool's own tests. `selftest-pass --report FILE` writes the report of no refusal,
 `{"refusals":[]}`, and exits 0; it exists for the same tests and for `docs_check` (rules/docs/defs.bzl), which runs it to show that the
 docblocks a repository pins runs where the build's actions run.
 
-The fence reader `run` is to use is in place: `links` uses its first part (`src/scan.zig` skips the fenced blocks `src/fence.zig` finds),
-and no verb calls the rest yet. `src/fence.zig` finds the fenced code blocks of a page as a
+`run` reads a page with the fence reader, and `links` uses its first part (`src/scan.zig` skips the fenced blocks `src/fence.zig` finds).
+`src/fence.zig` finds the fenced code blocks of a page as a
 CommonMark reader does, in list items and quotes too, each with the page line of its opening fence. `src/info.zig` reads an info string:
 
     info = lang *( SP attr )
@@ -87,7 +87,8 @@ fence with its file and line:
 | `fence-unclosed` | is never closed |
 | `fence-unknown-lang` | names a language the runner table does not have |
 
-A near miss (`mojo-module`, `noRun`, `Sh`) is refused with what it was probably meant to be.
+A near miss (`mojo-module`, `noRun`, `Sh`) is refused with what it was probably meant to be. The `fence-*` codes are the refusals of
+`run`.
 
 The report is one line of JSON and a newline:
 
@@ -135,7 +136,7 @@ Holds a `docs.toml` to its schema (`src/schema.zig`) and to the files the build 
 5. Each page that is not excluded has one H1, on line 1, no front matter, and no raw HTML but comments, `details`, `summary`, `br` and
    `kbd` (`src/pages.zig`); each page of a section of `blocks = "run"` holds a block to run. `manifest` does not use the fence reader
    above: `src/pages.zig` reads fences line by line (fences up to three spaces in and indented code, none in list items or quotes), as
-   far as page-h1, page-raw-html and blocks-none need. The `fence-*` codes are not codes of `manifest`; no verb raises them yet.
+   far as page-h1, page-raw-html and blocks-none need. The `fence-*` codes are not codes of `manifest`; `run` raises them.
 6. Bindings both ways: each `[[binding]]` is given as `--bind NAME=KIND`, each `--bind` is a `[[binding]]`, each runner names one.
 7. No page holds `summary` or `skill.use_when` whole, anywhere in its text (white space compared as one space): `docs.toml` is their one home.
 8. The report goes to `--report`. When it holds no refusal, the marker `FILE.sha256` beside it holds the sha256 of the inputs (`docs.toml`,
@@ -301,6 +302,86 @@ full-width Latin, and the punctuation and symbol blocks it names; a capital of a
 refused as a dead anchor rather than accepted wrongly), a named character reference to a letter (`&eacute;`), and a heading on a list item's
 marker line (`- # x`). The lines of an HTML block are read as text, so a link written in one is checked though GitHub shows it as HTML; and
 a bare link after a `[` still open in its paragraph is not read.
+
+### docblocks run
+
+    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]
+
+Runs the code blocks of one page and holds what they print to the page (`src/run.zig`). Its steps:
+
+1. Read `docs.toml` (a refusal of it is the report's refusals, and nothing runs): the time limit of a run is `[code] timeout_secs` (60
+   when it says none), and the page must run a block when a section of `blocks = "run"` lists it.
+2. Read the page with the fence reader against the runner table. A page with a `fence-*` refusal runs nothing; its report is those
+   refusals.
+3. For each block, in page order: `ignore (reason)` is the row `ignored` with its reason; a language that is only shown is `shown`;
+   `file=PATH` writes the text to PATH in the block's directory and does not run it (the language's check runs on the file when it has
+   one, else the row is `written`); `no_run` runs the check on the text; any other block runs.
+4. A block that runs passes when it exits with its `exit=N` (0 without one) and each stream with an output fence printed exactly the
+   fence's bytes; a check passes when it exits 0.
+5. A page of a `blocks = "run"` section of which no block ran is refused with `blocks-none` at line 1.
+6. The report goes to `--report`; each row that failed is printed as `README.md:27: output differs` and the diff.
+
+**Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run), `text/<line>.<lang>` (the text of each block that runs
+or is checked) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share
+`dirs/g-NAME/` and run in it in page order, so one can write a file the next reads. `bin`, `text` and `dirs` must not be there yet when the page has blocks to run (a page with a `fence-*` refusal makes none of them).
+
+**The runner contract** (`src/sandbox.zig`). A runner is a program given the path of the block's text. It runs with the block's
+directory as its working directory and HOME, an environment of exactly `PATH`, `HOME`, `LC_ALL=C` and `NO_COLOR=1`, standard input
+from `/dev/null`, and in a process group that is killed whole when it ends. It writes under its directory and nowhere else (but `/dev/null`), and it has
+no network, held one of two ways, the first the kernel has. With Landlock, which needs no privilege: no_new_privs, a seccomp filter
+that refuses every socket but a unix one (and io_uring), and a Landlock ruleset that grants the rights of writing beneath its directory
+and on `/dev/null`. Without Landlock: a user, mount and network namespace of its own, where every mount it can see is read-only but its directory
+(a host whose AppArmor restricts unprivileged namespaces refuses this way, `refused: setgroups: EACCES` or `unshare: EPERM`, so a
+hosted runner takes the first). On a kernel that is not Linux, as in the macOS build of a release, every block that would run is
+`refused` with `sandbox: macos is not linux`, and no system call is made. Its limits are
+`timeout_secs` and 1 MiB of stdout and stderr together; a process it started that still holds its output open keeps the block
+running, so the block is a hang when that lasts past `timeout_secs`. Neither way can be undone by the program: Landlock and the filter
+hold root too, and in a namespace its uid and gid are the caller's mapped to themselves (a caller's 0 is 65534), so the exec drops the
+namespace's capabilities and it cannot undo the mounts. What happened is its class:
+
+| class | what happened |
+|---|---|
+| `ran` | it exited, with its status |
+| `hang` | it ran past `timeout_secs` and was killed; a hang is its own class, never exit 124 |
+| `output-too-big` | it printed more than 1 MiB and was killed |
+| `signal` | a signal other than SIGKILL ended it |
+| `oom` | a SIGKILL `docblocks` did not send ended it: the kernel's out-of-memory killer sends one |
+| `refused` | it never started: the sandbox could not be made, or the runner could not be executed |
+
+Three more classes are for a block that does not run: `ignored`, `written` and `shown`.
+
+**The output compare** (`src/compare.zig`). An output fence holds the bytes: each of its lines and one `\n` after it, so an empty fence
+means no output. No trim, no case fold, no ellipsis. A difference names the page line of the first fence line that differs:
+
+    README.md:27: output differs
+    README.md:31: the first line that differs
+    -hello
+    +hellp
+    the whole output, 12 bytes:
+    hello
+    hellp
+
+**The runner table.** It is the interface of the language runners (`run.Runner`): for each language, the program that runs a block and
+the one that checks it without running it, each given the path of the text as its last argument. Today it holds `text`, `message` and
+`diagram`, which are only shown, and a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked
+without running. The language runners (sh, python, and the others) come later, each with its own flags.
+
+**The report** (`src/results.zig`) is one line of JSON and a newline:
+
+    {"page":"README.md","counts":{"blocks":1,"failed":0,"ran":1,...,"refusals":0},
+     "rows":[{"line":27,"lang":"sh","class":"ran","exit":0}],"refusals":[]}
+
+`counts` holds `blocks`, `failed`, each class and `refusals`, every key always. A row holds `line`, `lang` and `class`, then only what it
+has, in this order: `exit`, `signal`, `no_run` (true), `file`, `reason` (an `ignore` reason, or what refused it) and `diff` (what failed).
+A row fails exactly when it has a `diff`. Exit status: 0 when no row failed and there is no refusal, 1 when one did or there is one, 2
+on bad usage, a file it cannot read, a work directory it cannot make or that holds what it makes, or a report it cannot write.
+
+**Tests.** `sandbox_unit` drives the contract through a fake kernel: the child's every step in order and each one failing, both ways (Landlock and namespaces), the filter's answers, the mounts,
+the environment, and each class. `run_unit` drives a page through a fake spawner, `compare_unit` and `results_unit` the compare and the
+report. `run_integration` (`src/os_test.zig`) runs real blocks with the kernel and a hand-written fixture runner
+(`testdata/fixture_runner.zig`), among them `class_for_each_of_six_results`, `hang_is_not_exit_124`,
+`environment_is_exactly_the_contract` and `run_cannot_write_outside_dir`, and holds the report of `testdata/run/page.md` to the
+hand-written `testdata/run/expect.json` byte for byte.
 
 ## docsite
 
@@ -655,14 +736,54 @@ stdout; what it logs goes to stderr: one line at the start (the server's name, h
 one line for each line it passes over (an empty line, a response, a notification it does not take, a line too long to read).
 
 `--allow-writes` lists and calls the catalog's write tools (`"access": "write"`); without it they are neither listed nor called. `--call`
-is the repository's command line a call runs, `--call-arg` a word put before the tool's own `argv` (repeatable, in order),
-`--timeout-secs` how long a call may take (1 to 3600, default 30), `--max-output-bytes` the most a call may print (1 to 49152, default
-49152), and
-`--max-concurrent` how many calls may run at once (1 to 64, default 8). Running the call is not built yet: every call whose arguments fit
-is answered with `isError: true` and the text `protomcp: the arguments fit; this version of protomcp does not run the call yet`. A flag is
-`--name value` or `--name=value`; every flag but `--call-arg` is given at most once; no value is empty. Nothing is read from the
-environment: every setting is a flag. Exit status: 0 when stdin ends; 1 when the catalog is refused; 2 on bad usage, a catalog that cannot
-be read, or stdin or stdout failing. Each refusal is one line on stderr.
+is the repository's command line a call runs (below), `--call-arg` a word put before the tool's own `argv` (repeatable, in order),
+`--timeout-secs` how long a call may take (1 to 3600, default 30), `--max-output-bytes` the most a call may print on stdout (1 to 49152,
+default 49152, under the 50,000 characters past which Claude Code saves a tool's output to a file), and `--max-concurrent` how many calls
+may run at once (1 to 64, default 8). A flag is `--name value` or `--name=value`; every flag but `--call-arg` is given at most once; no
+value is empty. No setting is read from the environment: every setting is a flag. Two variables of protomcp's environment are read, neither
+a setting: HOME, which a call's command gets, and PATH, where a `--call` without a `/` is looked up (with no PATH, only a `--call` with a
+`/` is found). Exit status: 0 when stdin ends (after
+the calls already read are answered); 1 when the catalog is refused; 2 on bad usage, a catalog that cannot be read, a `--call` that is no
+executable file (`protomcp: --call hk: no executable file of that name in PATH`), or stdin or stdout failing. Each refusal is one line on
+stderr.
+
+**How a call runs** (`src/exec.zig`, `src/calls.zig`). The server never holds a credential: each call whose arguments fit starts the
+repository's own command line, which reads its credentials as it does in a terminal.
+
+1. The command line is `EXE ARG... <argv> --request -`, where EXE is `--call`, each ARG a `--call-arg`, and `<argv>` the tool's `argv` from
+   the catalog (`releases converge` for hostkeeper's command line); for a tool whose `argv` is the `call` form (`call
+   <package>.<Service>/<Method>`, `--cli-style call`, the job scheduler's `js`), `--json` follows.
+2. Its environment is `HOME` alone (protomcp's own HOME; an empty environment when protomcp has none): no PATH, no token, no other
+   variable of protomcp's. The arguments are written to its stdin as one JSON object and a newline, and stdin is closed. Its stderr is
+   protomcp's (the client's log); its stdout is read. It runs in a process group of its own.
+3. Over `--max-output-bytes` on stdout it is killed at once (SIGKILL) and the answer is `isError: true`, with none of its output: a reply
+   never holds cut JSON. Past `--timeout-secs` it gets SIGTERM, and SIGKILL 2 seconds later if it is still running. After it ends, the
+   rest of its process group gets SIGKILL.
+4. Exit 0 with one JSON object on stdout is a success: `content` holds that object as printed (the white space around it taken off) and
+   `structuredContent` the object; `isError: false`. Anything else is `isError: true` with a fixed text, never the command's output:
+
+| how it ended | the text |
+|---|---|
+| exit 0, and stdout is not one JSON object | `protomcp: the command exited 0 and did not print one JSON object` |
+| exit 1 | `protomcp: the call failed (exit status 1): the server could not be reached, failed, or answered with an error the command gives no status of its own` |
+| exit 2 | `protomcp: the request was refused (exit status 2): the command or the server found the request wrong; check the arguments against the tool's input schema` |
+| exit 3 | `protomcp: the call was refused (exit status 3): the caller may not make it, or the server refused it` |
+| exit 4 | `protomcp: the request was refused (exit status 4): the server found the request itself invalid` |
+| exit 9, and the result also holds `"unconfirmed": true` | `protomcp: the call is unconfirmed (exit status 9): the request was sent and no answer was read, so it may have taken effect; read the state before calling again` |
+| any other exit status N | `protomcp: the call failed (exit status N)` |
+| a signal N | `protomcp: the command was ended by signal N; the call may have taken effect` |
+| past `--timeout-secs` | `protomcp: the call ran past its time limit (--timeout-secs) and was stopped; it may have taken effect` |
+| over `--max-output-bytes` (N) | `protomcp: the call printed more than N bytes (--max-output-bytes) and was stopped; none of its output is returned, and it may have taken effect` |
+| it could not be run | `protomcp: the command could not be run (<error>)`, such as `FileNotFound` |
+
+Exit statuses 1 to 3 are those of hostkeeper's `hkctl`; 1 to 4 and 9 those of `js`, whose 9 means the request was sent and no answer read.
+At most `--max-concurrent` calls run at once; a call over the cap waits its turn in the order calls came, and is never refused; its
+time limit starts when its command starts. Replies are written as calls end, so they may come in another order than their requests
+(JSON-RPC matches them by `id`). `notifications/cancelled` with the `requestId` of a call stops it: a waiting call is taken off the queue,
+and a running one's command gets SIGTERM, then SIGKILL 2 seconds later; no reply is written for that id. A cancel that matches no call
+(already answered, or never sent) changes nothing. When stdin ends, the calls already read are answered before protomcp exits; when
+reading stdin fails, they are stopped and not answered. protomcp itself ended by a signal does not stop the commands it started (each is
+in a process group of its own): a client closes stdin and waits for the exit, which comes once the calls already read have ended.
 
 **The catalog** (`src/catalog.zig`) is refused, exit 1, `protomcp: FILE: <why>`, when it is not a JSON object; when its `schema` is not the
 number 1 (refused by that number before anything else is read: `schema 2: this protomcp reads schema 1 only`); when `server` is not a
@@ -695,13 +816,14 @@ a dual-era server to. Each answer, by its JSON-RPC error code or result:
 | `tools/call` of a write tool without `--allow-writes` | -32602 `Tool <name> changes state, and this server was started without --allow-writes` |
 | `tools/call` whose `name` is not a string, or whose `arguments` are there and not an object | -32602 |
 | `tools/call` whose arguments do not fit the input schema | a result: `content` of one text item, the reason (below), and `isError: true` |
-| `tools/call` whose arguments fit | a result: `content` of one text item, `structuredContent` when the call gave one, and `isError` |
+| `tools/call` whose arguments fit | a result when its command ends (how a call runs, above): `content` of one text item, `structuredContent` when the call gave one, `isError`, and `unconfirmed` on exit 9 |
 | any other method | -32601 `Method not found: <method>` |
 
 A modern result starts with `"resultType": "complete"`; a legacy one has no `resultType`. The server writes no request and no notification
 of its own: no `ping`, no sampling, elicitation, roots, logging or progress, no `input_required` result, and it declares only the `tools`
-capability (no resources, prompts, tasks or list-changed notifications). A notification is never answered; `notifications/cancelled` is
-taken (no call runs yet to cancel). A response from the client is passed over: the server asked for none.
+capability (no resources, prompts, tasks or list-changed notifications). A notification is never answered; `notifications/cancelled` stops
+the call of its `requestId` (above), and one without a `requestId` that is a string or an integer changes nothing. A response from the
+client is passed over: the server asked for none.
 
 **The argument check** (`src/args.zig`) holds `arguments` to the tool's `inputSchema` with the keywords `protodoc catalog` writes for a
 request: `type`, `properties`, `additionalProperties`, `required`, `enum`, `minimum`, `maximum`, `items`, `propertyNames`, `anyOf`, `not`,
@@ -730,7 +852,12 @@ reply the example's with what this server does not have taken out, named in the 
 - https://modelcontextprotocol.io/specification/2026-07-28/server/discover, https://modelcontextprotocol.io/specification/2026-07-28/server/tools and https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning (with the MCP schema's examples of that revision for the `_meta` of each request)
 
 The catalogs of the tests (`src/testdata/weather.catalog.json`, the examples' `get_weather` and a write tool; `src/testdata/hostkeeper.catalog.json`,
-`releases_converge` and `releases_set_desired`) are written by hand. `:protomcp_driver` runs the built program with a session on its stdin.
+`releases_converge` and `releases_set_desired`; `src/testdata/jobs.catalog.json`, one tool in the `call` form) are written by hand. The
+command the tests' calls run is `:fake_child` (`src/fake_child.zig`, not shipped): its first word says what it does (print what it was
+given, exit with a status, print without end, never end, close its stdout and never end, ignore SIGTERM, leave a process behind), and it reports its progress on a pipe the
+test reads. No test waits on time: a run that reaches its time limit reads a test clock, moved past the deadline once the command has said
+it started. `:protomcp_driver` runs the built program with a session on its stdin, fake_child in its PATH and a
+token variable in its environment that must reach no command and no output.
 
 ## skillbundle
 

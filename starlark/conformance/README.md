@@ -16,7 +16,7 @@ when not given.
 starlark_conformance --mode syntax --interp PROGRAM --data DIR [--out FILE] [--dialect standard|bzl|buck]
 ```
 
-is the second mode (`--mode chunks`, the default, is the rest of this page). It checks every corpus file `PINS.tsv` pins under `parse/` against
+is the second mode, and `--mode ours` (below, "The second suite") the third (`--mode chunks`, the default, is the rest of this page). It checks every corpus file `PINS.tsv` pins under `parse/` against
 its pin and runs `PROGRAM parse --dialect D DIR/parse/<file>.star` for each: exit 0 is a pass. It reports a line per file, `parse N/M` and the
 number of corpus files pinned and not copied (`excluded_syntax.tsv`), and exits 1, writing no `--out`, unless every file passes.
 `:run_syntax` runs it on `//starlark/cmd:starlark` (`../README.md`, "The corpus").
@@ -119,6 +119,31 @@ interpreter, which fails every chunk, held to its own empty list `stub_expected_
 prints the report, which ends in `scripts 0/10 chunks 0/75`. `:run_starlark` runs it on the `starlark` program (`//starlark/cmd:starlark`, its
 `run` command), held to `expected_pass.txt`; the PR check builds it and prints its report the same way.
 
+## The second suite
+
+```
+starlark_conformance --mode ours --interp PROGRAM --tests DIR --asserts FILE --work DIR [--out FILE] [--dialect standard|bzl|buck]
+```
+
+runs the scripts of `../tests/ours` (`../tests/README.md`): Starlark written here, each following one `#[test]` function of starlark-rust's
+Rust tests. `DIR/PORTED.tsv` has a row per upstream test: its file, its function, the script that follows it (`-`: not ported) and why it is
+not ported (`-` for a ported test). A test listed twice, a script named twice, a reason and a script both `-` or neither, or a script that is
+not a file name ending in `.star` is refused (exit 2), as is a table with no ported test. Each script must start with the three lines
+`# Catches: <defect>`, `# SPDX-License-Identifier: Apache-2.0` and `# Follows starlark-rust <file>, <function>.`, the row's file and
+function. It is split as a vendored script is ("Expected errors"), with no lines dropped and no chunk tolerated. A chunk whose first line is
+`# module NAME` is not run: it is written to `WORK/ours/<stem>/modules/NAME` (a name with no `/`, written once, with no expected error),
+beside a copy of `--asserts` as `asserts.star`, for the other chunks to load. Every other chunk is written to `WORK/ours/<stem>/<n>.star`,
+`n` its number in the script (a module chunk keeps its own, so a gap), and run as
+
+```
+PROGRAM run --dialect <standard|bzl|buck> --module-dir WORK/ours/<stem>/modules WORK/ours/<stem>/<n>.star
+```
+
+judged as a chunk of a vendored script. The report is a line per chunk run and per script, `<file> ported P of T` per upstream file (in the
+order of the table), `ours N/M` (scripts that pass, of those ported) and `not ported K (PORTED.tsv)`. Every ported script must pass: else
+the run exits 1, naming each failed script on stderr, and writes no `--out`. `:run_ours` runs it on `//starlark/cmd:starlark`; the PR check
+builds it and prints its report.
+
 ## Tests
 
 One test target per part; `:tests` is all of them, and `:all_unit` the one program of them the coverage (`:coverage_floor`) is measured on,
@@ -134,6 +159,7 @@ says).
 | `:exclusions_unit` | dropped lines, rows naming no script, the order of tolerated entries, the pinned data's tolerated chunks |
 | `:expect_unit` | the quote forms, the pattern subset and its refusals, the pinned scripts' 34 expected errors |
 | `:fake_unit` | the exact report lines for each way a chunk fails, through `:fake_interp` |
+| `:ours_unit` | `--mode ours`: the report and the interpreter contract, module chunks, a failing script, each refusal of PORTED.tsv, of a header and of a module chunk, its command line, and `../tests/ours` against its table |
 | `:pins_unit` | every vendored file has its pinned sha256 and size; a one-byte change is refused; an unpinned file is found |
 | `:ratchet_unit` | the ratchet both ways, and a malformed `expected_pass.txt` |
 | `:stub_unit` | the stub run: `scripts 0/10 chunks 0/75`, exit 0 |

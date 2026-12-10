@@ -1,8 +1,8 @@
 //! //tools/docs/docblocks:docblocks_driver: the built program end to end, as the build runs it. The program is the environment variable
-//! DOCBLOCKS of the test action (`exec_tools` in the BUCK file); the report goes to the writable directory BUILDRULES_TEST_WORK, by an
-//! absolute path that must not reach the report.
+//! DOCBLOCKS of the test action (`exec_tools` in the BUCK file), and the fixture runner of `run` (testdata/fixture_runner.zig) is
+//! FIXTURE_RUNNER; the report goes to the writable directory BUILDRULES_TEST_WORK, by an absolute path that must not reach the report.
 //!
-//! The two variables are how the build rule hands a test its inputs, not settings of the tool: `zig_test` (rules/zig/zig.bzl) runs the test
+//! These variables are how the build rule hands a test its inputs, not settings of the tool: `zig_test` (rules/zig/zig.bzl) runs the test
 //! binary with no arguments of its own and gives a built program only as `exec_tools` (an absolute path in the environment) and the
 //! writable directory only as BUILDRULES_TEST_WORK (set by the launcher, rules/zig/zig_launch.zig). docblocks itself reads no environment
 //! variable: every setting it takes is a flag.
@@ -54,13 +54,13 @@ test "selftest_pass_writes_an_empty_report_and_exits_0_end_to_end" {
     try t.expectEqualStrings("{\"refusals\":[]}\n", try std.fs.cwd().readFileAlloc(a, out, 1 << 16));
 }
 
-test "the program exits 2 for a verb not implemented yet and for an unknown flag" {
+test "the program exits 2 for an unknown verb and for an unknown flag" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const verb = try docblocks(a, &.{"run"});
+    const verb = try docblocks(a, &.{"publish"});
     try t.expectEqual(@as(u8, 2), verb.code);
-    try t.expectEqualStrings("docblocks: run is not implemented\n", verb.stdout);
+    try t.expect(std.mem.startsWith(u8, verb.stdout, "docblocks: unknown verb publish\nusage: docblocks manifest --docs FILE"));
     const flag = try docblocks(a, &.{ "selftest-refuse", "--bogus", "x" });
     try t.expectEqual(@as(u8, 2), flag.code);
     try t.expect(std.mem.startsWith(u8, flag.stdout, "docblocks: unknown flag --bogus\nusage: docblocks manifest --docs FILE"));
@@ -124,6 +124,33 @@ test "links_end_to_end: a clean run writes the report with the listed external l
     try t.expectEqualStrings("docs/index.md:3:link-dead: the link `gone.md` names `docs/gone.md`, which is not a page\n", refused.stdout);
     try t.expectEqualStrings("{\"refusals\":[{\"file\":\"docs/index.md\",\"line\":3,\"code\":\"link-dead\",\"message\":\"the link `gone.md` names " ++
         "`docs/gone.md`, which is not a page\"}],\"listed\":[]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
+}
+
+test "run_end_to_end: the built program runs a page's block with the fixture runner, writes the report and prints what failed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
+    const root = try std.fs.path.join(a, &.{ work, "runrepo" });
+    try std.fs.cwd().makePath(try std.fs.path.join(a, &.{ root, "docs" }));
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    try dir.writeFile(.{ .sub_path = "docs.toml", .data = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
+        "home = \"docs/index.md\"\n\n[pages]\nroots = [\"docs\"]\n\n[[section]]\nname = \"Start\"\npages = [\"docs/index.md\"]\nblocks = \"run\"\n" });
+    try dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n\n```fixture\nout hi\n```\n\n```output\nhi\n```\n" });
+    const runner = try std.mem.concat(a, u8, &.{ "fixture=", try std.process.getEnvVarOwned(a, "FIXTURE_RUNNER") });
+    const clean = try docblocksIn(a, root, &.{ "run", "--docs", "docs.toml", "--page", "docs/index.md", "--work", "w1", "--report", "r.json", "--runner", runner });
+    try t.expectEqualStrings("", clean.stdout);
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try t.expectEqualStrings("{\"page\":\"docs/index.md\",\"counts\":{\"blocks\":1,\"failed\":0,\"ran\":1,\"hang\":0,\"output-too-big\":0,\"signal\":0," ++
+        "\"oom\":0,\"refused\":0,\"ignored\":0,\"written\":0,\"shown\":0,\"refusals\":0},\"rows\":[{\"line\":3,\"lang\":\"fixture\",\"class\":\"ran\"," ++
+        "\"exit\":0}],\"refusals\":[]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
+
+    try dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n\n```fixture\nout ho\n```\n\n```output\nhi\n```\n" });
+    const failed = try docblocksIn(a, root, &.{ "run", "--docs", "docs.toml", "--page", "docs/index.md", "--work", "w2", "--report", "r.json", "--runner", runner });
+    try t.expectEqual(@as(u8, 1), failed.code);
+    try t.expectEqualStrings("docs/index.md:3: output differs\ndocs/index.md:8: the first line that differs\n-hi\n+ho\n" ++
+        "the whole output, 3 bytes:\nho\n", failed.stdout);
 }
 
 test "examples_end_to_end: a file under an example root that no target lists is exit 1 and its line; listed, exit 0" {

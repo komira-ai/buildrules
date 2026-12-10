@@ -17,7 +17,10 @@ pub const usage =
     \\       starlark run --dialect standard|bzl|buck [--module-dir DIR] [--max-steps N] [--max-memory BYTES] FILE
     \\
     \\run    evaluates FILE as a module; on an error, the error with its location and the source line, on
-    \\       stderr. A load("NAME", ...) reads DIR/NAME (no load without --module-dir). --max-steps stops the
+    \\       stderr. FILE is at the top of the tree of DIR: a load("PATH", ...) or load("//:PATH", ...) reads
+    \\       DIR/PATH, once, as a .bzl file (in the bzl dialect when FILE is buck); no load without
+    \\       --module-dir, no cell but the one DIR is and no path out of it; an error in a loaded file
+    \\       names it by its path in DIR. --max-steps stops the
     \\       evaluation after N statements, loop iterations and calls, --max-memory when it holds BYTES bytes.
     \\       Predeclares what the conformance scripts' harness does (fibonacci; catch, matches, _freeze for
     \\       asserts.star)
@@ -105,7 +108,10 @@ fn runOrFail(arena: Allocator, argv: []const []const u8, out: *Writer, err: *Wri
         return 1;
     }
     if (command == .parse) return parse(arena, src, dialect, path, err);
-    if (command == .run) return runFile(arena, src, dialect, path, module_dir, limits, out, err);
+    if (command == .run) {
+        const buck = std.mem.eql(u8, name, "buck");
+        return runFile(arena, src, dialect, buck, path, module_dir, limits, out, err);
+    }
     switch (try syntax.listing.lexAll(arena, src)) {
         .tokens => |tokens| {
             var text: Writer.Allocating = .init(arena);
@@ -149,35 +155,45 @@ fn flagOf(command: Command, arg: []const u8) ?Flag {
     return null;
 }
 
-/// The modules of `--module-dir`: `load("NAME")` reads DIR/NAME. A file that cannot be read, for any reason but memory, is reported as
-/// no such module: the minimal loader names no other cause. Public for its tests (run_test.zig).
+/// The files of `--module-dir`: the file at `path` of the tree is DIR/path, and there is no other cell. A file that cannot be read, for
+/// any reason but memory, is not there. `asserts.star` gets what the harness predeclares for it. Public for its tests (run_test.zig).
 pub const DirLoader = struct {
     dir: []const u8,
 
-    pub fn find(ctx: *anyopaque, arena: Allocator, name: []const u8) Allocator.Error!?eval.module.Source {
+    pub fn read(ctx: *anyopaque, arena: Allocator, path: eval.loader.Path) Allocator.Error!?eval.loader.File {
         const self: *DirLoader = @ptrCast(@alignCast(ctx));
-        const path = try std.fs.path.join(arena, &.{ self.dir, name });
-        const text = std.fs.cwd().readFileAlloc(arena, path, 1 << 30) catch |e| return switch (e) {
+        if (path.cell.len != 0) return null;
+        const file = try std.fs.path.join(arena, &.{ self.dir, path.path });
+        const text = std.fs.cwd().readFileAlloc(arena, file, 1 << 30) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
             else => null,
         };
-        const predeclared = if (std.mem.eql(u8, name, "asserts.star")) try harness.forAsserts(arena) else eval.builtins.universe;
-        return .{ .path = path, .text = text, .predeclared = predeclared };
+        const predeclared = if (std.mem.eql(u8, path.path, "asserts.star")) try harness.forAsserts(arena) else null;
+        return .{ .text = text, .predeclared = predeclared };
     }
 };
 
-/// `run`: evaluates the module `src`; its error on `err`, exit 1.
-fn runFile(arena: Allocator, src: []const u8, dialect: syntax.dialect.Dialect, path: []const u8, module_dir: ?[]const u8, limits: eval.interp.Limits, out: *Writer, err: *Writer) (Allocator.Error || Writer.Error)!u8 {
+/// `run`: evaluates the module `src`, a `BUCK` file when `buck`, at the top of the tree of `module_dir`; its error on `err`, exit 1.
+fn runFile(arena: Allocator, src: []const u8, dialect: syntax.dialect.Dialect, buck: bool, path: []const u8, module_dir: ?[]const u8, limits: eval.interp.Limits, out: *Writer, err: *Writer) (Allocator.Error || Writer.Error)!u8 {
     var dir_loader: DirLoader = .{ .dir = module_dir orelse "" };
+    const as: eval.loader.Kind = .{ .dialect = dialect, .predeclared = eval.builtins.universe };
+    var kinds: eval.loader.Kinds = .all(as);
+    if (buck) kinds.bzl.dialect = syntax.dialect.Dialect.bzl;
     var session: eval.module.Session = undefined;
     session.init(arena, .{
-        .dialect = dialect,
+        .kinds = kinds,
         .limits = limits,
-        .loader = if (module_dir != null) .{ .ctx = &dir_loader, .find = DirLoader.find } else null,
+        .loader = if (module_dir != null) .{ .ctx = &dir_loader, .read = DirLoader.read } else null,
         .out = out,
     });
     defer session.deinit();
-    _ = session.run(.{ .path = path, .text = src, .predeclared = try harness.forFiles(arena) }) catch |e| {
+    _ = session.run(.{
+        .path = path,
+        .text = src,
+        .file_type = if (buck) .buck else .bzl,
+        .at = .{ .path = std.fs.path.basename(path) },
+        .predeclared = try harness.forFiles(arena),
+    }) catch |e| {
         try session.render(err, e);
         return 1;
     };

@@ -54,17 +54,17 @@ pub fn exitCode(refusals: []const Refusal) u8 {
 }
 
 /// Counts the bytes put (no buffer), or copies them into `buf`, which `render` sized by counting first.
-const Sink = struct {
+pub const Sink = struct {
     buf: ?[]u8,
     n: usize = 0,
 
-    fn put(self: *Sink, bytes: []const u8) void {
+    pub fn put(self: *Sink, bytes: []const u8) void {
         if (self.buf) |b| @memcpy(b[self.n..][0..bytes.len], bytes);
         self.n += bytes.len;
     }
 };
 
-fn number(s: *Sink, n: u32) void {
+pub fn number(s: *Sink, n: u32) void {
     var digits: [10]u8 = undefined;
     var i: usize = digits.len;
     var v = n;
@@ -80,7 +80,7 @@ fn number(s: *Sink, n: u32) void {
 const hex = "0123456789abcdef";
 
 /// `value` as a JSON string: `"` and `\` escaped, a newline as `\n`, any other control byte as `\u00XX`; every other byte as it is (render checked it is UTF-8).
-fn string(s: *Sink, value: []const u8) void {
+pub fn string(s: *Sink, value: []const u8) void {
     s.put("\"");
     for (value) |c| {
         switch (c) {
@@ -107,15 +107,7 @@ fn rows(s: *Sink, key: []const u8, list: []const Refusal) void {
     s.put("\":[");
     for (list, 0..) |r, i| {
         if (i != 0) s.put(",");
-        s.put("{\"file\":");
-        string(s, r.file);
-        s.put(",\"line\":");
-        number(s, r.line);
-        s.put(",\"code\":");
-        string(s, r.code);
-        s.put(",\"message\":");
-        string(s, r.message);
-        s.put("}");
+        refusal(s, r);
     }
     s.put("]");
 }
@@ -131,6 +123,29 @@ fn json(s: *Sink, body: Body) void {
         rows(s, "listed", l);
     }
     s.put("}\n");
+}
+
+/// One refusal as a JSON object, the keys in the order above.
+pub fn refusal(s: *Sink, r: Refusal) void {
+    s.put("{\"file\":");
+    string(s, r.file);
+    s.put(",\"line\":");
+    number(s, r.line);
+    s.put(",\"code\":");
+    string(s, r.code);
+    s.put(",\"message\":");
+    string(s, r.message);
+    s.put("}");
+}
+
+/// Whether `refusals` can be written: no file named by an absolute path, every string UTF-8.
+pub fn check(refusals: []const Refusal) RenderError!void {
+    for (refusals) |r| {
+        if (std.fs.path.isAbsolute(r.file)) return error.AbsolutePath;
+        for ([_][]const u8{ r.file, r.code, r.message }) |x| {
+            if (!std.unicode.utf8ValidateSlice(x)) return error.InvalidUtf8;
+        }
+    }
 }
 
 fn plain(s: *Sink, refusals: []const Refusal) void {
@@ -155,18 +170,9 @@ fn twice(alloc: Allocator, what: anytype, comptime write: fn (*Sink, @TypeOf(wha
     return buf;
 }
 
-fn checked(list: []const Refusal) RenderError!void {
-    for (list) |r| {
-        if (std.fs.path.isAbsolute(r.file)) return error.AbsolutePath;
-        for ([_][]const u8{ r.file, r.code, r.message }) |s| {
-            if (!std.unicode.utf8ValidateSlice(s)) return error.InvalidUtf8;
-        }
-    }
-}
-
 /// The report of `refusals`, which it sorts in place (`before`) first: the caller's slice is then in report order, as `lines` wants it.
 pub fn render(alloc: Allocator, refusals: []Refusal) RenderError![]u8 {
-    try checked(refusals);
+    try check(refusals);
     std.mem.sort(Refusal, refusals, {}, before);
     return twice(alloc, Body{ .refusals = refusals, .listed = null }, json);
 }
@@ -174,8 +180,8 @@ pub fn render(alloc: Allocator, refusals: []Refusal) RenderError![]u8 {
 /// The report of `refusals` and the rows of `listed` (the `links` report), each sorted in place (`before`) first and held to the rules of
 /// `render`.
 pub fn renderListed(alloc: Allocator, refusals: []Refusal, listed: []Refusal) RenderError![]u8 {
-    try checked(refusals);
-    try checked(listed);
+    try check(refusals);
+    try check(listed);
     std.mem.sort(Refusal, refusals, {}, before);
     std.mem.sort(Refusal, listed, {}, before);
     return twice(alloc, Body{ .refusals = refusals, .listed = listed }, json);

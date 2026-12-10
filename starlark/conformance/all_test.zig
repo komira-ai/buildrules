@@ -7,6 +7,7 @@ test {
     _ = @import("exclusions_test.zig");
     _ = @import("expect_test.zig");
     _ = @import("fake_test.zig");
+    _ = @import("ours_test.zig");
     _ = @import("pins_test.zig");
     _ = @import("ratchet_test.zig");
     _ = @import("stub_test.zig");
