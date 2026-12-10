@@ -59,6 +59,14 @@ PINS = {
         "sha256": "0c3dc08bf43357a77297b4449abd0ce1d40a140989f004071e69c04ed13e36bb",
         "size": 5836322,
     },
+    # conda-forge CPython 3.12.8: the interpreter of the tests of docblocks' python runner (tools/docs/docblocks/python.bzl unpacks it).
+    # Its bin/python3.12 links libpython statically and needs only glibc; the stdlib modules those tests import need no other package.
+    "python": {
+        "name": "python_3.12.8_linux-64.conda",
+        "url": "https://conda.anaconda.org/conda-forge/linux-64/python-3.12.8-h9e4cc4f_1_cpython.conda",
+        "sha256": "3f0e0518c992d8ccfe62b189125721309836fe48a010dc424240583e157f9ff0",
+        "size": 31565686,
+    },
 }
 
 def strip_prefix(role):

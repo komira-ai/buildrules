@@ -158,6 +158,17 @@ Left out: `libedit` (only krb5's `bin/ktutil` and `bin/kadmin` link it, read fro
 | tzdata | 2026e | h5d301ff_0 | 119208 | 2b7ca858879f183ce2dcc65b300f48a0133d5430550f35b23d80d405a0788dbf |
 | zstd | 1.5.7 | hb78ec9c_7 | 601301 | 47d682b9f6d6ec9eb1a6e6c3e75ea6273e899e78fb7fc59f81d39745009fbc60 |
 
+## CPython 3.12.8 (the interpreter of the tests of docblocks' python runner)
+
+`rules/pins/pins.bzl` row `python` pins the conda-forge package `python-3.12.8-h9e4cc4f_1_cpython.conda` (linux-64): 31565686 bytes, sha256
+`3f0e0518c992d8ccfe62b189125721309836fe48a010dc424240583e157f9ff0`, the size and digest of the anaconda.org listing of the file; it was downloaded
+and `sha256sum`/`stat` computed independently, and the copy at the mirror prefix below (`repo.prefix.dev`) has the same bytes. It is the only Python
+the farm pins, and its one user is `//tools/docs/docblocks:langs_integration`: `tools/docs/docblocks/python.bzl` writes the package's payload
+(`pkg-*.tar.zst`) as a tar with `conda_payload` and unpacks that with the pinned `unpack`, which requires the tar's 116357120 bytes and sha256
+`1f3db32d48bcfd8e05ca0d5d2a923fde50d8bf78a7b3ea3d427f2d0ff3e55c61` (the member decompressed with zstd and hashed). Its `bin/python3.12` links
+libpython statically and needs only glibc (its other dependencies are libraries of extension modules those tests do not import). A
+repository's own python blocks run with the interpreter its `--python` names; nothing binds this one by default.
+
 ## Starlark conformance data
 
 `starlark/conformance/data/PINS.tsv` pins the vendored evaluation scripts of starlark-rust (commit `e275d8a166e664018e99ac8a1adaa2e7b2c51794`),
@@ -175,7 +186,7 @@ with the pin's (2026-10-20):
 |---|---|---|---|
 | `https://github.com/komira-ai/buildrules/releases/download/mirror-busybox-1.35.0/` | `https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/` | busybox 1.35.0 (the pin is the release asset; the map points back at the upstream) | held script checks it: 1131168 bytes, `6e123e7f...1348` |
 | `https://ziglang.org/download/` | `https://zig.linus.dev/zig/` (listed in ziglang.org's community-mirrors.txt) | zig 0.12.0, zig 0.15.2 | yes, both |
-| `https://conda.anaconda.org/conda-forge/` | `https://repo.prefix.dev/conda-forge/` | libgcc, libstdcxx | yes, both |
+| `https://conda.anaconda.org/conda-forge/` | `https://repo.prefix.dev/conda-forge/` | libgcc, libstdcxx, python (compared when it was pinned) | yes, all three |
 | `https://nodejs.org/dist/` | `https://registry.npmmirror.com/-/binary/node/` | node 24 | yes |
 
 The conda-forge pins of `rules/coverage/pins.bzl` (kcov's static libraries and the LLVM 23 pieces of the branch coverage of Mojo, `LLVM_BRANCH_PINS`, about 120 MB) are on the

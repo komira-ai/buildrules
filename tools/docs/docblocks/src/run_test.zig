@@ -80,6 +80,7 @@ const Options = struct {
     hook: @FieldType(Spawner, "hook") = null,
     /// Made in the work directory before the run.
     before: []const []const u8 = &.{},
+    links: []const run.Link = &.{},
 };
 
 /// Runs `page` (named `docs/p.md`) in a fresh work directory with the spawner of `o`. The caller deinits the result.
@@ -99,6 +100,7 @@ fn runPage(page: []const u8, o: Options) !*Ran {
         .require = o.require,
         .work = r.tmp.dir,
         .work_path = work_path,
+        .links = o.links,
     });
     return r;
 }
@@ -292,6 +294,30 @@ test "a work directory that is not empty stops the run" {
     try t.expectEqualStrings("cannot make text in the work directory: PathAlreadyExists", r.outcome.unwritable);
 }
 
+test "each link of the input is made before a block runs: bin/NAME for a tool, lang/NAME for an interpreter" {
+    const r = try runPage("# P\n\n```fixture\nout\n```\n", .{ .links = &.{
+        .{ .path = "bin/keycheck", .target = "/tools/keycheck" },
+        .{ .path = "lang/python3", .target = "/tools/python3.12" },
+    } });
+    defer done(r);
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    try t.expectEqualStrings("/tools/keycheck", try r.tmp.dir.readLink("bin/keycheck", &buf));
+    try t.expectEqualStrings("/tools/python3.12", try r.tmp.dir.readLink("lang/python3", &buf));
+    try expectRow(.{ .line = 3, .lang = "fixture", .class = .ran, .exit = 0 }, r.report().rows[0]);
+}
+
+const twice_linked = [_]run.Link{ .{ .path = "bin/x", .target = "/a" }, .{ .path = "bin/x", .target = "/b" } };
+
+test "a link that cannot be made stops the run before any block runs, as does a lang directory already there" {
+    const r = try runPage("# P\n\n```fixture\nout\n```\n", .{ .links = &twice_linked });
+    defer done(r);
+    try t.expectEqualStrings("cannot link bin/x to /b in the work directory: PathAlreadyExists", r.outcome.unwritable);
+    try t.expectEqual(@as(usize, 0), r.spawner.spawned.items.len);
+    const lang = try runPage("# P\n\n```fixture\nout\n```\n", .{ .before = &.{"lang"} });
+    defer done(lang);
+    try t.expectEqualStrings("cannot make lang in the work directory: PathAlreadyExists", lang.outcome.unwritable);
+}
+
 fn fileAtB7(work: std.fs.Dir) anyerror!void {
     try work.writeFile(.{ .sub_path = "dirs/b7", .data = "" });
 }
@@ -346,6 +372,7 @@ const Case = struct {
     script: []const sandbox.Result = &.{},
     hook: @FieldType(Spawner, "hook") = null,
     require: bool = false,
+    links: []const run.Link = &.{},
 };
 
 test "every allocation failing is OutOfMemory, for every kind of row" {
@@ -375,6 +402,8 @@ test "every allocation failing is OutOfMemory, for every kind of row" {
         .{ .page = "# P\n\n```text\nt\n```\n", .require = true },
         // A file= block whose check fails, so its row allocates its diff.
         .{ .page = "# P\n\n```fixture file=f\nout\n```\n", .script = &.{.{ .class = .ran, .exit = 1, .stderr = "e" }} },
+        // A link that cannot be made, so the outcome allocates why.
+        .{ .page = "# P\n\n```fixture\nout\n```\n", .links = &twice_linked },
     };
     for (cases) |c| {
         var n: usize = 0;
@@ -387,7 +416,7 @@ test "every allocation failing is OutOfMemory, for every kind of row" {
             const work_path = try tmp.dir.realpathAlloc(a, ".");
             var spawner: Spawner = .{ .a = a, .work = tmp.dir, .work_path = work_path, .script = c.script, .hook = c.hook };
             var failing = t.FailingAllocator.init(a, .{ .fail_index = n });
-            const in: run.Input = .{ .page = "p.md", .text = c.page, .table = &table, .timeout_secs = 7, .require = c.require, .work = tmp.dir, .work_path = work_path };
+            const in: run.Input = .{ .page = "p.md", .text = c.page, .table = &table, .timeout_secs = 7, .require = c.require, .work = tmp.dir, .work_path = work_path, .links = c.links };
             if (run.run(failing.allocator(), spawner.of(), in)) |_| break else |e| try t.expectEqual(error.OutOfMemory, e);
         }
     }
