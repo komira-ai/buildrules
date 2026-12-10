@@ -20,4 +20,6 @@ engine_module(
         "ignore_test.zig",
         "kit_test.zig",
     ],
+    # The scratch directory, outside the checkout, of the test of a name that is not UTF-8.
+    test_deps = ["//tools/testkit:outside_scratch"],
 )
