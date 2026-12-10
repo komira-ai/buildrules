@@ -154,6 +154,19 @@ test "a `}`, `{` or `;` in a string ends nothing, a custom property's name keeps
     });
 }
 
+test "a known text colour on a background that names an undeclared property is refused for the background, in each scheme" {
+    try expect(&one(
+        \\body { background: #ffffff; }
+        \\.ghost { color: #000000; background: var(--nope); }
+        \\.both { color: var(--gone); background: var(--nope); }
+    ), &.{
+        "contrast a.css:2: the colour var(--nope) of `.ghost` names --nope, which no :root declares, so its contrast cannot be known",
+        "contrast a.css:3: the colour var(--gone) of `.both` names --gone, which no :root declares, so its contrast cannot be known",
+        "contrast a.css:2: the colour var(--nope) of `.ghost` names --nope, which no :root declares, so its contrast cannot be known",
+        "contrast a.css:3: the colour var(--gone) of `.both` names --gone, which no :root declares, so its contrast cannot be known",
+    });
+}
+
 test "with no body background, a rule that gives only a colour is not judged" {
     try expect(&one("a { color: #fff; }\nbody { color: #000; }"), &.{});
 }
