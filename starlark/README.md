@@ -177,6 +177,7 @@ comprehensions, freezing, `load` and type annotations checked at run time. `star
 | `ops.zig` | Operators, `in`, indexes and slices, fields and methods, iteration and unpacking |
 | `format.zig` | `%` and the format of f-strings and `str.format` |
 | `types.zig` | Type annotations, compiled and checked at run time |
+| `loader.zig` | The host's interface: the `Loader` that reads a file by its path, the dialect and injected globals of each type of file, and the module string of a `load` resolved to a path |
 | `module.zig` | The session: modules, `load`, freezing at the end of a module, and errors rendered as starlark-rust renders them |
 | `builtins.zig` | The universe: the constants, the types and starlark-rust's global functions |
 | `methods.zig` | The methods of a value's type, found by name (`x.name`) and listed (`dir(x)`) |
@@ -209,6 +210,51 @@ bytes each allocation from a module's arena, the session's own arena (its module
 `evaluation stopped: the step limit (N) was exceeded` or `... the memory limit (N bytes) was exceeded`. `catch` and the other Starlark
 code cannot intercept these. `max_depth` (500) bounds nested calls.
 
+### Modules and load
+
+The evaluator reads no file, no clock and no network, and starts no process. The host gives a session two things (`eval/loader.zig`):
+
+- a `Loader`: a function from a path (a cell and a path in it) to the file's bytes, or nothing. The build engine reads its tree, `starlark
+  run` a directory (`--module-dir`), the tests a table that records every path it is asked for;
+- `Kinds`: for each type of file (`bzl`, `buck`, `package`), its dialect and the globals the host injects into it, as Buck2 gives a
+  `.bzl` file, a `BUCK` file and a `PACKAGE` file different names. A file a `load` reads is a `.bzl` file. A file may define, or load, a
+  name the host injects: its own binding shadows the injected one, silently, as starlark-rust resolves a module's names before the
+  globals.
+
+The module string of a `load` is resolved against the loading file as Buck2's `parse_import` resolves it (facebook/buck2
+`app/buck2_interpreter/src/parse_import.rs`, at the commit of the dialects above):
+
+| Module string | The file |
+|---|---|
+| `@cell//pkg:file.bzl`, `@cell//pkg/file.bzl` | `pkg/file.bzl` in `cell` |
+| `//pkg:file.bzl`, `//pkg/file.bzl`, `@//pkg:file.bzl` | `pkg/file.bzl` in the loading file's cell |
+| `:file.bzl` | `file.bzl` in the loading file's directory |
+| `file.bzl`, `sub/file.bzl` | that path from the loading file's directory |
+
+Anything else is refused with Buck2's message: `cell//pkg:file.bzl` (a `load` needs the `@`), an empty file name, a file name with a
+`/`, a path with `.`, `..`, an empty component, a backslash or a leading `/`. A cell is named as it is written; the host maps it to its
+files.
+
+Then, as starlark-rust and Buck2 have it:
+
+- each file is evaluated once per session, and frozen: every later `load` of it gets the same values, and none can change them (a
+  file whose evaluation failed is not kept: a later `load` evaluates it again);
+- a `load` nested deeper than the limit on nested calls (500) is refused (`load: more than 500 nested loads`), so that a long chain of
+  loads cannot exhaust the machine's stack;
+- a `load` of a file whose evaluation has not ended is a cycle, refused at that `load` with the files in the order of their loads:
+  `load cycle: a.bzl -> b.bzl -> a.bzl`;
+- a name starting with `_` cannot be loaded (``Cannot import private symbol `_x` ``); a name a module binds only by `load` is not
+  exported, as the Buck2 dialects do not re-export loads (``Module symbol `x` is not exported``), but one it also assigns is; a name the
+  module does not define is `load: name x not found in module m.bzl`, with the closest name it exports when one is near;
+- `load` is a statement of the top level only (`` `load` must only occur at the top of a module ``); a name it binds is unbound until it
+  runs; a name loaded twice, or loaded and assigned, is bound by the later statement, as upstream lets it be;
+- the limits of the session count every module: a step limit set before a `load` stops the loaded module's top level too.
+
+`starlark run --module-dir DIR FILE` puts FILE at the top of the tree of DIR: `load("x.bzl")`, `load(":x.bzl")` and `load("//:x.bzl")`
+all read `DIR/x.bzl`, and there is no other cell. A path out of the tree (`load("../x.bzl")`) is refused as Buck2 refuses it. An error in a
+loaded file names it by its path in the tree (`lib/x.bzl:3:1`), not by `DIR`. A `BUCK` file (`--dialect buck`) loads its `.bzl` files in
+the `bzl` dialect.
+
 ### Types
 
 In a dialect whose types are enabled (`bzl`), annotations are checked when the program runs:
@@ -234,6 +280,11 @@ A wrong type is found only when the code that has it runs.
 ### Deliberate differences from upstream
 
 - `assert` is a reserved word in starlark-rust, so `conformance/asserts.star` exports only `asserts` and `freeze`.
+- A name a module does not define is `load: name x not found in module m` (starlark-go's words, which misc.star checks), not
+  starlark-rust's ``Module has no symbol `x` ``. A missing file and a cycle have messages of their own: neither starlark-rust nor
+  Buck2's interpreter has one (the host reports the first, Buck2's dependency graph the second).
+- A cell is the name written in the module string; Buck2 resolves it through the cell aliases of the loading file's cell. A host that
+  has aliases gives each file one name: two names of one file are two modules here.
 - An annotated assignment that fails says `for return type`, as upstream does.
 - A refused `T[...]` annotation is named by the text of its expression, not by the value it evaluates to.
 - `len` of a range with more than 2^63 - 1 elements is a big int, not an overflow.
@@ -264,7 +315,7 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/conformance:golden_unit` | the driver: every golden of each kind passes, a golden edited by one character fails, malformed goldens, the diff and the ratchet |
 | `//starlark/conformance:syntax_unit` | `--mode syntax`: the report, a file that does not parse, the command line, data that is wrong, and `excluded_syntax.tsv` against the pins |
 | `//starlark/cmd:cli_unit` | the `starlark lex` and `starlark parse` commands |
-| `//starlark/cmd:run_unit` | `starlark run`: output, a rendered error, `--module-dir`, its loader and the harness's `catch`, `matches` and `_freeze`, the limit flags, usage errors, out of memory, an unwritable output |
+| `//starlark/cmd:run_unit` | `starlark run`: output, a rendered error, `--module-dir` (FILE at the top of its tree, a `BUCK` file loading `.bzl` files, a cycle), its loader and the harness's `catch`, `matches` and `_freeze`, the limit flags, usage errors, out of memory, an unwritable output |
 | `//starlark/eval:annotations_unit` | each type an annotation names, on parameters, `*args`, `**kwargs`, returns and assignments; the exact failure message; each refused annotation |
 | `//starlark/eval:args_unit` | arguments bound by position and by name, positional-only and named-only parameters, and each binding error |
 | `//starlark/eval:bigint_unit` | integers past 2^64 in programs: arithmetic, bit operations, comparison with floats, formatting |
@@ -280,7 +331,8 @@ The runner's tests are in `conformance/README.md`. One test program per scenario
 | `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |
 | `//starlark/eval:int_unit` | the integer module: small and big arithmetic, division, bit operations, comparison, hashing, formatting |
 | `//starlark/eval:limits_unit` | the step limit stops a long `for` loop, the memory limit stops a growing list, the depth limit stops a runaway recursion |
-| `//starlark/eval:loads_unit` | `load`: modules found, evaluated once, names bound; each way a load fails, including `NAME not found in module` |
+| `//starlark/eval:loader_unit` | the module string of a `load` resolved as Buck2 resolves it: each form, and each refusal with Buck2's message |
+| `//starlark/eval:loads_unit` | `load`: the files the loader is asked for, and no other; a diamond evaluated once; loaded values frozen; private names, cycles, missing names, aliases; the step limit across a load; injected globals per type of file, and shadowing them |
 | `//starlark/eval:operators_unit` | arithmetic, sequences, `in`, indexes and slices, augmented assignment, and each operator's type error |
 | `//starlark/eval:propagation_unit` | an error in each part of a statement or an expression stops it; a name that is nowhere refused wherever resolution reads one; an annotation with a part that is not a type |
 | `//starlark/eval:recursion_unit` | direct and mutual recursion |
