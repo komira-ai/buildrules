@@ -240,7 +240,7 @@ says `local: 0` and counts every labelled target as passed. In a release `stage 
 command, so a test whose package is a target built in the same build (`toy_package` of `//cli:buildrules_linux_x86_64` or `//cli:buildrules_macos_arm64`,
 `//cli/blackbox`) runs the command line the release is about to ship, with its version, and nothing published is needed. A farm that is not configured fails the
 run; it never skips it. A test that is red on the farm by design or for something the farm does not give yet
-(`tests:fuse`, `tests:nfs_macos`, the fault scenarios of `//tools/buck2_contract`) is not labelled, since a labelled test that is red stops the release.
+(`tests:fuse`, `tests:nfs_macos`) is not labelled, since a labelled test that is red stops the release.
 RELEASING.md, "Black-box tests on a schedule and before each release", says when it runs and what it needs.
 
 ## The runner, `blackbox_run run`

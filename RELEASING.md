@@ -190,9 +190,9 @@ for `tag` or `publish`).
 
 **`//tools/buck2_contract`.** The pinned buck2 must re-attach to a running remote action over a new connection when the connection to the farm is cut (`WaitExecution`), and finish
 the build, not fail with `RE channel error` and not hang. Three black-box tests run the buck2 that `tools/buck2` pins against a stand-in remote-execution server and a fault proxy, all inside one farm
-job: `buck2_reattach_contract_control` (a healthy connection) is labelled `blackbox-scheduled`, so it runs in every release and every day and gates the release; `buck2_reattach_contract_reset` (the
-established connections are reset) and `buck2_reattach_contract_blackhole` (they go silent) are **not labelled**, because the buck2 release pinned today does not re-attach and they are red by
-design. They get the label when `tools/buck2` pins a buck2 that does (`tools/buck2_contract/README.md`).
+job: `buck2_reattach_contract_control` (a healthy connection), `buck2_reattach_contract_reset` (the established connections are reset) and `buck2_reattach_contract_blackhole` (they go
+silent). All three are labelled `blackbox-scheduled`, so they run in every release and every day and gate the release: the buck2 release pinned today re-attaches
+(`tools/buck2_contract/README.md`).
 
 To add a test to the set: label the `blackbox_test` `blackbox-scheduled`, and know that from then on a red run of it stops the release. A test that is red on the farm by design or for want of
 something the farm does not give yet (`//rules/blackbox/tests:fuse` until the farm passes the FUSE device on, `//rules/blackbox/tests:nfs_macos` until the farm's Macs give a job
