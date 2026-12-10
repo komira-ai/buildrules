@@ -12,12 +12,18 @@
 //! - A group=NAME that no other block of the page has is `fence-group-single`: a group of one is a misspelt name.
 //! - A fence without a closing fence is `fence-unclosed`: it runs to the end of its container or of the page, and takes the text
 //!   after it with it.
+//! - A Mojo block takes the hidden lines of the `<!-- mojo-hidden -->` comments next to it (hidden.zig, whose refusals are the page's
+//!   too). A ```mojo block (not `module`) whose hidden lines start on line 1 is `hidden-layout`: its program has no line before them
+//!   for `def main() raises:` (mojo.zig). A hidden comment after a block stands between it and an output fence, which is then
+//!   `fence-output-orphan`: the block and its output come first, the hidden lines before the block.
 //!
-//! Every refusal names the page (as the caller names it) and the line of the opening fence, from 1; they are in report order
+//! Every refusal names the page (as the caller names it) and a line, from 1: that of the opening fence, or for a `hidden-*` refusal
+//! that of its comment (line 1 for a hidden line there); they are in report order
 //! (report.before). What `read` returns was allocated with the allocator it was given, which is an arena: no slice is freed alone.
 
 const std = @import("std");
 const fence = @import("fence.zig");
+const hidden = @import("hidden.zig");
 const info = @import("info.zig");
 const report = @import("report.zig");
 const Allocator = std.mem.Allocator;
@@ -38,6 +44,8 @@ pub const Block = struct {
     attrs: info.Attrs,
     /// The lines of the block.
     body: []const fence.Line,
+    /// The hidden lines of a Mojo block, which run with it and are not shown.
+    hidden: hidden.Lines = .{},
     stdout: ?Output = null,
     stderr: ?Output = null,
 };
@@ -51,8 +59,8 @@ const Refusals = struct {
     file: []const u8,
     list: std.ArrayList(report.Refusal) = .empty,
 
-    /// `read` reserved room for every refusal a page can have: three per fence at most (fence-unclosed; its info string's refusal or
-    /// fence-output-orphan; fence-group-single).
+    /// `read` reserved room for every refusal a page can have: three per fence at most (fence-unclosed; its info string's refusal,
+    /// hidden-layout or fence-output-orphan; fence-group-single), and those of the hidden comments (hidden.zig), added last.
     fn add(self: *Refusals, line: usize, code: []const u8, message: []const u8) void {
         self.list.appendAssumeCapacity(.{ .file = self.file, .line = @intCast(line), .code = code, .message = message });
     }
@@ -85,8 +93,10 @@ fn notRun(lang: []const u8, attrs: info.Attrs, langs: []const info.Lang) ?[]cons
 
 /// The blocks of `page` (named `file` in every refusal) and its refusals, against the runner table `langs`.
 pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const info.Lang) Allocator.Error!Page {
-    const fs = try fence.find(alloc, page);
-    var refusals = Refusals{ .file = file, .list = try std.ArrayList(report.Refusal).initCapacity(alloc, 3 * fs.len) };
+    const found = try fence.findAll(alloc, page);
+    const fs = found.fences;
+    const hid = try hidden.attach(alloc, file, fs, found.comments);
+    var refusals = Refusals{ .file = file, .list = try std.ArrayList(report.Refusal).initCapacity(alloc, 3 * fs.len + hid.refusals.len) };
     var blocks = try std.ArrayList(Block).initCapacity(alloc, fs.len);
     // For each fence: the block it is (code), or the block its output went to (output), or null.
     const owner = try alloc.alloc(?usize, fs.len);
@@ -107,8 +117,12 @@ pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const
                 refusals.add(f.line, p.code, p.message);
             },
             .code => |c| {
+                const h = hid.lines[i];
+                if (std.mem.eql(u8, c.lang, "mojo") and !c.attrs.module and h.before.len > 0 and h.before[0].number == 1) {
+                    refusals.add(1, "hidden-layout", "the block's first line is page line 1, a mojo-hidden line, which leaves no line before it for `def main() raises:`");
+                }
                 owner[i] = blocks.items.len;
-                blocks.appendAssumeCapacity(.{ .line = @intCast(f.line), .lang = c.lang, .info = f.info, .attrs = c.attrs, .body = f.body });
+                blocks.appendAssumeCapacity(.{ .line = @intCast(f.line), .lang = c.lang, .info = f.info, .attrs = c.attrs, .body = f.body, .hidden = h });
             },
             .output => |stream| {
                 const prev = f.after orelse {
@@ -145,6 +159,7 @@ pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const
         }
         if (n == 1) refusals.add(b.line, "fence-group-single", try std.fmt.allocPrint(alloc, "only this block has group={s}; blocks of one group share a directory, so a group of one is a misspelt name", .{g}));
     }
+    refusals.list.appendSliceAssumeCapacity(hid.refusals);
     std.mem.sort(report.Refusal, refusals.list.items, {}, report.before);
     return .{ .blocks = blocks.items, .refusals = refusals.list.items };
 }
