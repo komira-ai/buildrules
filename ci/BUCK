@@ -1516,6 +1516,7 @@ group(name = "all", deps = [
     "//tools/docs/cli_reference:linux_aarch64_is_aarch64_linux_musl",
     "//tools/docs/cli_reference:linux_x86_64_is_x86_64_linux_musl",
     "//tools/docs/cli_reference:macos_arm64_is_aarch64_macos",
+    "//tools/docs/docblocks:bound_integration",
     "//tools/docs/docblocks:docblocks",
     "//tools/docs/docblocks:docblocks_driver",
     "//tools/docs/docblocks:docblocks_linux_aarch64",
