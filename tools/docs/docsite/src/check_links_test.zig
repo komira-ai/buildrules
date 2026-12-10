@@ -113,7 +113,7 @@ const dist_pages = [_][2][]const u8{
     // A raw-twin link to another page's twin, and one to another origin.
     .{ "docs/e/index.html", "<link rel=\"alternate\" type=\"text/markdown\" href=\"/docs/a.md\">" },
     .{ "docs/f/index.html", "<link rel=\"alternate\" type=\"text/markdown\" href=\"https://e.example/f.md\">" },
-    // A raw-twin link with no href.
+    // A raw-twin link with no href, which names the page itself, as an empty URL does.
     .{ "docs/g.html", "<link rel=\"alternate\" type=\"text/markdown\">" },
     .{ "index.html", index_html },
 };
@@ -190,7 +190,7 @@ test "link-dead, anchor-dead, orphan and twin, each with its file, line and mess
         "twin docs/d/index.html:2: the page has 2 links to a raw twin (<link rel=\"alternate\" type=\"text/markdown\">); it has one, to `docs/d.md`",
         "twin docs/e/index.html:1: the page's link to its raw twin names `docs/a.md`, not its raw twin `docs/e.md`",
         "twin docs/f/index.html:1: the page's link to its raw twin names ``, not its raw twin `docs/f.md`",
-        "twin docs/g.html:1: the page's link to its raw twin names ``, not its raw twin `docs/g.md`",
+        "twin docs/g.html:1: the page's link to its raw twin names `docs/g.html`, not its raw twin `docs/g.md`",
         "twin docs/orphan.md:0: the raw page has no HTML page, `docs/orphan/index.html` or `docs/orphan.html`",
     });
 }
