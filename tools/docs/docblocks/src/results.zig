@@ -7,8 +7,8 @@
 //!
 //! One line, then a newline. `counts` holds `blocks`, `failed`, each class in the order of `Class`, and `refusals`, every key always.
 //! A row holds `line`, `lang` and `class`, then only what it has, in this order: `exit` (class `ran`), `signal` (class `signal`),
-//! `no_run` (true, for a block checked and not run), `file` (its `file=` path), `reason` (why it did not run: an `ignore` reason, or what
-//! refused it) and `diff` (what failed). A row fails exactly when it has a `diff`. The refusals are report.zig's, sorted as there.
+//! `no_run` (true, for a block checked and not run), `file` (its `file=` path), `reason` (why it did not run: an `ignore` reason, a
+//! `[code] skip` reason, or what refused it) and `diff` (what failed). A row fails exactly when it has a `diff`. The refusals are report.zig's, sorted as there.
 //! Nothing in it depends on the machine or the run: no time, no absolute path (the page and every refusal's file are relative, or the
 //! report is not written), and every string is UTF-8.
 
@@ -17,7 +17,7 @@ const report = @import("report.zig");
 const Allocator = std.mem.Allocator;
 const Sink = report.Sink;
 
-/// What happened to a block: the classes of the runner contract (sandbox.zig), then three for a block that does not run.
+/// What happened to a block: the classes of the runner contract (sandbox.zig), then five for a block that no runner runs.
 pub const Class = enum {
     ran,
     hang,
@@ -31,6 +31,10 @@ pub const Class = enum {
     written,
     /// A language that is only shown (`text`).
     shown,
+    /// A language docblocks checks itself, with no process (`toml`, `json`; syntax.zig): its text was parsed, and nothing ran.
+    checked,
+    /// A language of `[code] skip` in docs.toml: not run, for the reason given there.
+    skipped,
 };
 
 pub const Row = struct {

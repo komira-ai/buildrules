@@ -144,7 +144,7 @@ test "run_end_to_end: the built program runs a page's block with the fixture run
     try t.expectEqualStrings("", clean.stdout);
     try t.expectEqual(@as(u8, 0), clean.code);
     try t.expectEqualStrings("{\"page\":\"docs/index.md\",\"counts\":{\"blocks\":1,\"failed\":0,\"ran\":1,\"hang\":0,\"output-too-big\":0,\"signal\":0," ++
-        "\"oom\":0,\"refused\":0,\"ignored\":0,\"written\":0,\"shown\":0,\"refusals\":0},\"rows\":[{\"line\":3,\"lang\":\"fixture\",\"class\":\"ran\"," ++
+        "\"oom\":0,\"refused\":0,\"ignored\":0,\"written\":0,\"shown\":0,\"checked\":0,\"skipped\":0,\"refusals\":0},\"rows\":[{\"line\":3,\"lang\":\"fixture\",\"class\":\"ran\"," ++
         "\"exit\":0}],\"refusals\":[]}\n", try dir.readFileAlloc(a, "r.json", 1 << 16));
 
     try dir.writeFile(.{ .sub_path = "docs/index.md", .data = "# Demo\n\n```fixture\nout ho\n```\n\n```output\nhi\n```\n" });
