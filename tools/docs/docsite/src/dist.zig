@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The site written into dist: every page of docs.toml as its HTML document, the style sheets, and a copy of each example file a page
-//! links to. Nothing is written until every page is rendered and checked, so a refused site leaves no page behind.
+//! The site written into dist: every page of docs.toml as its HTML document and its raw twin, the style sheets, a copy of each example
+//! file a page links to, llms.txt and llms-full.txt. Nothing is written until every page is rendered and checked, so a refused site
+//! leaves no page behind.
 //!
 //! 1. Each page (site.zig, in its order) is read from the tree and rendered (render.zig), its links resolved on the site (links.zig).
 //!    A page that refuses (a diagram, `link-escape`) or has no H1, the title it is listed by (`page-h1`), refuses the site.
 //! 2. The navigation is the sections of docs.toml, each page by its title (layout.zig); each page is laid out in its document, and a
 //!    document holding what the Content-Security-Policy would block (csp.zig) refuses the site, `csp-inline`.
 //! 3. Written, each under `out`: the page at `/` to `index.html`, the page at `/docs/x/` to `docs/x/index.html` (site.zig, `fileOf`);
-//!    assets/theme.css and assets/site.css to `assets/<hash>/` (assets/assets.zig); and each example file linked, once, copied to
-//!    `examples/<its path from the tree's root>`, the path of its URL (links.zig), in the order of the paths. Each is looked at first:
-//!    one that is not there, or is not a file, is exit 2 before anything is written.
+//!    the raw twin of each page (twin.zig) to the path of its raw URL, `index.md` and `docs/x.md`; assets/theme.css and assets/site.css
+//!    to `assets/<hash>/` (assets/assets.zig); each example file linked, once, copied to `examples/<its path from the tree's root>`, the
+//!    path of its URL (links.zig), in the order of the paths; and llms.txt and llms-full.txt (llms.zig). Each example file is read
+//!    first: one that is not there, is not a file, or is larger than a page may be, is exit 2 before anything is written.
+//!
+//! llms.txt lists the sections of docs.toml with each page's title, the URL of its raw twin and its note (the section's `note`, else the
+//! first sentence of the page's first paragraph, render.zig); the pages of the optional sections go under one `## Optional`. A home
+//! page no section lists is the first page of the first section that is not optional, or of a section `Docs` before the optional ones
+//! when there is none. llms-full.txt holds each page's twin and the example files it links to that are text.
 //!
 //! What is written depends on the bytes of docs.toml, of the pages and of the example files alone: no clock, no path of the tree or of
 //! `out`, no order but docs.toml's and the paths'.
@@ -18,8 +25,10 @@ const std = @import("std");
 const assets = @import("assets");
 const csp = @import("csp.zig");
 const layout = @import("layout.zig");
+const llms = @import("llms.zig");
 const render = @import("render.zig");
 const site = @import("site.zig");
+const twin = @import("twin.zig");
 const Allocator = std.mem.Allocator;
 
 /// A page larger than this is not read (exit 2).
@@ -39,13 +48,14 @@ pub const Outcome = union(enum) {
 pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, out_name: []const u8) Allocator.Error!Outcome {
     const pages = s.links.pages;
     const rendered = try alloc.alloc(render.Page, pages.len);
+    const sources = try alloc.alloc([]const u8, pages.len);
     var refused = std.ArrayList([]const u8).empty;
-    for (pages, rendered) |p, *r| {
-        const bytes = tree.readFileAlloc(alloc, p.path, max_page_bytes) catch |e| switch (e) {
+    for (pages, rendered, sources) |p, *r, *bytes| {
+        bytes.* = tree.readFileAlloc(alloc, p.path, max_page_bytes) catch |e| switch (e) {
             error.OutOfMemory => |oom| return oom,
             else => return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: {s}", .{ p.path, @errorName(e) }) },
         };
-        r.* = switch (try render.html(alloc, p.path, bytes, s.links)) {
+        r.* = switch (try render.html(alloc, p.path, bytes.*, s.links)) {
             .page => |ok| ok,
             .refused => |why| {
                 try refused.appendSlice(alloc, why);
@@ -80,7 +90,7 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
     }
     if (refused.items.len > 0) return .{ .refused = refused.items };
 
-    // Each example file linked, once, in the order of the paths, looked at before anything is written.
+    // Each example file linked, once, in the order of the paths, read before anything is written.
     var examples = std.ArrayList([]const u8).empty;
     for (rendered) |r| {
         for (r.examples) |e| {
@@ -88,13 +98,27 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
         }
     }
     std.mem.sort([]const u8, examples.items, {}, lessThan);
-    for (examples.items) |e| {
+    const example_bytes = try alloc.alloc([]const u8, examples.items.len);
+    for (examples.items, example_bytes) |e, *b| {
         const st = tree.statFile(e) catch |err| return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: {s}", .{ e, @errorName(err) }) };
         if (st.kind != .file) return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: not a file", .{e}) };
+        b.* = tree.readFileAlloc(alloc, e, max_page_bytes) catch |err| switch (err) {
+            error.OutOfMemory => |oom| return oom,
+            else => return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read {s}: {s}", .{ e, @errorName(err) }) },
+        };
     }
+
+    const twins = try alloc.alloc([]u8, pages.len);
+    for (pages, sources, twins) |p, bytes, *t| t.* = try twin.write(alloc, p.path, bytes, s.links, s.domain);
+    const in = try llmsInput(alloc, s, rendered, twins, .{ .paths = examples.items, .bytes = example_bytes });
+    const index = try llms.index(alloc, in);
+    const full = try llms.full(alloc, in);
 
     for (pages, documents) |p, d| {
         if (try put(alloc, out, out_name, try site.fileOf(alloc, p.url), d)) |why| return .{ .failed = why };
+    }
+    for (pages, twins) |p, t| {
+        if (try put(alloc, out, out_name, (try site.rawUrlOf(alloc, p.url))[1..], t)) |why| return .{ .failed = why };
     }
     for (assets.files) |f| {
         if (try put(alloc, out, out_name, try std.mem.concat(alloc, u8, &.{ "assets/", &hash, "/", f.name }), f.bytes)) |why| return .{ .failed = why };
@@ -104,7 +128,67 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
         out.makePath(std.fs.path.dirname(to).?) catch |err| return .{ .failed = try cannotWrite(alloc, out_name, to, err) };
         tree.copyFile(e, out, to, .{}) catch |err| return .{ .failed = try std.fmt.allocPrint(alloc, "cannot copy {s} to {s}/{s}: {s}", .{ e, out_name, to, @errorName(err) }) };
     }
+    if (try put(alloc, out, out_name, "llms.txt", index)) |why| return .{ .failed = why };
+    if (try put(alloc, out, out_name, "llms-full.txt", full)) |why| return .{ .failed = why };
     return .written;
+}
+
+/// The example files of the site, in the order of their paths, and the bytes of each.
+const Examples = struct { paths: []const []const u8, bytes: []const []const u8 };
+
+/// What llms.txt and llms-full.txt are written from: the sections of `s`, each page with its title, its raw twin (`twins`) and its note,
+/// and the example files it links to that are text (see the file comment).
+fn llmsInput(alloc: Allocator, s: site.Site, rendered: []const render.Page, twins: []const []u8, examples: Examples) Allocator.Error!llms.Input {
+    var sections = std.ArrayList(llms.Section).empty;
+    var optional = std.ArrayList(llms.Item).empty;
+    var home_listed = false;
+    for (s.sections) |section| {
+        const items = try alloc.alloc(llms.Item, section.pages.len);
+        for (section.pages, items) |i, *item| {
+            home_listed = home_listed or i == 0;
+            item.* = try itemOf(alloc, s, rendered, twins, examples, i, section.note);
+        }
+        if (section.optional) {
+            try optional.appendSlice(alloc, items);
+        } else {
+            try sections.append(alloc, .{ .name = section.name, .items = items });
+        }
+    }
+    if (!home_listed) {
+        const home = try itemOf(alloc, s, rendered, twins, examples, 0, null);
+        if (sections.items.len > 0) {
+            sections.items[0].items = try std.mem.concat(alloc, llms.Item, &.{ &.{home}, sections.items[0].items });
+        } else {
+            try sections.append(alloc, .{ .name = "Docs", .items = try alloc.dupe(llms.Item, &.{home}) });
+        }
+    }
+    return .{ .name = s.name, .summary = s.summary, .domain = s.domain, .sections = sections.items, .optional = optional.items };
+}
+
+/// The line and the part of llms-full.txt of the page `i` of `s`, its note `note` when its section has one.
+fn itemOf(alloc: Allocator, s: site.Site, rendered: []const render.Page, twins: []const []u8, examples: Examples, i: usize, note: ?[]const u8) Allocator.Error!llms.Item {
+    const r = rendered[i];
+    var files = std.ArrayList(llms.File).empty;
+    for (r.examples) |e| {
+        for (examples.paths, examples.bytes) |path, bytes| {
+            if (!std.mem.eql(u8, path, e) or !llms.isText(bytes) or linked(files.items, e)) continue;
+            try files.append(alloc, .{ .path = e, .bytes = bytes });
+        }
+    }
+    return .{
+        .title = r.title.?,
+        .path = try site.rawUrlOf(alloc, s.links.pages[i].url),
+        .note = note orelse try llms.note(alloc, r.first),
+        .text = twins[i],
+        .files = files.items,
+    };
+}
+
+fn linked(files: []const llms.File, path: []const u8) bool {
+    for (files) |f| {
+        if (std.mem.eql(u8, f.path, path)) return true;
+    }
+    return false;
 }
 
 fn contains(list: []const []const u8, s: []const u8) bool {

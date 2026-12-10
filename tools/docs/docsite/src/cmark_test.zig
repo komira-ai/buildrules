@@ -80,13 +80,34 @@ test "the node types, events and fence accessors are the library's" {
     // The document, the heading, its text, the HTML block, the paragraph, the code span, the text between, the image and its text,
     // and the two code blocks; the four containers (the document, the heading, the paragraph, the image) are exited, the leaves are not.
     const document: c_int = 0x8000 | 0x0001;
-    const paragraph: c_int = 0x8000 | 0x0008;
     try t.expectEqualSlices(c_int, &.{
-        document,             cmark.NODE_HEADING, cmark.NODE_TEXT, cmark.NODE_HTML_BLOCK, paragraph,
+        document,             cmark.NODE_HEADING, cmark.NODE_TEXT, cmark.NODE_HTML_BLOCK, cmark.NODE_PARAGRAPH,
         cmark.NODE_CODE,      cmark.NODE_TEXT,    cmark.NODE_IMAGE, cmark.NODE_TEXT,      cmark.NODE_CODE_BLOCK,
         cmark.NODE_CODE_BLOCK,
     }, entered.items);
     try t.expectEqual(@as(usize, 4), exits);
+}
+
+test "a line ending in a paragraph is a soft break, and two spaces before it a hard one" {
+    const parser = cmark.cmark_parser_new(cmark.OPT_UNSAFE);
+    defer cmark.cmark_parser_free(parser);
+    const page = "a\nb  \nc\n";
+    cmark.cmark_parser_feed(parser, page.ptr, page.len);
+    const doc = cmark.cmark_parser_finish(parser);
+    defer cmark.cmark_node_free(doc);
+    const iter = cmark.cmark_iter_new(doc);
+    defer cmark.cmark_iter_free(iter);
+    var entered = std.ArrayList(c_int).empty;
+    defer entered.deinit(t.allocator);
+    while (true) {
+        const event = cmark.cmark_iter_next(iter);
+        if (event == cmark.EVENT_DONE) break;
+        if (event == cmark.EVENT_ENTER) try entered.append(t.allocator, cmark.cmark_node_get_type(cmark.cmark_iter_get_node(iter)));
+    }
+    try t.expectEqualSlices(c_int, &.{
+        0x8000 | 0x0001,     cmark.NODE_PARAGRAPH, cmark.NODE_TEXT, cmark.NODE_SOFTBREAK, cmark.NODE_TEXT,
+        cmark.NODE_LINEBREAK, cmark.NODE_TEXT,
+    }, entered.items);
 }
 
 test "a raw HTML block made by hand renders its literal, where it is put" {
