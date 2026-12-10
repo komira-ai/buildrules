@@ -16,8 +16,19 @@ const langs = [_]info.Lang{
 };
 
 const codes = [_][]const u8{
-    "fence-attr-bad",     "fence-exit-bad",           "fence-file-path",     "fence-group-single", "fence-ignore-reason",
-    "fence-no-lang",      "fence-no-run-unsupported", "fence-output-orphan", "fence-unclosed",     "fence-unknown-lang",
+    "fence-attr-bad",
+    "fence-exit-bad",
+    "fence-file-path",
+    "fence-group-single",
+    "fence-ignore-reason",
+    "fence-no-lang",
+    "fence-no-run-unsupported",
+    "fence-output-orphan",
+    "fence-unclosed",
+    "fence-unknown-lang",
+    "hidden-layout",
+    "hidden-marker",
+    "hidden-orphan",
 };
 
 test "a fixture per refusal code: its report lines, and no other code" {
@@ -155,6 +166,36 @@ test "a page with no fence has no block and no refusal" {
     try t.expectEqual(@as(usize, 0), got.refusals.len);
 }
 
+test "a Mojo block takes its hidden lines; a ```mojo block whose hidden line is line 1 has no line for def main, a module needs none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try readPage(a, "<!-- mojo-hidden a -->\n```mojo\nb\n```\n");
+    try t.expectEqualStrings("p.md:1:hidden-layout: the block's first line is page line 1, a mojo-hidden line, which leaves no line before it for" ++
+        " `def main() raises:`\n", try report.lines(a, first.refusals));
+    const module = try readPage(a, "<!-- mojo-hidden a -->\n```mojo module\nb\n```\n<!-- mojo-hidden c -->\n");
+    try t.expectEqual(@as(usize, 0), module.refusals.len);
+    const h = module.blocks[0].hidden;
+    try t.expectEqual(@as(usize, 1), h.before[0].number);
+    try t.expectEqualStrings("a", h.before[0].text);
+    try t.expectEqual(@as(usize, 5), h.after[0].number);
+    try t.expectEqualStrings("c", h.after[0].text);
+    // What the page shows of the block is its own lines alone.
+    try t.expectEqual(@as(usize, 1), module.blocks[0].body.len);
+    try t.expectEqualStrings("b", module.blocks[0].body[0].text);
+}
+
+test "a hidden comment between a block and its output fence leaves the output fence orphan; refusals of both kinds in page order" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const after = try readPage(a, "# P\n\n```mojo\nb\n```\n<!-- mojo-hidden c -->\n```output\nx\n```\n");
+    try t.expectEqualStrings("p.md:7:fence-output-orphan: an output fence follows the code block it belongs to; no code block is just before this one\n", try report.lines(a, after.refusals));
+    const both = try readPage(a, "```nope\n```\n<!-- mojo_hidden -->\n");
+    try t.expectEqualStrings("p.md:1:fence-unknown-lang: `nope` is not a language of the runner table\n" ++
+        "p.md:3:hidden-marker: `<!-- mojo_hidden`: the hidden-lines marker is exactly `<!-- mojo-hidden`\n", try report.lines(a, both.refusals));
+}
+
 /// Allocation n fails, for each n until `text` is read with no failure; the failing allocator sits over a fresh arena, so every
 /// allocation reaches it (under an arena most would be served from a block the arena already holds).
 fn failEach(text: []const u8) !void {
@@ -173,4 +214,5 @@ fn failEach(text: []const u8) !void {
 test "every allocation that fails is returned as OutOfMemory" {
     inline for (codes) |code| try failEach(@embedFile("testdata/refuse/" ++ code ++ ".md"));
     try failEach("```shell\necho\n```\n```output\nx\n```\n");
+    try failEach("<!-- mojo-hidden a -->\n```mojo\nb\n```\n<!-- mojo-hidden c -->\n");
 }

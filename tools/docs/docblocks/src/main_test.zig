@@ -1,6 +1,7 @@
 //! //tools/docs/docblocks:docblocks_driver: the built program end to end, as the build runs it. The program is the environment variable
-//! DOCBLOCKS of the test action (`exec_tools` in the BUCK file), and the fixture runner of `run` (testdata/fixture_runner.zig) is
-//! FIXTURE_RUNNER; the report goes to the writable directory BUILDRULES_TEST_WORK, by an absolute path that must not reach the report.
+//! DOCBLOCKS of the test action (`exec_tools` in the BUCK file), the fixture runner of `run` (testdata/fixture_runner.zig) is
+//! FIXTURE_RUNNER and the fake Mojo compiler (testdata/fake_mojo.zig) FAKE_MOJO; the report goes to the writable directory
+//! BUILDRULES_TEST_WORK, by an absolute path that must not reach the report.
 //!
 //! These variables are how the build rule hands a test its inputs, not settings of the tool: `zig_test` (rules/zig/zig.bzl) runs the test
 //! binary with no arguments of its own and gives a built program only as `exec_tools` (an absolute path in the environment) and the
@@ -151,6 +152,30 @@ test "run_end_to_end: the built program runs a page's block with the fixture run
     try t.expectEqual(@as(u8, 1), failed.code);
     try t.expectEqualStrings("docs/index.md:3: output differs\ndocs/index.md:8: the first line that differs\n-hi\n+ho\n" ++
         "the whole output, 3 bytes:\nho\n", failed.stdout);
+}
+
+test "run_mojo_end_to_end: the built program runs a Mojo block with the compiler of --mojo, and an error on line 41 of README.md is README.md:41" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
+    const root = try std.fs.path.join(a, &.{ work, "mojorepo" });
+    try std.fs.cwd().makePath(root);
+    var dir = try std.fs.cwd().openDir(root, .{});
+    defer dir.close();
+    try dir.writeFile(.{ .sub_path = "docs.toml", .data = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\nlicense = \"MIT\"\nlang = \"en\"\n" ++
+        "home = \"README.md\"\n\n[pages]\nroots = [\"docs\"]\n\n[[section]]\nname = \"Start\"\npages = [\"README.md\"]\n" });
+    const mojo = try std.process.getEnvVarOwned(a, "FAKE_MOJO");
+    try dir.writeFile(.{ .sub_path = "README.md", .data = "# Demo\n\n" ++ "prose\n" ** 32 ++ "\n<!-- mojo-hidden\nfrom std.testing import assert_equal\n-->\n" ++
+        "```mojo\nvar x = 1\nassert_equal(undefined_name, x)\n```\n" });
+    const failed = try docblocksIn(a, root, &.{ "run", "--docs", "docs.toml", "--page", "README.md", "--work", "w1", "--report", "r.json", "--mojo", mojo });
+    try t.expectEqual(@as(u8, 1), failed.code);
+    try t.expectEqualStrings("README.md:39: exit 1, expected 0\nstderr:\nREADME.md:41:18: error: use of unknown declaration 'undefined_name'\n", failed.stdout);
+
+    try dir.writeFile(.{ .sub_path = "README.md", .data = "# Demo\n\n```mojo\nprint(\"hi\")\n```\n\n```output\nhi\n```\n" });
+    const clean = try docblocksIn(a, root, &.{ "run", "--docs", "docs.toml", "--page", "README.md", "--work", "w2", "--report", "r.json", "--mojo", mojo });
+    try t.expectEqualStrings("", clean.stdout);
+    try t.expectEqual(@as(u8, 0), clean.code);
 }
 
 test "examples_end_to_end: a file under an example root that no target lists is exit 1 and its line; listed, exit 0" {

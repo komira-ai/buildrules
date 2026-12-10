@@ -3,9 +3,10 @@
 //! on the farm. Each block here is a real process in a real sandbox; the unit tests (sandbox_test.zig, run_test.zig) drive the same code
 //! through fakes for every path.
 //!
-//! The fixture runner is the environment variable FIXTURE_RUNNER of the test action (`exec_tools` in the BUCK file), and the fixture
-//! pages are in the writable directory BUILDRULES_TEST_WORK (`data`), where each test also makes its own work directory. The two
-//! variables are how the build rule hands a test its inputs (main_test.zig says why), not settings of the tool.
+//! The fixture runner is the environment variable FIXTURE_RUNNER of the test action (`exec_tools` in the BUCK file), the fake Mojo
+//! compiler (testdata/fake_mojo.zig) is FAKE_MOJO, and the fixture pages are in the writable directory BUILDRULES_TEST_WORK (`data`),
+//! where each test also makes its own work directory. The variables are how the build rule hands a test its inputs (main_test.zig says
+//! why), not settings of the tool.
 
 const std = @import("std");
 const os = @import("os.zig");
@@ -32,20 +33,26 @@ const Page = struct {
 /// `fixture`, a runner that does not exist as `absent`, and `text`, which is only shown.
 fn runPage(a: std.mem.Allocator, name: []const u8, text: []const u8, timeout_secs: u32, require: bool) !Page {
     const e = try env(a);
-    const work_path = try std.fs.path.join(a, &.{ e.root, name });
-    try std.fs.cwd().makePath(work_path);
-    var work = try std.fs.cwd().openDir(work_path, .{});
-    defer work.close();
     const table = [_]run.Runner{
         .{ .lang = "fixture", .run = &.{e.fixture}, .check = &.{ e.fixture, "--check" } },
         .{ .lang = "absent", .run = &.{try std.fs.path.join(a, &.{ e.root, "no-such-runner" })} },
         .{ .lang = "text" },
     };
+    return runWith(a, name, text, timeout_secs, require, &table);
+}
+
+/// Runs `text` as `runPage` does, with the runner table `table`.
+fn runWith(a: std.mem.Allocator, name: []const u8, text: []const u8, timeout_secs: u32, require: bool, table: []const run.Runner) !Page {
+    const e = try env(a);
+    const work_path = try std.fs.path.join(a, &.{ e.root, name });
+    try std.fs.cwd().makePath(work_path);
+    var work = try std.fs.cwd().openDir(work_path, .{});
+    defer work.close();
     const host: os.Host = .{ .cwd = e.root };
     const outcome = try run.run(a, host.spawner(), .{
         .page = "docs/p.md",
         .text = text,
-        .table = &table,
+        .table = table,
         .timeout_secs = timeout_secs,
         .require = require,
         .work = work,
@@ -226,4 +233,80 @@ test "the report of a fixture page equals the hand-written expect.json byte for 
     defer data.close();
     const page = try runPage(a, "report", try data.readFileAlloc(a, "page.md", 1 << 16), 60, true);
     try t.expectEqualStrings(try data.readFileAlloc(a, "expect.json", 1 << 16), try results.render(a, page.report));
+}
+
+// ---- Mojo, with the fake compiler ------------------------------------------------------------------------------------------------------
+
+/// Runs `text` as `docs/p.md` with the fake Mojo compiler as `mojo` (run.mojoRunner).
+fn runMojo(a: std.mem.Allocator, name: []const u8, text: []const u8, require: bool) !Page {
+    const table = [_]run.Runner{try run.mojoRunner(a, try std.process.getEnvVarOwned(a, "FAKE_MOJO"))};
+    return runWith(a, name, text, 60, require, &table);
+}
+
+test "mojo_wrapper_wraps_in_main" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    // Statements at the top of a module do not compile: these run because they are in main.
+    const page = try runMojo(arena.allocator(), "mojo-wrapper", "# P\n\n```mojo\nvar x = 1\nprint(\"in main\")\n```\n\n```output\nin main\n```\n", false);
+    try expectPass(page.report.rows[0]);
+}
+
+test "mojo_module_is_whole_program" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    // A struct compiles only at module scope: this runs because the module is not put in a main.
+    const page = try runMojo(arena.allocator(), "mojo-module", "# P\n\n```mojo module\nstruct S:\n    var x: Int\n\ndef main():\n    print(\"module\")\n```\n\n" ++
+        "```output\nmodule\n```\n", false);
+    try expectPass(page.report.rows[0]);
+}
+
+test "hidden_lines_run_but_are_not_in_raw_twin_text_changes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const e = try env(a);
+    const text = "# P\n\n<!-- mojo-hidden print(\"hidden before\") -->\n```mojo\nprint(\"shown\")\n```\n\n```output\nhidden before\nshown\n```\n\n" ++
+        "```mojo exit=1\nprint(\"shown too\")\n```\n<!-- mojo-hidden\nraise Error(\"hidden after\")\n-->\n";
+    const file = try std.fs.path.join(a, &.{ e.root, "hidden.md" });
+    try std.fs.cwd().writeFile(.{ .sub_path = file, .data = text });
+    const page = try runMojo(a, "mojo-hidden", try std.fs.cwd().readFileAlloc(a, file, 1 << 16), false);
+    // The hidden line before printed; the one after raised, so the block ends with the exit it expects.
+    try expectPass(page.report.rows[0]);
+    try expectPass(page.report.rows[1]);
+    try t.expectEqual(@as(?u8, 1), page.report.rows[1].exit);
+    // The page on disk is the bytes it was, its comments in it.
+    try t.expectEqualStrings(text, try std.fs.cwd().readFileAlloc(a, file, 1 << 16));
+}
+
+test "error_on_line_41_reports_page_line_41" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const text = "# P\n\n" ++ "prose\n" ** 32 ++ "\n<!-- mojo-hidden\nfrom std.testing import assert_equal\n-->\n```mojo\nvar x = 1\n" ++
+        "assert_equal(undefined_name, x)\n```\n";
+    const page = try runMojo(arena.allocator(), "mojo-line-41", text, false);
+    try t.expectEqualStrings("exit 1, expected 0\nstderr:\ndocs/p.md:41:18: error: use of unknown declaration 'undefined_name'\n", page.report.rows[0].diff.?);
+}
+
+test "mojo_no_run_compile_only" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const page = try runMojo(a, "mojo-no-run", "# P\n\n```mojo no_run\nraise Error(\"never runs\")\n```\n", true);
+    // Built, not run: it passes, the build wrote its file in the block's directory, and no block ran.
+    try expectPass(page.report.rows[0]);
+    try std.fs.cwd().access(try std.fs.path.join(a, &.{ page.work, "dirs/b3/docblocks-check.out" }), .{});
+    try t.expectEqualStrings("blocks-none", page.report.refusals[0].code);
+}
+
+test "two_blocks_one_group_share_a_file" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const page = try runMojo(arena.allocator(), "mojo-group", "# P\n\n```mojo module group=g file=greet.mojo\ndef hello():\n    pass\n```\n\n" ++
+        "```mojo group=g\nfrom greet import hello\nprint(\"imported\")\n```\n\n```output\nimported\n```\n\n" ++
+        "```mojo exit=1\nfrom greet import hello\n```\n", false);
+    const rows = page.report.rows;
+    try t.expectEqual(results.Class.written, rows[0].class);
+    try expectPass(rows[1]);
+    // A block of no group has a directory of its own, where the group's file is not.
+    try expectPass(rows[2]);
 }

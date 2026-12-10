@@ -7,7 +7,7 @@
 //!         --page and --bind may each be given any number of times, and each takes one value or more (up to the next `--` flag); a page,
 //!         or the name of a binding, given twice is bad usage. --docs and each --page are relative paths of the tree. A run that exits 2
 //!         before the report is written (bad usage, a file it cannot read) writes and removes nothing.
-//!     docblocks run --docs <docs.toml> --page <file> --work <dir> --report <file> [--runner <lang>=<program>...]
+//!     docblocks run --docs <docs.toml> --page <file> --work <dir> --report <file> [--runner <lang>=<program>...] [--mojo <program>]
 //!         Runs the blocks of one page (run.zig) in fresh directories under <dir> (made when missing; the bin, text and dirs it makes
 //!         must not be there yet), writes
 //!         the report (results.zig) to --report and prints the rows that failed and the refusals. The time limit of each run is
@@ -15,8 +15,10 @@
 //!         `blocks = "run"` lists it. A refusal of docs.toml is the report's refusals, and nothing runs. The runner table holds `text`,
 //!         `message` and `diagram`, which are only shown, and a language for each --runner: its blocks run as `<program> <file of the
 //!         block's text>` in the block's directory, and cannot be checked without running (`no_run`). The language runners come with
-//!         their own flags; --runner is the bare form of one. --docs and --page are relative paths of the tree; a --runner language
-//!         given twice, or one of the three that are only shown, is bad usage.
+//!         their own flags; --runner is the bare form of one. --mojo is Mojo's: the compiler of the repository that runs docblocks
+//!         (its pinned Mojo), which runs each ```mojo block as a program (run.mojoRunner, mojo.zig). --docs and --page are relative
+//!         paths of the tree; a --runner language given twice, one of the three that are only shown, `mojo` (which is --mojo's), or
+//!         --mojo given twice, is bad usage.
 //!     docblocks examples --docs <docs.toml> --report <file> [--file <file>...] [--listed <file>...]
 //!         Holds the files under the roots of `[examples]` in docs.toml to the files the doc_examples targets list (examples.zig): each
 //!         --file under a root that is not a --listed is example-untested. Writes the report to --report and prints its lines; no marker
@@ -67,7 +69,7 @@ const Allocator = std.mem.Allocator;
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
 const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
-    "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]\n" ++
+    "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--mojo PROGRAM]\n" ++
     "       docblocks examples --docs FILE --report FILE [--file FILE...] [--listed FILE...]\n" ++
     "       docblocks digest --out FILE --src FILE...\n" ++
     "       docblocks links --docs FILE --report FILE [--page FILE...] [--example-root DIR...]\n" ++
@@ -312,6 +314,8 @@ const RunArgs = struct {
     report: []const u8,
     /// The --runner flags as given: `<lang>=<program>`, sorted by language.
     runners: []const [2][]const u8,
+    /// The Mojo compiler, as given.
+    mojo: ?[]const u8 = null,
 };
 
 const RunFlags = union(enum) { args: RunArgs, refused: Outcome };
@@ -324,11 +328,13 @@ fn langBefore(_: void, a: [2][]const u8, b: [2][]const u8) bool {
     return std.mem.lessThan(u8, a[0], b[0]);
 }
 
-/// The flags of `run`: --docs, --page, --work and --report once each, --runner any number of times with one value or more.
+/// The flags of `run`: --docs, --page, --work and --report once each, --mojo at most once, --runner any number of times with one value
+/// or more.
 fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags {
     const once = [_][]const u8{ "--docs", "--page", "--work", "--report" };
     var got: [once.len]?[]const u8 = .{null} ** once.len;
     var runners: std.ArrayList([2][]const u8) = .empty;
+    var mojo: ?[]const u8 = null;
     var i: usize = 2;
     while (i < argv.len) {
         const a = argv[i];
@@ -351,16 +357,17 @@ fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags
                 for (shown) |l| {
                     if (std.mem.eql(u8, l, lang)) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s}: `{s}` is only shown", .{ v, lang }));
                 }
+                if (std.mem.eql(u8, lang, "mojo")) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s}: `mojo` is run by --mojo", .{v}));
                 try runners.append(alloc, .{ lang, v[eq + 1 ..] });
             }
             continue;
         }
-        const k = for (once, 0..) |o, k| {
-            if (std.mem.eql(u8, o, name)) break k;
+        const slot = if (std.mem.eql(u8, name, "--mojo")) &mojo else for (once, 0..) |o, k| {
+            if (std.mem.eql(u8, o, name)) break &got[k];
         } else return runRefused(alloc, std.fmt.allocPrint(alloc, "unknown flag {s}", .{name}));
-        if (got[k] != null) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} given twice", .{name}));
+        if (slot.* != null) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} given twice", .{name}));
         if (values.items.len != 1 or values.items[0].len == 0) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} takes one value, not empty", .{name}));
-        got[k] = values.items[0];
+        slot.* = values.items[0];
     }
     for (once, got) |o, v| {
         if (v == null) return runRefused(alloc, std.fmt.allocPrint(alloc, "{s} is required", .{o}));
@@ -372,7 +379,7 @@ fn runFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!RunFlags
     for (runners.items[@min(1, runners.items.len)..], 1..) |r, k| {
         if (std.mem.eql(u8, r[0], runners.items[k - 1][0])) return runRefused(alloc, std.fmt.allocPrint(alloc, "--runner {s} given twice", .{r[0]}));
     }
-    return .{ .args = .{ .docs = got[0].?, .page = got[1].?, .work = got[2].?, .report = got[3].?, .runners = runners.items } };
+    return .{ .args = .{ .docs = got[0].?, .page = got[1].?, .work = got[2].?, .report = got[3].?, .runners = runners.items, .mojo = mojo } };
 }
 
 /// Exit 2 with `why`, made by the caller as `docblocks: ...` and a newline (one function, not one for each message).
@@ -390,6 +397,11 @@ fn writeResults(alloc: Allocator, dir: std.fs.Dir, path: []const u8, r: results.
     };
     dir.writeFile(.{ .sub_path = path, .data = bytes }) catch |e| return exit2(std.fmt.allocPrint(alloc, "docblocks: cannot write {s}: {s}\n", .{ path, @errorName(e) }));
     return .{ .code = results.exitCode(r), .stdout = try results.lines(alloc, r) };
+}
+
+/// `path` as it is when absolute, else joined to `cwd`.
+fn absolute(alloc: Allocator, cwd: []const u8, path: []const u8) Allocator.Error![]const u8 {
+    return if (std.fs.path.isAbsolute(path)) path else std.fs.path.join(alloc, &.{ cwd, path });
 }
 
 fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: Host) Allocator.Error!Outcome {
@@ -421,12 +433,12 @@ fn runVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, host: Ho
     var work = dir.makeOpenPath(args.work, .{}) catch |e| return exit2(std.fmt.allocPrint(alloc, "docblocks: cannot make --work {s}: {s}\n", .{ args.work, @errorName(e) }));
     defer work.close();
     const work_path = if (std.fs.path.isAbsolute(args.work)) args.work else try std.fs.path.join(alloc, &.{ host.cwd, args.work });
-    const table = try alloc.alloc(runner.Runner, shown.len + args.runners.len);
+    const table = try alloc.alloc(runner.Runner, shown.len + args.runners.len + @intFromBool(args.mojo != null));
     for (shown, table[0..shown.len]) |l, *row| row.* = .{ .lang = l };
-    for (args.runners, table[shown.len..]) |r, *row| {
-        const program = if (std.fs.path.isAbsolute(r[1])) r[1] else try std.fs.path.join(alloc, &.{ host.cwd, r[1] });
-        row.* = .{ .lang = r[0], .run = try alloc.dupe([]const u8, &.{program}) };
+    for (args.runners, table[shown.len..][0..args.runners.len]) |r, *row| {
+        row.* = .{ .lang = r[0], .run = try alloc.dupe([]const u8, &.{try absolute(alloc, host.cwd, r[1])}) };
     }
+    if (args.mojo) |compiler| table[table.len - 1] = try runner.mojoRunner(alloc, try absolute(alloc, host.cwd, compiler));
     const outcome = try runner.run(alloc, host.spawner, .{
         .page = args.page,
         .text = text,

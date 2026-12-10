@@ -70,6 +70,21 @@ pub const Fence = struct {
     after: ?usize,
 };
 
+/// An HTML comment block (CommonMark's HTML block of kind 2): it starts on a line whose text, after its containers and up to three
+/// spaces, starts with `<!--`, and ends on the first line from there that holds `-->`. Its lines are what a hidden-lines comment of a
+/// Mojo block is read from (hidden.zig).
+pub const Comment = struct {
+    /// The line it starts on, from 1.
+    line: usize,
+    /// The line that holds its `-->`; null when its container or the page ends first.
+    close_line: ?usize,
+    /// Its lines without their container prefixes: the first from its `<!--` on, the others whole.
+    lines: []const Line,
+};
+
+/// The fenced blocks and the HTML comment blocks of a page, each in page order.
+pub const Found = struct { fences: []Fence, comments: []Comment };
+
 /// CommonMark's whitespace: space, tab, line feed, line tabulation, form feed, carriage return.
 pub fn isSpace(c: u8) bool {
     return c == ' ' or (c >= 9 and c <= 13);
@@ -400,6 +415,18 @@ const Scan = struct {
     body: std.ArrayList(Line) = .empty,
     /// The fence whose closing line is the last line that was not blank, if one is.
     last_close: ?usize = null,
+    comments: std.ArrayList(Comment) = .empty,
+    /// The lines of the open comment.
+    comment_lines: std.ArrayList(Line) = .empty,
+
+    /// Ends the open comment: `close` is the line of its `-->`, null when it ends without one.
+    fn endComment(self: *Scan, close: ?usize) void {
+        const k = &self.comments.items[self.comments.items.len - 1];
+        k.close_line = close;
+        k.lines = self.comment_lines.items;
+        self.comment_lines = .empty;
+        self.leaf = .none;
+    }
 
     fn endFence(self: *Scan, fi: usize) void {
         self.out.items[fi].body = self.body.items;
@@ -455,10 +482,14 @@ const Scan = struct {
             },
             .html => |kind| {
                 if (all and !(kind >= 6 and c.blank())) {
-                    if (kind <= 5 and htmlEnds(kind, c.s[c.i..])) self.leaf = .none;
+                    const ends = kind <= 5 and htmlEnds(kind, c.s[c.i..]);
+                    if (kind == 2) {
+                        try self.comment_lines.append(self.alloc, .{ .number = number, .text = try c.rest(self.alloc) });
+                        if (ends) self.endComment(number);
+                    } else if (ends) self.leaf = .none;
                     return;
                 }
-                self.leaf = .none;
+                if (kind == 2) self.endComment(null) else self.leaf = .none;
             },
             .code => {
                 if (all and (c.blank() or c.indent() >= 4)) return;
@@ -514,7 +545,13 @@ const Scan = struct {
             // Kind 7 cannot interrupt a paragraph, nor start on a paragraph's lazy line.
             if (htmlStart(r, self.leaf == .paragraph)) |kind| {
                 self.close(matched, &closed);
-                if (kind >= 6 or !htmlEnds(kind, r)) self.leaf = .{ .html = kind };
+                const ends = kind <= 5 and htmlEnds(kind, r);
+                if (!ends) self.leaf = .{ .html = kind };
+                if (kind == 2) {
+                    try self.comments.append(self.alloc, .{ .line = number, .close_line = null, .lines = &.{} });
+                    try self.comment_lines.append(self.alloc, .{ .number = number, .text = r });
+                    if (ends) self.endComment(number);
+                }
                 return;
             }
             if (interrupt and setext(r)) {
@@ -543,6 +580,11 @@ const Scan = struct {
 
 /// Every fenced block of `page`, in page order.
 pub fn find(alloc: Allocator, page: []const u8) Allocator.Error![]Fence {
+    return (try findAll(alloc, page)).fences;
+}
+
+/// Every fenced block and every HTML comment block of `page`, in page order.
+pub fn findAll(alloc: Allocator, page: []const u8) Allocator.Error!Found {
     var scan = Scan{ .alloc = alloc };
     var start: usize = 0;
     var number: usize = 1;
@@ -558,7 +600,8 @@ pub fn find(alloc: Allocator, page: []const u8) Allocator.Error![]Fence {
     if (start < page.len) try scan.line(number, page[start..]);
     switch (scan.leaf) {
         .fence => |fi| scan.endFence(fi),
+        .html => |kind| if (kind == 2) scan.endComment(null),
         else => {},
     }
-    return scan.out.items;
+    return .{ .fences = scan.out.items, .comments = scan.comments.items };
 }

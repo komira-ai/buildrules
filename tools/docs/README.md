@@ -7,7 +7,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | tool | what it does | where it lives |
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
-| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block. Planned: the language runners of `run`. | `tools/docs/docblocks/` |
+| docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line. Planned: the other language runners of `run`. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the style sheets under the hash of their bytes; and the example files the pages link to. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); the raw twins, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
@@ -86,9 +86,12 @@ fence with its file and line:
 | `fence-output-orphan` | is an output fence with no code block just before it (blank lines may come between), after a block that does not run, or a second one for the same stream of a block |
 | `fence-unclosed` | is never closed |
 | `fence-unknown-lang` | names a language the runner table does not have |
+| `hidden-layout` | is a ```mojo block whose hidden lines start on page line 1; or the comment there is a `<!-- mojo-hidden` comment with text after its `-->`, with code on the first line of a comment of more than one line, or never closed |
+| `hidden-marker` | is an HTML comment that starts `<!-- mojo` but is not exactly `<!-- mojo-hidden`, or holds a `<!-- mojo` comment inside it |
+| `hidden-orphan` | is a `<!-- mojo-hidden` comment that touches no ```mojo fence (it must end on the line before one or start on the line after one's closing fence), or touches two |
 
-A near miss (`mojo-module`, `noRun`, `Sh`) is refused with what it was probably meant to be. The `fence-*` codes are the refusals of
-`run`.
+A near miss (`mojo-module`, `noRun`, `Sh`) is refused with what it was probably meant to be. The `fence-*` and `hidden-*` codes are the
+refusals of `run`; a `hidden-*` refusal names the line of the comment, not of a fence.
 
 The report is one line of JSON and a newline:
 
@@ -305,14 +308,14 @@ a bare link after a `[` still open in its paragraph is not read.
 
 ### docblocks run
 
-    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...]
+    docblocks run --docs docs.toml --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--mojo PROGRAM]
 
 Runs the code blocks of one page and holds what they print to the page (`src/run.zig`). Its steps:
 
 1. Read `docs.toml` (a refusal of it is the report's refusals, and nothing runs): the time limit of a run is `[code] timeout_secs` (60
    when it says none), and the page must run a block when a section of `blocks = "run"` lists it.
-2. Read the page with the fence reader against the runner table. A page with a `fence-*` refusal runs nothing; its report is those
-   refusals.
+2. Read the page with the fence reader against the runner table. A page with a `fence-*` or `hidden-*` refusal runs nothing; its report
+   is those refusals.
 3. For each block, in page order: `ignore (reason)` is the row `ignored` with its reason; a language that is only shown is `shown`;
    `file=PATH` writes the text to PATH in the block's directory and does not run it (the language's check runs on the file when it has
    one, else the row is `written`); `no_run` runs the check on the text; any other block runs.
@@ -322,7 +325,7 @@ Runs the code blocks of one page and holds what they print to the page (`src/run
 6. The report goes to `--report`; each row that failed is printed as `README.md:27: output differs` and the diff.
 
 **Directories.** `DIR` (made when missing) holds `bin/` (the PATH of every run), `text/<line>.<lang>` (the text of each block that runs
-or is checked) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share
+or is checked; `text/b<line>.mojo` for the program of a Mojo block, a name Mojo can import) and `dirs/`: a block runs in `dirs/b<line>/`, fresh and empty, and the blocks of a page with the same `group=NAME` share
 `dirs/g-NAME/` and run in it in page order, so one can write a file the next reads. `bin`, `text` and `dirs` must not be there yet when the page has blocks to run (a page with a `fence-*` refusal makes none of them).
 
 **The runner contract** (`src/sandbox.zig`). A runner is a program given the path of the block's text. It runs with the block's
@@ -363,8 +366,25 @@ means no output. No trim, no case fold, no ellipsis. A difference names the page
 
 **The runner table.** It is the interface of the language runners (`run.Runner`): for each language, the program that runs a block and
 the one that checks it without running it, each given the path of the text as its last argument. Today it holds `text`, `message` and
-`diagram`, which are only shown, and a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked
-without running. The language runners (sh, python, and the others) come later, each with its own flags.
+`diagram`, which are only shown, a language for each `--runner LANG=PROGRAM`, run as `PROGRAM FILE`, which cannot be checked
+without running, and `mojo` with `--mojo PROGRAM` (`--runner mojo=` is refused: it would run the block without its program). The other
+language runners (sh, python, and the others) come later, each with its own flags.
+
+**Mojo blocks** (`src/mojo.zig`, `src/hidden.zig`). The compiler is the program of `--mojo`, never looked for on the PATH. A Mojo block
+runs as a program written to `text/b<line>.mojo` in which line n is page line n: a header comment on line 1 when there is room, blank
+lines, and then
+
+- for ```mojo, `def main() raises:` on the line before the block's first line and each line of the block indented four spaces (`pass`
+  when it holds no code), so statements run in `main`;
+- for ```mojo module, the block's lines as they are: the block is the whole program and defines its own `main`.
+
+The lines of a `<!-- mojo-hidden -->` comment that ends on the line just before the opening fence, or starts on the line just after the
+closing fence, run with the block on their own page lines; the page keeps the comment, so its raw text shows them and GitHub hides them.
+A comment is one line, `<!-- mojo-hidden CODE -->`, or several: `<!-- mojo-hidden` alone on its first line, then the code, then `-->`.
+The block runs as `PROGRAM run -I . FILE`, and `no_run` builds it, `PROGRAM build -I . -o docblocks-check.out FILE`, and runs nothing,
+both in the block's directory. A `file=PATH` Mojo block writes its program to PATH there, where a later block of its group imports it,
+and is `written`: it is compiled by the block that imports it. In what a block prints, each path of a Mojo program of the page followed
+by `:` is the page's name, so an error on line 41 of a program reads `README.md:41`.
 
 **The report** (`src/results.zig`) is one line of JSON and a newline:
 
@@ -378,8 +398,10 @@ on bad usage, a file it cannot read, a work directory it cannot make or that hol
 
 **Tests.** `sandbox_unit` drives the contract through a fake kernel: the child's every step in order and each one failing, both ways (Landlock and namespaces), the filter's answers, the mounts,
 the environment, and each class. `run_unit` drives a page through a fake spawner, `compare_unit` and `results_unit` the compare and the
-report. `run_integration` (`src/os_test.zig`) runs real blocks with the kernel and a hand-written fixture runner
-(`testdata/fixture_runner.zig`), among them `class_for_each_of_six_results`, `hang_is_not_exit_124`,
+report. `mojo_unit` holds the programs of 20 Mojo blocks of README pages (`src/testdata/mojo_corpus/`) to hand-written programs byte for
+byte, and `hidden_unit` the reading of hidden comments. `run_integration` (`src/os_test.zig`) runs real blocks with the kernel, a
+hand-written fixture runner (`testdata/fixture_runner.zig`) and a fake Mojo compiler (`testdata/fake_mojo.zig`, never the real one),
+among them `error_on_line_41_reports_page_line_41`, `class_for_each_of_six_results`, `hang_is_not_exit_124`,
 `environment_is_exactly_the_contract` and `run_cannot_write_outside_dir`, and holds the report of `testdata/run/page.md` to the
 hand-written `testdata/run/expect.json` byte for byte.
 

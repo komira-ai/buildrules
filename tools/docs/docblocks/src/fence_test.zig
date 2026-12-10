@@ -236,6 +236,43 @@ test "isSpace and strip are CommonMark's whitespace" {
     try t.expectEqualStrings("", fence.strip("  \t "));
 }
 
+/// The comments of `page` as findAll gives them: `comment <line> <closing line, or - when none>`, then each of its lines after `|`.
+fn renderComments(a: std.mem.Allocator, page: []const u8) ![]const u8 {
+    var out = std.ArrayList(u8).empty;
+    for ((try fence.findAll(a, page)).comments) |c| {
+        try out.print(a, "comment {d} ", .{c.line});
+        if (c.close_line) |l| try out.print(a, "{d}\n", .{l}) else try out.appendSlice(a, "-\n");
+        for (c.lines) |l| try out.print(a, "|{s}\n", .{l.text});
+    }
+    return out.items;
+}
+
+test "findAll: each HTML comment block where CommonMark has one, its closing line, and its lines without their containers" {
+    const comments = [_]Case{
+        .{ .page = "<!-- a --> <!-- b -->\n", .want = "comment 1 1\n|<!-- a --> <!-- b -->\n" },
+        .{ .page = "text\n<!-- a\nb\n-->\nafter\n", .want = "comment 2 4\n|<!-- a\n|b\n|-->\n" }, // a comment interrupts a paragraph
+        .{ .page = "   <!-- x\n\n-->\n", .want = "comment 1 3\n|<!-- x\n|\n|-->\n" }, // three spaces in, and a blank line inside
+        .{ .page = "    <!-- x -->\n", .want = "" }, // four spaces in: indented code
+        .{ .page = "```\n<!-- x -->\n```\n", .want = "" }, // in a fence: code
+        .{ .page = "<div>\n<!-- x -->\n</div>\n", .want = "" }, // inside another HTML block: part of it
+        .{ .page = "> <!-- a\n> b -->\n", .want = "comment 1 2\n|<!-- a\n|b -->\n" }, // in a quote, its prefixes taken
+        .{ .page = "> <!-- a\nb\n", .want = "comment 1 -\n|<!-- a\n" }, // the quote ends: no lazy line for HTML
+        .{ .page = "- <!-- a\n\tb\n", .want = "comment 1 -\n|<!-- a\n|  b\n" }, // a tab the item takes in part; the page ends
+        .{ .page = "<!-- a\nb", .want = "comment 1 -\n|<!-- a\n|b\n" },
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for (comments) |c| {
+        t.expectEqualStrings(c.want, try renderComments(arena.allocator(), c.page)) catch |e| {
+            std.debug.print("page {s}\n", .{c.page});
+            return e;
+        };
+    }
+    // The fences findAll gives are find's.
+    const page = "<!-- a -->\n```sh\nx\n```\n";
+    try t.expectEqualStrings(try render(arena.allocator(), try fence.find(arena.allocator(), page)), try render(arena.allocator(), (try fence.findAll(arena.allocator(), page)).fences));
+}
+
 test "every allocation that fails is returned as OutOfMemory" {
     // Pages whose first container is a quote, then an item; a text line with a tab taken in part; a last line without a line ending.
     // Allocation n fails, for each n until the page is read with no failure; the failing allocator sits over a fresh arena, so every
@@ -244,13 +281,14 @@ test "every allocation that fails is returned as OutOfMemory" {
         "> ```\n>\tx\n> ```\n",
         "- ```\n\tx\n  ```\n",
         "a\n```",
+        "- <!-- a\n\tb\n-->\n<!-- c\n",
     }) |page| {
         var n: usize = 0;
         while (true) : (n += 1) {
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (fence.find(failing.allocator(), page)) |_| {
+            if (fence.findAll(failing.allocator(), page)) |_| {
                 try t.expect(!failing.has_induced_failure);
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);

@@ -1,0 +1,3 @@
+hidden-layout.md:3:hidden-layout: text after `-->` on a mojo-hidden line
+hidden-layout.md:7:hidden-layout: a mojo-hidden comment of more than one line holds nothing after `<!-- mojo-hidden` on its first line
+hidden-layout.md:14:hidden-layout: a mojo-hidden comment is never closed with `-->`
