@@ -12,7 +12,7 @@
 //! the machine or the order the file system lists a directory in.
 
 const std = @import("std");
-const report = @import("docs_report");
+const report = @import("docblocks_lib").report;
 const Code = @import("code.zig").Code;
 const frontmatter = @import("frontmatter.zig");
 const links = @import("links.zig");

@@ -1,0 +1,22 @@
+# A session of an MCP client of revision 2025-11-25, served by protomcp with testdata/weather.catalog.json and no --allow-writes. The
+# format is legacy_june.session's.
+#
+# https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle: the initialize request and notifications/initialized as
+# given. The reply is the example's but for the capabilities (tools alone: no listChanged, logging, prompts, resources or tasks) and the
+# serverInfo (no title, description, icons or websiteUrl) and no instructions.
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true},"sampling":{},"elicitation":{"form":{},"url":{}},"tasks":{"requests":{"elicitation":{"create":{}},"sampling":{"createMessage":{}}}}},"clientInfo":{"name":"ExampleClient","title":"Example Client Display Name","version":"1.0.0","description":"An example MCP client application","icons":[{"src":"https://example.com/icon.png","mimeType":"image/png","sizes":["48x48"]}],"websiteUrl":"https://example.com"}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"ExampleServer","version":"1.0.0"}}}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+# https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/ping: the ping request and its reply as given.
+> {"jsonrpc":"2.0","id":"123","method":"ping"}
+< {"jsonrpc":"2.0","id":"123","result":{}}
+# https://modelcontextprotocol.io/specification/2025-11-25/server/tools: tools/list without the example's cursor; the reply is the
+# example's tool without its title, icons and execution (no task support), and no nextCursor. set_units, a write tool, is not listed.
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"get_weather","description":"Get current weather information for a location","inputSchema":{"type":"object","properties":{"location":{"type":"string","description":"City name or zip code"}},"required":["location"]}}]}}
+# The same page: tools/call as given, and its reply as given.
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_weather","arguments":{"location":"New York"}}}
+< {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Current weather in New York:\nTemperature: 72°F\nConditions: Partly cloudy"}],"isError":false}}
+# The same page, "Error Handling": the example protocol error, for a call of a tool the server does not have.
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"invalid_tool_name","arguments":{}}}
+< {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Unknown tool: invalid_tool_name"}}

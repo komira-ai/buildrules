@@ -7,7 +7,7 @@
 # `selftest-refuse` writes one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check`
 # (rules/docs/defs.bzl). The fence reader the `run` verb is to use (src/fence.zig, src/info.zig, src/page.zig) is in place: `links` calls
 # src/fence.zig (through src/scan.zig), and no verb calls the rest yet; `manifest` reads the fences it needs with src/pages.zig, a lighter
-# line reader of its own.
+# line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module, :docblocks_lib, for skillbundle.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
@@ -48,14 +48,6 @@ zig_test(
     src = "src/report_test.zig",
     imports = ["src/report.zig"],
     zig = _ZIG,
-)
-
-# The report as a module of its own, `docs_report`, welded to its tests: the other docs tools (tools/docs/skillbundle) write the same report.
-zig_module(
-    name = "docs_report",
-    src = "src/report.zig",
-    unit_tests = [":report_unit"],
-    visibility = ["PUBLIC"],
 )
 
 # flags_unknown_refused_exit_2, selftest_pass_writes_an_empty_report_and_exits_0, the rest of the flag grammar's refusals (the list flags
@@ -148,6 +140,17 @@ zig_module(
     visibility = ["//tools/docs/docsite:"],
 )
 
+# The schema of docs.toml as a module: docsite reads the sections, pages and example roots of the site it renders through the same
+# decoder `manifest` holds docs.toml to (tools/docs/docsite/src/site.zig).
+zig_module(
+    name = "docs_schema",
+    src = "src/schema.zig",
+    imports = ["src/report.zig"],
+    deps = [_TOML],
+    unit_tests = [":schema_unit"],
+    visibility = ["//tools/docs/docsite:"],
+)
+
 filegroup(
     name = "corpus",
     srcs = {f.split("/")[-1]: f for f in glob(["src/testdata/corpus/*.md"])},
@@ -229,6 +232,27 @@ _UNIT_TESTS = [
     "buildrules//rules/pins:zig_next_version",
 ]
 
+# lib_unit: the names of the module below are the files they say.
+zig_test(
+    name = "lib_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/lib_test.zig",
+    imports = _PROGRAM + ["src/lib.zig"],
+    deps = [_TOML],
+    zig = _ZIG,
+)
+
+# The reader of docs.toml, pages and links as one module (src/lib.zig), for the docs tools that read a repository's documents as docblocks
+# does: skillbundle (tools/docs/skillbundle/BUCK).
+zig_module(
+    name = "docblocks_lib",
+    src = "src/lib.zig",
+    imports = _PROGRAM,
+    deps = [_TOML],
+    unit_tests = _UNIT_TESTS + [":lib_unit"],
+    visibility = ["//tools/docs/skillbundle:"],
+)
+
 zig_exe(
     name = "docblocks",
     exec_compatible_with = LINUX_X86_64,
@@ -307,7 +331,8 @@ zig_test(
 )
 
 # The coverage of the sources the unit tests compile (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig
-# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it.
+# is left out: it only hands the arguments to cli.zig and prints the outcome, and :docblocks_driver runs it. src/lib.zig is left out
+# too: it holds no code, only the names of the module :docblocks_lib, and :lib_unit holds it.
 zig_coverage(
     test_targets = [
         ":cli_unit",

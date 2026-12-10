@@ -18,9 +18,9 @@ _UBUNTU = "docker://docker.io/library/ubuntu@sha256:f610ab94648195aa356059f5b41d
 # published as. The driver decompresses it (driver.zig), so the package carries it as it is.
 pinned_file(
     name = "buck2_zst",
-    url = "https://github.com/facebook/buck2/releases/download/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst",
-    sha256 = "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89",
-    size_bytes = 39587698,
+    url = "https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-gnu.zst",
+    sha256 = "51d209f834c3509bc83024bf4ede62cd907135e7b289b29ed69d763dcde67b04",
+    size_bytes = 41561798,
     executable = True,
     visibility = ["PUBLIC"],
 )
@@ -126,14 +126,14 @@ blackbox_test(
 )
 
 # The two faults, with four operations in flight: every connection to the service is reset, and every connection to it goes silent while new ones are
-# still accepted. Both are expected red on the buck2 tools/buck2 pins (upstream 2026-09-15), which does not ask for an operation again after its connection is
-# lost: they are not labelled `blackbox-scheduled`, so the daily run and the release gate do not wait for something not given yet (rules/blackbox/README.md,
-# "Daily and before each release"). The label is added in the change that pins a buck2 that re-attaches.
+# still accepted. The buck2 tools/buck2 pins (upstream 2026-11-15) asks for each operation again over a new connection after its connection is lost, so both
+# are expected green, and they run daily and before each release with the control (rules/blackbox/README.md, "Daily and before each release").
 blackbox_test(
     name = "buck2_reattach_contract_reset",
     image = _UBUNTU,
     packages = [":buck2_deb"],
     driver = ":driver_reset",
+    labels = ["blackbox-scheduled"],
     visibility = ["PUBLIC"],
 )
 
@@ -142,6 +142,7 @@ blackbox_test(
     image = _UBUNTU,
     packages = [":buck2_deb"],
     driver = ":driver_blackhole",
+    labels = ["blackbox-scheduled"],
     visibility = ["PUBLIC"],
 )
 

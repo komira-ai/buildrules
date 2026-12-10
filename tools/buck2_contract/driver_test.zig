@@ -436,6 +436,8 @@ pub const Variant = enum {
     missing_file,
     /// Never asks to be re-attached to an operation, though the connections were cut.
     no_reattach,
+    /// Does what buck2 does, and logs a warning that it retries each call whose connection was lost, naming `RE channel error`.
+    retried,
 };
 
 pub fn operation(bytes: []const u8) !struct { name: []const u8, done: bool } {
@@ -606,9 +608,13 @@ pub const Script = struct {
             if (self.variant == .unprinted and x == 'd') continue;
             try printed.print(a, "root//:{c} {s}/{s}\n", .{ x, spec.cwd, placed });
         }
-        return outcome(gpa, .{ .Exited = 0 }, false, printed.items, "");
+        return outcome(gpa, .{ .Exited = 0 }, false, printed.items, if (self.variant == .retried) retry_warning else "");
     }
 };
+
+/// A line buck2 logs when it retries a call whose connection was reset, as buck2 2026-11-15 prints it on the farm.
+pub const retry_warning = " WARN remote_execution::client: Remote execution failed (retry 1/5), retrying in 102ms: RE channel error: code: 'Unknown error', " ++
+    "message: \"h2 protocol error: error reading a body from connection\", source: hyper::Error(Body, Error { kind: Io(Kind(ConnectionReset)) })\n";
 
 /// A root with the package's zstd file and what a run of `mode` with `variant` gave.
 pub const Case = struct {
@@ -645,7 +651,7 @@ test "healthy: four operations answered at once, outputs with the stand-in's byt
     try t.expectEqual(@as(u32, 1), c.script.kills);
     try expectHas(c.log, "stand-in: executes=4 wait_executions=0 batch_reads=0 unimplemented=0 faults=0 fault_generation=0 reattached=0\n");
     try expectHas(c.log, "driver: PASS buck2 exited with status 0 (exit status 0)\n");
-    try expectHas(c.log, "driver: PASS buck2's stderr does not say `RE channel error`\n");
+    try expectHas(c.log, "driver: PASS buck2's stderr does not say `RE channel error` other than in a warning that it retries\n");
     try expectHas(c.log, "driver: PASS the stand-in was asked to Execute 4 times (expected 4)\n");
     for ("abcd") |x| {
         var buf: [128]u8 = undefined;
@@ -724,7 +730,7 @@ test "a build that fails is red, and a build with no operation made is red for e
     const c = try runCase(a, &tmp, .healthy, .exit_one);
     try t.expect(!c.ok);
     try expectHas(c.log, "driver: FAIL buck2 exited with status 0 (exit status 1)\n");
-    try expectHas(c.log, "driver: PASS buck2's stderr does not say `RE channel error`\n");
+    try expectHas(c.log, "driver: PASS buck2's stderr does not say `RE channel error` other than in a warning that it retries\n");
     try expectHas(c.log, "driver: FAIL the stand-in was asked to Execute 0 times (expected 4)\n");
     try expectHas(c.log, "driver: FAIL the stand-in was asked for no output file\n");
     try expectHas(c.log, "driver: PASS no fault was made and no WaitExecution was needed (0 faults, 0 waits)\n");
@@ -740,12 +746,34 @@ test "a build that says `RE channel error` is red" {
     defer tmp.cleanup();
     const c = try runCase(a, &tmp, .reset, .channel_error);
     try t.expect(!c.ok);
-    try expectHas(c.log, "driver: FAIL buck2's stderr does not say `RE channel error`\n");
+    try expectHas(c.log, "driver: FAIL buck2's stderr does not say `RE channel error` other than in a warning that it retries\n");
     try expectHas(c.log, "driver: FAIL the stand-in made the fault once (0 faults)\n");
     for (1..5) |n| {
         var buf: [128]u8 = undefined;
         try expectHas(c.log, try std.fmt.bufPrint(&buf, "driver: FAIL operations/{d}:", .{n}));
     }
+}
+
+test "a build that warns it retries a call after `RE channel error` and finishes passes; one that also fails with it is red" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{ driver.Mode.reset, driver.Mode.blackhole }) |mode| {
+        var tmp = t.tmpDir(.{});
+        defer tmp.cleanup();
+        const c = try runCase(a, &tmp, mode, .retried);
+        try t.expect(c.ok);
+        try expectHas(c.log, "driver: PASS buck2's stderr does not say `RE channel error` other than in a warning that it retries\n");
+        try expectReattached(c.log);
+    }
+    try t.expect(!driver.failedWithChannelError(""));
+    try t.expect(!driver.failedWithChannelError(retry_warning ++ retry_warning));
+    try t.expect(!driver.failedWithChannelError("Build failed\n"));
+    try t.expect(driver.failedWithChannelError("RE channel error: broken pipe\n"));
+    // A failure after the retries, with no newline at the end.
+    try t.expect(driver.failedWithChannelError(retry_warning ++ "Action failed: RE channel error: broken pipe"));
+    // `retrying in` after the error on its line is not a retry of it.
+    try t.expect(driver.failedWithChannelError("RE channel error: broken pipe (retry 1/5), retrying in 1ms\n"));
 }
 
 test "a build that was killed at the bound is red, and says it waited out the bound after the fault" {

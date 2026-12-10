@@ -1,4 +1,5 @@
-//! The tests of outputs.zig. `check` reads real directories made in the test's scratch directory (BUILDRULES_TEST_WORK), through the
+//! The tests of outputs.zig. `check` reads real directories made in the test's scratch directory (BUILDRULES_TEST_WORK; the case with a
+//! link loop in one outside the checkout, tools/testkit/README.md), through the
 //! fake kernel in `forward` mode, which passes every call on except the one a test makes fail or answer otherwise.
 
 const std = @import("std");
@@ -7,6 +8,7 @@ const spec = @import("spec.zig");
 const outputs = @import("outputs.zig");
 const sys = @import("os.zig");
 const Fake = @import("fake_test.zig").Fake;
+const outside_scratch = @import("outside_scratch");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -100,9 +102,12 @@ test "outputs: a link out of the outputs directory escapes, at the output, on th
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const dir = try scratch(a, "escape");
-    var d = try std.fs.cwd().openDir(dir, .{});
-    defer d.close();
+    // Outside the checkout (tools/testkit/README.md): `out4/self` is a link loop, and buck2's file watcher fails the next command on one below
+    // the root, BUILDRULES_TEST_WORK included.
+    var tmp = try outside_scratch.tmpDir();
+    defer tmp.cleanup();
+    const dir = try std.fs.path.join(a, &.{ outside_scratch.system_tmp, &tmp.sub_path });
+    const d = tmp.dir;
     try d.symLink("/etc/passwd", "absolute", .{});
     try d.symLink("../x", "up", .{});
     try d.makePath("sub/deep");

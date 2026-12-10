@@ -8,10 +8,10 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; a reader of the code blocks of a page, their info strings and output fences, or its refusals (`links` uses its first part, src/fence.zig, to skip code; no verb calls the rest yet). Planned: `run` (runs the code blocks of a page and compares their output with the page); today it exits 2 as not implemented. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the HTML of one page with cmark-gfm, GitHub's parser, an id on each heading, and each `diagram` block drawn as an inline SVG; the highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); renders the pages into the site: navigation, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site; the style sheets under the hash of their bytes; and the example files the pages link to. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); the raw twins, highlighting, `llms.txt` and the skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
-| protomcp | Planned: serves the same API to an agent as MCP tools over stdio, from a catalog built beside it. | `tools/docs/protomcp/` (not added yet) |
-| skillbundle | Now: `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's, writes the JSON refusal report and exits 1 when it holds a refusal. Planned: `assemble`, which writes the bundle and its tarball from `docs.toml` and the pages. | `tools/docs/skillbundle/` (not in a release yet) |
+| protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema. Planned: running each call through the repository's own command line; in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
+| skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
 
 ## cli_reference
 
@@ -306,11 +306,35 @@ a bare link after a `[` still open in its paragraph is not read.
 
     buck2 build //tools/docs/docsite:docsite
 
-    docsite render --docs docs.toml --page docs/index.md --out index.html
+    docsite render --docs docs.toml --out dist
 
-Writes the HTML of the body of one page to `--out`. `--docs` is the `docs.toml` of the tree, and its directory is where `--page` is named
-from (a relative path without `..`). The HTML is cmark-gfm's (`//third_party/cmark-gfm`, github/cmark-gfm 0.29.0.gfm.14, built as a static
-archive by the pinned zig and nothing else):
+Writes the site `docs.toml` describes into `--out` (made when it is not there), and prints nothing. `--docs` is the `docs.toml` of the
+tree; its directory is where the pages are named from. `docs.toml` is read through docblocks' schema (`src/site.zig`): one that is not TOML
+or that the schema refuses is exit 2, with its first fault (`docblocks manifest` names every one).
+
+The pages are the `home` page, then every page of each `[[section]]`, in the order of `docs.toml`, each once. Each is written as an HTML
+document at its URL:
+
+| page | URL | file under `--out` |
+|---|---|---|
+| `home` | `/` | `index.html` |
+| `<dir>/index.md` or `<dir>/README.md` | `/<dir>/` | `<dir>/index.html` |
+| `<path>.md` | `/<path>/` | `<path>/index.html` |
+
+Each document (`src/layout.zig`) holds:
+
+- its title, the text of the page's H1 (`src/render.zig`);
+- the navigation: each section of `docs.toml` by its name and its pages by their titles, in the order of `docs.toml`, the page's own link
+  marked `aria-current="page"`;
+- `<link rel="alternate" type="text/markdown">` to its raw twin: its URL without the trailing `/` and with `.md` (`/index.md` for the home
+  page). The raw twin itself is not written yet;
+- the style sheets `assets/theme.css` and `assets/site.css` (`docsite/assets/`, written by hand) at `/assets/<hash>/`, `<hash>` the first
+  16 hex digits of one sha256 over the sheets in the order of their names (`assets/assets.zig`), so a changed byte moves them all;
+- no script, no inline style and no event attribute, and a Content-Security-Policy that allows only `'self'`;
+- the page's body, below.
+
+The body is cmark-gfm's HTML of the page (`//third_party/cmark-gfm`, github/cmark-gfm 0.29.0.gfm.14, built as a static archive by the
+pinned zig and nothing else):
 
 - every GFM extension is on (tables, task lists, strikethrough, autolinks, the tag filter) and so are footnotes;
 - raw HTML is passed through, so a comment, `<details>` or `<kbd>` reaches the page; the tag filter writes `<script>`, `<style>`,
@@ -319,14 +343,32 @@ archive by the pinned zig and nothing else):
 - each heading gets an `id` by GitHub's rule: its text in lower case, every character but letters, digits, `_`, `-` and spaces taken
   out, each space made a `-`, and a repeat suffixed `-1`, `-2`, ... (counted per id before the suffix, as GitHub counts). Letters and
   punctuation outside ASCII are kept as they are (`src/slug.zig`);
-- a fenced block whose language is `diagram` is drawn as an inline SVG in a `<figure>`, with its caption (`src/diagram.zig`, below).
+- a code block is `<pre><code class="language-<word>">`, the first word of its info string: the hook the highlighter (`highlight/`) is to
+  use. A block whose info string holds `ignore (reason)` has `<p class="not-run">Not run by the build: <reason></p>` before it;
+- a fenced block whose language is `diagram` is drawn as an inline SVG in a `<figure>`, with its caption (`src/diagram.zig`, below);
+- each link and image is resolved as GitHub resolves it, from the page (`src/links.zig`), and written as its URL on the site:
 
-The HTML depends on the page's bytes alone: not on where the tree is, the order of the flags, the clock or the user. Exit status: 0 when
-the page was written, 1 when a diagram of the page cannot be drawn (its message is printed, nothing is written), 2 on bad usage or a file
-that cannot be read or written; everything printed goes to stdout, and no environment
-variable is read. The expected HTML of its twelve fixture pages is written by hand (`docsite/src/testdata/pages/README.md` says how each
-was checked), and `fences_equal_cmark_gfm_code_blocks` holds docblocks' fence reader to the code blocks cmark-gfm finds on those pages and
-on docblocks' corpus.
+| destination | on the site | code |
+|---|---|---|
+| `#anchor`; `https:`, `http:`, `mailto:` | as written | |
+| a page of the site | its URL, then the `#anchor` | |
+| a file under an `[examples]` root | `/examples/<its path from the tree's root>`, then the `#anchor`; the file is copied there | |
+| any other scheme, `//host`, a path from `/`, a path that climbs above the tree, any other path | refused: it leaves the site | `link-escape` |
+
+  A path is cut at `?` and percent-decoded before it is resolved; an empty path is the page itself. A link written as raw HTML
+  (`<a href>`) is left as written: `docblocks manifest` refuses such tags in a page (`page-raw-html`).
+
+A site is refused, exit 1, nothing written, and one line printed for each refusal: `link-escape` (with the page and line of the link), a
+diagram that cannot be drawn, `page-h1` (a page with no H1, which is the title the navigation lists it by), `page-url-twice` (two pages at
+one URL), and `csp-inline` (a page holding a `<script>` or `<style>` element, a `style` or `on...` attribute, or a `javascript:` URL, which
+the Content-Security-Policy would block; `src/csp.zig`). A page or example file that cannot be read (a directory under an example root among them; each is looked at
+before anything is written), and an `--out` that cannot be written, is exit 2; bad usage is exit 2 with the usage. Everything printed goes to stdout, and no environment variable is read.
+
+What is written depends on the bytes of the tree alone: not on where the tree or `--out` is, the order of the flags, the clock or the user;
+`site_of_12_pages_identical_in_two_runs_and_at_two_paths` renders the fixture site of twelve pages (`docsite/src/testdata/site/`) twice
+and at two paths. The expected HTML of the twelve pages of cmark-gfm's own output is written by hand (`docsite/src/testdata/pages/README.md`
+says how each was checked), as is the document of `docsite/src/testdata/layout/`, and `fences_equal_cmark_gfm_code_blocks` holds
+docblocks' fence reader to the code blocks cmark-gfm finds on those pages and on docblocks' corpus.
 
 ### Diagrams
 
@@ -586,11 +628,143 @@ documents as that address serves them, each held to its sha256 by a test; `LICEN
 validator of `src/validator_test.zig`. That validator is part of the tests, not of the library: it implements the keywords the meta-schema
 and these schemas use, and refuses any other keyword, so a schema it cannot judge never passes.
 
+## protomcp
+
+    buck2 build //tools/docs/protomcp:protomcp_cli
+
+    protomcp serve --catalog FILE --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N] [--max-output-bytes N]
+                   [--max-concurrent N]
+
+An MCP server over stdio (the client starts it as a subprocess): it reads the catalog FILE that `protodoc catalog` wrote (above), checks it
+whole, and then answers each line of its stdin with at most one line on its stdout until stdin ends. Nothing but MCP messages is written to
+stdout; what it logs goes to stderr: one line at the start (the server's name, how many tools it lists, whether write tools are served) and
+one line for each line it passes over (an empty line, a response, a notification it does not take, a line too long to read).
+
+`--allow-writes` lists and calls the catalog's write tools (`"access": "write"`); without it they are neither listed nor called. `--call`
+is the repository's command line a call runs, `--call-arg` a word put before the tool's own `argv` (repeatable, in order),
+`--timeout-secs` how long a call may take (1 to 3600, default 30), `--max-output-bytes` the most a call may print (1 to 49152, default
+49152), and
+`--max-concurrent` how many calls may run at once (1 to 64, default 8). Running the call is not built yet: every call whose arguments fit
+is answered with `isError: true` and the text `protomcp: the arguments fit; this version of protomcp does not run the call yet`. A flag is
+`--name value` or `--name=value`; every flag but `--call-arg` is given at most once; no value is empty. Nothing is read from the
+environment: every setting is a flag. Exit status: 0 when stdin ends; 1 when the catalog is refused; 2 on bad usage, a catalog that cannot
+be read, or stdin or stdout failing. Each refusal is one line on stderr.
+
+**The catalog** (`src/catalog.zig`) is refused, exit 1, `protomcp: FILE: <why>`, when it is not a JSON object; when its `schema` is not the
+number 1 (refused by that number before anything else is read: `schema 2: this protomcp reads schema 1 only`); when `server` is not a
+non-empty string or `tools` not an array; and when a tool has no `name` of 1 to 128 of `A-Z`, `a-z`, `0-9`, `_`, `-` and `.` (MCP's
+tool names), no `method`, an `access` other than `read` or `write`, no `argv` of one or more non-empty words, no `description`, or an
+`inputSchema` that is not an object of `"type": "object"`; when `outputSchema` or `annotations` is there and not an object; when two
+tools have one name; and when an input schema holds a keyword the argument check does not know (below). A key the reader does not name is
+passed over, so a later protodoc may add one. A method that is `ACCESS_HIDDEN` is not in a catalog at all, so it is no tool here either.
+
+**Two protocol eras, chosen for each line** (`src/server.zig`). The MCP revision 2026-07-28 (modern) has no handshake: a request whose
+`params._meta` holds `io.modelcontextprotocol/protocolVersion` is served by that revision, whatever came before on the connection. The MCP
+revisions 2025-11-25 and 2025-06-18 (legacy) start with `initialize`; its reply names the client's revision when it is one of the two,
+else the newer, and the process then serves requests without that `_meta` key by the revision agreed (`notifications/initialized` is taken
+and changes nothing; a second `initialize` negotiates again). One process serves both eras at once, as the MCP 2026-07-28 versioning page allows
+a dual-era server to. Each answer, by its JSON-RPC error code or result:
+
+| request | answer |
+|---|---|
+| a line that is not JSON | -32700 `Parse error`, with no `id` |
+| JSON that is no request, notification or response (not an object, a batch, `jsonrpc` other than "2.0", an `id` that is neither a string nor an integer, no `method`, a `method` that is not a string) | -32600 `Invalid Request: <why>`, with the `id` when it was one; a line over 4 MiB, the same, `a line over N bytes` |
+| `params` that are not an object | -32602 |
+| modern: a protocol version other than 2026-07-28 | -32022 `Unsupported protocol version`, `data: {"supported": ["2026-07-28", "2025-11-25", "2025-06-18"], "requested": <it>}`: MCP's UnsupportedProtocolVersionError (the code and message of the 2026-07-28 versioning page, "Protocol Version Negotiation", and of the schema's `UNSUPPORTED_PROTOCOL_VERSION`). A legacy revision named in `_meta` gets it too: it is served after `initialize` only |
+| modern: a protocol version that is not a string; no `io.modelcontextprotocol/clientCapabilities`, or one that is not an object | -32602 (the base protocol page, `_meta`: a request missing a required field is Invalid params) |
+| modern `server/discover` | `resultType`, `supportedVersions` (the three, newest first), `capabilities: {"tools": {}}`, `_meta: {"io.modelcontextprotocol/serverInfo": {"name": <catalog server>, "version": <buildrules' version>}}` |
+| legacy `initialize` | `protocolVersion`, `capabilities: {"tools": {}}`, `serverInfo` as above; no `protocolVersion` string is -32602 |
+| legacy `ping` (also before `initialize`) | `{}` |
+| a request with neither the modern `_meta` key nor an `initialize` before it | -32602 `Invalid params: no _meta io.modelcontextprotocol/protocolVersion, and no initialize before this request` |
+| `tools/list` | the tools served, in the catalog's order: `name`, `description`, `inputSchema`, and `outputSchema` and `annotations` when the catalog has them; no `nextCursor`. A request with a `cursor` is -32602 `Invalid params: unknown cursor` (this server never hands one out) |
+| `tools/call` of a name the catalog does not hold | -32602 `Unknown tool: <name>`, the tools pages' example |
+| `tools/call` of a write tool without `--allow-writes` | -32602 `Tool <name> changes state, and this server was started without --allow-writes` |
+| `tools/call` whose `name` is not a string, or whose `arguments` are there and not an object | -32602 |
+| `tools/call` whose arguments do not fit the input schema | a result: `content` of one text item, the reason (below), and `isError: true` |
+| `tools/call` whose arguments fit | a result: `content` of one text item, `structuredContent` when the call gave one, and `isError` |
+| any other method | -32601 `Method not found: <method>` |
+
+A modern result starts with `"resultType": "complete"`; a legacy one has no `resultType`. The server writes no request and no notification
+of its own: no `ping`, no sampling, elicitation, roots, logging or progress, no `input_required` result, and it declares only the `tools`
+capability (no resources, prompts, tasks or list-changed notifications). A notification is never answered; `notifications/cancelled` is
+taken (no call runs yet to cancel). A response from the client is passed over: the server asked for none.
+
+**The argument check** (`src/args.zig`) holds `arguments` to the tool's `inputSchema` with the keywords `protodoc catalog` writes for a
+request: `type`, `properties`, `additionalProperties`, `required`, `enum`, `minimum`, `maximum`, `items`, `propertyNames`, `anyOf`, `not`,
+`$ref` (to `#` or `#/$defs/<name>`) and `$defs`, as the dialect https://json-schema.org/draft/2020-12/schema reads them. `$schema`, `description`, `title`, `format`,
+`contentEncoding` and `pattern` are passed over: the first four are annotations, and what a `pattern` or a `contentEncoding` describes (a
+64-bit integer as a string, base64, a timestamp) is parsed by the command line the call runs. Any other keyword refuses the catalog at start.
+The first failure is reported, one line naming the argument by its path (`filter.hostGroup`, `hosts[2]`, `labels["a"]`, `labels key "a"`):
+
+    argument hostGroup: expected string, got number
+    argument bogus: not a field of the request
+    argument @type: required
+    argument state: expected one of "CONVERGED", "BLOCKED", got "GONE"
+    argument n: 2147483648 is above the maximum 2147483647
+    argument d: expected number or one of "NaN", "Infinity", "-Infinity", got "x"
+    arguments: a and b may not both be set
+
+A quoted value is cut at 64 bytes, at a character, and ends in `...`.
+
+**Tests.** The three session files of `src/testdata/sessions` (one per MCP revision: `legacy_june.session`, `legacy_november.session`,
+`modern.session`) are written by hand from the examples of the specification: each client line is the example's, on one line, and each
+reply the example's with what this server does not have taken out, named in the comment above it with the page it comes from.
+`src/session_test.zig` writes the client lines to the stdio loop and holds what it writes to the reply lines byte for byte. The pages:
+
+- https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle and https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+- https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle, https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/ping and https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+- https://modelcontextprotocol.io/specification/2026-07-28/server/discover, https://modelcontextprotocol.io/specification/2026-07-28/server/tools and https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning (with the MCP schema's examples of that revision for the `_meta` of each request)
+
+The catalogs of the tests (`src/testdata/weather.catalog.json`, the examples' `get_weather` and a write tool; `src/testdata/hostkeeper.catalog.json`,
+`releases_converge` and `releases_set_desired`) are written by hand. `:protomcp_driver` runs the built program with a session on its stdin.
+
 ## skillbundle
 
     buck2 build //tools/docs/skillbundle:skillbundle
-
+    skillbundle assemble --docs FILE --out DIR --report FILE [--page FILE...] [--example-root DIR...] [--cli FILE] [--api DIR]
     skillbundle validate DIR --tarball FILE --tarball-again FILE --report FILE
+
+Two verbs: `assemble` writes a skill's bundle and its tarball, and `validate` holds a bundle to the rules. Both write docblocks' report
+and exit 0, 1 or 2 the same way; a usage error of either prints the usage of both.
+
+### assemble
+
+The skill of a repository is written by hand as a normal page, the `text` of `[skill]` in `docs.toml`; its blocks run and its links
+resolve in the repository like any page's. `assemble` makes from it the bundle an agent installs, an output only (`src/assemble.zig`):
+
+- `--out DIR/<name>/SKILL.md`: front matter of `name`, `description` (the skill's `use_when`), `license`, `compatibility` (when set) and
+  `metadata.source` (the repository's `repo`, when set), each plain YAML, or double-quoted (escapes `\"`, `\\`, `\n` and `\t`, the ones
+  `validate` reads) when plain would read back otherwise; then the text page with each link to a page or an example file rewritten to its
+  place in the bundle (`../../examples/x/tierstore.toml` becomes `examples/tierstore.toml`, `../../docs/configure.md` becomes
+  `references/configure.md`, an anchor kept) and each link to the text page itself made its anchor (or `#`); then `## Reference`, a bullet for
+  each file directly in `references/` and for `references/api/index.md`: the page's H1, linked, and the first sentence of its first paragraph,
+  each link in it written as its text.
+- `examples/<basename>`: each example file the text links, its mode kept (0755 when anyone may run it, else 0644).
+- `references/<basename>`: each page (`--page`) the text links or `include` names; `references/cli.md`, the command reference (`--cli`),
+  when `include` has `cli`; `references/api/<path>`, each API page (`--api`, protodoc's `pages` output), and `references/api/index.md`, a
+  list of them, when `include` has `api`.
+- `--out DIR/<name>.tar.gz`: the tree in one gzip'd ustar archive (`src/tar.zig`): entries in path order, owner and group 0 with no names, mode
+  0755 or 0644, time 0, and a gzip header with no time or name, so equal inputs give equal bytes. The pinned Zig has no deflate compressor yet, so
+  the gzip member holds stored blocks.
+
+`--page` names the pages a link may reach, `--example-root` the `[examples] roots` (both ways, as `links`); `--cli` is given exactly when
+the skill includes `cli`, `--api` exactly when it includes `api`. A docs.toml that does not pass its schema or has no `[skill]`, a flag that
+disagrees with it, and a file given or an example file linked that is there and cannot be read are exit 2. Each refusal is a row
+of the report (as docblocks writes it), and any refusal means no bundle, exit 1:
+
+| code | the skill |
+|---|---|
+| `skill-link-outside` | links an absolute path, a path above the repository, or a file under neither a `[pages]` root nor an example root |
+| `link-dead` | links a path under an example root that is not a file there (a directory too), or a Markdown path or a path under a `[pages]` root that is no page given |
+| `skill-invalid` | would be a tree this tool cannot write or `validate` would refuse for it: two sources at one path in `references/`, a front matter value with a control character other than a tab and a newline (no escape writes it), a body of more lines than `validate` takes (400), a path too long for the tarball |
+| `skill-include-bad` | includes `cli` with no `[api] cli`, `api` with no `[api] protos`, or something that is neither those nor a page given |
+| `skill-example-twice` | links two example files of one basename |
+
+What else `validate` refuses (a name or description it does not take, the description written in a page, a link the bundle cannot
+hold) comes from the text page, not from assembling it, and is `validate`'s to report on what `assemble` wrote. The tests run
+`validate` on every bundle they assemble, built twice, and it takes each with no refusal.
+
+### validate
 
 Holds a skill bundle to the Agent Skills specification and to the rules of the design: DIR is the bundle directory (`.../<name>`, holding
 `SKILL.md`, `references/` and `examples/`), `--tarball` its tarball, and `--tarball-again` the tarball a second build of the same inputs
@@ -607,7 +781,7 @@ other than that text (one holding `: ` or ` #`, ending in `:`, starting with an 
 such as `y`, `no`, `1.5` or `1:20`; a version such as `1.0.0` is text) is refused, so the validator and a YAML reader never see two different values. Lengths are counted in characters (code
 points), not bytes.
 
-`src/links.zig` finds the links of the body: inline links and images and link reference definitions, none inside fenced code or a code
+`src/links.zig` finds the links of the body (lines ending `\n` or `\r\n`): inline links and images and link reference definitions, none inside fenced code or a code
 span. A destination that is empty, an anchor, or has a scheme (`https:`, `mailto:`) is left alone. Any other is a path in the bundle,
 percent-decoded, its `#` fragment and `?` query dropped, and it may only be `references/<file>`, `examples/<file>`, or
 `references/<directory>/index.md`, the index of the API pages; the specification keeps references one level deep.

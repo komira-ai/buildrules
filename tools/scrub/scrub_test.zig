@@ -79,6 +79,33 @@ test "scrub: the name of a JSON Schema draft inside its address is allowed, with
     try t.expectEqual(@as(usize, 1), try bad(a, "example.org/draft/" ++ draft ++ "/schema"));
 }
 
+test "scrub: the name of an MCP protocol revision on a line about MCP is allowed, with its reason; another date, a timestamp, an unlisted revision or an unmarked line is a hit" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const june = y25 ++ "-06-18";
+    const november = y25 ++ "-11-25";
+    const modern = y26 ++ "-07-28";
+    const wire = "{\"protocolVersion\":\"" ++ june ++ "\"}";
+    const hs = try hitsOf(a, "legacy.session", wire);
+    try t.expect(hs.len == 1 and hs[0].allowed != null);
+    try t.expectEqualStrings(S.why_mcp_revision, hs[0].allowed.?);
+    // each revision, each marker word in any case, and several revisions on one line
+    for ([_][]const u8{
+        "pub const modern_revision = \"" ++ modern ++ "\";",
+        "the MCP revisions " ++ november ++ " and " ++ june,
+        "https://modelcontextprotocol.io/specification/" ++ november ++ "/server/tools",
+        "\"Unsupported Protocol Version\",\"supported\":[\"" ++ modern ++ "\",\"" ++ november ++ "\"]",
+        "an mcp client of " ++ june,
+    }) |line| try t.expectEqual(@as(usize, 0), try bad(a, line));
+    // the name on a line that does not say it is about MCP
+    try t.expectEqual(@as(usize, 1), try bad(a, "released " ++ june));
+    // a real earlier date beside a revision, a timestamp that starts like one, a revision protomcp does not serve
+    try t.expectEqual(@as(usize, 1), try bad(a, wire ++ " released " ++ y25 ++ "-02-20"));
+    try t.expectEqual(@as(usize, 1), try bad(a, "MCP log at " ++ june ++ "T10:00:00Z"));
+    try t.expectEqual(@as(usize, 1), try bad(a, "the MCP revision " ++ y25 ++ "-03-26"));
+}
+
 test "scrub: LICENSE is not scanned for dates (its own text carries one); it is scanned for everything else" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();

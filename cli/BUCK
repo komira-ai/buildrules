@@ -25,6 +25,8 @@ cli_version(
 zig_module(
     name = "buildrules_version",
     src = ":version_zig",
+    # protomcp names this version in its serverInfo: it ships with buildrules.
+    visibility = ["//tools/docs/protomcp:"],
 )
 
 # The modules every program of the CLI is built with: the version, the build graph tables and their `buildrules graph` command

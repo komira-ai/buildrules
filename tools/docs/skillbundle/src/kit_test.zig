@@ -83,11 +83,30 @@ pub fn fixChecksum(h: []u8) void {
 /// before returns error.OutOfMemory, and the last returns what `f` returns. A call that succeeds after an allocation failed swallowed
 /// the failure, and fails the test.
 pub fn everyAllocationFails(comptime f: anytype, args: anytype) !void {
+    return sweep(f, args, std.math.maxInt(usize));
+}
+
+/// `everyAllocationFails` with no allocation grown or shrunk in place: a list that grows takes a new allocation each time, so each
+/// growth is one the sweep fails, wherever in the list's filling it falls. (FailingAllocator refuses each resize once the count of
+/// resizes done equals `resize_fail_index`, and a refused one is not counted: with 0, it refuses every one.)
+pub fn everyGrowthFails(comptime f: anytype, args: anytype) !void {
+    return sweep(f, args, 0);
+}
+
+/// The coverage runner's step between runs (rules/coverage/tools/zig_cov_runner.zig, `saturateCounters`): a block that runs once in
+/// each of the many runs of a sweep must not count round to zero. Nothing under zig's own test runner.
+pub fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
+}
+
+fn sweep(comptime f: anytype, args: anytype, resize_fail_index: usize) !void {
     var n: usize = 0;
     while (true) : (n += 1) {
+        defer betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = resize_fail_index });
         if (@call(.auto, f, .{failing.allocator()} ++ args)) |_| {
             if (failing.has_induced_failure) {
                 std.debug.print("allocation {d} failed and the call succeeded\n", .{n});
