@@ -226,7 +226,7 @@ sample: the first `--sample` targets of `targets` and the first `--sample` paths
 | read of the tables | Buck2's answer | equal when |
 |---|---|---|
 | the labels of the `edges` of X | `buck2 uquery --json 'deps(%s, 1)' X...` | the same set, X itself left out |
-| the labels of the `edges_rev` of X | `buck2 uquery --json 'rdeps(//..., %s, 1)' X...` | the same set, X itself left out |
+| the labels of the `edges_rev` of X | `buck2 uquery --json 'rdeps(//..., %s, 1)' X...` | the same set, X itself and Buck2's targets of other cells left out (the universe's dependencies reach them; the tables hold the cell's targets alone) |
 | the owners in the `files` row of P | `buck2 uquery --json 'owner(%s)' P...` | the same set |
 
 Each is one multi-query over the whole sample; its output is an object from each argument to its labels. An argument Buck2 answered with an

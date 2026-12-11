@@ -1,9 +1,10 @@
 //! The verifier of the build graph tables (docs/build-graph-tables.md, "Verifying"): reads of the tables against Buck2's own answers.
 //!
 //! For each target of a sample, `deps` read from `edges` must equal Buck2's `deps(X, 1)` without X, and `rdeps` read from `edges_rev` must equal
-//! `rdeps(//..., X, 1)` without X; for each path of a sample, the owners read from `files` must equal `owner(path)`. Buck2's answers are the
-//! output of one multi-query each (`buck2 uquery 'deps(%s, 1)' --json X1 X2 ...`): a JSON object from each argument to the labels of its
-//! answer. Every difference is written out, naming what is missing and what is extra.
+//! `rdeps(//..., X, 1)` without X and without the targets of other cells, which the tables do not hold; for each path of a sample, the owners
+//! read from `files` must equal `owner(path)`. Buck2's answers are the output of one multi-query each (`buck2 uquery 'deps(%s, 1)' --json X1
+//! X2 ...`): a JSON object from each argument to the labels of its answer. Every difference is written out, naming what is missing and what
+//! is extra.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const keys = @import("keys.zig");
@@ -141,6 +142,18 @@ fn answer(a: Allocator, x: *const Answers, arg: []const u8, self: []const u8) Al
     return normal(a, x.get(arg) orelse &.{}, self);
 }
 
+/// The labels of `items` in the cell of `label`, in their order, allocated with `a`. Buck2's `rdeps(//..., X, 1)` reaches targets of other
+/// cells through the universe's dependencies; the tables hold the targets of one cell, the cell of X.
+fn sameCell(a: Allocator, items: []const []const u8, label: []const u8) Allocator.Error![]const []const u8 {
+    var parts = std.mem.splitSequence(u8, label, "//");
+    const cell = parts.first();
+    var out: std.ArrayList([]const u8) = .empty;
+    for (items) |s| {
+        if (std.mem.startsWith(u8, s, cell) and std.mem.startsWith(u8, s[cell.len..], "//")) try out.append(a, s);
+    }
+    return out.items;
+}
+
 pub const Inputs = struct {
     labels: []const []const u8,
     paths: []const []const u8,
@@ -159,7 +172,7 @@ pub fn verify(gpa: Allocator, r: *R.GraphReader, in: Inputs, log: *std.Io.Writer
         const a = arena.allocator();
         rep.targets += 1;
         if (try compare(try answer(a, in.deps, l, l), try normal(a, try edgeLabels(a, r, "edges", in.hash, l), l), "deps", l, log)) rep.deps_equal += 1;
-        if (try compare(try answer(a, in.rdeps, l, l), try normal(a, try edgeLabels(a, r, "edges_rev", in.hash, l), l), "rdeps", l, log)) rep.rdeps_equal += 1;
+        if (try compare(try sameCell(a, try answer(a, in.rdeps, l, l), l), try normal(a, try edgeLabels(a, r, "edges_rev", in.hash, l), l), "rdeps", l, log)) rep.rdeps_equal += 1;
     }
     for (in.paths) |p| {
         var arena = Bulk.init(gpa);
