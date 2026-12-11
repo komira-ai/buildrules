@@ -110,6 +110,7 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:removed_target_has_tombstone_and_reads_missing` | a target gone at the later trunk has tombstones in all five tables and reads as missing there, and as present at the base |
 | `:unknown_uquery_attribute_ignored` | attributes that hold no source path of the target change no byte of `targets`, `edges`, `edges_rev` and `files`, and the node rows of `attrs` hold the rule's new ones; a new one that does hold a source path adds the path |
 | `:h64_collision_fails_the_write` | two labels, or two paths, with one h64 fail with `HashCollision`, naming both |
+| `:owner_of_file_in_source_directory` | a file below a target's source directory is owned by that target, and a directory has no owner, as Buck2's `owner()` answers |
 | `:uquery_refusals` | uquery output the producer cannot read is refused by name, with what it refused |
 | `:graph_table_rows` | the exact bytes of each row, the refusal of an unknown version or a cut row, labels, source paths and the state of a path in the checkout |
 | `:attrs_table_rows` | the exact bytes of a node row and a package row, every tag of a value, zigzag integers; every cut, tag, flag, count, version and depth refusal by name; an allocation failure at each allocation of a decode |
