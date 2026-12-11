@@ -7,8 +7,8 @@
 //!   tested    refuses unless every tarball the user beta ran is, byte for byte, the tarball to be attested
 //!   debs      `buildrules_<V>_amd64.deb` and `buildrules_<V>_arm64.deb` from the same binaries (`channels deb-package`, tools/channels), and `checkDebs`: each .deb
 //!             is the package of its version and architecture and holds, byte for byte, the program inside the tarball of its target (debs.zig)
-//!   package-docs   each docs tool (docs.zig) as a bare executable per target, from `<bins>/<target>/<tool>`, after checking the file header is the target's, and the
-//!             pins file that lists their sha256 and size
+//!   package-docs   each docs tool (docs.zig) as a bare executable per target, from `<bins>/<target>/<tool>`, after checking the file header is the target's,
+//!             each browser module from `<bins>/browser/<file>`, after checking it is UTF-8 text, and the pins file that lists their sha256 and size
 //!   sums      SHA256SUMS over the source archive, the three tarballs, the two .debs and the docs files, then read back
 //!   sign      a keyless `cosign sign-blob` bundle per file (those and SHA256SUMS), none empty, none stale
 //!
@@ -190,14 +190,17 @@ pub fn packageAll(a: std.mem.Allocator, io: cmds.Io, o: PackageAllOpts) ![]Packa
 pub const PackageDocsOpts = struct {
     /// `0.0.7`
     version: []const u8,
-    /// A directory holding `<target>/<tool>` for each docs tool and release target (what `//cli:release_binaries` builds).
+    /// A directory holding `<target>/<tool>` for each docs tool and release target, and `browser/<file>` for each browser module (what
+    /// `//cli:release_binaries` builds).
     bins: []const u8,
     out: []const u8,
 };
 
-/// `<out>/buildrules-docs-<tool>-<V>-<target>` (0755) for each docs tool and target, from `<bins>/<target>/<tool>`, then `<out>/buildrules-docs-<V>.pins.toml`
-/// (docs.zig, from the bytes written). Every file is read and its header checked before anything is written, and the pins file is written last: a missing
-/// file, an executable that is not its target's, or a version that is not MAJOR.MINOR.PATCH is an error that names the file and leaves nothing for a later step to sign.
+/// `<out>/buildrules-docs-<tool>-<V>-<target>` (0755) for each docs tool and target, from `<bins>/<target>/<tool>`, `<out>/buildrules-docs-browser-<V>-<file>`
+/// (0644) for each browser module, from `<bins>/browser/<file>`, then `<out>/buildrules-docs-<V>.pins.toml` (docs.zig, from the bytes written). Every file is
+/// read and its header checked before anything is written, and the pins file is written last: a missing file, an executable that is not its target's, a
+/// browser module that is empty or not UTF-8, or a version that is not MAJOR.MINOR.PATCH is an error that names the file and leaves nothing for a later step
+/// to sign.
 pub fn packageDocs(a: std.mem.Allocator, o: PackageDocsOpts) ![]Packaged {
     if (!docs.goodVersion(o.version)) {
         std.debug.print("release package-docs: `{s}` is not MAJOR.MINOR.PATCH (no leading v)\n", .{o.version});
@@ -215,14 +218,25 @@ pub fn packageDocs(a: std.mem.Allocator, o: PackageDocsOpts) ![]Packaged {
             try exes.append(a, .{ .name = try docs.exeName(a, tool, o.version, tg), .bytes = bytes });
         }
     }
+    const n_exes = exes.items.len;
+    for (docs.browser) |module| {
+        const path = try join(a, try join(a, o.bins, "browser"), module);
+        const bytes = try readFile(a, path);
+        const name = try docs.browserName(a, o.version, module);
+        if (docs.headerProblem(name, bytes)) |why| {
+            std.debug.print("release package-docs: {s} is not a browser module: {s}\n", .{ path, why });
+            return error.WrongModule;
+        }
+        try exes.append(a, .{ .name = name, .bytes = bytes });
+    }
     const pins = try docs.pinsText(a, o.version, exes.items);
     try std.fs.cwd().makePath(o.out);
     var done = std.ArrayList(Packaged).empty;
-    for (exes.items) |e| {
+    for (exes.items, 0..) |e, i| {
         const file = try std.fs.cwd().createFile(try join(a, o.out, e.name), .{});
         defer file.close();
         try file.writeAll(e.bytes);
-        try file.chmod(0o755);
+        try file.chmod(@as(std.fs.File.Mode, if (i < n_exes) 0o755 else 0o644));
         try done.append(a, .{ .name = e.name, .sha256 = assets.sha256Hex(e.bytes) });
     }
     const pins_name = try docs.pinsName(a, o.version);
@@ -423,7 +437,7 @@ pub const Dist = struct {
 };
 
 /// The release files of `dist_dir`: exactly one source archive `buildrules-<V>.tar.gz`, one tarball per target, one .deb per architecture, and the docs set
-/// (an executable per docs tool and target, and the pins file; docs.zig), all of the version V. Any other `buildrules-*.tar.gz`, `buildrules_*.deb` or
+/// (an executable per docs tool and target, each browser module, and the pins file; docs.zig), all of the version V. Any other `buildrules-*.tar.gz`, `buildrules_*.deb` or
 /// `buildrules-docs-*` is refused (a stray or stale file would be signed). A `.sigstore.json` bundle is no release file: `sign` refuses one already there.
 pub fn collect(a: std.mem.Allocator, dist_dir: []const u8) !Dist {
     var dir = std.fs.cwd().openDir(dist_dir, .{ .iterate = true }) catch |e| {
@@ -445,7 +459,7 @@ pub fn collect(a: std.mem.Allocator, dist_dir: []const u8) !Dist {
         }
         if (std.mem.startsWith(u8, e.name, docs.prefix) and !std.mem.endsWith(u8, e.name, assets.bundle_suffix)) {
             if (docs.parse(e.name) == null) {
-                std.debug.print("release: {s} is not a docs executable or pins file of a release (docs.zig)\n", .{e.name});
+                std.debug.print("release: {s} is not a docs executable, browser module or pins file of a release (docs.zig)\n", .{e.name});
                 return error.StrayDocs;
             }
             try names.append(a, try a.dupe(u8, e.name));
@@ -827,7 +841,13 @@ fn docsBinPath(a: std.mem.Allocator, target: []const u8, tool: []const u8) ![]u8
     return std.fmt.allocPrint(a, "bins/{s}/{s}", .{ target, tool });
 }
 
-/// `bins/<target>/<tool>` for every docs tool and target: a correct executable of the target whose last bytes name it, so no two are alike.
+/// The path, below the directory of `dir`, where `package-docs` finds the browser module `file`.
+fn docsModulePath(a: std.mem.Allocator, file: []const u8) ![]u8 {
+    return std.fmt.allocPrint(a, "bins/browser/{s}", .{file});
+}
+
+/// `bins/<target>/<tool>` for every docs tool and target: a correct executable of the target whose last bytes name it, so no two are alike; and
+/// `bins/browser/<file>` for every browser module, a line of text that names it.
 fn putDocsBins(a: std.mem.Allocator, dir: *Dir) !void {
     for (docs.tools) |tool| {
         for (targets) |tg| {
@@ -835,6 +855,8 @@ fn putDocsBins(a: std.mem.Allocator, dir: *Dir) !void {
             try dir.put(try docsBinPath(a, tg, tool), try exeOf(a, tg, try std.fmt.allocPrint(a, "{s} for {s}", .{ tool, tg })));
         }
     }
+    try dir.tmp.dir.makePath("bins/browser");
+    for (docs.browser) |file| try dir.put(try docsModulePath(a, file), try std.fmt.allocPrint(a, "export {{}}; // {s}\n", .{file}));
 }
 
 const Fixture = struct {
@@ -1826,7 +1848,7 @@ test "sums and sign refuse a release whose .debs are missing, stray or of anothe
 
 // ---- docs tools: tests ----------------------------------------------------------------------------------------------------------------
 
-test "package-docs writes an executable (0755) for each docs tool and target, byte for byte, and the pins file from those bytes" {
+test "package-docs writes an executable (0755) for each docs tool and target, a module (0644) for each browser file, byte for byte, and the pins file from those bytes" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1849,6 +1871,15 @@ test "package-docs writes an executable (0755) for each docs tool and target, by
             try inputs.append(a, .{ .name = name, .bytes = input });
         }
     }
+    for (docs.browser) |file| {
+        const name = try docs.browserName(a, V, file);
+        const input = try dir.tmp.dir.readFileAlloc(a, try docsModulePath(a, file), 1 << 20);
+        const made = try dir.tmp.dir.readFileAlloc(a, try std.fmt.allocPrint(a, "out/{s}", .{name}), 1 << 20);
+        try t.expectEqualSlices(u8, input, made);
+        const st = try dir.tmp.dir.statFile(try std.fmt.allocPrint(a, "out/{s}", .{name}));
+        try t.expectEqual(@as(std.fs.File.Mode, 0o644), st.mode & 0o777);
+        try inputs.append(a, .{ .name = name, .bytes = input });
+    }
     // the pins file is the text docs.zig gives for those bytes, and it is the last file reported
     const pins = try dir.tmp.dir.readFileAlloc(a, try std.fmt.allocPrint(a, "out/{s}", .{want[want.len - 1]}), 1 << 20);
     try t.expectEqualStrings(try docs.pinsText(a, V, inputs.items), pins);
@@ -1866,7 +1897,7 @@ test "package-docs writes an executable (0755) for each docs tool and target, by
     for (done, again) |x, y| try t.expectEqualStrings(&x.sha256, &y.sha256);
 }
 
-test "package-docs refuses a missing executable, a header of another target, a dynamic ELF and a bad version, and writes nothing" {
+test "package-docs refuses a missing executable or module, a header of another target, a dynamic ELF, an empty or non-UTF-8 module and a bad version, and writes nothing" {
     // The defect: the arm64 program shipped under the x86_64 name, or a docs set short of one file, signed as complete.
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -1900,6 +1931,17 @@ test "package-docs refuses a missing executable, a header of another target, a d
             try dir.put(path, good);
         }
     }
+    for (docs.browser) |file| {
+        const path = try docsModulePath(a, file);
+        const good = try dir.tmp.dir.readFileAlloc(a, path, 1 << 20);
+        try dir.tmp.dir.deleteFile(path);
+        try t.expectError(error.FileNotFound, packageDocs(a, o));
+        try dir.put(path, "");
+        try t.expectError(error.WrongModule, packageDocs(a, o));
+        try dir.put(path, "export {};\n\xfe\n");
+        try t.expectError(error.WrongModule, packageDocs(a, o));
+        try dir.put(path, good);
+    }
     for ([_][]const u8{ "v0.0.7", "0.0", "0.0.7-rc1", "" }) |bad| {
         var bad_opts = o;
         bad_opts.version = bad;
@@ -1927,14 +1969,14 @@ test "sums and sign refuse a release whose docs files are missing, stray, misnam
     }
     _ = try sums(a, dir.path);
     // a docs file of another version: the one of this version is there too, so the count is wrong
-    for ([_][]const u8{ "buildrules-docs-docblocks-0.0.6-linux-x86_64", "buildrules-docs-0.0.6.pins.toml" }) |stale| {
+    for ([_][]const u8{ "buildrules-docs-docblocks-0.0.6-linux-x86_64", "buildrules-docs-browser-0.0.6-copy.js", "buildrules-docs-0.0.6.pins.toml" }) |stale| {
         try dir.put(stale, "stale");
         try t.expectError(error.StrayTarball, sums(a, dir.path));
         try t.expectError(error.StrayTarball, sign(a, fake.io(), dir.path, "cosign"));
         try dir.tmp.dir.deleteFile(stale);
     }
     // a name under the prefix that is no docs file: another tool, another target, a tarball, no version
-    for ([_][]const u8{ "buildrules-docs-other-0.0.7-linux-x86_64", "buildrules-docs-docblocks-0.0.7-linux-riscv", "buildrules-docs-docblocks-0.0.7-linux-x86_64.tar.gz", "buildrules-docs-notes.txt", "buildrules-docs-docblocks-linux-x86_64" }) |stray| {
+    for ([_][]const u8{ "buildrules-docs-other-0.0.7-linux-x86_64", "buildrules-docs-docblocks-0.0.7-linux-riscv", "buildrules-docs-docblocks-0.0.7-linux-x86_64.tar.gz", "buildrules-docs-notes.txt", "buildrules-docs-docblocks-linux-x86_64", "buildrules-docs-browser-0.0.7-other.js" }) |stray| {
         try dir.put(stray, "stray");
         try t.expectError(error.StrayDocs, sums(a, dir.path));
         try t.expectError(error.StrayDocs, sign(a, fake.io(), dir.path, "cosign"));

@@ -65,7 +65,7 @@ test "release_binaries holds each target's binary at the path of its target, byt
     }
 }
 
-test "release_binaries holds the release targets and no other: there is no Intel macOS binary" {
+test "release_binaries holds the release targets and no other, beside the browser modules of the docs tools: there is no Intel macOS binary" {
     // The defect: a target put back into cli/BUCK's `_CROSS` (the Intel macOS one, dropped), which would build and be copied here but never be packaged or tested.
     const work = try std.process.getEnvVarOwned(t.allocator, "BUILDRULES_TEST_WORK");
     defer t.allocator.free(work);
@@ -76,6 +76,8 @@ test "release_binaries holds the release targets and no other: there is no Intel
     var n: usize = 0;
     var it = dir.iterate();
     while (try it.next()) |entry| {
+        // `browser/` holds the browser modules of the docs tools, the same for every target (tools/docs/release.bzl); tools/docs checks what it holds.
+        if (std.mem.eql(u8, entry.name, "browser")) continue;
         var known = false;
         for (binhdr.targets) |target| known = known or std.mem.eql(u8, entry.name, target);
         if (!known) {

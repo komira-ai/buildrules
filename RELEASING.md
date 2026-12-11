@@ -3,7 +3,8 @@
 A release is automatic. Every push to `main` is tested in stages, and a green one that changes more than documentation or CI is released with
 no human action: a tag, and a GitHub release carrying a source archive, the command line for three platforms (`buildrules-cli-<version>-<target>.tar.gz` for
 `linux-x86_64`, `linux-aarch64` and `macos-arm64`), the Debian packages of the two Linux ones (`buildrules_<version>_amd64.deb` and `buildrules_<version>_arm64.deb`),
-the docs tools for the three targets (`buildrules-docs-<tool>-<version>-<target>`, bare executables) and their pins file (`buildrules-docs-<version>.pins.toml`; see "The docs tools"),
+the docs tools for the three targets (`buildrules-docs-<tool>-<version>-<target>`, bare executables), the browser modules of the docs tools (`buildrules-docs-browser-<version>-<file>`)
+and their pins file (`buildrules-docs-<version>.pins.toml`; see "The docs tools"),
 `SHA256SUMS` over those files, a keyless signature and a build provenance attestation of each of those files, and the notes. After the release exists, two
 channels follow it: the Homebrew formula, as a pull request in the organisation's tap, and the Debian packages, in the apt repository the organisation's products
 share (see "The Homebrew tap" and "The apt repository": both do nothing until the repository owner has made their settings). A consumer of the rules pins the tag and the archive's sha256 (or the tag's commit); a user of the command line unpacks
@@ -19,7 +20,7 @@ one invocation each. `ci/release_check.zig` and `ci/stages_check.zig` (part of `
 | `gate` | the PR gate: calls `ci.yml`, the whole tree (`//ci:all`) and the completeness check, in local mode on the runner. It is also the check of a pull request (`ci.yml` runs there on its own and builds the targets the change can affect, see "The tiers") | read |
 | `tool` | builds `tools/release`, `tools/stage`, `tools/channels` (the `.deb` and the formula) and `tools/deploy` (the tap pull request and the apt publish) with buck2 and hands the binaries to the later jobs, before any job that writes holds a token | read |
 | `plan` | read-only; decides whether this commit is released and which version; creates nothing. For a commit that already has its tag it also asks GitHub whether the release is complete (output `complete`, see "A release that is already complete"). It is the one job that reads `RELEASE_FREEZE` (see "The freeze") | read |
-| `build-cli` | builds `//cli:release_binaries` (the command line for the three release targets in one directory) from the tested commit with the planned version stamped in (`-c buildrules.release_version=<version>`), in local mode, and packages the three tarballs (`release package-all`) and, from the same two Linux binaries, the two `.deb`s (`release debs`, which runs `channels deb-package`), and the docs tools of the same directory as bare executables with their pins file (`release package-docs`). The linux-x86_64 binary is also uploaded as the file the beta will run, and the directory of all three as `release-cli-bins` (the native legs run two of them) | read |
+| `build-cli` | builds `//cli:release_binaries` (the command line for the three release targets in one directory) from the tested commit with the planned version stamped in (`-c buildrules.release_version=<version>`), in local mode, and packages the three tarballs (`release package-all`) and, from the same two Linux binaries, the two `.deb`s (`release debs`, which runs `channels deb-package`), and the docs tools and browser modules of the same directory as bare files with their pins file (`release package-docs`). The linux-x86_64 binary is also uploaded as the file the beta will run, and the directory of all three as `release-cli-bins` (the native legs run two of them) | read |
 | `beta` | calls `beta.yml` with that linux-x86_64 binary and the directory of the three: hello-world repositories per language consume the candidate commit as a user would and are built twice, the second time in another directory (see "The beta stage") | read, `id-token` for its farm leg |
 | `gamma` | builds our own repositories with the candidate on the farm; fails the release when the farm is not configured (see "The gamma stage") | read, `id-token` write |
 | `blackbox` | needs `plan`; the same `if:` as `beta` and `gamma`; calls `blackbox.yml` with the planned number: the black-box tests labelled `blackbox-scheduled` run on the farm, the command lines they run being built in the same build with that version stamped in (see "Black-box tests on a schedule and before each release"). **`archive` waits for it**, so a red run, or no farm configured, ends the release here and leaves no tag | read, `id-token` for its farm job |
@@ -294,8 +295,8 @@ rule was given; `//cli:header_unit` reads the three built files and requires an 
 right cpu (macOS), and that no binary passes as another target's (`tools/release/binhdr.zig`).
 A third (`same_tests_as` of the same rule) requires each cross executable to wait for exactly the unit tests of `//cli:buildrules`, and not for none, so a cross binary cannot be built with fewer tests than the program that is tested.
 
-`//cli:release_binaries` copies the three into one directory, `<release target>/buildrules` for each, and beside each every docs tool as `<release target>/<tool>` (`cli/release.bzl`), so that `build-cli` and the second build of `verify` are one command each
-(`buck2 build --out DIR //cli:release_binaries`); `//cli:header_unit` holds each file of the directory to the header of its path. `zig_exe_target_test` takes `same_tests_as` as a required
+`//cli:release_binaries` copies the three into one directory, `<release target>/buildrules` for each, and beside each every docs tool as `<release target>/<tool>`, and the browser modules of the docs tools as `browser/<file>` (`cli/release.bzl`), so that `build-cli` and the second build of `verify` are one command each
+(`buck2 build --out DIR //cli:release_binaries`); `//cli:header_unit` holds each file of a target's directory to the header of its path. `zig_exe_target_test` takes `same_tests_as` as a required
 attribute (no default), and `ci/negative` holds a faulty copy of a program with other tests that the rule must refuse. `tools/release` packages them (`binaries.zig`); the release workflow calls it as follows.
 
 - `release package --version V --target T --binary PATH --license PATH --out DIR --exec native|none` writes `buildrules-cli-V-T.tar.gz` holding `buildrules-cli-V-T/buildrules` (0755)
@@ -316,8 +317,9 @@ attribute (no default), and `ci/negative` holds a faulty copy of a program with 
   (header, version, reproduction) and started on their own platform, but not walked by a user beta. The workflow names the targets, so the day a leg builds the list grows with it. `tested` also requires, for the two `.deb`s of `DIR`, that each holds the program of the tarball
   of its architecture (the user beta ran `linux-x86_64`, so the `amd64` package carries the very file it ran; the `arm64` one carries the aarch64 file that is attested but not walked).
 - `release package-docs --version V --bins DIR --out DIR` writes, for each docs tool and each release target, `DIR/<target>/<tool>` as `buildrules-docs-<tool>-V-<target>` (0755) into `--out`, after
-  requiring the file to have its target's header (`tools/release/binhdr.zig`: a static ELF of the machine, a Mach-O of the cpu), and then, last, `buildrules-docs-V.pins.toml` (see "The docs tools"). A missing file, a
-  wrong header or a version that is not `MAJOR.MINOR.PATCH` is an error that names the file. The executables are not stamped with a version, so a release build and any other build of the commit give the same bytes.
+  requiring the file to have its target's header (`tools/release/binhdr.zig`: a static ELF of the machine, a Mach-O of the cpu), then each browser module `DIR/browser/<file>` as `buildrules-docs-browser-V-<file>` (0644)
+  after requiring it to be UTF-8 text and not empty, and then, last, `buildrules-docs-V.pins.toml` (see "The docs tools"). A missing file, a
+  wrong header, an empty or non-UTF-8 module or a version that is not `MAJOR.MINOR.PATCH` is an error that names the file. The executables are not stamped with a version, so a release build and any other build of the commit give the same bytes.
 - `release sums --dist DIR` writes `SHA256SUMS` over the source archive, the three tarballs, the two `.deb`s and the docs files in name order (one line per file) and reads it back; it refuses a missing, stray or other-version tarball, `.deb` or docs file.
 - `release sign --dist DIR [--cosign PATH] [--dry true|false]` runs keyless `cosign sign-blob` on those files and `SHA256SUMS`, and refuses a bundle that is missing, empty or already there. Every call is `cosign sign-blob --yes --oidc-provider github-actions --fulcio-auth-flow token --timeout 90s --bundle <file>.sigstore.json <file>`. The guard against a wait for a person is `--fulcio-auth-flow token`: a missing token fails the call at once (unset, cosign falls back to the OAuth device flow and waits until the device code expires). `--oidc-provider github-actions` is defence in depth only: cosign v3.0.6's `sign-blob` ignores it (`cmd/cosign/cli/signblob.go` builds its key options without the provider; only `sign`, `attest` and `attest-blob` set it). Cosign's own deadline is 90 seconds. A call that fails the way a network failure does (the token endpoint, Fulcio, Rekor or the timestamp authority did not answer) is tried again, up to three tries per file with 5 s and then 10 s between them; any other failure is final. The tries share a time budget of 10 minutes for the whole step: once it has passed no new try starts (a try in flight ends by cosign's 90 s deadline), so the step ends well inside the `attest` job's 15 minutes; the job's timeout is unchanged. A retried call can leave one orphan Rekor entry, with a different signature, for the same file; it is harmless, because the bundle is written only by the call that succeeds. With `--dry true` it makes every check and the list of files it would sign, and runs no `cosign`; `release.yml` always passes `--dry false`, as it passes it to `plan` and `verify`, since no pull request runs it (the dry form stays in the tool and its tests, and nothing in the workflow uses it).
 
@@ -346,12 +348,13 @@ A second push run for a commit that already has its tag (a duplicate trigger, or
 - `buildrules_<version>_amd64.deb` and `buildrules_<version>_arm64.deb`: the Debian package of the command line for the two Linux targets (`/usr/bin/buildrules`, the copyright file, a changelog and the lintian
   overrides, from the metadata in `packaging/deb`), made from the same binaries as the tarballs and checked against them. The `.deb` of a pre-release would be named with `~`; the versions of the scheme have none.
 - `buildrules-docs-<tool>-<version>-<target>` for each docs tool and each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`: the tool as a bare static executable, no archive and no suffix (see "The docs tools"): one file per release target for each tool of the set, `docs.tools` in `tools/release/docs.zig`.
-- `buildrules-docs-<version>.pins.toml`: the pins of those executables, in the schema of `rules/kpin` (see "The docs tools").
+- `buildrules-docs-browser-<version>-<file>` for each browser module of the docs tools (`copy.js`, `docs-menu.js`): JavaScript the pages of a docs site load, compiled by tsc from `tools/docs/browser`, one file for every platform alike (see "The docs tools"): `docs.browser` in `tools/release/docs.zig`.
+- `buildrules-docs-<version>.pins.toml`: the pins of those executables and modules, in the schema of `rules/kpin` (see "The docs tools").
 - `SHA256SUMS`: one line per file, the sha256 of the archive, of the three tarballs, of the two `.deb`s and of the docs files in name order (`sha256sum --check` reads it).
 - `<file>.sigstore.json` for each of those files: a keyless cosign signature (Sigstore) made by the `attest` job, whose identity is this workflow on `refs/heads/main`.
 - The notes: how to pin it, the tarballs with their sha256, how to verify, and the commit subjects (no merge commits) since the previous tag.
 - A build provenance attestation (GitHub's, signed with the workflow's identity) of each of those files.
-`publish` refuses a release that holds any other file than these, and a docs tool added to the set adds its three executables and their bundles. (The release before the docs tools held fourteen; the asset count changed on purpose, and `ci/release_check.zig` pins the files each step handles.)
+`publish` refuses a release that holds any other file than these, and a docs tool added to the set adds its three executables and their bundles, a browser module one file and its bundle. (The release before the docs tools held fourteen; the asset count changed on purpose, and `ci/release_check.zig` pins the files each step handles.)
 
 The archive is reproducible, with one stated dependence. `git archive` writes the tar with a fixed prefix, a fixed modification time, the modes of
 umask 022, and `core.autocrlf=false` and `core.eol=lf` (so no setting of the runner converts a line ending); the tool compresses it with its own gzip (a
@@ -369,7 +372,7 @@ consumer relies on the published file and its sha256, not on making the file aga
    identity of this workflow on `refs/heads/main`, the issuer, the commit, the push trigger and this repository) (`verify`, with `--dry false`);
 4. building the archive again from the commit gives the same bytes;
 5. building the three binaries again from the commit, on another runner with the same stamp, packaging them, gives the same three tarballs, the same two `.deb`s and the same docs files byte for byte, and each `.deb` is the package of its
-   version and architecture and holds the very `buildrules` of the tarball of its target; each docs executable has the header of its target, and the pins file is the one that the executables of `dist` give;
+   version and architecture and holds the very `buildrules` of the tarball of its target; each docs executable has the header of its target, each browser module is UTF-8 text, and the pins file is the one that the executables and modules of `dist` give;
 6. the program built in that second build prints the release version (`buildrules --version` is `buildrules <MAJOR.MINOR.PATCH>`, the planned number: see "The version of the command line") and is the very file the
    linux-x86_64 tarball holds, so the version checked is the version of the file that ships;
 7. the archive's file list equals `git ls-tree -r` of the commit (a missing, extra or repeated file is a failure);
@@ -425,16 +428,27 @@ same fact in git's terms.
 ## The docs tools
 
 The programs under `tools/docs/<tool>/` that `tools/docs/README.md` lists as programs are part of every release. The set is `docs.tools` in `tools/release/docs.zig`, and the test
-`release_set_lists_every_docs_tool` is red when a tool that `tools/docs/README.md` lists as a program (its row names its directory, not "(not added yet)", "(no program yet)" or "(not in a release yet)") is missing from it or from `//cli:release_binaries`, or either holds a tool that is not one. A release holds, for each tool of the set:
+`release_set_lists_every_docs_tool` is red when a tool that `tools/docs/README.md` lists as a program (its row names its directory, not "(not added yet)", "(no program yet)", "(not in a release yet)" or "(browser modules)") is missing from it or from `//cli:release_binaries`, or either holds a tool that is not one. A release holds, for each tool of the set:
 
 - `buildrules-docs-<tool>-<version>-<target>` for each of `linux-x86_64`, `linux-aarch64` and `macos-arm64`, e.g. `buildrules-docs-docblocks-0.0.94-linux-aarch64`: the tool as a bare static executable, with no archive and
   no suffix, so that a consumer downloads it as it is (`pinned_file(executable = True)`). `release package-docs` copies it from `//cli:release_binaries` (`<target>/<tool>`) after checking that the file has its target's header. A docs tool carries no version stamp, so
   the bytes of a release build equal those of any build of the same commit, and `verify` requires the second build to give the same bytes.
+
+and, for each browser module of `docs.browser` (the scripts a docs site's pages load: `copy.js`, the copy button of a code block, and `docs-menu.js`, the menu of the pages):
+
+- `buildrules-docs-browser-<version>-<file>`, e.g. `buildrules-docs-browser-0.0.94-copy.js`: the module as tsc writes it from `tools/docs/browser` (`DOCS_BROWSER` in `tools/docs/release.bzl`), the same file for every
+  platform, mode 0644. `//cli:release_binaries` holds it at `browser/<file>`, where `release package-docs` reads it and requires it to be UTF-8 text and not empty; `release_set_lists_every_docs_tool` is red when
+  that directory lacks a module of the set, holds one empty, or holds a file the set does not name.
+
+and
+
 - one pins file for all of them, `buildrules-docs-<version>.pins.toml`, in the schema of `rules/kpin/pins.zig`: a table per tool with `version` and `url` (the url spells `{version}` and `{platform}`), then one
-  `[<tool>.platform.<target>]` table per target with the `sha256` and `size` of that executable (tools in the order of the set, targets in name order). The tables of `docblocks`, for example, read:
+  `[<tool>.platform.<target>]` table per target with the `sha256` and `size` of that executable (tools in the order of the set, targets in name order); then, for each browser module, a table named
+  `browser_` and its file name without `.js` (`-` written `_`) with `version` and `url` (no `{platform}`), and one `[<name>.platform.any]` table, kpin's form of a single file, with its `sha256` and `size`. The tables of
+  `docblocks` and of `copy.js`, for example, read:
 
 ```
-# The docs tools of buildrules <version>, each pinned by its sha256 and size for every release target. Copy the tables into your pins.toml.
+# The docs tools of buildrules <version>, each pinned by its sha256 and size: a tool for every release target, a browser module once. Copy the tables into your pins.toml.
 
 [docblocks]
 version = "<version>"
@@ -451,9 +465,18 @@ size = <bytes>
 [docblocks.platform.macos-arm64]
 sha256 = "<64 lower-case hex digits>"
 size = <bytes>
+
+[browser_copy]
+version = "<version>"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-browser-{version}-copy.js"
+
+[browser_copy.platform.any]
+sha256 = "<64 lower-case hex digits>"
+size = <bytes>
 ```
 
-All of them are in `SHA256SUMS`, signed (`<file>.sigstore.json`) and attested like the other files of the release (`verify` computes the pins text again from the executables of `dist` and requires the file to equal it).
+All of them are in `SHA256SUMS`, signed (`<file>.sigstore.json`) and attested like the other files of the release (`verify` computes the pins text again from the executables and modules of `dist` and requires the file to equal it). A site pins a browser module as it pins a tool, with the platform `any`:
+`pinned_file(**pin_kwargs(PINS, "browser_copy", "any", name = "copy.js"))`.
 
 **Pinning a docs tool in your repository.** Copy the tables of the pins file of the release you pin into your `pins.toml`, run `buck2 run buildrules//rules/kpin -- lock` (offline: it writes `pins.lock.bzl` from the sha256 and size in the tables), and then in a `BUCK` file:
 

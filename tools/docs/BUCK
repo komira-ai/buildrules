@@ -6,7 +6,8 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 # release_set_lists_every_docs_tool: a docs tool that README.md lists as added but that the release tool's set (tools/release/docs.zig) or
 # //cli:release_binaries lacks, for any release target, is red; so is a tool in either that README.md does not list, a file there without its
-# target's header, and a README row that cannot be read.
+# target's header, and a README row that cannot be read; and so is a browser module of the release tool's set that //cli:release_binaries lacks
+# under browser/ or holds empty, or a file there the set does not name.
 zig_test(
     name = "release_set_lists_every_docs_tool",
     exec_compatible_with = LINUX_X86_64,

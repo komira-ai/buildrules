@@ -5,6 +5,10 @@ executable its package builds for that target (`//tools/docs/<tool>:<tool>_<targ
 them to `<target>/<tool>` beside `<target>/buildrules`, where `release package-docs` reads them. The release tool holds its own list of the set
 (tools/release/docs.zig); //tools/docs:release_set_lists_every_docs_tool is red when the two lists, the table of tools/docs/README.md and the
 directory the build makes do not name the same tools.
+
+`DOCS_BROWSER` is the target of the browser modules a release ships (tools/docs/browser): JavaScript compiled by tsc, the same for every target.
+//cli:release_binaries copies its directory to `browser/`; the release tool names its files (`browser` in tools/release/docs.zig), and the same
+test is red when that directory holds other files than those.
 """
 
 DOCS_TOOLS = [
@@ -12,6 +16,8 @@ DOCS_TOOLS = [
     "docblocks",
     "protodoc",
 ]
+
+DOCS_BROWSER = "//tools/docs/browser:scripts"
 
 # The release targets, as cli/BUCK's `_CROSS` and tools/release/binhdr.zig name them.
 _TARGETS = ["linux-x86_64", "linux-aarch64", "macos-arm64"]

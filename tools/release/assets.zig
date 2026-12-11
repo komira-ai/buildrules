@@ -267,6 +267,8 @@ pub const NotesArgs = struct {
     debs: []const Binary = &.{},
     /// The docs executables of the release (one per docs tool and target), with their sha256, in the order to show, and the pins file that lists them.
     docs: []const Binary = &.{},
+    /// The browser modules of the release (one JavaScript file each, the same on every platform), with their sha256, in the order to show.
+    docs_browser: []const Binary = &.{},
     docs_pins: ?Binary = null,
 };
 
@@ -302,8 +304,12 @@ pub fn notes(a: std.mem.Allocator, n: NotesArgs) ![]u8 {
         try out.print(a, "- the documentation tools, one static executable per tool and platform (bare files, no archive):\n", .{});
         for (n.docs) |b| try out.print(a, "  - https://github.com/{s}/releases/download/{s}/{s} sha256 `{s}`\n", .{ n.repo, n.tag, b.name, b.sha256 });
     }
+    if (n.docs_browser.len != 0) {
+        try out.print(a, "- the browser modules of the documentation sites, one JavaScript file each, the same on every platform:\n", .{});
+        for (n.docs_browser) |b| try out.print(a, "  - https://github.com/{s}/releases/download/{s}/{s} sha256 `{s}`\n", .{ n.repo, n.tag, b.name, b.sha256 });
+    }
     if (n.docs_pins) |b| {
-        try out.print(a, "- the pins of those executables, one table per tool with each platform's sha256 and size, to copy into a pins.toml:\n", .{});
+        try out.print(a, "- the pins of those files, one table per tool with each platform's sha256 and size and one per browser module, to copy into a pins.toml:\n", .{});
         try out.print(a, "  - https://github.com/{s}/releases/download/{s}/{s} sha256 `{s}`\n", .{ n.repo, n.tag, b.name, b.sha256 });
     }
     try out.print(a, "- SHA256SUMS lists every file above; each file and SHA256SUMS carries a build provenance attestation (`gh attestation verify {s} --repo {s}`)", .{ n.archive, n.repo });
@@ -619,7 +625,7 @@ test "the notes list the command-line tarballs and how to verify them" {
     try t.expect(std.mem.indexOf(u8, plain, "the command line") == null);
 }
 
-test "the notes list the docs executables and name the pins file, and write neither when the release has none" {
+test "the notes list the docs executables and browser modules and name the pins file, and write none of them when the release has none" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -633,12 +639,14 @@ test "the notes list the docs executables and name the pins file, and write neit
         .archive = "buildrules-0.0.2.tar.gz",
         .archive_sha256 = "ab" ** 32,
         .docs = &.{ .{ .name = "buildrules-docs-docblocks-0.0.2-linux-x86_64", .sha256 = "cd" ** 32 }, .{ .name = "buildrules-docs-docblocks-0.0.2-macos-arm64", .sha256 = "ef" ** 32 } },
+        .docs_browser = &.{.{ .name = "buildrules-docs-browser-0.0.2-copy.js", .sha256 = "34" ** 32 }},
         .docs_pins = .{ .name = "buildrules-docs-0.0.2.pins.toml", .sha256 = "12" ** 32 },
     });
     try t.expect(std.mem.indexOf(u8, text, "- the documentation tools, one static executable per tool and platform (bare files, no archive):\n  - https://github.com/owner/name/releases/download/v0.0.2/buildrules-docs-docblocks-0.0.2-linux-x86_64 sha256 `" ++ "cd" ** 32 ++ "`\n") != null);
     try t.expect(std.mem.indexOf(u8, text, "buildrules-docs-docblocks-0.0.2-macos-arm64 sha256 `" ++ "ef" ** 32 ++ "`\n") != null);
-    try t.expect(std.mem.indexOf(u8, text, "- the pins of those executables, one table per tool with each platform's sha256 and size, to copy into a pins.toml:\n  - https://github.com/owner/name/releases/download/v0.0.2/buildrules-docs-0.0.2.pins.toml sha256 `" ++ "12" ** 32 ++ "`\n- SHA256SUMS lists every file above;") != null);
+    try t.expect(std.mem.indexOf(u8, text, "macos-arm64 sha256 `" ++ "ef" ** 32 ++ "`\n- the browser modules of the documentation sites, one JavaScript file each, the same on every platform:\n  - https://github.com/owner/name/releases/download/v0.0.2/buildrules-docs-browser-0.0.2-copy.js sha256 `" ++ "34" ** 32 ++ "`\n") != null);
+    try t.expect(std.mem.indexOf(u8, text, "- the pins of those files, one table per tool with each platform's sha256 and size and one per browser module, to copy into a pins.toml:\n  - https://github.com/owner/name/releases/download/v0.0.2/buildrules-docs-0.0.2.pins.toml sha256 `" ++ "12" ** 32 ++ "`\n- SHA256SUMS lists every file above;") != null);
     // the earlier releases' shape has neither section
     const plain = try notes(a, .{ .number = "0.0.1", .tag = "v0.0.1", .repo = "o/n", .sha = "s", .previous = null, .subjects = &.{}, .archive = "a", .archive_sha256 = "h" });
-    try t.expect(std.mem.indexOf(u8, plain, "documentation tools") == null and std.mem.indexOf(u8, plain, "pins") == null);
+    try t.expect(std.mem.indexOf(u8, plain, "documentation tools") == null and std.mem.indexOf(u8, plain, "pins") == null and std.mem.indexOf(u8, plain, "browser") == null);
 }

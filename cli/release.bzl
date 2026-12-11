@@ -7,7 +7,9 @@ their outputs. The names are the release targets (`linux-x86_64`, `linux-aarch64
 test (cli/header_test.zig) hold each file to.
 
 `docs` puts the docs tools of the release (tools/docs/release.bzl) in the same directory, each at `<release target>/<tool>`, where
-`release package-docs` reads them. A path whose first part is not a target of `binaries`, or that names `buildrules`, is refused.
+`release package-docs` reads them. A path whose first part is not a target of `binaries`, or that names `buildrules`, is refused. `browser` puts
+the files of the directory the browser modules' target writes (tools/docs/browser, the same for every target) at `browser/<file>`, where
+`release package-docs` reads them too.
 """
 
 def _release_binaries_impl(ctx):
@@ -19,6 +21,8 @@ def _release_binaries_impl(ctx):
         if len(parts) != 2 or parts[0] not in ctx.attrs.binaries or parts[1] in ("", "buildrules"):
             fail("{}: docs path {} is not `<release target>/<tool>` for a target of `binaries` and a tool other than buildrules".format(ctx.label, repr(path)))
         files[path] = exe[DefaultInfo].default_outputs[0]
+    if ctx.attrs.browser:
+        files["browser"] = ctx.attrs.browser[DefaultInfo].default_outputs[0]
     return [DefaultInfo(default_output = ctx.actions.copied_dir("release_binaries", files))]
 
 release_binaries = rule(
@@ -28,5 +32,7 @@ release_binaries = rule(
         "binaries": attrs.dict(attrs.string(), attrs.dep()),
         # `<release target>/<tool>` -> the executable of that docs tool built for that target
         "docs": attrs.dict(attrs.string(), attrs.dep(), default = {}),
+        # the target whose output is the directory of the browser modules of the docs tools
+        "browser": attrs.option(attrs.dep(), default = None),
     },
 )
