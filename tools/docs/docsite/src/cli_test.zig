@@ -1,13 +1,15 @@
 //! cli.zig: the verbs, the flag grammar and its refusals, the site it writes, a docs.toml that cannot be read, is not TOML or fails its
 //! schema, a site refused (exit 1) and a file of it that cannot be read or written (exit 2); llms-lint on a site written, on one whose
-//! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); and an allocation that fails on every path.
+//! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); publish-script's flags, the bundle it writes, a site it
+//! refuses (exit 1), and a --dist, a file of it or an --out that cannot be read or written (exit 2); and an allocation that fails on
+//! every path.
 
 const std = @import("std");
 const cli = @import("cli.zig");
 const fixture = @import("fixture_test.zig");
 const t = std.testing;
 
-const usage_text = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n";
+const usage_text = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n";
 
 /// `docsite <args>` in `dir`; the outcome's bytes live in `arena`.
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
@@ -58,7 +60,7 @@ fn expectNoSite(args: []const []const u8, code: u8, want: []const u8) !void {
 
 /// `args` refused as bad usage, the reason `why` and the usage after it.
 fn refused(args: []const []const u8, why: []const u8) !void {
-    var buf: [512]u8 = undefined;
+    var buf: [640]u8 = undefined;
     try expectNoSite(args, 2, try std.fmt.bufPrint(&buf, "docsite: {s}\n{s}", .{ why, usage_text }));
 }
 
@@ -128,6 +130,72 @@ test "llms-lint: a --dist that cannot be read, or that has no llms.txt, is exit 
     try t.expectEqual(@as(u8, 2), empty.code);
     try t.expect(std.mem.startsWith(u8, empty.stdout, "docsite: "));
     try t.expect(std.mem.indexOf(u8, empty.stdout, "llms.txt") != null);
+}
+
+test "publish-script: the flags of the verb, and --name only lowercase letters, digits, _ and -" {
+    try refused(&.{"publish-script"}, "--dist is required");
+    try refused(&.{ "publish-script", "--dist", "out", "--out", "pub" }, "--name is required");
+    try refused(&.{ "publish-script", "--dist", "out", "--name", "demo" }, "--out is required");
+    try refused(&.{ "publish-script", "--dist", "out", "--name=", "--out", "pub" }, "--name is required");
+    try refused(&.{ "publish-script", "--dist", "out", "--name", "demo", "--out", "pub", "--go" }, "--go needs a value");
+    try refused(&.{ "publish-script", "--dist", "out", "--name", "demo", "--out", "pub", "--target", "t" }, "unknown flag --target");
+    try refused(&.{ "publish-script", "--name", "a", "--name=b" }, "--name given twice");
+    try refused(&.{ "publish-script", "--dist" }, "--dist needs a value");
+    try refused(&.{ "publish-script", "--dist", "out", "--name" }, "--name needs a value");
+    try refused(&.{ "publish-script", "--dist", "out", "--name", "demo", "--out" }, "--out needs a value");
+    try refused(&.{ "publish-script", "--dist=", "--name", "demo", "--out", "pub" }, "--dist is required");
+    try refused(&.{ "publish-script", "--dist", "out", "--name", "demo", "--out=" }, "--out is required");
+    try refused(&.{ "publish-script", "dist", "out" }, "unknown flag dist");
+    try refused(&.{ "publish-script", "--bogus=x" }, "unknown flag --bogus");
+    try refused(&.{ "publish-script", "--dist", "a", "--dist=b" }, "--dist given twice");
+    try refused(&.{ "publish-script", "--out", "a", "--out", "b" }, "--out given twice");
+    for ([_][]const u8{ "Demo", "a.b", "a/b", "a b", "\xc3\xa9" }) |name| {
+        try refused(&.{ "publish-script", "--dist", "out", "--name", name, "--out", "pub" }, "--name is lowercase letters, digits, _ and -");
+    }
+}
+
+test "publish-script writes the bundle of the site render wrote and prints nothing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(tmp.dir, ".");
+    try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--out", "out" })).code);
+    const got = try run(&arena, tmp.dir, &.{ "publish-script", "--dist", "out", "--name", "docs-site_2", "--out", "deep/pub" });
+    try t.expectEqualStrings("", got.stdout);
+    try t.expectEqual(@as(u8, 0), got.code);
+    try t.expectEqualStrings(try tmp.dir.readFileAlloc(a, "out/index.html", 1 << 16), try tmp.dir.readFileAlloc(a, "deep/pub/site/index.html", 1 << 16));
+    const manifest = try tmp.dir.readFileAlloc(a, "deep/pub/manifest.tsv", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, manifest, "\nindex.html\t") != null);
+    try t.expect(std.mem.indexOf(u8, manifest, "\nllms.txt\t") != null);
+    try tmp.dir.access("deep/pub/publish_docs-site_2.sh", .{});
+}
+
+test "publish-script: a site it refuses is exit 1, one line per refusal; a --dist, a file or an --out it cannot use is exit 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(tmp.dir, ".");
+    try tmp.dir.makePath("bad/_publish");
+    try tmp.dir.writeFile(.{ .sub_path = "bad/_publish/x", .data = "x" });
+    try tmp.dir.writeFile(.{ .sub_path = "bad/a b.html", .data = "x" });
+    const bad = try run(&arena, tmp.dir, &.{ "publish-script", "--dist", "bad", "--name", "demo", "--out", "pub" });
+    try t.expectEqual(@as(u8, 1), bad.code);
+    try t.expectEqualStrings("docsite: publish-reserved: _publish/x: is under _publish/, where the script keeps the live manifest\n" ++
+        "docsite: publish-path: a b.html: holds a byte other than a letter, a digit or ._~-/, which a URL, an S3 key and the script would not read alike\n", bad.stdout);
+    try t.expectError(error.FileNotFound, tmp.dir.access("pub/manifest.tsv", .{}));
+    const none = try run(&arena, tmp.dir, &.{ "publish-script", "--dist", "none", "--name", "demo", "--out", "pub" });
+    try t.expectEqual(@as(u8, 2), none.code);
+    try t.expectEqualStrings("docsite: cannot read none: FileNotFound\n", none.stdout);
+    const not_dir = try run(&arena, tmp.dir, &.{ "publish-script", "--dist", "docs", "--name", "demo", "--out", "docs/a.md" });
+    try t.expectEqual(@as(u8, 2), not_dir.code);
+    try t.expectEqualStrings("docsite: cannot write docs/a.md: NotDir\n", not_dir.stdout);
+    try tmp.dir.symLink("nowhere", "docs/x/gone.md", .{});
+    const gone = try run(&arena, tmp.dir, &.{ "publish-script", "--dist", "docs", "--name", "demo", "--out", "pub" });
+    try t.expectEqual(@as(u8, 2), gone.code);
+    try t.expectEqualStrings("docsite: cannot read docs/x/gone.md: FileNotFound\n", gone.stdout);
 }
 
 test "render writes the site into --out and prints nothing, with either flag spelling" {
@@ -206,6 +274,10 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--out", "broken" })).code);
         try tmp.dir.writeFile(.{ .sub_path = "broken/llms.txt", .data = "no H1\n" });
         try tmp.dir.makePath("empty");
+        try tmp.dir.makePath("bad/_publish");
+        try tmp.dir.writeFile(.{ .sub_path = "bad/_publish/x", .data = "x" });
+        try tmp.dir.makePath("gone");
+        try tmp.dir.symLink("nowhere", "gone/x.md", .{});
     }
     for ([_][]const []const u8{
         &.{ "docsite", "llms-lint", "--dist", "written" },
@@ -240,6 +312,27 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         &.{ "docsite", "render", "--docs", "a", "--docs", "b" },
         &.{ "docsite", "render" },
         &.{ "docsite", "publish" },
+        &.{ "docsite", "publish-script", "--dist", "written", "--name", "demo", "--out", "pub" },
+        &.{ "docsite", "publish-script", "--dist", "bad", "--name", "demo", "--out", "pub-bad" },
+        &.{ "docsite", "publish-script", "--dist", "none", "--name", "demo", "--out", "pub" },
+        &.{ "docsite", "publish-script", "--dist", "written", "--name", "demo", "--out", "docs/a.md" },
+        &.{ "docsite", "publish-script", "--dist", "written", "--name", "Demo", "--out", "pub" },
+        &.{ "docsite", "publish-script", "--dist", "written", "--name", "demo" },
+        &.{ "docsite", "publish-script" },
+        &.{ "docsite", "publish-script", "--dist", "gone", "--name", "demo", "--out", "pub-gone" },
+        &.{ "docsite", "publish-script", "--dist" },
+        &.{ "docsite", "publish-script", "--dist", "out", "--name" },
+        &.{ "docsite", "publish-script", "--dist", "out", "--name", "demo", "--out" },
+        &.{ "docsite", "publish-script", "--dist=", "--name", "demo", "--out", "pub" },
+        &.{ "docsite", "publish-script", "--dist", "out", "--name", "demo", "--out=" },
+        &.{ "docsite", "publish-script", "dist", "out" },
+        &.{ "docsite", "publish-script", "--bogus=x" },
+        &.{ "docsite", "publish-script", "--dist", "a", "--dist=b" },
+        &.{ "docsite", "publish-script", "--out", "a", "--out", "b" },
+        &.{ "docsite", "publish-script", "--dist", "out", "--out", "pub" },
+        &.{ "docsite", "publish-script", "--dist", "out", "--name=", "--out", "pub" },
+        &.{ "docsite", "publish-script", "--name", "a", "--name=b" },
+        &.{ "docsite", "publish-script", "--dist", "out", "--name", "demo", "--out", "pub", "--target", "t" },
         &.{"docsite"},
     }) |argv| {
         // resize_fail_index 0 refuses every in-place growth, so a buffer that grows allocates a new one, and that allocation can fail.

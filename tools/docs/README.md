@@ -8,7 +8,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 |---|---|---|
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line; a block of a language docs.toml binds a runner to runs as `RUNNER FILE DIR`, toml and json blocks are checked by docblocks itself, and a language of `[code] skip` is not run, with its reason in the report; with `--sh`, `--python`, `--rustc`, `--zig`, and `--node` with `--tsc`, sh, python, Rust, Zig and TypeScript blocks run with the programs given. Planned: language runners for other languages. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -514,6 +514,7 @@ with keycheck and goes red with `testdata/keycheck_accepts_all.zig`, the same to
 
     docsite render --docs docs.toml --out dist
     docsite llms-lint --dist dist
+    docsite publish-script --dist dist --name NAME --out bundle
 
 Writes the site `docs.toml` describes into `--out` (made when it is not there), and prints nothing. `--docs` is the `docs.toml` of the
 tree; its directory is where the pages are named from. `docs.toml` is read through docblocks' schema (`src/site.zig`): one that is not TOML
@@ -656,6 +657,70 @@ under `examples/` or `skills/`; a site URL is a URL that starts with the Base UR
 Each code has a fixture under `docsite/src/testdata/llms_lint/`, a dist written by hand that breaks that rule alone, and one fixture
 breaks none. Each refusal is printed as `docsite: <code>: <file>:<line>: <message>`. Exit status: 0 and nothing printed when there is
 no refusal; 1 with one; 2 on bad usage, or a `DIR`, a file of it, or its `llms.txt` or `llms-full.txt` that cannot be read.
+
+### docsite publish-script
+
+    docsite publish-script --dist DIR --name NAME --out BUNDLE
+
+Writes into `BUNDLE` (made when it is not there) what publishes the site in `DIR`, and prints nothing (`src/publish.zig`):
+
+| file | what |
+|---|---|
+| `site/<path>` | each file of `DIR`, byte for byte (a link is read as the file it names) |
+| `manifest.tsv` | a line `<path>\t<size>\t<sha256>` for each, in the order of the paths' bytes |
+| `publish_<NAME>.sh` | the held script (`src/publish_script.zig`), mode 0755 |
+
+`NAME` is lowercase letters, digits, `_` and `-`. The bundle depends on the bytes of the site alone, not on where it or `BUNDLE` is.
+It holds no bucket, distribution, endpoint or key: the script reads the bucket and the distribution from a target file the owner gives
+it by flag and keeps outside every repository. A site is refused, and nothing written, for each of:
+
+| code | refused |
+|---|---|
+| `publish-path` | a path with a byte other than a letter, a digit or `._~-/`, which a URL, an S3 key and the script would not read alike |
+| `publish-reserved` | a path under `_publish/`, where the script keeps the live manifest |
+| `publish-empty` | a `DIR` that holds no file (publishing it would delete the whole site) |
+
+Each refusal is printed as `docsite: <code>: <path>: <message>`. Exit status: 0 when the bundle was written; 1 with a refusal; 2 on bad
+usage, or a `DIR` or a file of it that cannot be read, or a `BUNDLE` that cannot be written.
+
+The script is held: the owner runs it, after review, with the AWS credentials of the account (the AWS command line finds them as it
+always does; the script reads no environment variable), and nothing in this repository runs it against an account. It runs nothing but
+bash's builtins (bash 4.4 or later) and the AWS command line:
+
+    publish_NAME.sh --target FILE [--aws PROGRAM] [--manifest FILE] [--first] [--go]
+
+| flag | what |
+|---|---|
+| `--target FILE` | the lines `bucket=NAME` and `distribution=ID` (a line that starts with `#` is a comment), each once |
+| `--aws PROGRAM` | the AWS command line to run (default `aws`, found on `PATH`); the tests give a fake |
+| `--manifest FILE` | publish the tree this manifest lists, from `site/` beside it, in place of the bundle's own: the manifest of an earlier bundle puts its site back (a rollback) |
+| `--first` | the bucket has no live manifest yet: every file is added, none is deleted, and `/*` is invalidated |
+| `--go` | act; without it the run is a dry run, which reads the live manifest, prints the plan and changes nothing |
+
+The plan holds the manifest against the live one, `s3://BUCKET/_publish/manifest.tsv`, which the last run that finished recorded: a
+path only the manifest lists is added, one whose size or sha256 differs is replaced, and one only the live manifest lists is deleted.
+The dry run prints each line of it, `add <path>`, `replace <path>`, `delete <path>` and `invalidate <URL path>`. With `--go` the steps
+run in this order, each only when every one before it succeeded:
+
+1. upload the assets: `assets/`, `examples/`, and each file of no group below;
+2. upload the HTML pages, `*.html`;
+3. upload the raw pages, `*.md`;
+4. upload the llms files and the skills: `llms.txt`, `llms-full.txt`, `robots.txt`, `sitemap.xml` and `skills/`;
+5. delete the files only the live manifest lists;
+6. invalidate each path replaced or deleted and the URL of its page (`/` for `index.html`, `/docs/x/` for `docs/x/index.html`), or
+   `/*` past 3000 paths;
+7. record the manifest as the live one.
+
+A step that fails stops the run with exit 1 and nothing after it runs: no file is deleted and no path invalidated before every upload
+has succeeded, so a page served is the old one or a new one whose assets are all there, and the live manifest is still the old one. The
+same command run again finishes the publish. No command is given a flag that forces, deletes in bulk or skips a check. Exit status: 0
+published, or the plan printed; 1 a step failed, or the live manifest cannot be read (without `--first`); 2 bad usage, or a target file
+or manifest that cannot be read or is malformed.
+
+`publish_unit` holds the bundle and scans the script's text (`never_uses_force_flag`, `no_secret_or_endpoint_in_script`);
+`publish_integration` runs the script with the pinned bash (docs/pins.md) and a fake `aws` (`src/fake_aws.zig`), with a `PATH` that
+holds nothing: `bash_n_clean`, `refuses_without_go`, `order_assets_html_raw_llms_invalidate`, `failed_upload_leaves_old_pages`,
+`rollback_with_older_manifest` and the refusals.
 
 ### Diagrams
 

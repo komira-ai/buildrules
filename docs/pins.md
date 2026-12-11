@@ -177,6 +177,19 @@ the farm pins, and its one user is `//tools/docs/docblocks:langs_integration`: `
 libpython statically and needs only glibc (its other dependencies are libraries of extension modules those tests do not import). A
 repository's own python blocks run with the interpreter its `--python` names; nothing binds this one by default.
 
+## bash 5.3 (the shell of the tests of docsite's publish script)
+
+`rules/pins/pins.bzl` row `bash` pins the conda-forge package `bash-5.3-hc8f965d_0.conda` (linux-64): 2051620 bytes, sha256
+`b47d73162d8b008c9984e8fbe207dfe96e9986f943cd158ed29adcec5493eed5`, the size and digest of the anaconda.org listing of the file; it was
+downloaded and `sha256sum`/`stat` computed independently, and the copy at the mirror prefix below (`repo.prefix.dev`) has the same bytes.
+Its `bin/bash` links `libreadline.so.8` and `libtinfo.so.6`, which the readline and ncurses packages the Postgres fixture already pins
+hold (`rules/postgres/pins.bzl`, the same files), and glibc. Its one user is `//tools/docs/docsite:publish_integration`, which runs the
+held script `docsite publish-script` writes: `tools/docs/docsite/conda.bzl` writes each of the three packages' payload (`pkg-*.tar.zst`)
+as a tar with `conda_payload` and unpacks it with the pinned `unpack`, which requires the tar's size and sha256 (the `conda_prefix`
+targets in `tools/docs/docsite/BUCK`: 11069952 bytes for bash, 1996800 for readline and 9861120 for ncurses, each member decompressed
+with zstd and hashed). The links of the three tars are all relative and inside them. The test puts the two `lib/` directories on the
+`LD_LIBRARY_PATH` of bash alone.
+
 ## Starlark conformance data
 
 `starlark/conformance/data/PINS.tsv` pins the vendored evaluation scripts of starlark-rust (commit `e275d8a166e664018e99ac8a1adaa2e7b2c51794`),
@@ -194,7 +207,7 @@ with the pin's (2026-10-20):
 |---|---|---|---|
 | `https://github.com/komira-ai/buildrules/releases/download/mirror-busybox-1.35.0/` | `https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/` | busybox 1.35.0 (the pin is the release asset; the map points back at the upstream) | held script checks it: 1131168 bytes, `6e123e7f...1348` |
 | `https://ziglang.org/download/` | `https://zig.linus.dev/zig/` (listed in ziglang.org's community-mirrors.txt) | zig 0.12.0, zig 0.15.2 | yes, both |
-| `https://conda.anaconda.org/conda-forge/` | `https://repo.prefix.dev/conda-forge/` | libgcc, libstdcxx, python (compared when it was pinned) | yes, all three |
+| `https://conda.anaconda.org/conda-forge/` | `https://repo.prefix.dev/conda-forge/` | libgcc, libstdcxx, python and bash (each compared when it was pinned) | yes, all four |
 | `https://nodejs.org/dist/` | `https://registry.npmmirror.com/-/binary/node/` | node 24 | yes |
 
 The conda-forge pins of `rules/coverage/pins.bzl` (kcov's static libraries and the LLVM 23 pieces of the branch coverage of Mojo, `LLVM_BRANCH_PINS`, about 120 MB) are on the

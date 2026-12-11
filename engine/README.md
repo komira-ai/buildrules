@@ -49,7 +49,7 @@ client
 | `rules_toml` | reading and validating `RULES.toml`: cells, pinned external cells, aliases, platforms, toolchains and declared config keys, each malformed shape refused with a named error; the digest of an external cell's tree, and the refusal of a tree that is not the one its `sha256` pins |
 | `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
 | `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target; the tree of an external cell, which answers no call until its tree is the pinned one; the loader, which reads the file a `load()` names from the tree of its cell |
-| `attrs` | the `attrs.*` value types and the coercion of a literal value to an attribute's type |
+| `attrs` | the `attrs.*` constructors of the value kinds (`string`, `int`, `bool`, `list`, `dict`, `tuple`, `set`, `option`, `enum`, `one_of`, `any`, `default_only`, ...), attribute objects that are values of the Starlark evaluator, the coercion of a literal value to an attribute's type with Buck2's error texts, and the node value it gives: immutable, with equality, a hash, Buck2's text and a canonical text |
 | `npm_lock` | reading a lockfileVersion 2 or 3 `package-lock.json` (docs/design/npm-from-package-lock.md, section 3), bytes in, values out: the entries of `packages`, the pin of each registry package from its `integrity` and the path of its tarball below the registry, or every refusal of the file with its message; and the agreement of package.json and each workspace member's package.json with the lockfile (section 7), or the message of the first difference; and the entries one target platform installs, by their `os`, `cpu` and `libc` (section 4) |
 | `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions |
 | `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
@@ -70,8 +70,9 @@ client
 
 **Dependency direction.** A module imports only modules before it in the list above, and `client`, the last, imports them all;
 nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`
-it imports. Two imports come from outside engine/: graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through, and
-graphstore's build graph tables (`//graphstore:buck2_graph`), which `query` reads.
+it imports. The imports from outside engine/ are graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through;
+graphstore's build graph tables (`//graphstore:buck2_graph`), which `query` reads; and the Starlark evaluator
+(`//starlark/eval:starlark_eval`), whose values `attrs` makes and reads.
 Outside engine/, two programs import a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, and the `buildrules` command (`cli/`) imports `query`
 for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`; `toml` and `query` name them in
 `engine_module(visibility = [...])`.
