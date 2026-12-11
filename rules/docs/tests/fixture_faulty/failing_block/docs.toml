@@ -1,0 +1,15 @@
+# The docs.toml of the docs_site fixture failing_block (rules/docs/tests/fixture_faulty/BUCK), written by hand with one defect.
+schema = 1
+name = "docs-site-failing-block"
+summary = "A docs_site fixture with one defect."
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/failing_block/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/failing_block"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/failing_block/index.md"]
+blocks = "run"

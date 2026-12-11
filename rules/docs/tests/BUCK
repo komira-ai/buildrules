@@ -12,6 +12,7 @@ zig_exe(
     name = "example_check",
     src = "example_check.zig",
     zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//rules/docs/tests/..."],
 )
 
 _EXAMPLES = "rules/docs/tests/examples/"
