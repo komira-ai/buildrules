@@ -1,0 +1,243 @@
+//! Properties of the dependency kinds beyond one case of cases.tsv (deps.zig): a relative label is the absolute one, an unknown cell is
+//! named, a missing source is refused, `exec_dep` and `dep` differ in the node, `toolchain_dep` keeps its kind, each path a source check
+//! reads is read once and through the recording tree, a tree that cannot be read is named, a value read with no labels is refused, and
+//! the kinds a later part of the engine cannot read yet say so.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const tree = @import("tree");
+const kit = @import("kit_test.zig");
+const attrs = @import("attrs.zig");
+const eval = @import("starlark_eval");
+
+test "dep given a relative label resolves to the same label as the absolute form" {
+    try kit.expectRuns(
+        \\a = attrs.dep()
+        \\assert_eq(coerced(a, ":lib"), coerced(a, "//foo:lib"))
+        \\assert_eq(coerced(a, ":lib"), coerced(a, "root//foo:lib"))
+        \\assert_eq(canonical(a, ":lib[out]"), canonical(a, "@root//foo:lib[out]"))
+        \\assert_eq(same(a, ":lib", a, "//foo:lib"), True)
+        \\assert_eq(same(a, ":lib", a, "//foo:other"), False)
+        \\assert_eq(same(a, ":lib", attrs.dep(providers = [RunInfo]), ":lib"), False)
+    );
+}
+
+test "unknown cell refused with the cell name" {
+    try kit.expectError(
+        \\coerced(attrs.dep(), "nope//a:b")
+    , "Error coercing \"nope//a:b\": Error parsing target pattern `nope//a:b`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`");
+}
+
+test "source missing refused" {
+    try kit.expectError(
+        \\coerced(attrs.source(), "missing.c")
+    , "Error coercing \"missing.c\": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.");
+}
+
+test "exec_dep and dep differ in the node (flag kept)" {
+    try kit.expectRuns(
+        \\assert_eq(repr(attrs.exec_dep()), repr(attrs.dep()))
+        \\assert_eq(coerced(attrs.exec_dep(), ":t"), coerced(attrs.dep(), ":t"))
+        \\assert_eq(same(attrs.exec_dep(), ":t", attrs.dep(), ":t"), False)
+        \\assert_eq(same(attrs.exec_dep(), ":t", attrs.exec_dep(), "//foo:t"), True)
+        \\assert_eq(canonical(attrs.exec_dep(), ":t"), 'exec_dep("root//foo:t")')
+        \\assert_eq(canonical(attrs.dep(), ":t"), 'dep("root//foo:t")')
+    );
+}
+
+test "toolchain_dep records the toolchain marker" {
+    try kit.expectRuns(
+        \\tc = attrs.toolchain_dep(providers = [RunInfo])
+        \\assert_eq(canonical(tc, "//tc:cc"), 'toolchain_dep("root//tc:cc", providers = [("", "RunInfo")])')
+        \\assert_eq(same(tc, "//tc:cc", attrs.exec_dep(providers = [RunInfo]), "//tc:cc"), False)
+        \\assert_eq(same(tc, "//tc:cc", attrs.toolchain_dep(providers = [RunInfo]), "//tc:cc"), True)
+    );
+}
+
+test "the validity set holds each source file once" {
+    try kit.expectRuns(
+        \\srcs = attrs.list(attrs.source())
+        \\coerced(srcs, ["a.c", "a.c", "./a.c", "dir/x.c"])
+        \\target(srcs, ["a.c", "b.c", "dir/x.c"])
+        \\assert_eq(records(), [
+        \\    "stat foo/a.c",
+        \\    "stat foo/dir/RULES failed not_found",
+        \\    "stat foo/dir/x.c",
+        \\    "stat foo/b.c",
+        \\])
+    );
+}
+
+test "an allowed directory lists each directory below it once, and a source in it is then read once more by stat only" {
+    try kit.expectRuns(
+        \\d = attrs.source(allow_directory = True)
+        \\assert_eq(canonical(d, "dir"), 'source_dir("root", "foo", "dir", ["dir/x.c", "dir/y/z.c"])')
+        \\coerced(d, "dir/")
+        \\coerced(attrs.source(), "dir/y/z.c")
+        \\assert_eq(records(), [
+        \\    "stat foo/dir",
+        \\    "stat foo/dir/RULES failed not_found",
+        \\    "list foo/dir",
+        \\    "stat foo/dir/y/RULES failed not_found",
+        \\    "list foo/dir/y",
+        \\    "stat foo/dir/y/z.c",
+        \\])
+    );
+}
+
+test "a source that is a label reads no file of the tree" {
+    try kit.expectRuns(
+        \\coerced(attrs.source(), ":gen")
+        \\coerced(attrs.source(), "//foo:gen")
+        \\assert_eq(records(), [])
+    );
+}
+
+/// A tree that answers as the memory tree does, except that the stat of `foo/b.c` and the listing of `foo/dir` fail as unreadable.
+const Unreadable = struct {
+    inner: tree.Tree,
+
+    fn wrap(a: Allocator, inner: tree.Tree) Allocator.Error!tree.Tree {
+        const self = try a.create(Unreadable);
+        self.* = .{ .inner = inner };
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable: tree.Tree.VTable = .{ .read = read, .list = list, .stat = stat, .digest = digest };
+
+    fn of(ptr: *anyopaque) *Unreadable {
+        return @ptrCast(@alignCast(ptr));
+    }
+
+    fn read(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error![]const u8 {
+        return of(ptr).inner.read(a, path, failure);
+    }
+
+    fn list(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error![]const tree.Entry {
+        if (std.mem.eql(u8, path, "foo/dir")) return tree.fail(a, failure, .unreadable, path, &.{ "`", path, "` cannot be listed: permission denied" });
+        return of(ptr).inner.list(a, path, failure);
+    }
+
+    fn stat(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error!tree.Stat {
+        if (std.mem.eql(u8, path, "foo/b.c")) return tree.fail(a, failure, .unreadable, path, &.{ "`", path, "` cannot be stat-ed: permission denied" });
+        return of(ptr).inner.stat(a, path, failure);
+    }
+
+    fn digest(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error!?tree.Digest {
+        return of(ptr).inner.digest(a, path, failure);
+    }
+};
+
+test "a source the tree cannot read is refused with the tree's message, and the failed call is in the validity set" {
+    try kit.expectRunsIn(
+        \\assert_eq(each_refused(attrs.source(), "b.c"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"b.c\": Coercing `b.c` as a source: Source file `b.c` of package `root//foo` cannot be read: `foo/b.c` cannot be stat-ed: permission denied")
+        \\assert_eq(each_refused(attrs.source(allow_directory = True), "dir"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"dir\": Coercing `dir` as a source: Source file `dir` of package `root//foo` cannot be read: `foo/dir` cannot be listed: permission denied")
+        \\assert_eq(records()[-1], "list foo/dir failed unreadable")
+        \\assert_eq(coerced(attrs.source(), "a.c"), '"root//foo/a.c"')
+    , Unreadable.wrap);
+}
+
+test "each allocation of a dependency coercion refused stops it with out of memory: labels, sources, directories and refusals" {
+    try kit.expectRuns(
+        \\assert_eq(each_refused(attrs.dep(providers = [RunInfo]), "@o//x:y[s]"), '"other//x:y[s]"')
+        \\assert_eq(each_refused(attrs.transition_dep(), (":a", ":t")), "root//foo:a")
+        \\assert_eq(each_refused(attrs.source(allow_directory = True), "dir"), '"root//foo/dir"')
+        \\assert_eq(each_refused(attrs.source(), "./dir/y/z.c"), '"root//foo/dir/y/z.c"')
+        \\assert_eq(each_refused(attrs.source(), ":gen"), '"root//foo:gen"')
+        \\assert_eq(each_refused(attrs.list(attrs.label()), [":x"]), '["root//foo:x"]')
+        \\assert_eq(each_refused(attrs.plugin_dep(kind = RustProcMacro), ":m"), '"root//foo:m"')
+        \\assert_eq(each_refused(attrs.arg(), "$(exe :t)"), '"$(exe :t)"')
+        \\assert_eq(each_refused(attrs.query(), "deps(:x)"), '"deps(:x)"')
+        \\assert_eq(each_refused(attrs.source(), "missing.c"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"missing.c\": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.")
+        \\assert_eq(each_refused(attrs.source(allow_directory = True), "wide"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"wide\": Coercing `wide` as a source: Directory `wide` of package `root//foo` may not cover any subpackages, but includes subpackage `wide/inner`.")
+        \\assert_eq(each_refused(attrs.source(), "nope//x:y.c"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"nope//x:y.c\": Couldn't coerce `nope//x:y.c` as a source.\n  Error when treated as a target: Error parsing target pattern `nope//x:y.c`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`\n  Error when treated as a path: Relative path contains an empty path component: `nope//x:y.c`")
+        \\assert_eq(each_refused(attrs.dep(), "//foo/..."), "Error coercing attribute `x` of type `attrs.dep()`: Error coercing \"//foo/...\": Expected a label, got the pattern `//foo/...`.")
+        \\assert_eq(each_refused(attrs.plugin_dep(kind = RustProcMacro), ":m[s]"), "Error coercing attribute `x` of type `attrs.plugin_dep()`: Error coercing \":m[s]\": Expected target label without name. Got `:m[s]`")
+    );
+}
+
+test "a dependency value coerced with no labels is refused, and so is a source" {
+    try kit.expectError(
+        \\bare(attrs.dep(), ":a")
+    , "Error coercing \":a\": A label is read only where its cell is known, and this coercion has none");
+    try kit.expectError(
+        \\bare(attrs.source(), "a.c")
+    , "Error coercing \"a.c\": Coercing `a.c` as a source: A label is read only where its cell is known, and this coercion has none");
+}
+
+test "the values of attrs.query and attrs.plugin_dep are recorded and refused for analysis as not implemented in this task, at any depth" {
+    try kit.expectRuns(
+        \\q = "`attrs.query` is not implemented in this task: its value is recorded, and analysis cannot use it"
+        \\p = "`attrs.plugin_dep` is not implemented in this task: its value is recorded, and analysis cannot use it"
+        \\assert_eq(unimplemented(attrs.query(), "deps(:x)"), q)
+        \\assert_eq(unimplemented(attrs.plugin_dep(kind = RustProcMacro), ":m"), p)
+        \\assert_eq(unimplemented(attrs.list(attrs.query()), ["a", "b"]), q)
+        \\assert_eq(unimplemented(attrs.tuple(attrs.int(), attrs.query()), (1, "a")), q)
+        \\assert_eq(unimplemented(attrs.dict(attrs.string(), attrs.query()), {"k": "a"}), q)
+        \\assert_eq(unimplemented(attrs.dict(attrs.string(), attrs.int()), {"k": 1}), None)
+        \\assert_eq(unimplemented(attrs.one_of(attrs.int(), attrs.plugin_dep(kind = RustProcMacro)), ":m"), p)
+        \\assert_eq(unimplemented(attrs.list(attrs.dep()), [":a"]), None)
+        \\assert_eq(unimplemented(attrs.transition_dep(), (":a", ":t")), None)
+        \\assert_eq(unimplemented(attrs.arg(), "$(exe :t)"), None)
+    );
+}
+
+test "equal dependency values hash alike, and values of different kinds or parts are not equal" {
+    try kit.expectRuns(
+        \\s = attrs.source()
+        \\d = attrs.source(allow_directory = True)
+        \\assert_eq(same(s, "a.c", s, "./a.c"), True)
+        \\assert_eq(same(s, "a.c", s, "b.c"), False)
+        \\assert_eq(same(d, "dir", d, "dir/"), True)
+        \\assert_eq(same(d, "dir", d, "dir/y"), False)
+        \\assert_eq(same(d, "dir/y", s, "dir/y/z.c"), False)
+        \\assert_eq(same(s, "dir/y/z.c", d, "dir/y"), False)
+        \\assert_eq(same(d, "empty", d, "dir"), False)
+        \\assert_eq(same(s, ":gen", attrs.label(), ":gen"), False)
+        \\assert_eq(same(s, ":gen", s, "//foo:gen"), True)
+        \\assert_eq(same(attrs.label(), ":x", attrs.label(), ":y"), False)
+        \\assert_eq(same(attrs.plugin_dep(kind = RustProcMacro), ":m", attrs.plugin_dep(kind = RustProcMacro), "//foo:m"), True)
+        \\assert_eq(same(attrs.arg(), "a", attrs.arg(), "a"), True)
+        \\assert_eq(same(attrs.arg(), "a", attrs.query(), "a"), False)
+        \\assert_eq(same(attrs.query(), "a", attrs.query(), "b"), False)
+        \\t = attrs.transition_dep()
+        \\assert_eq(same(t, (":a", ":t"), t, ("//foo:a", "//foo:t")), True)
+        \\assert_eq(same(t, (":a", ":t"), t, (":a", ":u")), False)
+        \\assert_eq(same(t, (":a", ":t"), attrs.transition_dep(cfg = "//c:t"), ":a"), False)
+        \\assert_eq(same(attrs.transition_dep(cfg = "//c:t"), ":a", t, (":a", ":t")), False)
+        \\assert_eq(same(attrs.transition_dep(cfg = "//c:t"), ":a", attrs.transition_dep(cfg = "//c:u"), ":a"), True)
+        \\assert_eq(same(t, (":a", ":t"), attrs.transition_dep(providers = [RunInfo]), (":a", ":t")), False)
+        \\assert_eq(same(attrs.dep(providers = [RunInfo]), ":a", attrs.dep(providers = [FooInfo]), ":a"), False)
+        \\assert_eq(same(attrs.dep(providers = [RunInfo]), ":a", attrs.dep(providers = [RunInfo]), ":a"), True)
+    );
+}
+
+test "a dependency inside the default of a container is read in the cell of the file that makes the attribute" {
+    try kit.expectRuns(
+        \\assert_eq(repr(attrs.list(attrs.dep(), default = ["//a:a", "@o//b:c"])), 'attrs.list(attrs.dep(), default=["root//a:a", "other//b:c"])')
+        \\assert_eq(repr(attrs.option(attrs.label(), default = None)), "attrs.option(attrs.label(), default=None)")
+        \\assert_eq(repr(attrs.one_of(attrs.int(), attrs.dep(), default = "//d:d")), 'attrs.one_of(attrs.int(), attrs.dep(), default="root//d:d")')
+        \\assert_eq(repr(attrs.tuple(attrs.label(), attrs.arg(), default = ("//x:y", "a"))), 'attrs.tuple(attrs.label(), attrs.arg(), default=("root//x:y", "a"))')
+        \\assert_eq(repr(attrs.dict(attrs.string(), attrs.exec_dep(), default = {"k": "o//t:t"})), 'attrs.dict(attrs.string(), attrs.dep(), sorted=False, default={"k": "other//t:t"})')
+    );
+    try kit.expectError(
+        \\attrs.list(attrs.source(), default = ["a.c"])
+    , "Error coercing attribute default: Error coercing [\"a.c\"]: Error coercing \"a.c\": Coercing `a.c` as a source: Expected a package: `a.c` can only be specified in a build file.");
+}
+
+test "the environment the constructors are bound to shows as attrs" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const f = try kit.Fixture.init(arena.allocator(), null);
+    const p = try attrs.namespace.predeclared(arena.allocator(), &f.env);
+    const ns = p.values[0].structure;
+    var at: usize = 0;
+    while (!std.mem.eql(u8, ns.names[at], "dep")) at += 1;
+    const dep = ns.values[at];
+    var w: std.Io.Writer.Allocating = .init(arena.allocator());
+    try eval.value.writeRepr(&w.writer, dep.bound.receiver, 0);
+    try std.testing.expectEqualStrings("attrs", w.written());
+    w.clearRetainingCapacity();
+    try eval.value.writeRepr(&w.writer, dep, 0);
+    try std.testing.expectEqualStrings("<built-in method dep of attrs value>", w.written());
+}

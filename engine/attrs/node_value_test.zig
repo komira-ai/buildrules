@@ -10,6 +10,24 @@ const node_value = @import("node_value.zig");
 const NodeValue = node_value.NodeValue;
 const types = @import("types.zig");
 const AttrType = types.AttrType;
+const labels = @import("labels");
+
+fn labelValue(comptime package: []const u8, comptime name: []const u8) node_value.LabelValue {
+    return .{ .label = .{ .cell = "root", .package = package, .name = name }, .text = "root//" ++ package ++ ":" ++ name };
+}
+
+const lv_a = labelValue("foo", "a");
+const lv_b = labelValue("foo", "b");
+const run_info: types.ProviderId = .{ .name = "RunInfo" };
+const foo_info: types.ProviderId = .{ .name = "FooInfo", .file = "root//p/defs.bzl" };
+const dep_a: node_value.Dep = .{ .target = lv_a, .kind = .dep };
+const exec_dep_a: node_value.Dep = .{ .target = lv_a, .kind = .exec_dep };
+const dep_a_providers: node_value.Dep = .{ .target = lv_a, .kind = .dep, .providers = &.{ run_info, foo_info } };
+const transition_a: node_value.TransitionDep = .{ .target = lv_a };
+const transition_a_b: node_value.TransitionDep = .{ .target = lv_a, .transition = lv_b, .providers = &.{run_info} };
+const source_a: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "foo" }, .path = "a.c" };
+const source_dir_d: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "" }, .path = "d", .files = &.{ "d/x", "d/y" } };
+const source_dir_e: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "foo" }, .path = "e", .files = &.{} };
 
 const one: NodeValue = .{ .int = 1 };
 const two: NodeValue = .{ .string = "two" };
@@ -50,6 +68,20 @@ const samples = [_]struct { v: NodeValue, display: []const u8, canonical: []cons
     .{ .v = .{ .concat = &.{} }, .display = "", .canonical = "concat()" },
     .{ .v = .{ .select_fail = "no \"way\"" }, .display = "select_fail(\"no \"way\"\")", .canonical = "select_fail(\"no \\\"way\\\"\")" },
     .{ .v = .{ .select_incompatible = "off" }, .display = "select_incompatible(\"off\")", .canonical = "select_incompatible(\"off\")" },
+    .{ .v = .{ .dep = &dep_a }, .display = "\"root//foo:a\"", .canonical = "dep(\"root//foo:a\")" },
+    .{ .v = .{ .dep = &exec_dep_a }, .display = "\"root//foo:a\"", .canonical = "exec_dep(\"root//foo:a\")" },
+    .{ .v = .{ .dep = &dep_a_providers }, .display = "\"root//foo:a\"", .canonical = "dep(\"root//foo:a\", providers = [(\"\", \"RunInfo\"), (\"root//p/defs.bzl\", \"FooInfo\")])" },
+    .{ .v = .{ .transition_dep = &transition_a }, .display = "root//foo:a", .canonical = "transition_dep(\"root//foo:a\", None)" },
+    .{ .v = .{ .transition_dep = &transition_a_b }, .display = "root//foo:a", .canonical = "transition_dep(\"root//foo:a\", \"root//foo:b\", providers = [(\"\", \"RunInfo\")])" },
+    .{ .v = .{ .label = &lv_a }, .display = "\"root//foo:a\"", .canonical = "label(\"root//foo:a\")" },
+    .{ .v = .{ .label = &lv_b }, .display = "\"root//foo:b\"", .canonical = "label(\"root//foo:b\")" },
+    .{ .v = .{ .source_label = &lv_a }, .display = "\"root//foo:a\"", .canonical = "source_label(\"root//foo:a\")" },
+    .{ .v = .{ .plugin_dep = &lv_a }, .display = "\"root//foo:a\"", .canonical = "plugin_dep(\"root//foo:a\")" },
+    .{ .v = .{ .source_file = &source_a }, .display = "\"root//foo/a.c\"", .canonical = "source(\"root\", \"foo\", \"a.c\")" },
+    .{ .v = .{ .source_file = &source_dir_d }, .display = "\"root///d\"", .canonical = "source_dir(\"root\", \"\", \"d\", [\"d/x\", \"d/y\"])" },
+    .{ .v = .{ .source_file = &source_dir_e }, .display = "\"root//foo/e\"", .canonical = "source_dir(\"root\", \"foo\", \"e\", [])" },
+    .{ .v = .{ .arg = "a\"b" }, .display = "\"a\"b\"", .canonical = "arg(\"a\\\"b\")" },
+    .{ .v = .{ .query = "q" }, .display = "\"q\"", .canonical = "query(\"q\")" },
 };
 
 /// Writes with `write` into an unlimited writer, then into a writer of each shorter length: the first gives `want`, each other fails.
@@ -139,6 +171,49 @@ test "a node value differing in one part only is unequal: a list's item, a dict'
     try t.expect(!NodeValue.eql(.{ .select = &.{ .branches = branches[1..2], .default = null } }, .{ .select = &.{ .branches = &.{.{ .condition = "//c:b", .value = one }}, .default = null } }));
 }
 
+test "the parts of a dependency value: a file is not a directory at the same path, a directory's files are compared one by one" {
+    const pkg: labels.CellPath = .{ .cell = "root", .path = "foo" };
+    const file: NodeValue = .{ .source_file = &.{ .package = pkg, .path = "d" } };
+    const dir: NodeValue = .{ .source_file = &.{ .package = pkg, .path = "d", .files = &.{"d/x"} } };
+    const dir_more: NodeValue = .{ .source_file = &.{ .package = pkg, .path = "d", .files = &.{ "d/x", "d/y" } } };
+    const dir_other: NodeValue = .{ .source_file = &.{ .package = pkg, .path = "d", .files = &.{"d/z"} } };
+    const dir_again: NodeValue = .{ .source_file = &.{ .package = .{ .cell = "root", .path = "foo" }, .path = "d", .files = &.{"d/x"} } };
+    const other_package: NodeValue = .{ .source_file = &.{ .package = .{ .cell = "root", .path = "bar" }, .path = "d" } };
+    try t.expect(!file.eql(dir));
+    try t.expect(!dir.eql(file));
+    try t.expect(!dir.eql(dir_more));
+    try t.expect(!dir.eql(dir_other));
+    try t.expect(!file.eql(other_package));
+    try t.expect(dir.eql(dir_again));
+    try t.expectEqual(dir.hash(), dir_again.hash());
+    try t.expect(dir.hash() != file.hash());
+    const default_info: types.ProviderId = .{ .name = "DefaultInfo" };
+    const with_run: NodeValue = .{ .dep = &.{ .target = lv_a, .kind = .dep, .providers = &.{run_info} } };
+    const with_default: NodeValue = .{ .dep = &.{ .target = lv_a, .kind = .dep, .providers = &.{default_info} } };
+    const with_run_elsewhere: NodeValue = .{ .dep = &.{ .target = lv_a, .kind = .dep, .providers = &.{.{ .name = "RunInfo", .file = "root//x.bzl" }} } };
+    try t.expect(!with_run.eql(with_default));
+    try t.expect(!with_run.eql(with_run_elsewhere));
+    const to_a: NodeValue = .{ .transition_dep = &.{ .target = lv_a, .transition = lv_a } };
+    const to_b: NodeValue = .{ .transition_dep = &.{ .target = lv_a, .transition = lv_b } };
+    const to_b_again: NodeValue = .{ .transition_dep = &.{ .target = labelValue("foo", "a"), .transition = labelValue("foo", "b") } };
+    try t.expect(!to_a.eql(to_b));
+    try t.expect(to_b.eql(to_b_again));
+    try t.expectEqual(to_b.hash(), to_b_again.hash());
+}
+
+test "unimplemented finds a query or a plugin dependency in every branch and the default of a select, in a concat and a dict's key" {
+    const q: NodeValue = .{ .query = "deps(:x)" };
+    const why = q.unimplemented().?;
+    const in_branch: node_value.Select = .{ .branches = &.{ .{ .condition = "//c:a", .value = one }, .{ .condition = "//c:b", .value = q } }, .default = null };
+    const in_default: node_value.Select = .{ .branches = &branches, .default = &q };
+    try t.expectEqualStrings(why, (NodeValue{ .select = &in_branch }).unimplemented().?);
+    try t.expectEqualStrings(why, (NodeValue{ .select = &in_default }).unimplemented().?);
+    try t.expectEqualStrings(why, (NodeValue{ .concat = &.{ .{ .list = &.{one} }, .{ .select = &in_default } } }).unimplemented().?);
+    try t.expectEqual(@as(?[]const u8, null), (NodeValue{ .select = &select_both }).unimplemented());
+    try t.expectEqual(@as(?[]const u8, null), (NodeValue{ .select = &select_no_default }).unimplemented());
+    try t.expectEqualStrings(why, (NodeValue{ .dict = &.{.{ .key = q, .value = one }} }).unimplemented().?);
+}
+
 const int_type: AttrType = .int;
 const string_type: AttrType = .string;
 const types_samples = [_]struct { ty: AttrType, default: ?NodeValue, text: []const u8 }{
@@ -151,6 +226,13 @@ const types_samples = [_]struct { ty: AttrType, default: ?NodeValue, text: []con
     .{ .ty = .{ .option = &string_type }, .default = .none, .text = "attrs.option(attrs.string(), default=None)" },
     .{ .ty = .{ .enumeration = &.{ "a", "b" } }, .default = .{ .enum_variant = "b" }, .text = "attrs.enum([\"a\",\"b\"], default=\"b\")" },
     .{ .ty = .{ .enumeration = &.{ "\"\\", "\n\r\t", "\x00\x01\x7f" } }, .default = null, .text = "attrs.enum([\"\\\"\\\\\",\"\\n\\r\\t\",\"\\0\\u{1}\\u{7f}\"])" },
+    .{ .ty = .{ .dep = .{ .kind = .toolchain_dep } }, .default = .{ .dep = &exec_dep_a }, .text = "attrs.dep(default=\"root//foo:a\")" },
+    .{ .ty = .{ .transition_dep = .{ .cfg = lv_b.label } }, .default = .{ .transition_dep = &transition_a }, .text = "attrs.transition_dep(default=root//foo:a)" },
+    .{ .ty = .{ .source = .{ .allow_directory = true } }, .default = null, .text = "attrs.source()" },
+    .{ .ty = .label, .default = .{ .label = &lv_a }, .text = "attrs.label(default=\"root//foo:a\")" },
+    .{ .ty = .arg, .default = .{ .arg = "x" }, .text = "attrs.arg(default=\"x\")" },
+    .{ .ty = .query, .default = null, .text = "attrs.query()" },
+    .{ .ty = .{ .plugin_dep = .{ .name = "K" } }, .default = null, .text = "attrs.plugin_dep()" },
 };
 
 const Typed = struct { ty: AttrType, default: ?NodeValue };

@@ -3,9 +3,14 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    deps = ["//starlark/eval:starlark_eval"],
+    deps = [
+        "//engine/labels:labels",
+        "//engine/tree:tree",
+        "//starlark/eval:starlark_eval",
+    ],
     srcs = [
         "coerce.zig",
+        "deps.zig",
         "namespace.zig",
         "node_value.zig",
         "types.zig",
@@ -15,8 +20,12 @@ engine_module(
         "cases.tsv",
         "cases_test.zig",
         "coerce_test.zig",
+        "deps_test.zig",
         "kit_test.zig",
         "node_value_test.zig",
     ],
-    test_deps = ["//starlark/syntax:starlark_syntax"],
+    test_deps = [
+        "//engine/rules_toml:rules_toml",
+        "//starlark/syntax:starlark_syntax",
+    ],
 )
