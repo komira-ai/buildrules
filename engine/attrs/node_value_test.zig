@@ -244,3 +244,20 @@ fn typeText(x: Typed, w: *Writer) Writer.Error!void {
 test "each attribute type's text with and without its default, and into each shorter writer" {
     for (types_samples) |s| try expectEachLength(s.text, Typed{ .ty = s.ty, .default = s.default }, typeText);
 }
+
+test "mayReturnNone: None, or a select one of whose values or whose default may be None; never a concat or any other kind" {
+    const none: NodeValue = .none;
+    const none_branch: node_value.Select = .{ .branches = &.{ .{ .condition = "//c:a", .value = one }, .{ .condition = "//c:b", .value = none } }, .default = &one };
+    const none_default: node_value.Select = .{ .branches = branches[0..1], .default = &none };
+    const nested: node_value.Select = .{ .branches = &.{.{ .condition = "//c:a", .value = .{ .select = &none_default } }}, .default = null };
+    try t.expect(none.mayReturnNone());
+    try t.expect((NodeValue{ .select = &none_branch }).mayReturnNone());
+    try t.expect((NodeValue{ .select = &none_default }).mayReturnNone());
+    try t.expect((NodeValue{ .select = &nested }).mayReturnNone());
+    try t.expect(!(NodeValue{ .select = &select_both }).mayReturnNone());
+    try t.expect(!(NodeValue{ .select = &select_no_default }).mayReturnNone());
+    try t.expect(!(NodeValue{ .select = &select_default_only }).mayReturnNone());
+    try t.expect(!(NodeValue{ .concat = &.{ none, .{ .select = &none_default } } }).mayReturnNone());
+    try t.expect(!(NodeValue{ .list = &.{none} }).mayReturnNone());
+    try t.expect(!one.mayReturnNone());
+}

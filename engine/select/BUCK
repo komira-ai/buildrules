@@ -2,4 +2,30 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = [
+        "//engine/attrs:attrs",
+        "//starlark/eval:starlark_eval",
+    ],
+    srcs = [
+        "coerce.zig",
+        "functions.zig",
+        "json.zig",
+        "value.zig",
+    ],
+    test_srcs = [
+        # The coercion cases, from Buck2's code and tests at the commit select.zig names; cases_test.zig reads them.
+        "cases.tsv",
+        "cases_test.zig",
+        "coerce_test.zig",
+        "functions_test.zig",
+        "json_test.zig",
+        "kit_test.zig",
+    ],
+    test_deps = [
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+        "//starlark/syntax:starlark_syntax",
+    ],
+)

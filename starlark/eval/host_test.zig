@@ -1,6 +1,7 @@
 //! A value of a type the host defines (value.zig, `Host`): its type name and `repr` are its kind's, it is true, equal only to itself, not
 //! hashable (starlark-rust's `Value of type ... is not hashable`), has no attribute and no ordering, and a module holding it freezes and
-//! is loaded as any other.
+//! is loaded as any other. A kind with `add` takes part in `+` (the left value's kind first, then the right one's) and in a list's `+=`
+//! (the right value's kind first, the list left as it is); a kind with `freeze` freezes what its values hold.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -10,7 +11,7 @@ const Writer = std.Io.Writer;
 
 const Thing = struct { label: []const u8 };
 
-fn writeThing(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
+fn writeThing(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const thing: *const Thing = @ptrCast(@alignCast(ptr));
     try w.print("thing({s})", .{thing.label});
 }
@@ -76,4 +77,151 @@ test "a module holding a host value freezes, and a loader gets the same value" {
         \\assert_eq(held, [a])
         \\assert_eq(held[0] == a, True)
     , .{ .extra = extra, .modules = &.{.{ "lib.star", "held = [a]" }} });
+}
+
+/// A box: a host value holding one value, which its `repr` writes nested and freezing freezes. `box(v)` makes one, `unbox(b)` gives the
+/// value back. Its `+` is `("sum", lhs, rhs)`, whichever side the box is on, for any other value; a `Shy` value adds nothing.
+const Box = struct { held: Value };
+
+fn writeBox(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
+    const b: *const Box = @ptrCast(@alignCast(ptr));
+    try w.writeAll("box(");
+    try eval.value.writeRepr(w, b.held, depth + 1);
+    try w.writeByte(')');
+}
+
+fn addBox(ev: *eval.interp.Eval, lhs: Value, rhs: Value) eval.interp.Error!?Value {
+    const sum = try ev.arena.alloc(Value, 3);
+    sum[0] = .{ .string = "sum" };
+    sum[1] = lhs;
+    sum[2] = rhs;
+    return .{ .tuple = sum };
+}
+
+fn freezeBox(ptr: *const anyopaque) void {
+    const b: *const Box = @ptrCast(@alignCast(ptr));
+    eval.value.freeze(b.held);
+}
+
+fn addNothing(_: *eval.interp.Eval, _: Value, _: Value) eval.interp.Error!?Value {
+    return null;
+}
+
+const box_kind: eval.value.HostKind = .{ .name = "Box", .repr = writeBox, .add = addBox, .freeze = freezeBox };
+const shy_kind: eval.value.HostKind = .{ .name = "Shy", .repr = writeThing, .add = addNothing };
+const shy: Thing = .{ .label = "shy" };
+
+fn boxFn(ev: *eval.interp.Eval, _: ?Value, args: eval.value.Args) eval.interp.Error!Value {
+    try args.count(ev, "box", 1, 1);
+    const b = try ev.arena.create(Box);
+    b.* = .{ .held = args.positional[0] };
+    return .{ .host = .{ .kind = &box_kind, .ptr = b } };
+}
+
+fn unboxFn(ev: *eval.interp.Eval, _: ?Value, args: eval.value.Args) eval.interp.Error!Value {
+    try args.count(ev, "unbox", 1, 1);
+    const v = args.positional[0];
+    if (v != .host or v.host.kind != &box_kind) return ev.fail("unbox: not a box", &.{});
+    const b: *const Box = @ptrCast(@alignCast(v.host.ptr));
+    return b.held;
+}
+
+const b_box: eval.value.Builtin = .{ .name = "box", .call = boxFn };
+const b_unbox: eval.value.Builtin = .{ .name = "unbox", .call = unboxFn };
+
+/// `a` (a host value with no `+`), `box`, `shy` (a host value whose `+` adds nothing) and `unbox`.
+const boxes: eval.resolve.Predeclared = .{
+    .names = &.{ "a", "box", "shy", "unbox" },
+    .values = &.{
+        .{ .host = .{ .kind = &kind, .ptr = &one } },
+        .{ .builtin = &b_box },
+        .{ .host = .{ .kind = &shy_kind, .ptr = &shy } },
+        .{ .builtin = &b_unbox },
+    },
+};
+
+fn boxRuns(src: []const u8) !void {
+    try kit.expectRunsWith(src, .{ .extra = boxes });
+}
+
+fn boxRefused(src: []const u8, message: []const u8) !void {
+    try kit.expectErrorWith(src, message, .{ .extra = boxes });
+}
+
+test "a host value's repr writes what it holds one level deeper, so nesting past the limit is written ..." {
+    try boxRuns(
+        \\assert_eq(repr(box([1, "a"])), 'box([1, "a"])')
+        \\assert_eq(str(box(box(None))), "box(box(None))")
+    );
+    // 1001 boxes, one in another: the 1000 outermost are written, and what the innermost of them holds is `...`. Not swept: the sweep
+    // of the 1001 boxes would repeat the program once for each of its allocations.
+    try kit.expectRunsWith(
+        \\def deep(n):
+        \\    v = None
+        \\    for _ in range(n):
+        \\        v = box(v)
+        \\    return v
+        \\assert_eq(repr(deep(1001)), "box(" * 1000 + "..." + ")" * 1000)
+    , .{ .extra = boxes, .sweep = false });
+}
+
+test "a host kind's + adds it to any value on either side, the left value's kind asked first" {
+    try boxRuns(
+        \\p = box(1)
+        \\assert_eq(p + 1, ("sum", p, 1))
+        \\assert_eq(1 + p, ("sum", 1, p))
+        \\assert_eq("s" + p, ("sum", "s", p))
+        \\assert_eq([1] + p, ("sum", [1], p))
+        \\assert_eq((1,) + p, ("sum", (1,), p))
+        \\assert_eq({} + p, ("sum", {}, p))
+        \\assert_eq(set([1]) + p, ("sum", set([1]), p))
+        \\assert_eq(1.5 + p, ("sum", 1.5, p))
+        \\assert_eq(p + p, ("sum", p, p))
+        \\assert_eq(a + p, ("sum", a, p))
+        \\assert_eq(p + a, ("sum", p, a))
+        \\assert_eq(shy + p, ("sum", shy, p))
+        \\assert_eq(p + shy, ("sum", p, shy))
+    );
+}
+
+test "a host value with no + or a + that adds nothing is refused with the evaluator's message" {
+    try boxRefused("a + 1", "unknown binary op: Thing + int");
+    try boxRefused("1 + a", "unknown binary op: int + Thing");
+    try boxRefused("shy + 1", "unknown binary op: Shy + int");
+    try boxRefused("[] + shy", "unknown binary op: list + Shy");
+    try boxRefused("shy + shy", "unknown binary op: Shy + Shy");
+    try boxRefused("box(1) - 1", "unknown binary op: Box - int");
+    try boxRefused("1 * box(1)", "unknown binary op: int * Box");
+}
+
+test "a list's += asks the host value on the right first, and its sum leaves the list as it is" {
+    try boxRuns(
+        \\x = [1]
+        \\y = x
+        \\p = box(2)
+        \\x += p
+        \\assert_eq(x, ("sum", [1], p))
+        \\assert_eq(y, [1])
+        \\n = 1
+        \\n += p
+        \\assert_eq(n, ("sum", 1, p))
+        \\b = box(3)
+        \\s = b
+        \\s += [4]
+        \\assert_eq(s, ("sum", b, [4]))
+    );
+    try boxRefused("x = [1]\nx += shy", "+=: got Shy, want iterable");
+    try boxRefused("x = [1]\nx += a", "+=: got Thing, want iterable");
+}
+
+test "freezing a host value freezes what it holds, so a module that loads it cannot change it" {
+    try kit.expectErrorWith(
+        \\load("lib.star", "held")
+        \\unbox(held).append(2)
+    , "cannot append to frozen list", .{ .extra = boxes, .modules = &.{.{ "lib.star", "held = box([1])" }} });
+    try kit.expectRunsWith(
+        \\load("lib.star", "held", "plain")
+        \\assert_eq(unbox(held), [1])
+        \\assert_eq(plain, a)
+    , .{ .extra = boxes, .modules = &.{.{ "lib.star", "held = box([1])\nplain = a" }} });
 }

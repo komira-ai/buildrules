@@ -355,7 +355,7 @@ table are in `tests/README.md`. One test program per scenario, each asserting ex
 | `//starlark/eval:float_unit` | floats written by `str`, `%e`, `%f` and `%g`, and read by `float(x)`, with each refused text |
 | `//starlark/eval:frozen_unit` | a loaded module's values refuse mutation; a list or dict refuses it while iterated |
 | `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |
-| `//starlark/eval:host_unit` | a value of a type the host defines: its type name and `repr`, true, equal only to itself, not hashable, no attribute or ordering, frozen and loaded as any other |
+| `//starlark/eval:host_unit` | a value of a type the host defines: its type name and `repr` (what it holds nested a level deeper), true, equal only to itself, not hashable, no attribute or ordering, frozen and loaded as any other; its kind's `+` on either side of a `+` and on the right of a list's `+=`, and what freezing it freezes |
 | `//starlark/eval:int_unit` | the integer module: small and big arithmetic, division, bit operations, comparison, hashing, formatting |
 | `//starlark/eval:json_unit` | `json.encode`, `json.decode` and `json.encode_indent`: each kind of value, numbers past 2^53, insertion and sorted order, cycles, depth, and each error with its line and column |
 | `//starlark/eval:limits_unit` | the step limit stops a long `for` loop, the memory limit stops a growing list, the depth limit stops a runaway recursion |

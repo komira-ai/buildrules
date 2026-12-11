@@ -16,7 +16,9 @@
 //!   `(file, name)`;
 //! - `records()`: each call the package's tree recorded, `<op> <path>` and ` failed <class>` when it failed;
 //! - `RunInfo`, `DefaultInfo` (built-in providers), `FooInfo` (a provider of `root//foo/defs.bzl`), and `LintPlugin` (a plugin kind of
-//!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`).
+//!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`);
+//! - `fake`: a value the kit's own selector reads (`Ctx.selector`, and the environment's for a default), in place of engine/select's
+//!   `select()`: it is coerced, at any type, to the default the coercion was given, or to the string `"no default"`.
 //!
 //! The fixture: RULES.toml declares the cells `root` (`.`), `other` (`other`) and `nested` (`foo/nested`), the alias `o` of `other`, and
 //! ignores `foo/ignored` and `**/*.tmp`; the build file is `RULES`. The tree holds `foo/RULES`, `foo/a.c`, `foo/b.c`, `foo/dir/x.c`,
@@ -95,7 +97,7 @@ pub const Fixture = struct {
         const inner = if (wrap) |w| try w(a, f.mem.tree()) else f.mem.tree();
         f.recording = tree.Recording.init(a, inner);
         f.package = .{ .path = "foo", .tree = f.recording.tree(), .tree_dir = "foo", .repo_dir = "foo", .build_file = "RULES" };
-        f.env = .{ .resolver = &f.resolver, .provider = providerOf, .plugin_kind = pluginKindOf };
+        f.env = .{ .resolver = &f.resolver, .provider = providerOf, .plugin_kind = pluginKindOf, .selector = &fake_selector };
         return f;
     }
 
@@ -108,6 +110,20 @@ pub const Fixture = struct {
 const provider_kind: eval.value.HostKind = .{ .name = "provider_callable", .repr = writeProvider };
 const plugin_kind: eval.value.HostKind = .{ .name = "PluginKind", .repr = writePluginKind };
 const fixture_kind: eval.value.HostKind = .{ .name = "kit", .repr = writeKit };
+const fake_kind: eval.value.HostKind = .{ .name = "Fake", .repr = writeFake };
+
+fn writeFake(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll("fake");
+}
+
+/// The kit's selector: `fake` is coerced to the default the coercion was given, or to the string `"no default"`; any other value is not
+/// its.
+const fake_selector: attrs.coerce.Selector = .{ .coerce = coerceFake };
+
+fn coerceFake(_: *attrs.coerce.Ctx, _: *const attrs.AttrType, v: Value, default: ?attrs.NodeValue) attrs.coerce.Error!?attrs.NodeValue {
+    if (v != .host or v.host.kind != &fake_kind) return null;
+    return default orelse .{ .string = "no default" };
+}
 
 const run_info: attrs.types.ProviderId = .{ .name = "RunInfo" };
 const default_info: attrs.types.ProviderId = .{ .name = "DefaultInfo" };
@@ -115,17 +131,17 @@ const foo_info: attrs.types.ProviderId = .{ .name = "FooInfo", .file = "root//fo
 const lint_plugin: attrs.types.PluginKind = .{ .name = "LintPlugin", .file = "root//lint/defs.bzl" };
 const rust_proc_macro: attrs.types.PluginKind = .{ .name = "RustProcMacro", .file = "root//foo/defs.bzl" };
 
-fn writeProvider(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
+fn writeProvider(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const p: *const attrs.types.ProviderId = @ptrCast(@alignCast(ptr));
     return w.writeAll(p.name);
 }
 
-fn writePluginKind(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
+fn writePluginKind(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const p: *const attrs.types.PluginKind = @ptrCast(@alignCast(ptr));
     return w.writeAll(p.name);
 }
 
-fn writeKit(_: *const anyopaque, w: *Writer) Writer.Error!void {
+fn writeKit(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     return w.writeAll("kit");
 }
 
@@ -163,7 +179,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "plugins", "records", "same", "target", "unimplemented" };
+    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "plugins", "records", "same", "target", "unimplemented" };
     const values = try a.dupe(Value, &[_]Value{
         .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &foo_info } },
@@ -176,6 +192,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         try bound(a, receiver, &b_canonical),
         try bound(a, receiver, &b_coerced),
         try bound(a, receiver, &b_each_refused),
+        .{ .host = .{ .kind = &fake_kind, .ptr = f } },
         .{ .builtin = &b_plugins },
         try bound(a, receiver, &b_records),
         try bound(a, receiver, &b_same),
@@ -214,7 +231,7 @@ fn eachRefused(ev: *Eval, self: ?Value, args: Args) Error!Value {
         f.package.stats = .empty;
         f.package.listings = .empty;
         var failing = std.testing.FailingAllocator.init(ev.arena, .{ .fail_index = k });
-        var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = failing.allocator(), .labels = &where };
+        var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = failing.allocator(), .labels = &where, .selector = &fake_selector };
         const got = attrs.coerce.coerceAttribute(&ctx, attr, "x", args.positional[1]);
         if (failing.has_induced_failure) {
             if (got) |_| return ev.fail("each_refused: allocation {} refused, the coercion ended", &.{.{ .u = k }}) else |e| {
@@ -255,7 +272,7 @@ fn coerceIn(ev: *Eval, f: ?*Fixture, args: Args, how: How) Error!attrs.NodeValue
     try args.count(ev, "coerced", 2, 2);
     const attr = try attrOf(ev, args.positional[0]);
     var where = if (f) |x| x.labelsIn() else undefined;
-    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = if (f != null) &where else null };
+    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = if (f != null) &where else null, .selector = &fake_selector };
     return switch (how) {
         .target => attrs.coerce.coerceAttribute(&ctx, attr, "x", args.positional[1]),
         else => attrs.coerce.coerce(&ctx, attr.ty, args.positional[1]),
