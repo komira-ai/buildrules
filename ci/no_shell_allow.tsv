@@ -28,6 +28,11 @@ rules/cxx/tests/BUCK	busybox	1
 rules/cxx/toolchain.bzl	busybox	7
 rules/cxx/toolchain.bzl	shell-word	3
 rules/cxx/toolchain.bzl	shell-c	2
+rules/docs/defs.bzl	shell-word	1
+rules/docs/tests/fixture/BUCK	busybox	1
+rules/docs/tests/fixture/BUCK	shell-word	1
+rules/docs/tests/fixture_faulty/BUCK	busybox	1
+rules/docs/tests/fixture_faulty/BUCK	shell-word	1
 rules/gate/BUCK	busybox	2
 rules/gate/mojo.zig	busybox	4
 rules/gate/mojo_test.zig	busybox	5
@@ -91,8 +96,8 @@ tools/channels/BUCK	busybox	3
 tools/deploy/BUCK	busybox	7
 tools/docs/docblocks/BUCK	busybox	1
 tools/docs/docblocks/src/cli_test.zig	shell-word	3
-tools/docs/docblocks/src/langs.zig	shell-word	2
-tools/docs/docblocks/src/langs_test.zig	shell-word	4
+tools/docs/docblocks/src/langs.zig	shell-word	4
+tools/docs/docblocks/src/langs_test.zig	shell-word	6
 tools/docs/docblocks/testdata/langs/docs.toml	shell-word	1
 tools/docs/docsite/BUCK	shell-word	2
 tools/docs/docsite/src/publish_bash_test.zig	shell-word	1

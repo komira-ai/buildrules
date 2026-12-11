@@ -6,16 +6,20 @@
 # and anchor of the pages (src/linkcheck.zig, src/scan.zig, src/slug.zig, src/inline.zig), and the verb `run`, which runs the blocks of
 # one page (src/run.zig) under the runner contract (src/sandbox.zig, with the kernel of src/os.zig), compares their output
 # (src/compare.zig) and writes the report of the page (src/results.zig); a Mojo block runs as its program (src/mojo.zig), with the
-# hidden lines of the comments next to it (src/hidden.zig). `selftest-refuse` writes one fixed refusal and `selftest-pass`
-# the report of none, for the tests and for `docs_check` (rules/docs/defs.bzl). `run` reads a page with the fence reader (src/fence.zig,
+# hidden lines of the comments next to it (src/hidden.zig), and the blocks of the language runners (src/langs.zig) with the programs a
+# page binds, a Rust, Zig or TypeScript block as the file in which line n is page line n (src/program.zig). `selftest-refuse` writes
+# one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check` (rules/docs/defs.bzl). `run` reads a page with the fence reader (src/fence.zig,
 # src/info.zig, src/page.zig), and `links` calls src/fence.zig through src/scan.zig; `manifest` reads the fences it needs with
 # src/pages.zig, a lighter line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module,
 # :docblocks_lib, for skillbundle.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
+load("@buildrules//rules/node:defs.bzl", "npm_tarball")
 load("@buildrules//rules/pins:pins.bzl", "PINS")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
+load("@buildrules//site:pins.lock.bzl", SITE_NPM = "NPM")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load(":python.bzl", "conda_python")
 
@@ -32,6 +36,7 @@ _SRCS = [
     "src/manifest.zig",
     "src/mojo.zig",
     "src/pages.zig",
+    "src/program.zig",
     "src/proto.zig",
     "src/report.zig",
     "src/results.zig",
@@ -74,6 +79,18 @@ zig_test(
     imports = _PROGRAM,
     deps = [_TOML],
     data = {"manifest": "testdata/manifest"},
+    zig = _ZIG,
+)
+
+# The flags --rustc, --zig, and --node with --tsc: the links and rows they give, their refusals (typescript bound in part among them),
+# the rows of docs.toml over theirs (a [code] skip and a bound runner replace them), language_without_runner_or_reason_fails (a block of each language of the table, with no runner and no skip reason, is
+# fence-unknown-lang), and every allocation failing.
+zig_test(
+    name = "cli_langs_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_langs_test.zig",
+    imports = _PROGRAM,
+    deps = [_TOML],
     zig = _ZIG,
 )
 
@@ -257,6 +274,16 @@ zig_test(
     zig = _ZIG,
 )
 
+# The file of a Rust, Zig or TypeScript block, byte for byte: the header, each line on its page line, `fn main() {` and `}` around a
+# Rust block, a fence on line 1 or 2, an empty block, a block in a list item; which lines declare a main; and every allocation failing.
+zig_test(
+    name = "program_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/program_test.zig",
+    imports = _READER + ["src/program.zig", "src/report.zig"],
+    zig = _ZIG,
+)
+
 # The runner contract against a fake kernel: the child's every step in order and each one failing, the mounts made read-only but the
 # block directory's, the environment of the contract, and each class (ran, hang, output-too-big, signal, oom, refused) from the parent.
 zig_test(
@@ -286,14 +313,15 @@ zig_test(
 )
 
 # A page's blocks against a fake spawner: the directories, groups, file=, no_run, ignore, exit=N, the output compare, each class as a
-# row, blocks-none, a directory or file that cannot be made, and Mojo: mojo_wrapper_wraps_in_main, mojo_module_is_whole_program,
+# row, blocks-none, a directory or file that cannot be made, Mojo: mojo_wrapper_wraps_in_main, mojo_module_is_whole_program,
 # hidden_lines_run_but_are_not_in_raw_twin_text_changes, error_on_line_41_reports_page_line_41, mojo_no_run_compile_only,
-# two_blocks_one_group_share_a_file.
+# two_blocks_one_group_share_a_file, and the shapes of the Rust, Zig and TypeScript runners: a build then the program it built, a
+# build that fails as the row, a check's stdout in its diff, a Rust block wrapped or not, and a Zig block run or tested by its main.
 zig_test(
     name = "run_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/run_test.zig",
-    imports = _READER + ["src/compare.zig", "src/mojo.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    imports = _READER + ["src/compare.zig", "src/mojo.zig", "src/program.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
     zig = _ZIG,
 )
 
@@ -328,6 +356,8 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "testdata/fixture_runner.zig",
     zig = _ZIG,
+    # The docs_site fixtures bind it as the runner of their sql blocks (rules/docs/tests/fixture).
+    visibility = ["//rules/docs/tests/..."],
 )
 
 # The fake Mojo compiler of the tests of `run --mojo` (testdata/fake_mojo.zig says what it does): a stand-in for a repository's pinned
@@ -348,21 +378,21 @@ zig_test(
     name = "run_integration",
     exec_compatible_with = LINUX_X86_64,
     src = "src/os_test.zig",
-    imports = _READER + ["src/compare.zig", "src/mojo.zig", "src/os.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    imports = _READER + ["src/compare.zig", "src/mojo.zig", "src/os.zig", "src/program.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
     exec_tools = {"FAKE_MOJO": ":fake_mojo", "FIXTURE_RUNNER": ":fixture_runner"},
     data = {"run": "testdata/run"},
     zig = _ZIG,
     visibility = ["//ci:"],
 )
 
-# The language runners sh and python, word for word (langs.zig), the names a tool may be bound as, every allocation failing, and
-# every_language_has_pass_syntax_error_and_run_error_fixtures: each language of the table has the three fixtures of testdata/langs and
-# each directory there is a language (with the faults it reports on a tree that lacks some).
+# The language runners python, rust, sh, typescript and zig and their flags, word for word (langs.zig), the names a tool may be bound
+# as, every allocation failing, and every_language_has_pass_syntax_error_and_run_error_fixtures: each language of the table has the
+# three fixtures of testdata/langs and each directory there is a language (with the faults it reports on a tree that lacks some).
 zig_test(
     name = "langs_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/langs_test.zig",
-    imports = _READER + ["src/compare.zig", "src/langs.zig", "src/mojo.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
+    imports = _READER + ["src/compare.zig", "src/langs.zig", "src/mojo.zig", "src/program.zig", "src/report.zig", "src/results.zig", "src/run.zig", "src/sandbox.zig"],
     data = {"langs": "testdata/langs"},
     zig = _ZIG,
 )
@@ -391,11 +421,41 @@ conda_python(
     package = "buildrules//rules/pins:" + PINS["python"]["name"],
 )
 
+# The stand-in the tests of the language runners bind as --rustc and --node (testdata/launch.zig says what it does): it runs the
+# launcher of the pinned rustc, and the pinned node with its C++ runtime. Not code of the package, and not in the coverage `expect`;
+# langs_integration copies it.
+zig_exe(
+    name = "launch",
+    exec_compatible_with = LINUX_X86_64,
+    src = "testdata/launch.zig",
+    zig = _ZIG,
+)
+
+# The typescript package of the tests of the typescript runner: the one the site pins (site/pins.lock.bzl), whose lib/tsc.js is --tsc.
+_TS = [p for p in SITE_NPM.values() if p["name"] == "typescript"][0]
+
+pinned_file(
+    name = "typescript.tgz",
+    url = _TS["url"],
+    sha256 = _TS["sha256"],
+    size_bytes = _TS["size"],
+)
+
+npm_tarball(
+    name = "typescript",
+    package = "typescript",
+    version = _TS["version"],
+    integrity = _TS["sri512"],
+    tarball = ":typescript.tgz",
+)
+
 # The language runners with the kernel (src/langs_os_test.zig): each fixture of testdata/langs run by `docblocks run` with the pinned
-# busybox as --sh, the pinned CPython as --python and keycheck as a tool, its report held to the hand-written expect.txt beside it:
-# sh_pass, sh_syntax_error, sh_run_error, sh_no_run_syntax_only, sh_tools_on_path_only_bound_names, block_goes_red_when_tool_refuses,
-# py_pass, py_syntax_error, py_run_error, py_no_run_compiles_only, py_isolated_mode_ignores_cwd_module, and the three fixtures of every
-# language of the table.
+# toolchains (busybox as --sh, CPython as --python, rustc through its launcher as --rustc, zig 0.15.2 as --zig, node and the site's
+# typescript as --node and --tsc) and keycheck as a tool, its report held to the hand-written expect.txt beside it: sh_pass,
+# sh_syntax_error, sh_run_error, sh_no_run_syntax_only, sh_tools_on_path_only_bound_names, block_goes_red_when_tool_refuses, py_pass,
+# py_syntax_error, py_run_error, py_no_run_compiles_only, py_isolated_mode_ignores_cwd_module, rust_pass, rust_syntax_error,
+# rust_run_error, rust_no_run_compiles_only, zig_pass, zig_syntax_error, zig_run_error, zig_no_run_ast_check_only, ts_pass,
+# ts_syntax_error, ts_type_error, ts_run_error, ts_no_run_type_checks_only, and the three fixtures of every language of the table.
 zig_test(
     name = "langs_integration",
     exec_compatible_with = LINUX_X86_64,
@@ -406,7 +466,15 @@ zig_test(
         "BUSYBOX": "buildrules//rules/pins:busybox",
         "KEYCHECK": ":keycheck",
         "KEYCHECK_ACCEPTS_ALL": ":keycheck_accepts_all",
+        "LAUNCH": ":launch",
+        "NODE": "buildrules//rules/node:node",
+        "NODE_LIBS": "buildrules//rules/node:native_libs",
         "PYTHON": ":python",
+        "RUSTC_LAUNCH": "buildrules//rules/rust:rustc_launch",
+        "RUST_SYSROOT": "toolchains//:sysroot",
+        "RUST_ZIG": "toolchains//:zig",
+        "TYPESCRIPT": ":typescript",
+        "ZIG": "buildrules//rules/pins:zig_next",
     },
     data = {"langs": "testdata/langs"},
     zig = _ZIG,
@@ -431,6 +499,7 @@ zig_test(
 # The unit tests every docblocks executable waits for: this one and each of a release below.
 _UNIT_TESTS = [
     ":bound_unit",
+    ":cli_langs_unit",
     ":cli_unit",
     ":compare_unit",
     ":examples_unit",
@@ -444,6 +513,7 @@ _UNIT_TESTS = [
     ":mojo_unit",
     ":page_unit",
     ":pages_unit",
+    ":program_unit",
     ":proto_unit",
     ":report_unit",
     ":results_unit",
@@ -565,6 +635,7 @@ zig_test(
 zig_coverage(
     test_targets = [
         ":bound_unit",
+        ":cli_langs_unit",
         ":cli_unit",
         ":compare_unit",
         ":examples_unit",
@@ -578,6 +649,7 @@ zig_coverage(
         ":mojo_unit",
         ":page_unit",
         ":pages_unit",
+        ":program_unit",
         ":proto_unit",
         ":report_unit",
         ":results_unit",

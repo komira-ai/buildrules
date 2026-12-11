@@ -1,0 +1,14 @@
+# The docs.toml of the docs_site fixture unlisted_page (rules/docs/tests/fixture_faulty/BUCK), written by hand with one defect.
+schema = 1
+name = "docs-site-unlisted-page"
+summary = "A docs_site fixture with one defect."
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/unlisted_page/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/unlisted_page"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/unlisted_page/index.md"]

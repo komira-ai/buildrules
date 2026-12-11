@@ -1,0 +1,14 @@
+# The docs.toml of the docs_site fixture unused_binding (rules/docs/tests/fixture_faulty/BUCK), written by hand with one defect.
+schema = 1
+name = "docs-site-unused-binding"
+summary = "A docs_site fixture with one defect."
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/unused_binding/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/unused_binding"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/unused_binding/index.md"]

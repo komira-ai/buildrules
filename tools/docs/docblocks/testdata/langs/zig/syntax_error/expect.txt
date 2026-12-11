@@ -1,0 +1,2 @@
+# line class exit verdict [text the failure holds], one row per block of page.md, written by hand
+6 ran 1 fail b6.zig:11:15

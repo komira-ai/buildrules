@@ -9,6 +9,7 @@ has these rules:
 | `doc_examples` | lists example files (`srcs`) and runs a test program (`run`) over them as a build action. Its output, the marker `<name>.sha256`, holds the sha256 of the srcs and exists only if the run passed. |
 | `doc_examples_check` | fails the build with `example-untested` for each file under a root of `[examples]` in a `docs.toml` that no `doc_examples` target lists. |
 | `docs_check` | runs the docblocks a repository pins from a release, on a linux x86_64 execution platform, and writes its report. |
+| `docs_site` | a macro: the checks of a repository's documentation, one target each, from its `docs.toml`, its pages, its example targets and the programs it binds. |
 | `proto_descriptors` | runs a repository's descriptor dump binary with an empty environment in an empty directory; its output is the `descriptors.binpb` the dump wrote, byte for byte. |
 
 The code blocks of this page are not run yet; they are marked `text`.
@@ -179,6 +180,71 @@ The check is one action on a linux x86_64 execution platform (the platform of th
 build. `selftest-pass` is the verb of docblocks that needs no input; the verbs that read a repository's pages take its `docs.toml` and
 pages. `tests/docs_consumer` is a repository that loads this rule and builds it with this commit's docblocks.
 
+## docs_site
+
+A repository adds the checks of its documentation with one call in the BUCK file of the package that holds its `docs.toml` (the root, as a
+rule): the pages are found by a glob of that package, and `docs.toml` names the bindings, which the call binds to targets (`docs.toml` holds
+no label).
+
+```text
+load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site")
+
+doc_examples(
+    name = "greet",
+    srcs = ["examples/greet.conf", "examples/greet.conf.expected"],
+    run = ":example_check",
+    args = ["examples/greet.conf"],
+)
+
+docs_site(
+    name = "docs",
+    manifest = "docs.toml",
+    tools = {"demo-cli": ":demo"},
+    runners = {"demo-sql": ":sql_runner"},
+    interpreters = {"sh": "buildrules//rules/pins:busybox"},
+    examples = [":greet"],
+    example_roots = ["examples"],
+)
+```
+
+The targets it makes, each on a linux x86_64 execution platform with the docblocks of buildrules (tools/docs/README.md has every code):
+
+| target | what it runs | red with |
+|---|---|---|
+| `:docs_manifest` | `docblocks manifest`: `docs.toml` against its schema and the pages, each `--bind` both ways | `page-unlisted`, `runner-unbound`, `binding-missing`, `binding-unused` and the other codes of `manifest` |
+| `:docs_links` | `docblocks links`: every link and anchor of the pages | `link-dead`, `anchor-dead`, `link-escape`, `link-http` |
+| `:docs_examples` | `doc_examples_check` over the files under `example_roots` and the targets of `examples` | `example-untested`, or a run of an example that failed |
+| `:docs_blocks_<page>` | `docblocks run` over one page: one action and one report per page | a block that failed (`output differs`, `exit 1, expected 0`, ...) and the `fence-*` and `hidden-*` codes |
+| `:docs_check` | all of the above | what any of them is red with |
+
+The names start with `name`: a call with `name = "site"` makes `:site_manifest` and so on. The page `docs/run-a-query.md` (relative to the
+package) is `:docs_blocks_docs_run_a_query`: the path without `.md`, each character but a letter or a digit made `_`; two pages that come
+to one name are refused when the BUCK file is loaded. Each target writes its report only when it found nothing, so a cached build of it means
+the check passed on exactly the same inputs. The action of a page takes `docs.toml`, that page and the programs bound, and no other page, so
+an edit of one page runs one block action again (and the manifest and links checks, which read every page).
+
+- `manifest`: the `docs.toml`, a file of the package.
+- `tools`: a `[[binding]]` of kind `command` for each name, bound to a target whose one default output is a program: it is on the PATH of
+  every block by that name (`docblocks run --tool NAME=PROGRAM`).
+- `runners`: a `[[binding]]` of kind `runner` for each name, bound to a target whose one default output is a program
+  (`docblocks run --bind NAME=PROGRAM`). docs.toml says which language it runs (`runner = { sql = "demo-sql" }` of a section or of
+  `[code]`), and docblocks runs each block of that language as `PROGRAM FILE DIR`. Every page's action is given every runner and docblocks
+  picks the one docs.toml names for the page. A name is a tool or a runner, not both; a name given as both is refused when the BUCK file is
+  loaded.
+- `interpreters`: the interpreter of `sh`, `python` and `mojo` blocks, by language (`--sh`, `--python`, `--mojo`): a busybox runs `sh -eu
+  FILE`, a CPython `python3 -I FILE`, a Mojo compiler `mojo run`. These are no `[[binding]]`. Any other language is refused when the BUCK
+  file is loaded: it runs through a runner.
+- `examples`: the `doc_examples` targets, and `example_roots` the directories of `[examples] roots`, relative to the package.
+- `pages`: the Markdown files on disk, every `.md` file of the package by default (a glob does not go into a package below). A package
+  that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`.
+- `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
+
+`tests/fixture/docs.toml` is the `docs.toml` side of such a call: its `[[binding]]`s, the `runner = { sql = "fixture-sql" }` of a section and its
+`[examples] roots`, each path relative to the repository.
+
+`manifest` holds the bindings both ways: a `[[binding]]` the call does not bind is `binding-missing`, a name the call binds that no
+`[[binding]]` declares is `binding-unused`, and a binding of another kind than the call gives it is `binding-missing` too.
+
 ## Tests
 
 ### doc_examples
@@ -197,6 +263,35 @@ program they run: it reads `name = "<text>"`, refuses any other key, and compare
 The red ones are left out of `//ci:all` (ci/all.bzl) and held by `buck2 bxl //ci:completeness.bxl:check`, which builds each, requires
 the failure and its text, and requires its control to build (ci/negative.bzl, `FAULTY`). The verbs of docblocks the rules run are tested
 in tools/docs/docblocks (`examples_unit`, `docblocks_driver`).
+
+### docs_site
+
+`tests/fixture` is a repository's documentation written by hand: a `docs.toml`, two pages (one of shown blocks, one of blocks that run,
+one of them calling the bound tool `example-check`, and an sql block run by the bound runner `fixture-sql`, docblocks' fixture runner),
+an example and its `doc_examples` target. `//rules/docs/tests/fixture:docs_check`
+builds green (built by `//ci:all`). `tests/fixture_faulty` holds the same with one defect each; each red target is left out of `//ci:all`
+and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires its code in the failure, and requires its control in
+`tests/fixture` to build (ci/negative.bzl, `FAULTY`):
+
+| target | the defect | red with | control |
+|---|---|---|---|
+| `failing_block_blocks_failing_block_index` | a block prints `hello` and its output fence holds `hellp` | `output differs` | `docs_blocks_docs_guide` |
+| `dead_link_links` | a link to a page that is not there | `link-dead` | `docs_links` |
+| `unlisted_page_manifest` | a page under the root that no section lists | `page-unlisted` | `docs_manifest` |
+| `unbound_runner_manifest` | the runner of `sql` names no `[[binding]]` | `runner-unbound` | `docs_manifest` |
+| `unused_binding_manifest` | the call binds a tool no `[[binding]]` declares | `binding-unused` | `docs_manifest` |
+| `missing_binding_manifest` | a `[[binding]]` the call does not bind | `binding-missing` | `docs_manifest` |
+
+`one_page_change_reruns_one_action` (ci/docs_site.bzl, run by the same check) reads the action graph of `tests/fixture`: each block action
+takes exactly one page, and each page is taken by its own block action and by no other. An action runs again exactly when one of its inputs
+changes, so an edit of one page runs one block action again. `check_page_actions` (checks.bzl), the check it applies, has analysis tests in
+this directory (`BUCK`): `page_in_its_own_action_only_is_accepted`, `action_taking_two_pages_is_refused`, `page_in_no_action_is_refused`,
+`page_in_another_action_is_refused` and `action_taking_no_page_is_refused`; and `check_program`, the refusal of a tool or runner that is not
+one program, has `program_with_one_output_is_accepted`, `program_with_no_output_is_refused` and `program_with_two_outputs_is_refused`.
+The refusals of a call when its BUCK file is loaded are `check_bindings`, `check_interpreters` and `check_page_targets` (checks.bzl), held
+the same way: `tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`,
+`interpreters_of_their_languages_are_accepted`, `interpreter_of_another_language_is_refused`, `pages_of_distinct_targets_are_accepted` and `pages_of_one_target_are_refused` (`docs/a-b.md` and `docs/a_b.md`, both
+`docs_blocks_docs_a_b`).
 
 ### proto_descriptors
 

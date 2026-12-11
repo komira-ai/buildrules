@@ -1,13 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 //! //tools/docs/docblocks:langs_integration: the language runners (langs.zig) with the kernel (os.zig), on the farm. Each fixture of
-//! testdata/langs is a page run by `docblocks run` (cli.zig, in this process) with the pinned busybox as `--sh`, the pinned CPython as
-//! `--python` and the tool keycheck (testdata/keycheck.zig) as `--tool keycheck=...`, and its report is held to the hand-written
-//! `expect.txt` beside the page: for each block, its line, class, exit status, whether it passed, and a text its failure holds.
+//! testdata/langs is a page run by `docblocks run` (cli.zig, in this process) with the pinned toolchains, and its report is held to
+//! the hand-written `expect.txt` beside the page: for each block, its line, class, exit status, whether it passed, and a text its
+//! failure holds. The flags of every run:
+//!
+//!     --sh       the pinned busybox
+//!     --python   the pinned CPython (python.bzl)
+//!     --rustc    the pinned rustc of rules/rust (toolchains//:sysroot), through its launcher rules/rust/rustc_launch.zig, which links
+//!                with the zig of the toolchain (toolchains//:zig)
+//!     --zig      the pinned zig 0.15.2 of rules/pins (zig_next), the one docblocks is built with
+//!     --node     the pinned node of rules/node, with the C++ runtime of its conda packages
+//!     --tsc      lib/tsc.js of the typescript package the site pins (site/pins.lock.bzl)
+//!     --tool     keycheck=testdata/keycheck.zig
+//!
+//! The launcher of rustc takes the sysroot and the zig before rustc's arguments, and node loads the C++ runtime through LD_LIBRARY_PATH,
+//! which the runner contract does not pass: each is bound as a copy of testdata/launch.zig, made in the test's directory beside the
+//! `.cfg` that says what it adds.
 //!
 //! The programs are environment variables of the test action (`exec_tools` in the BUCK file: BUSYBOX, PYTHON, the directory of the
-//! unpacked CPython, KEYCHECK and KEYCHECK_ACCEPTS_ALL), and the fixtures are in the writable directory BUILDRULES_TEST_WORK (`data`),
-//! where each test also makes its own work directory. These variables are how the build rule hands a test its inputs (os_test.zig and
-//! main_test.zig say the same), not settings of the tool.
+//! unpacked CPython, KEYCHECK, KEYCHECK_ACCEPTS_ALL, LAUNCH, RUSTC_LAUNCH, RUST_SYSROOT, RUST_ZIG, ZIG, NODE, NODE_LIBS and
+//! TYPESCRIPT), and the fixtures are in the writable directory BUILDRULES_TEST_WORK (`data`), where each test also makes its own work
+//! directory. These variables are how the build rule hands a test its inputs (os_test.zig and main_test.zig say the same), not
+//! settings of the tool.
 
 const std = @import("std");
 const cli = @import("cli.zig");
@@ -15,7 +29,21 @@ const langs = @import("langs.zig");
 const os = @import("os.zig");
 const t = std.testing;
 
-const Env = struct { root: []const u8, sh_program: []const u8, python: []const u8, keycheck: []const u8, accepts_all: []const u8 };
+const Env = struct {
+    root: []const u8,
+    sh_program: []const u8,
+    python: []const u8,
+    keycheck: []const u8,
+    accepts_all: []const u8,
+    launch: []const u8,
+    rustc_launch: []const u8,
+    rust_sysroot: []const u8,
+    rust_zig: []const u8,
+    zig: []const u8,
+    node: []const u8,
+    node_libs: []const u8,
+    tsc: []const u8,
+};
 
 fn env(a: std.mem.Allocator) !Env {
     const work = try std.fs.cwd().realpathAlloc(a, try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK"));
@@ -25,7 +53,28 @@ fn env(a: std.mem.Allocator) !Env {
         .python = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "PYTHON"), "bin/python3.12" }),
         .keycheck = try std.process.getEnvVarOwned(a, "KEYCHECK"),
         .accepts_all = try std.process.getEnvVarOwned(a, "KEYCHECK_ACCEPTS_ALL"),
+        .launch = try std.process.getEnvVarOwned(a, "LAUNCH"),
+        .rustc_launch = try std.process.getEnvVarOwned(a, "RUSTC_LAUNCH"),
+        .rust_sysroot = try std.process.getEnvVarOwned(a, "RUST_SYSROOT"),
+        .rust_zig = try std.process.getEnvVarOwned(a, "RUST_ZIG"),
+        .zig = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "ZIG"), "zig" }),
+        .node = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "NODE"), "bin/node" }),
+        .node_libs = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "NODE_LIBS"), "lib" }),
+        .tsc = try std.fs.path.join(a, &.{ try std.process.getEnvVarOwned(a, "TYPESCRIPT"), "lib/tsc.js" }),
     };
+}
+
+/// The zig spelling of the glibc target the rustc launcher links for (rules/rust/pins.bzl, ZIG_CC_TARGET).
+const glibc_target = "x86_64-linux-gnu.2.34";
+
+/// A copy of testdata/launch.zig at `<dir>/<name>`, and its `.cfg` of `lines`: the path to bind.
+fn launcher(a: std.mem.Allocator, e: Env, dir: []const u8, name: []const u8, lines: []const []const u8) ![]const u8 {
+    const path = try std.fs.path.join(a, &.{ dir, name });
+    try std.fs.copyFileAbsolute(e.launch, path, .{});
+    var cfg: std.ArrayList(u8) = .empty;
+    for (lines) |l| try cfg.appendSlice(a, try std.fmt.allocPrint(a, "{s}\n", .{l}));
+    try std.fs.cwd().writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "{s}.cfg", .{path}), .data = cfg.items });
+    return path;
 }
 
 /// The report's rows as JSON, the keys this test reads.
@@ -72,7 +121,22 @@ fn expectCase(tag: []const u8, fixture: []const u8, expect: []const u8, keycheck
     const work = try std.fs.path.join(a, &.{ e.root, try std.fmt.allocPrint(a, "work-{s}", .{tag}) });
     const report_path = try std.fmt.allocPrint(a, "report-{s}.json", .{tag});
     const tool = try std.fmt.allocPrint(a, "keycheck={s}", .{if (keycheck == .refuses_bad) e.keycheck else e.accepts_all});
-    const argv: []const []const u8 = &.{ "docblocks", "run", "--docs", "docs.toml", "--page", page, "--work", work, "--report", report_path, "--sh", e.sh_program, "--python", e.python, "--tool", tool };
+    const progs = try std.fs.path.join(a, &.{ e.root, try std.fmt.allocPrint(a, "progs-{s}", .{tag}) });
+    try std.fs.cwd().makePath(progs);
+    const rustc = try launcher(a, e, progs, "rustc", &.{
+        try std.fmt.allocPrint(a, "arg {s}", .{e.rustc_launch}),
+        try std.fmt.allocPrint(a, "arg {s}", .{e.rust_sysroot}),
+        try std.fmt.allocPrint(a, "arg {s}", .{e.rust_zig}),
+        "arg " ++ glibc_target,
+        "arg --",
+    });
+    const node = try launcher(a, e, progs, "node", &.{
+        try std.fmt.allocPrint(a, "env LD_LIBRARY_PATH={s}", .{e.node_libs}),
+        try std.fmt.allocPrint(a, "arg {s}", .{e.node}),
+    });
+    const head: []const []const u8 = &.{ "docblocks", "run", "--docs", "docs.toml", "--page", page, "--work", work, "--report", report_path };
+    const programs: []const []const u8 = &.{ "--sh", e.sh_program, "--python", e.python, "--rustc", rustc, "--zig", e.zig, "--node", node, "--tsc", e.tsc };
+    const argv = try std.mem.concat(a, []const u8, &.{ head, programs, &.{ "--tool", tool } });
     const host: os.Host = .{ .cwd = e.root };
     const got = try cli.run(a, root, argv, .{ .cwd = e.root, .spawner = host.spawner() });
     if (got.code == 2) {
@@ -142,6 +206,58 @@ test "py_no_run_compiles_only" {
 
 test "py_isolated_mode_ignores_cwd_module" {
     try expectCase("py_isolated_mode_ignores_cwd_module", "python/isolated", "expect.txt", .refuses_bad);
+}
+
+test "rust_pass" {
+    try expectCase("rust_pass", "rust/pass", "expect.txt", .refuses_bad);
+}
+
+test "rust_syntax_error" {
+    try expectCase("rust_syntax_error", "rust/syntax_error", "expect.txt", .refuses_bad);
+}
+
+test "rust_run_error" {
+    try expectCase("rust_run_error", "rust/run_error", "expect.txt", .refuses_bad);
+}
+
+test "rust_no_run_compiles_only" {
+    try expectCase("rust_no_run_compiles_only", "rust/no_run", "expect.txt", .refuses_bad);
+}
+
+test "zig_pass" {
+    try expectCase("zig_pass", "zig/pass", "expect.txt", .refuses_bad);
+}
+
+test "zig_syntax_error" {
+    try expectCase("zig_syntax_error", "zig/syntax_error", "expect.txt", .refuses_bad);
+}
+
+test "zig_run_error" {
+    try expectCase("zig_run_error", "zig/run_error", "expect.txt", .refuses_bad);
+}
+
+test "zig_no_run_ast_check_only" {
+    try expectCase("zig_no_run_ast_check_only", "zig/no_run", "expect.txt", .refuses_bad);
+}
+
+test "ts_pass" {
+    try expectCase("ts_pass", "typescript/pass", "expect.txt", .refuses_bad);
+}
+
+test "ts_syntax_error" {
+    try expectCase("ts_syntax_error", "typescript/syntax_error", "expect.txt", .refuses_bad);
+}
+
+test "ts_type_error" {
+    try expectCase("ts_type_error", "typescript/type_error", "expect.txt", .refuses_bad);
+}
+
+test "ts_run_error" {
+    try expectCase("ts_run_error", "typescript/run_error", "expect.txt", .refuses_bad);
+}
+
+test "ts_no_run_type_checks_only" {
+    try expectCase("ts_no_run_type_checks_only", "typescript/no_run", "expect.txt", .refuses_bad);
 }
 
 test "every language of the table gives the expected report on its pass, syntax error and run error fixtures" {
