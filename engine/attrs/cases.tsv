@@ -1,7 +1,11 @@
-# Buck2's attribute constructors and coercion, one row per case: the attrs.* constructors of the value kinds and the coercion of a literal
-# to their types, with Buck2's texts, at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_interpreter_for_build
-# /src/attrs and its tests, app/buck2_interpreter_for_build_tests/src/attr.rs, app/buck2_node/src/attrs, starlark-rust's unpack and repr).
-# cases_test.zig runs each row in a session of the interpreter with the kit of kit_test.zig.
+# Buck2's attribute constructors and coercion, one row per case: the attrs.* constructors of the value kinds and the dependency kinds,
+# and the coercion of a literal to their types, with Buck2's texts, at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5
+# (app/buck2_interpreter_for_build/src/attrs and its tests, app/buck2_interpreter_for_build_tests/src/attr.rs, app/buck2_node/src/attrs,
+# starlark-rust's unpack and repr).
+# cases_test.zig runs each row in a session of the interpreter with the kit of kit_test.zig: an attribute is made in the file root//defs.bzl,
+# and a value is coerced in the build file of the package root//foo of the kit's fixture (its cells, aliases, ignores and files).
+# The rows of the dependency kinds follow app/buck2_interpreter_for_build/src/attrs/coerce/attr_type/{dep,source,label,arg,query,
+# plugin_dep,transition_dep}.rs and coerce/ctx.rs at the same commit.
 #
 # Columns, tab-separated: the case, the kind, the attribute (a Starlark expression), the value (a Starlark expression; - for none), the
 # expectation. In the expectation \n is a newline and \\ a backslash; every other character is itself.
@@ -55,7 +59,7 @@ default_only_of_default_only	repr	attrs.default_only(attrs.default_only(attrs.in
 attr_type_name	repr	type(attrs.int())	-	"Attr"
 attrs_type_name	repr	type(attrs)	-	"namespace"
 attr_module_registered	repr	getattr(attrs, "string") != None	-	True
-attrs_names	repr	dir(attrs)	-	["any", "bool", "default_only", "dict", "enum", "int", "list", "named_set", "one_of", "option", "regex", "set", "string", "tuple", "versioned"]
+attrs_names	repr	dir(attrs)	-	["any", "arg", "bool", "default_only", "dep", "dict", "enum", "exec_dep", "int", "label", "list", "named_set", "one_of", "option", "plugin_dep", "query", "regex", "set", "source", "string", "toolchain_dep", "transition_dep", "tuple", "versioned"]
 string_default_int	made	attrs.string(default=1)	-	Error coercing attribute default: Error coercing 1: Expected `str`, but got `int (repr: 1)`
 string_default_none	made	attrs.string(default=None)	-	Error coercing attribute default: Error coercing None: Expected `str`, but got `NoneType (repr: None)`
 bool_default_string	made	attrs.bool(default="x")	-	Error coercing attribute default: Error coercing "x": Expected `bool`, but got `string (repr: "x")`
@@ -201,3 +205,128 @@ target_refused	refused	attrs.int()	"a"	Error coercing attribute `x` of type `att
 target_refused_shows_default	refused	attrs.list(attrs.int(), default=[])	["a"]	Error coercing attribute `x` of type `attrs.list(attrs.int(), default=[])`: Error coercing ["a"]: Error coercing "a": Expected `int`, but got `string (repr: "a")`
 target_default_only_given	refused	attrs.default_only(attrs.int(default=1))	2	default_only is not allowed to be specified, but got `2`
 target_default_only_given_string	refused	attrs.default_only(attrs.string(default="a"))	"b"	default_only is not allowed to be specified, but got `"b"`
+dep_repr	repr	attrs.dep()	-	attrs.dep()
+dep_repr_default	repr	attrs.dep(default="//foo:bar", doc="d")	-	attrs.dep(default="root//foo:bar")
+dep_default_alias_sub	repr	attrs.dep(default="@o//p:n[sub][more]")	-	attrs.dep(default="other//p:n[sub][more]")
+exec_dep_repr_is_dep	repr	attrs.exec_dep(providers=[RunInfo], default="//tools:t")	-	attrs.dep(default="root//tools:t")
+toolchain_dep_repr_is_dep	repr	attrs.toolchain_dep(providers=(RunInfo, FooInfo), default="o//tc:cc")	-	attrs.dep(default="other//tc:cc")
+transition_dep_repr_unquoted	repr	attrs.transition_dep(cfg="//cfg:t", default="//foo:bar")	-	attrs.transition_dep(default=root//foo:bar)
+transition_dep_pair_default	repr	attrs.transition_dep(default=("//a:b", "//cfg:t"))	-	attrs.transition_dep(default=root//a:b)
+source_repr	repr	attrs.source(allow_directory=True, doc="s")	-	attrs.source()
+source_default_label	repr	attrs.source(default="//foo:gen")	-	attrs.source(default="root//foo:gen")
+label_repr	repr	attrs.label(default="//x:y")	-	attrs.label(default="root//x:y")
+arg_repr	repr	attrs.arg(json=True, anon_target_compatible=False, default="$(location :x) -c")	-	attrs.arg(default="$(location :x) -c")
+query_repr	repr	attrs.query(doc="q")	-	attrs.query()
+plugin_dep_repr	repr	attrs.plugin_dep(kind=RustProcMacro, default="//p:m")	-	attrs.plugin_dep(default="root//p:m")
+dep_constructor_repr	repr	attrs.dep	-	<built-in method dep of attrs value>
+dep_constructor_type	repr	type(attrs.exec_dep)	-	"function"
+dep_default_relative_in_bzl	made	attrs.dep(default=":bar")	-	Error coercing attribute default: Error coercing ":bar": Error parsing target pattern `:bar`: Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.
+dep_default_unknown_cell	made	attrs.dep(default="nope//a:b")	-	Error coercing attribute default: Error coercing "nope//a:b": Error parsing target pattern `nope//a:b`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`
+dep_default_pattern	made	attrs.dep(default="//foo:")	-	Error coercing attribute default: Error coercing "//foo:": Expected a label, got the pattern `//foo:`.
+dep_default_not_string	made	attrs.dep(default=1)	-	Error coercing attribute default: Error coercing 1: Expected `str`, but got `int (repr: 1)`
+dep_providers_not_provider	made	attrs.dep(providers=[RunInfo, 1])	-	Type of parameter `providers` doesn't match
+dep_providers_not_list	made	attrs.dep(providers=RunInfo)	-	Type of parameter `providers` doesn't match, expected `list | tuple`, actual `provider_callable (repr: RunInfo)`
+exec_dep_providers_not_list	made	attrs.exec_dep(providers=RunInfo)	-	Type of parameter `providers` doesn't match, expected `list | tuple`, actual `provider_callable (repr: RunInfo)`
+exec_dep_doc_not_string	made	attrs.exec_dep(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+toolchain_dep_doc_not_string	made	attrs.toolchain_dep(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+dep_doc_before_providers	made	attrs.dep(providers=[1], doc=2)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 2)`
+dep_unexpected_keyword	made	attrs.dep(bad=1)	-	attrs.dep: unexpected keyword argument "bad"
+dep_pulls_plugins_not_kind	made	attrs.dep(pulls_plugins=[RunInfo])	-	Type of parameter `pulls_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...]`, actual `list (repr: [RunInfo])`
+dep_pushes_not_kind	made	attrs.dep(pulls_plugins=[RustProcMacro], pulls_and_pushes_plugins="x")	-	Type of parameter `pulls_and_pushes_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...] | AllPlugins`, actual `string (repr: "x")`
+exec_dep_no_plugins	made	attrs.exec_dep(pulls_plugins=[])	-	attrs.exec_dep: unexpected keyword argument "pulls_plugins"
+toolchain_dep_providers_not_provider	made	attrs.toolchain_dep(providers=("x",))	-	Type of parameter `providers` doesn't match
+transition_dep_cfg_not_transition	made	attrs.transition_dep(cfg=1)	-	cfg parameter is not a transition object: 1
+transition_dep_cfg_relative	made	attrs.transition_dep(cfg=":t")	-	Error parsing target pattern `:t`: Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.
+transition_dep_default_no_context	made	attrs.transition_dep(cfg="//c:t", default=1)	-	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+transition_dep_pair_default_wrong	made	attrs.transition_dep(default="//a:b")	-	Error coercing "//a:b": Expected `(str, str)`, but got `string (repr: "//a:b")`
+transition_dep_providers_not_provider	made	attrs.transition_dep(providers=[2])	-	Type of parameter `providers` doesn't match
+transition_dep_providers_not_list	made	attrs.transition_dep(providers=RunInfo)	-	Type of parameter `providers` doesn't match, expected `list | tuple`, actual `provider_callable (repr: RunInfo)`
+transition_dep_doc_not_string	made	attrs.transition_dep(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+transition_dep_unexpected_keyword	made	attrs.transition_dep(bad=1)	-	attrs.transition_dep: unexpected keyword argument "bad"
+source_default_path_in_bzl	made	attrs.source(default="a.c")	-	Error coercing attribute default: Error coercing "a.c": Coercing `a.c` as a source: Expected a package: `a.c` can only be specified in a build file.
+source_allow_directory_not_bool	made	attrs.source(allow_directory=1)	-	Type of parameter `allow_directory` doesn't match, expected `bool`, actual `int (repr: 1)`
+source_doc_not_string	made	attrs.source(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+source_unexpected_keyword	made	attrs.source(bad=1)	-	attrs.source: unexpected keyword argument "bad"
+arg_json_not_bool	made	attrs.arg(json="y")	-	Type of parameter `json` doesn't match, expected `bool`, actual `string (repr: "y")`
+arg_anon_not_bool	made	attrs.arg(anon_target_compatible=None)	-	Type of parameter `anon_target_compatible` doesn't match, expected `bool`, actual `NoneType (repr: None)`
+arg_doc_not_string	made	attrs.arg(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+arg_unexpected_keyword	made	attrs.arg(bad=1)	-	attrs.arg: unexpected keyword argument "bad"
+arg_default_not_string	made	attrs.arg(default=[])	-	Error coercing attribute default: Error coercing []: Expected `str`, but got `list (repr: [])`
+query_no_default	made	attrs.query(default="x")	-	attrs.query: unexpected keyword argument "default"
+query_doc_not_string	made	attrs.query(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+label_default_not_string	made	attrs.label(default=True)	-	Error coercing attribute default: Error coercing True: Expected `str`, but got `bool (repr: True)`
+label_doc_not_string	made	attrs.label(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+label_unexpected_keyword	made	attrs.label(bad=1)	-	attrs.label: unexpected keyword argument "bad"
+plugin_dep_kind_missing	made	attrs.plugin_dep()	-	attrs.plugin_dep: missing argument for kind
+plugin_dep_kind_not_kind	made	attrs.plugin_dep(kind=RunInfo)	-	Type of parameter `kind` doesn't match, expected `PluginKind`, actual `provider_callable (repr: RunInfo)`
+plugin_dep_doc_not_string	made	attrs.plugin_dep(kind=RustProcMacro, doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+plugin_dep_default_sub	made	attrs.plugin_dep(kind=RustProcMacro, default="//p:m[s]")	-	Error coercing attribute default: Error coercing "//p:m[s]": Expected target label without name. Got `//p:m[s]`
+dep_relative	ok	attrs.dep()	":bar"	"root//foo:bar"
+dep_absolute	ok	attrs.dep()	"//foo:bar"	"root//foo:bar"
+dep_alias	ok	attrs.dep()	"@o//x:y"	"other//x:y"
+dep_sub_targets	ok	attrs.exec_dep()	"//foo:bar[a][b]"	"root//foo:bar[a][b]"
+dep_list	ok	attrs.list(attrs.dep())	[":a", "//b:c"]	["root//foo:a", "root//b:c"]
+source_file	ok	attrs.source()	"a.c"	"root//foo/a.c"
+source_dot_slash	ok	attrs.source()	"./dir/x.c"	"root//foo/dir/x.c"
+source_label_relative	ok	attrs.source()	":gen"	"root//foo:gen"
+source_label_absolute	ok	attrs.source()	"//other/pkg:gen[out]"	"root//other/pkg:gen[out]"
+source_symlink_is_file	ok	attrs.source()	"link"	"root//foo/link"
+source_build_file	ok	attrs.source()	"RULES"	"root//foo/RULES"
+source_dir_allowed	ok	attrs.source(allow_directory=True)	"dir/"	"root//foo/dir"
+source_empty_dir_allowed	ok	attrs.source(allow_directory=True)	"empty"	"root//foo/empty"
+transition_dep_pair_unquoted	ok	attrs.transition_dep()	(":a", "//cfg:t")	root//foo:a
+transition_dep_with_cfg	ok	attrs.transition_dep(cfg="//cfg:t")	":a"	root//foo:a
+arg_raw	ok	attrs.arg()	"$(location :x) --flag"	"$(location :x) --flag"
+query_raw	ok	attrs.query()	"deps(:x)"	"deps(:x)"
+label_relative	ok	attrs.label()	":x"	"root//foo:x"
+plugin_dep_label	ok	attrs.plugin_dep(kind=RustProcMacro)	":m"	"root//foo:m"
+canonical_dep_providers	canonical	attrs.dep(providers=[RunInfo, FooInfo])	":a"	dep("root//foo:a", providers = [("", "RunInfo"), ("root//foo/defs.bzl", "FooInfo")])
+canonical_exec_dep	canonical	attrs.exec_dep()	":a"	exec_dep("root//foo:a")
+canonical_toolchain_dep	canonical	attrs.toolchain_dep()	":a"	toolchain_dep("root//foo:a")
+canonical_transition_dep_cfg	canonical	attrs.transition_dep(cfg="//c:t")	":a"	transition_dep("root//foo:a", None)
+canonical_transition_dep_pair	canonical	attrs.transition_dep(providers=[RunInfo])	(":a", ":t")	transition_dep("root//foo:a", "root//foo:t", providers = [("", "RunInfo")])
+canonical_label	canonical	attrs.label()	":x"	label("root//foo:x")
+canonical_source_label	canonical	attrs.source()	":gen"	source_label("root//foo:gen")
+canonical_source	canonical	attrs.source()	"a.c"	source("root", "foo", "a.c")
+canonical_source_dir	canonical	attrs.source(allow_directory=True)	"dir"	source_dir("root", "foo", "dir", ["dir/x.c", "dir/y/z.c"])
+canonical_arg	canonical	attrs.arg()	"$(exe :t) \"q\""	arg("$(exe :t) \\"q\\"")
+canonical_query	canonical	attrs.query()	"deps(:x)"	query("deps(:x)")
+canonical_plugin_dep	canonical	attrs.plugin_dep(kind=RustProcMacro)	"//p:m"	plugin_dep("root//p:m")
+source_missing	error	attrs.source()	"missing.c"	Error coercing "missing.c": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.
+source_in_subpackage	error	attrs.source()	"sub/s.c"	Error coercing "sub/s.c": Coercing `sub/s.c` as a source: Source file `sub/s.c` does not exist as a member of package `root//foo`.
+source_subpackage_build_file	error	attrs.source()	"sub/RULES"	Error coercing "sub/RULES": Coercing `sub/RULES` as a source: Source file `sub/RULES` does not exist as a member of package `root//foo`.
+source_subpackage_dir	error	attrs.source(allow_directory=True)	"sub"	Error coercing "sub": Coercing `sub` as a source: Source file `sub` does not exist as a member of package `root//foo`.
+source_ignored	error	attrs.source()	"ignored/i.c"	Error coercing "ignored/i.c": Coercing `ignored/i.c` as a source: Source file `ignored/i.c` does not exist as a member of package `root//foo`.
+source_ignored_glob	error	attrs.source()	"dir/skip.tmp"	Error coercing "dir/skip.tmp": Coercing `dir/skip.tmp` as a source: Source file `dir/skip.tmp` does not exist as a member of package `root//foo`.
+source_nested_cell	error	attrs.source()	"nested/n.c"	Error coercing "nested/n.c": Coercing `nested/n.c` as a source: Source file `nested/n.c` does not exist as a member of package `root//foo`.
+source_through_symlink	error	attrs.source()	"link/x"	Error coercing "link/x": Coercing `link/x` as a source: Source file `link/x` does not exist as a member of package `root//foo`.
+source_below_file	error	attrs.source()	"a.c/x"	Error coercing "a.c/x": Coercing `a.c/x` as a source: Source file `a.c/x` does not exist as a member of package `root//foo`.
+source_dir_refused	error	attrs.source()	"dir"	Error coercing "dir": Coercing `dir` as a source: Expected file, but got a directory for path `dir` in package `root//foo`.
+source_package_dir_refused	error	attrs.source()	"."	Error coercing ".": Coercing `.` as a source: Expected file, but got a directory for path `` in package `root//foo`.
+source_dir_with_subpackage	error	attrs.source(allow_directory=True)	"wide"	Error coercing "wide": Coercing `wide` as a source: Directory `wide` of package `root//foo` may not cover any subpackages, but includes subpackage `wide/inner`.
+source_package_dir_with_subpackage	error	attrs.source(allow_directory=True)	"./"	Error coercing "./": Coercing `./` as a source: Directory `` of package `root//foo` may not cover any subpackages, but includes subpackage `sub`.
+source_path_dotdot	error	attrs.source()	"../x.c"	Error coercing "../x.c": Coercing `../x.c` as a source: expected a normalized path but got an un-normalized path instead: `../x.c`
+source_path_absolute	error	attrs.source()	"/abs.c"	Error coercing "/abs.c": Coercing `/abs.c` as a source: expected a relative path but got an absolute path instead: `/abs.c`
+source_label_and_path_refused	error	attrs.source()	"nope//x:y.c"	Error coercing "nope//x:y.c": Couldn't coerce `nope//x:y.c` as a source.\n  Error when treated as a target: Error parsing target pattern `nope//x:y.c`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`\n  Error when treated as a path: Relative path contains an empty path component: `nope//x:y.c`
+source_double_slash_no_colon	error	attrs.source()	"a//b.c"	Error coercing "a//b.c": Couldn't coerce `a//b.c` as a source.\n  Error when treated as a target: Error parsing target pattern `a//b.c`: Expected pattern to contain `:`, trailing `/...` or literal `...`.\n  Error when treated as a path: Relative path contains an empty path component: `a//b.c`
+source_relative_package_then_missing	error	attrs.source()	"gen:out"	Error coercing "gen:out": Couldn't coerce `gen:out` as a source.\n  Error when treated as a target: Error parsing target pattern `gen:out`: Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.\n  Error when treated as a path: Source file `gen:out` does not exist as a member of package `root//foo`.
+source_not_string	error	attrs.source()	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+dep_not_string	error	attrs.dep()	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+dep_unknown_cell	error	attrs.dep()	"nope//a:b"	Error coercing "nope//a:b": Error parsing target pattern `nope//a:b`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`
+dep_relative_package	error	attrs.dep()	"bar:baz"	Error coercing "bar:baz": Error parsing target pattern `bar:baz`: Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.
+dep_recursive_pattern	error	attrs.dep()	"//foo/..."	Error coercing "//foo/...": Expected a label, got the pattern `//foo/...`.
+transition_pair_not_tuple	error	attrs.transition_dep()	":a"	Error coercing ":a": Expected `(str, str)`, but got `string (repr: ":a")`
+transition_pair_three	error	attrs.transition_dep()	(":a", ":b", ":c")	Error coercing (":a", ":b", ":c"): Expected `(str, str)`, but got `tuple (repr: (":a", ":b", ":c"))`
+transition_pair_not_strings	error	attrs.transition_dep()	(":a", 1)	Error coercing (":a", 1): Expected `(str, str)`, but got `tuple (repr: (":a", 1))`
+transition_pair_first_not_string	error	attrs.transition_dep()	(1, ":a")	Error coercing (1, ":a"): Expected `(str, str)`, but got `tuple (repr: (1, ":a"))`
+transition_pair_second_refused	error	attrs.transition_dep()	(":a", "nope//t:t")	Error coercing (":a", "nope//t:t"): Error parsing target pattern `nope//t:t`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`
+transition_with_cfg_not_string	error	attrs.transition_dep(cfg="//c:t")	(":a", ":t")	Error coercing (":a", ":t"): Expected `str`, but got `tuple (repr: (":a", ":t"))`
+label_not_label	error	attrs.label()	"//x/..."	Error coercing "//x/...": Expected a label, got the pattern `//x/...`.
+label_not_string	error	attrs.label()	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+plugin_dep_sub	error	attrs.plugin_dep(kind=RustProcMacro)	":m[x]"	Error coercing ":m[x]": Expected target label without name. Got `:m[x]`
+plugin_dep_not_string	error	attrs.plugin_dep(kind=RustProcMacro)	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+arg_not_string	error	attrs.arg()	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+query_not_string	error	attrs.query()	None	Error coercing None: Expected `str`, but got `NoneType (repr: None)`
+target_dep_default	target	attrs.dep(default="//d:d")	None	"root//d:d"
+target_source_refused	refused	attrs.source()	"missing.c"	Error coercing attribute `x` of type `attrs.source()`: Error coercing "missing.c": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.
+target_dep_refused_shows_default	refused	attrs.dep(default="//d:d")	"nope//a:b"	Error coercing attribute `x` of type `attrs.dep(default="root//d:d")`: Error coercing "nope//a:b": Error parsing target pattern `nope//a:b`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`

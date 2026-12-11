@@ -1,14 +1,27 @@
-//! What the tests of the module share: a program evaluated in a session of the interpreter, in the bzl dialect, with the universe, the
-//! `attrs` namespace (namespace.zig) and these predeclared:
+//! What the tests of the module share: a program evaluated in a session of the interpreter, as the file `root//defs.bzl` in the bzl
+//! dialect, with the universe, the `attrs` namespace (namespace.zig) for the fixture below, and these predeclared:
 //!
 //! - `assert_eq(got, want)`: fails with `assert_eq: got <repr>, want <repr>` unless `got == want`;
-//! - `coerced(attr, value)`: Buck2's text of `value` coerced to the attribute's type (coerce.zig, `coerce`), or the refusal's text as
-//!   the error;
+//! - `coerced(attr, value)`: Buck2's text of `value` coerced to the attribute's type (coerce.zig, `coerce`) in the build file of the
+//!   package `root//foo`, or the refusal's text as the error;
 //! - `canonical(attr, value)`: the same, its canonical text;
+//! - `bare(attr, value)`: `coerced` with no labels (`Ctx.labels` null);
 //! - `each_refused(attr, value)`: what `target` gives, or its refusal's text, after coercing once for each allocation in the
-//!   coercion's arena with that allocation refused;
-//! - `target(attr, value)`: Buck2's text of a target's value for the attribute `x` (`coerceAttribute`), or the refusal's text as the
-//!   error.
+//!   coercion's arena with that allocation refused, the package's record of the tree's answers emptied before each;
+//! - `target(attr, value)`: Buck2's text of a target's value for the attribute `x` (`coerceAttribute`) in the package `root//foo`, or
+//!   the refusal's text as the error;
+//! - `same(attr, value, attr2, value2)`: whether the two coerced values are equal, failing when equal values hash apart;
+//! - `unimplemented(attr, value)`: `NodeValue.unimplemented` of the coerced value, or None;
+//! - `plugins(attr)`: the plugin kinds an `attrs.dep` attribute records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a list of
+//!   `(file, name)`;
+//! - `records()`: each call the package's tree recorded, `<op> <path>` and ` failed <class>` when it failed;
+//! - `RunInfo`, `DefaultInfo` (built-in providers), `FooInfo` (a provider of `root//foo/defs.bzl`), and `LintPlugin` (a plugin kind of
+//!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`).
+//!
+//! The fixture: RULES.toml declares the cells `root` (`.`), `other` (`other`) and `nested` (`foo/nested`), the alias `o` of `other`, and
+//! ignores `foo/ignored` and `**/*.tmp`; the build file is `RULES`. The tree holds `foo/RULES`, `foo/a.c`, `foo/b.c`, `foo/dir/x.c`,
+//! `foo/dir/y/z.c`, `foo/dir/skip.tmp`, `foo/sub/RULES`, `foo/sub/s.c`, `foo/wide/w.c`, `foo/wide/inner/RULES`, `foo/wide/inner/i.c`,
+//! `foo/ignored/i.c`, `foo/nested/n.c`, `foo/empty/` and the symlink `foo/link` to `a.c`, read through a `Recording`.
 //!
 //! Each program is run again once for each allocation it makes, with that allocation refused (`sweep`, the interpreter's budget
 //! `fail_after`): each such run must stop with `error: out of memory`, or end as the program did, and free what it allocated. So every
@@ -19,6 +32,9 @@ const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
 const syntax = @import("starlark_syntax");
+const rules_toml = @import("rules_toml");
+const labels = @import("labels");
+const tree = @import("tree");
 const attrs = @import("attrs.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
@@ -26,24 +42,152 @@ const Eval = eval.interp.Eval;
 pub const Error = eval.interp.Error;
 const t = std.testing;
 
+pub const rules_src =
+    \\ignore = ["foo/ignored", "**/*.tmp"]
+    \\
+    \\[cells]
+    \\root = "."
+    \\other = "other"
+    \\nested = "foo/nested"
+    \\
+    \\[cell_aliases]
+    \\o = "other"
+    \\
+;
+
+/// The files of the fixture's tree, each with its bytes.
+const files = [_][2][]const u8{
+    .{ "foo/RULES", "" },
+    .{ "foo/a.c", "a" },
+    .{ "foo/b.c", "b" },
+    .{ "foo/dir/x.c", "x" },
+    .{ "foo/dir/y/z.c", "z" },
+    .{ "foo/dir/skip.tmp", "t" },
+    .{ "foo/sub/RULES", "" },
+    .{ "foo/sub/s.c", "s" },
+    .{ "foo/wide/w.c", "w" },
+    .{ "foo/wide/inner/RULES", "" },
+    .{ "foo/wide/inner/i.c", "i" },
+    .{ "foo/ignored/i.c", "i" },
+    .{ "foo/nested/n.c", "n" },
+};
+
+/// The fixture of one evaluation: the resolver, the tree and its recording, the package `root//foo`, and the environment.
+pub const Fixture = struct {
+    resolver: labels.Resolver,
+    mem: tree.MemTree,
+    recording: tree.Recording,
+    package: attrs.Package,
+    env: attrs.Env,
+
+    /// The fixture, allocated in `a`; its tree is the memory tree, or the tree `wrap` makes of it.
+    pub fn init(a: Allocator, wrap: ?*const fn (Allocator, tree.Tree) Allocator.Error!tree.Tree) !*Fixture {
+        const f = try a.create(Fixture);
+        const rules = try a.create(rules_toml.Rules);
+        var refusal: rules_toml.Refusal = .{};
+        rules.* = try rules_toml.load(a, "RULES.toml", rules_src, &refusal);
+        var lf: labels.Failure = .{};
+        f.resolver = try labels.Resolver.init(a, rules, &lf);
+        f.mem = try tree.MemTree.init(a);
+        for (files) |file| try f.mem.addFile(file[0], file[1]);
+        try f.mem.addDir("foo/empty");
+        try f.mem.addSymlink("foo/link", "a.c");
+        const inner = if (wrap) |w| try w(a, f.mem.tree()) else f.mem.tree();
+        f.recording = tree.Recording.init(a, inner);
+        f.package = .{ .path = "foo", .tree = f.recording.tree(), .tree_dir = "foo", .repo_dir = "foo", .build_file = "RULES" };
+        f.env = .{ .resolver = &f.resolver, .provider = providerOf, .plugin_kind = pluginKindOf };
+        return f;
+    }
+
+    /// Where a value of the package `root//foo` is read.
+    fn labelsIn(f: *Fixture) attrs.Labels {
+        return .{ .resolver = &f.resolver, .cell = "root", .package = &f.package };
+    }
+};
+
+const provider_kind: eval.value.HostKind = .{ .name = "provider_callable", .repr = writeProvider };
+const plugin_kind: eval.value.HostKind = .{ .name = "PluginKind", .repr = writePluginKind };
+const fixture_kind: eval.value.HostKind = .{ .name = "kit", .repr = writeKit };
+
+const run_info: attrs.types.ProviderId = .{ .name = "RunInfo" };
+const default_info: attrs.types.ProviderId = .{ .name = "DefaultInfo" };
+const foo_info: attrs.types.ProviderId = .{ .name = "FooInfo", .file = "root//foo/defs.bzl" };
+const lint_plugin: attrs.types.PluginKind = .{ .name = "LintPlugin", .file = "root//lint/defs.bzl" };
+const rust_proc_macro: attrs.types.PluginKind = .{ .name = "RustProcMacro", .file = "root//foo/defs.bzl" };
+
+fn writeProvider(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
+    const p: *const attrs.types.ProviderId = @ptrCast(@alignCast(ptr));
+    return w.writeAll(p.name);
+}
+
+fn writePluginKind(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
+    const p: *const attrs.types.PluginKind = @ptrCast(@alignCast(ptr));
+    return w.writeAll(p.name);
+}
+
+fn writeKit(_: *const anyopaque, w: *Writer) Writer.Error!void {
+    return w.writeAll("kit");
+}
+
+fn providerOf(v: Value) ?attrs.types.ProviderId {
+    if (v != .host or v.host.kind != &provider_kind) return null;
+    const p: *const attrs.types.ProviderId = @ptrCast(@alignCast(v.host.ptr));
+    return p.*;
+}
+
+fn pluginKindOf(v: Value) ?attrs.types.PluginKind {
+    if (v != .host or v.host.kind != &plugin_kind) return null;
+    const p: *const attrs.types.PluginKind = @ptrCast(@alignCast(v.host.ptr));
+    return p.*;
+}
+
 const b_assert_eq: eval.value.Builtin = .{ .name = "assert_eq", .call = assertEq };
+const b_bare: eval.value.Builtin = .{ .name = "bare", .call = bareFn };
 const b_canonical: eval.value.Builtin = .{ .name = "canonical", .call = canonicalFn };
 const b_coerced: eval.value.Builtin = .{ .name = "coerced", .call = coercedFn };
 const b_each_refused: eval.value.Builtin = .{ .name = "each_refused", .call = eachRefused };
+const b_plugins: eval.value.Builtin = .{ .name = "plugins", .call = pluginsFn };
+const b_records: eval.value.Builtin = .{ .name = "records", .call = recordsFn };
+const b_same: eval.value.Builtin = .{ .name = "same", .call = sameFn };
 const b_target: eval.value.Builtin = .{ .name = "target", .call = targetFn };
+const b_unimplemented: eval.value.Builtin = .{ .name = "unimplemented", .call = unimplementedFn };
 
-/// The names the kit predeclares besides the universe, sorted.
-const extra: eval.resolve.Predeclared = .{
-    .names = &.{ "assert_eq", "attrs", "canonical", "coerced", "each_refused", "target" },
-    .values = &.{
+/// The names the kit predeclares besides the universe, sorted, for the fixture `f`: the builtins that read it are bound to it.
+fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
+    const ns = try attrs.namespace.predeclared(a, &f.env);
+    const receiver: Value = .{ .host = .{ .kind = &fixture_kind, .ptr = f } };
+    const bound = struct {
+        fn of(al: Allocator, r: Value, b: *const eval.value.Builtin) !Value {
+            const x = try al.create(eval.value.Bound);
+            x.* = .{ .receiver = r, .method = b };
+            return .{ .bound = x };
+        }
+    }.of;
+    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "plugins", "records", "same", "target", "unimplemented" };
+    const values = try a.dupe(Value, &[_]Value{
+        .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
+        .{ .host = .{ .kind = &provider_kind, .ptr = &foo_info } },
+        .{ .host = .{ .kind = &plugin_kind, .ptr = &lint_plugin } },
+        .{ .host = .{ .kind = &provider_kind, .ptr = &run_info } },
+        .{ .host = .{ .kind = &plugin_kind, .ptr = &rust_proc_macro } },
         .{ .builtin = &b_assert_eq },
-        attrs.namespace.predeclared.values[0],
-        .{ .builtin = &b_canonical },
-        .{ .builtin = &b_coerced },
-        .{ .builtin = &b_each_refused },
-        .{ .builtin = &b_target },
-    },
-};
+        ns.values[0],
+        .{ .builtin = &b_bare },
+        try bound(a, receiver, &b_canonical),
+        try bound(a, receiver, &b_coerced),
+        try bound(a, receiver, &b_each_refused),
+        .{ .builtin = &b_plugins },
+        try bound(a, receiver, &b_records),
+        try bound(a, receiver, &b_same),
+        try bound(a, receiver, &b_target),
+        try bound(a, receiver, &b_unimplemented),
+    });
+    return .{ .names = names, .values = values };
+}
+
+fn fixtureOf(self: ?Value) *Fixture {
+    return @ptrCast(@alignCast(@constCast(self.?.host.ptr)));
+}
 
 fn assertEq(ev: *Eval, _: ?Value, args: Args) Error!Value {
     try args.count(ev, "assert_eq", 2, 2);
@@ -51,17 +195,26 @@ fn assertEq(ev: *Eval, _: ?Value, args: Args) Error!Value {
     return ev.fail("assert_eq: got {}, want {}", &.{ .{ .v = args.positional[0] }, .{ .v = args.positional[1] } });
 }
 
+fn attrOf(ev: *Eval, v: Value) Error!*const attrs.Attr {
+    return attrs.Attr.fromValue(v) orelse ev.fail("kit: not an attribute", &.{});
+}
+
 /// `each_refused(attr, value)`: a target's value for the attribute `x` (`coerceAttribute`) coerced again once for each allocation the
 /// coercion makes in its own arena, with that allocation refused: each such coercion must stop with out of memory, which the call that
-/// coerced reports as the interpreter's (`attrs.raise`). Gives Buck2's text of the value, or the text of its refusal.
-fn eachRefused(ev: *Eval, _: ?Value, args: Args) Error!Value {
+/// coerced reports as the interpreter's (`attrs.raise`). The package's record of the tree's answers is emptied before each coercion, so
+/// each reads the tree again. Gives Buck2's text of the value, or the text of its refusal.
+fn eachRefused(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try args.count(ev, "each_refused", 2, 2);
-    const attr = attrs.Attr.fromValue(args.positional[0]) orelse return ev.fail("each_refused: not an attribute", &.{});
+    const f = fixtureOf(self);
+    const attr = try attrOf(ev, args.positional[0]);
+    var where = f.labelsIn();
     var k: usize = 0;
     while (true) : (k += 1) {
         betweenRuns();
+        f.package.stats = .empty;
+        f.package.listings = .empty;
         var failing = std.testing.FailingAllocator.init(ev.arena, .{ .fail_index = k });
-        var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = failing.allocator() };
+        var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = failing.allocator(), .labels = &where };
         const got = attrs.coerce.coerceAttribute(&ctx, attr, "x", args.positional[1]);
         if (failing.has_induced_failure) {
             if (got) |_| return ev.fail("each_refused: allocation {} refused, the coercion ended", &.{.{ .u = k }}) else |e| {
@@ -75,37 +228,100 @@ fn eachRefused(ev: *Eval, _: ?Value, args: Args) Error!Value {
             if (e != error.Coerce) return attrs.raise(&ctx, e);
             return .{ .string = try ctx.text() };
         };
-        var out: Writer.Allocating = .init(ev.arena);
-        v.writeDisplay(&out.writer) catch return ev.oom();
-        return .{ .string = out.written() };
+        return display(ev, v, .display);
     }
 }
 
 const How = enum { display, canonical, target };
 
-fn coercedFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    return coerceWith(ev, args, .display);
+fn coercedFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return coerceWith(ev, fixtureOf(self), args, .display);
 }
 
-fn canonicalFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    return coerceWith(ev, args, .canonical);
+fn canonicalFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return coerceWith(ev, fixtureOf(self), args, .canonical);
 }
 
-fn targetFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    return coerceWith(ev, args, .target);
+fn targetFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return coerceWith(ev, fixtureOf(self), args, .target);
 }
 
-fn coerceWith(ev: *Eval, args: Args, how: How) Error!Value {
+fn bareFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    return coerceWith(ev, null, args, .display);
+}
+
+/// The value of `args` (an attribute and a value) coerced in the package of `f` (with no labels when null), as `how` says.
+fn coerceIn(ev: *Eval, f: ?*Fixture, args: Args, how: How) Error!attrs.NodeValue {
     try args.count(ev, "coerced", 2, 2);
-    const attr = attrs.Attr.fromValue(args.positional[0]) orelse return ev.fail("coerced: not an attribute", &.{});
-    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = ev.arena };
-    const got = switch (how) {
+    const attr = try attrOf(ev, args.positional[0]);
+    var where = if (f) |x| x.labelsIn() else undefined;
+    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = if (f != null) &where else null };
+    return switch (how) {
         .target => attrs.coerce.coerceAttribute(&ctx, attr, "x", args.positional[1]),
         else => attrs.coerce.coerce(&ctx, attr.ty, args.positional[1]),
     } catch |e| return attrs.raise(&ctx, e);
+}
+
+fn coerceWith(ev: *Eval, f: ?*Fixture, args: Args, how: How) Error!Value {
+    return display(ev, try coerceIn(ev, f, args, how), if (how == .canonical) .canonical else .display);
+}
+
+fn display(ev: *Eval, v: attrs.NodeValue, how: enum { display, canonical }) Error!Value {
     var out: Writer.Allocating = .init(ev.arena);
-    (if (how == .canonical) got.writeCanonical(&out.writer) else got.writeDisplay(&out.writer)) catch return ev.oom();
+    (if (how == .canonical) v.writeCanonical(&out.writer) else v.writeDisplay(&out.writer)) catch return ev.oom();
     return .{ .string = out.written() };
+}
+
+/// `same(attr, value, attr2, value2)`: whether the two values, coerced in the package, are equal; equal values must hash alike.
+fn sameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    try args.count(ev, "same", 4, 4);
+    const f = fixtureOf(self);
+    const x = try coerceIn(ev, f, .{ .positional = args.positional[0..2] }, .display);
+    const y = try coerceIn(ev, f, .{ .positional = args.positional[2..4] }, .display);
+    const equal = x.eql(y);
+    if (equal and x.hash() != y.hash()) return ev.fail("same: equal values hash apart", &.{});
+    return .{ .bool = equal };
+}
+
+fn unimplementedFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const v = try coerceIn(ev, fixtureOf(self), args, .display);
+    return if (v.unimplemented()) |why| .{ .string = why } else .none;
+}
+
+/// `plugins(attr)`: the plugin kinds the `attrs.dep` attribute `attr` records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a
+/// list of `(file, name)` in the order given.
+fn pluginsFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    try args.count(ev, "plugins", 1, 1);
+    const attr = try attrOf(ev, args.positional[0]);
+    if (attr.ty.* != .dep) return ev.fail("kit: not an attrs.dep attribute", &.{});
+    const d = attr.ty.dep;
+    const both = try ev.arena.alloc(Value, 2);
+    for (both, [_][]const attrs.types.PluginKind{ d.pulls_plugins, d.pulls_and_pushes_plugins }) |*slot, kinds| {
+        const l = try eval.ops.newList(ev, kinds.len);
+        for (kinds) |k| {
+            const pair = try ev.arena.alloc(Value, 2);
+            pair[0] = .{ .string = k.file };
+            pair[1] = .{ .string = k.name };
+            l.items.appendAssumeCapacity(.{ .tuple = pair });
+        }
+        slot.* = .{ .list = l };
+    }
+    return .{ .tuple = both };
+}
+
+/// `records()`: the calls of the package's tree, in order.
+fn recordsFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    try args.count(ev, "records", 0, 0);
+    const f = fixtureOf(self);
+    const l = try eval.ops.newList(ev, f.recording.records.items.len);
+    for (f.recording.records.items) |r| {
+        const failed = switch (r.seen) {
+            .failed => |c| try std.mem.concat(ev.arena, u8, &.{ " failed ", @tagName(c) }),
+            else => "",
+        };
+        l.items.appendAssumeCapacity(.{ .string = try std.mem.concat(ev.arena, u8, &.{ @tagName(r.op), " ", r.path, failed }) });
+    }
+    return .{ .list = l };
 }
 
 /// How one evaluation ended: its error (null when it evaluated), the failure's message, and whether an allocation was refused.
@@ -118,9 +334,11 @@ pub const Ran = struct {
     induced: bool,
 };
 
-/// Evaluates `src` (the file `main.bzl`) once, with `fail_after` allocations made before one is refused (null: none is).
-pub fn runOnce(a: Allocator, src: []const u8, fail_after: ?usize) !Ran {
-    const p = try eval.builtins.merge(a, eval.builtins.universe, extra);
+/// Evaluates `src` (the file `root//defs.bzl`) once, with `fail_after` allocations made before one is refused (null: none is), with the
+/// fixture's tree wrapped by `wrap` when it is not null.
+pub fn runWith(a: Allocator, src: []const u8, fail_after: ?usize, wrap: ?*const fn (Allocator, tree.Tree) Allocator.Error!tree.Tree) !Ran {
+    const f = try Fixture.init(a, wrap);
+    const p = try eval.builtins.merge(a, eval.builtins.universe, try extra(a, f));
     var out: Writer.Allocating = .init(a);
     var session: eval.module.Session = undefined;
     session.init(t.allocator, .{ .kinds = .all(.{ .dialect = syntax.dialect.Dialect.bzl, .predeclared = p }), .out = &out.writer });
@@ -129,13 +347,18 @@ pub fn runOnce(a: Allocator, src: []const u8, fail_after: ?usize) !Ran {
     var rendered: Writer.Allocating = .init(a);
     var err: ?Error = null;
     var message: []const u8 = "";
-    if (session.run(.{ .path = "main.bzl", .text = src })) |_| {} else |e| {
+    if (session.run(.{ .path = "main.bzl", .text = src, .at = .{ .cell = "root", .path = "defs.bzl" } })) |_| {} else |e| {
         err = e;
         try session.render(&rendered.writer, e);
         if (e == error.Starlark) message = try a.dupe(u8, session.failure().message);
     }
     betweenRuns();
     return .{ .err = err, .message = message, .rendered = rendered.written(), .out = out.written(), .induced = session.budget.exhausted };
+}
+
+/// `runWith` of the memory tree itself.
+pub fn runOnce(a: Allocator, src: []const u8, fail_after: ?usize) !Ran {
+    return runWith(a, src, fail_after, null);
 }
 
 /// The coverage runner's step between evaluations, and between the coercions of `each_refused` (rules/coverage/tools/zig_cov_runner.zig, `saturateCounters`); nothing under zig's
@@ -148,10 +371,14 @@ fn betweenRuns() void {
 /// Evaluates `src`, then again with its first allocation refused, its second, and on until a run makes all of them: each such run stops
 /// with out of memory, or ends as the first did.
 pub fn run(a: Allocator, src: []const u8) !Ran {
-    const full = try runOnce(a, src, null);
+    return sweep(a, src, null);
+}
+
+fn sweep(a: Allocator, src: []const u8, wrap: ?*const fn (Allocator, tree.Tree) Allocator.Error!tree.Tree) !Ran {
+    const full = try runWith(a, src, null, wrap);
     var k: usize = 0;
     while (true) : (k += 1) {
-        const r = try runOnce(a, src, k);
+        const r = try runWith(a, src, k, wrap);
         if (r.induced and r.err != null and r.err.? == error.OutOfMemory) {
             try t.expectEqualStrings("error: out of memory\n", r.rendered);
             continue;
@@ -166,9 +393,14 @@ pub fn run(a: Allocator, src: []const u8) !Ran {
 
 /// `src` evaluates with no error.
 pub fn expectRuns(src: []const u8) !void {
+    return expectRunsIn(src, null);
+}
+
+/// `src` evaluates with no error, the fixture's tree wrapped by `wrap`.
+pub fn expectRunsIn(src: []const u8, wrap: ?*const fn (Allocator, tree.Tree) Allocator.Error!tree.Tree) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const r = try run(arena.allocator(), src);
+    const r = try sweep(arena.allocator(), src, wrap);
     if (r.err != null) {
         std.debug.print("the program failed:\n{s}", .{r.rendered});
         return error.TestUnexpectedResult;

@@ -17,6 +17,9 @@
 //!
 //! `coerceAttribute` is Buck2's `Attribute::coerce`, the coercion of a target's value for one attribute: `None` takes the default, an
 //! attribute with no default needs a value, and an `attrs.default_only` attribute takes none.
+//!
+//! The dependency kinds (`dep`, `transition_dep`, `source`, `label`, `arg`, `query`, `plugin_dep`) are coerced by deps.zig, with the
+//! context's `labels`: where the value is read (its cell, and for a build file its package and the tree of the package's files).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -29,6 +32,7 @@ const AttrType = types.AttrType;
 const Attr = types.Attr;
 const node_value = @import("node_value.zig");
 const NodeValue = node_value.NodeValue;
+const deps = @import("deps.zig");
 
 /// `Coerce`: the value was refused, and the context's `failure` says why. The others are the interpreter's: a limit, or no memory.
 pub const Error = error{Coerce} || eval.interp.Error;
@@ -44,10 +48,12 @@ pub const Failure = struct {
     }
 };
 
-/// A coercion: the evaluation whose values it reads, the arena the node values are made in, and the failure of the last refusal.
+/// A coercion: the evaluation whose values it reads, the arena the node values are made in, where a label is read (null: nowhere, and a
+/// value of a dependency kind is refused), and the failure of the last refusal.
 pub const Ctx = struct {
     ev: *Eval,
     arena: Allocator,
+    labels: ?*deps.Labels = null,
     failure: Failure = .{},
 
     /// Starts the failure with its root message (`fmt` with `args`, as `Eval.fail` takes them).
@@ -137,6 +143,13 @@ fn coerceItem(ctx: *Ctx, ty: *const AttrType, v: Value) Error!NodeValue {
             return ctx.fail("enum called with `{}`, only allowed: {}", &.{ .{ .s = lower }, .{ .s = allowed.written() } });
         },
         .one_of => |alternatives| oneOf(ctx, alternatives, v),
+        .dep => |d| deps.dep(ctx, d, v),
+        .transition_dep => |d| deps.transitionDep(ctx, d, v),
+        .source => |s| deps.source(ctx, s.allow_directory, v),
+        .label => .{ .label = try deps.labelValue(ctx, try deps.str(ctx, v)) },
+        .plugin_dep => .{ .plugin_dep = try deps.targetLabel(ctx, try deps.str(ctx, v)) },
+        .arg => .{ .arg = try ctx.arena.dupe(u8, try deps.str(ctx, v)) },
+        .query => .{ .query = try ctx.arena.dupe(u8, try deps.str(ctx, v)) },
     };
 }
 
@@ -212,7 +225,7 @@ fn toInt(ctx: *Ctx, v: Value) Error!?i64 {
 }
 
 /// starlark-rust's refusal of a value that is not a `want` (`unpack_value_err`): `Expected `<want>`, but got `<type> (repr: <repr>)``.
-fn expected(ctx: *Ctx, want: []const u8, v: Value) Error {
+pub fn expected(ctx: *Ctx, want: []const u8, v: Value) Error {
     return ctx.fail("Expected `{}`, but got `{}`", &.{ .{ .s = want }, .{ .s = try typeError(ctx.ev, ctx.arena, v) } });
 }
 

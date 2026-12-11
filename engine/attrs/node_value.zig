@@ -13,10 +13,20 @@
 //!
 //! The kinds `select`, `concat`, `select_fail` and `select_incompatible` are the slot of a `select()` (Buck2's `Selector`, `Concat`,
 //! `SelectFail` and `SelectIncompatible`): the coercion of this module never makes one; the coercion of `select()` fills them.
+//!
+//! The kinds of the dependency attributes (deps.zig makes them) display as Buck2 does: a label in double quotes (`"root//foo:bar[sub]"`),
+//! a source file as its package and path (`"root//foo/a.c"`, and `"root///a.c"` in the root package, as Buck2 writes it), an arg or a
+//! query as its text in double quotes, and a transition dependency as its label with no quotes. The canonical text names the kind, so a
+//! dependency is never equal to a label of the same text: `dep("root//foo:bar")`, `exec_dep(...)` and `toolchain_dep(...)` with
+//! `providers = [...]` when it requires any, `transition_dep(<label>, <transition label or None>, providers = [...])`, `label(...)`,
+//! `source_label(...)`, `source(<package>, <path>)`, `source_dir(<package>, <path>, [<file>, ...])`, `arg(...)`, `query(...)` and
+//! `plugin_dep(...)`. `unimplemented` names the kinds a later part of the engine reads that it cannot read yet.
 
 const std = @import("std");
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
+const labels = @import("labels");
+const types = @import("types.zig");
 
 pub const NodeValue = union(enum) {
     none,
@@ -38,6 +48,42 @@ pub const NodeValue = union(enum) {
     select_fail: []const u8,
     /// The message of a `select_incompatible(...)` branch.
     select_incompatible: []const u8,
+    /// A value of `attrs.dep`, `attrs.exec_dep` or `attrs.toolchain_dep`.
+    dep: *const Dep,
+    /// A value of `attrs.transition_dep`.
+    transition_dep: *const TransitionDep,
+    /// A value of `attrs.label`.
+    label: *const LabelValue,
+    /// A value of `attrs.source` that is the label of a target.
+    source_label: *const LabelValue,
+    /// A value of `attrs.source` that is a file or a directory of the package.
+    source_file: *const SourceFile,
+    /// A value of `attrs.arg`, as written.
+    arg: []const u8,
+    /// A value of `attrs.query`, as written.
+    query: []const u8,
+    /// A value of `attrs.plugin_dep`: the label of a target, with no sub-target.
+    plugin_dep: *const LabelValue,
+
+    /// Why a later part of the engine cannot read `v` yet, or null when it can: a value of `attrs.query` or `attrs.plugin_dep`, at any
+    /// depth, is recorded but not implemented in this task.
+    pub fn unimplemented(v: NodeValue) ?[]const u8 {
+        return switch (v) {
+            .query => "`attrs.query` is not implemented in this task: its value is recorded, and analysis cannot use it",
+            .plugin_dep => "`attrs.plugin_dep` is not implemented in this task: its value is recorded, and analysis cannot use it",
+            .list, .tuple, .concat => |xs| for (xs) |x| {
+                if (x.unimplemented()) |why| break why;
+            } else null,
+            .dict => |es| for (es) |e| {
+                if (e.key.unimplemented() orelse e.value.unimplemented()) |why| break why;
+            } else null,
+            .one_of => |o| o.value.unimplemented(),
+            .select => |s| for (s.branches) |b| {
+                if (b.value.unimplemented()) |why| break why;
+            } else if (s.default) |d| d.unimplemented() else null,
+            else => null,
+        };
+    }
 
     pub fn eql(a: NodeValue, b: NodeValue) bool {
         if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
@@ -57,6 +103,15 @@ pub const NodeValue = union(enum) {
             } else true,
             .one_of => |x| x.index == b.one_of.index and x.value.eql(b.one_of.value.*),
             .select => |x| x.eql(b.select.*),
+            .dep => |x| x.kind == b.dep.kind and x.target.eql(b.dep.target) and providersEql(x.providers, b.dep.providers),
+            .transition_dep => |x| x.target.eql(b.transition_dep.target) and optionalLabelEql(x.transition, b.transition_dep.transition) and
+                providersEql(x.providers, b.transition_dep.providers),
+            .label => |x| x.eql(b.label.*),
+            .source_label => |x| x.eql(b.source_label.*),
+            .plugin_dep => |x| x.eql(b.plugin_dep.*),
+            .source_file => |x| x.eql(b.source_file.*),
+            .arg => |x| std.mem.eql(u8, x, b.arg),
+            .query => |x| std.mem.eql(u8, x, b.query),
         };
     }
 
@@ -73,7 +128,31 @@ pub const NodeValue = union(enum) {
             .none => {},
             .bool => |x| h.update(&.{@intFromBool(x)}),
             .int => |x| h.update(std.mem.asBytes(&x)),
-            .string, .enum_variant, .select_fail, .select_incompatible => |s| feedBytes(h, s),
+            .string, .enum_variant, .select_fail, .select_incompatible, .arg, .query => |s| feedBytes(h, s),
+            .dep => |d| {
+                h.update(&.{@intFromEnum(d.kind)});
+                feedBytes(h, d.target.text);
+                feedProviders(h, d.providers);
+            },
+            .transition_dep => |d| {
+                feedBytes(h, d.target.text);
+                if (d.transition) |tr| {
+                    h.update(&.{1});
+                    feedBytes(h, tr.text);
+                } else h.update(&.{0});
+                feedProviders(h, d.providers);
+            },
+            .label, .source_label, .plugin_dep => |l| feedBytes(h, l.text),
+            .source_file => |s| {
+                feedBytes(h, s.package.cell);
+                feedBytes(h, s.package.path);
+                feedBytes(h, s.path);
+                if (s.files) |fs| {
+                    h.update(&.{1});
+                    feedLen(h, fs.len);
+                    for (fs) |f| feedBytes(h, f);
+                } else h.update(&.{0});
+            },
             .list, .tuple, .concat => |xs| feedSlice(h, xs),
             .dict => |es| {
                 feedLen(h, es.len);
@@ -174,9 +253,140 @@ pub const NodeValue = union(enum) {
                 try writeString(w, s, form);
                 try w.writeByte(')');
             },
+            .dep => |d| if (form == .canonical) {
+                try w.print("{s}(", .{d.kind.word()});
+                try writeString(w, d.target.text, form);
+                try writeProviders(w, d.providers);
+                try w.writeByte(')');
+            } else try writeString(w, d.target.text, form),
+            .transition_dep => |d| if (form == .canonical) {
+                try w.writeAll("transition_dep(");
+                try writeString(w, d.target.text, form);
+                try w.writeAll(", ");
+                if (d.transition) |tr| try writeString(w, tr.text, form) else try w.writeAll("None");
+                try writeProviders(w, d.providers);
+                try w.writeByte(')');
+            } else try w.writeAll(d.target.text),
+            .label => |l| try writeKindLabel(w, "label", l.text, form),
+            .source_label => |l| try writeKindLabel(w, "source_label", l.text, form),
+            .plugin_dep => |l| try writeKindLabel(w, "plugin_dep", l.text, form),
+            .source_file => |s| if (form == .canonical) {
+                try w.writeAll(if (s.files == null) "source(" else "source_dir(");
+                try writeString(w, s.package.cell, form);
+                try w.writeAll(", ");
+                try writeString(w, s.package.path, form);
+                try w.writeAll(", ");
+                try writeString(w, s.path, form);
+                if (s.files) |fs| {
+                    try w.writeAll(", [");
+                    for (fs, 0..) |f, i| {
+                        if (i != 0) try w.writeAll(", ");
+                        try writeString(w, f, form);
+                    }
+                    try w.writeByte(']');
+                }
+                try w.writeByte(')');
+            } else try w.print("\"{s}//{s}/{s}\"", .{ s.package.cell, s.package.path, s.path }),
+            .arg => |s| if (form == .canonical) {
+                try w.writeAll("arg(");
+                try writeString(w, s, form);
+                try w.writeByte(')');
+            } else try writeString(w, s, form),
+            .query => |s| if (form == .canonical) {
+                try w.writeAll("query(");
+                try writeString(w, s, form);
+                try w.writeByte(')');
+            } else try writeString(w, s, form),
         }
     }
 };
+
+/// A label in a value: the label, and its text (`labels.Label.text`), which equality, the hash and both texts read.
+pub const LabelValue = struct {
+    label: labels.Label,
+    text: []const u8,
+
+    pub fn eql(a: LabelValue, b: LabelValue) bool {
+        return std.mem.eql(u8, a.text, b.text);
+    }
+};
+
+/// A value of `attrs.dep`, `attrs.exec_dep` or `attrs.toolchain_dep`: the label, the kind of the attribute, and the providers it
+/// requires, so the value alone says how the dependency is configured and what it must give.
+pub const Dep = struct {
+    target: LabelValue,
+    kind: types.DepKind,
+    providers: []const types.ProviderId = &.{},
+};
+
+/// A value of `attrs.transition_dep`: the label, the transition the value names (`(dep, transition)`, when the attribute names none),
+/// and the providers it requires.
+pub const TransitionDep = struct {
+    target: LabelValue,
+    transition: ?LabelValue = null,
+    providers: []const types.ProviderId = &.{},
+};
+
+/// A file or a directory of a package, a value of `attrs.source`: its package (`cell//path`), its path below the package (empty for the
+/// package's own directory), and for a directory the files below it, their paths below the package, in the order of a walk by name.
+pub const SourceFile = struct {
+    package: labels.CellPath,
+    path: []const u8,
+    /// null: a file.
+    files: ?[]const []const u8 = null,
+
+    fn eql(a: SourceFile, b: SourceFile) bool {
+        if (!a.package.eql(b.package) or !std.mem.eql(u8, a.path, b.path)) return false;
+        const x = a.files orelse return b.files == null;
+        const y = b.files orelse return false;
+        if (x.len != y.len) return false;
+        for (x, y) |p, q| if (!std.mem.eql(u8, p, q)) return false;
+        return true;
+    }
+};
+
+fn providersEql(a: []const types.ProviderId, b: []const types.ProviderId) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |p, q| if (!p.eql(q)) return false;
+    return true;
+}
+
+fn optionalLabelEql(a: ?LabelValue, b: ?LabelValue) bool {
+    const x = a orelse return b == null;
+    const y = b orelse return false;
+    return x.eql(y);
+}
+
+fn feedProviders(h: *std.hash.Wyhash, ps: []const types.ProviderId) void {
+    feedLen(h, ps.len);
+    for (ps) |p| {
+        feedBytes(h, p.name);
+        feedBytes(h, p.file);
+    }
+}
+
+/// `<word>(<label>)` in the canonical form, the label in double quotes in the display.
+fn writeKindLabel(w: *Writer, word: []const u8, text: []const u8, form: NodeValue.Form) Writer.Error!void {
+    if (form == .display) return writeString(w, text, form);
+    try w.print("{s}(", .{word});
+    try writeString(w, text, form);
+    try w.writeByte(')');
+}
+
+/// `, providers = [("<file>", "<name>"), ...]` when there are any.
+fn writeProviders(w: *Writer, ps: []const types.ProviderId) Writer.Error!void {
+    if (ps.len == 0) return;
+    try w.writeAll(", providers = [");
+    for (ps, 0..) |p, i| {
+        if (i != 0) try w.writeAll(", ");
+        try w.writeByte('(');
+        try eval.value.writeQuoted(w, p.file);
+        try w.writeAll(", ");
+        try eval.value.writeQuoted(w, p.name);
+        try w.writeByte(')');
+    }
+    try w.writeByte(']');
+}
 
 /// An entry of a dict value.
 pub const Entry = struct { key: NodeValue, value: NodeValue };

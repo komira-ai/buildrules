@@ -1,5 +1,5 @@
-//! The attribute types of the value kinds and the attribute objects the `attrs.*` constructors make (namespace.zig), as Buck2 has them
-//! (`AttrType` and `Attribute` in app/buck2_node/src/attrs, at the commit attrs.zig names).
+//! The attribute types of the value kinds and the dependency kinds, and the attribute objects the `attrs.*` constructors make
+//! (namespace.zig), as Buck2 has them (`AttrType` and `Attribute` in app/buck2_node/src/attrs, at the commit attrs.zig names).
 //!
 //! An `Attr` is a value of the interpreter (`toValue`): a host value (starlark_eval's `value.Host`) whose type is `Attr`, equal only to
 //! itself and not hashable, as Buck2's `StarlarkAttribute` is. Its `repr` is Buck2's display of the attribute: the constructor and its
@@ -12,13 +12,48 @@
 //! The text of a constructor that has no single name of its own is the text of what it makes: `attrs.regex` is `attrs.string`, `attrs.set`
 //! is `attrs.list`, `attrs.named_set` is a `one_of` of a dict and a list, `attrs.versioned` a list of tuples, and `attrs.default_only(x)`
 //! is `x` with its default.
+//!
+//! The types of the dependency kinds show no argument, as Buck2's do: `attrs.dep()` for `attrs.dep`, `attrs.exec_dep` and
+//! `attrs.toolchain_dep` alike (the kind is kept in the type and in each value, never shown), `attrs.transition_dep()`, `attrs.source()`,
+//! `attrs.label()`, `attrs.arg()`, `attrs.query()` and `attrs.plugin_dep()`, each with `default=` when there is one.
 
 const std = @import("std");
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
+const labels = @import("labels");
 const Value = eval.value.Value;
 const node_value = @import("node_value.zig");
 const NodeValue = node_value.NodeValue;
+
+/// A provider, as the host names it: its name and the file that defines it (`cell//path.bzl`), empty for one built into the engine. Two
+/// providers are the same provider when both are equal.
+pub const ProviderId = struct {
+    name: []const u8,
+    file: []const u8 = "",
+
+    pub fn eql(a: ProviderId, b: ProviderId) bool {
+        return std.mem.eql(u8, a.name, b.name) and std.mem.eql(u8, a.file, b.file);
+    }
+};
+
+/// A plugin kind, as the host names it: its name and the file that defines it.
+pub const PluginKind = struct {
+    name: []const u8,
+    file: []const u8 = "",
+};
+
+/// Which configuration a dependency is built in: the target's own (`attrs.dep`), the execution platform's (`attrs.exec_dep`), or the
+/// toolchain's (`attrs.toolchain_dep`). Buck2's `DepAttrTransition`.
+pub const DepKind = enum {
+    dep,
+    exec_dep,
+    toolchain_dep,
+
+    /// The constructor that makes it, which is also the word of a value's canonical text.
+    pub fn word(k: DepKind) []const u8 {
+        return @tagName(k);
+    }
+};
 
 pub const AttrType = union(enum) {
     any,
@@ -34,8 +69,40 @@ pub const AttrType = union(enum) {
     option: *const AttrType,
     /// The variants, lowercase and distinct, in the order they were given.
     enumeration: []const []const u8,
+    /// `attrs.dep`, `attrs.exec_dep` and `attrs.toolchain_dep`: a label; the providers the dependency must give are kept in the type and in each value.
+    dep: Dep,
+    /// `attrs.transition_dep`: a label, built in the configuration of a transition (recorded here; the transition is applied later).
+    transition_dep: TransitionDep,
+    /// `attrs.source`: a file of the package (a directory too when `allow_directory`), or a label of a target that makes one.
+    source: Source,
+    /// `attrs.label`: a label, which is not a dependency.
+    label,
+    /// `attrs.arg`: a string kept as written, its `$(...)` macros unexpanded.
+    arg,
+    /// `attrs.query`: a query kept as written.
+    query,
+    /// `attrs.plugin_dep`: the label of a target (no sub-target), a plugin of the kind.
+    plugin_dep: PluginKind,
 
     pub const Dict = struct { key: *const AttrType, value: *const AttrType, sorted: bool };
+
+    pub const Dep = struct {
+        kind: DepKind,
+        /// The providers the dependency must give, in the order they were named.
+        providers: []const ProviderId = &.{},
+        /// The plugin kinds the dependency's plugins are pulled for (`pulls_plugins`), and pulled and pushed for
+        /// (`pulls_and_pushes_plugins`): recorded, not used yet.
+        pulls_plugins: []const PluginKind = &.{},
+        pulls_and_pushes_plugins: []const PluginKind = &.{},
+    };
+
+    pub const TransitionDep = struct {
+        providers: []const ProviderId = &.{},
+        /// The label of the transition `cfg` names; null when each value names its own, as `(dep, transition)`.
+        cfg: ?labels.Label = null,
+    };
+
+    pub const Source = struct { allow_directory: bool };
 
     /// The type's text with no default (Buck2's `Display for AttrType`).
     pub fn format(t: AttrType, w: *Writer) Writer.Error!void {
@@ -79,6 +146,13 @@ pub const AttrType = union(enum) {
                 try w.writeByte(']');
                 try writeDefaultArg(w, default);
             },
+            .dep => try simple(w, "dep", default),
+            .transition_dep => try simple(w, "transition_dep", default),
+            .source => try simple(w, "source", default),
+            .label => try simple(w, "label", default),
+            .arg => try simple(w, "arg", default),
+            .query => try simple(w, "query", default),
+            .plugin_dep => try simple(w, "plugin_dep", default),
         }
     }
 };

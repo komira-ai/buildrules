@@ -1,11 +1,14 @@
-//! The `attrs` module of the build engine (engine/README.md): the `attrs.*` constructors of the attributes of the value kinds, and the
-//! coercion of a literal value to an attribute's type, as Buck2 has them at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5
-//! (app/buck2_interpreter_for_build/src/attrs and app/buck2_node/src/attrs), with Buck2's texts.
+//! The `attrs` module of the build engine (engine/README.md): the `attrs.*` constructors of the attributes of the value kinds and the
+//! dependency kinds, and the coercion of a literal value to an attribute's type, as Buck2 has them at facebook/buck2 commit
+//! 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_interpreter_for_build/src/attrs and app/buck2_node/src/attrs), with Buck2's texts.
 //!
 //! - types.zig: the attribute types (`AttrType`) and the attributes (`Attr`), values of the interpreter whose `repr` is Buck2's.
 //! - namespace.zig: the `attrs` namespace a `.bzl` file sees (`predeclared`), and its constructors.
 //! - coerce.zig: `coerce`, a Starlark value to a node value of a type, and `coerceAttribute`, a target's value for one attribute; a
 //!   refusal as the chain of Buck2's messages.
+//! - deps.zig: the coercion of the dependency kinds (`dep`, `exec_dep`, `toolchain_dep`, `transition_dep`, `source`, `label`, `arg`,
+//!   `query`, `plugin_dep`): a label parsed by engine/labels where the value is read (`Labels`), a source checked against the package's
+//!   tree (`Package`), each path the check reads read once and through that tree.
 //! - node_value.zig: the node value (`NodeValue`): a coerced value that never changes, its equality and hash, Buck2's text of it and its
 //!   canonical text.
 
@@ -13,10 +16,14 @@ pub const types = @import("types.zig");
 pub const namespace = @import("namespace.zig");
 pub const coerce = @import("coerce.zig");
 pub const node_value = @import("node_value.zig");
+pub const deps = @import("deps.zig");
 
 pub const AttrType = types.AttrType;
 pub const Attr = types.Attr;
 pub const NodeValue = node_value.NodeValue;
+pub const Labels = deps.Labels;
+pub const Package = deps.Package;
+pub const Env = namespace.Env;
 
 const eval = @import("starlark_eval");
 

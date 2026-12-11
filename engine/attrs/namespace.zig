@@ -1,21 +1,31 @@
-//! The `attrs` namespace of a `.bzl` file: the constructors of the attributes of the value kinds, each taking Buck2's parameters
+//! The `attrs` namespace of a `.bzl` file: the constructors of the attributes of the value kinds and the dependency kinds, each taking
+//! Buck2's parameters
 //! (`attr_module` in app/buck2_interpreter_for_build/src/attrs/attrs_global.rs, at the commit attrs.zig names):
 //!
 //! | constructor | parameters | makes |
 //! |---|---|---|
 //! | `any` | `*, doc="", default` | `attrs.any()` |
+//! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string kept as written (`json` and `anon_target_compatible` are checked and not used) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
 //! | `default_only` | `inner, /, *, doc=""` | `inner` with its default, which a target may not set |
+//! | `dep` | `*, providers=[], pulls_plugins=[], pulls_and_pushes_plugins=[], default, doc=""` | `attrs.dep()`: a label, built in the target's configuration |
 //! | `dict` | `key, value, *, sorted=False, default, doc=""` | `attrs.dict(key, value, sorted=...)` |
 //! | `enum` | `variants, /, *, default, doc=""` | `attrs.enum([...])`: the variants a list or tuple of distinct lowercase strings |
+//! | `exec_dep` | `*, providers=[], default, doc=""` | `attrs.dep()`: a label, built for the execution platform |
 //! | `int` | `*, default, doc=""` | `attrs.int()` |
+//! | `label` | `*, default, doc=""` | `attrs.label()`: a label that is not a dependency |
 //! | `list` | `inner, /, *, default, doc=""` | `attrs.list(inner)` |
 //! | `named_set` | `value_type, /, *, sorted=False, default, doc=""` | `attrs.one_of(attrs.dict(attrs.string(), value_type, sorted=...), attrs.list(value_type))` |
 //! | `one_of` | `*args, default, doc=""` | `attrs.one_of(args...)` |
 //! | `option` | `inner, /, *, default, doc=""` | `attrs.option(inner)`; its default must be `None` |
+//! | `plugin_dep` | `*, kind, default, doc=""` | `attrs.plugin_dep()`: the label of a target, a plugin of the kind |
+//! | `query` | `*, doc=""` | `attrs.query()`: a query kept as written |
 //! | `regex` | `*, default, doc=""` | `attrs.string()` |
 //! | `set` | `value_type, /, *, sorted=False, default, doc=""` | `attrs.list(value_type)` (`sorted` is checked and not used) |
+//! | `source` | `*, allow_directory=False, default, doc=""` | `attrs.source()`: a file of the package, or a label |
 //! | `string` | `*, default, validate, doc=""` | `attrs.string()` (`validate` is not used) |
+//! | `toolchain_dep` | `*, providers=[], default, doc=""` | `attrs.dep()`: a label, built in the toolchain's configuration |
+//! | `transition_dep` | `*, providers=[], cfg, default, doc=""` | `attrs.transition_dep()`: a label, or a pair `(dep, transition)` when `cfg` is not given |
 //! | `tuple` | `*args, default, doc=""` | `attrs.tuple(args...)` |
 //! | `versioned` | `value_type, *, doc=""` | `attrs.list(attrs.tuple(attrs.dict(attrs.string(), attrs.string(), sorted=False), value_type))`, default `[]` |
 //!
@@ -25,12 +35,20 @@
 //! the evaluator's (starlark_eval's args.zig), the function named `attrs.<name>`. An `attrs.default_only` attribute inside another is
 //! refused.
 //!
-//! The constructors of the other kinds of Buck2's namespace are not here: `arg`, `configuration_label`, `configured_dep`, `dep`,
-//! `exec_dep`, `label`, `query`, `source`, `split_transition_dep`, `toolchain_dep`, `transition_dep` and `plugin_dep`.
+//! Every constructor is bound to the host's environment (`Env`), its receiver: a default, a dependency inside a container's default
+//! too, is read in the cell of the `.bzl` file that makes the attribute (deps.zig), and `providers`, `pulls_plugins`,
+//! `pulls_and_pushes_plugins` and `kind` name what the host says are providers and plugin kinds. A value in `providers` that is not a provider is refused with
+//! ``Type of parameter `providers` doesn't match``. `transition_dep`'s `cfg` is the label of a transition (read as a default is); its
+//! default is read in the file's cell too, but its refusal has no `Error coercing attribute default` context, as in Buck2, and a `cfg` that is not a string is refused (a transition object is a
+//! later part of the engine). `plugins.All` is not read yet: `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds.
+//!
+//! Buck2's `configuration_label`, `configured_dep` and `split_transition_dep` are not here.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
+const labels = @import("labels");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Builtin = eval.value.Builtin;
@@ -42,56 +60,85 @@ const AttrType = types.AttrType;
 const Attr = types.Attr;
 const attrs = @import("attrs.zig");
 const coerce = @import("coerce.zig");
+const deps = @import("deps.zig");
 const NodeValue = @import("node_value.zig").NodeValue;
 
-/// The constructors, sorted by name.
-pub const names = [_][]const u8{
-    "any",
-    "bool",
-    "default_only",
-    "dict",
-    "enum",
-    "int",
-    "list",
-    "named_set",
-    "one_of",
-    "option",
-    "regex",
-    "set",
-    "string",
-    "tuple",
-    "versioned",
+/// What the constructors of the dependency kinds read from the host: the cell resolver (an attribute's default is read in the cell of
+/// the `.bzl` file that makes it, as Buck2's `RequireAbsolute`), and which values are providers and plugin kinds (the values the rules of
+/// the host make: `attrs.dep(providers = [RunInfo])` names the provider `RunInfo` is).
+pub const Env = struct {
+    resolver: *const labels.Resolver,
+    /// The provider `v` is, or null when it is not one.
+    provider: *const fn (v: Value) ?types.ProviderId,
+    /// The plugin kind `v` is, or null when it is not one.
+    plugin_kind: *const fn (v: Value) ?types.PluginKind,
 };
 
-const constructors = [names.len]Builtin{
+/// The type of the environment as a value: the receiver of the constructors, so `repr(attrs.dep)` is
+/// `<built-in method dep of attrs value>`.
+const env_kind: eval.value.HostKind = .{ .name = "attrs", .repr = writeEnv };
+
+fn writeEnv(_: *const anyopaque, w: *Writer) Writer.Error!void {
+    return w.writeAll("attrs");
+}
+
+
+/// The constructors, sorted by name.
+const constructors = [_]Builtin{
     .{ .name = "any", .call = anyFn },
+    .{ .name = "arg", .call = argFn },
     .{ .name = "bool", .call = boolFn },
     .{ .name = "default_only", .call = defaultOnlyFn },
+    .{ .name = "dep", .call = depFn },
     .{ .name = "dict", .call = dictFn },
     .{ .name = "enum", .call = enumFn },
+    .{ .name = "exec_dep", .call = execDepFn },
     .{ .name = "int", .call = intFn },
+    .{ .name = "label", .call = labelFn },
     .{ .name = "list", .call = listFn },
     .{ .name = "named_set", .call = namedSetFn },
     .{ .name = "one_of", .call = oneOfFn },
     .{ .name = "option", .call = optionFn },
+    .{ .name = "plugin_dep", .call = pluginDepFn },
+    .{ .name = "query", .call = queryFn },
     .{ .name = "regex", .call = regexFn },
     .{ .name = "set", .call = setFn },
+    .{ .name = "source", .call = sourceFn },
     .{ .name = "string", .call = stringFn },
+    .{ .name = "toolchain_dep", .call = toolchainDepFn },
+    .{ .name = "transition_dep", .call = transitionDepFn },
     .{ .name = "tuple", .call = tupleFn },
     .{ .name = "versioned", .call = versionedFn },
 };
 
-const values = blk: {
-    var vs: [names.len]Value = undefined;
-    for (&vs, &constructors) |*v, *c| v.* = .{ .builtin = c };
-    break :blk vs;
+/// The names of the constructors, sorted.
+pub const names = blk: {
+    var ns: [constructors.len][]const u8 = undefined;
+    for (&ns, &constructors) |*n, *c| n.* = c.name;
+    break :blk ns;
 };
 
-/// The namespace of the constructors (`type(attrs)` is `namespace`), shared by every session as the interpreter's own namespaces are.
-pub var namespace: eval.value.Struct = .{ .names = &names, .values = &values, .kind = .namespace };
+/// The names a `.bzl` file of the build engine predeclares from this module, `attrs`, its namespace (`type(attrs)` is `namespace`) made
+/// in `a` for `env`, which must outlive it: each constructor is bound to the environment, its receiver.
+pub fn predeclared(a: Allocator, env: *const Env) Allocator.Error!eval.resolve.Predeclared {
+    const receiver: Value = .{ .host = .{ .kind = &env_kind, .ptr = env } };
+    const vs = try a.alloc(Value, constructors.len);
+    for (vs, &constructors) |*v, *c| {
+        const bound = try a.create(eval.value.Bound);
+        bound.* = .{ .receiver = receiver, .method = c };
+        v.* = .{ .bound = bound };
+    }
+    const namespace = try a.create(eval.value.Struct);
+    namespace.* = .{ .names = &names, .values = vs, .kind = .namespace };
+    const values = try a.alloc(Value, 1);
+    values[0] = .{ .structure = namespace };
+    return .{ .names = &.{"attrs"}, .values = values };
+}
 
-/// The names a `.bzl` file of the build engine predeclares from this module: `attrs`.
-pub const predeclared: eval.resolve.Predeclared = .{ .names = &.{"attrs"}, .values = &.{.{ .structure = &namespace }} };
+/// The environment a constructor bound to it was called with.
+fn envOf(self: ?Value) *const Env {
+    return @ptrCast(@alignCast(self.?.host.ptr));
+}
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The constructors.
@@ -100,58 +147,58 @@ const default_param: Param = .{ .name = "default", .named_only = true };
 const doc_param: Param = .{ .name = "doc", .named_only = true };
 const sorted_param: Param = .{ .name = "sorted", .named_only = true };
 
-fn anyFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn anyFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [2]?Value = undefined;
     try eval.args.bind(ev, "attrs.any", args, &.{ doc_param, default_param }, &out);
-    return make(ev, .any, out[1], try docOf(ev, out[0]));
+    return make(ev, envOf(self), .any, out[1], try docOf(ev, out[0]));
 }
 
-fn boolFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    return simple(ev, "attrs.bool", args, .bool);
+fn boolFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return simple(ev, self, "attrs.bool", args, .bool);
 }
 
-fn intFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    return simple(ev, "attrs.int", args, .int);
+fn intFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return simple(ev, self, "attrs.int", args, .int);
 }
 
-fn regexFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    return simple(ev, "attrs.regex", args, .string);
+fn regexFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return simple(ev, self, "attrs.regex", args, .string);
 }
 
-fn stringFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn stringFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;
     try eval.args.bind(ev, "attrs.string", args, &.{ default_param, .{ .name = "validate", .named_only = true }, doc_param }, &out);
-    return make(ev, .string, out[0], try docOf(ev, out[2]));
+    return make(ev, envOf(self), .string, out[0], try docOf(ev, out[2]));
 }
 
 /// A constructor of `default` and `doc` only.
-fn simple(ev: *Eval, func: []const u8, args: Args, ty: AttrType) Error!Value {
+fn simple(ev: *Eval, self: ?Value, func: []const u8, args: Args, ty: AttrType) Error!Value {
     var out: [2]?Value = undefined;
     try eval.args.bind(ev, func, args, &.{ default_param, doc_param }, &out);
-    return make(ev, ty, out[0], try docOf(ev, out[1]));
+    return make(ev, envOf(self), ty, out[0], try docOf(ev, out[1]));
 }
 
 // The constructors below unpack every argument in the order of their parameters, as starlark-rust does before the body runs, and only
 // then check that an attribute put inside another is not an `attrs.default_only` one.
 
-fn listFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn listFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;
     try eval.args.bind(ev, "attrs.list", args, &.{ .{ .name = "inner", .required = true, .positional_only = true }, default_param, doc_param }, &out);
     const inner = try attrOf(ev, "inner", out[0].?);
     const doc = try docOf(ev, out[2]);
-    return make(ev, .{ .list = try nested(ev, inner) }, out[1], doc);
+    return make(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[1], doc);
 }
 
-fn setFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn setFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [4]?Value = undefined;
     try eval.args.bind(ev, "attrs.set", args, &.{ .{ .name = "value_type", .required = true, .positional_only = true }, sorted_param, default_param, doc_param }, &out);
     const inner = try attrOf(ev, "value_type", out[0].?);
     _ = try boolOf(ev, "sorted", out[1]);
     const doc = try docOf(ev, out[3]);
-    return make(ev, .{ .list = try nested(ev, inner) }, out[2], doc);
+    return make(ev, envOf(self), .{ .list = try nested(ev, inner) }, out[2], doc);
 }
 
-fn namedSetFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn namedSetFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [4]?Value = undefined;
     try eval.args.bind(ev, "attrs.named_set", args, &.{ .{ .name = "value_type", .required = true, .positional_only = true }, sorted_param, default_param, doc_param }, &out);
     const value_type = try attrOf(ev, "value_type", out[0].?);
@@ -161,15 +208,16 @@ fn namedSetFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     const alternatives = try ev.arena.alloc(*const AttrType, 2);
     alternatives[0] = try new(ev, .{ .dict = .{ .key = try new(ev, .string), .value = inner, .sorted = sorted } });
     alternatives[1] = try new(ev, .{ .list = inner });
-    return make(ev, .{ .one_of = alternatives }, out[2], doc);
+    return make(ev, envOf(self), .{ .one_of = alternatives }, out[2], doc);
 }
 
-fn optionFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn optionFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;
     try eval.args.bind(ev, "attrs.option", args, &.{ .{ .name = "inner", .required = true, .positional_only = true }, default_param, doc_param }, &out);
     const inner = try attrOf(ev, "inner", out[0].?);
     const doc = try docOf(ev, out[2]);
-    const attr = try build(ev, .{ .option = try nested(ev, inner) }, out[1], doc);
+    var where = bzlLabels(ev, envOf(self));
+    const attr = try build(ev, .{ .option = try nested(ev, inner) }, out[1], doc, &where);
     if (attr.default) |d| if (d != .none) {
         var shown: Writer.Allocating = .init(ev.arena);
         d.writeDisplay(&shown.writer) catch return ev.oom();
@@ -189,14 +237,14 @@ fn defaultOnlyFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     return attr.toValue();
 }
 
-fn dictFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn dictFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [5]?Value = undefined;
     try eval.args.bind(ev, "attrs.dict", args, &.{ .{ .name = "key", .required = true }, .{ .name = "value", .required = true }, sorted_param, default_param, doc_param }, &out);
     const key = try attrOf(ev, "key", out[0].?);
     const value = try attrOf(ev, "value", out[1].?);
     const sorted = try boolOf(ev, "sorted", out[2]);
     const doc = try docOf(ev, out[4]);
-    return make(ev, .{ .dict = .{ .key = try nested(ev, key), .value = try nested(ev, value), .sorted = sorted } }, out[3], doc);
+    return make(ev, envOf(self), .{ .dict = .{ .key = try nested(ev, key), .value = try nested(ev, value), .sorted = sorted } }, out[3], doc);
 }
 
 fn versionedFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
@@ -213,16 +261,16 @@ fn versionedFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
     return attr.toValue();
 }
 
-fn oneOfFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn oneOfFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [2]?Value = undefined;
     const got = try argsOf(ev, "attrs.one_of", args, &out);
-    return make(ev, .{ .one_of = got.elements }, out[0], got.doc);
+    return make(ev, envOf(self), .{ .one_of = got.elements }, out[0], got.doc);
 }
 
-fn tupleFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn tupleFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [2]?Value = undefined;
     const got = try argsOf(ev, "attrs.tuple", args, &out);
-    return make(ev, .{ .tuple = got.elements }, out[0], got.doc);
+    return make(ev, envOf(self), .{ .tuple = got.elements }, out[0], got.doc);
 }
 
 /// The attribute types of `*args` and the `doc`, with `default` in `out`: a positional argument that is not an attribute refuses the
@@ -236,7 +284,7 @@ fn argsOf(ev: *Eval, func: []const u8, args: Args, out: *[2]?Value) Error!struct
     return .{ .elements = elements, .doc = doc };
 }
 
-fn enumFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+fn enumFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;
     try eval.args.bind(ev, "attrs.enum", args, &.{ .{ .name = "variants", .required = true, .positional_only = true }, default_param, doc_param }, &out);
     const given = out[0].?;
@@ -257,23 +305,151 @@ fn enumFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
         }
         v.* = try ev.arena.dupe(u8, x.string);
     }
-    return make(ev, .{ .enumeration = variants }, out[1], doc);
+    return make(ev, envOf(self), .{ .enumeration = variants }, out[1], doc);
+}
+
+// The constructors of the dependency kinds. Each unpacks its arguments in the order of its parameters, as starlark-rust does before the
+// body runs, then reads the providers and the plugin kinds (Buck2's `dep_like_attr_handle_providers_arg`), then coerces the default.
+
+const providers_param: Param = .{ .name = "providers", .named_only = true };
+
+fn depFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [5]?Value = undefined;
+    try eval.args.bind(ev, "attrs.dep", args, &.{ providers_param, .{ .name = "pulls_plugins", .named_only = true }, .{ .name = "pulls_and_pushes_plugins", .named_only = true }, default_param, doc_param }, &out);
+    const env = envOf(self);
+    const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
+    const pulls = try pluginKinds(ev, env, "pulls_plugins", "list[PluginKind] | tuple[PluginKind, ...]", out[1]);
+    const pushes = try pluginKinds(ev, env, "pulls_and_pushes_plugins", "list[PluginKind] | tuple[PluginKind, ...] | AllPlugins", out[2]);
+    const doc = try docOf(ev, out[4]);
+    const ids = try providerIds(ev, env, providers);
+    return make(ev, env, .{ .dep = .{ .kind = .dep, .providers = ids, .pulls_plugins = pulls, .pulls_and_pushes_plugins = pushes } }, out[3], doc);
+}
+
+fn execDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return depLike(ev, self, args, "attrs.exec_dep", .exec_dep);
+}
+
+fn toolchainDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return depLike(ev, self, args, "attrs.toolchain_dep", .toolchain_dep);
+}
+
+/// `attrs.exec_dep` and `attrs.toolchain_dep`: `providers`, `default` and `doc`.
+fn depLike(ev: *Eval, self: ?Value, args: Args, func: []const u8, kind: types.DepKind) Error!Value {
+    var out: [3]?Value = undefined;
+    try eval.args.bind(ev, func, args, &.{ providers_param, default_param, doc_param }, &out);
+    const env = envOf(self);
+    const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
+    const doc = try docOf(ev, out[2]);
+    const ids = try providerIds(ev, env, providers);
+    return make(ev, env, .{ .dep = .{ .kind = kind, .providers = ids } }, out[1], doc);
+}
+
+fn transitionDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [4]?Value = undefined;
+    try eval.args.bind(ev, "attrs.transition_dep", args, &.{ providers_param, .{ .name = "cfg", .named_only = true }, default_param, doc_param }, &out);
+    const env = envOf(self);
+    const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
+    const doc = try docOf(ev, out[3]);
+    const ids = try providerIds(ev, env, providers);
+    var where = bzlLabels(ev, env);
+    var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where };
+    var cfg: ?labels.Label = null;
+    if (out[1]) |c| {
+        if (c != .string) return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
+        cfg = (deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e)).label;
+    }
+    const t = try new(ev, .{ .transition_dep = .{ .providers = ids, .cfg = cfg } });
+    var coerced: ?NodeValue = null;
+    if (out[2]) |d| coerced = coerce.coerce(&ctx, t, d) catch |e| return attrs.raise(&ctx, e);
+    const attr = try ev.arena.create(Attr);
+    attr.* = .{ .ty = t, .default = coerced, .doc = doc };
+    return attr.toValue();
+}
+
+fn pluginDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [3]?Value = undefined;
+    try eval.args.bind(ev, "attrs.plugin_dep", args, &.{ .{ .name = "kind", .required = true, .named_only = true }, default_param, doc_param }, &out);
+    const env = envOf(self);
+    const kind = env.plugin_kind(out[0].?) orelse return paramType(ev, "kind", "PluginKind", out[0].?);
+    const doc = try docOf(ev, out[2]);
+    return make(ev, env, .{ .plugin_dep = kind }, out[1], doc);
+}
+
+fn sourceFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [3]?Value = undefined;
+    try eval.args.bind(ev, "attrs.source", args, &.{ .{ .name = "allow_directory", .named_only = true }, default_param, doc_param }, &out);
+    const allow_directory = try boolOf(ev, "allow_directory", out[0]);
+    const doc = try docOf(ev, out[2]);
+    return make(ev, envOf(self), .{ .source = .{ .allow_directory = allow_directory } }, out[1], doc);
+}
+
+fn labelFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [2]?Value = undefined;
+    try eval.args.bind(ev, "attrs.label", args, &.{ default_param, doc_param }, &out);
+    return make(ev, envOf(self), .label, out[0], try docOf(ev, out[1]));
+}
+
+fn argFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [4]?Value = undefined;
+    try eval.args.bind(ev, "attrs.arg", args, &.{ .{ .name = "json", .named_only = true }, default_param, doc_param, .{ .name = "anon_target_compatible", .named_only = true } }, &out);
+    _ = try boolOf(ev, "json", out[0]);
+    const doc = try docOf(ev, out[2]);
+    _ = try boolOf(ev, "anon_target_compatible", out[3]);
+    return make(ev, envOf(self), .arg, out[1], doc);
+}
+
+fn queryFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "attrs.query", args, &.{doc_param}, &out);
+    return make(ev, envOf(self), .query, null, try docOf(ev, out[0]));
+}
+
+/// The elements of a list or tuple argument, none when it is not given; another value is refused with the type `want`.
+fn sequenceOf(ev: *Eval, param: []const u8, want: []const u8, v: ?Value) Error![]const Value {
+    const given = v orelse return &.{};
+    return switch (given) {
+        .list => |l| l.items.items,
+        .tuple => |t| t,
+        else => paramType(ev, param, want, given),
+    };
+}
+
+/// The provider each of `vs` is (Buck2 refuses one that is not with `IncorrectParameterTypeNamed`).
+fn providerIds(ev: *Eval, env: *const Env, vs: []const Value) Error![]const types.ProviderId {
+    const ids = try ev.arena.alloc(types.ProviderId, vs.len);
+    for (ids, vs) |*id, v| id.* = env.provider(v) orelse return ev.fail("Type of parameter `providers` doesn't match", &.{});
+    return ids;
+}
+
+/// The plugin kinds of a list or tuple argument: one element that is not a plugin kind refuses the whole argument, as starlark-rust's
+/// unpacking of the list does.
+fn pluginKinds(ev: *Eval, env: *const Env, param: []const u8, want: []const u8, v: ?Value) Error![]const types.PluginKind {
+    const items = try sequenceOf(ev, param, want, v);
+    const kinds = try ev.arena.alloc(types.PluginKind, items.len);
+    for (kinds, items) |*k, x| k.* = env.plugin_kind(x) orelse return paramType(ev, param, want, v.?);
+    return kinds;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Parts.
 
-/// The attribute of `ty`, its default coerced, as a value.
-fn make(ev: *Eval, ty: AttrType, default: ?Value, doc: []const u8) Error!Value {
-    return (try build(ev, ty, default, doc)).toValue();
+/// The attribute of `ty`, its default coerced where `env` says (in the cell of the file the call is in), as a value.
+fn make(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const u8) Error!Value {
+    var where = bzlLabels(ev, env);
+    return (try build(ev, ty, default, doc, &where)).toValue();
 }
 
-/// The attribute of `ty` with `default` coerced to it (Buck2's `Attribute::attr`).
-fn build(ev: *Eval, ty: AttrType, default: ?Value, doc: []const u8) Error!*const Attr {
+/// Where a `.bzl` file reads a label: in its cell, with no package.
+fn bzlLabels(ev: *Eval, env: *const Env) deps.Labels {
+    return .{ .resolver = env.resolver, .cell = ev.module.at.cell };
+}
+
+/// The attribute of `ty` with `default` coerced to it (Buck2's `Attribute::attr`), a label read where `where` says.
+fn build(ev: *Eval, ty: AttrType, default: ?Value, doc: []const u8, where: *deps.Labels) Error!*const Attr {
     const t = try new(ev, ty);
     var coerced: ?NodeValue = null;
     if (default) |d| {
-        var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena };
+        var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = where };
         coerced = coerce.coerce(&ctx, t, d) catch |e| return attrs.raise(&ctx, switch (e) {
             error.Coerce => ctx.context("Error coercing attribute default", &.{}),
             else => e,
