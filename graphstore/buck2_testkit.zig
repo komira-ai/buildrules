@@ -1,7 +1,7 @@
 //! Shared helpers of the build graph table tests: the pinned uquery inputs and Buck2's answers for them (testdata/buck2/, written for the
 //! inputs by Buck2's rules: `deps(X, 1)` is X and its `buck.deps`, `rdeps(//..., X, 1)` is X and the targets of the cell whose `buck.deps` name
-//! it, `owner(path)` every target of the cell with the path among its source files), the checkout their file digests are read from, and the
-//! producer run over them into a store.
+//! it, `owner(path)` every target of the cell with the path, or a directory above it, among its source files, and none for a directory), the
+//! checkout their file digests are read from, and the producer run over them into a store.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const os = @import("object_store.zig");

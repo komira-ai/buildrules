@@ -30,7 +30,9 @@ named `buck.*`; the producer reads these of them:
 A string is a source file of a target in package `pkg` of cell `cell` when it is `cell//pkg/relative` (`cell///relative` in the root
 package), the way Buck2 prints a source path; its path in the repository is `pkg/relative`. A label (`:` in it), a pattern (`...`), a path of
 another package or cell, and the strings of `visibility` and `within_view` are not source files. This is the same set `buck2 uquery
-'owner(path)'` reads: every attribute of the target that holds a source path.
+'owner(path)'` reads: every attribute of the target that holds a source path. A source path that is a directory stands for the files in it,
+as it does for `owner()`: a file of the checkout below it is owned by the target too, and the directory itself by no target (the `files`
+row of each, below).
 
 An attribute that holds no source path of the target changes nothing in the tables, whatever its name or type: a later Buck2 that adds
 one of its own (`buck.*`) or a rule attribute of any other kind leaves every byte as it was. A new rule attribute that does hold a source path
@@ -145,7 +147,7 @@ other end, so the scan needs no second read, and a dependency in another cell (w
 | key | `h64(path)` (8) | the path from the repository root |
 | value | `0x00` | |
 | | path (string) | |
-| | owners (list) | the label of every target with the path among its sources, sorted |
+| | owners (list) | Buck2's `owner(path)`, sorted: for a file, every target with the path or a directory above it among its sources; for a directory, none; for a path absent from the checkout, every target with the path among its sources |
 | | language (string) | the extension, by the table below; empty when the table does not have it |
 | | state (1 byte) | `0x00` a file, `0x01` a directory, `0x02` absent from the checkout |
 | | sha256 (32) | the file's SHA-256 in the checkout; 32 zero bytes for a directory or an absent path |
