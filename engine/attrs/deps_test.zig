@@ -1,7 +1,8 @@
 //! Properties of the dependency kinds beyond one case of cases.tsv (deps.zig): a relative label is the absolute one, an unknown cell is
 //! named, a missing source is refused, `exec_dep` and `dep` differ in the node, `toolchain_dep` keeps its kind, each path a source check
-//! reads is read once and through the recording tree, a tree that cannot be read is named, a value read with no labels is refused, and
-//! the kinds a later part of the engine cannot read yet say so.
+//! reads is read once and through the recording tree, a tree that cannot be read is named, a value read with no labels is refused, the
+//! kinds a later part of the engine cannot read yet say so, `attrs.dep` keeps its plugin kinds, and the namespace stops cleanly when an
+//! allocation is refused.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -218,6 +219,7 @@ test "equal dependency values hash alike, and values of different kinds or parts
         \\t = attrs.transition_dep()
         \\assert_eq(same(t, (":a", ":t"), t, ("//foo:a", "//foo:t")), True)
         \\assert_eq(same(t, (":a", ":t"), t, (":a", ":u")), False)
+        \\assert_eq(same(t, (":a", ":t"), t, (":b", ":t")), False)
         \\assert_eq(same(t, (":a", ":t"), attrs.transition_dep(cfg = "//c:t"), ":a"), False)
         \\assert_eq(same(attrs.transition_dep(cfg = "//c:t"), ":a", t, (":a", ":t")), False)
         \\assert_eq(same(attrs.transition_dep(cfg = "//c:t"), ":a", attrs.transition_dep(cfg = "//c:u"), ":a"), True)
@@ -255,4 +257,21 @@ test "the environment the constructors are bound to shows as attrs" {
     w.clearRetainingCapacity();
     try eval.value.writeRepr(&w.writer, dep, 0);
     try std.testing.expectEqualStrings("<built-in method dep of attrs value>", w.written());
+}
+
+test "the namespace made with each of its allocations refused stops with out of memory" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const f = try kit.Fixture.init(arena.allocator(), null);
+    var k: usize = 0;
+    while (true) : (k += 1) {
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = k });
+        const got = attrs.namespace.predeclared(failing.allocator(), &f.env);
+        if (!failing.has_induced_failure) {
+            _ = try got;
+            break;
+        }
+        try std.testing.expectError(error.OutOfMemory, got);
+    }
+    try std.testing.expectEqual(@as(usize, attrs.namespace.names.len + 3), k);
 }
