@@ -11,7 +11,8 @@
 //! 1. `[code] skip`: no block of the language runs; each is the row `skipped` with the reason.
 //! 2. the `runner` of the first section that lists the page;
 //! 3. `[code] runner`;
-//! 4. the rows the flags give (`--runner`, `--sh`, `--python`, `--mojo`) and the languages that are only shown;
+//! 4. the rows the flags give (`--runner`, the flags of the language runners of langs.zig, `--mojo`) and the languages that are only
+//!    shown;
 //! 5. toml and json, which docblocks checks itself (syntax.zig).
 //!
 //! So a runner bound to a language replaces its check or the runner a flag gives it, and a skip replaces them all. docs.toml gives no

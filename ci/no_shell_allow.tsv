@@ -96,8 +96,8 @@ tools/channels/BUCK	busybox	3
 tools/deploy/BUCK	busybox	7
 tools/docs/docblocks/BUCK	busybox	1
 tools/docs/docblocks/src/cli_test.zig	shell-word	3
-tools/docs/docblocks/src/langs.zig	shell-word	2
-tools/docs/docblocks/src/langs_test.zig	shell-word	4
+tools/docs/docblocks/src/langs.zig	shell-word	4
+tools/docs/docblocks/src/langs_test.zig	shell-word	6
 tools/docs/docblocks/testdata/langs/docs.toml	shell-word	1
 tools/docs/docsite/BUCK	shell-word	2
 tools/docs/docsite/src/publish_bash_test.zig	shell-word	1

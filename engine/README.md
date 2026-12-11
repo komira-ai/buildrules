@@ -103,8 +103,8 @@ On the farm, for one module (`<module>` is a name from the list above):
 ./buck2 test buildrules//engine/<module>/...
 ```
 
-`//engine:tests` holds every module's `:tests`, and `//ci:all`, the build of the pull request check, builds it with the floors of
-`//ci:floors`.
+`//engine:tests` holds every module's `:tests`, and `//ci:all` builds it with the floors of `//ci:floors`. A pull request that changes a module
+builds that module's `:tests` and `:coverage_floor` and what depends on the module (`ci/pr_targets.bzl`).
 
 ## The documents
 

@@ -20,9 +20,11 @@
 //! The work directory, empty at the start and absolute, holds what a run makes:
 //!
 //!     bin/            PATH of every run: a link `bin/NAME` to each tool bound (`Input.links`), and nothing else
-//!     lang/           a link to the interpreter of each language runner (langs.zig), outside PATH
+//!     lang/           a link to each program of each language runner bound (langs.zig), outside PATH
 //!     text/<line>.<lang>
 //!                     the text of each block that is run or checked, outside every block directory
+//!     text/b<line>.<ext>
+//!                     the same, for a runner with a file extension (Mojo, Rust, Zig, TypeScript), a name its compiler takes
 //!     dirs/b<line>/   the directory of a block in no group
 //!     dirs/g-<NAME>/  the one directory of the blocks of group NAME, which run in it in page order
 //!
@@ -37,6 +39,18 @@
 //! - `no_run`: the check runs on the text (row `no_run`).
 //! - else the block runs. It passes when its class is `ran`, its exit status is its `exit=N` (0 without one), and each stream with an
 //!   output fence printed exactly the fence's bytes (compare.zig); a stream without a fence is not compared.
+//!
+//! A runner with `build` (rust, typescript: langs.zig) runs it on the text first, as a check: when it does not pass, the row is its,
+//! its diff starting `build: `, and the block does not run. With `built` (rust), what runs is the program the build wrote in the
+//! block's directory, given no argument. With `mains` and `no_main` (zig), a block none of whose lines declares a main runs with
+//! `no_main` instead of `run`.
+//!
+//! Rust, Zig and TypeScript (`Runner.wrap = .rust` or `.lines`): the text of a block that runs or is checked is the file of
+//! program.zig, in which line n is page line n; a Rust block that declares no main and does not say `module` is wrapped in
+//! `fn main()`. A `file=` block of theirs is written as it is.
+//!
+//! The text of a block of a runner with `ext` is `text/b<line>.<ext>`, a name a compiler takes for a module's or a crate's (`27` is
+//! neither); else `text/<line>.<lang>`.
 //!
 //! Mojo (`Runner.wrap = .mojo`, `mojoRunner`): the text of a block is its program (mojo.zig), made of its hidden lines and its own,
 //! in which line n is page line n; it is `text/b<line>.mojo`, a name Mojo can take as a module's. A `file=` block writes its program
@@ -58,21 +72,37 @@ const compare = @import("compare.zig");
 const info = @import("info.zig");
 const mojo = @import("mojo.zig");
 const page = @import("page.zig");
+const aligned = @import("program.zig");
 const report = @import("report.zig");
 const results = @import("results.zig");
 const sandbox = @import("sandbox.zig");
 const Allocator = std.mem.Allocator;
 
+/// What a runner is given of a block: its text, the Mojo program of the block (mojo.zig), or the file of program.zig, a Rust block
+/// wrapped in `fn main()` when it declares none (`.rust`) or never (`.lines`).
+pub const Wrap = enum { none, mojo, rust, lines };
+
 /// A language of the runner table.
 pub const Runner = struct {
     lang: []const u8,
-    /// The program and its first arguments that run a block; the path of the block's text is added. Null: the language is only shown.
+    /// The program and its first arguments that run a block; the path of the block's text is added (not with `built`). Null: the
+    /// language is only shown.
     run: ?[]const []const u8 = null,
     /// The same for checking a block without running it (`no_run`, `file=`). Null: the language cannot be checked so. A language
     /// without `run` is only shown, whatever its check.
     check: ?[]const []const u8 = null,
-    /// What the runner is given: the block's text, or the Mojo program of the block.
-    wrap: enum { none, mojo } = .none,
+    /// What the runner is given: the block's text, the Mojo program of the block, or the file of program.zig (wrapped or not).
+    wrap: Wrap = .none,
+    /// The extension of the file of a block's text, `text/b<line>.<ext>`; null: `text/<line>.<lang>`.
+    ext: ?[]const u8 = null,
+    /// The starts of a line, after its spaces, that declare a main (program.hasMain).
+    mains: []const []const u8 = &.{},
+    /// What runs a block that declares no main, as `run`; null: `run`.
+    no_main: ?[]const []const u8 = null,
+    /// Runs on the text before `run`, as a check: the block runs only when it passes. Null: none.
+    build: ?[]const []const u8 = null,
+    /// The program `build` writes in the block's directory, which runs with no argument instead of `run`. Null: `run` runs.
+    built: ?[]const u8 = null,
     /// The `[[binding]]` of docs.toml whose program `run` is: the block's directory is given after its text (`RUNNER FILE DIR`), and a
     /// runner that does not run the block to its end is `runner-failed`. Null for a runner of a flag.
     binding: ?[]const u8 = null,
@@ -100,6 +130,7 @@ pub fn mojoRunner(alloc: Allocator, program: []const u8) Allocator.Error!Runner 
         .run = try alloc.dupe([]const u8, &.{ program, "run", "-I", "." }),
         .check = try alloc.dupe([]const u8, &.{ program, "build", "-I", ".", "-o", mojo_check_out }),
         .wrap = .mojo,
+        .ext = "mojo",
     };
 }
 
@@ -122,7 +153,7 @@ pub const Spawner = struct {
 };
 
 /// A symbolic link the run makes in the work directory before any block runs: `path`, relative to the work directory (`bin/NAME` for a
-/// tool, `lang/NAME` for an interpreter), to `target`, an absolute path.
+/// tool, `lang/NAME` for a program of a language runner), to `target`, an absolute path.
 pub const Link = struct { path: []const u8, target: []const u8 };
 
 pub const Input = struct {
@@ -162,9 +193,10 @@ const Page = struct {
         return std.fs.path.join(p.alloc, &.{ p.in.work_path, rel });
     }
 
-    /// The spec that runs `argv` on `file` in `dir`; with `bound`, `dir` is given after `file` (`RUNNER FILE DIR`).
-    fn spec(p: *Page, argv: []const []const u8, file: []const u8, dir: []const u8, bound: bool) Allocator.Error!sandbox.Spec {
-        const args: []const []const u8 = if (bound) &.{ try p.abs(file), try p.abs(dir) } else &.{try p.abs(file)};
+    /// The spec of `argv` in `dir`, given the absolute path of `file` as its last argument when there is one; with `bound`, `dir` is
+    /// given after `file` (`RUNNER FILE DIR`).
+    fn spec(p: *Page, argv: []const []const u8, file: ?[]const u8, dir: []const u8, bound: bool) Allocator.Error!sandbox.Spec {
+        const args: []const []const u8 = if (file) |f| (if (bound) &.{ try p.abs(f), try p.abs(dir) } else &.{try p.abs(f)}) else &.{};
         return .{
             .argv = try std.mem.concat(p.alloc, []const u8, &.{ argv, args }),
             .dir = try p.abs(dir),
@@ -186,6 +218,12 @@ pub fn findRunner(table: []const Runner, lang: []const u8) Runner {
 fn refusedRow(alloc: Allocator, b: page.Block, what: []const u8, e: anyerror) Allocator.Error!results.Row {
     const why = try std.fmt.allocPrint(alloc, "{s}: {s}", .{ what, @errorName(e) });
     return .{ .line = b.line, .lang = b.lang, .class = .refused, .reason = why, .diff = try std.fmt.allocPrint(alloc, "refused: {s}", .{why}) };
+}
+
+/// `<name>:` and the printable bytes of `bytes` on the lines after it, ending in a newline; empty when there are none.
+fn stream(a: Allocator, name: []const u8, bytes: []const u8) Allocator.Error![]const u8 {
+    if (bytes.len == 0) return "";
+    return std.fmt.allocPrint(a, "{s}:\n{s}{s}", .{ name, try compare.printable(a, bytes), if (bytes[bytes.len - 1] != '\n') "\n" else "" });
 }
 
 /// The row of a run or check of `b` that ended as `got`. `fence` compares the output; a check has none and expects exit 0.
@@ -230,11 +268,10 @@ fn rowOf(p: *Page, b: page.Block, got: sandbox.Result, check: bool) Allocator.Er
     const want: u8 = if (check) 0 else b.attrs.exit orelse 0;
     const compare_stderr = !check and b.stderr != null;
     if (got.exit.? != want) {
-        const stderr: []const u8 = if (!compare_stderr and got.stderr.len > 0) try std.fmt.allocPrint(a, "stderr:\n{s}{s}", .{
-            try compare.printable(a, got.stderr),
-            if (got.stderr[got.stderr.len - 1] != '\n') "\n" else "",
-        }) else "";
-        parts[0] = try std.fmt.allocPrint(a, "exit {d}, expected {d}\n{s}", .{ got.exit.?, want, stderr });
+        // A check's stdout is never compared, and tsc says what it refused there.
+        const stdout = if (check) try stream(a, "stdout", got.stdout) else "";
+        const stderr = if (!compare_stderr) try stream(a, "stderr", got.stderr) else "";
+        parts[0] = try std.fmt.allocPrint(a, "exit {d}, expected {d}\n{s}{s}", .{ got.exit.?, want, stdout, stderr });
     }
     if (!check) {
         const fences = [_]struct { ?page.Output, []const u8, []const u8 }{ .{ b.stdout, got.stdout, "output" }, .{ b.stderr, got.stderr, "output stderr" } };
@@ -248,20 +285,37 @@ fn rowOf(p: *Page, b: page.Block, got: sandbox.Result, check: bool) Allocator.Er
     return row;
 }
 
-/// Runs `argv` on `file` in `dir` for a block of runner `r`; the output of a Mojo block names the page for its programs' paths.
-fn spawnOf(p: *Page, spawner: Spawner, r: Runner, argv: []const []const u8, file: []const u8, dir: []const u8) Allocator.Error!sandbox.Result {
+/// Runs `argv` on `file` (none: no argument) in `dir` for a block of runner `r`; the output of a Mojo block names the page for its
+/// programs' paths, and in the output of a Rust, Zig or TypeScript block a path in the work directory is relative to it
+/// (`/work/text/b6.rs:8:9` reads `text/b6.rs:8:9`), so the report does not hold where the work directory is.
+fn spawnOf(p: *Page, spawner: Spawner, r: Runner, argv: []const []const u8, file: ?[]const u8, dir: []const u8) Allocator.Error!sandbox.Result {
     var got = try spawner.spawn(spawner.ctx, p.alloc, try p.spec(argv, file, dir, r.binding != null));
-    if (r.wrap == .mojo) {
-        got.stdout = try mojo.mapPaths(p.alloc, got.stdout, p.programs.items, p.in.page);
-        got.stderr = try mojo.mapPaths(p.alloc, got.stderr, p.programs.items, p.in.page);
+    switch (r.wrap) {
+        .none => {},
+        .mojo => {
+            got.stdout = try mojo.mapPaths(p.alloc, got.stdout, p.programs.items, p.in.page);
+            got.stderr = try mojo.mapPaths(p.alloc, got.stderr, p.programs.items, p.in.page);
+        },
+        .rust, .lines => {
+            const work = try std.fmt.allocPrint(p.alloc, "{s}/", .{std.mem.trimRight(u8, p.in.work_path, "/")});
+            got.stdout = try std.mem.replaceOwned(u8, p.alloc, got.stdout, work, "");
+            got.stderr = try std.mem.replaceOwned(u8, p.alloc, got.stderr, work, "");
+        },
     }
     return got;
 }
 
-/// The text of block `b` as runner `r` is given it: for Mojo, its program.
+/// The text of block `b` as runner `r` is given it: for Mojo, its program; for Rust, Zig and TypeScript, the file of program.zig, but
+/// for a `file=` block.
 fn textOf(p: *Page, r: Runner, b: page.Block) Allocator.Error![]const u8 {
-    if (r.wrap == .none) return page.text(p.alloc, b.body);
-    return mojo.blockProgram(p.alloc, b, p.in.page, mojo.header);
+    return switch (r.wrap) {
+        .none => page.text(p.alloc, b.body),
+        .mojo => mojo.blockProgram(p.alloc, b, p.in.page, mojo.header),
+        .rust, .lines => if (b.attrs.file != null)
+            page.text(p.alloc, b.body)
+        else
+            aligned.aligned(p.alloc, b, p.in.page, r.wrap == .rust and !b.attrs.module and !aligned.hasMain(b.body, r.mains)),
+    };
 }
 
 /// Writes `text` to `rel` in the work directory; a Mojo program's path is kept, for `spawnOf` to map.
@@ -347,7 +401,7 @@ fn block(p: *Page, spawner: Spawner, b: page.Block, dir: []const u8) Allocator.E
         row.file = path;
         return row;
     }
-    const file = if (r.wrap == .mojo) try std.fmt.allocPrint(a, "text/b{d}.mojo", .{b.line}) else try std.fmt.allocPrint(a, "text/{d}.{s}", .{ b.line, b.lang });
+    const file = if (r.ext) |ext| try std.fmt.allocPrint(a, "text/b{d}.{s}", .{ b.line, ext }) else try std.fmt.allocPrint(a, "text/{d}.{s}", .{ b.line, b.lang });
     writeText(p, r, file, text) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
         else => return refusedRow(a, b, "cannot write its text", e),
@@ -355,7 +409,16 @@ fn block(p: *Page, spawner: Spawner, b: page.Block, dir: []const u8) Allocator.E
     // A block that says no_run has a check: page.read refused no_run for a language without one.
     if (b.attrs.no_run) return rowOf(p, b, try spawnOf(p, spawner, r, r.check.?, file, dir), true);
     p.ran = true;
-    const got = try spawnOf(p, spawner, r, run_argv, file, dir);
+    if (r.build) |build| {
+        var row = try rowOf(p, b, try spawnOf(p, spawner, r, build, file, dir), true);
+        if (row.diff) |d| {
+            row.diff = try std.fmt.allocPrint(a, "build: {s}", .{d});
+            return row;
+        }
+    }
+    if (r.built) |out| return rowOf(p, b, try spawnOf(p, spawner, r, &.{try p.abs(try std.fs.path.join(a, &.{ dir, out }))}, null, dir), false);
+    const argv = if (r.no_main != null and !aligned.hasMain(b.body, r.mains)) r.no_main.? else run_argv;
+    const got = try spawnOf(p, spawner, r, argv, file, dir);
     if (r.binding != null) return boundRow(p, r, b, got);
     return rowOf(p, b, got, false);
 }

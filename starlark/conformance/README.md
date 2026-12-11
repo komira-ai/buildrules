@@ -110,7 +110,7 @@ action's own limit stops it.
 ## Running it
 
 `conformance_run` (`defs.bzl`) runs the runner as a build action on the farm, with the report as its output. `:run_stub` runs it on the stub
-interpreter, which fails every chunk, held to its own empty list `stub_expected_pass.txt`; the PR check builds it, and
+interpreter, which fails every chunk, held to its own empty list `stub_expected_pass.txt`; `//ci:all` builds it, and
 
 ```
 ./buck2 build //starlark/conformance:run_stub --out -
