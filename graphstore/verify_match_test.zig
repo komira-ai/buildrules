@@ -1,7 +1,8 @@
 //! deps_rdeps_owner_match_uquery: the verifier, on the pinned input. For every target of it, `deps` read from `edges` and `rdeps` read from
 //! `edges_rev` equal Buck2's answers, and for every path, the owners read from `files` equal Buck2's `owner`, at trunk 1 (a base) and at trunk
 //! 2 (a delta read through its base). Red if a reverse edge is missing, if an edge's direction is swapped, or if a path maps to the wrong
-//! target: each of those is written into a table on purpose here and found, named in an exact line.
+//! target: each of those is written into a table on purpose here and found, named in an exact line. A dependent of another cell in Buck2's
+//! `rdeps` answer is not compared (the tables hold the cell's targets alone); one of the cell is.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const T = @import("table.zig");
@@ -239,6 +240,36 @@ test "deps_rdeps_owner_match_uquery: a target or path Buck2 did not answer for i
             "owner VERSION: missing (none); extra buildrules//:VERSION\n",
         log.written(),
     );
+}
+
+test "deps_rdeps_owner_match_uquery: a dependent of another cell in Buck2's rdeps is left out, as the tables leave it; one of the cell is not" {
+    var x = try B.Tmp.init(1);
+    defer x.deinit();
+    var g = try B.build(t.allocator, B.subset, x.repo);
+    defer g.deinit();
+    var ms: G.MemStore = .{};
+    defer ms.deinit();
+    const w = try fb.writeBase(t.allocator, ms.store(), B.space, 1, &g);
+    // `rdeps(//..., X, 1)` reaches targets of other cells through the universe's dependencies (`crates//...` depends on rules of the cell);
+    // the tables hold the cell's targets alone. A cell whose name only starts with the target's (`buildrulesx`) is another cell.
+    var ans = try Answers3.init("{}",
+        \\{"buildrules//cli:main.zig": ["buildrules//cli:main.zig", "buildrules//site:test", "crates//:units_check", "buildrulesx//a:b"],
+        \\ "buildrules//:VERSION": ["buildrules//:VERSION", "buildrules//cli:version_zig", "gitcrates//:units_check", "buildrules//nowhere:extra"]}
+    , "{}");
+    defer ans.deinit();
+    var r = try R.GraphReader.open(t.allocator, ms.store(), B.space, .{ .manifest = w.digest });
+    defer r.deinit();
+    var log: std.Io.Writer.Allocating = .init(t.allocator);
+    defer log.deinit();
+    const rep = try vf.verify(t.allocator, &r, .{
+        .labels = &.{ "buildrules//cli:main.zig", "buildrules//:VERSION" },
+        .paths = &.{},
+        .deps = &ans.deps,
+        .rdeps = &ans.rdeps,
+        .owner = &ans.owner,
+    }, &log.writer);
+    try t.expectEqual(vf.Report{ .targets = 2, .deps_equal = 2, .rdeps_equal = 1, .paths = 0, .owners_equal = 0 }, rep);
+    try t.expectEqualStrings("rdeps buildrules//:VERSION: missing buildrules//nowhere:extra; extra (none)\n", log.written());
 }
 
 test "deps_rdeps_owner_match_uquery: Buck2's answers are read as they are printed, and refused by name otherwise" {
