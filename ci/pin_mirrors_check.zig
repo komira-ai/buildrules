@@ -25,7 +25,7 @@ pub const Allow = struct { host: []const u8, reason: []const u8 };
 /// Hosts a pin may name without a mirror on github.com, each with the reason. Remove a line when its pins are hosted; the check fails on a line no table needs.
 pub const allow = [_]Allow{
     .{ .host = "ziglang.org", .reason = "zig compilers: the beta stage retries through zig.linus.dev (docs/pins.md); no release asset yet" },
-    .{ .host = "conda.anaconda.org", .reason = "conda-forge runtime libraries, kcov's static libraries, the Postgres of the Rust test fixture and the CPython of docblocks' tests: the beta stage retries through repo.prefix.dev; no release asset yet" },
+    .{ .host = "conda.anaconda.org", .reason = "conda-forge runtime libraries, kcov's static libraries, the Postgres of the Rust test fixture, the CPython of docblocks' tests and the bash of docsite's: the beta stage retries through repo.prefix.dev; no release asset yet" },
     .{ .host = "nodejs.org", .reason = "the node tarballs: the beta stage retries through registry.npmmirror.com; no release asset yet" },
     .{ .host = "static.rust-lang.org", .reason = "the Rust distribution (CloudFront): no mirror found or checked; no release asset yet" },
     .{ .host = "registry.npmjs.org", .reason = "npm packages, each pinned by sha256 and integrity; no mirror found or checked; no release asset yet" },

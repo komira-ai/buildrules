@@ -67,6 +67,14 @@ PINS = {
         "sha256": "3f0e0518c992d8ccfe62b189125721309836fe48a010dc424240583e157f9ff0",
         "size": 31565686,
     },
+    # conda-forge bash 5.3: the shell the tests of docsite's publish script run it with (tools/docs/docsite/conda.bzl unpacks it). Its
+    # bin/bash links readline and ncurses, which are the Postgres fixture's pins (rules/postgres/pins.bzl), and glibc.
+    "bash": {
+        "name": "bash_5.3_linux-64.conda",
+        "url": "https://conda.anaconda.org/conda-forge/linux-64/bash-5.3-hc8f965d_0.conda",
+        "sha256": "b47d73162d8b008c9984e8fbe207dfe96e9986f943cd158ed29adcec5493eed5",
+        "size": 2051620,
+    },
 }
 
 def strip_prefix(role):
