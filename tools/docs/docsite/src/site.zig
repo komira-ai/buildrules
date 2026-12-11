@@ -22,6 +22,9 @@
 //!
 //! The raw twins, llms.txt, llms-full.txt, sitemap.xml and robots.txt name the site by `domain`, `https://<domain>/`: a docs.toml without
 //! one is refused, `domain-missing`.
+//!
+//! `mcpOn` reads the same docs.toml for one thing: whether it declares the MCP server of the site, `[api.mcp]`. One that does not is
+//! `mcp-off`.
 
 const std = @import("std");
 const toml = @import("toml");
@@ -56,8 +59,15 @@ pub const Loaded = union(enum) {
     refused: []const []const u8,
 };
 
-/// The site of the docs.toml `docs` (its name, for messages), whose bytes are `src`.
-pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error!Loaded {
+/// A docs.toml read: its tree and what the schema makes of it, or why it is unusable.
+const Decoded = union(enum) {
+    manifest: struct { root: *toml.Table, m: schema.Manifest },
+    /// It is not TOML, or its schema refuses it: the first fault, for exit 2.
+    unusable: []const u8,
+};
+
+/// The docs.toml `docs` (its name, for messages), whose bytes are `src`, parsed and decoded by the schema.
+fn decode(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error!Decoded {
     var parsed: toml.Report = .{};
     const root = toml.parse(alloc, src, .{}, &parsed) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
@@ -72,6 +82,40 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
         const r = found.list.items[0];
         return .{ .unusable = try std.fmt.allocPrint(alloc, "{s}:{d}: {s}: {s} (docblocks manifest names every refusal)", .{ r.file, r.line, r.code, r.message }) };
     }
+    return .{ .manifest = .{ .root = root, .m = m } };
+}
+
+/// What `mcpOn` makes of a docs.toml.
+pub const Mcp = union(enum) {
+    /// It declares `[api.mcp]`: the site has an MCP server.
+    on,
+    /// It does not: the refusal, `mcp-off: ...`, for exit 1.
+    off: []const u8,
+    /// It is not TOML, or its schema refuses it: the first fault, for exit 2.
+    unusable: []const u8,
+};
+
+/// Whether the docs.toml `docs` (its name, for messages), whose bytes are `src`, declares the MCP server of the site: `[api.mcp]`, the
+/// table that names it. `skill.mcp` alone does not: it says the skill points to a server, and `[api.mcp]` is what declares one.
+pub fn mcpOn(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error!Mcp {
+    const m = switch (try decode(alloc, docs, src)) {
+        .manifest => |d| d.m,
+        .unusable => |why| return .{ .unusable = why },
+    };
+    if (m.api) |api| {
+        if (api.mcp != null) return .on;
+    }
+    return .{ .off = try std.fmt.allocPrint(alloc, "mcp-off: {s} has no `[api.mcp]`: the site declares no MCP server", .{docs}) };
+}
+
+/// The site of the docs.toml `docs` (its name, for messages), whose bytes are `src`.
+pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error!Loaded {
+    const decoded = switch (try decode(alloc, docs, src)) {
+        .manifest => |d| d,
+        .unusable => |why| return .{ .unusable = why },
+    };
+    const root = decoded.root;
+    const m = decoded.m;
     const home = m.home.?.text;
     var pages = std.ArrayList(links.Page).empty;
     var refused = std.ArrayList([]const u8).empty;

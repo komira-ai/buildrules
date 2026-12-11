@@ -216,12 +216,29 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 | `:docs_examples` | `doc_examples_check` over the files under `example_roots` and the targets of `examples` | `example-untested`, or a run of an example that failed |
 | `:docs_blocks_<page>` | `docblocks run` over one page: one action and one report per page | a block that failed (`output differs`, `exit 1, expected 0`, ...) and the `fence-*` and `hidden-*` codes |
 | `:docs_check` | all of the above | what any of them is red with |
+| `:docs` | `docsite render`: the site, `dist`, written only once every check above passed | what any check is red with, or a refusal of `render` |
+| `:docs_check_dist` | `docsite check-dist` on `dist` | a code of `check-dist` |
+| `:docs_publish` | `docsite publish-script` on `dist`, once `:docs_check_dist` passed: the bundle of the held publish script | a code of `publish-script` |
+| `:docs_mcp` | `docsite mcp-on`: the gate of the site's MCP server | `mcp-off`, when `docs.toml` declares no `[api.mcp]` |
 
 The names start with `name`: a call with `name = "site"` makes `:site_manifest` and so on. The page `docs/run-a-query.md` (relative to the
 package) is `:docs_blocks_docs_run_a_query`: the path without `.md`, each character but a letter or a digit made `_`; two pages that come
 to one name are refused when the BUCK file is loaded. Each target writes its report only when it found nothing, so a cached build of it means
 the check passed on exactly the same inputs. The action of a page takes `docs.toml`, that page and the programs bound, and no other page, so
 an edit of one page runs one block action again (and the manifest and links checks, which read every page).
+
+`:docs` is the site (tools/docs/README.md, "docsite"): each page as HTML and its raw twin, `llms.txt` and `llms-full.txt`, `sitemap.xml`
+and `robots.txt`, `404.html`, the style sheets under their hash and the example files the pages link to, written by `docsite render` into
+the directory `dist` in `buck-out`, never into the tree. The report of each check is a hidden input of the render: a check writes its
+report only when it found nothing, so the render does not run while one is red, there is no `dist`, and a cached `dist` means every check
+passed on the same inputs. `docs.toml` names its pages by their path from the repository's root, and render reads them from the directory
+of `docs.toml`, so the action is given a directory of its own that holds `docs.toml` at its root and each page and example file at its
+repository path. `:docs_publish` writes the bundle of `docsite publish-script` (its `publish_<name>.sh`, held: the owner runs it, and no
+build does); its input is the marker of `:docs_check_dist`, so there is no bundle of a site check-dist refuses.
+
+`:docs_mcp` is red with `mcp-off` when `docs.toml` declares no MCP server (`[api.mcp]`, tools/docs/README.md, "docsite mcp-on"); its
+one output is the marker that `docsite mcp-on` passed, and nothing of the server is built yet. It carries no `docs_site` label, so no change selects it, and
+a wildcard build of a package whose site declares no server is red: build the targets by name.
 
 - `manifest`: the `docs.toml`, a file of the package.
 - `tools`: a `[[binding]]` of kind `command` for each name, bound to a target whose one default output is a program: it is on the PATH of
@@ -239,9 +256,10 @@ an edit of one page runs one block action again (and the manifest and links chec
   that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
 
-Every target the call makes carries the label `docs_site` (`site_label.bzl`). The affected-target selector (rules/affected/README.md, "The
-mapping") reads it: a pull request that changes a page builds that page's block check, `:docs_manifest`, `:docs_links` and `:docs_check`,
-so a block that fails turns the check red, and a change no check of the site reads builds none of them.
+Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector
+(rules/affected/README.md, "The mapping") reads it: a pull request that changes a page builds that page's block check, `:docs_manifest`,
+`:docs_links`, `:docs_check`, and `:docs`, `:docs_check_dist` and `:docs_publish`, which read every page, so a block that fails turns the
+check red, and a change no check of the site reads builds none of them.
 
 `tests/fixture/docs.toml` is the `docs.toml` side of such a call: its `[[binding]]`s, the `runner = { sql = "fixture-sql" }` of a section and its
 `[examples] roots`, each path relative to the repository.
@@ -285,6 +303,18 @@ and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires i
 | `unbound_runner_manifest` | the runner of `sql` names no `[[binding]]` | `runner-unbound` | `docs_manifest` |
 | `unused_binding_manifest` | the call binds a tool no `[[binding]]` declares | `binding-unused` | `docs_manifest` |
 | `missing_binding_manifest` | a `[[binding]]` the call does not bind | `binding-missing` | `docs_manifest` |
+| `failing_block` (row failing_block_means_no_dist) | the site of `failing_block`: its block check is red, so render does not run | `output differs` | `docs` |
+| `dead_link` (row failing_link_means_no_dist) | the site of `dead_link`: its links check is red, so render does not run | `link-dead` | `docs` |
+
+`tests/fixture`'s own `:docs_mcp` is red with `mcp-off` (the FAULTY row docs_mcp_with_mcp_false_fails_mcp_off): its `docs.toml` declares no
+`[api.mcp]`. It is left out of `//ci:all` and held the same way, its control the fixture's site, `:docs`; the case of a `docs.toml` that
+declares one is held by docsite's unit tests (`mcp_on_with_api_mcp_exits_0`).
+
+`//rules/docs/tests:docs_site_output` (`tests/site_test.zig`) reads back what the green fixture's targets wrote:
+`docs_green_makes_dist` (`dist` holds each page and its raw twin, `llms.txt` and `llms-full.txt`, `sitemap.xml` and `robots.txt`,
+`404.html`, the two style sheets under their hash and the example file a page links to, and no other file; the sitemap and robots.txt
+byte for byte), `dist_passes_check_dist` (the marker `:docs_check_dist` writes only when check-dist passed on that `dist` is there) and
+`publish_bundle_of_the_checked_dist` (the bundle holds `dist` byte for byte, a manifest line for each file and `publish_docs.sh`).
 
 `one_page_change_reruns_one_action` (ci/docs_site.bzl, run by the same check) reads the action graph of `tests/fixture`: each block action
 takes exactly one page, and each page is taken by its own block action and by no other. An action runs again exactly when one of its inputs

@@ -4,6 +4,7 @@
 schema = 1
 name = "docs-site-fixture"
 summary = "The fixture of the docs_site macro."
+domain = "docs.example.org"
 license = "Apache-2.0"
 lang = "en"
 home = "rules/docs/tests/fixture/docs/index.md"

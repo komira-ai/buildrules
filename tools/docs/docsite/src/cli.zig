@@ -20,6 +20,11 @@
 //!         make of each file, llms-lint's rules among them), and prints one line per refusal, `docsite: <code>: <file>:<line>: <message>`,
 //!         and nothing when there is none.
 //!
+//!     docsite mcp-on --docs <docs.toml>
+//!         Holds docs.toml to declaring the MCP server of the site, `[api.mcp]` (site.zig, `mcpOn`), and prints nothing when it does and
+//!         one line, `docsite: mcp-off: <docs.toml> has no ...`, when it does not. The docs_site rule runs it as the gate of
+//!         `:<name>_mcp`, whose one output is the marker that it passed.
+//!
 //!     docsite publish-script --dist <dir> --name <name> --out <dir>
 //!         Writes into --out the bundle that publishes the site in --dist (publish.zig): a copy of each of its files under site/,
 //!         manifest.tsv (the path, size and sha256 of each) and the held script publish_<name>.sh (publish_script.zig), and prints
@@ -28,9 +33,9 @@
 //!         refusal, `docsite: <code>: <path>: ...`.
 //!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused.
-//! Everything goes to stdout. Exit status: 0 when the site or the bundle was written, or the llms files or the dist hold no refusal; 1
-//! when the site, a rule of the llms files or of the dist, or a site to publish is refused; 2 on bad usage, a docs.toml that cannot be
-//! read, is not TOML or fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, an --out that
+//! Everything goes to stdout. Exit status: 0 when the site or the bundle was written, the llms files or the dist hold no refusal,
+//! or docs.toml declares the MCP server; 1 when the site, a rule of the llms files or of the dist, or a site to publish is
+//! refused, or docs.toml declares no MCP server; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, an --out that
 //! cannot be written, or a --dist, a file of it, its llms.txt or its llms-full.txt that cannot be read. Every setting is a flag; no
 //! environment variable is read.
 //!
@@ -47,7 +52,7 @@ const Allocator = std.mem.Allocator;
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n";
+const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docsite: ", why, "\n", USAGE }) };
@@ -153,6 +158,23 @@ fn distVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, comptim
     return refusedLines(alloc, lines);
 }
 
+fn mcpVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const v = switch (try flags(alloc, argv, &.{"docs"})) {
+        .values => |v| v,
+        .refused => |o| return o,
+    };
+    const docs = v[0];
+    const src = dir.readFileAlloc(alloc, docs, dist.max_page_bytes) catch |e| switch (e) {
+        error.OutOfMemory => |oom| return oom,
+        else => return failed(alloc, "cannot read {s}: {s}", .{ docs, @errorName(e) }),
+    };
+    return switch (try site.mcpOn(alloc, docs, src)) {
+        .on => Outcome{ .code = 0, .stdout = "" },
+        .off => |why| try refusedLines(alloc, &.{why}),
+        .unusable => |why| try failed(alloc, "{s}", .{why}),
+    };
+}
+
 fn publishVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
     const v = switch (try flags(alloc, argv, &.{ "dist", "name", "out" })) {
         .values => |v| v,
@@ -179,5 +201,6 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     if (std.mem.eql(u8, verb, "llms-lint")) return distVerb(alloc, dir, argv, llms_lint);
     if (std.mem.eql(u8, verb, "check-dist")) return distVerb(alloc, dir, argv, check_dist);
     if (std.mem.eql(u8, verb, "publish-script")) return publishVerb(alloc, dir, argv);
+    if (std.mem.eql(u8, verb, "mcp-on")) return mcpVerb(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }

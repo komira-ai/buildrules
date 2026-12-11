@@ -2,6 +2,7 @@
 schema = 1
 name = "docs-site-failing-block"
 summary = "A docs_site fixture with one defect."
+domain = "docs.example.org"
 license = "Apache-2.0"
 lang = "en"
 home = "rules/docs/tests/fixture_faulty/failing_block/index.md"

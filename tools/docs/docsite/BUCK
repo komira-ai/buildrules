@@ -1,5 +1,5 @@
 # tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). Its verbs: `render`, `llms-lint`,
-# `check-dist` and `publish-script`.
+# `check-dist`, `publish-script` and `mcp-on`.
 # `render` writes the site a docs.toml describes (src/site.zig, read through docblocks' schema) into a directory (src/dist.zig): each page
 # as an HTML document (src/layout.zig) with the navigation of the sections of docs.toml, its H1 as its title and a link to its raw twin, its
 # body by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark) with every GFM extension and
@@ -14,7 +14,8 @@
 # blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in highlight/theme/, which no verb calls yet. The verb
 # `publish-script` writes the bundle that publishes a site written (src/publish.zig): its files under site/, manifest.tsv (path, size and
 # sha256 of each) and the held script publish_<name>.sh (src/publish_script.zig), which the owner runs against a bucket and a
-# distribution a target file names.
+# distribution a target file names. The verb `mcp-on` exits 1, mcp-off, for a docs.toml that declares no MCP server, `[api.mcp]`
+# (src/site.zig, `mcpOn`).
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/pins:pins.bzl", "PINS")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
@@ -192,8 +193,8 @@ zig_test(
 )
 
 # The pages of docs.toml and their order, the URL, raw twin and file of each, page-url-twice, page-url-reserved, a section's note and
-# optional, the pages excluded, domain-missing and home-excluded, a docs.toml that is not TOML or fails its schema, and every allocation
-# failing.
+# optional, the pages excluded, domain-missing and home-excluded, a docs.toml that is not TOML or fails its schema, mcpOn on and off,
+# and every allocation failing.
 zig_test(
     name = "site_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -424,7 +425,8 @@ zig_sources_test(
 # The flag grammar and its refusals, the site written, the tree named from --docs, a docs.toml that cannot be read, is not TOML or fails
 # its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), llms-lint and check-dist on a site
 # written, on one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), publish-script's flags and --name, the bundle
-# it writes, a site it refuses (exit 1) and a --dist, a file of it or an --out it cannot use (exit 2), and every allocation failing on
+# it writes, a site it refuses (exit 1) and a --dist, a file of it or an --out it cannot use (exit 2), mcp-on's flags,
+# mcp_on_with_api_mcp_exits_0, mcp_off_without_api_mcp_exits_1 and a docs.toml it cannot use (exit 2), and every allocation failing on
 # every path.
 zig_test(
     name = "cli_unit",

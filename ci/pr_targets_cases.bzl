@@ -160,15 +160,16 @@ def _real_problems(ctx):
             problems.append("a change to engine/query builds {}, which it cannot affect or which is a group ({})".format(gone, query.why))
 
     # The checks of the documentation of a page: a change to a page of the green docs_site fixture builds that page's block check, the
-    # manifest and links checks and the site's group, and not the other page's block check nor the whole set; a change to a page of a red
+    # manifest and links checks, the site's group, its site, check-dist and the publish bundle, and not the other page's block check, the
+    # gate of the MCP server nor the whole set; a change to a page of a red
     # fixture, whose checks //ci:all leaves out (ci/all.bzl), builds the other targets that read the page (the scrub, the lints) and never a
     # red check.
     docs = pr_targets(ctx, "pull_request", ["rules/docs/tests/fixture/docs/guide.md"])
     fixture = "buildrules//rules/docs/tests/fixture:docs"
-    for want in [fixture + s for s in ["_blocks_docs_guide", "_check", "_links", "_manifest"]]:
+    for want in [fixture + s for s in ["", "_blocks_docs_guide", "_check", "_check_dist", "_links", "_manifest", "_publish"]]:
         if want not in docs.labels:
             problems.append("a change to a docs page builds its checks: {} is not built ({})".format(want, docs.why))
-    for gone in [AGGREGATE, fixture + "_blocks_docs_index"]:
+    for gone in [AGGREGATE, fixture + "_blocks_docs_index", fixture + "_mcp"]:
         if gone in docs.labels:
             problems.append("a change to a docs page builds {}, which it cannot affect ({})".format(gone, docs.why))
     red = pr_targets(ctx, "pull_request", ["rules/docs/tests/fixture_faulty/failing_block/index.md"])
@@ -176,10 +177,10 @@ def _real_problems(ctx):
     if "buildrules//tools/scrub:scrub" not in red.labels:
         problems.append("{}: the scrub, which reads the page, is not built ({})".format(name, red.why))
     for label in red.labels:
-        if label == AGGREGATE or label.startswith("buildrules//rules/docs/tests/fixture_faulty:failing_block_"):
+        if label == AGGREGATE or label == "buildrules//rules/docs/tests/fixture_faulty:failing_block" or label.startswith("buildrules//rules/docs/tests/fixture_faulty:failing_block_"):
             problems.append("{}: {} is built ({})".format(name, label, red.why))
-    if "4 left out (EXCLUDED)" not in red.why:
-        problems.append("{}: why {!r} does not leave out the site's four checks that read the page".format(name, red.why))
+    if "7 left out (EXCLUDED)" not in red.why:
+        problems.append("{}: why {!r} does not leave out the site's targets that read the page: its four checks, its site, check-dist and the publish bundle".format(name, red.why))
 
     for path in _SHARED:
         _expect(problems, "a change to the shared file {} builds every target".format(path), pr_targets(ctx, "pull_request", [path]), [AGGREGATE])
