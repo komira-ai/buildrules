@@ -10,7 +10,7 @@ nothing of engine; a shared rule file, the list of //ci:all, a deleted BUCK file
 alone: `buck2 bxl //ci:pr_targets.bxl:check`.
 """
 
-load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "expect_problems", "pr_labels", "pr_targets")
+load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "built_as", "expect_problems", "pr_labels", "pr_targets")
 load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "BROKEN", "EMPTY", "VACUOUS", "WIDENED")
 
 def _answer(kind, labels = [], reason = "", log = ""):
@@ -24,6 +24,15 @@ def _expect(problems, name, got, labels, why = None):
 
 _REACHED = ["buildrules//engine/client:unit", "buildrules//engine:tests", "buildrules//platforms:linux_x86_64", "buildrules//tools/scrub:scrub"]
 _GROUPS = {"buildrules//engine:tests": True, "buildrules//platforms:linux_x86_64": True}
+
+# `built_as` over the labels a//x:y and a//x:z: how the dependents of each in the check set name it decides how it is built.
+_BUILT_AS_CASES = [
+    ("a label no dependent names is built whole", {}, ["a//x:y", "a//x:z"]),
+    ("a label a dependent names whole is built whole", {"a//x:y": {"": True}}, ["a//x:y", "a//x:z"]),
+    ("a label named whole and by a sub-target is built whole", {"a//x:y": {"": True, "[s]": True}}, ["a//x:y", "a//x:z"]),
+    ("a label named only by a sub-target is built as it", {"a//x:y": {"[s]": True}}, ["a//x:y[s]", "a//x:z"]),
+    ("a label named by two sub-targets is built as both, sorted", {"a//x:z": {"[w]": True, "[s]": True}}, ["a//x:y", "a//x:z[s]", "a//x:z[w]"]),
+]
 
 def _table_problems():
     problems = []
@@ -81,6 +90,16 @@ def _table_problems():
         [AGGREGATE],
         "the whole set: the change reaches only targets that build nothing of their own",
     )
+    _expect(
+        problems,
+        "a pull request builds a target its dependents name only by sub-targets as those sub-targets, sorted, in its place",
+        pr_labels("pull_request", affected, _GROUPS, {"buildrules//tools/scrub:scrub": {"[b]": True, "[a]": True}}),
+        ["buildrules//engine/client:unit", "buildrules//tools/scrub:scrub[a]", "buildrules//tools/scrub:scrub[b]"],
+    )
+    for name, references, want in _BUILT_AS_CASES:
+        got = built_as(["a//x:y", "a//x:z"], references)
+        if got != want:
+            problems.append("{}: {} (want {})".format(name, got, want))
     _expect(
         problems,
         "an answer of any other kind builds every target",
@@ -150,6 +169,21 @@ def _real_problems(ctx):
     for label in cli.labels:
         if label == AGGREGATE or label.startswith("buildrules//engine"):
             problems.append("a change to the command line builds {}, which depends on nothing of it ({})".format(label, cli.why))
+
+    # A target //ci:all reaches only through sub-targets is built as those sub-targets: the sync patch of examples/gitcrates whose own output
+    # is a refusal by design, which //rules/rust/tests:sync_patch_new_member reads by its `[sources]` and `[workspace]`, is never built
+    # whole by a change to the command line (that sync runs it).
+    name = "a change to the command line builds a target //ci:all reads only by sub-targets as those sub-targets"
+    unlocked = "gitcrates//:new_member_unlocked_patch"
+    for want in ["buildrules//rules/rust/tests:sync_patch_new_member", unlocked + "[sources]", unlocked + "[workspace]"]:
+        if want not in cli.labels:
+            problems.append("{}: {} is not built ({})".format(name, want, cli.why))
+    if unlocked in cli.labels:
+        problems.append("{}: {} is built whole ({})".format(name, unlocked, cli.why))
+    # A target named whole by one dependent (the group //ci:gitcrates lists it in a list written out with `, `) is built whole, however
+    # many others name it by a sub-target.
+    if "gitcrates//:sync" not in cli.labels:
+        problems.append("a change to the command line builds gitcrates//:sync whole, which //ci:gitcrates lists: it is not built ({})".format(cli.why))
 
     query = pr_targets(ctx, "pull_request", ["engine/query/query.zig"])
     for want in ["buildrules//cli:all_unit", "buildrules//engine/query:unit"]:
