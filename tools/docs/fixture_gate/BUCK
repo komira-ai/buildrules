@@ -1,0 +1,158 @@
+# tools/docs/fixture_gate: the gate that holds docblocks to its fixtures (README.md). For each code docblocks writes in a report and each
+# class of a row of `run` (the enums of //tools/docs/docblocks:docblocks_codes, read when the gate is compiled), a fixture whose
+# expect.json, written by hand, names it; docblocks run on every fixture writes its expect.json byte for byte; each language of the
+# runner table has its pass, syntax error and run error fixtures; and no flag in the help of a docs tool holds update, bless, accept or
+# regenerate. src/plan.zig says what is checked, src/expect.zig reads an expect.json, src/help.zig a help and the README, src/proc.zig
+# runs a program, src/gate.zig makes the checks and src/cli.zig reads the flags. :docblocks_fixtures_gated runs it in the PR check.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+_CODES = "//tools/docs/docblocks:docblocks_codes"
+
+_SRCS = [
+    "src/cli.zig",
+    "src/expect.zig",
+    "src/gate.zig",
+    "src/help.zig",
+    "src/plan.zig",
+    "src/proc.zig",
+]
+
+_FIXTURES = "//tools/docs/docblocks:gate_fixtures"
+
+_FIXTURE_RUNNER = "//tools/docs/docblocks:fixture_runner"
+
+# The families are docblocks' enums whole and in order, the languages its runner table, and the command line of a fixture of each verb.
+zig_test(
+    name = "plan_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/plan_test.zig",
+    imports = ["src/plan.zig"],
+    deps = [_CODES],
+    zig = _ZIG,
+)
+
+# What an expect.json names, each way a text is not a report, and where a report differs from it byte for byte.
+zig_test(
+    name = "expect_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/expect_test.zig",
+    imports = ["src/expect.zig", "src/plan.zig"],
+    deps = [_CODES],
+    zig = _ZIG,
+)
+
+# The flags a help names, the banned words in any case, and the programs of the README's first table with each row it cannot read.
+zig_test(
+    name = "help_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/help_test.zig",
+    imports = ["src/help.zig"],
+    zig = _ZIG,
+)
+
+# A run of the fixture runner: its status and output, an empty environment, a signal, output past the bound, a program not there.
+zig_test(
+    name = "proc_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/proc_test.zig",
+    imports = ["src/proc.zig"],
+    exec_tools = {"FIXTURE_RUNNER": _FIXTURE_RUNNER},
+    zig = _ZIG,
+)
+
+# The fake tool of :gate_unit (testdata/fake_tool.zig says what it does): a stand-in for a docs tool whose help names a bless flag and
+# for a docblocks that ends badly; not code of the gate, and not in the coverage `expect`.
+zig_exe(
+    name = "fake_tool",
+    exec_compatible_with = LINUX_X86_64,
+    src = "testdata/fake_tool.zig",
+    zig = _ZIG,
+)
+
+# code_without_fixture_fails, one_byte_in_expected_turns_red, tool_with_bless_flag_fails,
+# every_language_row_has_pass_syntax_run_fixtures, each other fault of a fixture, and every allocation failing, on trees made from the
+# fixtures of docblocks and run with the built docblocks.
+zig_test(
+    name = "gate_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/gate_test.zig",
+    imports = ["src/expect.zig", "src/gate.zig", "src/help.zig", "src/plan.zig", "src/proc.zig"],
+    deps = [_CODES],
+    exec_tools = {
+        "DOCBLOCKS": "//tools/docs/docblocks:docblocks",
+        "FAKE_TOOL": ":fake_tool",
+        "FIXTURE_RUNNER": _FIXTURE_RUNNER,
+    },
+    data = {"fixtures": _FIXTURES},
+    zig = _ZIG,
+)
+
+# The flag grammar and each usage refusal, a tree that passes and one that does not, and every allocation failing.
+zig_test(
+    name = "cli_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_test.zig",
+    imports = _SRCS,
+    deps = [_CODES],
+    zig = _ZIG,
+)
+
+_UNIT_TESTS = [
+    ":cli_unit",
+    ":expect_unit",
+    ":gate_unit",
+    ":help_unit",
+    ":plan_unit",
+    ":proc_unit",
+    "buildrules//rules/pins:zig_next_version",
+]
+
+zig_exe(
+    name = "fixture_gate",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    deps = [_CODES],
+    zig = _ZIG,
+    unit_tests = _UNIT_TESTS,
+    visibility = ["//ci:"],
+)
+
+# The gate in the PR check: the built fixture_gate on the fixtures of docblocks, with the built docblocks and fixture runner, and on every
+# program of tools/docs/README.md and itself, passes; and its help is bad usage that names its flags.
+zig_test(
+    name = "docblocks_fixtures_gated",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main_test.zig",
+    exec_tools = {
+        "CLI_REFERENCE": "//tools/docs/cli_reference:cli_reference",
+        "DOCBLOCKS": "//tools/docs/docblocks:docblocks",
+        "DOCSITE": "//tools/docs/docsite:docsite",
+        "FIXTURE_GATE": ":fixture_gate",
+        "FIXTURE_RUNNER": _FIXTURE_RUNNER,
+        "PROTODOC": "//tools/docs/protodoc:protodoc_cli",
+        "PROTOMCP": "//tools/docs/protomcp:protomcp_cli",
+        "SKILLBUNDLE": "//tools/docs/skillbundle:skillbundle",
+    },
+    data = {
+        "README.md": "//tools/docs:README.md",
+        "fixtures": _FIXTURES,
+    },
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+# The coverage of the gate's sources (rules/coverage/README.md, "Zig coverage") and the floor it is held to. src/main.zig is left out: it
+# only hands the arguments to cli.zig and prints the outcome, and :docblocks_fixtures_gated runs it. testdata/fake_tool.zig is left out:
+# it is a program the tests run, not part of the gate.
+zig_coverage(
+    test_targets = _UNIT_TESTS[:-1],
+    expect = ["tools/docs/fixture_gate/" + f for f in _SRCS],
+)
+
+scrub_files()
