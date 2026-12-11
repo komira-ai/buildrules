@@ -30,6 +30,8 @@
 //! | `versioned` | `value_type, *, doc=""` | `attrs.list(attrs.tuple(attrs.dict(attrs.string(), attrs.string(), sorted=False), value_type))`, default `[]` |
 //!
 //! A default is coerced once, when the attribute is made (coerce.zig), its refusal under the context `Error coercing attribute default`;
+//! a `select()` in it is read by the environment's `selector` (engine/select), so `attrs.option`'s default may be a `select()` one of
+//! whose values is `None` (Buck2's `may_return_none`);
 //! a refusal is the Starlark error of the call, the chain's alternate text. An argument of the wrong type is refused with starlark-rust's
 //! words, ``Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)` ``; a missing, extra or repeated argument with
 //! the evaluator's (starlark_eval's args.zig), the function named `attrs.<name>`. An `attrs.default_only` attribute inside another is
@@ -72,13 +74,16 @@ pub const Env = struct {
     provider: *const fn (v: Value) ?types.ProviderId,
     /// The plugin kind `v` is, or null when it is not one.
     plugin_kind: *const fn (v: Value) ?types.PluginKind,
+    /// What reads a `select()` in a default (engine/select's coercion); null: a default holds none, and a `select()` in one is refused as
+    /// a value of the wrong type.
+    selector: ?*const coerce.Selector = null,
 };
 
 /// The type of the environment as a value: the receiver of the constructors, so `repr(attrs.dep)` is
 /// `<built-in method dep of attrs value>`.
 const env_kind: eval.value.HostKind = .{ .name = "attrs", .repr = writeEnv };
 
-fn writeEnv(_: *const anyopaque, w: *Writer) Writer.Error!void {
+fn writeEnv(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     return w.writeAll("attrs");
 }
 
@@ -216,9 +221,9 @@ fn optionFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try eval.args.bind(ev, "attrs.option", args, &.{ .{ .name = "inner", .required = true, .positional_only = true }, default_param, doc_param }, &out);
     const inner = try attrOf(ev, "inner", out[0].?);
     const doc = try docOf(ev, out[2]);
-    var where = bzlLabels(ev, envOf(self));
-    const attr = try build(ev, .{ .option = try nested(ev, inner) }, out[1], doc, &where);
-    if (attr.default) |d| if (d != .none) {
+    const attr = try build(ev, envOf(self), .{ .option = try nested(ev, inner) }, out[1], doc);
+    // Buck2's `may_return_none`: `None`, or a `select()` one of whose values is.
+    if (attr.default) |d| if (!d.mayReturnNone()) {
         var shown: Writer.Allocating = .init(ev.arena);
         d.writeDisplay(&shown.writer) catch return ev.oom();
         return ev.fail("`attrs.option` `default` parameter must be `None` or absent, got `{}`.\n`None` as an attribute value always picks the default. For `attrs.option`, if the default isn't `None`, there is no way to express `None`.", &.{.{ .s = shown.written() }});
@@ -352,7 +357,7 @@ fn transitionDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const doc = try docOf(ev, out[3]);
     const ids = try providerIds(ev, env, providers);
     var where = bzlLabels(ev, env);
-    var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where };
+    var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where, .selector = env.selector };
     var cfg: ?labels.Label = null;
     if (out[1]) |c| {
         if (c != .string) return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
@@ -435,8 +440,7 @@ fn pluginKinds(ev: *Eval, env: *const Env, param: []const u8, want: []const u8, 
 
 /// The attribute of `ty`, its default coerced where `env` says (in the cell of the file the call is in), as a value.
 fn make(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const u8) Error!Value {
-    var where = bzlLabels(ev, env);
-    return (try build(ev, ty, default, doc, &where)).toValue();
+    return (try build(ev, env, ty, default, doc)).toValue();
 }
 
 /// Where a `.bzl` file reads a label: in its cell, with no package.
@@ -444,12 +448,14 @@ fn bzlLabels(ev: *Eval, env: *const Env) deps.Labels {
     return .{ .resolver = env.resolver, .cell = ev.module.at.cell };
 }
 
-/// The attribute of `ty` with `default` coerced to it (Buck2's `Attribute::attr`), a label read where `where` says.
-fn build(ev: *Eval, ty: AttrType, default: ?Value, doc: []const u8, where: *deps.Labels) Error!*const Attr {
+/// The attribute of `ty` with `default` coerced to it (Buck2's `Attribute::attr`), a label read in the cell of the file the call is in,
+/// and a `select()` read by the environment's `selector`.
+fn build(ev: *Eval, env: *const Env, ty: AttrType, default: ?Value, doc: []const u8) Error!*const Attr {
     const t = try new(ev, ty);
     var coerced: ?NodeValue = null;
     if (default) |d| {
-        var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = where };
+        var where = bzlLabels(ev, env);
+        var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where, .selector = env.selector };
         coerced = coerce.coerce(&ctx, t, d) catch |e| return attrs.raise(&ctx, switch (e) {
             error.Coerce => ctx.context("Error coercing attribute default", &.{}),
             else => e,
