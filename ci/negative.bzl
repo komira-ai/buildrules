@@ -570,8 +570,14 @@ FAULTY = [
     ("//rules/docs/tests:marker_absent_when_run_fails", "//rules/docs/tests:greet", "check marker: TEST FAILED: "),
     # docs_site (rules/docs/defs.bzl, rules/docs/tests/fixture_faulty/BUCK): a block whose output differs, a dead link, a page in no section, a runner naming no
     # binding, a binding the build gives that docs.toml does not declare, and one docs.toml declares that the build does not give, each red at its line with its code
-    # (a block that fails: `output differs`). The control of each is the same check of the green fixture.
+    # (a block that fails: `output differs`). The control of each is the same check of the green fixture. The site written behind the checks
+    # (`:<name>`, `docsite render`) does not exist while one is red: the rows failing_block_means_no_dist and failing_link_means_no_dist, the control
+    # the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
+    # declares none, is red with mcp-off; the control is the fixture's site.
+    ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docsite: mcp-off: rules/docs/tests/fixture/docs.toml has no `[api.mcp]`"),
+    ("//rules/docs/tests/fixture_faulty:dead_link", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
     ("//rules/docs/tests/fixture_faulty:dead_link_links", "//rules/docs/tests/fixture:docs_links", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
+    ("//rules/docs/tests/fixture_faulty:failing_block", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:failing_block_blocks_failing_block_index", "//rules/docs/tests/fixture:docs_blocks_docs_guide", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:missing_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/missing_binding/docs.toml:17:binding-missing: the binding `greet` is not given to docblocks"),
     ("//rules/docs/tests/fixture_faulty:unbound_runner_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unbound_runner/docs.toml:15:runner-unbound: the runner of `sql` is `fixture-sq`"),

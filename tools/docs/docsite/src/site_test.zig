@@ -1,6 +1,7 @@
 //! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, a page at the URL of a
 //! file dist writes, the summary, domain, note and optional of a section, pages excluded, a docs.toml with no domain or an excluded home
-//! page, a docs.toml that is not TOML or that its schema refuses, and every allocation failing.
+//! page, a docs.toml that is not TOML or that its schema refuses, whether docs.toml declares the MCP server (mcpOn), and every
+//! allocation failing.
 
 const std = @import("std");
 const site = @import("site.zig");
@@ -187,6 +188,23 @@ test "a docs.toml with no domain, and one whose home page is excluded, are refus
     try t.expectEqualStrings("home-excluded: d/h.md is the home page and `pages.exclude` names `d`: the site would have no page at /", got[1]);
 }
 
+test "mcpOn: [api.mcp] is on; no [api], [api] without mcp, and skill.mcp alone are mcp-off; an unusable docs.toml is unusable" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n";
+    try t.expect(try site.mcpOn(a, "docs.toml", base ++ "[api.mcp]\nserver_name = \"demo\"\n") == .on);
+    try t.expect(try site.mcpOn(a, "docs.toml", base ++ "[api]\ncli = \"demo\"\n[api.mcp]\n") == .on);
+    const off = "mcp-off: site/docs.toml has no `[api.mcp]`: the site declares no MCP server";
+    try t.expectEqualStrings(off, (try site.mcpOn(a, "site/docs.toml", base)).off);
+    try t.expectEqualStrings(off, (try site.mcpOn(a, "site/docs.toml", base ++ "[api]\ncli = \"demo\"\n")).off);
+    try t.expectEqualStrings(off, (try site.mcpOn(a, "site/docs.toml", base ++
+        "[skill]\nname = \"demo\"\nuse_when = \"Use it.\"\ntext = \"d/h.md\"\nmcp = true\n")).off);
+    try t.expectEqualStrings("docs.toml:2: not TOML: expected `=` after a key", (try site.mcpOn(a, "docs.toml", "schema = 1\nname\n")).unusable);
+    try t.expectEqualStrings("docs.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)", (try site.mcpOn(a, "docs.toml", head ++
+        "[pages]\nroots = [\"d\"]\n[api.mcp]\n")).unusable);
+}
+
 test "urlOf, rawUrlOf and fileOf" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -223,6 +241,23 @@ test "every allocation that fails is returned as OutOfMemory" {
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
             if (site.load(failing.allocator(), "docs.toml", src)) |_| {
+                try t.expect(!failing.has_induced_failure);
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+    for ([_][]const u8{
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n[api.mcp]\n",
+        head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n",
+        head ++ "[pages]\nroots = [\"d\"]\n",
+        "name\n",
+    }) |src| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (site.mcpOn(failing.allocator(), "docs.toml", src)) |_| {
                 try t.expect(!failing.has_induced_failure);
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);

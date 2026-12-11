@@ -13,7 +13,9 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
                       platform: `docblocks selftest-pass --report <name>.json` (rules/docs/README.md, "docs_check"; RELEASING.md, "The docs
                       tools").
   docs_site           a macro: the checks of a repository's documentation (`docblocks manifest`, `docblocks links`, `doc_examples_check`, and
-                      one `docblocks run` action per page) and a target that groups them (rules/docs/README.md, "docs_site").
+                      one `docblocks run` action per page) and a target that groups them; the site, `docsite render`'s dist, written only
+                      once every check passed, check-dist on it and the bundle of its held publish script; and the gate of its MCP
+                      server, red with mcp-off when docs.toml declares none (rules/docs/README.md, "docs_site").
   proto_descriptors   runs `<dump> --out descriptors.binpb` (proto_descriptors_run.zig) with an empty environment in an empty directory,
                       and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default
                       output is the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes it
@@ -307,6 +309,155 @@ _docs_group = rule(
     },
 )
 
+# ---- the site docs_site writes ---------------------------------------------------------------------------------------------------------
+# The site of a repository's documentation and what is made of it (rules/docs/README.md, "docs_site"): dist, written by `docsite render`
+# only once every check above passed; check-dist's verdict on it; the bundle of the held publish script; and the gate of the site's MCP
+# server. Each runs the docsite of this commit on a linux x86_64 execution platform.
+
+def _dist_of(dep):
+    """The directory `docsite render` wrote: the one default output of a `_docs_dist` target."""
+    return dep[DefaultInfo].default_outputs[0]
+
+def _docs_dist_impl(ctx):
+    where = str(ctx.label.raw_target())
+    package = ctx.label.package
+
+    # The tree docs.toml names its files in: render reads every page and example file from the directory of `--docs` by the path docs.toml
+    # gives, a path from the repository's root, so the action is given a directory of its own that holds docs.toml at its root and each
+    # page and example file at its repository path. A docs.toml at the repository's root is at the same path in both.
+    files = {_repo_path(where, package, f): f for f in ctx.attrs.pages + ctx.attrs.example_files}
+    files["docs.toml"] = ctx.attrs.docs
+    tree = ctx.actions.copied_dir(ctx.label.name + ".tree", files)
+
+    # dist: written only once every check of the site passed, each report a hidden input of the action. A check writes its report only
+    # when it found nothing, so the action never runs while one is red, and a cache hit of dist means they all passed on these inputs.
+    dist = ctx.actions.declare_output("dist", dir = True)
+    checks = []
+    for c in ctx.attrs.checks:
+        checks.extend(c[DefaultInfo].default_outputs)
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._docsite[RunInfo],
+            "render",
+            "--docs",
+            cmd_args(tree, format = "{}/docs.toml"),
+            "--out",
+            dist.as_output(),
+            hidden = checks,
+        ),
+        category = "docs_render",
+    )
+    return [DefaultInfo(default_output = dist)]
+
+_docs_dist = rule(
+    impl = _docs_dist_impl,
+    attrs = {
+        # The checks of the site (the manifest, links, examples and block targets): their reports are hidden inputs of the render.
+        "checks": attrs.list(attrs.dep(), default = []),
+        "docs": attrs.source(),
+        # The files under the example roots: render copies each a page links to.
+        "example_files": attrs.list(attrs.source(), default = []),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
+        "pages": attrs.list(attrs.source(), default = []),
+        "_docsite": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
+    },
+)
+
+def _docs_check_dist_impl(ctx):
+    # `check marker` writes the marker only when `docsite check-dist` exits 0, and prints its refusals when it does not.
+    passed = ctx.actions.declare_output(ctx.label.name + ".passed")
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._check_exe[RunInfo],
+            "marker",
+            "--out",
+            passed.as_output(),
+            "--capture",
+            "--",
+            ctx.attrs._docsite[RunInfo],
+            "check-dist",
+            "--dist",
+            _dist_of(ctx.attrs.dist),
+        ),
+        category = "docs_check_dist",
+    )
+    return [DefaultInfo(default_output = passed)]
+
+_docs_check_dist = rule(
+    impl = _docs_check_dist_impl,
+    attrs = {
+        "dist": attrs.dep(),
+        "labels": attrs.list(attrs.string(), default = []),
+        "_check_exe": attrs.exec_dep(default = "buildrules//rules/check:check", providers = [RunInfo]),
+        "_docsite": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
+    },
+)
+
+def _docs_publish_impl(ctx):
+    # The bundle of the held publish script (tools/docs/docsite, `publish-script`): written only once check-dist passed on dist (its
+    # marker, a hidden input). Nothing here publishes: the owner runs the script the bundle holds.
+    bundle = ctx.actions.declare_output("publish", dir = True)
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._docsite[RunInfo],
+            "publish-script",
+            "--dist",
+            _dist_of(ctx.attrs.dist),
+            "--name",
+            ctx.attrs.site_name,
+            "--out",
+            bundle.as_output(),
+            hidden = ctx.attrs.checked[DefaultInfo].default_outputs,
+        ),
+        category = "docs_publish",
+    )
+    return [DefaultInfo(default_output = bundle)]
+
+_docs_publish = rule(
+    impl = _docs_publish_impl,
+    attrs = {
+        # The `_docs_check_dist` target of `dist`: its marker exists only when check-dist passed.
+        "checked": attrs.dep(),
+        "dist": attrs.dep(),
+        "labels": attrs.list(attrs.string(), default = []),
+        # The name of the script, publish_<site_name>.sh: lowercase letters, digits, `_` and `-` (docsite refuses any other, exit 2).
+        "site_name": attrs.string(),
+        "_docsite": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
+    },
+)
+
+def _docs_mcp_impl(ctx):
+    # `docsite mcp-on` exits 1, `mcp-off`, for a docs.toml that declares no MCP server (`[api.mcp]`); `check marker` writes the marker
+    # only when it exits 0, so the target is red with mcp-off. The marker is its one output: nothing of the server is built here yet.
+    on = ctx.actions.declare_output(ctx.label.name + ".on")
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._check_exe[RunInfo],
+            "marker",
+            "--out",
+            on.as_output(),
+            "--capture",
+            "--",
+            ctx.attrs._docsite[RunInfo],
+            "mcp-on",
+            "--docs",
+            ctx.attrs.docs,
+        ),
+        category = "docs_mcp_on",
+    )
+    return [DefaultInfo(default_output = on)]
+
+_docs_mcp = rule(
+    impl = _docs_mcp_impl,
+    attrs = {
+        "docs": attrs.source(),
+        "_check_exe": attrs.exec_dep(default = "buildrules//rules/check:check", providers = [RunInfo]),
+        "_docsite": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
+    },
+)
+
 def docs_page_target(name, page):
     """The name of the block target of `page` (a path relative to the package) in the docs_site `name`: `<name>_blocks_` and the path without
     `.md`, each character but a letter or digit made `_`: `docs/run-a-query.md` is `docs_blocks_docs_run_a_query`."""
@@ -330,8 +481,14 @@ def docs_site(
       <name>_examples          `doc_examples_check`: every file under an example root is listed by a doc_examples target that passed
       <name>_blocks_<page>     `docblocks run`: the blocks of one page, one action and one report per page
       <name>_check             all of the above
+      <name>                   `docsite render`: dist, the site, written only once every check above passed (their reports are hidden
+                               inputs of the render)
+      <name>_check_dist        `docsite check-dist` on dist
+      <name>_publish           `docsite publish-script` on dist, once check-dist passed: the bundle of the held publish script
+      <name>_mcp               `docsite mcp-on`: red with `mcp-off` when docs.toml declares no MCP server (`[api.mcp]`)
 
-    Each target carries the label `docs_site` (site_label.bzl), by which the affected-target selector (rules/affected) finds them.
+    Each target but `<name>_mcp` carries the label `docs_site` (site_label.bzl), by which the affected-target selector (rules/affected)
+    finds them: `<name>_mcp` is red for every site that declares no MCP server, so no change selects it; it is built when asked for.
 
     `manifest` is the docs.toml; `tools` and `runners` bind the names of its `[[binding]]`s to targets (docs.toml holds no label): a tool is
     on the PATH of every block by its name, and a runner runs the blocks of the language docs.toml gives it, as `PROGRAM FILE DIR`.
@@ -380,3 +537,23 @@ def docs_site(
         )
         checks.append(":" + target)
     _docs_group(name = name + "_check", checks = checks, **extra)
+    _docs_dist(
+        name = name,
+        docs = manifest,
+        pages = pages,
+        example_files = example_files,
+        checks = checks,
+        exec_compatible_with = LINUX_X86_64,
+        **extra
+    )
+    _docs_check_dist(name = name + "_check_dist", dist = ":" + name, exec_compatible_with = LINUX_X86_64, **extra)
+    _docs_publish(
+        name = name + "_publish",
+        dist = ":" + name,
+        checked = ":" + name + "_check_dist",
+        site_name = name,
+        exec_compatible_with = LINUX_X86_64,
+        **extra
+    )
+    mcp_extra = {} if visibility == None else {"visibility": visibility}
+    _docs_mcp(name = name + "_mcp", docs = manifest, exec_compatible_with = LINUX_X86_64, **mcp_extra)

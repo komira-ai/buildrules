@@ -2,14 +2,15 @@
 //! schema, a site refused (exit 1) and a file of it that cannot be read or written (exit 2); llms-lint on a site written, on one whose
 //! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); check-dist the same, a site render wrote passing it;
 //! publish-script's flags, the bundle it writes, a site it refuses (exit 1), and a --dist, a file of it or an --out that cannot be read
-//! or written (exit 2); and an allocation that fails on every path.
+//! or written (exit 2); mcp-on's flags, a docs.toml that declares the MCP server (exit 0), one that does not (exit 1, mcp-off) and one
+//! that cannot be read, is not TOML or fails its schema (exit 2); and an allocation that fails on every path.
 
 const std = @import("std");
 const cli = @import("cli.zig");
 const fixture = @import("fixture_test.zig");
 const t = std.testing;
 
-const usage_text = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n";
+const usage_text = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
 
 /// `docsite <args>` in `dir`; the outcome's bytes live in `arena`.
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
@@ -22,7 +23,7 @@ const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\ndomain = \"doc
 
 /// A tree under `root` of `dir`: docs.toml (the page docs/a.md, `# A`), and beside it a docs.toml for each way a site fails: bad.toml (a
 /// diagram with a box off the grid), twice.toml (two pages at one URL), escape.toml (a link out of the tree), missing.toml (a page that
-/// is not there), broken.toml (not TOML) and schema.toml (no home).
+/// is not there), broken.toml (not TOML) and schema.toml (no home); and mcp.toml, docs.toml with `[api.mcp]`.
 fn tree(dir: std.fs.Dir, root: []const u8) !void {
     try dir.makePath(root);
     var r = try dir.openDir(root, .{});
@@ -37,6 +38,7 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
         .{ "missing.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/none.md\"]\n" },
         .{ "broken.toml", "schema = \n" },
         .{ "schema.toml", head ++ section ++ "pages = [\"docs/a.md\"]\n" },
+        .{ "mcp.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n[api.mcp]\nserver_name = \"demo\"\n" },
         .{ "docs/a.md", "# A\n" },
         .{ "docs/bad.md", "# Bad\n\n```diagram\nalt: A.\nnode c 3 0 \"C\" \"c\"\n```\n" },
         .{ "docs/out.md", "# Out\n\n[up](../../x.md)\n" },
@@ -244,6 +246,32 @@ test "publish-script: a site it refuses is exit 1, one line per refusal; a --dis
     try t.expectEqualStrings("docsite: cannot read docs/x/gone.md: FileNotFound\n", gone.stdout);
 }
 
+test "mcp-on: the flags of the verb" {
+    try refused(&.{"mcp-on"}, "--docs is required");
+    try refused(&.{ "mcp-on", "--docs=" }, "--docs is required");
+    try refused(&.{ "mcp-on", "--docs" }, "--docs needs a value");
+    try refused(&.{ "mcp-on", "--docs", "a", "--docs=b" }, "--docs given twice");
+    try refused(&.{ "mcp-on", "--docs", "mcp.toml", "--out", "out" }, "unknown flag --out");
+    try refused(&.{ "mcp-on", "docs", "mcp.toml" }, "unknown flag docs");
+}
+
+test "mcp_on_with_api_mcp_exits_0: a docs.toml with [api.mcp] is exit 0 and prints nothing, with either flag spelling" {
+    try expectNoSite(&.{ "mcp-on", "--docs", "mcp.toml" }, 0, "");
+    try expectNoSite(&.{ "mcp-on", "--docs=mcp.toml" }, 0, "");
+}
+
+test "mcp_off_without_api_mcp_exits_1: a docs.toml without [api.mcp] is exit 1, one line, mcp-off" {
+    try expectNoSite(&.{ "mcp-on", "--docs", "docs.toml" }, 1, "docsite: mcp-off: docs.toml has no `[api.mcp]`: the site declares no MCP server\n");
+}
+
+test "mcp-on: a docs.toml that cannot be read, is not TOML or fails its schema is exit 2" {
+    try expectNoSite(&.{ "mcp-on", "--docs", "none.toml" }, 2, "docsite: cannot read none.toml: FileNotFound\n");
+    try expectNoSite(&.{ "mcp-on", "--docs", "docs" }, 2, "docsite: cannot read docs: IsDir\n");
+    try expectNoSite(&.{ "mcp-on", "--docs", "broken.toml" }, 2, "docsite: broken.toml:1: not TOML: expected a value\n");
+    try expectNoSite(&.{ "mcp-on", "--docs", "schema.toml" }, 2,
+        "docsite: schema.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)\n");
+}
+
 test "render writes the site into --out and prints nothing, with either flag spelling" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -386,6 +414,12 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         &.{ "docsite", "publish-script", "--dist", "out", "--name=", "--out", "pub" },
         &.{ "docsite", "publish-script", "--name", "a", "--name=b" },
         &.{ "docsite", "publish-script", "--dist", "out", "--name", "demo", "--out", "pub", "--target", "t" },
+        &.{ "docsite", "mcp-on", "--docs", "mcp.toml" },
+        &.{ "docsite", "mcp-on", "--docs", "docs.toml" },
+        &.{ "docsite", "mcp-on", "--docs", "broken.toml" },
+        &.{ "docsite", "mcp-on", "--docs", "schema.toml" },
+        &.{ "docsite", "mcp-on", "--docs", "none.toml" },
+        &.{ "docsite", "mcp-on" },
         &.{"docsite"},
     }) |argv| {
         // resize_fail_index 0 refuses every in-place growth, so a buffer that grows allocates a new one, and that allocation can fail.
