@@ -106,6 +106,26 @@ seed_zig_test(
     visibility = ["PUBLIC"],
 )
 
+# A stand-in for zig that prints nothing and kills itself (silent_kill.zig): the tool of the cc shim's end-to-end test below.
+seed_zig_exe(
+    name = "silent_kill",
+    exec_compatible_with = LINUX_X86_64,
+    src = "silent_kill.zig",
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# The cc shim run as rustc runs its linker, with a zig that is killed and prints nothing: its standard error names the signal, the output and
+# each input read again, and it exits 128 + the signal (shim_killed_test.zig).
+seed_zig_test(
+    name = "shim_killed_test",
+    exec_compatible_with = LINUX_X86_64,
+    src = "shim_killed_test.zig",
+    exec_tools = {"LAUNCH": ":rustc_launch", "STAND_IN": ":silent_kill"},
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
 # The ISA level of the execution platform a test run is placed on (test_run.bzl checks it against the level the test was built for).
 exec_isa(
     name = "exec_isa",
