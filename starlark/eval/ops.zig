@@ -194,7 +194,16 @@ pub fn binary(ev: *Eval, op: ast.BinOp, lhs: Value, rhs: Value) Error!Value {
     }
     if (lhs == .set) if (try set_methods.binary(ev, op, lhs.set, rhs)) |v| return v;
     if (lhs == .dict) if (try dict_methods.binary(ev, op, lhs.dict, rhs)) |v| return v;
+    if (op == .add) if (try hostAdd(ev, lhs, rhs)) |v| return v;
     return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = lhs }, .{ .s = std.mem.trim(u8, op.text(), " ") }, .{ .t = rhs } });
+}
+
+/// `lhs + rhs` by the kind of a host's value on either side (value.zig, `HostKind.add`): the left value's kind first, then the right
+/// one's, as starlark-rust tries the left value's `add`, then the right value's `radd`. null: neither adds them.
+fn hostAdd(ev: *Eval, lhs: Value, rhs: Value) Error!?Value {
+    if (lhs == .host) if (lhs.host.kind.add) |add| if (try add(ev, lhs, rhs)) |v| return v;
+    if (rhs == .host) if (rhs.host.kind.add) |add| return add(ev, lhs, rhs);
+    return null;
 }
 
 fn number(v: Value) bool {
@@ -308,9 +317,12 @@ fn repeat(ev: *Eval, seq: Value, n: int.Int) Error!Value {
     }
 }
 
-/// `t op= rhs`: as `t = t op rhs`, but a list's `+=` extends the list itself (and gives it back).
+/// `t op= rhs`: as `t = t op rhs`, but a list's `+=` extends the list itself (and gives it back). Before it does, the kind of a host's
+/// value on the right is asked for the sum, which is then the result and the list is left as it is: starlark-rust asks the right value's
+/// `radd` first, so that `x += select(...)` is `x = x + select(...)`.
 pub fn augmented(ev: *Eval, old: Value, op: ast.AssignOp, rhs: Value) Error!Value {
     if (op == .add and old == .list) {
+        if (rhs == .host) if (rhs.host.kind.add) |add| if (try add(ev, old, rhs)) |v| return v;
         try old.list.checkMutable(ev, "apply += to");
         const xs = try items(ev, rhs, "+=");
         try old.list.items.appendSlice(ev.arena, xs);

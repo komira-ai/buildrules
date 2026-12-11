@@ -61,8 +61,8 @@ const Refusals = struct {
 
     /// `read` reserved room for every refusal a page can have: three per fence at most (fence-unclosed; its info string's refusal,
     /// hidden-layout or fence-output-orphan; fence-group-single), and those of the hidden comments (hidden.zig), added last.
-    fn add(self: *Refusals, line: usize, code: []const u8, message: []const u8) void {
-        self.list.appendAssumeCapacity(.{ .file = self.file, .line = @intCast(line), .code = code, .message = message });
+    fn add(self: *Refusals, line: usize, code: info.Code, message: []const u8) void {
+        self.list.appendAssumeCapacity(.{ .file = self.file, .line = @intCast(line), .code = @tagName(code), .message = message });
     }
 };
 
@@ -108,7 +108,7 @@ pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const
         owner[i] = null;
         refused[i] = false;
         if (f.close_line == null) {
-            refusals.add(f.line, "fence-unclosed", "the fence is never closed: it runs to the end of its container or the page");
+            refusals.add(f.line, .@"fence-unclosed", "the fence is never closed: it runs to the end of its container or the page");
         }
         switch (try info.parse(alloc, f.info, langs)) {
             .refused => |p| {
@@ -119,29 +119,29 @@ pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const
             .code => |c| {
                 const h = hid.lines[i];
                 if (std.mem.eql(u8, c.lang, "mojo") and !c.attrs.module and h.before.len > 0 and h.before[0].number == 1) {
-                    refusals.add(1, "hidden-layout", "the block's first line is page line 1, a mojo-hidden line, which leaves no line before it for `def main() raises:`");
+                    refusals.add(1, .@"hidden-layout", "the block's first line is page line 1, a mojo-hidden line, which leaves no line before it for `def main() raises:`");
                 }
                 owner[i] = blocks.items.len;
                 blocks.appendAssumeCapacity(.{ .line = @intCast(f.line), .lang = c.lang, .info = f.info, .attrs = c.attrs, .body = f.body, .hidden = h });
             },
             .output => |stream| {
                 const prev = f.after orelse {
-                    refusals.add(f.line, "fence-output-orphan", "an output fence follows the code block it belongs to; no code block is just before this one");
+                    refusals.add(f.line, .@"fence-output-orphan", "an output fence follows the code block it belongs to; no code block is just before this one");
                     continue;
                 };
                 if (refused[prev]) continue;
                 const b = owner[prev] orelse {
-                    refusals.add(f.line, "fence-output-orphan", try std.fmt.allocPrint(alloc, "the output fence at line {d} has no block, so neither has this one", .{fs[prev].line}));
+                    refusals.add(f.line, .@"fence-output-orphan", try std.fmt.allocPrint(alloc, "the output fence at line {d} has no block, so neither has this one", .{fs[prev].line}));
                     continue;
                 };
                 const block = &blocks.items[b];
                 if (notRun(block.lang, block.attrs, langs)) |why| {
-                    refusals.add(f.line, "fence-output-orphan", try std.fmt.allocPrint(alloc, "the block at line {d} does not run: {s}", .{ block.line, why }));
+                    refusals.add(f.line, .@"fence-output-orphan", try std.fmt.allocPrint(alloc, "the block at line {d} does not run: {s}", .{ block.line, why }));
                     continue;
                 }
                 const slot = if (stream == .stdout) &block.stdout else &block.stderr;
                 if (slot.*) |taken| {
-                    refusals.add(f.line, "fence-output-orphan", try std.fmt.allocPrint(alloc, "the block at line {d} has its {s} at line {d} already", .{ block.line, @tagName(stream), taken.line }));
+                    refusals.add(f.line, .@"fence-output-orphan", try std.fmt.allocPrint(alloc, "the block at line {d} has its {s} at line {d} already", .{ block.line, @tagName(stream), taken.line }));
                     continue;
                 }
                 slot.* = .{ .line = @intCast(f.line), .text = try text(alloc, f.body) };
@@ -157,7 +157,7 @@ pub fn read(alloc: Allocator, file: []const u8, page: []const u8, langs: []const
         for (blocks.items) |o| {
             if (o.attrs.group) |h| n += @intFromBool(std.mem.eql(u8, g, h));
         }
-        if (n == 1) refusals.add(b.line, "fence-group-single", try std.fmt.allocPrint(alloc, "only this block has group={s}; blocks of one group share a directory, so a group of one is a misspelt name", .{g}));
+        if (n == 1) refusals.add(b.line, .@"fence-group-single", try std.fmt.allocPrint(alloc, "only this block has group={s}; blocks of one group share a directory, so a group of one is a misspelt name", .{g}));
     }
     refusals.list.appendSliceAssumeCapacity(hid.refusals);
     std.mem.sort(report.Refusal, refusals.list.items, {}, report.before);

@@ -18,6 +18,10 @@
 //! `coerceAttribute` is Buck2's `Attribute::coerce`, the coercion of a target's value for one attribute: `None` takes the default, an
 //! attribute with no default needs a value, and an `attrs.default_only` attribute takes none.
 //!
+//! A `select()`, and a sum of one with another value, is read by the context's `selector` (engine/select), which `coerce` asks first
+//! about every value it meets: the value of an attribute, an element of a list or a tuple, a value of a dict; not a value inside an
+//! `attrs.any`, as in Buck2. With no `selector` such a value is refused as any value of the wrong type.
+//!
 //! The dependency kinds (`dep`, `transition_dep`, `source`, `label`, `arg`, `query`, `plugin_dep`) are coerced by deps.zig, with the
 //! context's `labels`: where the value is read (its cell, and for a build file its package and the tree of the package's files).
 
@@ -49,11 +53,17 @@ pub const Failure = struct {
 };
 
 /// A coercion: the evaluation whose values it reads, the arena the node values are made in, where a label is read (null: nowhere, and a
-/// value of a dependency kind is refused), and the failure of the last refusal.
+/// value of a dependency kind is refused), what reads a `select()`, whether the attribute takes one, and the failure of the last refusal.
 pub const Ctx = struct {
     ev: *Eval,
     arena: Allocator,
     labels: ?*deps.Labels = null,
+    /// What reads a value that is a `select()` or a sum of one, wherever `coerce` meets it (engine/select's coercion); null: none is
+    /// read, and such a value is refused as a value of the wrong type.
+    selector: ?*const Selector = null,
+    /// Whether the attribute is configurable, so that it may hold a `select()` (Buck2's `AttrIsConfigurable`): every attribute a rule
+    /// declares is; some of the attributes every target has (`name`, `visibility`) are not. Read by the `selector`.
+    configurable: bool = true,
     failure: Failure = .{},
 
     /// Starts the failure with its root message (`fmt` with `args`, as `Eval.fail` takes them).
@@ -83,8 +93,23 @@ fn message(arena: Allocator, fmt: []const u8, args: []const eval.interp.Arg) All
     return out.written();
 }
 
-/// `v` coerced to `ty`, as Buck2's `CoercedAttr::coerce`: its refusal under the context `Error coercing <repr of v>`.
+/// The coercion of a `select()`, which a later module of the engine owns (engine/select): `coerce` asks it first about every value it
+/// meets.
+pub const Selector = struct {
+    /// `v` coerced to `ty` when `v` is a value this coercion reads (a `select()`, a sum of one), else null. `default` is the attribute's
+    /// default when `v` is a target's value for the attribute itself, else null (Buck2's `default_attr`).
+    coerce: *const fn (ctx: *Ctx, ty: *const AttrType, v: Value, default: ?NodeValue) Error!?NodeValue,
+};
+
+/// `v` coerced to `ty`, as Buck2's `CoercedAttr::coerce` (`coerceWithDefault` with no default).
 pub fn coerce(ctx: *Ctx, ty: *const AttrType, v: Value) Error!NodeValue {
+    return coerceWithDefault(ctx, ty, v, null);
+}
+
+/// `v` coerced to `ty`, as Buck2's `CoercedAttr::coerce` with its `default_attr`: a value the context's `selector` reads is its, with
+/// `default`; any other value is coerced here, its refusal under the context `Error coercing <repr of v>`.
+pub fn coerceWithDefault(ctx: *Ctx, ty: *const AttrType, v: Value, default: ?NodeValue) Error!NodeValue {
+    if (ctx.selector) |s| if (try s.coerce(ctx, ty, v, default)) |n| return n;
     return coerceItem(ctx, ty, v) catch |e| {
         if (e != error.Coerce) return e;
         return ctx.context("Error coercing {}", &.{.{ .v = v }});
@@ -266,8 +291,9 @@ pub fn lowercase(ev: *Eval, s: []const u8) eval.interp.Error![]const u8 {
 }
 
 /// What a target's value for an attribute is (Buck2's `Attribute::coerce`), `name` naming the attribute: `None` with a default is the
-/// default (the same value for every target); `None` with no default is refused; any other value is coerced, its refusal under the
-/// context ``Error coercing attribute `<name>` of type `<attr>` ``. An `attrs.default_only` attribute takes `None` only.
+/// default (the same value for every target); `None` with no default is refused; any other value is coerced with the attribute's
+/// default (`coerceWithDefault`: a `None` branch of a `select()` is the default), its refusal under the context
+/// ``Error coercing attribute `<name>` of type `<attr>` ``. An `attrs.default_only` attribute takes `None` only.
 pub fn coerceAttribute(ctx: *Ctx, attr: *const Attr, name: []const u8, v: Value) Error!NodeValue {
     if (attr.default_only) {
         if (v == .none) return attr.default.?;
@@ -276,7 +302,7 @@ pub fn coerceAttribute(ctx: *Ctx, attr: *const Attr, name: []const u8, v: Value)
     if (v == .none) {
         return attr.default orelse ctx.fail("Parameter `{}` had no value provided, but it is mandatory", &.{.{ .s = name }});
     }
-    return coerce(ctx, attr.ty, v) catch |e| {
+    return coerceWithDefault(ctx, attr.ty, v, attr.default) catch |e| {
         if (e != error.Coerce) return e;
         var shown: Writer.Allocating = .init(ctx.arena);
         attr.format(&shown.writer) catch return error.OutOfMemory;

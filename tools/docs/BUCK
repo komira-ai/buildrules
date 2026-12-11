@@ -18,4 +18,12 @@ zig_test(
     visibility = ["//ci:"],
 )
 
+# The README, for the fixture gate, which holds every program its first table names to having no update or bless flag
+# (tools/docs/fixture_gate/README.md).
+export_file(
+    name = "README.md",
+    src = "README.md",
+    visibility = ["//tools/docs/fixture_gate:"],
+)
+
 scrub_files()

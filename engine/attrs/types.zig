@@ -186,7 +186,7 @@ pub const Attr = struct {
 /// The type of an attribute as a value of the interpreter: `type(attrs.string())` is `Attr`, Buck2's name for it.
 pub const kind: eval.value.HostKind = .{ .name = "Attr", .repr = writeAttr };
 
-fn writeAttr(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
+fn writeAttr(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const a: *const Attr = @ptrCast(@alignCast(ptr));
     return a.format(w);
 }

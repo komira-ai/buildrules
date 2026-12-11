@@ -1266,6 +1266,14 @@ must give no refusal, among them the tierstore bundle of the design's worked exa
 The reference validator of the specification, `skills-ref validate`, is not part of any check here: a person runs it once on the first real
 bundle and records its result.
 
+## The fixture gate
+
+`fixture_gate` (`tools/docs/fixture_gate/`, README.md there) is not a docs tool: it is the check that holds docblocks to its fixtures, and
+`//tools/docs/fixture_gate:docblocks_fixtures_gated` runs it in the pull request check. It fails when a refusal code or a run class of
+docblocks has no fixture whose `expect.json`, written by hand, names it; when docblocks run on a fixture does not write its `expect.json`
+byte for byte; when a language of the runner table lacks its pass, syntax error or run error fixture; and when the help of a program of
+the first table of this file names a flag that holds `update`, `bless`, `accept` or `regenerate`: no docs tool writes the file it is checked against.
+
 ## In a release
 
 Every release ships each docs tool that is a program as one static executable per release target, `buildrules-docs-<tool>-<version>-<target>`,

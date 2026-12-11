@@ -78,3 +78,29 @@ test "each allocation of a coercion refused stops it with out of memory, in ever
         \\assert_eq(each_refused(attrs.any(), [1.5]), "Error coercing attribute `x` of type `attrs.any()`: Error coercing [1.5]: Cannot coerce value of type `float` to any: `1.5`")
     );
 }
+
+test "the context's selector is asked first about every value coerce meets, and a target's value alone is given the default" {
+    try kit.expectRuns(
+        \\s = attrs.string(default = "d")
+        \\assert_eq(target(s, fake), '"d"')
+        \\assert_eq(target(attrs.string(), fake), '"no default"')
+        \\assert_eq(coerced(s, fake), '"no default"')
+        \\assert_eq(target(attrs.list(attrs.string(), default = ["d"]), ["a", fake]), '["a", "no default"]')
+        \\assert_eq(coerced(attrs.dict(attrs.string(), attrs.int()), {"k": fake}), '{"k": "no default"}')
+        \\assert_eq(coerced(attrs.tuple(attrs.int(), attrs.bool()), (1, fake)), '(1, "no default")')
+        \\assert_eq(coerced(attrs.option(attrs.int()), fake), '"no default"')
+        \\assert_eq(repr(attrs.int(default = fake)), 'attrs.int(default="no default")')
+        \\assert_eq(each_refused(attrs.list(attrs.string()), ["a", fake]), '["a", "no default"]')
+    );
+}
+
+test "a value inside an attrs.any is not the selector's: it is refused as any value of a type any does not take" {
+    try kit.expectError("coerced(attrs.any(), [fake])", "Error coercing [fake]: Cannot coerce value of type `Fake` to any: `fake`");
+}
+
+test "attrs.option takes a default that may be None: None, or what the selector made of a value, when it may be None" {
+    try kit.expectRuns(
+        \\assert_eq(repr(attrs.option(attrs.int(), default = None)), "attrs.option(attrs.int(), default=None)")
+    );
+    try kit.expectError("attrs.option(attrs.int(), default = fake)", "`attrs.option` `default` parameter must be `None` or absent, got `\"no default\"`.\n`None` as an attribute value always picks the default. For `attrs.option`, if the default isn't `None`, there is no way to express `None`.");
+}

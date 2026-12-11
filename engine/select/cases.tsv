@@ -1,0 +1,107 @@
+# The coercion of select() to each attribute type, one row per case, with Buck2's texts at facebook/buck2 commit
+# 6507dd157a6f81a810c48583edf1758dd0c337c5: app/buck2_interpreter_for_build/src/attrs/coerce/coerced_attr.rs (a selector, its keys, its
+# branches and a sum), app/buck2_node/src/attrs/attr_type.rs (`supports_concat`), app/buck2_node/src/attrs/coerced_attr.rs (the display of
+# a selector, a concat, select_fail and select_incompatible), and tests/core/configurations/test_nested_select_coercion_data and
+# test_select_concat_data (the rows buck2_nested_select_coercion and buck2_select_concat).
+# cases_test.zig runs each row in a session of the interpreter with the kit of kit_test.zig: an attribute is made in the file
+# root//foo/defs.bzl, and a value is coerced in the build file of the package root//foo of the kit's fixture.
+#
+# Columns, tab-separated: the case, the kind, the attribute (a Starlark expression), the value (a Starlark expression; - for none), the
+# expectation. In the expectation \n is a newline and \\ a backslash; every other character is itself.
+#   repr      repr(<attribute>) is the expectation.
+#   made      evaluating <attribute> fails with the expectation.
+#   ok        coerced(<attribute>, <value>), Buck2's text of the coerced value, is the expectation.
+#   error     coerced(<attribute>, <value>) fails with the expectation.
+#   canonical canonical(<attribute>, <value>), the canonical text of a target's value, is the expectation.
+#   target    target(<attribute>, <value>), a target's value for the attribute x, is the expectation.
+#   refused   target(<attribute>, <value>) fails with the expectation.
+#   fixed     fixed(<attribute>, <value>), a target's value for x when x is not configurable, fails with the expectation.
+case	kind	attr	value	expect
+any_select	ok	attrs.any()	select({":a": [1, "x"], "DEFAULT": None})	select({"root//foo:a": [1, "x"], "DEFAULT": None})
+any_concat	ok	attrs.any()	[1] + select({"DEFAULT": "s"})	[1]+select({"DEFAULT": "s"})
+any_select_fail_branch	ok	attrs.any()	select({"DEFAULT": select_fail("m")})	select({"DEFAULT": select_fail("m")})
+any_select_inside_value_refused	error	attrs.any()	[select({"DEFAULT": 1})]	Error coercing [select({"DEFAULT": 1})]: Cannot coerce value of type `Select` to any: `select({"DEFAULT": 1})`
+bool_select	ok	attrs.bool()	select({":a": True, "DEFAULT": False})	select({"root//foo:a": True, "DEFAULT": False})
+bool_branch_wrong_type	error	attrs.bool()	select({":a": True, ":b": 1})	Error coercing 1: Expected `bool`, but got `int (repr: 1)`
+bool_concat_refused	error	attrs.bool()	True + select({"DEFAULT": False})	addition not supported for this attribute type `attrs.bool()`, got `True + select({"DEFAULT": False})`.
+int_select	ok	attrs.int()	select({"//cfg:big": 1 << 40, "DEFAULT": -1})	select({"root//cfg:big": 1099511627776, "DEFAULT": -1})
+int_branch_too_big	error	attrs.int()	select({"DEFAULT": 1 << 63})	Error coercing 9223372036854775808: Integer value is too big to fit in i64: 9223372036854775808
+int_concat_refused	error	attrs.int()	1 + select({"DEFAULT": 2})	addition not supported for this attribute type `attrs.int()`, got `1 + select({"DEFAULT": 2})`.
+string_select	ok	attrs.string()	select({"other//x:y": "o", "DEFAULT": "d"})	select({"other//x:y": "o", "DEFAULT": "d"})
+string_concat	ok	attrs.string()	"a" + select({"DEFAULT": "b"}) + "c"	"a"+select({"DEFAULT": "b"})+"c"
+string_branch_wrong_type	error	attrs.string()	select({"DEFAULT": ["x"]})	Error coercing ["x"]: Expected `str`, but got `list (repr: ["x"])`
+string_select_fail_in_list_branch	error	attrs.list(attrs.string())	select({"DEFAULT": [select_fail("m")]})	Error coercing ["m"]: Error coercing "m": Expected `str`, but got `SelectFail (repr: "m")`
+string_select_fail_alone	error	attrs.string()	select_fail("m")	Error coercing "m": Expected `str`, but got `SelectFail (repr: "m")`
+list_select	ok	attrs.list(attrs.string())	select({":linux": ["-l"], "DEFAULT": []})	select({"root//foo:linux": ["-l"], "DEFAULT": []})
+list_concat_both_sides	ok	attrs.list(attrs.string())	["-W"] + select({":linux": ["-l"]}) + ["-X"]	["-W"]+select({"root//foo:linux": ["-l"]})+["-X"]
+list_concat_spliced	canonical	attrs.list(attrs.string())	["-W"] + (select({":linux": ["-l"]}) + ["-X"])	concat(["-W"], select({"root//foo:linux": ["-l"]}), ["-X"])
+list_element_select	ok	attrs.list(attrs.string())	["a", select({":x": "b", "DEFAULT": "c"})]	["a", select({"root//foo:x": "b", "DEFAULT": "c"})]
+list_element_concat	ok	attrs.list(attrs.string())	["a" + select({"DEFAULT": "b"})]	["a"+select({"DEFAULT": "b"})]
+list_of_list_element_select	ok	attrs.list(attrs.list(attrs.string()))	[["a", select({"DEFAULT": "b"})]]	[["a", select({"DEFAULT": "b"})]]
+list_select_in_branch_of_select	ok	attrs.list(attrs.string())	select({"DEFAULT": [select({":x": "y"})]})	select({"DEFAULT": [select({"root//foo:x": "y"})]})
+list_element_branch_wrong_type	error	attrs.list(attrs.int())	[1, select({":x": "no"})]	Error coercing [1, select({":x": "no"})]: Error coercing "no": Expected `int`, but got `string (repr: "no")`
+dict_select	ok	attrs.dict(attrs.string(), attrs.int())	select({"DEFAULT": {"a": 1}})	select({"DEFAULT": {"a": 1}})
+dict_value_select	ok	attrs.dict(attrs.string(), attrs.int())	{"k": select({":x": 1, "DEFAULT": 2})}	{"k": select({"root//foo:x": 1, "DEFAULT": 2})}
+dict_concat	ok	attrs.dict(attrs.string(), attrs.int())	{"a": 1} + select({"DEFAULT": {"b": 2}})	{"a": 1}+select({"DEFAULT": {"b": 2}})
+dict_sorted_value_select	ok	attrs.dict(attrs.string(), attrs.int(), sorted = True)	{"b": select({"DEFAULT": 2}), "a": 1}	{"a": 1, "b": select({"DEFAULT": 2})}
+dict_value_branch_wrong_type	error	attrs.dict(attrs.string(), attrs.int())	{"k": select({"DEFAULT": "x"})}	Error coercing {"k": select({"DEFAULT": "x"})}: Error coercing "x": Expected `int`, but got `string (repr: "x")`
+tuple_select	ok	attrs.tuple(attrs.int(), attrs.string())	select({"DEFAULT": (1, "a")})	select({"DEFAULT": (1, "a")})
+tuple_element_select	ok	attrs.tuple(attrs.int(), attrs.string())	(1, select({":x": "a"}))	(1, select({"root//foo:x": "a"}))
+tuple_concat_refused	error	attrs.tuple(attrs.int(), attrs.string())	(1, "a") + select({"DEFAULT": (2, "b")})	addition not supported for this attribute type `attrs.tuple(attrs.int(), attrs.string())`, got `(1, "a") + select({"DEFAULT": (2, "b")})`.
+one_of_select	canonical	attrs.one_of(attrs.int(), attrs.string())	select({":x": 1, "DEFAULT": "s"})	select({"root//foo:x": one_of(0, 1), DEFAULT: one_of(1, "s")})
+buck2_select_concat	ok	attrs.one_of(attrs.list(attrs.string()), attrs.int())	[] + select({"DEFAULT": [] + select({"DEFAULT": []})})	[]+select({"DEFAULT": []+select({"DEFAULT": []})})
+one_of_concat_mismatched_types	ok	attrs.one_of(attrs.list(attrs.string()), attrs.int())	1 + select({"DEFAULT": ["a"]})	1+select({"DEFAULT": ["a"]})
+one_of_concat_refused	error	attrs.one_of(attrs.int(), attrs.bool())	1 + select({"DEFAULT": 2})	addition not supported for this attribute type `attrs.one_of(attrs.int(), attrs.bool())`, got `1 + select({"DEFAULT": 2})`.
+option_select_none	ok	attrs.option(attrs.int())	select({":x": None, "DEFAULT": 3})	select({"root//foo:x": None, "DEFAULT": 3})
+option_string_concat	ok	attrs.option(attrs.string())	"a" + select({"DEFAULT": "b"})	"a"+select({"DEFAULT": "b"})
+option_int_concat_refused	error	attrs.option(attrs.int())	1 + select({"DEFAULT": 2})	addition not supported for this attribute type `attrs.option(attrs.int())`, got `1 + select({"DEFAULT": 2})`.
+enum_select	ok	attrs.enum(["red", "green"])	select({":x": "RED", "DEFAULT": "green"})	select({"root//foo:x": "red", "DEFAULT": "green"})
+enum_branch_refused	error	attrs.enum(["red", "green"])	select({"DEFAULT": "blue"})	Error coercing "blue": enum called with `blue`, only allowed: `red`, `green`
+enum_concat_refused	error	attrs.enum(["red", "green"])	"red" + select({"DEFAULT": "green"})	addition not supported for this attribute type `attrs.enum(["red","green"])`, got `"red" + select({"DEFAULT": "green"})`.
+dep_select	ok	attrs.dep()	select({":x": ":a", "DEFAULT": "//cfg:b"})	select({"root//foo:x": "root//foo:a", "DEFAULT": "root//cfg:b"})
+dep_select_canonical	canonical	attrs.dep()	select({":x": ":a"})	select({"root//foo:x": dep("root//foo:a")})
+exec_dep_select_canonical	canonical	attrs.exec_dep()	select({":x": ":a"})	select({"root//foo:x": exec_dep("root//foo:a")})
+toolchain_dep_select_canonical	canonical	attrs.toolchain_dep()	select({"DEFAULT": ":a"})	select({DEFAULT: toolchain_dep("root//foo:a")})
+dep_branch_refused	error	attrs.dep()	select({"DEFAULT": "nope//a:b"})	Error coercing "nope//a:b": Error parsing target pattern `nope//a:b`: unknown cell alias: `nope`. In cell `root`, known aliases are: `other, root`
+dep_concat_refused	error	attrs.dep()	":a" + select({"DEFAULT": ":b"})	addition not supported for this attribute type `attrs.dep()`, got `":a" + select({"DEFAULT": ":b"})`.
+dep_list_concat	ok	attrs.list(attrs.dep())	[":lib"] + select({":cfg[sub]": [":a"], "DEFAULT": []})	["root//foo:lib"]+select({"root//foo:cfg[sub]": ["root//foo:a"], "DEFAULT": []})
+transition_dep_cfg_select	ok	attrs.transition_dep(cfg = "//cfg:t")	select({"DEFAULT": ":a"})	select({"DEFAULT": root//foo:a})
+transition_dep_pair_select	canonical	attrs.transition_dep()	select({":x": (":a", "//cfg:t")})	select({"root//foo:x": transition_dep("root//foo:a", "root//cfg:t")})
+transition_dep_concat_refused	error	attrs.transition_dep(cfg = "//cfg:t")	":a" + select({"DEFAULT": ":b"})	addition not supported for this attribute type `attrs.transition_dep()`, got `":a" + select({"DEFAULT": ":b"})`.
+source_select	ok	attrs.source()	select({":x": "a.c", "DEFAULT": ":gen"})	select({"root//foo:x": "root//foo/a.c", "DEFAULT": "root//foo:gen"})
+source_dir_select	ok	attrs.source(allow_directory = True)	select({"DEFAULT": "dir"})	select({"DEFAULT": "root//foo/dir"})
+source_branch_refused	error	attrs.source()	select({"DEFAULT": "missing.c"})	Error coercing "missing.c": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.
+source_concat_refused	error	attrs.source()	"a" + select({"DEFAULT": ".c"})	addition not supported for this attribute type `attrs.source()`, got `"a" + select({"DEFAULT": ".c"})`.
+label_select	ok	attrs.label()	select({"DEFAULT": "//cfg:l"})	select({"DEFAULT": "root//cfg:l"})
+label_concat_refused	error	attrs.label()	":a" + select({"DEFAULT": ":b"})	addition not supported for this attribute type `attrs.label()`, got `":a" + select({"DEFAULT": ":b"})`.
+arg_concat	canonical	attrs.arg()	"$(location :a) " + select({"DEFAULT": "-x"})	concat(arg("$(location :a) "), select({DEFAULT: arg("-x")}))
+query_select	ok	attrs.query()	select({"DEFAULT": "deps(:a)"})	select({"DEFAULT": "deps(:a)"})
+query_concat_refused	error	attrs.query()	"deps(" + select({"DEFAULT": ":a)"})	addition not supported for this attribute type `attrs.query()`, got `"deps(" + select({"DEFAULT": ":a)"})`.
+plugin_dep_select	ok	attrs.plugin_dep(kind = LintPlugin)	select({"DEFAULT": ":p"})	select({"DEFAULT": "root//foo:p"})
+plugin_dep_concat_refused	error	attrs.plugin_dep(kind = LintPlugin)	":p" + select({"DEFAULT": ":q"})	addition not supported for this attribute type `attrs.plugin_dep()`, got `":p" + select({"DEFAULT": ":q"})`.
+key_other_cell	ok	attrs.int()	select({"other//x:y": 1})	select({"other//x:y": 1})
+key_sub_target	ok	attrs.int()	select({":cfg[sub]": 1})	select({"root//foo:cfg[sub]": 1})
+key_unknown_cell	error	attrs.int()	select({"nope//a:b": 1})	Error parsing target pattern `nope//a:b`: unknown cell alias: `nope`. In cell `root`, known aliases are: `other, root`
+key_pattern	error	attrs.int()	select({"//cfg/...": 1})	Expected a label, got the pattern `//cfg/...`.
+key_read_after_value	error	attrs.int()	select({"nope//a:b": "x"})	Error coercing "x": Expected `int`, but got `string (repr: "x")`
+key_duplicate	error	attrs.int()	select({":a": 1, "root//foo:a": 2, "//foo:a": 3})	duplicate key `root//foo:a` in `select()`
+key_default_only	ok	attrs.string()	select({"DEFAULT": "a"})	select({"DEFAULT": "a"})
+key_none	ok	attrs.string()	select({})	select({})
+buck2_nested_select_coercion	target	attrs.bool(default = True)	select({"DEFAULT": select({"DEFAULT": None})})	select({"DEFAULT": select({"DEFAULT": True})})
+none_branch_without_default	refused	attrs.bool()	select({"DEFAULT": None})	Error coercing attribute `x` of type `attrs.bool()`: Error coercing None: Expected `bool`, but got `NoneType (repr: None)`
+none_branch_coerced_alone	error	attrs.bool(default = True)	select({"DEFAULT": None})	Error coercing None: Expected `bool`, but got `NoneType (repr: None)`
+none_branch_in_list_no_default	target	attrs.list(attrs.option(attrs.int()), default = [1])	[select({"DEFAULT": None})]	[select({"DEFAULT": None})]
+none_branch_in_sum_no_default	refused	attrs.list(attrs.int(), default = [9])	select({"DEFAULT": None}) + [1]	Error coercing attribute `x` of type `attrs.list(attrs.int(), default=[9])`: Error coercing None: Expected `list`, but got `NoneType (repr: None)`
+none_branch_default_is_select	target	attrs.string(default = select({"DEFAULT": "d"}))	select({"//cfg:x": None, "DEFAULT": "e"})	select({"root//cfg:x": select({"DEFAULT": "d"}), "DEFAULT": "e"})
+target_none_takes_select_default	target	attrs.string(default = select({"DEFAULT": "d"}))	None	select({"DEFAULT": "d"})
+default_only_refuses_select	refused	attrs.default_only(attrs.int(default = 1))	select({"DEFAULT": 2})	default_only is not allowed to be specified, but got `select({"DEFAULT": 2})`
+fixed_select	fixed	attrs.string()	select({"DEFAULT": "a"})	Error coercing attribute `x` of type `attrs.string()`: select() cannot be used in non-configurable attribute
+fixed_select_in_list	fixed	attrs.list(attrs.string())	["a", select({"DEFAULT": "b"})]	Error coercing attribute `x` of type `attrs.list(attrs.string())`: Error coercing ["a", select({"DEFAULT": "b"})]: select() cannot be used in non-configurable attribute
+fixed_sum	fixed	attrs.list(attrs.string())	["a"] + select({"DEFAULT": ["b"]})	Error coercing attribute `x` of type `attrs.list(attrs.string())`: select() cannot be used in non-configurable attribute
+default_select	repr	attrs.string(default = select({"//cfg:x": "a", "DEFAULT": "b"}))	-	attrs.string(default=select({"root//cfg:x": "a", "DEFAULT": "b"}))
+default_concat	repr	attrs.list(attrs.string(), default = ["a"] + select({"DEFAULT": ["b"]}))	-	attrs.list(attrs.string(), default=["a"]+select({"DEFAULT": ["b"]}))
+default_select_relative_key	made	attrs.string(default = select({":x": "a"}))	-	Error coercing attribute default: Error parsing target pattern `:x`: Target pattern must be absolute (e.g. `//package:target`). Relative patterns like `:target` are not permitted in this context.
+default_select_branch_refused	made	attrs.int(default = select({"DEFAULT": "a"}))	-	Error coercing attribute default: Error coercing "a": Expected `int`, but got `string (repr: "a")`
+option_default_select_none	repr	attrs.option(attrs.string(), default = select({"DEFAULT": None}))	-	attrs.option(attrs.string(), default=select({"DEFAULT": None}))
+option_default_select_value	made	attrs.option(attrs.string(), default = select({"DEFAULT": "test"}))	-	`attrs.option` `default` parameter must be `None` or absent, got `select({"DEFAULT": "test"})`.\n`None` as an attribute value always picks the default. For `attrs.option`, if the default isn't `None`, there is no way to express `None`.
+transition_dep_default_select	repr	attrs.transition_dep(cfg = "//cfg:t", default = select({"DEFAULT": "//foo:a"}))	-	attrs.transition_dep(default=select({"DEFAULT": root//foo:a}))
