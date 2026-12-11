@@ -55,9 +55,10 @@ pub fn banned(flag: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The marks after a directory in the first table of tools/docs/README.md that say no program is there: nothing yet, or a library
-/// alone. A tool marked "(not in a release yet)" is a program, and has a help.
-const not_programs = [_][]const u8{ "(not added yet)", "(no program yet)" };
+/// The marks after a directory in the first table of tools/docs/README.md that say no program is there: nothing yet, a library
+/// alone, or the scripts a site runs in the browser (tools/docs/browser), which have no help. A tool marked "(not in a release yet)"
+/// is a program, and has a help.
+const not_programs = [_][]const u8{ "(browser modules)", "(not added yet)", "(no program yet)" };
 
 /// The programs the first table of tools/docs/README.md names, in its order, or why a row of it cannot be read.
 pub const Readme = union(enum) { tools: []const []const u8, bad: []const u8 };

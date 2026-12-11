@@ -79,6 +79,7 @@ const table =
     \\| two | Now: a tool, `a|b` in it. | `tools/docs/two/` (not in a release yet) |
     \\| three | Planned. | `tools/docs/three/` (not added yet) |
     \\| four | A library. | `tools/docs/four/` (no program yet) |
+    \\| five | Scripts for the browser. | `tools/docs/five/` (browser modules) |
     \\
     \\| code | what |
     \\|---|---|
@@ -86,7 +87,7 @@ const table =
     \\
 ;
 
-test "the programs of the first table: a tool not in a release is one, a planned tool and a library are not" {
+test "the programs of the first table: a tool not in a release is one, a planned tool, a library and browser modules are not" {
     try expectReadme("one two", table);
 }
 
