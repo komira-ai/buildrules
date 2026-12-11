@@ -17,7 +17,8 @@
 //!  - the binaries: the stamped build of `//cli:release_binaries` and its three tarballs in `build-cli`, the very file the beta runs handed on as `release-cli-bin`
 //!    and checked against the tarball in `archive`, the second build in `verify` that must give the same tarballs, and `release-dist` as the one set of files
 //!    that `verify`, `publish` and `site` read; the docs tools of the same directory packaged by `package-docs` after the tarballs and the .debs in `build-cli` and
-//!    again in `verify`, and attested by one `dist/buildrules-docs-*` pattern per target and one for the pins file (none matches a `.sigstore.json` bundle);
+//!    again in `verify`, and attested by one `dist/buildrules-docs-*` pattern per target, one for the browser modules and one for the pins file (none
+//!    matches a `.sigstore.json` bundle);
 //!  - `tap` (the Homebrew formula as a pull request in the tap): `contents: read`, the exact `if:` of `publish`, a wait for the plan, the tag, the publish and the tool, nothing
 //!    waiting for it, the environment `release`, the formula rendered by one exact command before any token exists, the release bot's token minted for the tap
 //!    repository alone in the second to last step (exact inputs) and given to the last step alone, and the arguments the tap's guard depends on;
@@ -931,7 +932,7 @@ pub fn checkRelease(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, 
         if (std.mem.indexOf(u8, jt, "tool/release sign --dist dist --dry false") == null) try add(a, &f, "the job `attest` does not sign (`tool/release sign --dist dist --dry false`)", .{});
         if (std.mem.indexOf(u8, jt, "--dry true") != null) try add(a, &f, "the job `attest` runs a dry signing", .{});
         // the attested files are the archive, the tarballs, the .debs, the docs files and SHA256SUMS: the subject glob names them all
-        if (std.mem.indexOf(u8, jt, "subject-path: |\ndist/buildrules-*.tar.gz\ndist/buildrules_*.deb\ndist/buildrules-docs-*-linux-x86_64\ndist/buildrules-docs-*-linux-aarch64\ndist/buildrules-docs-*-macos-arm64\ndist/buildrules-docs-*.pins.toml\ndist/SHA256SUMS\n") == null) try add(a, &f, "the job `attest` does not attest `dist/buildrules-*.tar.gz` (the archive and the three tarballs), `dist/buildrules_*.deb` (the two .debs), `dist/buildrules-docs-*-<target>` for each target and `dist/buildrules-docs-*.pins.toml` (the docs files; a pattern that also matched the `.sigstore.json` bundles beside them would attest those) and `dist/SHA256SUMS`", .{});
+        if (std.mem.indexOf(u8, jt, "subject-path: |\ndist/buildrules-*.tar.gz\ndist/buildrules_*.deb\ndist/buildrules-docs-*-linux-x86_64\ndist/buildrules-docs-*-linux-aarch64\ndist/buildrules-docs-*-macos-arm64\ndist/buildrules-docs-browser-*.js\ndist/buildrules-docs-*.pins.toml\ndist/SHA256SUMS\n") == null) try add(a, &f, "the job `attest` does not attest `dist/buildrules-*.tar.gz` (the archive and the three tarballs), `dist/buildrules_*.deb` (the two .debs), `dist/buildrules-docs-*-<target>` for each target, `dist/buildrules-docs-browser-*.js` and `dist/buildrules-docs-*.pins.toml` (the docs files; a pattern that also matched the `.sigstore.json` bundles beside them would attest those) and `dist/SHA256SUMS`", .{});
         // sign comes before the attestation, and both before the upload of what verify and publish read
         const i_sign = std.mem.indexOf(u8, jt, "tool/release sign ");
         const i_att = std.mem.indexOf(u8, jt, "actions/attest-build-provenance@");
@@ -1577,6 +1578,7 @@ const fixture_wf =
     \\            dist/buildrules-docs-*-linux-x86_64
     \\            dist/buildrules-docs-*-linux-aarch64
     \\            dist/buildrules-docs-*-macos-arm64
+    \\            dist/buildrules-docs-browser-*.js
     \\            dist/buildrules-docs-*.pins.toml
     \\            dist/SHA256SUMS
     \\      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2960,14 +2962,17 @@ test "rule: the signature and the attestation are made in attest, once, in that 
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules_*.deb\n", ""), "`dist/buildrules_*.deb` (the two .debs)");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules_*.deb\n", "            dist/buildrules_0.0.1_amd64.deb\n"), "`dist/buildrules_*.deb` (the two .debs)");
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/SHA256SUMS\n", ""), "does not attest `dist/buildrules-*.tar.gz`");
-    // the docs files (the executables and the pins file) are attested by their own glob
+    // the docs files (the executables, the browser modules and the pins file) are attested by their own glob
     // Each docs line left out, a literal file name in place of a pattern, and the one pattern that would also attest the bundles `sign` wrote beside them.
-    for ([_][]const u8{ "-linux-x86_64", "-linux-aarch64", "-macos-arm64", ".pins.toml" }) |tail| {
-        const line = try std.fmt.allocPrint(a, "            dist/buildrules-docs-*{s}\n", .{tail});
+    for ([_][]const u8{ "-linux-x86_64", "-linux-aarch64", "-macos-arm64", "browser-*.js", ".pins.toml" }) |tail| {
+        const line = if (std.mem.startsWith(u8, tail, "browser")) try std.fmt.allocPrint(a, "            dist/buildrules-docs-{s}\n", .{tail}) else try std.fmt.allocPrint(a, "            dist/buildrules-docs-*{s}\n", .{tail});
         try expectFinding(a, r, try mutateIn(a, r.wf, "attest", line, ""), "(the docs files;");
     }
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-*-linux-x86_64\n", "            dist/buildrules-docs-docblocks-0.0.1-linux-x86_64\n"), "(the docs files;");
-    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-*-linux-x86_64\n            dist/buildrules-docs-*-linux-aarch64\n            dist/buildrules-docs-*-macos-arm64\n            dist/buildrules-docs-*.pins.toml\n", "            dist/buildrules-docs-*\n"), "(the docs files;");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-*-linux-x86_64\n            dist/buildrules-docs-*-linux-aarch64\n            dist/buildrules-docs-*-macos-arm64\n            dist/buildrules-docs-browser-*.js\n            dist/buildrules-docs-*.pins.toml\n", "            dist/buildrules-docs-*\n"), "(the docs files;");
+    // a browser module named by its file in place of the pattern, and a pattern that would also attest its bundle
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-browser-*.js\n", "            dist/buildrules-docs-browser-0.0.1-copy.js\n"), "(the docs files;");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "attest", "            dist/buildrules-docs-browser-*.js\n", "            dist/buildrules-docs-browser-*\n"), "(the docs files;");
     // cosign is installed in attest, and sign comes before the attestation, and both before the upload
     try expectFinding(a, r, try mutateIn(a, r.wf, "attest", cosign_step, ""), "does not install cosign");
     // each install names the cosign release, and a different release, a dropped input or a leftover default each turn it red

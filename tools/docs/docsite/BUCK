@@ -397,13 +397,18 @@ zig_test(
 
 # check_dist_every_code_has_a_fixture, each fixture site refused with exactly the refusals of its expect.json and the clean one not at all,
 # budget_default_values_table, the kinds of file, the refusals of a page, the order of the refusals, a dist read from disk and one that
-# cannot be read, and every allocation failing.
+# cannot be read, and every allocation failing. compiled_browser_scripts_pass_check_dist, eval_in_script_fails and fetch_in_script_fails:
+# the clean site with copy.js and docs-menu.js as tsc compiles them (//tools/docs/browser:scripts, `browser/` of the work directory) is
+# refused nothing, and with an eval or a fetch call added to one of them, that call alone, as script-api at its line.
 zig_test(
     name = "check_dist_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/check_dist_test.zig",
     imports = _CHECK,
-    data = {"check_dist": ":check_dist_fixtures"},
+    data = {
+        "browser": "//tools/docs/browser:scripts",
+        "check_dist": ":check_dist_fixtures",
+    },
     zig = _ZIG,
 )
 

@@ -2,7 +2,7 @@ load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The buildrules command line, in Zig, built by the pinned zig behind its unit tests.
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
 load(":release.bzl", "release_binaries")
-load("@buildrules//tools/docs:release.bzl", "docs_release_binaries")
+load("@buildrules//tools/docs:release.bzl", "DOCS_BROWSER", "docs_release_binaries")
 load(":version.bzl", "cli_version", "version_stamp")
 load(":version_cases.bzl", "stamps")
 load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
@@ -201,11 +201,13 @@ zig_exe_target_test(name = "linux_aarch64_is_aarch64_linux_musl", exe = ":buildr
 zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":buildrules_macos_arm64", expect = "aarch64-macos", same_tests_as = ":buildrules", visibility = ["PUBLIC"])
 
 # The three in one directory, `<release target>/buildrules` for each, and beside each the docs tools built for that target, `<release target>/<tool>`
-# (tools/docs/release.bzl): what the release workflow builds with one command, packages and ships (cli/release.bzl).
+# (tools/docs/release.bzl), and the browser modules of the docs tools, the same for every target, at `browser/<file>`: what the release workflow builds
+# with one command, packages and ships (cli/release.bzl).
 release_binaries(
     name = "release_binaries",
     binaries = {name: ":buildrules_" + name.replace("-", "_") for name in _CROSS},
     docs = docs_release_binaries(),
+    browser = DOCS_BROWSER,
     visibility = ["PUBLIC"],
 )
 

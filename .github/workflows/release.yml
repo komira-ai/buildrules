@@ -1,7 +1,8 @@
 # The automatic release (RELEASING.md): every push to main is tested in stages, and a green one that changes more than documentation or CI is released with
 # no human action. The release is a tag `v<MAJOR>.<MINOR>.<PATCH>` and a GitHub release carrying the source archive `buildrules-<version>.tar.gz`, the command
 # line for three platforms `buildrules-cli-<version>-<target>.tar.gz`, the Debian packages of the two Linux ones `buildrules_<version>_<arch>.deb`, the docs tools for the
-# three targets `buildrules-docs-<tool>-<version>-<target>` with their pins file `buildrules-docs-<version>.pins.toml`, their SHA256SUMS, a keyless signature
+# three targets `buildrules-docs-<tool>-<version>-<target>`, the browser modules of the docs tools `buildrules-docs-browser-<version>-<file>`, with their pins
+# file `buildrules-docs-<version>.pins.toml`, their SHA256SUMS, a keyless signature
 # (`<file>.sigstore.json`) and a build provenance attestation of each of those files, and the notes. After the release
 # exists, two channels follow it (the jobs `tap` and `apt-*` below): the Homebrew formula, as a pull request in the tap, and the Debian packages, in the apt
 # repository the products of the organisation share.
@@ -398,6 +399,7 @@ jobs:
             dist/buildrules-docs-*-linux-x86_64
             dist/buildrules-docs-*-linux-aarch64
             dist/buildrules-docs-*-macos-arm64
+            dist/buildrules-docs-browser-*.js
             dist/buildrules-docs-*.pins.toml
             dist/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

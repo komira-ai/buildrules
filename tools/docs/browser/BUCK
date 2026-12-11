@@ -1,0 +1,52 @@
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+# tools/docs/browser: the scripts a docs site runs in the browser, copy.js and docs-menu.js (README.md), written in TypeScript,
+# compiled by the pinned tsc and tested in jsdom by the pinned jest, from the npm packages pins.lock.bzl pins (kpin, from
+# package-lock.json). No install, no network, no host node or npm: everything runs on the farm through buildrules' Node rules.
+
+load("@buildrules//rules/node:modules.bzl", "jest_test", "npm_modules", "tsc_build", "tsc_check")
+load("@buildrules//rules/coverage:jest_cover.bzl", "jest_coverage_floor")
+load(":pins.lock.bzl", "NPM")
+
+_CONFIGS = [
+    "package.json",
+    "tsconfig.json",
+]
+
+npm_modules(
+    name = "modules",
+    lockfile = "package-lock.json",
+    npm = NPM,
+)
+
+# `npm run typecheck`: tsc --noEmit over the scripts and their tests.
+tsc_check(
+    name = "typecheck",
+    visibility = ["//ci:"],
+    modules = ":modules",
+    srcs = glob(["src/**", "test/**"]) + _CONFIGS,
+)
+
+# `npm test`: the jsdom tests (test/*.test.ts), with coverage of src/.
+jest_test(
+    name = "test",
+    coverage = True,
+    visibility = ["//ci:"],
+    modules = ":modules",
+    srcs = glob(["src/**", "test/**"]) + _CONFIGS + ["jest.config.js"],
+)
+
+# The lines and branches of src/ that the tests reach (jest --coverage), held to coverage_floor.txt.
+jest_coverage_floor()
+
+# `npm run build`: the directory of the compiled modules, copy.js and docs-menu.js. The release ships them
+# (tools/docs/release.bzl) and docsite's check-dist tests scan them.
+tsc_build(
+    name = "scripts",
+    modules = ":modules",
+    out_dir = "build/browser",
+    project = "tsconfig.build.json",
+    srcs = glob(["src/**"]) + _CONFIGS + ["tsconfig.build.json"],
+    visibility = ["//ci:", "//cli:", "//tools/docs:", "//tools/docs/docsite:"],
+)
+
+scrub_files()

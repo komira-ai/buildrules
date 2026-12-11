@@ -3,8 +3,8 @@
 //! file and builds its docs check with the docblocks pinned there (README.md).
 //!
 //! pins.toml must be exactly what the release tool writes as `buildrules-docs-<V>.pins.toml` (tools/release/docs.zig, `pinsText`) for the docs tools
-//! this commit builds for every release target, at the version `<V>` pins.toml states: the sha256 and size of each are those of the release's
-//! asset, since a docs tool carries no version stamp. When they differ, the test prints the text pins.toml must hold. The test gets its inputs
+//! this commit builds for every release target and the browser modules it builds, at the version `<V>` pins.toml states: the sha256 and size of
+//! each are those of the release's asset, since a docs tool carries no version stamp. When they differ, the test prints the text pins.toml must hold. The test gets its inputs
 //! in its writable directory BUILDRULES_TEST_WORK (`data` in the BUCK file).
 const std = @import("std");
 const docs = @import("docs");
@@ -45,6 +45,9 @@ test "consumer_fixture_pins_docblocks_and_builds_docs_check" {
             const bytes = try read(a, &.{ "release_binaries", target, tool });
             try files.append(a, .{ .name = try docs.exeName(a, tool, v, target), .bytes = bytes });
         }
+    }
+    for (docs.browser) |file| {
+        try files.append(a, .{ .name = try docs.browserName(a, v, file), .bytes = try read(a, &.{ "release_binaries", "browser", file }) });
     }
     const want = try docs.pinsText(a, v, files.items);
     if (!std.mem.eql(u8, pins, want)) {

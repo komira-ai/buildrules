@@ -1,10 +1,11 @@
 //! check_dist.zig: check_dist_every_code_has_a_fixture, each fixture site of testdata/check_dist (README.md there) refused with exactly
 //! the refusals of its expect.json and the clean one not at all, read from memory and from disk; budget_default_values_table; the kinds
 //! of file; the refusals of a page and their messages; each budget at its edge; the order of the refusals and a repeat given once; a
-//! dist that cannot be read; and every allocation failing.
+//! dist that cannot be read; every allocation failing; and the browser scripts of tools/docs/browser, as tsc compiles them, in the
+//! clean site: refused nothing, and refused script-api, at its line, once an eval or a fetch call is added to one of them.
 //!
 //! The fixtures are given as `check_dist/` of the directory BUILDRULES_TEST_WORK, which the build rule hands a test its data in
-//! (rules/zig/zig.bzl); docsite itself reads no environment variable.
+//! (rules/zig/zig.bzl), and the compiled scripts as `browser/` of it; docsite itself reads no environment variable.
 
 const std = @import("std");
 const cd = @import("check_dist.zig");
@@ -357,6 +358,60 @@ test "lint: a dist with a file that cannot be read fails, by the file's name" {
             break;
         } else |err| try t.expectEqual(error.OutOfMemory, err);
     }
+}
+
+/// The clean fixture site with the browser scripts of tools/docs/browser beside its own, as tsc compiles them (`browser/` of the
+/// work directory, //tools/docs/browser:scripts), the one named `changed` with `tail` added at its end.
+fn withBrowserScripts(a: Allocator, changed: []const u8, tail: []const u8) ![]const cd.File {
+    var root = try fixtures(a);
+    defer root.close();
+    const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
+    var out: std.ArrayList(cd.File) = .empty;
+    try out.appendSlice(a, try siteOf(a, root, "pass", .{ .refusals = &.{} }));
+    for ([_][]const u8{ "copy.js", "docs-menu.js" }) |name| {
+        var bytes = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ work, "browser", name }), 1 << 20);
+        if (std.mem.eql(u8, name, changed)) bytes = try std.mem.concat(a, u8, &.{ bytes, tail });
+        try out.append(a, .{ .path = try std.fmt.allocPrint(a, "assets/fedcba9876543210/{s}", .{name}), .bytes = bytes });
+    }
+    return out.items;
+}
+
+/// The line `tail` starts on when it is added to the end of `name` in `files`.
+fn lineAfter(files: []const cd.File, name: []const u8) usize {
+    const f = findFile(files, name).?;
+    return std.mem.count(u8, f.bytes, "\n") + 1;
+}
+
+test "compiled_browser_scripts_pass_check_dist" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = try withBrowserScripts(a, "", "");
+    try t.expectEqual(@as(usize, 0), (try lines(a, files)).len);
+}
+
+test "eval_in_script_fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = try withBrowserScripts(a, "copy.js", "eval('1');\n");
+    const line = lineAfter(try withBrowserScripts(a, "", ""), "assets/fedcba9876543210/copy.js");
+    const want = try std.fmt.allocPrint(a, "script-api assets/fedcba9876543210/copy.js:{d}: the script uses eval, which the policy or the rule of no markup from a string refuses", .{line});
+    const got = try lines(a, files);
+    try t.expectEqual(@as(usize, 1), got.len);
+    try t.expectEqualStrings(want, got[0]);
+}
+
+test "fetch_in_script_fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = try withBrowserScripts(a, "docs-menu.js", "fetch('/x');\n");
+    const line = lineAfter(try withBrowserScripts(a, "", ""), "assets/fedcba9876543210/docs-menu.js");
+    const want = try std.fmt.allocPrint(a, "script-api assets/fedcba9876543210/docs-menu.js:{d}: the script uses fetch, which the policy or the rule of no markup from a string refuses", .{line});
+    const got = try lines(a, files);
+    try t.expectEqual(@as(usize, 1), got.len);
+    try t.expectEqualStrings(want, got[0]);
 }
 
 /// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): a block that runs once in each of the many

@@ -1,4 +1,4 @@
-# The docs tools of buildrules 0.0.0, each pinned by its sha256 and size for every release target. Copy the tables into your pins.toml.
+# The docs tools of buildrules 0.0.0, each pinned by its sha256 and size: a tool for every release target, a browser module once. Copy the tables into your pins.toml.
 
 [cli_reference]
 version = "0.0.0"
@@ -47,3 +47,19 @@ size = 408008
 [protodoc.platform.macos-arm64]
 sha256 = "552c2cecc47a31bce0ea861eb66fc2251aa4fc3303cd6e91dd2d0a1354bd365b"
 size = 419784
+
+[browser_copy]
+version = "0.0.0"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-browser-{version}-copy.js"
+
+[browser_copy.platform.any]
+sha256 = "bd925323c11601c746a3e3a51e601637a61b43ff474e778728107449c3f031da"
+size = 712
+
+[browser_docs_menu]
+version = "0.0.0"
+url = "https://github.com/komira-ai/buildrules/releases/download/v{version}/buildrules-docs-browser-{version}-docs-menu.js"
+
+[browser_docs_menu.platform.any]
+sha256 = "ce16bb39312431196839b98fca5bd81d524d677966fe98c21a69ed58e40240f2"
+size = 333

@@ -532,7 +532,8 @@ pub const VerifyOpts = struct {
     /// The two .debs of `dist` (`buildrules_<V>_<arch>.deb`), exactly as they are to be published, and the same two made again from the second build.
     debs: []const Blob = &.{},
     rebuilt_debs: []const Blob = &.{},
-    /// The docs files of `dist` (`buildrules-docs-*`, docs.zig: an executable for each docs tool and target, and the pins file), exactly as they are to be
+    /// The docs files of `dist` (`buildrules-docs-*`, docs.zig: an executable for each docs tool and target, each browser module, and the pins file), exactly
+    /// as they are to be
     /// published, and the same files made again from the second build.
     docs: []const Blob = &.{},
     rebuilt_docs: []const Blob = &.{},
@@ -580,7 +581,8 @@ pub fn verify(a: std.mem.Allocator, io: Io, o: VerifyOpts) !assets.Findings {
     }
     if (o.debs.len != want_debs.items.len) try assets.add(a, &f, "dist holds {d} .debs, not {d}", .{ o.debs.len, want_debs.items.len });
 
-    // 0c. and the docs files are the set of this version (an executable for each docs tool and target, and the pins file), once each, and nothing else.
+    // 0c. and the docs files are the set of this version (an executable for each docs tool and target, each browser module, and the pins file), once each, and
+    // nothing else.
     const want_docs = try docs.expectedNames(a, number);
     for (want_docs) |n| {
         var count: usize = 0;
@@ -695,17 +697,17 @@ pub fn verify(a: std.mem.Allocator, io: Io, o: VerifyOpts) !assets.Findings {
     }
     if (o.rebuilt_docs.len != want_docs.len) try assets.add(a, &f, "the second build holds {d} docs files, not {d}", .{ o.rebuilt_docs.len, want_docs.len });
 
-    // 5c. each docs executable has the file header of its target, and the pins file is the one these executables give.
+    // 5c. each docs executable has the file header of its target, each browser module is UTF-8 text, and the pins file is the one these files give.
     for (want_docs) |n| {
         const file = blobNamed(o.docs, n) orelse continue;
-        if (docs.headerProblem(n, file.bytes)) |why| try assets.add(a, &f, "{s} is not the executable of its target: {s}", .{ n, why });
+        if (docs.headerProblem(n, file.bytes)) |why| try assets.add(a, &f, "{s} is not {s}: {s}", .{ n, if (docs.parse(n).? == .browser) "a browser module" else "the executable of its target", why });
     }
     if (blobNamed(o.docs, want_docs[want_docs.len - 1])) |pins| {
         if (docs.pinsText(a, number, o.docs)) |want_pins| {
-            if (!std.mem.eql(u8, pins.bytes, want_pins)) try assets.add(a, &f, "{s} is not the pins of the docs executables of dist: it must be exactly the text `release package-docs` writes from them", .{pins.name});
+            if (!std.mem.eql(u8, pins.bytes, want_pins)) try assets.add(a, &f, "{s} is not the pins of the docs files of dist: it must be exactly the text `release package-docs` writes from them", .{pins.name});
         } else |e| switch (e) {
             error.OutOfMemory => return e,
-            else => try assets.add(a, &f, "{s} cannot be checked against the docs executables of dist: {s}", .{ pins.name, @errorName(e) }),
+            else => try assets.add(a, &f, "{s} cannot be checked against the docs files of dist: {s}", .{ pins.name, @errorName(e) }),
         }
     }
 
@@ -798,7 +800,7 @@ pub const PublishOpts = struct {
     tarballs: []const Blob = &.{},
     /// The two .debs of `dist`.
     debs: []const Blob = &.{},
-    /// The docs files of `dist` (docs.zig): an executable for each docs tool and target, and the pins file.
+    /// The docs files of `dist` (docs.zig): an executable for each docs tool and target, each browser module, and the pins file.
     docs: []const Blob = &.{},
     /// The `<file>.sigstore.json` of each of the files above (the archive, the three tarballs, the two .debs, the docs files and SHA256SUMS).
     bundles: []const Blob = &.{},
@@ -807,7 +809,7 @@ pub const PublishOpts = struct {
 pub const PublishResult = enum { created, uploaded, unchanged };
 
 /// The files a release holds, in the order they are listed: the source archive, the three tarballs (target order), the two .debs (architecture order), the docs
-/// files (executables by tool, then target, then the pins file), SHA256SUMS, then the signature bundle of each of those. A tarball, a .deb, a docs file or a
+/// files (executables by tool, then target, then the browser modules, then the pins file), SHA256SUMS, then the signature bundle of each of those. A tarball, a .deb, a docs file or a
 /// bundle that is missing, empty or not expected is an error: a release is made of exactly these files.
 fn releaseFiles(a: std.mem.Allocator, o: PublishOpts, number: []const u8) ![]Blob {
     var out = std.ArrayList(Blob).empty;
@@ -900,7 +902,11 @@ pub fn publish(a: std.mem.Allocator, io: Io, o: PublishOpts) !PublishResult {
             var packages = std.ArrayList(assets.Binary).empty;
             for (files[1 + binhdr.targets.len .. docs_at], ours[1 + binhdr.targets.len .. docs_at]) |b, h| try packages.append(a, .{ .name = b.name, .sha256 = h.sha256 });
             var docs_files = std.ArrayList(assets.Binary).empty;
-            for (files[docs_at .. payload_files - 1], ours[docs_at .. payload_files - 1]) |b, h| try docs_files.append(a, .{ .name = b.name, .sha256 = h.sha256 });
+            var browser_files = std.ArrayList(assets.Binary).empty;
+            for (files[docs_at .. payload_files - 1], ours[docs_at .. payload_files - 1]) |b, h| {
+                const list = if (docs.parse(b.name).? == .browser) &browser_files else &docs_files;
+                try list.append(a, .{ .name = b.name, .sha256 = h.sha256 });
+            }
             const text = try assets.notes(a, .{
                 .number = number,
                 .tag = o.tag,
@@ -913,6 +919,7 @@ pub fn publish(a: std.mem.Allocator, io: Io, o: PublishOpts) !PublishResult {
                 .binaries = bins.items,
                 .debs = packages.items,
                 .docs = docs_files.items,
+                .docs_browser = browser_files.items,
                 .docs_pins = .{ .name = files[payload_files - 1].name, .sha256 = ours[payload_files - 1].sha256 },
             });
             try io.write(o.notes_path, text);
@@ -1613,7 +1620,7 @@ pub fn exeOf(a: std.mem.Allocator, target: []const u8, tail: []const u8) ![]u8 {
 }
 
 /// The docs set of release `number`: an executable for each docs tool and target, in the order of `docs.expectedNames` (each of its target's header, its own
-/// name as the rest), and the pins file of those executables.
+/// name as the rest), each browser module (a line of text naming it), and the pins file of those files.
 fn docsFiles(a: std.mem.Allocator, number: []const u8) ![]Blob {
     var out = std.ArrayList(Blob).empty;
     for (docs.tools) |tool| {
@@ -1621,6 +1628,10 @@ fn docsFiles(a: std.mem.Allocator, number: []const u8) ![]Blob {
             const n = try docs.exeName(a, tool, number, tg);
             try out.append(a, .{ .name = n, .bytes = try exeOf(a, tg, n) });
         }
+    }
+    for (docs.browser) |file| {
+        const n = try docs.browserName(a, number, file);
+        try out.append(a, .{ .name = n, .bytes = try std.fmt.allocPrint(a, "export {{}}; // {s}\n", .{n}) });
     }
     try out.append(a, .{ .name = try docs.pinsName(a, number), .bytes = try docs.pinsText(a, number, out.items) });
     return out.items;
@@ -2171,7 +2182,7 @@ test "verify: the docs files are the set of this version, once each, reproduce, 
     try expectFinding(try verify(a, fake.io(), o), "SHA256SUMS does not match the release files: WrongDigest");
 }
 
-test "verify: each docs executable has the header of its target, and the pins file is the one its executables give" {
+test "verify: each docs executable has the header of its target, each browser module is UTF-8 text, and the pins file is the one those files give" {
     // The defects: the arm64 program shipped under the x86_64 name, a script, and a pins file that pins other files than the release holds.
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -2180,7 +2191,7 @@ test "verify: each docs executable has the header of its target, and the pins fi
     const good = verifyRules(tar_bytes, tree_ok, ok(""), "tag\n", peeled_a);
     var fake = Fake{ .a = a, .rules = &good };
     const r = try releaseOf(a, tar_bytes, "v0.0.1", "0.0.1");
-    const exes = r.docs.len - 1;
+    const exes = docs.tools.len * binhdr.targets.len;
     for (0..exes) |i| {
         // the executable of another target, a dynamic ELF, a script and nothing: the second build, the pins and the sums all agree with it, so only the header is wrong
         const target = docs.parse(r.docs[i].name).?.exe.target;
@@ -2202,6 +2213,21 @@ test "verify: each docs executable has the header of its target, and the pins fi
             try t.expectEqual(@as(usize, 1), f.items.len);
         }
     }
+    // a browser module that is empty or not UTF-8 (an executable under its name): the second build, the pins and the sums all agree with it
+    for (exes..r.docs.len - 1) |i| {
+        for ([_][]const u8{ "", "export {};\n\xff\n", try exeOf(a, "macos-arm64", "x") }) |bytes| {
+            const swapped = try a.dupe(Blob, r.docs);
+            swapped[i].bytes = bytes;
+            const set = try withPins(a, "0.0.1", swapped);
+            var o = opts(r);
+            o.docs = set;
+            o.rebuilt_docs = set;
+            o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs, r.debs, set);
+            const f = try verify(a, fake.io(), o);
+            try expectFinding(f, try std.fmt.allocPrint(a, "{s} is not a browser module: ", .{r.docs[i].name}));
+            try t.expectEqual(@as(usize, 1), f.items.len);
+        }
+    }
     // a pins file that is not the text of the executables: a comment added, the final newline cut, another version's, the empty file
     const pins_i = r.docs.len - 1;
     const cases = [_][]const u8{
@@ -2218,11 +2244,11 @@ test "verify: each docs executable has the header of its target, and the pins fi
         o.rebuilt_docs = set;
         o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs, r.debs, set);
         const f = try verify(a, fake.io(), o);
-        try expectFinding(f, try std.fmt.allocPrint(a, "{s} is not the pins of the docs executables of dist", .{r.docs[pins_i].name}));
+        try expectFinding(f, try std.fmt.allocPrint(a, "{s} is not the pins of the docs files of dist", .{r.docs[pins_i].name}));
         try t.expectEqual(@as(usize, 1), f.items.len);
     }
-    // an executable changed and the pins file left as it was: the pins no longer match
-    for (0..exes) |i| {
+    // an executable or a browser module changed and the pins file left as it was: the pins no longer match
+    for (0..pins_i) |i| {
         const set = try a.dupe(Blob, r.docs);
         set[i].bytes = try std.mem.concat(a, u8, &.{ r.docs[i].bytes, "more" });
         var o = opts(r);
@@ -2230,13 +2256,13 @@ test "verify: each docs executable has the header of its target, and the pins fi
         o.rebuilt_docs = set;
         o.sums = try sumsOf(a, .{ .name = r.b.name, .bytes = r.b.archive }, r.tarballs, r.debs, set);
         const f = try verify(a, fake.io(), o);
-        try expectFinding(f, "is not the pins of the docs executables of dist");
+        try expectFinding(f, "is not the pins of the docs files of dist");
         try t.expectEqual(@as(usize, 1), f.items.len);
     }
     // an executable missing: the pins file cannot be checked, and the missing file is named too
     var o = opts(r);
     o.docs = r.docs[1..];
-    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "{s} cannot be checked against the docs executables of dist: MissingDocsFile", .{r.docs[pins_i].name}));
+    try expectFinding(try verify(a, fake.io(), o), try std.fmt.allocPrint(a, "{s} cannot be checked against the docs files of dist: MissingDocsFile", .{r.docs[pins_i].name}));
     // no pins file: named by the count, and there is nothing to compare
     o = opts(r);
     o.docs = r.docs[0..pins_i];
@@ -2346,9 +2372,9 @@ test "publish: with no release yet, one is created with all its files, the notes
     const hd = assets.sha256Hex(c.r.debs[1].bytes);
     try t.expect(std.mem.indexOf(u8, fake.files.items[0], try std.fmt.allocPrint(a, "buildrules_0.0.2_arm64.deb sha256 `{s}`", .{&hd})) != null);
     try t.expect(std.mem.indexOf(u8, fake.files.items[0], "as a Debian package") != null);
-    // and the docs executables and the pins file, each with its sha256
+    // and the docs executables, the browser modules and the pins file, each with its sha256
     for (c.r.docs) |d| try t.expect(std.mem.indexOf(u8, fake.files.items[0], try std.fmt.allocPrint(a, "/v0.0.2/{s} sha256 `{s}`\n", .{ d.name, &assets.sha256Hex(d.bytes) })) != null);
-    try t.expect(std.mem.indexOf(u8, fake.files.items[0], "the documentation tools") != null and std.mem.indexOf(u8, fake.files.items[0], "the pins of those executables") != null);
+    try t.expect(std.mem.indexOf(u8, fake.files.items[0], "the documentation tools") != null and std.mem.indexOf(u8, fake.files.items[0], "the browser modules of the documentation sites") != null and std.mem.indexOf(u8, fake.files.items[0], "the pins of those files") != null);
     // never a replacement
     try t.expectEqual(@as(usize, 0), fake.count("clobber"));
 }

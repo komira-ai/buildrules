@@ -7,16 +7,19 @@
 //! must then name the same tools: those rows, the release tool's set (`docs.tools`,
 //! tools/release/docs.zig, what `release package-docs` packages and the release checks), and the tools //cli:release_binaries holds beside
 //! `buildrules` in the directory of each release target (tools/docs/release.bzl, `DOCS_TOOLS`). Each file there must also have the file header
-//! of its target (binhdr). The test gets the README and that directory in its writable directory BUILDRULES_TEST_WORK (`data` in the BUCK file).
+//! of its target (binhdr). The browser modules (tools/docs/browser, whose row says "(browser modules)" after its directory) ship too, the same for
+//! every target: `release_binaries/browser/` (tools/docs/release.bzl, `DOCS_BROWSER`) must hold exactly the files of the release tool's
+//! `docs.browser`, none empty. The test gets the README and that directory in its writable directory BUILDRULES_TEST_WORK (`data` in the BUCK
+//! file).
 const std = @import("std");
 const docs = @import("docs");
 const binhdr = @import("binhdr");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
-/// The marks after a directory that say the tool does not ship: nothing is there, a library alone, or a program not built for every release
-/// target yet.
-const not_programs = [_][]const u8{ "(not added yet)", "(no program yet)", "(not in a release yet)" };
+/// The marks after a directory that say the tool is not a program that ships for each target: nothing is there, a library alone, a program not
+/// built for every release target yet, or browser modules (checked against `docs.browser`, not as programs).
+const not_programs = [_][]const u8{ "(not added yet)", "(no program yet)", "(not in a release yet)", "(browser modules)" };
 const prefix = "`tools/docs/";
 
 /// Why a README row cannot be read, or which tools its table says exist, in the order of the table.
@@ -87,6 +90,24 @@ pub fn difference(a: Allocator, readme: []const []const u8, set: []const []const
     return null;
 }
 
+/// A file of `release_binaries/browser/`: its name and size.
+pub const Held = struct { name: []const u8, size: usize };
+
+/// The first difference between the browser modules of the release set and the files of `release_binaries/browser/`, as a sentence; null when
+/// the directory holds each module of the set, none empty, and nothing else.
+pub fn browserDifference(a: Allocator, set: []const []const u8, held: []const Held) Allocator.Error!?[]const u8 {
+    for (set) |file| {
+        const h = for (held) |x| {
+            if (std.mem.eql(u8, x.name, file)) break x;
+        } else return try std.fmt.allocPrint(a, "{s} is a browser module of the release set (tools/release/docs.zig `browser`) but release_binaries/browser has no {s} (tools/docs/release.bzl `DOCS_BROWSER`)", .{ file, file });
+        if (h.size == 0) return try std.fmt.allocPrint(a, "release_binaries/browser/{s} is empty", .{file});
+    }
+    for (held) |x| {
+        if (!contains(set, x.name)) return try std.fmt.allocPrint(a, "release_binaries/browser/{s} is not a browser module of the release set (tools/release/docs.zig `browser`)", .{x.name});
+    }
+    return null;
+}
+
 fn work(a: Allocator, parts: []const []const u8) ![]u8 {
     const root = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
     const all = try std.mem.concat(a, []const u8, &.{ &.{root}, parts });
@@ -125,6 +146,15 @@ test "release_set_lists_every_docs_tool" {
             return error.ReleaseSetIncomplete;
         }
     }
+    var dir = try std.fs.cwd().openDir(try work(a, &.{ "release_binaries", "browser" }), .{ .iterate = true });
+    defer dir.close();
+    var held = std.ArrayList(Held).empty;
+    var it = dir.iterate();
+    while (try it.next()) |e| try held.append(a, .{ .name = try a.dupe(u8, e.name), .size = @intCast((try dir.statFile(e.name)).size) });
+    if (try browserDifference(a, &docs.browser, held.items)) |why| {
+        std.debug.print("{s}\n", .{why});
+        return error.ReleaseSetIncomplete;
+    }
 }
 
 const table =
@@ -136,6 +166,7 @@ const table =
     \\| docsite | Now: a program. | `tools/docs/docsite/` (not in a release yet) |
     \\| protodoc | Now: a library. | `tools/docs/protodoc/` (no program yet) |
     \\| protomcp | Planned: the MCP server. | `tools/docs/protomcp/` (not added yet) |
+    \\| browser | Now: the scripts a page runs. | `tools/docs/browser/` (browser modules) |
     \\
     \\| code | refused |
     \\|---|---|
@@ -143,7 +174,7 @@ const table =
     \\
 ;
 
-test "readmeTools: a program's row is a tool; a planned row, a library's row, a program not in a release yet and a later table are not; the header and separator are skipped" {
+test "readmeTools: a program's row is a tool; a planned row, a library's row, a program not in a release yet, browser modules and a later table are not; the header and separator are skipped" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const got = try readmeTools(arena.allocator(), table);
@@ -206,4 +237,28 @@ test "the release set of the release tool is the set the README's table names to
     const text = try std.fs.cwd().readFileAlloc(a, try work(a, &.{"README.md"}), 1 << 20);
     const readme = (try readmeTools(a, text)).tools;
     try t.expectEqual(@as(?[]const u8, null), try difference(a, readme, &docs.tools, readme, "any"));
+}
+
+test "browserDifference: a module missing from the directory, an empty one, or a file the set does not name is named; the same files are none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const set: []const []const u8 = &.{ "copy.js", "docs-menu.js" };
+    try t.expectEqual(@as(?[]const u8, null), try browserDifference(a, set, &.{ .{ .name = "docs-menu.js", .size = 9 }, .{ .name = "copy.js", .size = 1 } }));
+    try t.expectEqualStrings(
+        "docs-menu.js is a browser module of the release set (tools/release/docs.zig `browser`) but release_binaries/browser has no docs-menu.js (tools/docs/release.bzl `DOCS_BROWSER`)",
+        (try browserDifference(a, set, &.{.{ .name = "copy.js", .size = 1 }})).?,
+    );
+    try t.expectEqualStrings(
+        "release_binaries/browser/copy.js is empty",
+        (try browserDifference(a, set, &.{ .{ .name = "copy.js", .size = 0 }, .{ .name = "docs-menu.js", .size = 9 } })).?,
+    );
+    try t.expectEqualStrings(
+        "release_binaries/browser/tabs.js is not a browser module of the release set (tools/release/docs.zig `browser`)",
+        (try browserDifference(a, set, &.{ .{ .name = "copy.js", .size = 1 }, .{ .name = "docs-menu.js", .size = 9 }, .{ .name = "tabs.js", .size = 3 } })).?,
+    );
+    try t.expectEqualStrings(
+        "copy.js is a browser module of the release set (tools/release/docs.zig `browser`) but release_binaries/browser has no copy.js (tools/docs/release.bzl `DOCS_BROWSER`)",
+        (try browserDifference(a, set, &.{})).?,
+    );
 }

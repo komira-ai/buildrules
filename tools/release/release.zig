@@ -12,7 +12,8 @@
 //!   release package --version V --target T --binary PATH --license PATH --out DIR --exec native|none   (binaries.zig: buildrules-cli-V-T.tar.gz)
 //!   release package-all --version V --bins DIR --license PATH --out DIR [--native T,T]   the three, from DIR/<target>/buildrules
 //!   release debs    --version V --bins DIR --channels PATH --packaging DIR --out DIR   the two .debs, from DIR/<target>/buildrules (`channels deb-package`)
-//!   release package-docs --version V --bins DIR --out DIR   the docs tools (docs.zig) as buildrules-docs-<tool>-V-<target> and buildrules-docs-V.pins.toml, from DIR/<target>/<tool>
+//!   release package-docs --version V --bins DIR --out DIR   the docs tools (docs.zig) as buildrules-docs-<tool>-V-<target>, from DIR/<target>/<tool>, the
+//!                                                   browser modules as buildrules-docs-browser-V-<file>, from DIR/browser/<file>, and buildrules-docs-V.pins.toml
 //!   release record  --tarball PATH --out DIR [--ran-binary PATH]   the sha256 of a tarball a user-beta leg ran (and the file it ran is the tarball's)
 //!   release tested  --dist DIR --tested DIR [--targets T,T]   the tarballs to attest are the ones the user beta ran, and each .deb holds its tarball's program
 //!   release sums    --dist DIR                      SHA256SUMS over the source archive, the three tarballs, the two .debs and the docs files
@@ -797,6 +798,10 @@ test "package-docs through the command line: usage errors run nothing, a refused
     try t.expectError(error.FileNotFound, tmp.dir.statFile("out"));
     std.mem.writeInt(u16, elf[18..20], 183, .little);
     try tmp.dir.writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "bins/linux-aarch64/{s}", .{docs.tools[0]}), .data = &elf });
+    // the executables are right, and the browser modules are missing
+    try t.expectEqual(@as(u8, 1), try run(a, io, "package-docs", &args));
+    try tmp.dir.makePath("bins/browser");
+    for (docs.browser) |file| try tmp.dir.writeFile(.{ .sub_path = try std.fmt.allocPrint(a, "bins/browser/{s}", .{file}), .data = "export {};\n" });
     try t.expectEqual(@as(u8, 0), try run(a, io, "package-docs", &args));
     for (try docs.expectedNames(a, "0.0.7")) |n| _ = try tmp.dir.statFile(try std.fmt.allocPrint(a, "out/{s}", .{n}));
 }
