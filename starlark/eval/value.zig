@@ -4,7 +4,7 @@
 //! A value is a `Value`, a tagged union: `None`, booleans, integers (int.zig), floats and strings are held inline (a string is a slice of
 //! bytes that never changes); tuples are slices of values; lists, dicts and sets are objects that can change until they are frozen;
 //! functions, builtins, methods bound to their receiver, structs, ranges, records, fields, enum values and partial applications are
-//! objects that never change; a record type and an enum type change once, when the first global they are assigned to names them
+//! objects that never change, and so are the values of a type the host defines (`Host`); a record type and an enum type change once, when the first global they are assigned to names them
 //! (record.zig, `exportAs`). A struct's `writing` flag is the one other change: `repr` sets it while it writes the struct, to find the struct
 //! inside itself, and clears it after; the evaluator runs on one thread. Every object lives in the arena of the module that made it (heap.zig) and is never freed before the
 //! evaluation ends, so a value is copied freely.
@@ -66,6 +66,8 @@ pub const Value = union(enum) {
     enum_value: *const EnumValue,
     /// What `partial(...)` makes (partial.zig).
     partial: *const Partial,
+    /// A value of a type the host defines (`Host`).
+    host: Host,
 
     pub const @"true": Value = .{ .bool = true };
     pub const @"false": Value = .{ .bool = false };
@@ -96,6 +98,7 @@ pub const Value = union(enum) {
             .record => "record",
             .field => "field",
             .enum_value => "enum",
+            .host => |h| h.kind.name,
         };
     }
 
@@ -112,7 +115,7 @@ pub const Value = union(enum) {
             .dict => |d| d.map.count() != 0,
             .set => |s| s.map.count() != 0,
             .range => |r| r.len() != 0,
-            .function, .builtin, .bound, .structure, .type, .record_type, .record, .field, .enum_type, .enum_value, .partial => true,
+            .function, .builtin, .bound, .structure, .type, .record_type, .record, .field, .enum_type, .enum_value, .partial, .host => true,
         };
     }
 };
@@ -247,6 +250,22 @@ pub const Struct = struct {
     }
 };
 
+/// A value of a type the host defines, such as the build engine's attribute types (`attrs.string()`): its kind and what it points at.
+/// As starlark-rust treats a value type that defines neither equality nor a hash, it is equal only to itself and is not hashable; it never
+/// changes, so freezing leaves it as it is.
+pub const Host = struct {
+    kind: *const HostKind,
+    ptr: *const anyopaque,
+};
+
+/// A type the host defines: its name, and how a value of it is written.
+pub const HostKind = struct {
+    /// What `type(v)` gives.
+    name: []const u8,
+    /// Writes `repr(v)`, which is also `str(v)`.
+    repr: *const fn (ptr: *const anyopaque, w: *Writer) Writer.Error!void,
+};
+
 /// A record type: the fields of its records, in the order `record(...)` named them, each with its type and its default.
 pub const RecordType = struct {
     /// The name of the first global it was assigned to (record.zig, `exportAs`); null until then.
@@ -315,8 +334,8 @@ pub const Range = struct {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Hashing and keys.
 
-/// `v` as a key of a dict or a set, with its hash; an error for a value that is not hashable (a list, a dict, a set, or a tuple or struct
-/// holding one).
+/// `v` as a key of a dict or a set, with its hash; an error for a value that is not hashable (a list, a dict, a set, a value of a host
+/// type, or a tuple or struct holding one).
 pub fn keyOf(ev: *Eval, v: Value) Error!Key {
     return .{ .value = v, .hash = @truncate(try hashOf(ev, v)) };
 }
@@ -350,6 +369,7 @@ pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
         .enum_value => |e| std.hash.Wyhash.hash(1, e.value),
         .function, .builtin, .bound, .type, .field, .enum_type, .partial => identityHash(v),
         .range => ev.fail("unhashable: range", &.{}),
+        .host => |h| ev.fail("Value of type `{}` is not hashable", &.{.{ .s = h.kind.name }}),
         .list, .dict, .set => ev.fail("unhashable type: {}", &.{.{ .t = v }}),
     };
 }
@@ -423,6 +443,7 @@ fn scalarEql(a: Value, b: Value) ?bool {
         .bound => |x| b == .bound and b.bound == x,
         .range => |x| b == .range and rangeEql(x.*, b.range.*),
         .type => |x| b == .type and b.type == x,
+        .host => |x| b == .host and b.host.kind == x.kind and b.host.ptr == x.ptr,
         .record_type => |x| b == .record_type and b.record_type == x,
         .field => |x| b == .field and b.field == x,
         .enum_type => |x| b == .enum_type and b.enum_type == x,
@@ -717,6 +738,7 @@ pub fn writeRepr(w: *Writer, v: Value, depth: usize) Writer.Error!void {
             try w.writeByte(')');
         },
         .type => |t| try t.format(w),
+        .host => |h| try h.kind.repr(h.ptr, w),
     }
 }
 
@@ -811,6 +833,6 @@ pub fn freeze(v: Value) void {
         },
         .enum_type => |t| t.frozen = true,
         .enum_value => |e| e.ty.frozen = true,
-        .none, .bool, .int, .float, .string, .builtin, .range, .type => {},
+        .none, .bool, .int, .float, .string, .builtin, .range, .type, .host => {},
     }
 }

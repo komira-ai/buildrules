@@ -2,4 +2,21 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = ["//starlark/eval:starlark_eval"],
+    srcs = [
+        "coerce.zig",
+        "namespace.zig",
+        "node_value.zig",
+        "types.zig",
+    ],
+    test_srcs = [
+        # Buck2's attribute cases, transcribed by hand; cases_test.zig reads them.
+        "cases.tsv",
+        "cases_test.zig",
+        "coerce_test.zig",
+        "kit_test.zig",
+        "node_value_test.zig",
+    ],
+    test_deps = ["//starlark/syntax:starlark_syntax"],
+)

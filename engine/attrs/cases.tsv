@@ -1,0 +1,203 @@
+# Buck2's attribute constructors and coercion, one row per case: the attrs.* constructors of the value kinds and the coercion of a literal
+# to their types, with Buck2's texts, at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_interpreter_for_build
+# /src/attrs and its tests, app/buck2_interpreter_for_build_tests/src/attr.rs, app/buck2_node/src/attrs, starlark-rust's unpack and repr).
+# cases_test.zig runs each row in a session of the interpreter with the kit of kit_test.zig.
+#
+# Columns, tab-separated: the case, the kind, the attribute (a Starlark expression), the value (a Starlark expression; - for none), the
+# expectation. In the expectation \n is a newline and \\ a backslash; every other character is itself.
+#   repr      repr(<attribute>) is the expectation.
+#   made      evaluating <attribute> fails with the expectation.
+#   ok        coerced(<attribute>, <value>), Buck2's text of the coerced value, is the expectation.
+#   error     coerced(<attribute>, <value>) fails with the expectation.
+#   canonical canonical(<attribute>, <value>), the canonical text of the coerced value, is the expectation.
+#   target    target(<attribute>, <value>), a target's value for the attribute x, is the expectation.
+#   refused   target(<attribute>, <value>) fails with the expectation.
+case	kind	attr	value	expect
+string_works	repr	attrs.string(default="something", doc = "foo")	-	attrs.string(default="something")
+string_no_default	repr	attrs.string()	-	attrs.string()
+string_default_not_escaped	repr	attrs.string(default='a"b')	-	attrs.string(default="a"b")
+string_validate_ignored	repr	attrs.string(default="a", validate=lambda v: fail("validate ran"))	-	attrs.string(default="a")
+boolean_works	repr	attrs.bool(default=True, doc = "foo")	-	attrs.bool(default=True)
+boolean_works_false	repr	attrs.bool(default=False)	-	attrs.bool(default=False)
+int_default	repr	attrs.int(default=-5)	-	attrs.int(default=-5)
+any_no_default	repr	attrs.any()	-	attrs.any()
+any_default_nested	repr	attrs.any(doc="d", default={"a": [1, (2,)], "b": None})	-	attrs.any(default={"a": [1, (2)], "b": None})
+list_works_empty	repr	attrs.list(attrs.string(default = "something", doc = "foo"), default=[], doc = "foo")	-	attrs.list(attrs.string(), default=[])
+list_works	repr	attrs.list(attrs.string(default = "something", doc = "foo"), default=["1", "2"], doc = "foo")	-	attrs.list(attrs.string(), default=["1", "2"])
+list_default_from_tuple	repr	attrs.list(attrs.int(), default=(1, 2))	-	attrs.list(attrs.int(), default=[1, 2])
+list_nested_no_default	repr	attrs.list(attrs.list(attrs.int(default=1)))	-	attrs.list(attrs.list(attrs.int()))
+enum_works	repr	attrs.enum(["red", "green", "blue"])	-	attrs.enum(["red","green","blue"])
+enum_works_default	repr	attrs.enum(["yes", "no"], default="no")	-	attrs.enum(["yes","no"], default="no")
+enum_default_lowercased	repr	attrs.enum(("yes", "no"), default="NO")	-	attrs.enum(["yes","no"], default="no")
+enum_empty	repr	attrs.enum([])	-	attrs.enum([])
+enum_variant_escaped	repr	attrs.enum(['a"b', "c\\d", "e\tf", "g\r\nh"])	-	attrs.enum(["a\"b","c\\\\d","e\\tf","g\\r\\nh"])
+enum_variant_control	repr	attrs.enum([chr(0), chr(1), chr(127)])	-	attrs.enum(["\\0","\\u{1}","\\u{7f}"])
+dict_repr	repr	attrs.dict(attrs.string(), attrs.int())	-	attrs.dict(attrs.string(), attrs.int(), sorted=False)
+dict_named_key_value	repr	attrs.dict(key = attrs.string(), value = attrs.bool())	-	attrs.dict(attrs.string(), attrs.bool(), sorted=False)
+dict_sorted_default	repr	attrs.dict(attrs.string(), attrs.int(), sorted=True, default={"b": 1, "a": 2})	-	attrs.dict(attrs.string(), attrs.int(), sorted=True, default={"a": 2, "b": 1})
+tuple_repr	repr	attrs.tuple(attrs.int(), attrs.bool())	-	attrs.tuple(attrs.int(), attrs.bool())
+tuple_one_default	repr	attrs.tuple(attrs.string(), default=("a",))	-	attrs.tuple(attrs.string(), default=("a"))
+tuple_empty_default	repr	attrs.tuple(default=())	-	attrs.tuple(, default=())
+tuple_padded_default	repr	attrs.tuple(attrs.int(), attrs.option(attrs.int()), default=[1])	-	attrs.tuple(attrs.int(), attrs.option(attrs.int()), default=(1, None))
+one_of_one	repr	attrs.one_of(attrs.string())	-	attrs.one_of(attrs.string())
+one_of_default	repr	attrs.one_of(attrs.int(), attrs.string(), default="a")	-	attrs.one_of(attrs.int(), attrs.string(), default="a")
+one_of_none	repr	attrs.one_of()	-	attrs.one_of()
+option_repr	repr	attrs.option(attrs.string())	-	attrs.option(attrs.string())
+option_default_none	repr	attrs.option(attrs.int(), default=None)	-	attrs.option(attrs.int(), default=None)
+regex_is_string	repr	attrs.regex(default="a.*", doc="r")	-	attrs.string(default="a.*")
+set_is_list	repr	attrs.set(attrs.string(), sorted=True, default=["b"], doc="s")	-	attrs.list(attrs.string(), default=["b"])
+named_set_repr	repr	attrs.named_set(attrs.int())	-	attrs.one_of(attrs.dict(attrs.string(), attrs.int(), sorted=False), attrs.list(attrs.int()))
+named_set_sorted_default	repr	attrs.named_set(attrs.int(), sorted=True, default=[1], doc="n")	-	attrs.one_of(attrs.dict(attrs.string(), attrs.int(), sorted=True), attrs.list(attrs.int()), default=[1])
+versioned_repr	repr	attrs.versioned(attrs.string(), doc="v")	-	attrs.list(attrs.tuple(attrs.dict(attrs.string(), attrs.string(), sorted=False), attrs.string()), default=[])
+versioned_named	repr	attrs.versioned(value_type = attrs.int())	-	attrs.list(attrs.tuple(attrs.dict(attrs.string(), attrs.string(), sorted=False), attrs.int()), default=[])
+default_only_repr	repr	attrs.default_only(attrs.int(default=3), doc="d")	-	attrs.int(default=3)
+default_only_of_default_only	repr	attrs.default_only(attrs.default_only(attrs.int(default=1)))	-	attrs.int(default=1)
+attr_type_name	repr	type(attrs.int())	-	"Attr"
+attrs_type_name	repr	type(attrs)	-	"namespace"
+attr_module_registered	repr	getattr(attrs, "string") != None	-	True
+attrs_names	repr	dir(attrs)	-	["any", "bool", "default_only", "dict", "enum", "int", "list", "named_set", "one_of", "option", "regex", "set", "string", "tuple", "versioned"]
+string_default_int	made	attrs.string(default=1)	-	Error coercing attribute default: Error coercing 1: Expected `str`, but got `int (repr: 1)`
+string_default_none	made	attrs.string(default=None)	-	Error coercing attribute default: Error coercing None: Expected `str`, but got `NoneType (repr: None)`
+bool_default_string	made	attrs.bool(default="x")	-	Error coercing attribute default: Error coercing "x": Expected `bool`, but got `string (repr: "x")`
+list_default_element	made	attrs.list(attrs.int(), default=[1, "a"])	-	Error coercing attribute default: Error coercing [1, "a"]: Error coercing "a": Expected `int`, but got `string (repr: "a")`
+option_default_not_none	made	attrs.option(attrs.string(), default="test")	-	`attrs.option` `default` parameter must be `None` or absent, got `"test"`.\n`None` as an attribute value always picks the default. For `attrs.option`, if the default isn't `None`, there is no way to express `None`.
+enum_upper_variant	made	attrs.enum(["UPPER"])	-	enum.attr() variant names must all be lowercase, got `UPPER`
+enum_repeated_variant	made	attrs.enum(["repeated", "and", "repeated"])	-	enum.attr() variant names must all be distinct, got repeated `repeated`
+enum_variants_string	made	attrs.enum("red")	-	Type of parameter `variants` doesn't match, expected `list[str] | tuple[str, ...]`, actual `string (repr: "red")`
+enum_variants_not_strings	made	attrs.enum(["a", 1])	-	Type of parameter `variants` doesn't match, expected `list[str] | tuple[str, ...]`, actual `list (repr: ["a", 1])`
+enum_non_ascii_upper_variant	made	attrs.enum(["É"])	-	enum.attr() variant names must all be lowercase, got `É`
+enum_default_not_string	made	attrs.enum(["a"], default=1)	-	Type of parameter `default` doesn't match, expected `str | Select`, actual `int (repr: 1)`
+enum_default_not_variant	made	attrs.enum(["a", "b"], default="c")	-	Error coercing attribute default: Error coercing "c": enum called with `c`, only allowed: `a`, `b`
+doc_not_string	made	attrs.string(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+any_doc_not_string	made	attrs.any(doc=[])	-	Type of parameter `doc` doesn't match, expected `str`, actual `list (repr: [])`
+list_inner_not_attr	made	attrs.list(1)	-	Type of parameter `inner` doesn't match, expected `Attr`, actual `int (repr: 1)`
+list_inner_default_only	made	attrs.list(attrs.default_only(attrs.int(default=1)))	-	`attrs.default_only()` cannot be used in nested attributes
+list_doc_checked_before_nesting	made	attrs.list(attrs.default_only(attrs.int(default=1)), doc=2)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 2)`
+set_sorted_not_bool	made	attrs.set(attrs.int(), sorted="no")	-	Type of parameter `sorted` doesn't match, expected `bool`, actual `string (repr: "no")`
+set_inner_default_only	made	attrs.set(attrs.default_only(attrs.int(default=1)))	-	`attrs.default_only()` cannot be used in nested attributes
+named_set_inner_default_only	made	attrs.named_set(attrs.default_only(attrs.int(default=1)))	-	`attrs.default_only()` cannot be used in nested attributes
+named_set_doc_not_string	made	attrs.named_set(attrs.int(), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+option_inner_default_only	made	attrs.option(attrs.default_only(attrs.int(default=1)))	-	`attrs.default_only()` cannot be used in nested attributes
+dict_value_not_attr	made	attrs.dict(attrs.string(), 1)	-	Type of parameter `value` doesn't match, expected `Attr`, actual `int (repr: 1)`
+dict_key_not_attr	made	attrs.dict("k", attrs.int())	-	Type of parameter `key` doesn't match, expected `Attr`, actual `string (repr: "k")`
+dict_sorted_not_bool	made	attrs.dict(attrs.string(), attrs.int(), sorted=1)	-	Type of parameter `sorted` doesn't match, expected `bool`, actual `int (repr: 1)`
+dict_key_default_only	made	attrs.dict(attrs.default_only(attrs.string(default="a")), attrs.int())	-	`attrs.default_only()` cannot be used in nested attributes
+dict_value_default_only	made	attrs.dict(attrs.string(), attrs.default_only(attrs.int(default=1)))	-	`attrs.default_only()` cannot be used in nested attributes
+versioned_not_attr	made	attrs.versioned(1)	-	Type of parameter `value_type` doesn't match, expected `Attr`, actual `int (repr: 1)`
+versioned_doc_not_string	made	attrs.versioned(attrs.int(), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+versioned_default_only	made	attrs.versioned(attrs.default_only(attrs.int(default=1)))	-	`attrs.default_only()` cannot be used in nested attributes
+one_of_arg_not_attr	made	attrs.one_of(attrs.int(), 1)	-	Type of parameter `args` doesn't match, expected `tuple[Attr, ...]`, actual `tuple (repr: (attrs.int(), 1))`
+one_of_doc_not_string	made	attrs.one_of(attrs.int(), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+tuple_arg_default_only	made	attrs.tuple(attrs.default_only(attrs.int(default=1)))	-	`attrs.default_only()` cannot be used in nested attributes
+default_only_without_default	made	attrs.default_only(attrs.int())	-	`attrs.default_only` argument must have a default
+default_only_not_attr	made	attrs.default_only("x")	-	Type of parameter `inner` doesn't match, expected `Attr`, actual `string (repr: "x")`
+missing_argument	made	attrs.list()	-	attrs.list: missing argument for inner
+unexpected_keyword	made	attrs.string(bad=1)	-	attrs.string: unexpected keyword argument "bad"
+extra_positional	made	attrs.int(1)	-	attrs.int: got 1 arguments, want at most 0
+attr_not_hashable	made	{attrs.int(): 1}	-	Value of type `Attr` is not hashable
+any_unexpected_keyword	made	attrs.any(bad=1)	-	attrs.any: unexpected keyword argument "bad"
+int_doc_not_string	made	attrs.int(doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+set_unexpected_keyword	made	attrs.set(attrs.int(), bad=1)	-	attrs.set: unexpected keyword argument "bad"
+set_not_attr	made	attrs.set(1)	-	Type of parameter `value_type` doesn't match, expected `Attr`, actual `int (repr: 1)`
+set_doc_not_string	made	attrs.set(attrs.int(), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+named_set_unexpected_keyword	made	attrs.named_set(attrs.int(), bad=1)	-	attrs.named_set: unexpected keyword argument "bad"
+named_set_not_attr	made	attrs.named_set(1)	-	Type of parameter `value_type` doesn't match, expected `Attr`, actual `int (repr: 1)`
+named_set_sorted_not_bool	made	attrs.named_set(attrs.int(), sorted=1)	-	Type of parameter `sorted` doesn't match, expected `bool`, actual `int (repr: 1)`
+option_unexpected_keyword	made	attrs.option(attrs.int(), bad=1)	-	attrs.option: unexpected keyword argument "bad"
+option_not_attr	made	attrs.option(1)	-	Type of parameter `inner` doesn't match, expected `Attr`, actual `int (repr: 1)`
+option_doc_not_string	made	attrs.option(attrs.int(), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+default_only_unexpected_keyword	made	attrs.default_only(attrs.int(default=1), bad=1)	-	attrs.default_only: unexpected keyword argument "bad"
+default_only_doc_not_string	made	attrs.default_only(attrs.int(default=1), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+dict_unexpected_keyword	made	attrs.dict(attrs.string(), attrs.int(), bad=1)	-	attrs.dict: unexpected keyword argument "bad"
+dict_doc_not_string	made	attrs.dict(attrs.string(), attrs.int(), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+versioned_unexpected_keyword	made	attrs.versioned(attrs.int(), bad=1)	-	attrs.versioned: unexpected keyword argument "bad"
+one_of_unexpected_keyword	made	attrs.one_of(bad=1)	-	attrs.one_of: unexpected keyword argument "bad"
+tuple_doc_not_string	made	attrs.tuple(attrs.int(), doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+enum_unexpected_keyword	made	attrs.enum(["a"], bad=1)	-	attrs.enum: unexpected keyword argument "bad"
+enum_doc_not_string	made	attrs.enum(["a"], doc=1)	-	Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`
+string_ok	ok	attrs.string()	"abc"	"abc"
+string_empty	ok	attrs.string()	""	""
+string_quote_not_escaped	ok	attrs.string()	'a"b\n'	"a"b\n"
+string_validate_ignored_ok	ok	attrs.string(validate=lambda v: fail("validate ran"))	"abc"	"abc"
+bool_ok	ok	attrs.bool()	True	True
+int_ok	ok	attrs.int()	-3	-3
+int_max	ok	attrs.int()	9223372036854775807	9223372036854775807
+int_min	ok	attrs.int()	-9223372036854775808	-9223372036854775808
+list_ok	ok	attrs.list(attrs.string())	["a", "b"]	["a", "b"]
+list_empty	ok	attrs.list(attrs.string())	[]	[]
+list_from_tuple	ok	attrs.list(attrs.string())	("a",)	["a"]
+tuple_ok	ok	attrs.tuple(attrs.int(), attrs.int())	(1, 2)	(1, 2)
+tuple_from_list	ok	attrs.tuple(attrs.int(), attrs.int())	[1, 2]	(1, 2)
+tuple_one	ok	attrs.tuple(attrs.string())	("a",)	("a")
+tuple_padded	ok	attrs.tuple(attrs.int(), attrs.option(attrs.int()))	[1]	(1, None)
+dict_ok	ok	attrs.dict(attrs.string(), attrs.int())	{"b": 1, "a": 2}	{"b": 1, "a": 2}
+dict_sorted	ok	attrs.dict(attrs.string(), attrs.int(), sorted=True)	{"b": 1, "a": 2, "c": 3}	{"a": 2, "b": 1, "c": 3}
+dict_sorted_incomparable_kept	ok	attrs.dict(attrs.any(), attrs.int(), sorted=True)	{2: 1, "a": 2, 3: 3}	{2: 1, "a": 2, 3: 3}
+dict_int_keys	ok	attrs.dict(attrs.int(), attrs.string())	{2: "x", 1: "y"}	{2: "x", 1: "y"}
+dict_empty	ok	attrs.dict(attrs.string(), attrs.string())	{}	{}
+option_none	ok	attrs.option(attrs.int())	None	None
+option_value	ok	attrs.option(attrs.int())	3	3
+enum_ok	ok	attrs.enum(["red", "green", "blue"])	"green"	"green"
+enum_case_insensitive	ok	attrs.enum(["red", "green", "blue"])	"RED"	"red"
+enum_non_ascii_lowercased	ok	attrs.enum(["é", "ü"])	"Ü"	"ü"
+one_of_first	ok	attrs.one_of(attrs.int(), attrs.string())	1	1
+one_of_second	ok	attrs.one_of(attrs.int(), attrs.string())	"a"	"a"
+named_set_dict	ok	attrs.named_set(attrs.int())	{"a": 1}	{"a": 1}
+named_set_list	ok	attrs.named_set(attrs.int())	[1, 2]	[1, 2]
+versioned_ok	ok	attrs.versioned(attrs.string())	[({"k": "v"}, "x")]	[({"k": "v"}, "x")]
+any_none	ok	attrs.any()	None	None
+any_bool	ok	attrs.any()	False	False
+any_int	ok	attrs.any()	7	7
+any_string	ok	attrs.any()	"s"	"s"
+any_nested	ok	attrs.any()	{"a": [1, (2,)], 3: ("x", True)}	{"a": [1, (2)], 3: ("x", True)}
+string_not_string	error	attrs.string()	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+string_none	error	attrs.string()	None	Error coercing None: Expected `str`, but got `NoneType (repr: None)`
+string_validate_type_still_checked	error	attrs.string(validate=lambda v: True)	1	Error coercing 1: Expected `str`, but got `int (repr: 1)`
+bool_not_bool	error	attrs.bool()	1	Error coercing 1: Expected `bool`, but got `int (repr: 1)`
+int_bool	error	attrs.int()	True	Error coercing True: Expected `int`, but got `bool (repr: True)`
+int_float	error	attrs.int()	1.5	Error coercing 1.5: Expected `int`, but got `float (repr: 1.5)`
+int_string	error	attrs.int()	"foobar"	Error coercing "foobar": Expected `int`, but got `string (repr: "foobar")`
+int_attr	error	attrs.int()	attrs.int()	Error coercing attrs.int(): Expected `int`, but got `Attr (repr: attrs.int())`
+int_too_big	error	attrs.int()	1 << 63	Error coercing 9223372036854775808: Integer value is too big to fit in i64: 9223372036854775808
+int_too_small	error	attrs.int()	-(1 << 63) - 1	Error coercing -9223372036854775809: Integer value is too big to fit in i64: -9223372036854775809
+list_not_list	error	attrs.list(attrs.string())	"ab"	Error coercing "ab": Expected `list`, but got `string (repr: "ab")`
+list_element	error	attrs.list(attrs.string())	[1]	Error coercing [1]: Error coercing 1: Expected `str`, but got `int (repr: 1)`
+list_nested_element	error	attrs.list(attrs.list(attrs.string()))	[["a", 2]]	Error coercing [["a", 2]]: Error coercing ["a", 2]: Error coercing 2: Expected `str`, but got `int (repr: 2)`
+tuple_not_tuple	error	attrs.tuple(attrs.int())	"x"	Error coercing "x": Expected `tuple`, but got `string (repr: "x")`
+tuple_too_long	error	attrs.tuple(attrs.int())	(1, 2)	Error coercing (1, 2): Expected tuple of at most 1 elements
+tuple_one_too_long	error	attrs.tuple()	(1,)	Error coercing (1,): Expected tuple of at most 0 elements
+tuple_pad_refused	error	attrs.tuple(attrs.int(), attrs.int())	[1]	Error coercing [1]: Error coercing None: Expected `int`, but got `NoneType (repr: None)`
+dict_not_dict	error	attrs.dict(attrs.string(), attrs.int())	[]	Error coercing []: Expected `dict`, but got `list (repr: [])`
+dict_non_string_key	error	attrs.dict(attrs.string(), attrs.int())	{1: 2}	Error coercing {1: 2}: Error coercing 1: Expected `str`, but got `int (repr: 1)`
+dict_value_refused	error	attrs.dict(attrs.string(), attrs.int())	{"a": "b"}	Error coercing {"a": "b"}: Error coercing "b": Expected `int`, but got `string (repr: "b")`
+option_inner_refused	error	attrs.option(attrs.int())	"a"	Error coercing "a": Expected `int`, but got `string (repr: "a")`
+enum_not_variant	error	attrs.enum(["red", "green", "blue"])	"orange"	Error coercing "orange": enum called with `orange`, only allowed: `red`, `green`, `blue`
+enum_not_variant_lowercased	error	attrs.enum(["red", "green", "blue"])	"ORANGE"	Error coercing "ORANGE": enum called with `orange`, only allowed: `red`, `green`, `blue`
+enum_not_string	error	attrs.enum(["red", "green", "blue"])	False	Error coercing False: Expected `str`, but got `bool (repr: False)`
+one_of_all_refuse	error	attrs.one_of(attrs.int(), attrs.bool())	"x"	Error coercing "x": one_of fails, the errors against each alternative in turn were:\nExpected `int`, but got `string (repr: "x")`\nExpected `bool`, but got `string (repr: "x")`
+one_of_chain_of_alternative	error	attrs.one_of(attrs.list(attrs.string()), attrs.int())	[1]	Error coercing [1]: one_of fails, the errors against each alternative in turn were:\nError coercing 1: Expected `str`, but got `int (repr: 1)`\nExpected `int`, but got `list (repr: [1])`
+one_of_single_refuses	error	attrs.one_of(attrs.int())	"x"	Error coercing "x": Expected `int`, but got `string (repr: "x")`
+one_of_empty	error	attrs.one_of()	1	Error coercing 1: Used one_of with an empty list.
+any_float	error	attrs.any()	1.5	Error coercing 1.5: Cannot coerce value of type `float` to any: `1.5`
+any_nested_float	error	attrs.any()	[1.5]	Error coercing [1.5]: Cannot coerce value of type `float` to any: `1.5`
+any_function	error	attrs.any()	len	Error coercing <built-in function len>: Cannot coerce value of type `function` to any: `<built-in function len>`
+any_too_big	error	attrs.any()	1 << 63	Error coercing 9223372036854775808: Integer value is too big to fit in i64: 9223372036854775808
+repr_truncated	error	attrs.string()	list(range(30))	Error coercing [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]: Expected `str`, but got `list (repr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,<<...>>, 26, 27, 28, 29])`
+repr_truncated_at_characters	error	attrs.int()	"é" * 70	Error coercing "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé": Expected `int`, but got `string (repr: "ééééééééééééééééé<<...>>éééééééé")`
+repr_long_bytes_few_characters	error	attrs.int()	"é" * 40	Error coercing "éééééééééééééééééééééééééééééééééééééééé": Expected `int`, but got `string (repr: "éééééééééééééééééééééééééééééééééééééééé")`
+canonical_string_escaped	canonical	attrs.string()	'a"b'	"a\\"b"
+canonical_enum	canonical	attrs.enum(["red"])	"RED"	enum("red")
+canonical_one_tuple	canonical	attrs.tuple(attrs.string())	["a"]	("a",)
+canonical_one_of	canonical	attrs.one_of(attrs.int(), attrs.string())	"a"	one_of(1, "a")
+canonical_nested	canonical	attrs.dict(attrs.string(), attrs.list(attrs.option(attrs.bool())))	{"k": [True, None]}	{"k": [True, None]}
+target_default	target	attrs.string(default="d")	None	"d"
+target_string_validate_default	target	attrs.string(default="d", validate=lambda v: fail("validate ran"))	None	"d"
+target_given	target	attrs.int(default=1)	5	5
+target_option_default_none	target	attrs.option(attrs.int(), default=None)	None	None
+target_default_only	target	attrs.default_only(attrs.int(default=1))	None	1
+target_mandatory	refused	attrs.string()	None	Parameter `x` had no value provided, but it is mandatory
+target_option_mandatory	refused	attrs.option(attrs.int())	None	Parameter `x` had no value provided, but it is mandatory
+target_refused	refused	attrs.int()	"a"	Error coercing attribute `x` of type `attrs.int()`: Error coercing "a": Expected `int`, but got `string (repr: "a")`
+target_refused_shows_default	refused	attrs.list(attrs.int(), default=[])	["a"]	Error coercing attribute `x` of type `attrs.list(attrs.int(), default=[])`: Error coercing ["a"]: Error coercing "a": Expected `int`, but got `string (repr: "a")`
+target_default_only_given	refused	attrs.default_only(attrs.int(default=1))	2	default_only is not allowed to be specified, but got `2`
+target_default_only_given_string	refused	attrs.default_only(attrs.string(default="a"))	"b"	default_only is not allowed to be specified, but got `"b"`

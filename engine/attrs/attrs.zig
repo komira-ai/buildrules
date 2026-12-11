@@ -1,7 +1,30 @@
-//! The `attrs` module of the build engine; engine/README.md says what it owns. Its code comes with the change that builds it. Until then it
-//! holds its name only, so that its tests and its coverage measure a line and a branch from the start.
+//! The `attrs` module of the build engine (engine/README.md): the `attrs.*` constructors of the attributes of the value kinds, and the
+//! coercion of a literal value to an attribute's type, as Buck2 has them at facebook/buck2 commit 6507dd157a6f81a810c48583edf1758dd0c337c5
+//! (app/buck2_interpreter_for_build/src/attrs and app/buck2_node/src/attrs), with Buck2's texts.
+//!
+//! - types.zig: the attribute types (`AttrType`) and the attributes (`Attr`), values of the interpreter whose `repr` is Buck2's.
+//! - namespace.zig: the `attrs` namespace a `.bzl` file sees (`predeclared`), and its constructors.
+//! - coerce.zig: `coerce`, a Starlark value to a node value of a type, and `coerceAttribute`, a target's value for one attribute; a
+//!   refusal as the chain of Buck2's messages.
+//! - node_value.zig: the node value (`NodeValue`): a coerced value that never changes, its equality and hash, Buck2's text of it and its
+//!   canonical text.
 
-/// The module's name, as engine/modules.bzl and engine/README.md list it.
-pub fn name() []const u8 {
-    return "attrs";
+pub const types = @import("types.zig");
+pub const namespace = @import("namespace.zig");
+pub const coerce = @import("coerce.zig");
+pub const node_value = @import("node_value.zig");
+
+pub const AttrType = types.AttrType;
+pub const Attr = types.Attr;
+pub const NodeValue = node_value.NodeValue;
+
+const eval = @import("starlark_eval");
+
+/// A coercion's refusal as the error of the Starlark call that coerced: the text of its chain (coerce.zig, `Failure.write`). An error of
+/// the interpreter stays as it is, and no memory is the evaluation's (`Eval.oom`: the memory limit when the budget refused).
+pub fn raise(ctx: *coerce.Ctx, e: coerce.Error) eval.interp.Error {
+    const ev = ctx.ev;
+    if (e == error.Coerce) return ev.fail("{}", &.{.{ .s = ctx.text() catch return ev.oom() }});
+    if (e == error.OutOfMemory) return ev.oom();
+    return @errorCast(e);
 }
