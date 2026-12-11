@@ -9,6 +9,9 @@ The mapping is the selector of rules/affected (rules/affected/README.md) over th
     a deleted BUCK file and a `.bzl` no BUCK file loads widen to //ci:all;
   - a change of no file (EMPTY), or of files that reach no target (VACUOUS), is //ci:all too: the check is never smaller than it can stand
     behind;
+  - a target //ci:all leaves out on purpose (EXCLUDED of ci/all.bzl) is left out of the answer, and a change that reaches only such targets
+    builds //ci:all: the checks of a documentation site join the answer when a changed page is theirs, and the red docs_site fixtures are
+    such targets;
   - a target that builds nothing of its own is left out of the answer: a group (rules/matrix.bzl), whose every member the change reaches is
     in the answer itself, and the configuration rules (NOT_BUILT_KINDS of ci/all.bzl). Building a group would build its unaffected members.
 
@@ -18,8 +21,8 @@ A failed query fails the run with Buck2's own error: a broken graph is never rea
 script that prints the labels is ci/pr_targets.bxl.
 """
 
-load("@buildrules//ci:all.bzl", "NOT_BUILT_KINDS")
-load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "EMPTY", "VACUOUS", "WIDENED", "affected_answer", "affected_config", "make_graph")
+load("@buildrules//ci:all.bzl", "EXCLUDED", "NOT_BUILT_KINDS")
+load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "EMPTY", "VACUOUS", "WIDENED", "affected_answer", "affected_config", "make_graph", "without_left_out")
 
 # The whole set: the build of every target the public runner can build (ci/BUCK).
 AGGREGATE = "buildrules//ci:all"
@@ -51,7 +54,11 @@ WIDEN = [
     ("tools/scrub/defs.bzl", "`scrub_files`, which every BUCK file loads"),
 ]
 
-CONFIG = affected_config(universe = UNIVERSE, aggregate = AGGREGATE, widen = WIDEN)
+# The targets //ci:all leaves out on purpose (EXCLUDED of ci/all.bzl, each with its reason) are left out of every answer too. The check set
+# never holds them, but the checks of a documentation site join the answer when a changed page is theirs (rules/affected/README.md, "The
+# mapping"): a page of the red docs_site fixtures must not put their red checks in a pull request's set. A change that reaches only such
+# targets builds AGGREGATE.
+CONFIG = affected_config(universe = UNIVERSE, aggregate = AGGREGATE, widen = WIDEN, excluded = sorted(EXCLUDED.items()))
 
 def pr_labels(event, r, not_built):
     """The labels a run builds, and why: struct(labels, why).
@@ -77,7 +84,8 @@ def pr_targets(ctx, event, changed):
     if event != PULL_REQUEST:
         return pr_labels(event, None, {})
     g = make_graph(ctx, CONFIG.universe, AGGREGATE)
-    r = affected_answer(CONFIG, changed, g, lambda targets: targets)
+    left_out = [p for p, _ in CONFIG.excluded]
+    r = affected_answer(CONFIG, changed, g, lambda targets: without_left_out(ctx, targets, left_out))
     not_built = {}
     if r.kind == AFFECTED:
         q = ctx.uquery()

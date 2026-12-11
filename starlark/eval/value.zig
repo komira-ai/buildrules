@@ -251,19 +251,27 @@ pub const Struct = struct {
 };
 
 /// A value of a type the host defines, such as the build engine's attribute types (`attrs.string()`): its kind and what it points at.
-/// As starlark-rust treats a value type that defines neither equality nor a hash, it is equal only to itself and is not hashable; it never
-/// changes, so freezing leaves it as it is.
+/// As starlark-rust treats a value type that defines neither equality nor a hash, it is equal only to itself and is not hashable. It
+/// never changes itself; freezing it freezes the values it holds, when its kind holds any (`HostKind.freeze`).
 pub const Host = struct {
     kind: *const HostKind,
     ptr: *const anyopaque,
 };
 
-/// A type the host defines: its name, and how a value of it is written.
+/// A type the host defines: its name, how a value of it is written, and, when the kind has them, its `+` and what freezing it freezes.
 pub const HostKind = struct {
     /// What `type(v)` gives.
     name: []const u8,
-    /// Writes `repr(v)`, which is also `str(v)`.
-    repr: *const fn (ptr: *const anyopaque, w: *Writer) Writer.Error!void,
+    /// Writes `repr(v)`, which is also `str(v)`. `depth` is how deep the value is nested in the value being written: a kind that writes
+    /// the values it holds writes each with `writeRepr` at `depth + 1`, so a value nested past `max_nesting` is written `...`.
+    repr: *const fn (ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void,
+    /// `lhs + rhs`, one of them a value of this kind, when no kind of the evaluator adds the two: their sum, or null when this kind does
+    /// not add them either. The left value's kind is asked first, then the right one's (starlark-rust's `add`, then `radd`); a list's
+    /// `+=` asks the right value's kind first, and its sum is the result, the list left as it is (ops.zig, `augmented`). null: the kind
+    /// has no `+`.
+    add: ?*const fn (ev: *Eval, lhs: Value, rhs: Value) Error!?Value = null,
+    /// Freezes the values a value of this kind holds (`freeze` of each); null for a kind that holds none.
+    freeze: ?*const fn (ptr: *const anyopaque) void = null,
     /// Calls the value, as a builtin is called (call.zig, `callValue`); null: the value is not callable.
     call: ?*const fn (ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value = null,
     /// Told the name of each global the value is assigned to, at the time of the assignment (record.zig, `exportAs`; upstream's
@@ -743,7 +751,7 @@ pub fn writeRepr(w: *Writer, v: Value, depth: usize) Writer.Error!void {
             try w.writeByte(')');
         },
         .type => |t| try t.format(w),
-        .host => |h| try h.kind.repr(h.ptr, w),
+        .host => |h| try h.kind.repr(h.ptr, w, depth),
     }
 }
 
@@ -798,7 +806,7 @@ pub fn writeQuoted(w: *Writer, s: []const u8) Writer.Error!void {
 // Freezing.
 
 /// Freezes `v` and everything it holds: a frozen list, dict or set refuses every change. A function's defaults and the variables it can
-/// read are frozen with it.
+/// read are frozen with it, and so are the values a host's value holds (`HostKind.freeze`).
 pub fn freeze(v: Value) void {
     switch (v) {
         .tuple => |t| for (t) |x| freeze(x),
@@ -838,6 +846,7 @@ pub fn freeze(v: Value) void {
         },
         .enum_type => |t| t.frozen = true,
         .enum_value => |e| e.ty.frozen = true,
-        .none, .bool, .int, .float, .string, .builtin, .range, .type, .host => {},
+        .host => |h| if (h.kind.freeze) |f| f(h.ptr),
+        .none, .bool, .int, .float, .string, .builtin, .range, .type => {},
     }
 }

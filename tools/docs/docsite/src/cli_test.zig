@@ -1,15 +1,15 @@
 //! cli.zig: the verbs, the flag grammar and its refusals, the site it writes, a docs.toml that cannot be read, is not TOML or fails its
 //! schema, a site refused (exit 1) and a file of it that cannot be read or written (exit 2); llms-lint on a site written, on one whose
-//! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); publish-script's flags, the bundle it writes, a site it
-//! refuses (exit 1), and a --dist, a file of it or an --out that cannot be read or written (exit 2); and an allocation that fails on
-//! every path.
+//! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); check-dist the same, a site render wrote passing it;
+//! publish-script's flags, the bundle it writes, a site it refuses (exit 1), and a --dist, a file of it or an --out that cannot be read
+//! or written (exit 2); and an allocation that fails on every path.
 
 const std = @import("std");
 const cli = @import("cli.zig");
 const fixture = @import("fixture_test.zig");
 const t = std.testing;
 
-const usage_text = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n";
+const usage_text = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n";
 
 /// `docsite <args>` in `dir`; the outcome's bytes live in `arena`.
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
@@ -130,6 +130,52 @@ test "llms-lint: a --dist that cannot be read, or that has no llms.txt, is exit 
     try t.expectEqual(@as(u8, 2), empty.code);
     try t.expect(std.mem.startsWith(u8, empty.stdout, "docsite: "));
     try t.expect(std.mem.indexOf(u8, empty.stdout, "llms.txt") != null);
+}
+
+test "check-dist: the flags of the verb" {
+    try refused(&.{"check-dist"}, "--dist is required");
+    try refused(&.{ "check-dist", "--dist", "out", "--docs", "docs.toml" }, "unknown flag --docs");
+    try refused(&.{ "check-dist", "--dist" }, "--dist needs a value");
+    try refused(&.{ "check-dist", "--dist=" }, "--dist is required");
+    try refused(&.{ "check-dist", "--dist", "a", "--dist=b" }, "--dist given twice");
+}
+
+test "check-dist: the fixture site render wrote holds no refusal (exit 0, nothing printed); a page with an inline script is exit 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("site");
+    var root = try tmp.dir.openDir("site", .{});
+    defer root.close();
+    try fixture.write(root);
+    try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "render", "--docs", "site/docs.toml", "--out", "out" })).code);
+    const clean = try run(&arena, tmp.dir, &.{ "check-dist", "--dist=out" });
+    try t.expectEqualStrings("", clean.stdout);
+    try t.expectEqual(@as(u8, 0), clean.code);
+    // `<script>alert(1)</script>` before the end of the head of the home page: one line, the code, the file and the line.
+    const home = try tmp.dir.readFileAlloc(arena.allocator(), "out/index.html", 1 << 20);
+    const head_end = std.mem.indexOf(u8, home, "</head>").?;
+    try tmp.dir.writeFile(.{ .sub_path = "out/index.html", .data = try std.mem.concat(arena.allocator(), u8, &.{ home[0..head_end], "<script>alert(1)</script>\n", home[head_end..] }) });
+    const line = 1 + std.mem.count(u8, home[0..head_end], "\n");
+    const got = try run(&arena, tmp.dir, &.{ "check-dist", "--dist", "out" });
+    try t.expectEqual(@as(u8, 1), got.code);
+    try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "docsite: script-inline: index.html:{d}: an inline <script>: the policy runs no script written into a page\n", .{line}), got.stdout);
+}
+
+test "check-dist: a --dist that cannot be read, or a file of it, is exit 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const none = try run(&arena, tmp.dir, &.{ "check-dist", "--dist", "none" });
+    try t.expectEqual(@as(u8, 2), none.code);
+    try t.expectEqualStrings("docsite: cannot read none: FileNotFound\n", none.stdout);
+    try tmp.dir.makePath("bad");
+    try tmp.dir.symLink("nowhere", "bad/gone.html", .{});
+    const bad = try run(&arena, tmp.dir, &.{ "check-dist", "--dist", "bad" });
+    try t.expectEqual(@as(u8, 2), bad.code);
+    try t.expectEqualStrings("docsite: cannot read `gone.html` of dist: FileNotFound\n", bad.stdout);
 }
 
 test "publish-script: the flags of the verb, and --name only lowercase letters, digits, _ and -" {
@@ -274,6 +320,8 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "render", "--docs", "docs.toml", "--out", "broken" })).code);
         try tmp.dir.writeFile(.{ .sub_path = "broken/llms.txt", .data = "no H1\n" });
         try tmp.dir.makePath("empty");
+        try tmp.dir.makePath("dangling");
+        try tmp.dir.symLink("nowhere", "dangling/gone.html", .{});
         try tmp.dir.makePath("bad/_publish");
         try tmp.dir.writeFile(.{ .sub_path = "bad/_publish/x", .data = "x" });
         try tmp.dir.makePath("gone");
@@ -292,6 +340,11 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         &.{ "docsite", "llms-lint", "--dist", "a", "--dist", "b" },
         &.{ "docsite", "llms-lint", "--dist=a", "--dist=b" },
         &.{ "docsite", "llms-lint", "dist", "out" },
+        &.{ "docsite", "check-dist", "--dist", "written" },
+        &.{ "docsite", "check-dist", "--dist", "broken" },
+        &.{ "docsite", "check-dist", "--dist", "dangling" },
+        &.{ "docsite", "check-dist", "--dist", "none" },
+        &.{ "docsite", "check-dist" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out" },
         &.{ "docsite", "render", "--docs", "bad.toml", "--out", "out" },
         &.{ "docsite", "render", "--docs", "twice.toml", "--out", "out" },
@@ -341,6 +394,7 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
             while (true) : (n += 1) {
                 var arena = std.heap.ArenaAllocator.init(t.allocator);
                 defer arena.deinit();
+                betweenRuns();
                 var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = resize_fail });
                 if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
                     try t.expect(!failing.has_induced_failure);
@@ -392,4 +446,12 @@ test "two refusals whose lines are of every length print both, and each allocati
         try tmp.dir.deleteFile(b);
         try tmp.dir.deleteFile(c);
     }
+}
+
+/// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): the sweep above runs thousands of commands in
+/// one test, and a block whose count there lands on a multiple of 256 would wrap round to zero, a count that can hang on the order a
+/// directory is walked in. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

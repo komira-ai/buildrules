@@ -27,6 +27,7 @@ test {
     _ = @import("compact_two_compactors_test.zig");
     _ = @import("delta_layered_test.zig");
     _ = @import("dir_store_test.zig");
+    _ = @import("directory_owner_test.zig");
     _ = @import("doc_example_test.zig");
     _ = @import("failure_paths_test.zig");
     _ = @import("fixture_roundtrip_test.zig");

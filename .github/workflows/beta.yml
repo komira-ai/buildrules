@@ -21,7 +21,7 @@
 #   beta_farm     the same repositories built on a remote-execution farm. It is never skipped: with no farm configured its checkout of the farm-connect action, its
 #                 `stage action-ref` or the stage tool fails, and the release with it (RELEASING.md)
 #   graph         ubuntu x86_64: the build graph tables of this repository's own Buck2 graph at the candidate, checked against Buck2's deps, rdeps and owner
-#                 answers by `buildrules graph check` (graphstore/docs/build-graph-tables.md, "Verifying")
+#                 answers by `buildrules graph check` (graphstore/docs/build-graph-tables.md, "Verifying"), its buck2 in local mode
 #
 # Every platform other than linux x86_64 is tested here and nowhere else: a pull request runs ci.yml on linux x86_64 runners alone (RELEASING.md, "The tiers").
 #
@@ -194,10 +194,10 @@ jobs:
       - name: The repository, as a user starts it, built twice
         run: tool/stage beta --root "$GITHUB_WORKSPACE" --lang "$LANG_DIR" --work "$RUNNER_TEMP/beta" --origin "$ORIGIN" --commit "$COMMIT" --buck2 "$GITHUB_WORKSPACE/tool/buck2" --buildrules "$GITHUB_WORKSPACE/tool/buildrules" --exec local --summary "$GITHUB_STEP_SUMMARY"
 
-  # The build graph tables of the candidate (graphstore/docs/build-graph-tables.md): the command line runs the pinned buck2's uquery of this repository (a query loads build files and runs no action, so
-  # it needs no execution mode), writes the
+  # The build graph tables of the candidate (graphstore/docs/build-graph-tables.md): the command line runs the pinned buck2's uquery of this repository, writes the
   # tables, and compares deps, rdeps and owner read from them with buck2's own answers for a fixed sample; red on any difference. The tables and buck2's outputs
-  # are kept as an artifact.
+  # are kept as an artifact. A query runs no action, but it loads every build file, platforms/exec among them, and the execution platforms fail to load with no
+  # mode on a runner that has no farm (rules/platforms.bzl): the buck2 it runs is in local mode, like every other buck2 of this workflow (`--buck2-config`).
   graph:
     needs: [tools]
     name: graph tables answer as buck2 (ubuntu x86_64)
@@ -216,7 +216,7 @@ jobs:
           path: tool
       - run: chmod +x tool/buildrules tool/buck2
       - name: The tables of this commit answer deps, rdeps and owner as buck2 does
-        run: tool/buildrules graph check --buck2 "$GITHUB_WORKSPACE/tool/buck2" --cell buildrules --out "$RUNNER_TEMP/graph"
+        run: tool/buildrules graph check --buck2 "$GITHUB_WORKSPACE/tool/buck2" --cell buildrules --buck2-config buildrules_re.mode=local --out "$RUNNER_TEMP/graph"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:

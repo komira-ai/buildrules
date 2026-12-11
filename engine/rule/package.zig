@@ -251,7 +251,7 @@ pub const Host = struct {
     /// The type of the receiver of `rule` and of the natives (their `repr` names it: `<built-in method glob of package value>`).
     pub const receiver_kind: eval.value.HostKind = .{ .name = "package", .repr = writeHost };
 
-    fn writeHost(_: *const anyopaque, w: *Writer) Writer.Error!void {
+    fn writeHost(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
         return w.writeAll("package");
     }
 

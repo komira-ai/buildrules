@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "script-api",
+      "file": "assets/0123456789abcdef/open.js",
+      "line": 4
+    }
+  ]
+}

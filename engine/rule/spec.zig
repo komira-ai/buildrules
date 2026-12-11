@@ -157,7 +157,7 @@ pub const Rule = struct {
 /// The type of a rule as a value of the interpreter: `type(my_rule)` is `Rule`, as in Buck2.
 pub const kind: eval.value.HostKind = .{ .name = "Rule", .repr = writeRule, .call = callRule, .export_as = exportRule };
 
-fn writeRule(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
+fn writeRule(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const r: *const Rule = @ptrCast(@alignCast(ptr));
     if (r.name) |n| return w.print("{s}()", .{n});
     try w.writeAll("<unbound rule>");

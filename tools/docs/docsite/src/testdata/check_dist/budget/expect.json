@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "budget",
+      "file": "assets/0123456789abcdef/menu.js",
+      "line": 0
+    }
+  ]
+}

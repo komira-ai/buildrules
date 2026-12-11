@@ -153,7 +153,7 @@ test "json: buck.deps holds each dependency once per kind, in Buck2's order of k
     const a = arena.allocator();
     const r = try handRule(a, "other//defs.bzl", &.{ "name", "deep", "plain" });
     const tool = lv("root//t:cc", "root", "t", "cc");
-    const exec = lv("root//t:sh", "root", "t", "sh");
+    const exec = lv("root//t:run", "root", "t", "run");
     const dir: nv.SourceFile = .{ .package = .{ .cell = "root", .path = "p" }, .path = "d", .files = &.{ "d/x.c", "d/y.c" } };
     const file: nv.SourceFile = .{ .package = .{ .cell = "root", .path = "p" }, .path = "f.c" };
     const sel: nv.Select = .{ .branches = &.{.{ .condition = "root//c:c", .value = .{ .dep = &.{ .target = exec, .kind = .exec_dep } } }}, .default = &.{ .source_file = &file } };
@@ -179,11 +179,11 @@ test "json: buck.deps holds each dependency once per kind, in Buck2's order of k
     try t.expectEqualStrings(
         \\  {
         \\    "buck.type":"other//defs.bzl@root:r",
-        \\    "buck.deps":["root//b:b","root//a:a","root//b:b","root//t:sh","root//t:cc","root//t:cc","root//a:a","root//t:sh"],
+        \\    "buck.deps":["root//b:b","root//a:a","root//b:b","root//t:run","root//t:cc","root//t:cc","root//a:a","root//t:run"],
         \\    "buck.inputs":["root//p/d/x.c","root//p/d/y.c","root//p/f.c","root//p/f.c"],
         \\    "buck.package":"root//p",
         \\    "name":"n",
-        \\    "deep":["root//a:a","root//t:cc",["root//b:b[sub]","root//b:b[sub]"],{"k":"root//a:a"},"root//p/d",{"__type":"selector","entries":{"DEFAULT":"root//p/f.c","root//c:c":"root//t:sh"}},{"__type":"concat","items":["root//p/f.c","root//t:cc"]},"root//a:a",{"root//t:cc":null},{"__type":"selector","entries":{"root//c:d":"root//t:sh"}},{"__type":"select_fail","message":"x"},null]
+        \\    "deep":["root//a:a","root//t:cc",["root//b:b[sub]","root//b:b[sub]"],{"k":"root//a:a"},"root//p/d",{"__type":"selector","entries":{"DEFAULT":"root//p/f.c","root//c:c":"root//t:run"}},{"__type":"concat","items":["root//p/f.c","root//t:cc"]},"root//a:a",{"root//t:cc":null},{"__type":"selector","entries":{"root//c:d":"root//t:run"}},{"__type":"select_fail","message":"x"},null]
         \\  }
     , out.written());
 }

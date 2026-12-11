@@ -22,6 +22,7 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
 
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
 load(":checks.bzl", "check_bindings", "check_dump", "check_interpreters", "check_page_targets", "check_program")
+load(":site_label.bzl", "DOCS_SITE_LABEL")
 
 # files: the repository paths of the files the target lists (its srcs), sorted. marker: the sha256 of the srcs, written only after the run
 # passed.
@@ -112,6 +113,9 @@ doc_examples_check = rule(
         # The files on disk under the roots, files of the tree in this package: `glob(["<root>/**"])`. A glob does not go into a package below
         # (a directory with a BUCK file), so a root is held whole only by a check in the package that holds it.
         "files": attrs.list(attrs.source(), default = []),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
         "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
     },
 )
@@ -203,6 +207,9 @@ _docs_manifest = rule(
         "docs": attrs.source(),
         # The Markdown files on disk: every page under a root, excluded ones too.
         "pages": attrs.list(attrs.source(), default = []),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
         "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
     },
 )
@@ -228,6 +235,9 @@ _docs_links = rule(
         # The files under the example roots.
         "example_files": attrs.list(attrs.source(), default = []),
         "pages": attrs.list(attrs.source(), default = []),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
         "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
     },
 )
@@ -274,6 +284,9 @@ _docs_blocks = rule(
         "runners": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RunInfo]), default = {}),
         # The tools on the PATH of every block, by name.
         "tools": attrs.dict(attrs.string(), attrs.exec_dep(providers = [RunInfo]), default = {}),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
         "_docblocks": attrs.exec_dep(default = "buildrules//tools/docs/docblocks:docblocks", providers = [RunInfo]),
     },
 )
@@ -288,6 +301,9 @@ _docs_group = rule(
     impl = _docs_group_impl,
     attrs = {
         "checks": attrs.list(attrs.dep(), default = []),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
     },
 )
 
@@ -315,6 +331,8 @@ def docs_site(
       <name>_blocks_<page>     `docblocks run`: the blocks of one page, one action and one report per page
       <name>_check             all of the above
 
+    Each target carries the label `docs_site` (site_label.bzl), by which the affected-target selector (rules/affected) finds them.
+
     `manifest` is the docs.toml; `tools` and `runners` bind the names of its `[[binding]]`s to targets (docs.toml holds no label): a tool is
     on the PATH of every block by its name, and a runner runs the blocks of the language docs.toml gives it, as `PROGRAM FILE DIR`.
     `interpreters` give the interpreter of `sh`, `python` and `mojo` blocks by language. `examples` are the doc_examples targets
@@ -327,7 +345,9 @@ def docs_site(
     package = native.package_name()
     prefix = package + "/" if package else ""
     pages = native.glob(["**/*.md"]) if pages == None else pages
-    extra = {} if visibility == None else {"visibility": visibility}
+    extra = {"labels": [DOCS_SITE_LABEL]}
+    if visibility != None:
+        extra["visibility"] = visibility
     binds = {n: _TOOL_KIND for n in tools}
     binds.update({n: _RUNNER_KIND for n in runners})
     example_files = native.glob([r + "/**" for r in example_roots]) if example_roots else []

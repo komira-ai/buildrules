@@ -15,21 +15,8 @@ const langs = [_]info.Lang{
     .{ .name = "toml", .runs = false, .no_run = false },
 };
 
-const codes = [_][]const u8{
-    "fence-attr-bad",
-    "fence-exit-bad",
-    "fence-file-path",
-    "fence-group-single",
-    "fence-ignore-reason",
-    "fence-no-lang",
-    "fence-no-run-unsupported",
-    "fence-output-orphan",
-    "fence-unclosed",
-    "fence-unknown-lang",
-    "hidden-layout",
-    "hidden-marker",
-    "hidden-orphan",
-};
+/// Every code of the fence reader (info.Code): a code added there without a fixture here fails to compile (@embedFile).
+const codes = std.meta.fieldNames(info.Code);
 
 test "a fixture per refusal code: its report lines, and no other code" {
     inline for (codes) |code| {

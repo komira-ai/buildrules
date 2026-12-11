@@ -271,6 +271,26 @@ pub const Graph = struct {
     }
 };
 
+/// The owners of the named path `p` as Buck2's `owner()` answers them, sorted: a directory has none, even the targets that name it; a file has
+/// the targets that name it (`by`) and those that name a directory above it, which stands for the files in it; a path missing from the
+/// checkout has the targets that name it alone. `named` maps each named path to its targets; only a named path has a row, so a file below
+/// a source directory that no target names has none. A named path above a file of the checkout is a directory: a file has nothing below
+/// it, and a path below a missing one is missing too.
+fn pathOwners(a: Allocator, named: *const std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)), p: []const u8, by: [][]const u8, state: gt.FileState) Allocator.Error![]const []const u8 {
+    switch (state) {
+        .directory => return &.{},
+        .absent => return sortUnique(by),
+        .file => {},
+    }
+    var all: std.ArrayList([]const u8) = .empty;
+    try all.appendSlice(a, by);
+    var end = p.len;
+    while (std.mem.lastIndexOfScalar(u8, p[0..end], '/')) |slash| : (end = slash) {
+        if (named.get(p[0..slash])) |above| try all.appendSlice(a, above.items);
+    }
+    return sortUnique(all.items);
+}
+
 fn lessEntry(_: void, x: table.Entry, y: table.Entry) bool {
     return std.mem.lessThan(u8, x.key, y.key);
 }
@@ -382,10 +402,10 @@ pub fn build(gpa: Allocator, json: []const u8, repo: std.fs.Dir, opts: Options, 
         try rows[@intFromEnum(gt.Id.attrs)].append(a, .{ .key = try a.dupe(u8, &at.key(at.package_row, h)), .value = try at.encodePackage(a, p) });
     }
     var paths: Names = .{};
-    for (owners.keys(), owners.values()) |p, *by| {
+    for (owners.keys(), owners.values()) |p, by| {
         const h = try paths.add(a, opts.hash, p, "paths", problem);
         const st = try hashPath(gpa, repo, p);
-        const f = gt.File{ .path = p, .owners = sortUnique(by.items), .language = gt.language(p), .state = st.state, .sha256 = st.sha256, .symbols = 0 };
+        const f = gt.File{ .path = p, .owners = try pathOwners(a, &owners, p, by.items, st.state), .language = gt.language(p), .state = st.state, .sha256 = st.sha256, .symbols = 0 };
         try rows[@intFromEnum(gt.Id.files)].append(a, .{ .key = try a.dupe(u8, &h), .value = try gt.encodeFile(a, f) });
     }
 

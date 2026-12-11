@@ -72,7 +72,7 @@ client
 nothing imports `client` but the binary. `engine_module(deps = [...])` names a module's imports; a change that fills a module adds the `deps`
 it imports. The imports from outside engine/ are graphstore's object store interface (`//graphstore:graph`), which `store` reads through and `client` writes a captured tree through;
 graphstore's build graph tables (`//graphstore:buck2_graph`), which `query` reads; and the Starlark evaluator
-(`//starlark/eval:starlark_eval`), whose values `attrs` makes and reads and in which `rule` evaluates a package.
+(`//starlark/eval:starlark_eval`), whose values `attrs` and `select` make and read and in which `rule` evaluates a package.
 Outside engine/, two programs import a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, and the `buildrules` command (`cli/`) imports `query`
 for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`, and `rule` for `targets --json` with no graph store; `toml`,
 `query` and `rule` name them in `engine_module(visibility = [...])`.

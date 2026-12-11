@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "llms-item",
+      "file": "llms.txt",
+      "line": 12
+    }
+  ]
+}

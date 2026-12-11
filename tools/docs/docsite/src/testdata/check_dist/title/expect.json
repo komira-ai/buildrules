@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "title",
+      "file": "docs/b/index.html",
+      "line": 7
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "anchor-dead",
+      "file": "index.html",
+      "line": 26
+    }
+  ]
+}

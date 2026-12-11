@@ -1,0 +1,10 @@
+# Fixture
+
+> A site for the tests of check-dist.
+
+Base URL: https://fixture.example/
+
+## Guide
+
+- [Fixture](https://fixture.example/index.md): The home page of the fixture site.
+- [A](https://fixture.example/docs/a.md): An example file.

@@ -109,6 +109,7 @@ _BUCK2_TESTS = {
     "graph_compact_command": "graph_compact_cmd_test.zig",
     "graph_table_rows": "graph_rows_test.zig",
     "h64_collision_fails_the_write": "hash_collision_test.zig",
+    "owner_of_file_in_source_directory": "directory_owner_test.zig",
     "producer_is_deterministic": "producer_determinism_test.zig",
     "removed_target_has_tombstone_and_reads_missing": "removed_target_test.zig",
     "unknown_uquery_attribute_ignored": "unknown_attribute_test.zig",

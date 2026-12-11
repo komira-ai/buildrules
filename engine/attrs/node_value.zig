@@ -12,7 +12,8 @@
 //!   `select` is keyed by the bare word `DEFAULT` (a condition is always quoted) and a `concat` is `concat(<value>, ...)`.
 //!
 //! The kinds `select`, `concat`, `select_fail` and `select_incompatible` are the slot of a `select()` (Buck2's `Selector`, `Concat`,
-//! `SelectFail` and `SelectIncompatible`): the coercion of this module never makes one; the coercion of `select()` fills them.
+//! `SelectFail` and `SelectIncompatible`): the coercion of this module never makes one; the coercion of `select()` (engine/select)
+//! fills them. `mayReturnNone` is Buck2's `may_return_none`: whether the value is `None`, or a `select()` one of whose values may be.
 //!
 //! The kinds of the dependency attributes (deps.zig makes them) display as Buck2 does: a label in double quotes (`"root//foo:bar[sub]"`),
 //! a source file as its package and path (`"root//foo/a.c"`, and `"root///a.c"` in the root package, as Buck2 writes it), an arg or a
@@ -82,6 +83,18 @@ pub const NodeValue = union(enum) {
                 if (b.value.unimplemented()) |why| break why;
             } else if (s.default) |d| d.unimplemented() else null,
             else => null,
+        };
+    }
+
+    /// Whether the value may be `None` once configured (Buck2's `may_return_none`): `None`, or a `select()` one of whose values, its
+    /// default too, may be. A `concat` never is.
+    pub fn mayReturnNone(v: NodeValue) bool {
+        return switch (v) {
+            .none => true,
+            .select => |s| for (s.branches) |b| {
+                if (b.value.mayReturnNone()) break true;
+            } else if (s.default) |d| d.mayReturnNone() else false,
+            else => false,
         };
     }
 
@@ -394,8 +407,9 @@ pub const Entry = struct { key: NodeValue, value: NodeValue };
 /// The value an `attrs.one_of` took, and the index of the alternative that took it.
 pub const OneOf = struct { value: *const NodeValue, index: u32 };
 
-/// A `select()`: its branches in the order they were written, each a condition (the label of a configuration setting, as written) and
-/// its value, and the value of its `"DEFAULT"` branch.
+/// A `select()`: its branches in the order they were written, each a condition (the text of the label of a configuration setting,
+/// resolved where the value was read: `root//cfg:linux` for `":linux"` in the package `root//cfg`) and its value, and the value of its
+/// `"DEFAULT"` branch.
 pub const Select = struct {
     branches: []const Branch,
     default: ?*const NodeValue,

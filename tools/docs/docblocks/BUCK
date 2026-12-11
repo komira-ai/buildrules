@@ -11,7 +11,8 @@
 # one fixed refusal and `selftest-pass` the report of none, for the tests and for `docs_check` (rules/docs/defs.bzl). `run` reads a page with the fence reader (src/fence.zig,
 # src/info.zig, src/page.zig), and `links` calls src/fence.zig through src/scan.zig; `manifest` reads the fences it needs with
 # src/pages.zig, a lighter line reader of its own. src/lib.zig makes the reader of docs.toml, pages, links and the report one module,
-# :docblocks_lib, for skillbundle.
+# :docblocks_lib, for skillbundle, and src/codes.zig its codes, classes and languages, :docblocks_codes, for the fixture gate
+# (tools/docs/fixture_gate), with the fixtures of the gate's run, :gate_fixtures.
 # It ships in every release, one executable per release target (RELEASING.md, "The docs tools").
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
@@ -259,7 +260,7 @@ zig_test(
     name = "hidden_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/hidden_test.zig",
-    imports = ["src/fence.zig", "src/hidden.zig", "src/report.zig"],
+    imports = ["src/fence.zig", "src/hidden.zig", "src/info.zig", "src/report.zig"],
     zig = _ZIG,
 )
 
@@ -349,6 +350,23 @@ zig_test(
     zig = _ZIG,
 )
 
+# The fixtures the fixture gate holds docblocks to (tools/docs/fixture_gate/README.md), each file at its path under testdata/: a directory
+# per code of `manifest` (manifest/refused), of a docs.toml that does not read (toml/refused), of `links` (links), of the fence reader
+# (fence) and per class of `run` (classes), each with its expect.json written by hand, and the three fixtures of each language runner
+# (langs).
+filegroup(
+    name = "gate_fixtures",
+    srcs = {f[len("testdata/"):]: f for f in glob([
+        "testdata/classes/**",
+        "testdata/fence/**",
+        "testdata/langs/**",
+        "testdata/links/**",
+        "testdata/manifest/refused/**",
+        "testdata/toml/refused/**",
+    ])},
+    visibility = ["//tools/docs/fixture_gate:"],
+)
+
 # The fixture runner of the tests of `run` (testdata/fixture_runner.zig says what it does): a stand-in for a language runner, not code of
 # the package, and not in the coverage `expect`; run_integration, bound_integration and docblocks_driver run it.
 zig_exe(
@@ -356,8 +374,9 @@ zig_exe(
     exec_compatible_with = LINUX_X86_64,
     src = "testdata/fixture_runner.zig",
     zig = _ZIG,
-    # The docs_site fixtures bind it as the runner of their sql blocks (rules/docs/tests/fixture).
-    visibility = ["//rules/docs/tests/..."],
+    # The docs_site fixtures bind it as the runner of their sql blocks (rules/docs/tests/fixture); the fixture gate runs the fixtures of
+    # testdata/fence and testdata/classes with it (tools/docs/fixture_gate).
+    visibility = ["//rules/docs/tests/...", "//tools/docs/fixture_gate:"],
 )
 
 # The fake Mojo compiler of the tests of `run --mojo` (testdata/fake_mojo.zig says what it does): a stand-in for a repository's pinned
@@ -548,6 +567,27 @@ zig_module(
     visibility = ["//tools/docs/skillbundle:"],
 )
 
+# codes_unit: the names of the module below are the enums and the table they say.
+zig_test(
+    name = "codes_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/codes_test.zig",
+    imports = _PROGRAM + ["src/codes.zig"],
+    deps = [_TOML],
+    zig = _ZIG,
+)
+
+# The codes, classes and languages of docblocks as one module (src/codes.zig), for the gate that holds its fixtures to them
+# (tools/docs/fixture_gate/BUCK).
+zig_module(
+    name = "docblocks_codes",
+    src = "src/codes.zig",
+    imports = _PROGRAM,
+    deps = [_TOML],
+    unit_tests = _UNIT_TESTS + [":codes_unit"],
+    visibility = ["//tools/docs/fixture_gate:"],
+)
+
 zig_exe(
     name = "docblocks",
     exec_compatible_with = LINUX_X86_64,
@@ -632,6 +672,7 @@ zig_test(
 # tests drive each outcome through a fake), and running it under a unit test would make real system calls (a user namespace, mounts, a
 # fork); :run_integration runs it. No unit test compiles sandbox.zig with that kernel, so no block of it counts here unrun.
 # src/lib.zig is left out too: it holds no code, only the names of the module :docblocks_lib, and :lib_unit holds it.
+# So is src/codes.zig: it holds no code, only the names of the module :docblocks_codes, and :codes_unit holds it.
 zig_coverage(
     test_targets = [
         ":bound_unit",

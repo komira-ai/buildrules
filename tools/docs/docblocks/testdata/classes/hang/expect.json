@@ -1,0 +1,1 @@
+{"page":"page.md","counts":{"blocks":1,"failed":1,"ran":0,"hang":1,"output-too-big":0,"signal":0,"oom":0,"refused":0,"ignored":0,"written":0,"shown":0,"checked":0,"skipped":0,"refusals":0},"rows":[{"line":3,"lang":"fixture","class":"hang","diff":"hang: ran past timeout_secs 1 and was killed; a hang has no exit status"}],"refusals":[]}

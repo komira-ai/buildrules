@@ -4,7 +4,8 @@
 
 A consumer repository keeps a thin `affected.bxl` (the template is in README.md) that builds its configuration with `affected_config` and
 calls `affected_impl(ctx, config)` from its `bxl_main`. The other names are here for a consumer's own cases. This file loads nothing but
-its siblings: a selector run does not depend on any execution-platform configuration.
+its siblings, and they load nothing but rules/docs/site_label.bzl, a constant: a selector run does not depend on any execution-platform
+configuration.
 """
 
 load(":config.bzl", _affected_config = "affected_config", _held_config = "held_config")

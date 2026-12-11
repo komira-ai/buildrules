@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "llms-dead-url",
+      "file": "llms.txt",
+      "line": 12
+    }
+  ]
+}

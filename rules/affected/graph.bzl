@@ -3,7 +3,13 @@
 `make_graph` is the facade `select` (select.bzl) selects over: owners, packages, the loaders of a `.bzl` and reverse dependencies, all
 unconfigured (uquery). `without_left_out` drops the targets the configuration's `excluded` rows name. Both take the `ctx` of the
 consumer's BXL script: paths are relative to `ctx.cell_root()`, the root of the cell that script lives in.
+
+The checks of a repository's documentation (`docs_site`, rules/docs/defs.bzl) are in the universe of the reverse-dependency query whenever
+a seed is one of them, even when the consumer's scope leaves their package out: a change to a page seeds the checks that read it, and the
+answer holds them and the target of their site that groups them (`<name>_check`), so a block of that page that fails turns the check red.
 """
+
+load("@buildrules//rules/docs:site_label.bzl", "DOCS_SITE_LABEL")
 
 def _label(node):
     return str(node.label)
@@ -37,10 +43,18 @@ def make_graph(ctx, scope, excluded):
             return []
         return [_label(t) for t in uq.targets_in_buildfile(loaders)]
 
+    def docs_sites(seeds):
+        """The packages (`cell//package:`) of the seeds that are docs_site checks, sorted."""
+        marked = uq.eval("attrfilter(labels, {}, set({}))".format(DOCS_SITE_LABEL, " ".join(seeds)))
+        return sorted({"{}//{}:".format(t.label.cell, t.label.package): True for t in marked}.keys())
+
     def rdeps(seeds):
-        if "universe" not in state:
-            state["universe"] = uq.eval("({}) - {}".format(scope_expr, excluded))
-        return [_label(t) for t in uq.rdeps(state["universe"], seeds)]
+        sites = docs_sites(seeds) if seeds else []
+        key = "universe " + " ".join(sites)
+        if key not in state:
+            docs = ["attrfilter(labels, {}, {})".format(DOCS_SITE_LABEL, p) for p in sites]
+            state[key] = uq.eval("(({})) - {}".format(" + ".join([scope_expr] + docs), excluded))
+        return [_label(t) for t in uq.rdeps(state[key], seeds)]
 
     return struct(exists = exists, owners = owners, package_targets = package_targets, including = including, rdeps = rdeps)
 

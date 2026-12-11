@@ -399,7 +399,7 @@ fn run(a: Allocator, fs: []const [2][]const u8, rules_text: []const u8) ![]const
 test "package: the receiver of the natives is written as the package" {
     var out: std.Io.Writer.Allocating = .init(t.allocator);
     defer out.deinit();
-    try rule.package.Host.receiver_kind.repr(undefined, &out.writer);
+    try rule.package.Host.receiver_kind.repr(undefined, &out.writer, 0);
     try t.expectEqualStrings("package", out.written());
 }
 
