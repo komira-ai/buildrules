@@ -1,0 +1,35 @@
+# Fixture: the docs in one file
+
+> A site for the tests of check-dist.
+
+<!-- https://fixture.example/docs/a.md -->
+# A
+
+An example file: [site.toml](https://fixture.example/examples/site.toml).
+
+```diagram
+alt: One box.
+node a 0 0 "A&B"
+```
+
+![The logo](https://fixture.example/examples/logo.svg)
+
+---
+
+<!-- https://fixture.example/index.md -->
+# Fixture
+
+The home page of the fixture site. See [the usage of B](https://fixture.example/docs/b.md#usage).
+
+---
+
+<!-- https://fixture.example/docs/b.md -->
+# B
+
+## Usage
+
+```sh
+echo <x> && true
+```
+
+A link that leaves the site: [example.com](https://example.com/), and back to [A](https://fixture.example/docs/a.md#a).

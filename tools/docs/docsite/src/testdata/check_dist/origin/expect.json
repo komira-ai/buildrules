@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "origin",
+      "file": "docs/a/index.html",
+      "line": 35
+    }
+  ]
+}

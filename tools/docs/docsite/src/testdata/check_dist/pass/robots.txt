@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Sitemap: https://fixture.example/sitemap.xml
+# llms.txt: https://fixture.example/llms.txt

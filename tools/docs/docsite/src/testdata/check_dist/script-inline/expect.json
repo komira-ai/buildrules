@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "script-inline",
+      "file": "index.html",
+      "line": 12
+    }
+  ]
+}

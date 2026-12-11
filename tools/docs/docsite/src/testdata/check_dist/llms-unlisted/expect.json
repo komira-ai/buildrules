@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "llms-unlisted",
+      "file": "docs/b.md",
+      "line": 0
+    }
+  ]
+}

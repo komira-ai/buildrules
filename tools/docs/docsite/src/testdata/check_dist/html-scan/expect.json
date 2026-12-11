@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "html-scan",
+      "file": "docs/a/index.html",
+      "line": 26
+    }
+  ]
+}
