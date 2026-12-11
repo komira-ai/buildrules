@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
+const rule = @import("rule.zig");
 const t = std.testing;
 
 /// `rules/r.bzl` is `bzl`, and the build file `pkg/RULES` is `build`.
@@ -142,6 +143,46 @@ test "rule: the kinds of rule and their flags are accepted alone, and impl may b
     );
     // Without supports_incoming_transition, the rule has no such attribute.
     try refused(bzl, build ++ "d(name = \"x\", incoming_transition = \"//tr:x\")\n", "Found `incoming_transition` extra named parameter(s) for call to d");
+}
+
+test "rule: a rule keeps its kind, its cfg as a label of its cell, its doc, and whether it takes an incoming transition" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const fs = files(
+        \\a = rule(impl = len, attrs = {}, is_configuration_rule = True, doc = "a configuration rule")
+        \\b = rule(impl = len, attrs = {}, is_toolchain_rule = True)
+        \\c = rule(impl = len, attrs = {}, cfg = "//tr:t")
+        \\d = rule(impl = len, attrs = {}, supports_incoming_transition = True)
+        \\
+    ,
+        \\load("//rules:r.bzl", "a", "b", "c", "d")
+        \\a(name = "a")
+        \\b(name = "b")
+        \\c(name = "c")
+        \\d(name = "d")
+        \\
+    );
+    var repo = try kit.Repo.init(arena.allocator(), &fs, kit.rules_src);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    const a = p.node("a").?.rule;
+    try t.expectEqual(rule.spec.Kind.configuration, a.kind);
+    try t.expectEqualStrings("a configuration rule", a.doc);
+    try t.expect(a.cfg == null);
+    const b = p.node("b").?.rule;
+    try t.expectEqual(rule.spec.Kind.toolchain, b.kind);
+    try t.expectEqualStrings("", b.doc);
+    const c = p.node("c").?.rule;
+    try t.expectEqual(rule.spec.Kind.normal, c.kind);
+    // `//tr:t` in rules/r.bzl is read in the cell of the rule's file.
+    try t.expectEqualStrings("root", c.cfg.?.cell);
+    try t.expectEqualStrings("tr", c.cfg.?.package);
+    try t.expectEqualStrings("t", c.cfg.?.name);
+    try t.expect(!c.supports_incoming_transition);
+    const d = p.node("d").?.rule;
+    try t.expect(d.supports_incoming_transition);
+    try t.expect(d.cfg == null);
 }
 
 test "rule: a rule is named by the last global of its file it is assigned to, and keeps that name once its file is loaded" {
