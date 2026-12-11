@@ -1,0 +1,608 @@
+//! `evalPackage`: one package evaluated (Buck2's `eval_package` of app/buck2_interpreter_for_build at the commit attrs.zig names). Its
+//! build file is read from the repository's tree, run in a session of the interpreter, and frozen; each rule call in it makes one target
+//! node, its attribute values coerced to the rule's attribute types. The result is the package (`Package`): its nodes in the order they
+//! were declared, the files its evaluation loaded, and its validity set.
+//!
+//! Every file the evaluation reads goes through one `Recording` of the repository's tree: the build file, each module a `load` names
+//! (the loader below, over engine/tree's `Loader`, reads `load` bytes with `Tree.read`), the `globals` file of RULES.toml, the listings of
+//! `glob()` and the stats of each source an attribute names. Those records are the package's validity set (`Package.validity`): the
+//! package holds at another tree when each call, made again there, sees what it saw (rule.zig, `holds`). The tree of an external cell is pinned by
+//! its digest and is not recorded.
+//!
+//! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
+//!
+//! - every file: the universe, `attrs` (engine/attrs), `rule` (spec.zig), the natives below, and `native`, the namespace of the natives
+//!   and `fail`;
+//! - the build file: also each symbol the `globals` file of RULES.toml exports, which wins over a name of the same text (as Buck2's root
+//!   implicit import does), and which `implicit_package_symbol` reads.
+//!
+//! The natives, with Buck2's parameters and texts. A native that needs the build file's context fails in a `.bzl` file being loaded with
+//! ``` `glob()` can only be called from a build file context; current file context is Bzl ``` (a macro of a `.bzl` file that the build
+//! file calls runs in the build file's context):
+//!
+//! | native | what it gives |
+//! |---|---|
+//! | `glob(include, *, exclude=[])` | the files of the package that match (engine/tree's `glob`); build file only |
+//! | `package_name()` | the package's path in its cell; build file only (`Base path is only defined for build file or PACKAGE file; current file context is Bzl`) |
+//! | `repository_name()` | `@` and the package's cell |
+//! | `rule_exists(name)` | whether the package has a target of that name so far; build file only |
+//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none) |
+//! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds |
+//! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
+//!
+//! A rule call (`call`) checks, in Buck2's order: that the rule's file was loaded (`The output of rule() may only be called after the
+//! module is loaded`) and the rule named (``Rule defined in `x` must be assigned to a variable, e.g. `my_rule = rule(...)` ``); that it
+//! runs in the build file's context (`` `my_rule()` can only be called from a build file context; current file context is Bzl ``); its
+//! arguments, all named (starlark-rust's texts, repeated first, then missing, then extra positional, then extra named); then each
+//! attribute in the order of the rule's attributes, `name` first and checked as a target name; then that no target of the package has
+//! the name (``Attempted to register target root//p:a twice, ...``).
+//!
+//! A node holds the value of each attribute a target gave, and the default for the others: `visibility` and `within_view` are always
+//! held (the package's, `[]` and `PUBLIC`, when not given: the package has no `PACKAGE` file), and `None` given for an attribute is its
+//! default, as Buck2's `Attribute::coerce` has it.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const eval = @import("starlark_eval");
+const syntax = @import("starlark_syntax");
+const labels = @import("labels");
+const tree = @import("tree");
+const attrs = @import("attrs");
+const rules_toml = @import("rules_toml");
+const spec = @import("spec.zig");
+const Value = eval.value.Value;
+const Args = eval.value.Args;
+const Eval = eval.interp.Eval;
+const Error = eval.interp.Error;
+const NodeValue = attrs.NodeValue;
+const Rule = spec.Rule;
+const Session = eval.module.Session;
+
+/// A target node: the target's label, the rule that made it, and the value of each attribute of the rule. The rule lives in the
+/// package's session: a node is read only until `Package.deinit`.
+pub const Node = struct {
+    label: labels.Label,
+    /// `cell//package:name`.
+    text: []const u8,
+    rule: *const Rule,
+    /// One per attribute of the rule (`rule.spec`), in its order: the value the target gave, null where it takes the attribute's
+    /// default.
+    given: []const ?NodeValue,
+
+    /// The value of the attribute at `i` of the rule's attributes: the target's, or the attribute's default.
+    pub fn value(n: *const Node, i: usize) NodeValue {
+        return n.given[i] orelse n.rule.spec[i].attr.default.?;
+    }
+
+    /// The value of the attribute `name`, or null when the rule has no such attribute.
+    pub fn get(n: *const Node, name: []const u8) ?NodeValue {
+        return n.value(n.rule.index(name) orelse return null);
+    }
+};
+
+/// An evaluated package. It owns the session its rules were made in: `deinit` frees it, and with it the rules its nodes point at.
+pub const Package = struct {
+    path: labels.CellPath,
+    /// The build file, `cell//path/RULES`.
+    build_file: []const u8,
+    /// In the order the build file declared them.
+    nodes: []const Node,
+    /// Each file a `load` (or RULES.toml's `globals`) read, `cell//path`, in the order they were first read.
+    loaded_files: []const []const u8,
+    /// Every call the evaluation made of the repository's tree, in order (the module comment).
+    validity: []const tree.Recording.Record,
+    session: *Session,
+
+    pub fn deinit(p: *Package) void {
+        p.session.deinit();
+    }
+
+    /// The node named `name`, or null.
+    pub fn node(p: *const Package, name: []const u8) ?*const Node {
+        for (p.nodes) |*n| if (std.mem.eql(u8, n.label.name, name)) return n;
+        return null;
+    }
+};
+
+pub const Options = struct {
+    /// Under the session; what the package owns is freed by `Package.deinit`.
+    gpa: Allocator,
+    resolver: *const labels.Resolver,
+    rules: *const rules_toml.Rules,
+    /// The repository: its root is the root of the repository.
+    repository: tree.Tree,
+    /// The tree of each external cell a `load` may read.
+    external: []const tree.loader.Mount = &.{},
+    /// The package: its cell and its path in the cell.
+    package: labels.CellPath,
+    limits: eval.interp.Limits = .{},
+    /// The allocations of the interpreter to make before each later one is refused as out of memory (the interpreter's
+    /// `heap.Budget.fail_after`, as its own tests use it); null: none is. The tests set it to stop an evaluation at each allocation in turn.
+    fail_after: ?usize = null,
+};
+
+/// Why a package was not evaluated: the error's message, and the error as the interpreter renders it (with the file, line and source
+/// line when it has a location).
+pub const Failure = struct {
+    message: []const u8 = "",
+    rendered: []const u8 = "",
+};
+
+pub const EvalError = error{ OutOfMemory, PackageFailed };
+
+/// The package `o.package`, its results allocated from `a` (an arena that outlives it; the session is on `o.gpa`).
+pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Package {
+    const h = try a.create(Host);
+    const session = try a.create(Session);
+    const recording = try a.create(tree.Recording);
+    recording.* = tree.Recording.init(a, o.repository);
+    var lf: labels.Failure = .{};
+    const repo_dir = o.resolver.projectPath(a, o.package, &lf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidLabel => return refuse(a, failure, lf.message),
+    };
+    const file_name = @tagName(o.rules.build_file_name);
+    h.* = .{
+        .a = a,
+        .resolver = o.resolver,
+        .rules = o.rules,
+        .session = session,
+        .recording = recording,
+        .loader = .{ .resolver = o.resolver, .repository = recording.tree(), .external = o.external },
+        .package = o.package,
+        .repo_dir = repo_dir,
+        .build_file = try (labels.CellPath{ .cell = o.package.cell, .path = try join(a, o.package.path, file_name) }).text(a),
+        .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name },
+        .env = .{ .resolver = o.resolver, .provider = noProvider, .plugin_kind = noPluginKind },
+    };
+    var tf: tree.Failure = .{};
+    const text = recording.tree().read(a, try join(a, repo_dir, file_name), &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return refuse(a, failure, try std.fmt.allocPrint(a, "cannot read the build file `{s}`: {s}", .{ h.build_file, tf.message })),
+    };
+    const base = try h.predeclared();
+    session.init(o.gpa, .{
+        .kinds = .{
+            .bzl = .{ .dialect = syntax.dialect.Dialect.bzl, .predeclared = base },
+            .buck = .{ .dialect = syntax.dialect.Dialect.buck, .predeclared = base },
+            .package = .{ .dialect = syntax.dialect.Dialect.buck, .predeclared = base },
+        },
+        .limits = o.limits,
+        .loader = .{ .ctx = h, .read = Host.read },
+    });
+    errdefer session.deinit();
+    session.budget.fail_after = o.fail_after;
+    var predeclared = base;
+    if (o.rules.globals) |g| {
+        const cp = o.resolver.locate(g);
+        const at: eval.loader.Path = .{ .cell = cp.cell, .path = cp.path };
+        const file = try Host.read(h, a, at) orelse return refuse(a, failure, try std.fmt.allocPrint(a, "cannot load the globals file `{s}`: {s}", .{ g, h.load_failure.? }));
+        const m = session.run(.{ .path = try cp.text(a), .text = file.text, .file_type = .bzl, .at = at }) catch |e| return h.failed(failure, e);
+        h.globals = m;
+        predeclared = try overlay(a, base, m);
+    }
+    h.building = true;
+    const path = try join(a, o.package.path, file_name);
+    _ = session.run(.{ .path = h.build_file, .text = text, .file_type = .buck, .at = .{ .cell = o.package.cell, .path = path }, .predeclared = predeclared }) catch |e| return h.failed(failure, e);
+    h.building = false;
+    for (h.made.items) |r| {
+        if (r.name == null) {
+            return refuse(a, failure, try std.fmt.allocPrint(a, "Rule defined in `{s}` must be assigned to a variable, e.g. `my_rule = rule(...)`", .{r.path}));
+        }
+    }
+    return .{
+        .path = o.package,
+        .build_file = h.build_file,
+        .nodes = h.nodes.items,
+        .loaded_files = h.loaded.items,
+        .validity = recording.records.items,
+        .session = session,
+    };
+}
+
+fn refuse(a: Allocator, failure: *Failure, message: []const u8) EvalError {
+    failure.* = .{ .message = message, .rendered = try std.fmt.allocPrint(a, "error: {s}\n", .{message}) };
+    return error.PackageFailed;
+}
+
+fn noProvider(_: Value) ?attrs.types.ProviderId {
+    return null;
+}
+
+fn noPluginKind(_: Value) ?attrs.types.PluginKind {
+    return null;
+}
+
+/// `dir/name`, or the one that is not empty.
+pub fn join(a: Allocator, dir: []const u8, name: []const u8) Allocator.Error![]const u8 {
+    if (dir.len == 0) return name;
+    if (name.len == 0) return dir;
+    return std.mem.concat(a, u8, &.{ dir, "/", name });
+}
+
+/// The evaluation of one package: what its rules, natives and loader read and write. The receiver of `rule` and of each native.
+pub const Host = struct {
+    /// The package's arena: its nodes and their values, the records of its tree.
+    a: Allocator,
+    resolver: *const labels.Resolver,
+    rules: *const rules_toml.Rules,
+    session: *Session,
+    recording: *tree.Recording,
+    loader: tree.Loader,
+    package: labels.CellPath,
+    /// The package's directory, relative to the root of the repository.
+    repo_dir: []const u8,
+    /// `cell//path/RULES`.
+    build_file: []const u8,
+    attrs_package: attrs.Package,
+    env: attrs.Env,
+    nodes: std.ArrayList(Node) = .empty,
+    /// Every rule `rule()` made in this evaluation.
+    made: std.ArrayList(*Rule) = .empty,
+    loaded: std.ArrayList([]const u8) = .empty,
+    /// The module of RULES.toml's `globals` file, once evaluated.
+    globals: ?*eval.module.Module = null,
+    /// Set while the build file runs.
+    building: bool = false,
+    /// The refusal of the last load the tree could not answer, said after the interpreter's error.
+    load_failure: ?[]const u8 = null,
+
+    /// The type of the receiver of `rule` and of the natives (their `repr` names it: `<built-in method glob of package value>`).
+    pub const receiver_kind: eval.value.HostKind = .{ .name = "package", .repr = writeHost };
+
+    fn writeHost(_: *const anyopaque, w: *Writer) Writer.Error!void {
+        return w.writeAll("package");
+    }
+
+    pub fn of(self: ?Value) *Host {
+        return @ptrCast(@alignCast(@constCast(self.?.host.ptr)));
+    }
+
+    fn receiver(h: *Host) Value {
+        return .{ .host = .{ .kind = &receiver_kind, .ptr = h } };
+    }
+
+    /// Whether the code running is in the build file's context: the build file runs, and no `.bzl` file is being loaded.
+    pub fn inBuildFile(h: *const Host, ev: *const Eval) bool {
+        return h.building and ev.session.stack.items.len == 1;
+    }
+
+    /// Fills `failure` from the error `e` of the evaluation.
+    fn failed(h: *Host, failure: *Failure, e: Error) EvalError {
+        var out: Writer.Allocating = .init(h.a);
+        h.session.render(&out.writer, e) catch return error.OutOfMemory;
+        // The reason of a load the tree could not answer, under the interpreter's error (a failed load stops the evaluation, so it is
+        // that error), and not under a failure of memory.
+        if (e == error.Starlark) if (h.load_failure) |why| out.writer.print("caused by: {s}\n", .{why}) catch return error.OutOfMemory;
+        const message = if (e == error.Starlark) try h.a.dupe(u8, h.session.failure().message) else out.written();
+        failure.* = .{ .message = message, .rendered = out.written() };
+        return error.PackageFailed;
+    }
+
+    /// The loader of the session: the file at `path` (a cell as written and a path in it), read through engine/tree's `Loader`, at its
+    /// place in its cell.
+    fn read(ctx: *anyopaque, arena: Allocator, path: eval.loader.Path) Allocator.Error!?eval.loader.File {
+        const h: *Host = @ptrCast(@alignCast(ctx));
+        const slash = std.mem.lastIndexOfScalar(u8, path.path, '/');
+        const dir = if (slash) |i| path.path[0..i] else "";
+        const name = if (slash) |i| path.path[i + 1 ..] else path.path;
+        const spec_text = try std.fmt.allocPrint(arena, "@{s}//{s}:{s}", .{ path.cell, dir, name });
+        var lf: tree.loader.LoadFailure = .{};
+        const got = h.loader.load(h.a, spec_text, .disallow, .{ .cell = path.cell }, &lf) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.LoadFailed => {
+                h.load_failure = lf.message;
+                return null;
+            },
+        };
+        const file = try got.file.text(h.a);
+        for (h.loaded.items) |f| {
+            if (std.mem.eql(u8, f, file)) break;
+        } else try h.loaded.append(h.a, file);
+        return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path } };
+    }
+
+    /// What every file sees besides the universe (the module comment): `attrs`, `native`, `rule` and the natives, sorted.
+    fn predeclared(h: *Host) Allocator.Error!eval.resolve.Predeclared {
+        const a = h.a;
+        const self = h.receiver();
+        const natives = try a.alloc(Value, native_builtins.len);
+        for (natives, &native_builtins) |*v, *b| v.* = try bound(a, self, b);
+        var members: std.ArrayList(eval.value.Named) = .empty;
+        try members.append(a, .{ .name = "fail", .value = universeValue("fail") });
+        for (native_builtins, natives) |b, v| try members.append(a, .{ .name = b.name, .value = v });
+        // `native`: the natives and `fail`, sorted by name.
+        const ns_set = try layer(a, .{ .names = &.{}, .values = &.{} }, members.items);
+        const ns = try a.create(eval.value.Struct);
+        ns.* = .{ .names = ns_set.names, .values = ns_set.values, .kind = .namespace };
+        const attrs_ns = try attrs.namespace.predeclared(a, &h.env);
+        var named: std.ArrayList(eval.value.Named) = .empty;
+        try named.append(a, .{ .name = "attrs", .value = attrs_ns.values[0] });
+        try named.append(a, .{ .name = "native", .value = .{ .structure = ns } });
+        try named.append(a, .{ .name = "rule", .value = try bound(a, self, &b_rule) });
+        try named.appendSlice(a, members.items[1..]);
+        return layer(a, eval.builtins.universe, named.items);
+    }
+};
+
+/// `base` with each of `over` added, a name of `base` with the same text replaced; sorted by name.
+fn layer(a: Allocator, base: eval.resolve.Predeclared, over: []const eval.value.Named) Allocator.Error!eval.resolve.Predeclared {
+    var all: std.ArrayList(eval.value.Named) = .empty;
+    outer: for (base.names, base.values) |n, v| {
+        for (over) |o| if (std.mem.eql(u8, o.name, n)) continue :outer;
+        try all.append(a, .{ .name = n, .value = v });
+    }
+    try all.appendSlice(a, over);
+    std.mem.sort(eval.value.Named, all.items, {}, byName);
+    const names = try a.alloc([]const u8, all.items.len);
+    const values = try a.alloc(Value, all.items.len);
+    for (all.items, names, values) |x, *n, *v| {
+        n.* = x.name;
+        v.* = x.value;
+    }
+    return .{ .names = names, .values = values };
+}
+
+fn byName(_: void, x: eval.value.Named, y: eval.value.Named) bool {
+    return std.mem.lessThan(u8, x.name, y.name);
+}
+
+/// `base` with the symbols the module `m` exports over it.
+fn overlay(a: Allocator, base: eval.resolve.Predeclared, m: *const eval.module.Module) Allocator.Error!eval.resolve.Predeclared {
+    var over: std.ArrayList(eval.value.Named) = .empty;
+    for (m.resolution.globals) |n| switch (m.symbol(n)) {
+        .exported => |v| try over.append(a, .{ .name = n, .value = v }),
+        else => {},
+    };
+    return layer(a, base, over.items);
+}
+
+fn universeValue(name: []const u8) Value {
+    return eval.builtins.universe.values[eval.builtins.universe.find(name).?];
+}
+
+fn bound(a: Allocator, self: Value, b: *const eval.value.Builtin) Allocator.Error!Value {
+    const x = try a.create(eval.value.Bound);
+    x.* = .{ .receiver = self, .method = b };
+    return .{ .bound = x };
+}
+
+const b_rule: eval.value.Builtin = .{ .name = "rule", .call = spec.ruleFn };
+
+/// The natives, sorted by name.
+const native_builtins = [_]eval.value.Builtin{
+    .{ .name = "glob", .call = globFn },
+    .{ .name = "implicit_package_symbol", .call = implicitPackageSymbolFn },
+    .{ .name = "load_symbols", .call = loadSymbolsFn },
+    .{ .name = "package_name", .call = packageNameFn },
+    .{ .name = "read_config", .call = readConfigFn },
+    .{ .name = "repository_name", .call = repositoryNameFn },
+    .{ .name = "rule_exists", .call = ruleExistsFn },
+};
+
+/// Fails unless the code running is in the build file's context.
+fn requireBuild(ev: *Eval, h: *const Host, func: []const u8) Error!void {
+    if (!h.inBuildFile(ev)) return ev.fail("`{}()` can only be called from a build file context; current file context is Bzl", &.{.{ .s = func }});
+}
+
+fn globFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    var out: [2]?Value = undefined;
+    try eval.args.bind(ev, "glob", args, &.{ .{ .name = "include", .required = true }, .{ .name = "exclude", .named_only = true } }, &out);
+    const include = try strings(ev, "include", out[0].?);
+    const exclude = if (out[1]) |x| try strings(ev, "exclude", x) else &.{};
+    try requireBuild(ev, h, "glob");
+    var tf: tree.Failure = .{};
+    const pkg: tree.glob.Package = .{ .tree = h.recording.tree(), .dir = h.repo_dir, .build_files = &.{@tagName(h.rules.build_file_name)}, .cells = h.resolver };
+    const files = tree.glob.glob(h.a, pkg, include, exclude, true, &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return ev.fail("{}", &.{.{ .s = tf.message }}),
+    };
+    return list(ev, files);
+}
+
+/// The strings of a list or tuple argument (starlark-rust's `UnpackListOrTuple<String>`).
+fn strings(ev: *Eval, param: []const u8, v: Value) Error![]const []const u8 {
+    const want = "list[str] | tuple[str, ...]";
+    const items: []const Value = switch (v) {
+        .list => |l| l.items.items,
+        .tuple => |t| t,
+        else => return spec.paramType(ev, param, want, v),
+    };
+    const out = try ev.arena.alloc([]const u8, items.len);
+    for (out, items) |*o, x| o.* = if (x == .string) x.string else return spec.paramType(ev, param, want, v);
+    return out;
+}
+
+/// A new list of the strings `xs`.
+fn list(ev: *Eval, xs: []const []const u8) Error!Value {
+    const l = try ev.arena.create(eval.value.List);
+    l.* = .{};
+    try l.items.ensureTotalCapacity(ev.arena, xs.len);
+    for (xs) |x| l.items.appendAssumeCapacity(.{ .string = x });
+    return .{ .list = l };
+}
+
+fn packageNameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    try args.count(ev, "package_name", 0, 0);
+    if (!h.inBuildFile(ev)) return ev.fail("Base path is only defined for build file or PACKAGE file; current file context is Bzl", &.{});
+    return .{ .string = h.package.path };
+}
+
+fn repositoryNameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    try args.count(ev, "repository_name", 0, 0);
+    return .{ .string = try std.fmt.allocPrint(ev.arena, "@{s}", .{h.package.cell}) };
+}
+
+fn ruleExistsFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "rule_exists", args, &.{.{ .name = "name", .required = true }}, &out);
+    const name = out[0].?;
+    if (name != .string) return spec.paramType(ev, "name", "str", name);
+    try requireBuild(ev, h, "rule_exists");
+    for (h.nodes.items) |n| if (std.mem.eql(u8, n.label.name, name.string)) return Value.@"true";
+    return Value.@"false";
+}
+
+fn readConfigFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    var out: [3]?Value = undefined;
+    try eval.args.bind(ev, "read_config", args, &.{ .{ .name = "section", .required = true }, .{ .name = "key", .required = true }, .{ .name = "default" } }, &out);
+    if (out[0].? != .string) return spec.paramType(ev, "section", "str", out[0].?);
+    const key = out[1].?;
+    if (key != .string) return spec.paramType(ev, "key", "str", key);
+    var refusal: rules_toml.Refusal = .{};
+    const site: rules_toml.Site = .{ .file = ev.module.path, .line = lineOf(ev.module.src, ev.call_span.begin) };
+    const v = h.rules.readConfig(ev.arena, key.string, site, &refusal) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidRules => return ev.fail("{}", &.{.{ .s = refusal.message }}),
+    };
+    return switch (v) {
+        .string => |s| .{ .string = s },
+        .int => |i| Value.of(i),
+        .bool => |b| .{ .bool = b },
+        .list => |xs| list(ev, xs),
+    };
+}
+
+/// The line, from 1, of the byte `at` of `src`.
+fn lineOf(src: []const u8, at: usize) u32 {
+    return @intCast(std.mem.count(u8, src[0..at], "\n") + 1);
+}
+
+fn loadSymbolsFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "load_symbols", args, &.{.{ .name = "symbols", .required = true }}, &out);
+    const d = out[0].?;
+    const want = "dict[str, typing.Any]";
+    if (d != .dict) return spec.paramType(ev, "symbols", want, d);
+    for (d.dict.map.keys()) |k| if (k.value != .string) return spec.paramType(ev, "symbols", want, d);
+    const m = running(ev);
+    for (d.dict.map.keys(), d.dict.map.values()) |k, v| try m.setSymbol(k.value.string, v);
+    return .none;
+}
+
+/// The module being evaluated (the last the session entered): Buck2 sets a symbol of the file being evaluated, wherever the function
+/// that sets it was defined. The top of the session's stack is the key of a module it entered and has not frozen, so one matches.
+pub fn running(ev: *Eval) *eval.module.Module {
+    const key = ev.session.stack.items[ev.session.stack.items.len - 1];
+    var found = ev.session.all.items[0];
+    for (ev.session.all.items) |m| {
+        if (!m.frozen and std.mem.eql(u8, m.path, key)) found = m;
+    }
+    return found;
+}
+
+fn implicitPackageSymbolFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    var out: [2]?Value = undefined;
+    try eval.args.bind(ev, "implicit_package_symbol", args, &.{ .{ .name = "name", .required = true }, .{ .name = "default" } }, &out);
+    const name = out[0].?;
+    if (name != .string) return spec.paramType(ev, "name", "str", name);
+    try requireBuild(ev, h, "implicit_package_symbol");
+    if (h.globals) |m| switch (m.symbol(name.string)) {
+        .exported => |v| return v,
+        else => {},
+    };
+    return out[1] orelse .none;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// A rule call.
+
+/// Calls the rule `r` with `args`: one target node of the package (the module comment).
+pub fn call(ev: *Eval, r: *const Rule, args: Args) Error!Value {
+    if (!r.loaded()) return ev.fail("The output of rule() may only be called after the module is loaded", &.{});
+    const name = r.name orelse return ev.fail("Rule defined in `{}` must be assigned to a variable, e.g. `my_rule = rule(...)`", &.{.{ .s = r.path }});
+    const h = r.host;
+    if (!h.inBuildFile(ev)) return ev.fail("`{}()` can only be called from a build file context; current file context is Bzl", &.{.{ .s = name }});
+    const slots = try ev.arena.alloc(?Value, r.spec.len);
+    @memset(slots, null);
+    var extra: std.ArrayList([]const u8) = .empty;
+    for (args.named) |n| {
+        const i = r.index(n.name) orelse {
+            try extra.append(ev.arena, n.name);
+            continue;
+        };
+        if (slots[i] != null) return ev.fail("Argument `{}` occurs more than once", &.{.{ .s = n.name }});
+        slots[i] = n.value;
+    }
+    for (r.spec, slots) |e, s| {
+        if (s == null and e.attr.default == null) return ev.fail("Missing named-only parameter `{}` for call to `{}`", &.{ .{ .s = e.name }, .{ .s = name } });
+    }
+    if (args.positional.len != 0) return ev.fail("Found {} extra positional argument(s) for call to {}", &.{ .{ .u = args.positional.len }, .{ .s = name } });
+    if (extra.items.len != 0) {
+        const names = try std.mem.join(ev.arena, "` `", extra.items);
+        return ev.fail("Found `{}` extra named parameter(s) for call to {}", &.{ .{ .s = names }, .{ .s = name } });
+    }
+
+    var where: attrs.Labels = .{ .resolver = h.resolver, .cell = h.package.cell, .package = &h.attrs_package };
+    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = h.a, .labels = &where };
+    const given = try h.a.alloc(?NodeValue, r.spec.len);
+    for (r.spec, slots, given) |e, s, *g| {
+        g.* = coerceOne(&ctx, h, e, s orelse .none) catch |err| return attrs.raise(&ctx, err);
+    }
+    const target = given[0].?.string;
+    var lf: labels.Failure = .{};
+    labels.label.checkTargetName(h.a, target, target, &lf) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidLabel => return ev.fail("{}", &.{.{ .s = lf.message }}),
+    };
+    const label: labels.Label = .{ .cell = h.package.cell, .package = h.package.path, .name = target };
+    const text = try label.text(h.a);
+    for (h.nodes.items) |n| {
+        if (!std.mem.eql(u8, n.label.name, target)) continue;
+        return ev.fail("Attempted to register target {} twice, re-run the command with `--stack` to obtain a call stack of the first registration", &.{.{ .s = text }});
+    }
+    try h.nodes.append(h.a, .{ .label = label, .text = text, .rule = r, .given = given });
+    return .none;
+}
+
+/// A target's value `v` for the attribute `e`: null where it takes the default (the module comment).
+fn coerceOne(ctx: *attrs.coerce.Ctx, h: *Host, e: spec.Entry, v: Value) attrs.coerce.Error!?NodeValue {
+    switch (e.special) {
+        .visibility, .within_view => {
+            if (v == .none) return if (e.special == .visibility) spec.default_visibility else spec.default_within_view;
+            return try visibility(ctx, h, v);
+        },
+        .metadata => {
+            if (v == .none) return null;
+            const m = try attrs.coerce.coerceAttribute(ctx, e.attr, e.name, v);
+            for (m.dict) |entry| {
+                if (std.mem.count(u8, entry.key.string, ".") != 1) return ctx.fail("key must contain exactly one dot: `{}`", &.{.{ .s = entry.key.string }});
+            }
+            return m;
+        },
+        .name, .none => {
+            // `None` takes the default; given for an attribute with none (`name = None`), it is refused as missing.
+            if (v == .none and e.attr.default != null) return null;
+            return try attrs.coerce.coerceAttribute(ctx, e.attr, e.name, v);
+        },
+    }
+}
+
+/// A value of `visibility` or `within_view` (Buck2's `parse_visibility_with_view`): a list of `"PUBLIC"` and target patterns read in the
+/// package; with `"PUBLIC"` anywhere, it is `["PUBLIC"]`.
+fn visibility(ctx: *attrs.coerce.Ctx, h: *Host, v: Value) attrs.coerce.Error!NodeValue {
+    const items: []const Value = switch (v) {
+        .list => |l| l.items.items,
+        .tuple => |t| t,
+        else => return attrs.coerce.expected(ctx, "list", v),
+    };
+    const out = try ctx.arena.alloc(NodeValue, items.len);
+    for (out, items) |*o, x| {
+        if (x != .string) return ctx.fail("Visibility must be a list of strings or target_name_glob values, got `{}`", &.{.{ .v = x }});
+        if (std.mem.eql(u8, x.string, spec.public)) return spec.public_list;
+        var lf: labels.Failure = .{};
+        const p = h.resolver.pattern(ctx.arena, try ctx.arena.dupe(u8, x.string), .limited_relative, .{ .cell = h.package.cell, .package = h.package.path }, &lf) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidLabel => return ctx.fail("{}", &.{.{ .s = lf.message }}),
+        };
+        o.* = .{ .string = try p.text(ctx.arena) };
+    }
+    return .{ .list = out };
+}

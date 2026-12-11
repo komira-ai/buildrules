@@ -264,6 +264,11 @@ pub const HostKind = struct {
     name: []const u8,
     /// Writes `repr(v)`, which is also `str(v)`.
     repr: *const fn (ptr: *const anyopaque, w: *Writer) Writer.Error!void,
+    /// Calls the value, as a builtin is called (call.zig, `callValue`); null: the value is not callable.
+    call: ?*const fn (ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value = null,
+    /// Told the name of each global the value is assigned to, at the time of the assignment (record.zig, `exportAs`; upstream's
+    /// `export_as`, which Buck2's `rule()` names a rule by); null: the value takes no name.
+    export_as: ?*const fn (ptr: *const anyopaque, name: []const u8) void = null,
 };
 
 /// A record type: the fields of its records, in the order `record(...)` named them, each with its type and its default.
