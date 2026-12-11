@@ -12,8 +12,11 @@
 //!   the refusal's text as the error;
 //! - `same(attr, value, attr2, value2)`: whether the two coerced values are equal, failing when equal values hash apart;
 //! - `unimplemented(attr, value)`: `NodeValue.unimplemented` of the coerced value, or None;
+//! - `plugins(attr)`: the plugin kinds an `attrs.dep` attribute records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a list of
+//!   `(file, name)`;
 //! - `records()`: each call the package's tree recorded, `<op> <path>` and ` failed <class>` when it failed;
-//! - `RunInfo`, `DefaultInfo` (built-in providers), `FooInfo` (a provider of `root//foo/defs.bzl`) and `RustProcMacro` (a plugin kind).
+//! - `RunInfo`, `DefaultInfo` (built-in providers), `FooInfo` (a provider of `root//foo/defs.bzl`), and `LintPlugin` (a plugin kind of
+//!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`).
 //!
 //! The fixture: RULES.toml declares the cells `root` (`.`), `other` (`other`) and `nested` (`foo/nested`), the alias `o` of `other`, and
 //! ignores `foo/ignored` and `**/*.tmp`; the build file is `RULES`. The tree holds `foo/RULES`, `foo/a.c`, `foo/b.c`, `foo/dir/x.c`,
@@ -109,6 +112,7 @@ const fixture_kind: eval.value.HostKind = .{ .name = "kit", .repr = writeKit };
 const run_info: attrs.types.ProviderId = .{ .name = "RunInfo" };
 const default_info: attrs.types.ProviderId = .{ .name = "DefaultInfo" };
 const foo_info: attrs.types.ProviderId = .{ .name = "FooInfo", .file = "root//foo/defs.bzl" };
+const lint_plugin: attrs.types.PluginKind = .{ .name = "LintPlugin", .file = "root//lint/defs.bzl" };
 const rust_proc_macro: attrs.types.PluginKind = .{ .name = "RustProcMacro", .file = "root//foo/defs.bzl" };
 
 fn writeProvider(ptr: *const anyopaque, w: *Writer) Writer.Error!void {
@@ -142,6 +146,7 @@ const b_bare: eval.value.Builtin = .{ .name = "bare", .call = bareFn };
 const b_canonical: eval.value.Builtin = .{ .name = "canonical", .call = canonicalFn };
 const b_coerced: eval.value.Builtin = .{ .name = "coerced", .call = coercedFn };
 const b_each_refused: eval.value.Builtin = .{ .name = "each_refused", .call = eachRefused };
+const b_plugins: eval.value.Builtin = .{ .name = "plugins", .call = pluginsFn };
 const b_records: eval.value.Builtin = .{ .name = "records", .call = recordsFn };
 const b_same: eval.value.Builtin = .{ .name = "same", .call = sameFn };
 const b_target: eval.value.Builtin = .{ .name = "target", .call = targetFn };
@@ -158,10 +163,11 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "RunInfo", "RustProcMacro", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "records", "same", "target", "unimplemented" };
+    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "plugins", "records", "same", "target", "unimplemented" };
     const values = try a.dupe(Value, &[_]Value{
         .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &foo_info } },
+        .{ .host = .{ .kind = &plugin_kind, .ptr = &lint_plugin } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &run_info } },
         .{ .host = .{ .kind = &plugin_kind, .ptr = &rust_proc_macro } },
         .{ .builtin = &b_assert_eq },
@@ -170,6 +176,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         try bound(a, receiver, &b_canonical),
         try bound(a, receiver, &b_coerced),
         try bound(a, receiver, &b_each_refused),
+        .{ .builtin = &b_plugins },
         try bound(a, receiver, &b_records),
         try bound(a, receiver, &b_same),
         try bound(a, receiver, &b_target),
@@ -279,6 +286,27 @@ fn sameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
 fn unimplementedFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const v = try coerceIn(ev, fixtureOf(self), args, .display);
     return if (v.unimplemented()) |why| .{ .string = why } else .none;
+}
+
+/// `plugins(attr)`: the plugin kinds the `attrs.dep` attribute `attr` records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a
+/// list of `(file, name)` in the order given.
+fn pluginsFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    try args.count(ev, "plugins", 1, 1);
+    const attr = try attrOf(ev, args.positional[0]);
+    if (attr.ty.* != .dep) return ev.fail("kit: not an attrs.dep attribute", &.{});
+    const d = attr.ty.dep;
+    const both = try ev.arena.alloc(Value, 2);
+    for (both, [_][]const attrs.types.PluginKind{ d.pulls_plugins, d.pulls_and_pushes_plugins }) |*slot, kinds| {
+        const l = try eval.ops.newList(ev, kinds.len);
+        for (kinds) |k| {
+            const pair = try ev.arena.alloc(Value, 2);
+            pair[0] = .{ .string = k.file };
+            pair[1] = .{ .string = k.name };
+            l.items.appendAssumeCapacity(.{ .tuple = pair });
+        }
+        slot.* = .{ .list = l };
+    }
+    return .{ .tuple = both };
 }
 
 /// `records()`: the calls of the package's tree, in order.

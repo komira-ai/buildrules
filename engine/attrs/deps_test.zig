@@ -85,6 +85,21 @@ test "an allowed directory lists each directory below it once, and a source in i
     );
 }
 
+test "attrs.dep records the plugin kinds of pulls_plugins and of pulls_and_pushes_plugins, each in the order given" {
+    try kit.expectRuns(
+        \\lint = ("root//lint/defs.bzl", "LintPlugin")
+        \\macro = ("root//foo/defs.bzl", "RustProcMacro")
+        \\assert_eq(plugins(attrs.dep(pulls_plugins = [RustProcMacro], pulls_and_pushes_plugins = (LintPlugin, RustProcMacro))), ([macro], [lint, macro]))
+        \\assert_eq(plugins(attrs.dep(pulls_plugins = (LintPlugin, RustProcMacro), pulls_and_pushes_plugins = [RustProcMacro, LintPlugin])), ([lint, macro], [macro, lint]))
+        \\assert_eq(plugins(attrs.dep(pulls_and_pushes_plugins = [LintPlugin], default = "//d:d")), ([], [lint]))
+        \\assert_eq(plugins(attrs.dep(pulls_plugins = [LintPlugin])), ([lint], []))
+        \\assert_eq(plugins(attrs.dep()), ([], []))
+    );
+    try kit.expectError(
+        \\plugins(attrs.label())
+    , "kit: not an attrs.dep attribute");
+}
+
 test "a source that is a label reads no file of the tree" {
     try kit.expectRuns(
         \\coerced(attrs.source(), ":gen")
