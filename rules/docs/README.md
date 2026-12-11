@@ -239,6 +239,10 @@ an edit of one page runs one block action again (and the manifest and links chec
   that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
 
+Every target the call makes carries the label `docs_site` (`site_label.bzl`). The affected-target selector (rules/affected/README.md, "The
+mapping") reads it: a pull request that changes a page builds that page's block check, `:docs_manifest`, `:docs_links` and `:docs_check`,
+so a block that fails turns the check red, and a change no check of the site reads builds none of them.
+
 `tests/fixture/docs.toml` is the `docs.toml` side of such a call: its `[[binding]]`s, the `runner = { sql = "fixture-sql" }` of a section and its
 `[examples] roots`, each path relative to the repository.
 

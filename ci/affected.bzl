@@ -3,6 +3,13 @@ ci/affected_fixture, through `make_graph`. What they hold: the owner query, the 
 reverse-dependency query within a scope that leaves the aggregate's package out, and `exists` read from the root of the cell of the
 BXL script that runs them. The table cases (rules/affected/tests/cases.bzl) hold the rules over graphs written out.
 
+The docs cases hold the selector to the checks of a repository's documentation (`docs_site`, rules/docs/defs.bzl), over the fixtures
+rules/docs/tests/fixture (green) and rules/docs/tests/fixture_faulty (one defect each), with a scope that leaves both out, as a consumer's
+may: `failing_block_turns_pr_check_red` (a change set holding the page of a block that fails selects that page's checks, and building the
+selected set fails with the block's `output differs`; the same change of a green page selects its checks and builds) and
+`docs_target_unaffected_when_no_doc_changes` (a change to a file no page or check reads selects no docs_site target, with the green site in
+the universe).
+
 `affected_problems(ctx)` returns one line per case that answered otherwise. ci/completeness.bxl reports them (the public CI runs it);
 run alone: `buck2 bxl //ci:affected.bxl:check`.
 """
@@ -30,8 +37,76 @@ def _real_case(g, name, changed, kind, targets = None):
             problems.append("targets {}, wanted {}".format(got, want))
     return [] if not problems else ["{}: {}".format(name, "; ".join(problems))]
 
-def affected_problems(ctx):
+# The docs_site fixtures (rules/docs/README.md, "docs_site") and the platform the pull request check builds them for.
+_DOCS = "buildrules//rules/docs/tests/fixture"
+_DOCS_FAULTY = "buildrules//rules/docs/tests/fixture_faulty"
+_PLATFORM = "buildrules//platforms:linux_x86_64"
+
+def _built(ctx, labels):
+    """(artifacts built, the text of every failure) of building `labels` on _PLATFORM, as the pull request check builds the set it is given."""
+    built = 0
+    why = ""
+    for _, result in ctx.build(labels, target_platform = _PLATFORM).items():
+        ok = result.artifacts()
+        bad = result.failures()
+        built += len(list(ok)) if ok else 0
+        for f in (list(bad) if bad else []):
+            why += str(f) + "\n"
+    return built, why
+
+def _docs_case(ctx, g, name, changed, want, red):
+    """A change set `changed` must select exactly the labels `want` (AFFECTED), and building them must fail with `red` in the failure,
+    or, `red` empty, build with no failure."""
+    v = select(_RULES, changed, g, _AGG_PKG)
+    if v.kind != AFFECTED or v.targets != sorted(want):
+        return ["{}: {} {} (reason: {}), wanted AFFECTED {}".format(name, v.kind, v.targets, v.reason, sorted(want))]
+    built, why = _built(ctx, v.targets)
+    if red and red not in why:
+        return ["{}: building the selected set {} gave {} artifact(s) and failures {!r}, wanted a failure with {!r}".format(name, v.targets, built, why, red)]
+    if not red and (why or not built):
+        return ["{}: building the selected set {} gave {} artifact(s) and failures {!r}, wanted it green".format(name, v.targets, built, why)]
+    return []
+
+def docs_problems(ctx):
+    """The docs cases: one line per case that answered otherwise."""
     out = []
+    g = make_graph(ctx, _SCOPE, "buildrules//" + _AGG_PKG + ":")
+
+    # failing_block_turns_pr_check_red: the page's block action, the manifest and links checks (they read every page) and the site's
+    # group, and no other site's, though the scope holds none of them; the build of that set is red with the block's code. The control:
+    # a page of the green site selects its own block action (not the other page's), the same two checks and the group, and builds.
+    faulty = _DOCS_FAULTY + ":failing_block"
+    out += _docs_case(
+        ctx,
+        g,
+        "failing_block_turns_pr_check_red",
+        ["rules/docs/tests/fixture_faulty/failing_block/index.md", _DIR + "lonely.txt"],
+        [faulty + s for s in ["_blocks_failing_block_index", "_check", "_links", "_manifest"]] + [FIXTURE + ":lonely", FIXTURE + ":lonely_src"],
+        "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs",
+    )
+    out += _docs_case(
+        ctx,
+        g,
+        "failing_block_turns_pr_check_red (control: a green page)",
+        ["rules/docs/tests/fixture/docs/guide.md"],
+        [_DOCS + ":docs" + s for s in ["_blocks_docs_guide", "_check", "_links", "_manifest"]],
+        "",
+    )
+
+    # docs_target_unaffected_when_no_doc_changes: with the green site in the scope (so leaving it out of the answer is a choice the
+    # selector made), a change to a file no check of it reads selects none of its targets.
+    scope = _SCOPE + [_DOCS + ":"]
+    held = [str(t.label) for t in ctx.uquery().eval("attrfilter(labels, docs_site, {}:)".format(_DOCS))]
+    if _DOCS + ":docs_check" not in held:
+        out.append("docs_target_unaffected_when_no_doc_changes: the scope must hold the site's targets by their label, and holds {}".format(held))
+    v = select(_RULES, [_DIR + "leaf.txt"], make_graph(ctx, scope, "buildrules//" + _AGG_PKG + ":"), _AGG_PKG)
+    docs = [t for t in v.targets if t in held]
+    if v.kind != AFFECTED or docs or not v.targets:
+        out.append("docs_target_unaffected_when_no_doc_changes: {} {} (reason: {}), wanted AFFECTED without the docs_site targets {}".format(v.kind, v.targets, v.reason, docs))
+    return out
+
+def affected_problems(ctx):
+    out = docs_problems(ctx)
     g = make_graph(ctx, _SCOPE, "buildrules//" + _AGG_PKG + ":")
     both = ["leaf", "leaf_src", "lonely", "lonely_src", "mid", "top"]
 
