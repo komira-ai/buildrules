@@ -420,6 +420,13 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         &.{ "docsite", "mcp-on", "--docs", "schema.toml" },
         &.{ "docsite", "mcp-on", "--docs", "none.toml" },
         &.{ "docsite", "mcp-on" },
+        &.{ "docsite", "mcp-on", "--docs" },
+        &.{ "docsite", "mcp-on", "--docs=" },
+        &.{ "docsite", "mcp-on", "--bogus=x" },
+        &.{ "docsite", "mcp-on", "--docs", "mcp.toml", "--bogus", "x" },
+        &.{ "docsite", "mcp-on", "--docs", "a", "--docs", "b" },
+        &.{ "docsite", "mcp-on", "--docs=a", "--docs=b" },
+        &.{ "docsite", "mcp-on", "docs", "mcp.toml" },
         &.{"docsite"},
     }) |argv| {
         // resize_fail_index 0 refuses every in-place growth, so a buffer that grows allocates a new one, and that allocation can fail.
