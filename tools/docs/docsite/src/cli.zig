@@ -20,11 +20,19 @@
 //!         make of each file, llms-lint's rules among them), and prints one line per refusal, `docsite: <code>: <file>:<line>: <message>`,
 //!         and nothing when there is none.
 //!
+//!     docsite publish-script --dist <dir> --name <name> --out <dir>
+//!         Writes into --out the bundle that publishes the site in --dist (publish.zig): a copy of each of its files under site/,
+//!         manifest.tsv (the path, size and sha256 of each) and the held script publish_<name>.sh (publish_script.zig), and prints
+//!         nothing. --name is lowercase letters, digits, `_` and `-`. --out is made when it is not there. A site that refuses (a path
+//!         the script would not read as S3 does, a path under `_publish/`, no file at all) writes nothing and prints one line per
+//!         refusal, `docsite: <code>: <path>: ...`.
+//!
 //! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused.
-//! Everything goes to stdout. Exit status: 0 when the site was written, or the llms files or the dist hold no refusal; 1 when the site, or a
-//! rule of the llms files or of the dist, is refused; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest`
-//! names why), a page or example file that cannot be read, an --out that cannot be written, or a --dist, a file of it, its llms.txt or
-//! its llms-full.txt that cannot be read. Every setting is a flag; no environment variable is read.
+//! Everything goes to stdout. Exit status: 0 when the site or the bundle was written, or the llms files or the dist hold no refusal; 1
+//! when the site, a rule of the llms files or of the dist, or a site to publish is refused; 2 on bad usage, a docs.toml that cannot be
+//! read, is not TOML or fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, an --out that
+//! cannot be written, or a --dist, a file of it, its llms.txt or its llms-full.txt that cannot be read. Every setting is a flag; no
+//! environment variable is read.
 //!
 //! `flags` is docblocks' flag parser (tools/docs/docblocks/src/cli.zig), the same grammar and the same messages.
 
@@ -32,13 +40,14 @@ const std = @import("std");
 const check_dist = @import("check_dist.zig");
 const dist = @import("dist.zig");
 const llms_lint = @import("llms_lint.zig");
+const publish = @import("publish.zig");
 const site = @import("site.zig");
 const Allocator = std.mem.Allocator;
 
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n";
+const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docsite: ", why, "\n", USAGE }) };
@@ -144,6 +153,24 @@ fn distVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, comptim
     return refusedLines(alloc, lines);
 }
 
+fn publishVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const v = switch (try flags(alloc, argv, &.{ "dist", "name", "out" })) {
+        .values => |v| v,
+        .refused => |o| return o,
+    };
+    const dist_name, const name, const out = v;
+    if (std.mem.indexOfNone(u8, name, "abcdefghijklmnopqrstuvwxyz0123456789_-") != null) return usage(alloc, "--name is lowercase letters, digits, _ and -");
+    var d = dir.openDir(dist_name, .{ .iterate = true }) catch |e| return failed(alloc, "cannot read {s}: {s}", .{ dist_name, @errorName(e) });
+    defer d.close();
+    var into = dir.makeOpenPath(out, .{}) catch |e| return failed(alloc, "cannot write {s}: {s}", .{ out, @errorName(e) });
+    defer into.close();
+    return switch (try publish.write(alloc, d, dist_name, into, out, name)) {
+        .written => Outcome{ .code = 0, .stdout = "" },
+        .refused => |lines| try refusedLines(alloc, lines),
+        .failed => |why| try failed(alloc, "{s}", .{why}),
+    };
+}
+
 /// What the tool does with `argv`, paths read and written relative to `dir`.
 pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
     if (argv.len < 2) return usage(alloc, "no verb");
@@ -151,5 +178,6 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     if (std.mem.eql(u8, verb, "render")) return renderVerb(alloc, dir, argv);
     if (std.mem.eql(u8, verb, "llms-lint")) return distVerb(alloc, dir, argv, llms_lint);
     if (std.mem.eql(u8, verb, "check-dist")) return distVerb(alloc, dir, argv, check_dist);
+    if (std.mem.eql(u8, verb, "publish-script")) return publishVerb(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }

@@ -1,5 +1,5 @@
-# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). So far the verbs `render`, `llms-lint` and
-# `check-dist`.
+# tools/docs/docsite: the docs tool that renders the pages into the site (tools/docs/README.md). Its verbs: `render`, `llms-lint`,
+# `check-dist` and `publish-script`.
 # `render` writes the site a docs.toml describes (src/site.zig, read through docblocks' schema) into a directory (src/dist.zig): each page
 # as an HTML document (src/layout.zig) with the navigation of the sections of docs.toml, its H1 as its title and a link to its raw twin, its
 # body by cmark-gfm (//third_party/cmark-gfm, built by the pinned zig and linked through the module :cmark) with every GFM extension and
@@ -11,12 +11,17 @@
 # (src/llms.zig); and robots.txt and sitemap.xml at `domain` of docs.toml (src/sitemap.zig). The verb `llms-lint` holds llms.txt and
 # llms-full.txt to their rules with a parser of its own (src/llms_lint.zig); the verb `check-dist` holds the whole dist to the rules of a
 # published site (src/check_dist.zig and the src/check_*.zig it reads with), the llms rules among them. And the highlighter of code
-# blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in highlight/theme/, which no verb calls yet.
+# blocks, highlight/ (highlight/highlight.zig), with the colours of its spans in highlight/theme/, which no verb calls yet. The verb
+# `publish-script` writes the bundle that publishes a site written (src/publish.zig): its files under site/, manifest.tsv (path, size and
+# sha256 of each) and the held script publish_<name>.sh (src/publish_script.zig), which the owner runs against a bucket and a
+# distribution a target file names.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/pins:pins.bzl", "PINS")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":conda.bzl", "conda_prefix")
 load(":sources.bzl", "check_sources", "zig_sources_test")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -37,6 +42,8 @@ _SRCS = [
     "src/links.zig",
     "src/llms.zig",
     "src/llms_lint.zig",
+    "src/publish.zig",
+    "src/publish_script.zig",
     "src/render.zig",
     "src/site.zig",
     "src/sitemap.zig",
@@ -411,7 +418,9 @@ zig_sources_test(
 
 # The flag grammar and its refusals, the site written, the tree named from --docs, a docs.toml that cannot be read, is not TOML or fails
 # its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), llms-lint and check-dist on a site
-# written, on one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), and every allocation failing on every path.
+# written, on one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), publish-script's flags and --name, the bundle
+# it writes, a site it refuses (exit 1) and a --dist, a file of it or an --out it cannot use (exit 2), and every allocation failing on
+# every path.
 zig_test(
     name = "cli_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -506,6 +515,7 @@ zig_exe(
         ":llms_dist_unit",
         ":llms_lint_unit",
         ":llms_unit",
+        ":publish_unit",
         ":render_unit",
         ":site_unit",
         ":sitemap_unit",
@@ -514,6 +524,85 @@ zig_exe(
         "buildrules//rules/pins:zig_next_version",
     ] + _SOURCES_CHECKS,
     visibility = ["PUBLIC"],
+)
+
+# manifest_lists_path_size_sha256_in_path_order (the bundle: the site byte for byte, manifest.tsv, the script executable), the script the
+# template with the site's name, deterministic_two_runs_at_two_paths, publish-path and publish-reserved by name in path order and
+# publish-empty with nothing written, a file that cannot be read and each part of the bundle that cannot be written, every allocation
+# failing; and the scans of the script's text, never_uses_force_flag and no_secret_or_endpoint_in_script, each refusing the text it must.
+zig_test(
+    name = "publish_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/publish_test.zig",
+    imports = ["src/publish.zig", "src/publish_script.zig"],
+    zig = _ZIG,
+)
+
+# The `aws` of :publish_integration (src/fake_aws.zig): a bucket and a distribution in files beside the link the test runs it by. Never
+# an input of a rule. Its test: each call the script makes, the upload that fails when asked, every other call refused.
+zig_test(
+    name = "fake_aws_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fake_aws_test.zig",
+    imports = ["src/fake_aws.zig"],
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "fake_aws",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/fake_aws.zig",
+    zig = _ZIG,
+    unit_tests = [":fake_aws_unit", "buildrules//rules/pins:zig_next_version"],
+)
+
+# The bash :publish_integration runs the script with, and the libraries it links: the conda-forge packages pinned in rules/pins/pins.bzl
+# (bash) and rules/postgres/pins.bzl (readline, ncurses), each unpacked (conda.bzl). Each payload tar's sha256 and size were measured
+# from the pinned file (docs/pins.md, "bash 5.3").
+conda_prefix(
+    name = "bash",
+    exec_compatible_with = LINUX_X86_64,
+    package = "buildrules//rules/pins:" + PINS["bash"]["name"],
+    payload_sha256 = "1aff49213508cb2cc2a26820ad3c51d598f836f7263d3f0ed79d9142a840e605",
+    payload_size = 11069952,
+    max_output = 16 * 1024 * 1024,
+)
+
+conda_prefix(
+    name = "ncurses",
+    exec_compatible_with = LINUX_X86_64,
+    package = "//rules/postgres:ncurses.conda",
+    payload_sha256 = "2d8193b5287d3922de7cb06667c6815137dae2a4063a287f13647f11727baacd",
+    payload_size = 9861120,
+    max_output = 16 * 1024 * 1024,
+)
+
+conda_prefix(
+    name = "readline",
+    exec_compatible_with = LINUX_X86_64,
+    package = "//rules/postgres:readline.conda",
+    payload_sha256 = "0ce122468f3588647d3c157dd169e3b0f0d4dfb2c4aff0108d47b631faab9c7d",
+    payload_size = 1996800,
+    max_output = 4 * 1024 * 1024,
+)
+
+# The held script run as the owner runs it, by the pinned bash with a fake `aws` and a PATH of nothing (src/publish_bash_test.zig):
+# bash_n_clean, refuses_without_go, order_assets_html_raw_llms_invalidate, failed_upload_leaves_old_pages, rollback_with_older_manifest,
+# nothing to publish, a live manifest that cannot be read or is not one, 3000 paths to invalidate and one more, and each flag, target
+# file and manifest refused. Not in the coverage below: it runs the built program and the script, and the unit tests cover the sources.
+zig_test(
+    name = "publish_integration",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/publish_bash_test.zig",
+    exec_tools = {
+        "BASH_DIR": ":bash",
+        "DOCSITE": ":docsite",
+        "FAKE_AWS": ":fake_aws",
+        "NCURSES_DIR": ":ncurses",
+        "READLINE_DIR": ":readline",
+    },
+    zig = _ZIG,
+    visibility = ["//ci:"],
 )
 
 # The built program end to end: site_of_12_pages_identical_in_two_runs_and_at_two_paths (so the asset hash too), render_is_order_independent,
@@ -555,6 +644,7 @@ zig_coverage(
         ":llms_dist_unit",
         ":llms_lint_unit",
         ":llms_unit",
+        ":publish_unit",
         ":render_unit",
         ":site_unit",
         ":sitemap_unit",

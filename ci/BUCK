@@ -1529,6 +1529,7 @@ group(name = "all", deps = [
     "//tools/docs/docblocks:run_integration",
     "//tools/docs/docsite:docsite",
     "//tools/docs/docsite:docsite_driver",
+    "//tools/docs/docsite:publish_integration",
     "//tools/docs/protodoc:linux_aarch64_is_aarch64_linux_musl",
     "//tools/docs/protodoc:linux_x86_64_is_x86_64_linux_musl",
     "//tools/docs/protodoc:macos_arm64_is_aarch64_macos",

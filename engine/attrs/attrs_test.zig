@@ -1,6 +1,8 @@
-const std = @import("std");
-const module = @import("attrs.zig");
+//! The tests of the `attrs` module, one file each: Buck2's cases as a table (cases_test.zig), the node value (node_value_test.zig) and
+//! the coercion's properties (coerce_test.zig); kit_test.zig is what they share.
 
-test "attrs: the module answers to the name engine/modules.bzl lists it by" {
-    try std.testing.expectEqualStrings("attrs", module.name());
+test {
+    _ = @import("cases_test.zig");
+    _ = @import("coerce_test.zig");
+    _ = @import("node_value_test.zig");
 }

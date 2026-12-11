@@ -15,6 +15,8 @@ load(":pins.bzl", "POSTGRES_PACKAGES")
         url = p["url"],
         sha256 = p["sha256"],
         size_bytes = p["size"],
+        # readline and ncurses are also the libraries of the bash of docsite's tests (tools/docs/docsite/BUCK).
+        visibility = ["//tools/docs/docsite:"] if name in ("ncurses", "readline") else [],
     )
     for name, p in POSTGRES_PACKAGES.items()
 ]
