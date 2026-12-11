@@ -1,11 +1,13 @@
 //! The site the docs_site macro writes for the green fixture (rules/docs/tests/fixture, rules/docs/README.md "docs_site"), read back
 //! after buck2 built it: docs_green_makes_dist (dist holds every page and its raw twin, the llms files, the sitemap and robots.txt,
 //! 404.html, the style sheets under their hash and the example file a page links to, and nothing else), dist_passes_check_dist (the
-//! marker `check marker` writes only when `docsite check-dist` passed on that dist is there) and publish_bundle_of_the_checked_dist
-//! (the bundle of the held publish script holds that dist byte for byte, its manifest and the script named after the site).
+//! marker `check marker` writes only when `docsite check-dist` passed on that dist is there), publish_bundle_of_the_checked_dist
+//! (the bundle of the held publish script holds that dist byte for byte, its manifest and the script named after the site),
+//! dist_skill_md_equals_bundle (the skill's tree and tarball in dist are the bundle `skillbundle assemble` wrote, byte for byte) and
+//! tarball_in_dist_equals_tree (the tarball in dist unpacks to the tree in dist, file for file and byte for byte).
 //!
-//! The three outputs are given as `dist/`, `checked` and `bundle/` of the directory BUILDRULES_TEST_WORK, which the build rule hands a
-//! test its data in (rules/zig/zig.bzl).
+//! The four outputs are given as `dist/`, `checked`, `bundle/` and `skill/` of the directory BUILDRULES_TEST_WORK, which the build rule
+//! hands a test its data in (rules/zig/zig.bzl).
 
 const std = @import("std");
 const t = std.testing;
@@ -41,8 +43,12 @@ fn files(a: Allocator, dir: std.fs.Dir) ![]const []const u8 {
     return list.items;
 }
 
+/// The name of the fixture's skill, `[skill] name` of its docs.toml.
+const skill = "docs-site-fixture";
+
 /// The files of the fixture's site, written by hand from rules/docs/tests/fixture/docs.toml: its home page (at `/`, its raw twin
-/// `/index.md`), guide.md at the URL of its path, the example file index.md links to under `examples/`, and the files of every site.
+/// `/index.md`), guide.md at the URL of its path, the example file index.md links to under `examples/`, the skill's tarball and its tree
+/// (SKILL.md, the page and the example file its text links to), and the files of every site.
 const want_dist = [_][]const u8{
     "404.html",
     "assets/HASH/site.css",
@@ -56,7 +62,14 @@ const want_dist = [_][]const u8{
     "rules/docs/tests/fixture/docs/guide.md",
     "rules/docs/tests/fixture/docs/guide/index.html",
     "sitemap.xml",
+    "skills/" ++ skill ++ ".tar.gz",
+    "skills/" ++ skill ++ "/SKILL.md",
+    "skills/" ++ skill ++ "/examples/greet.conf",
+    "skills/" ++ skill ++ "/references/guide.md",
 };
+
+/// The files of the skill's tree, each a path below `skills/<skill>/` of dist and below `<skill>/` of the bundle.
+const skill_tree = [_][]const u8{ "SKILL.md", "examples/greet.conf", "references/guide.md" };
 
 /// rules/docs/tests/fixture/examples/greet.conf, the example file index.md links to.
 const greet = "# An example of this fixture: a greeting to the world.\nname = \"world\"\n";
@@ -69,7 +82,7 @@ fn expectFiles(want: []const []const u8, got: []const []const u8) !void {
     try t.expectEqual(want.len, got.len);
 }
 
-test "docs_green_makes_dist: the pages, their raw twins, the llms files, the sitemap, the assets and the example file, and no other" {
+test "docs_green_makes_dist: the pages, their raw twins, the llms files, the sitemap, the assets, the example file and the skill, and no other" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -98,9 +111,13 @@ test "docs_green_makes_dist: the pages, their raw twins, the llms files, the sit
     try t.expect(std.mem.startsWith(u8, llms, "# docs-site-fixture\n\n> The fixture of the docs_site macro.\n\nBase URL: https://docs.example.org/\n\n## Start\n\n" ++
         "- [The docs_site fixture](https://docs.example.org/index.md)"));
     try t.expect(std.mem.indexOf(u8, llms, "\n## Run\n\n- [Running blocks](https://docs.example.org/rules/docs/tests/fixture/docs/guide.md)") != null);
-    // llms-full.txt: each page's raw twin whole, and the example file a page links to after it.
+    // The skill: its name, the URL of its SKILL.md and its use_when, the one line of `## Skills`, the last section.
+    try t.expect(std.mem.endsWith(u8, llms, "\n\n## Skills\n\n- [" ++ skill ++ "](https://docs.example.org/skills/" ++ skill ++ "/SKILL.md): " ++
+        "Use when a test of the docs rules needs a skill with a reference page and an example file.\n"));
+    // llms-full.txt: each page's raw twin whole, and the example file a page links to after it; no skill.
     const full = try dist.readFileAlloc(a, "llms-full.txt", 1 << 20);
     try t.expect(std.mem.startsWith(u8, full, "# docs-site-fixture: the docs in one file\n"));
+    try t.expect(std.mem.indexOf(u8, full, "/skills/") == null);
     try t.expect(std.mem.indexOf(u8, full, "<!-- file: rules/docs/tests/fixture/examples/greet.conf -->\n```conf\n" ++ greet ++ "```\n") != null);
 
     // The raw twin of the home page: its Markdown with each link to a page made the URL of that page's raw twin, and the example file
@@ -150,4 +167,82 @@ test "publish_bundle_of_the_checked_dist: dist byte for byte under site/, manife
     try t.expect(std.mem.startsWith(u8, tsv, "404.html\t"));
     const st = try bundle.statFile("publish_docs.sh");
     try t.expect(st.mode & 0o111 != 0);
+}
+
+/// The directory `name` of the test's data.
+fn openData(a: Allocator, name: []const u8) !std.fs.Dir {
+    return std.fs.cwd().openDir(try std.fs.path.join(a, &.{ try work(a), name }), .{ .iterate = true });
+}
+
+test "dist_skill_md_equals_bundle: the skill's tree and tarball in dist are the bundle skillbundle assemble wrote, byte for byte" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dist = try openData(a, "dist");
+    defer dist.close();
+    var bundle = try openData(a, "skill");
+    defer bundle.close();
+    // The bundle is the tree and the tarball, and nothing else.
+    const want_bundle = [_][]const u8{ skill ++ ".tar.gz", skill ++ "/SKILL.md", skill ++ "/examples/greet.conf", skill ++ "/references/guide.md" };
+    try expectFiles(&want_bundle, try files(a, bundle));
+    for (skill_tree) |f| {
+        const want = try bundle.readFileAlloc(a, try std.mem.concat(a, u8, &.{ skill, "/", f }), 1 << 20);
+        try t.expectEqualStrings(want, try dist.readFileAlloc(a, try std.mem.concat(a, u8, &.{ "skills/", skill, "/", f }), 1 << 20));
+    }
+    try t.expectEqualStrings(try bundle.readFileAlloc(a, skill ++ ".tar.gz", 1 << 20), try dist.readFileAlloc(a, "skills/" ++ skill ++ ".tar.gz", 1 << 20));
+    // SKILL.md is the text of the skill after its front matter, each link rewritten to its place in the tree.
+    const md = try dist.readFileAlloc(a, "skills/" ++ skill ++ "/SKILL.md", 1 << 20);
+    try t.expect(std.mem.startsWith(u8, md, "---\n"));
+    try t.expect(std.mem.indexOf(u8, md, "\n# The docs_site fixture skill\n") != null);
+    try t.expect(std.mem.indexOf(u8, md, "[the guide](references/guide.md)") != null);
+    try t.expect(std.mem.indexOf(u8, md, "[the example](examples/greet.conf)") != null);
+    try t.expectEqualStrings(greet, try dist.readFileAlloc(a, "skills/" ++ skill ++ "/examples/greet.conf", 1 << 20));
+}
+
+/// The trimmed text of a field of a tar header: up to its first NUL.
+fn field(bytes: []const u8) []const u8 {
+    return bytes[0 .. std.mem.indexOfScalar(u8, bytes, 0) orelse bytes.len];
+}
+
+/// The files of the ustar archive `tar`, each path and bytes; a directory is left out, any other kind of entry is an error.
+fn untar(a: Allocator, tar: []const u8) ![]const [2][]const u8 {
+    var list: std.ArrayList([2][]const u8) = .empty;
+    var at: usize = 0;
+    while (true) {
+        if (at + 512 > tar.len) return error.ArchiveEndsEarly;
+        const h = tar[at .. at + 512];
+        if (std.mem.allEqual(u8, h, 0)) break;
+        const name = field(h[0..100]);
+        const prefix = field(h[345..500]);
+        const path = if (prefix.len == 0) name else try std.mem.concat(a, u8, &.{ prefix, "/", name });
+        const size = try std.fmt.parseInt(usize, std.mem.trim(u8, field(h[124..136]), " "), 8);
+        const data = at + 512;
+        if (data + size > tar.len) return error.EntryPastTheEnd;
+        switch (h[156]) {
+            '0', 0 => try list.append(a, .{ path, tar[data .. data + size] }),
+            '5' => {},
+            else => return error.EntryOfAnotherKind,
+        }
+        at = data + std.mem.alignForward(usize, size, 512);
+    }
+    return list.items;
+}
+
+test "tarball_in_dist_equals_tree: the tarball in dist unpacks to the tree in dist, file for file and byte for byte" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dist = try openData(a, "dist");
+    defer dist.close();
+    const gz = try dist.readFileAlloc(a, "skills/" ++ skill ++ ".tar.gz", 1 << 20);
+    var in: std.Io.Reader = .fixed(gz);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var d: std.compress.flate.Decompress = .init(&in, .gzip, &window);
+    const tar = try d.reader.allocRemaining(a, .limited(1 << 24));
+    const entries = try untar(a, tar);
+    try t.expectEqual(@as(usize, skill_tree.len), entries.len);
+    for (skill_tree, entries) |f, e| {
+        try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ skill, "/", f }), e[0]);
+        try t.expectEqualStrings(try dist.readFileAlloc(a, try std.mem.concat(a, u8, &.{ "skills/", skill, "/", f }), 1 << 20), e[1]);
+    }
 }

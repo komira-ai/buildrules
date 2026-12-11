@@ -35,6 +35,7 @@ _SRCS = [
     "src/check_js.zig",
     "src/check_links.zig",
     "src/check_out.zig",
+    "src/check_skills.zig",
     "src/cli.zig",
     "src/csp.zig",
     "src/diagram.zig",
@@ -61,15 +62,22 @@ _RENDER = [
     "src/slug.zig",
 ]
 
-# The modules a compile of cli.zig imports: cmark-gfm, the style sheets, docs.toml's parser and its schema, and docblocks' reader of the
-# links of a page (twin.zig).
+# The readers of a skill check-dist holds the skills of dist with (src/check_skills.zig): skillbundle validate's finder of the links of a
+# SKILL.md and its reader of a tarball, readers only (tools/docs/skillbundle/BUCK).
+_SKILL_READERS = [
+    "//tools/docs/skillbundle:skill_links",
+    "//tools/docs/skillbundle:skill_tarball",
+]
+
+# The modules a compile of cli.zig imports: cmark-gfm, the style sheets, docs.toml's parser and its schema, docblocks' reader of the
+# links of a page (twin.zig), and the readers of a skill (check-dist).
 _DEPS = [
     ":assets",
     ":cmark",
     "//engine/toml:toml",
     "//tools/docs/docblocks:docs_schema",
     "//tools/docs/docblocks:page_scan",
-]
+] + _SKILL_READERS
 
 # What twin.zig imports: where a link goes (links.zig), the raw URL of a page (site.zig, with docs.toml's parser and schema), and
 # docblocks' reader of the links of a page.
@@ -252,14 +260,14 @@ zig_test(
 )
 
 # The site written with its raw twins and llms files: writer_matches_hand_written_sample (the tierstore site of the docs design and its
-# llms.txt, written by hand, src/testdata/llms/), excluded_page_in_neither_file, llms_full_holds_example_file_after_page, the raw twin of
-# each page of the fixture site at its URL, a home page no section lists, the files of both passing llms-lint, and every allocation
-# failing.
+# llms.txt, written by hand, src/testdata/llms/, rendered with its skill), llms_skills_section_lists_skill_md,
+# excluded_page_in_neither_file, llms_full_holds_example_file_after_page, the raw twin of each page of the fixture site at its URL, a home
+# page no section lists, the files of both passing llms-lint, and every allocation failing.
 zig_test(
     name = "llms_dist_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/llms_dist_test.zig",
-    imports = _SRCS + _SITE + _LLMS_SAMPLE,
+    imports = _SRCS + _SITE + _LLMS_SAMPLE + ["src/skill_tgz_test.zig"],
     deps = _DEPS,
     zig = _ZIG,
 )
@@ -307,14 +315,15 @@ zig_test(
 
 # On the fixture site: the files written (the raw twins and the llms files among them), nav_order_is_manifest_order, title_is_h1,
 # alternate_link_present_for_each_page, the links, example_link_rewritten, example_file_published_raw_byte_equal,
-# collapsible_only_up_to_80_lines, sitemap_lists_each_page_once, sitemap_has_no_date, robots_names_sitemap, 404.html, the note of a block
+# collapsible_only_up_to_80_lines, sitemap_lists_each_page_once, sitemap_has_no_date, robots_names_sitemap, 404.html, the skill's tree
+# and tarball copied into skills/ and each way its bundle is refused, the note of a block
 # not run, no_inline_script_or_style_in_output, link_escape_refused and each other refusal writing nothing, each file that cannot be read
 # or written, and every allocation failing.
 zig_test(
     name = "dist_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/dist_test.zig",
-    imports = _SRCS + _SITE,
+    imports = _SRCS + _SITE + ["src/skill_tgz_test.zig"],
     deps = _DEPS,
     zig = _ZIG,
 )
@@ -329,6 +338,7 @@ _CHECK = [
     "src/check_js.zig",
     "src/check_links.zig",
     "src/check_out.zig",
+    "src/check_skills.zig",
     "src/llms_lint.zig",
 ]
 
@@ -405,7 +415,8 @@ zig_test(
     name = "check_dist_unit",
     exec_compatible_with = LINUX_X86_64,
     src = "src/check_dist_test.zig",
-    imports = _CHECK,
+    imports = _CHECK + ["src/skill_tgz_test.zig"],
+    deps = _SKILL_READERS,
     data = {
         "browser": "//tools/docs/browser:scripts",
         "check_dist": ":check_dist_fixtures",
@@ -414,20 +425,36 @@ zig_test(
 )
 
 # check_dist_has_no_dependency_on_writer: the sources :check_dist_unit compiles hold check_dist.zig and nothing of the writer, in the build
-# graph (sources.bzl).
+# graph (sources.bzl): nothing of docsite's, and nothing of the assembler of a skill and its tarball (skillbundle's).
 zig_sources_test(
     name = "check_dist_has_no_dependency_on_writer",
     test = ":check_dist_unit",
-    required = ["tools/docs/docsite/src/check_dist.zig"],
-    forbidden = ["tools/docs/docsite/" + f for f in _SRCS if f not in _CHECK and f != "src/cli.zig"],
+    required = ["tools/docs/docsite/src/check_dist.zig", "tools/docs/docsite/src/check_skills.zig"],
+    forbidden = ["tools/docs/docsite/" + f for f in _SRCS if f not in _CHECK and f != "src/cli.zig"] + [
+        "tools/docs/skillbundle/src/assemble.zig",
+        "tools/docs/skillbundle/src/tar.zig",
+        "tools/docs/skillbundle/src/text.zig",
+    ],
 )
 
-# The flag grammar and its refusals, the site written, the tree named from --docs, a docs.toml that cannot be read, is not TOML or fails
-# its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), llms-lint and check-dist on a site
-# written, on one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), publish-script's flags and --name, the bundle
-# it writes, a site it refuses (exit 1) and a --dist, a file of it or an --out it cannot use (exit 2), mcp-on's flags,
-# mcp_on_with_api_mcp_exits_0, mcp_off_without_api_mcp_exits_1 and a docs.toml it cannot use (exit 2), and every allocation failing on
-# every path.
+# A clean skill refused nothing; skill-tree for a file directly in skills/, a tree with no SKILL.md and each file no chain of links
+# reaches (every way a link reaches a file or none); skill-tarball for a tree with no tarball, a tarball with no tree, one that is not
+# gzip or not ustar, and each way one does not unpack to its tree; two skills side by side; and every allocation failing.
+zig_test(
+    name = "check_skills_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/check_skills_test.zig",
+    imports = ["src/check_out.zig", "src/check_skills.zig", "src/llms_lint.zig", "src/skill_tgz_test.zig"],
+    deps = _SKILL_READERS,
+    zig = _ZIG,
+)
+
+# The flag grammar and its refusals, the site written, the tree named from --docs, --skill and each way it disagrees with docs.toml, a
+# docs.toml that cannot be read, is not TOML or fails its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or
+# written (exit 2), llms-lint and check-dist on a site written, on one that breaks a rule (exit 1) and on a --dist that cannot be read (exit
+# 2), publish-script's flags and --name, the bundle it writes, a site it refuses (exit 1) and a --dist, a file of it or an --out it cannot
+# use (exit 2), mcp-on's flags, mcp_on_with_api_mcp_exits_0, mcp_off_without_api_mcp_exits_1 and a docs.toml it cannot use (exit 2), and
+# every allocation failing on every path.
 zig_test(
     name = "cli_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -510,6 +537,7 @@ zig_exe(
         ":check_js_unit",
         ":check_links_unit",
         ":check_out_unit",
+        ":check_skills_unit",
         ":cli_unit",
         ":cmark_unit",
         ":csp_unit",
@@ -637,6 +665,7 @@ zig_coverage(
         ":check_js_unit",
         ":check_links_unit",
         ":check_out_unit",
+        ":check_skills_unit",
         ":cli_unit",
         ":cmark_unit",
         ":csp_unit",

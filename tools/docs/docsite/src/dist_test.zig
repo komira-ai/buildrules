@@ -1,8 +1,9 @@
 //! dist.zig, on the fixture site of twelve pages (testdata/site/README.md): the files written, the navigation, title and raw-twin link of
 //! every page, links and example files (published byte for byte, a short one shown under its link), 404.html, robots.txt and
 //! sitemap.xml, the note of a block the build does not run, the Content-Security-Policy check; each refusal of the site, which writes
-//! nothing; each file that cannot be read or written; and every allocation failing. What the raw twins, llms.txt and llms-full.txt hold
-//! is llms_dist_test.zig's.
+//! nothing; each file that cannot be read or written; the skill (its tree and tarball copied into skills/ byte for byte, its line of
+//! llms.txt, and each way its bundle is refused before anything is written or cannot be written); and every allocation failing. What the
+//! raw twins, llms.txt and llms-full.txt hold is llms_dist_test.zig's.
 
 const std = @import("std");
 const assets = @import("assets");
@@ -10,14 +11,17 @@ const csp = @import("csp.zig");
 const dist = @import("dist.zig");
 const fixture = @import("fixture_test.zig");
 const site = @import("site.zig");
+const tgz = @import("skill_tgz_test.zig");
 const t = std.testing;
 
-/// A scratch directory holding the fixture site under `tree/` and the site written under `out/`.
+/// A scratch directory holding the fixture site under `tree/` and the site written under `out/`, and the bundle of its skill under
+/// `bundle/` when it is given one (`withSkill`).
 const Run = struct {
     tmp: t.TmpDir,
     arena: std.heap.ArenaAllocator,
     tree: std.fs.Dir,
     out: std.fs.Dir,
+    bundle: ?std.fs.Dir = null,
 
     fn init() !Run {
         var tmp = t.tmpDir(.{ .iterate = true });
@@ -29,17 +33,18 @@ const Run = struct {
     }
 
     fn deinit(r: *Run) void {
+        if (r.bundle) |*b| b.close();
         r.out.close();
         r.tree.close();
         r.arena.deinit();
         r.tmp.cleanup();
     }
 
-    /// Renders the tree into `out/`.
+    /// Renders the tree into `out/`, with the bundle when there is one.
     fn render(r: *Run) !dist.Outcome {
         const a = r.arena.allocator();
         const src = try r.tree.readFileAlloc(a, "docs.toml", 1 << 20);
-        return dist.write(a, (try site.load(a, "docs.toml", src)).site, r.tree, r.out, "out");
+        return dist.write(a, (try site.load(a, "docs.toml", src)).site, r.tree, r.bundle, r.out, "out");
     }
 
     fn read(r: *Run, path: []const u8) ![]u8 {
@@ -455,6 +460,40 @@ test "the refusals of several pages are listed together, in the order of the pag
 /// A way the fixture's files cannot be read or written, and the message it fails with ("" for the asset directory, named by the hash).
 const Failure = struct { setup: *const fn (*Run) anyerror!void, want: []const u8, wrote: bool };
 
+/// `[skill]` of the fixture once `withSkill` gives it one, and the tree of its bundle, as `skillbundle assemble` would write them.
+const skill_table = "\n[skill]\nname = \"demo\"\nuse_when = \"Use it to try the fixture.\"\ntext = \"docs/faq.md\"\n";
+const bundle_tree = [_]tgz.File{
+    .{ .path = "SKILL.md", .bytes = "---\nname: demo\ndescription: Use it to try the fixture.\n---\n\n# Demo\n\n" ++
+        "Read [the guide](references/guide.md) and run [the script](examples/run.sh).\n" },
+    .{ .path = "examples/run.sh", .bytes = "#!/bin/sh\necho demo\n" },
+    .{ .path = "references/guide.md", .bytes = "# Guide\n\nHow to try the fixture.\n" },
+};
+
+/// Gives the fixture site of `r` `[skill]` in its docs.toml.
+fn addSkillTable(r: *Run) !void {
+    const a = r.arena.allocator();
+    const toml = try r.tree.readFileAlloc(a, "docs.toml", 1 << 20);
+    try r.tree.writeFile(.{ .sub_path = "docs.toml", .data = try std.mem.concat(a, u8, &.{ toml, skill_table }) });
+}
+
+/// The bundle of the skill demo under `bundle/`, its tree and its tarball, as `r`'s bundle.
+fn addBundle(r: *Run) !void {
+    const b = try r.tmp.dir.makeOpenPath("bundle", .{});
+    r.bundle = b;
+    for (bundle_tree) |f| {
+        const path = try std.mem.concat(r.arena.allocator(), u8, &.{ "demo/", f.path });
+        try b.makePath(std.fs.path.dirname(path).?);
+        try b.writeFile(.{ .sub_path = path, .data = f.bytes });
+    }
+    try b.writeFile(.{ .sub_path = "demo.tar.gz", .data = try tgz.of(r.arena.allocator(), "demo", &bundle_tree) });
+}
+
+/// Gives the fixture site of `r` the skill demo: `[skill]` in its docs.toml and its bundle.
+fn withSkill(r: *Run) !void {
+    try addSkillTable(r);
+    try addBundle(r);
+}
+
 const failures = [_]Failure{
     .{ .setup = struct {
         fn f(r: *Run) !void {
@@ -532,7 +571,68 @@ const failures = [_]Failure{
             try r.out.makePath("sitemap.xml");
         }
     }.f, .want = "cannot write out/sitemap.xml: IsDir", .wrote = true },
+    .{ .setup = addSkillTable, .want = "docs.toml has the skill demo: render needs its bundle, the directory `skillbundle assemble` wrote it into (--skill)", .wrote = false },
+    .{ .setup = addBundle, .want = "a skill bundle is given (--skill), but docs.toml has no [skill]", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try withSkill(r);
+            try r.bundle.?.deleteTree("demo");
+        }
+    }.f, .want = "cannot read the skill bundle demo/: FileNotFound", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try withSkill(r);
+            try r.bundle.?.symLink("SKILL.md", "demo/link.md", .{});
+        }
+    }.f, .want = "the skill bundle: demo/link.md is a sym_link; a bundle holds files and directories", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try withSkill(r);
+            try r.bundle.?.deleteFile("demo.tar.gz");
+        }
+    }.f, .want = "cannot read the skill bundle's demo.tar.gz: FileNotFound", .wrote = false },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try withSkill(r);
+            try r.out.writeFile(.{ .sub_path = "skills", .data = "" });
+        }
+    }.f, .want = "cannot write out/skills/demo/SKILL.md: NotDir", .wrote = true },
+    .{ .setup = struct {
+        fn f(r: *Run) !void {
+            try withSkill(r);
+            try r.out.makePath("skills/demo.tar.gz");
+        }
+    }.f, .want = "cannot write out/skills/demo.tar.gz: IsDir", .wrote = true },
 };
+
+test "the skill: its tree and tarball copied into skills/ byte for byte, its SKILL.md the one line of ## Skills, and nothing of it in llms-full.txt" {
+    var r = try Run.init();
+    defer r.deinit();
+    try withSkill(&r);
+    try t.expectEqual(dist.Outcome.written, try r.render());
+    const a = r.arena.allocator();
+    for (bundle_tree) |f| try t.expectEqualStrings(f.bytes, try r.read(try std.mem.concat(a, u8, &.{ "skills/demo/", f.path })));
+    try t.expectEqualStrings(try r.bundle.?.readFileAlloc(a, "demo.tar.gz", 1 << 20), try r.read("skills/demo.tar.gz"));
+    var skills: usize = 0;
+    for (try r.files()) |f| skills += @intFromBool(std.mem.startsWith(u8, f, "skills/"));
+    try t.expectEqual(@as(usize, bundle_tree.len + 1), skills);
+    const llms = try r.read("llms.txt");
+    try t.expect(std.mem.endsWith(u8, llms, "\n\n## Skills\n\n- [demo](https://docs.example.org/skills/demo/SKILL.md): Use it to try the fixture.\n"));
+    try t.expect(std.mem.indexOf(u8, try r.read("llms-full.txt"), "skills/") == null);
+    // Every allocation failing on the way to the same site.
+    const s = (try site.load(a, "docs.toml", try r.tree.readFileAlloc(a, "docs.toml", 1 << 20))).site;
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+        if (dist.write(failing.allocator(), s, r.tree, r.bundle, r.out, "out")) |got| {
+            try t.expect(!failing.has_induced_failure);
+            try t.expectEqual(dist.Outcome.written, got);
+            break;
+        } else |err| try t.expectEqual(error.OutOfMemory, err);
+    }
+}
 
 test "a page or example file that cannot be read is failed before anything is written; a file that cannot be written, named" {
     for (failures) |c| {
@@ -563,7 +663,7 @@ test "every allocation that fails on the way to a file that cannot be read or wr
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (dist.write(failing.allocator(), s, r.tree, r.out, "out")) |got| {
+            if (dist.write(failing.allocator(), s, r.tree, r.bundle, r.out, "out")) |got| {
                 try t.expect(!failing.has_induced_failure);
                 _ = got.failed;
                 break;
@@ -597,7 +697,7 @@ test "every allocation that fails is returned as OutOfMemory" {
                 "home = \"docs/index.md\"\n[pages]\nroots = [\"docs\"]\n[examples]\nroots = [\"examples\"]\n[[section]]\nname = \"S\"\n" ++
                 "pages = [\"docs/index.md\", \"docs/b.md\"]\n")).site;
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (dist.write(failing.allocator(), s, tmp.dir, out, "out")) |_| {
+            if (dist.write(failing.allocator(), s, tmp.dir, null, out, "out")) |_| {
                 try t.expect(!failing.has_induced_failure);
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);

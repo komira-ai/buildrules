@@ -1,6 +1,7 @@
 # The docs.toml of the docs_site fixture (rules/docs/tests/fixture/BUCK), written by hand. Its paths are relative to the repository, as in a
-# docs.toml at its root. The build binds `fixture-sql` (the runner of the sql blocks of the section Run) and `example-check` (a tool) to
-# targets; this file names them and no label. The sh blocks run with the interpreter the build gives (`interpreters`), not a binding.
+# docs.toml at its root. Its skill is the text docs/skill.md, which no section lists. The build binds `fixture-sql` (the runner of the sql
+# blocks of the section Run) and `example-check` (a tool) to targets; this file names them and no label. The sh blocks run with the
+# interpreter the build gives (`interpreters`), not a binding.
 schema = 1
 name = "docs-site-fixture"
 summary = "The fixture of the docs_site macro."
@@ -32,3 +33,8 @@ kind = "command"
 
 [examples]
 roots = ["rules/docs/tests/fixture/examples"]
+
+[skill]
+name = "docs-site-fixture"
+use_when = "Use when a test of the docs rules needs a skill with a reference page and an example file."
+text = "rules/docs/tests/fixture/docs/skill.md"

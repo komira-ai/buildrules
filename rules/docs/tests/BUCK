@@ -16,9 +16,9 @@ zig_exe(
     visibility = ["//rules/docs/tests/..."],
 )
 
-# The site the docs_site macro writes for the green fixture, read back (site_test.zig): docs_green_makes_dist, dist_passes_check_dist
-# and publish_bundle_of_the_checked_dist. The red ones, a site whose block or link fails and the MCP server of a site that declares none,
-# are FAULTY rows of ci/negative.bzl.
+# The site the docs_site macro writes for the green fixture, read back (site_test.zig): docs_green_makes_dist, dist_passes_check_dist,
+# publish_bundle_of_the_checked_dist, dist_skill_md_equals_bundle and tarball_in_dist_equals_tree. The red ones, a site whose block or
+# link fails and the MCP server of a site that declares none, are FAULTY rows of ci/negative.bzl.
 zig_test(
     name = "docs_site_output",
     exec_compatible_with = LINUX_X86_64,
@@ -27,6 +27,7 @@ zig_test(
         "bundle": "//rules/docs/tests/fixture:docs_publish",
         "checked": "//rules/docs/tests/fixture:docs_check_dist",
         "dist": "//rules/docs/tests/fixture:docs",
+        "skill": "//rules/docs/tests/fixture:docs_skill",
     },
     zig = "buildrules//rules/pins:zig_next",
     visibility = ["//ci:"],

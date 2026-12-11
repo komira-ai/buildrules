@@ -8,4 +8,6 @@ that ends no sentence, and a sentence longer than 160 characters cut there.
 
 `tierstore.llms.txt` is the llms.txt `docsite render` is to write for that tree, written by hand from the design's rules
 (tools/docs/README.md, "Raw twins, llms.txt and llms-full.txt"), not from the program's output: `writer_matches_hand_written_sample`
-(src/llms_dist_test.zig) renders the tree and requires the same bytes.
+(src/llms_dist_test.zig) renders the tree and requires the same bytes. The tree's `[skill]` is its line of `## Skills`, the URL of the
+skill's SKILL.md and its `use_when`; the test renders the tree with a bundle of that skill (written in the test itself, as `skillbundle
+assemble` writes one), which dist copies under `skills/tierstore/`.
