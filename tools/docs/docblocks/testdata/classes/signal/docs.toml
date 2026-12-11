@@ -1,0 +1,13 @@
+# The docs.toml of classes/signal, a fixture of the fixture gate (tools/docs/fixture_gate/README.md). Written by hand.
+schema = 1
+name = "fixture"
+summary = "A fixture of docblocks run that the fixture gate runs."
+license = "Apache-2.0"
+lang = "en"
+home = "page.md"
+
+[pages]
+roots = ["pages"]
+
+[code]
+timeout_secs = 60

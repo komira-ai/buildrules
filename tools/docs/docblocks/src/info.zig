@@ -51,8 +51,26 @@ pub const Attrs = struct {
 
 pub const Stream = enum { stdout, stderr };
 
+/// The codes of the refusals of the fence reader (this file, page.zig and hidden.zig), as the report writes them (their tags). Each has
+/// a fixture of its own (src/testdata/refuse/<code>.md, page_test.zig), and tools/docs/README.md has the table of what each refuses.
+pub const Code = enum {
+    @"fence-attr-bad",
+    @"fence-exit-bad",
+    @"fence-file-path",
+    @"fence-group-single",
+    @"fence-ignore-reason",
+    @"fence-no-lang",
+    @"fence-no-run-unsupported",
+    @"fence-output-orphan",
+    @"fence-unclosed",
+    @"fence-unknown-lang",
+    @"hidden-layout",
+    @"hidden-marker",
+    @"hidden-orphan",
+};
+
 /// A refusal of an info string: its code and what is wrong.
-pub const Problem = struct { code: []const u8, message: []const u8 };
+pub const Problem = struct { code: Code, message: []const u8 };
 
 pub const Parsed = union(enum) {
     /// A code block in `lang` (a slice of the info string).
@@ -90,7 +108,7 @@ const Words = struct {
     }
 };
 
-fn refuse(alloc: Allocator, code: []const u8, comptime fmt: []const u8, args: anytype) Allocator.Error!Parsed {
+fn refuse(alloc: Allocator, code: Code, comptime fmt: []const u8, args: anytype) Allocator.Error!Parsed {
     return .{ .refused = .{ .code = code, .message = try std.fmt.allocPrint(alloc, fmt, args) } };
 }
 
@@ -146,20 +164,20 @@ fn findLang(w: []const u8, langs: []const Lang) ?Lang {
 /// What `info` (a fence's info string, fence.zig) says, against the runner table `langs`.
 pub fn parse(alloc: Allocator, info: []const u8, langs: []const Lang) Allocator.Error!Parsed {
     // A refusal quotes the info string, and the report holds only UTF-8.
-    if (!std.unicode.utf8ValidateSlice(info)) return refuse(alloc, "fence-attr-bad", "the info string is not UTF-8", .{});
+    if (!std.unicode.utf8ValidateSlice(info)) return refuse(alloc, .@"fence-attr-bad", "the info string is not UTF-8", .{});
     var words = Words{ .s = info };
     const lang = words.next() orelse
-        return refuse(alloc, "fence-no-lang", "a fence names its language: ```sh for a block that runs, ```text for one that is only shown", .{});
+        return refuse(alloc, .@"fence-no-lang", "a fence names its language: ```sh for a block that runs, ```text for one that is only shown", .{});
     const key = lang[0 .. std.mem.indexOfScalar(u8, lang, '=') orelse lang.len];
     if (key.len < lang.len or lang[0] == '(' or nearWord(key) != null) {
-        return refuse(alloc, "fence-no-lang", "`{s}` is not a language; a fence names its language first, then its attributes (```sh {s})", .{ lang, info });
+        return refuse(alloc, .@"fence-no-lang", "`{s}` is not a language; a fence names its language first, then its attributes (```sh {s})", .{ lang, info });
     }
     if (std.mem.eql(u8, lang, "output")) return output(alloc, &words);
     const known = findLang(lang, langs) orelse {
         if (try nearLang(alloc, lang, langs)) |meant| {
-            return refuse(alloc, "fence-unknown-lang", "`{s}` is not a language of the runner table; write ```{s}", .{ lang, meant });
+            return refuse(alloc, .@"fence-unknown-lang", "`{s}` is not a language of the runner table; write ```{s}", .{ lang, meant });
         }
-        return refuse(alloc, "fence-unknown-lang", "`{s}` is not a language of the runner table", .{lang});
+        return refuse(alloc, .@"fence-unknown-lang", "`{s}` is not a language of the runner table", .{lang});
     };
     var attrs = Attrs{};
     var seen = [_]bool{false} ** WORDS.len;
@@ -171,16 +189,16 @@ pub fn parse(alloc: Allocator, info: []const u8, langs: []const Lang) Allocator.
             if (std.mem.eql(u8, w, name)) break i;
         } else {
             if (std.mem.startsWith(u8, word, "ignore(")) {
-                return refuse(alloc, "fence-ignore-reason", "`{s}`: write `ignore (reason)`, with a space before the parenthesis", .{word});
+                return refuse(alloc, .@"fence-ignore-reason", "`{s}`: write `ignore (reason)`, with a space before the parenthesis", .{word});
             }
             if (nearWord(name)) |meant| {
-                return refuse(alloc, "fence-attr-bad", "`{s}` is not an attribute; write `{s}`", .{ word, meant });
+                return refuse(alloc, .@"fence-attr-bad", "`{s}` is not an attribute; write `{s}`", .{ word, meant });
             }
-            return refuse(alloc, "fence-attr-bad", "`{s}` is not an attribute: they are no_run, module, ignore (reason), exit=N, group=NAME and file=PATH", .{word});
+            return refuse(alloc, .@"fence-attr-bad", "`{s}` is not an attribute: they are no_run, module, ignore (reason), exit=N, group=NAME and file=PATH", .{word});
         };
-        if (seen[k]) return refuse(alloc, "fence-attr-bad", "`{s}` is given twice", .{name});
+        if (seen[k]) return refuse(alloc, .@"fence-attr-bad", "`{s}` is given twice", .{name});
         seen[k] = true;
-        if (k <= 2 and value != null) return refuse(alloc, "fence-attr-bad", "`{s}` takes no value", .{word});
+        if (k <= 2 and value != null) return refuse(alloc, .@"fence-attr-bad", "`{s}` takes no value", .{word});
         switch (k) {
             0 => attrs.no_run = true,
             1 => attrs.module = true,
@@ -189,15 +207,15 @@ pub fn parse(alloc: Allocator, info: []const u8, langs: []const Lang) Allocator.
                 .refused => |p| return .{ .refused = p },
             },
             3 => attrs.exit = exitStatus(value orelse "") orelse
-                return refuse(alloc, "fence-exit-bad", "`{s}`: write exit=N, N from 0 to 255 in decimal without a leading zero", .{word}),
+                return refuse(alloc, .@"fence-exit-bad", "`{s}`: write exit=N, N from 0 to 255 in decimal without a leading zero", .{word}),
             4 => attrs.group = groupName(value orelse "") orelse
-                return refuse(alloc, "fence-attr-bad", "`{s}`: write group=NAME, NAME of letters, digits, `_`, `.` and `-`", .{word}),
+                return refuse(alloc, .@"fence-attr-bad", "`{s}`: write group=NAME, NAME of letters, digits, `_`, `.` and `-`", .{word}),
             else => attrs.file = filePath(value orelse "") orelse
-                return refuse(alloc, "fence-file-path", "`{s}`: write file=PATH, a relative path that does not leave the block's directory (no `..`)", .{word}),
+                return refuse(alloc, .@"fence-file-path", "`{s}`: write file=PATH, a relative path that does not leave the block's directory (no `..`)", .{word}),
         }
     }
     if (attrs.no_run and !known.no_run) {
-        return refuse(alloc, "fence-no-run-unsupported", "```{s} blocks cannot be checked without running; no_run is not theirs", .{lang});
+        return refuse(alloc, .@"fence-no-run-unsupported", "```{s} blocks cannot be checked without running; no_run is not theirs", .{lang});
     }
     return .{ .code = .{ .lang = lang, .attrs = attrs } };
 }
@@ -205,7 +223,7 @@ pub fn parse(alloc: Allocator, info: []const u8, langs: []const Lang) Allocator.
 fn output(alloc: Allocator, words: *Words) Allocator.Error!Parsed {
     const stream = words.next() orelse return .{ .output = .stdout };
     if (std.mem.eql(u8, stream, "stderr") and words.next() == null) return .{ .output = .stderr };
-    return refuse(alloc, "fence-attr-bad", "an output fence is ```output (what the block before it prints) or ```output stderr", .{});
+    return refuse(alloc, .@"fence-attr-bad", "an output fence is ```output (what the block before it prints) or ```output stderr", .{});
 }
 
 const Reason = union(enum) { ok: []const u8, refused: Problem };
@@ -240,7 +258,7 @@ fn reasonText(alloc: Allocator, words: *Words) Allocator.Error!Reason {
 }
 
 fn problem(alloc: Allocator, comptime fmt: []const u8, args: anytype) Allocator.Error!Reason {
-    return .{ .refused = .{ .code = "fence-ignore-reason", .message = try std.fmt.allocPrint(alloc, fmt, args) } };
+    return .{ .refused = .{ .code = .@"fence-ignore-reason", .message = try std.fmt.allocPrint(alloc, fmt, args) } };
 }
 
 /// N of exit=N: 0 to 255, decimal, no sign, no leading zero.

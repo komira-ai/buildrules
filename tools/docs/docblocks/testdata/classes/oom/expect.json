@@ -1,0 +1,1 @@
+{"page":"page.md","counts":{"blocks":1,"failed":1,"ran":0,"hang":0,"output-too-big":0,"signal":0,"oom":1,"refused":0,"ignored":0,"written":0,"shown":0,"checked":0,"skipped":0,"refusals":0},"rows":[{"line":3,"lang":"fixture","class":"oom","diff":"oom: killed by a SIGKILL docblocks did not send, as the kernel's out-of-memory killer sends one"}],"refusals":[]}

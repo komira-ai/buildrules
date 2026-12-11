@@ -18,7 +18,7 @@ const langs = [_]info.Lang{
 fn render(a: std.mem.Allocator, p: info.Parsed) ![]const u8 {
     var out = std.ArrayList(u8).empty;
     switch (p) {
-        .refused => |r| try out.print(a, "{s}: {s}", .{ r.code, r.message }),
+        .refused => |r| try out.print(a, "{s}: {s}", .{ @tagName(r.code), r.message }),
         .output => |s| try out.print(a, "output {s}", .{@tagName(s)}),
         .code => |c| {
             try out.print(a, "code {s}", .{c.lang});

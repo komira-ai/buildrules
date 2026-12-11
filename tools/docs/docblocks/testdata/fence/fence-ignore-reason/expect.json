@@ -1,0 +1,1 @@
+{"page":"page.md","counts":{"blocks":0,"failed":0,"ran":0,"hang":0,"output-too-big":0,"signal":0,"oom":0,"refused":0,"ignored":0,"written":0,"shown":0,"checked":0,"skipped":0,"refusals":1},"rows":[],"refusals":[{"file":"page.md","line":3,"code":"fence-ignore-reason","message":"`ignore (short)`: a reason is 8 to 160 characters; this one has 5"}]}
