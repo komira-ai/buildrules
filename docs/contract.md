@@ -1353,7 +1353,7 @@ Platforms. The selector reads the unconfigured graph and the checkout only, so i
 
 The tests: `rules/affected/tests` (the refusals, and the table cases that fail the package's load while one answers otherwise; built by `//ci:refusals`) and `ci/affected.bzl` (the real graph of `ci/affected_fixture`, run by `ci/completeness.bxl`).
 
-This repository's own pull requests are narrowed by it: `ci/pr_targets.bxl` is the wrapper, `ci/pr_targets.bzl` its configuration and decision, and `ci/pr_targets_cases.bzl` its cases over this repository's real graph (run by `ci/completeness.bxl`).
+This repository's own pull requests are narrowed by it: `ci/pr_targets.bxl` is the wrapper, `ci/pr_targets.bzl` its configuration and decision, and `ci/pr_targets_cases.bzl` its cases over this repository's real graph (run by `ci/completeness.bxl`). The public CI also runs the wrapper itself, through the same argument files as the run that builds, on changes written in `ci/` (`ci/pr_targets_*.changed`), each with `--expect` naming the labels it must print.
 
 ## 16. Black-box tests **[chosen]**
 

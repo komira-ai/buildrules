@@ -7,11 +7,15 @@
 # A BXL script reads no file, so the paths come in as arguments: Buck2's client expands `@file` (one argument per line), and
 # ci/pr_targets.args holds the lines `--` and `--changed`. The event comes last, so an empty changed.txt is an empty list.
 #
+# `--expect` (ci/pr_targets.bzl, `expect_problems`) fails the run when the labels are not as expected. The public CI drives this script
+# through the same argument files with the change written in ci/pr_targets_engine.changed or ci/pr_targets_shared.changed and the
+# expectations in ci/pr_targets_engine.expect or ci/pr_targets_whole.expect; the run that builds passes none.
+#
 # The cases (ci/pr_targets_cases.bzl) run in `buck2 bxl //ci:completeness.bxl:check`; alone:
 #
 #   buck2 bxl //ci:pr_targets.bxl:check
 
-load("@buildrules//ci:pr_targets.bzl", "pr_targets")
+load("@buildrules//ci:pr_targets.bzl", "expect_problems", "pr_targets")
 load("@buildrules//ci:pr_targets_cases.bzl", "pr_targets_problems")
 
 def _targets(ctx):
@@ -19,12 +23,18 @@ def _targets(ctx):
     print("pr_targets: " + answer.why)
     for label in answer.labels:
         ctx.output.print(label)
+    problems = expect_problems(answer.labels, ctx.cli_args.expect)
+    if problems:
+        fail("ci/pr_targets: {} expectation(s) not met:\n  ".format(len(problems)) + "\n  ".join(problems))
+    if ctx.cli_args.expect:
+        print("pr_targets: {} expectation(s) met".format(len(ctx.cli_args.expect)))
 
 targets = bxl_main(
     impl = _targets,
     cli_args = {
         "changed": cli_args.list(cli_args.string(), default = []),
         "event": cli_args.string(default = ""),
+        "expect": cli_args.list(cli_args.string(), default = []),
     },
 )
 

@@ -10,7 +10,7 @@ nothing of engine; a shared rule file, the list of //ci:all, a deleted BUCK file
 alone: `buck2 bxl //ci:pr_targets.bxl:check`.
 """
 
-load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "pr_labels", "pr_targets")
+load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "expect_problems", "pr_labels", "pr_targets")
 load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "BROKEN", "EMPTY", "VACUOUS", "WIDENED")
 
 def _answer(kind, labels = [], reason = "", log = ""):
@@ -204,5 +204,29 @@ def _real_problems(ctx):
         )
     return problems
 
+# `expect_problems`, which the public CI uses to drive ci/pr_targets.bxl through its own arguments: each expectation met gives nothing, each
+# missed one line naming the label, and an expectation it cannot read is a problem, never a pass.
+_EXPECT_CASES = [
+    ("every expectation met gives no problem", ["a//x:y", "a//x:z"], ["has:a//x:y", "not:a//x:w"], []),
+    ("no expectation gives no problem", ["a//x:y"], [], []),
+    ("`only:` met by the one label gives no problem", ["a//x:y"], ["only:a//x:y"], []),
+    ("a label `has:` names that is not selected is a problem", ["a//x:z"], ["has:a//x:y"], ["a//x:y is not selected (selected: [\"a//x:z\"])"]),
+    ("a label `not:` names that is selected is a problem", ["a//x:y"], ["not:a//x:y"], ["a//x:y is selected"]),
+    ("`only:` with another label beside it is a problem", ["a//x:y", "a//x:z"], ["only:a//x:y"], ["selected [\"a//x:y\", \"a//x:z\"] (want only a//x:y)"]),
+    ("`only:` with nothing selected is a problem", [], ["only:a//x:y"], ["selected [] (want only a//x:y)"]),
+    ("an expectation of another kind is a problem", ["a//x:y"], ["some:a//x:y"], ["expectation \"some:a//x:y\" is not `has:`, `not:` or `only:` and a label"]),
+    ("an expectation with no label is a problem", ["a//x:y"], ["has:"], ["expectation \"has:\" is not `has:`, `not:` or `only:` and a label"]),
+    ("an expectation with no kind is a problem", ["a//x:y"], ["a//x:y"], ["expectation \"a//x:y\" is not `has:`, `not:` or `only:` and a label"]),
+    ("each expectation missed is a problem of its own, in order", ["a//x:y"], ["not:a//x:y", "has:a//x:z"], ["a//x:y is selected", "a//x:z is not selected (selected: [\"a//x:y\"])"]),
+]
+
+def _expect_problems_problems():
+    problems = []
+    for name, labels, expect, want in _EXPECT_CASES:
+        got = expect_problems(labels, expect)
+        if got != want:
+            problems.append("{}: {} (want {})".format(name, got, want))
+    return problems
+
 def pr_targets_problems(ctx):
-    return _table_problems() + _real_problems(ctx)
+    return _table_problems() + _expect_problems_problems() + _real_problems(ctx)

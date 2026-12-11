@@ -66,6 +66,19 @@ jobs:
       - name: Every target of the tree is covered
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
 
+      # The selection script as the build step below runs it (ci/pr_targets.bxl, through ci/pr_targets.args), on changes and events written
+      # in ci/: each fails when its labels are not those its expectations name (ci/pr_targets_engine.expect, ci/pr_targets_whole.expect).
+      - name: An engine change in a pull request selects engine's targets
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
+      - name: An engine change in a push to main selects the whole set
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
+      - name: An engine change in a merge group selects the whole set
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
+      - name: A pull request that names no file selects the whole set
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
+      - name: A change to a shared rule file in a pull request selects the whole set
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
+
       # A Mojo package built for linux aarch64 or macOS arm64 needs workers of that kind; with no worker property set for them (a runner has none) every target of
       # it is refused naming the key (linux aarch64: skipped, "waiting on linux-arm64 hardware", while the switch is off), and linux x86_64 is as it was (ci/exec_select.bzl). The state with the sets configured needs a farm: `ci/exec_select.bxl`.
       - name: Mojo actions are placed on the host of the target platform

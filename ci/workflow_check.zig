@@ -6,8 +6,9 @@
 //!    owner/repo@<40 hex>;
 //!  - a token with more than read access, or a trigger that runs fork code with secrets (`pull_request_target`);
 //!  - a CI that stops building what it promises (the targets ci/pr_targets.bxl selects from the files of the change: for a pull request those
-//!    the change can affect, for every other run, a merge group's among them, the whole set //ci:all), stops running the completeness check or
-//!    the check of which package a black-box test runs (ci/blackbox_candidate.bxl), runs in remote mode (every
+//!    the change can affect, for every other run, a merge group's among them, the whole set //ci:all), stops running the completeness check,
+//!    the selection on the changes ci/ knows its answer to, or the check of which package a black-box test runs (ci/blackbox_candidate.bxl),
+//!    runs in remote mode (every
 //!    `./buck2` command that loads the graph, which is every one but `kill` and `--version`, build and bxl and audit and query and test
 //!    alike, must pass `-c buildrules_re.mode=local`, because the execution platforms are analysed by all of them and fail without a mode;
 //!    any other value of that key anywhere is refused; and buck2 is run only as the literal `./buck2`: a bare `buck2`, `/path/buck2`,
@@ -46,6 +47,17 @@ fn runs(cmd: []const u8, want: []const u8) bool {
 
 /// The workflow runs the completeness check before it builds.
 const completeness = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check";
+
+/// The selection script driven through the arguments the run that builds passes it (ci/pr_targets.args), on a change and an event written
+/// in ci/, each failing when its labels are not those its expectations name: a pull request's engine change, the same change in a push and
+/// a merge group, a pull request that names no file, and a pull request that changes a shared rule file. Each is a command as written.
+const selection_runs = [_][]const u8{
+    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect",
+};
 
 /// The package a black-box test runs, through the real configuration, in both states (ci/blackbox_candidate.bxl).
 const blackbox_candidate = [_][]const u8{
@@ -657,12 +669,16 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     var ran_completeness = false;
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
     var ran_selection = [_]?usize{null} ** selection.len;
+    var ran_selection_run = [_]bool{false} ** selection_runs.len;
     for (try commands(a, workflow), 0..) |cmd, at| {
         for (blackbox_candidate, 0..) |want, k| {
             if (std.mem.endsWith(u8, cmd, want)) ran_candidate[k] = true;
         }
         for (selection, 0..) |part, k| {
             if (ran_selection[k] == null and runs(cmd, part.cmd)) ran_selection[k] = at;
+        }
+        for (selection_runs, 0..) |want, k| {
+            if (runs(cmd, want)) ran_selection_run[k] = true;
         }
         if (std.mem.indexOf(u8, cmd, completeness) != null) ran_completeness = true;
     }
@@ -674,6 +690,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
         }
     }
     if (!ran_completeness) try add(a, &f, "the workflow does not run `{s}`", .{completeness});
+    for (selection_runs, ran_selection_run) |want, ran| {
+        if (!ran) try add(a, &f, "the workflow does not run the selection on a change it knows the answer to, `{s}`", .{want});
+    }
     for (blackbox_candidate, ran_candidate) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not check which package a black-box test runs, `{s}`", .{want});
     }
@@ -775,6 +794,11 @@ const fixture_wf =
     \\          key: buck-out-${{ runner.os }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock') }}
     \\      - name: Every target of the tree is covered
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
     \\      # //ci:mojo is not built: its packages need a mirror.
     \\      - name: The files of the change
     \\        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
@@ -1042,7 +1066,7 @@ test "a run that does not read its change, select its targets from it, or build 
     // the selection without the event (every run would be read as a pull request's, or none), from another file, or only echoed
     try expectFinding(a, r, try mutate(a, r.wf, " --event \"$GITHUB_EVENT_NAME\"", ""), select);
     try expectFinding(a, r, try mutate(a, r.wf, "@\"$RUNNER_TEMP/changed.txt\" --event", "@ci/pr_targets.args --event"), select);
-    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets"), select);
+    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP"), select);
     // the build of the whole set whatever the selection says, of another file, or one that skips a selected target that is incompatible (a change
     // that makes a target incompatible would pass, where the build of //ci:all fails)
     try expectFinding(a, r, try mutate(a, r.wf, "            @\"$RUNNER_TEMP/targets.txt\"\n", "            //ci:all\n"), build);
@@ -1124,6 +1148,30 @@ test "the completeness check must run" {
     try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:chec"), "completeness");
 }
 
+test "the selection must run on each change it knows the answer to, through the arguments the build's selection gets" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const missing = "the workflow does not run the selection on a change it knows the answer to";
+    // each run dropped, one at a time: exactly that one is found
+    for (selection_runs) |want| {
+        const wf = try mutate(a, r.wf, try std.mem.concat(a, u8, &.{ "      - run: ", want, "\n" }), "");
+        const got = try check(a, wf, r.ds, r.cb);
+        try t.expectEqual(@as(usize, 1), got.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}, `{s}`", .{ missing, want }), got.items[0]);
+    }
+    // the expectations left off: the run prints labels and checks nothing
+    try expectFinding(a, r, try mutate(a, r.wf, "--event pull_request @ci/pr_targets_engine.expect", "--event pull_request"), missing);
+    // another event: a push expecting the pull request's answer
+    try expectFinding(a, r, try mutate(a, r.wf, "@ci/pr_targets_engine.changed --event merge_group", "@ci/pr_targets_engine.changed --event pull_request"), missing);
+    // the change written out of the argument file of the build's selection
+    try expectFinding(a, r, try mutate(a, r.wf, "@ci/pr_targets.args @ci/pr_targets_shared.changed", "-- --changed rules/zig/zig.bzl"), missing);
+    // a run only echoed, or after a comment mark
+    try expectFinding(a, r, try mutate(a, r.wf, "- run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event", "- run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event"), missing);
+    try expectFinding(a, r, try mutate(a, r.wf, "- run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push", "- run: true # ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push"), missing);
+}
+
 test "the check of which package a black-box test runs must run, in both states" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
@@ -1142,7 +1190,7 @@ test "a selection or a build named only in a comment is not run" {
     const target_line = "            @\"$RUNNER_TEMP/targets.txt\"\n";
     try expectFinding(a, r, try mutate(a, r.wf, target_line, "            # @\"$RUNNER_TEMP/targets.txt\"\n"), "the workflow does not build the targets it selected");
     // the selection after a comment mark
-    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets", "run: true # ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets"), "the workflow does not select the targets it builds");
+    try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP", "run: true # ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP"), "the workflow does not select the targets it builds");
 }
 
 test "mojo may only appear with its reason" {

@@ -84,3 +84,27 @@ def pr_targets(ctx, event, changed):
         for t in q.eval("kind('{}', {})".format(NOT_BUILT, " + ".join(["(" + u + ")" for u in CONFIG.universe]))):
             not_built[str(t.label)] = True
     return pr_labels(event, r, not_built)
+
+def expect_problems(labels, expect):
+    """One line per expectation of `expect` the labels `labels` do not meet, in order; none when they meet them all.
+
+    An expectation is `has:<label>` (the label is among them), `not:<label>` (it is not) or `only:<label>` (it is the one label). The
+    public CI passes them to ci/pr_targets.bxl with `--expect` to run the selection through the script's own arguments, as the run that
+    builds does."""
+    problems = []
+    for e in expect:
+        kind, sep, label = e.partition(":")
+        if not sep or not label:
+            problems.append("expectation {!r} is not `has:`, `not:` or `only:` and a label".format(e))
+        elif kind == "has":
+            if label not in labels:
+                problems.append("{} is not selected (selected: {})".format(label, labels))
+        elif kind == "not":
+            if label in labels:
+                problems.append("{} is selected".format(label))
+        elif kind == "only":
+            if labels != [label]:
+                problems.append("selected {} (want only {})".format(labels, label))
+        else:
+            problems.append("expectation {!r} is not `has:`, `not:` or `only:` and a label".format(e))
+    return problems
