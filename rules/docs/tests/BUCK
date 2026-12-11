@@ -29,6 +29,7 @@ zig_test(
         "dist": "//rules/docs/tests/fixture:docs",
     },
     zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
 )
 
 _EXAMPLES = "rules/docs/tests/examples/"
