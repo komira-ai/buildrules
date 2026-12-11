@@ -4,7 +4,7 @@ The selector maps the files a change touches to the targets a pull request check
 It answers "the whole check set" (the aggregate) when a file cannot be mapped, and it fails, naming why, rather than answer something it cannot stand behind.
 
 The library is generic. A consumer repository keeps its own data (the check set, the aggregate, the `widen`, `inert`, `heavy` and `excluded` rows, the name of its hold marker) and a thin `affected.bxl` that passes them in as one configuration value.
-Nothing in this repository runs the selector except its own tests (`tests/`, `ci/affected.bzl`).
+In this repository the public CI's pull request check runs it: `ci/pr_targets.bxl` is the wrapper and `ci/pr_targets.bzl` the configuration (its own pattern of the wrapper, which also builds the whole set for every run but a pull request's). The tests are `tests/` and `ci/affected.bzl`.
 
     load("@buildrules//rules/affected:defs.bzl", "affected_config", "affected_impl", "held_config")
 

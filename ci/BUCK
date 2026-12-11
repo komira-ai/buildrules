@@ -720,7 +720,7 @@ group(name = "gitcrates", deps = [
 ])
 
 # The public CI workflow (.github/workflows/ci.yml, docs/contract.md section 14): the pinned actionlint accepts it, and ci/workflow_check.zig
-# checks what actionlint does not know about this repository (actions pinned by commit, read-only token, local mode, every promised target,
+# checks what actionlint does not know about this repository (actions pinned by commit, read-only token, local mode, the selection of the targets and the build of what it selects,
 # the buck2 release of tools/buck2). Each rule of the check is itself tested against faulty text.
 actionlint_check(
     name = "workflow_lint",
@@ -1411,7 +1411,7 @@ group(name = "mojo_tables", deps = [
     "//examples/mojo/ws/util/base:table",
 ])
 
-# Everything the public runner can build: the public CI builds this one target. It names what the other groups do not reach: the C/C++ rules and
+# Everything the public runner can build: the public CI builds this one target, and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
 # aws-lc, the gate and kpin tools, the Node toolchain, the type checks of the sites, the cargo units outside the matrix. ci/completeness.bxl
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [
