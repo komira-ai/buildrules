@@ -31,8 +31,9 @@ A string is a source file of a target in package `pkg` of cell `cell` when it is
 package), the way Buck2 prints a source path; its path in the repository is `pkg/relative`. A label (`:` in it), a pattern (`...`), a path of
 another package or cell, and the strings of `visibility` and `within_view` are not source files. This is the same set `buck2 uquery
 'owner(path)'` reads: every attribute of the target that holds a source path. A source path that is a directory stands for the files in it,
-as it does for `owner()`: a file of the checkout below it is owned by the target too, and the directory itself by no target (the `files`
-row of each, below).
+as it does for `owner()`: the `files` row of a file of the checkout below it lists the target too, and the directory's own row lists no
+target (below). A `files` row is written only for a path some target names, so a file below a source directory that no target names has
+no row, and reads as no owner, where `owner()` answers the directory's target.
 
 An attribute that holds no source path of the target changes nothing in the tables, whatever its name or type: a later Buck2 that adds
 one of its own (`buck.*`) or a rule attribute of any other kind leaves every byte as it was. A new rule attribute that does hold a source path

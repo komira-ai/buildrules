@@ -273,8 +273,9 @@ pub const Graph = struct {
 
 /// The owners of the named path `p` as Buck2's `owner()` answers them, sorted: a directory has none, even the targets that name it; a file has
 /// the targets that name it (`by`) and those that name a directory above it, which stands for the files in it; a path missing from the
-/// checkout has the targets that name it alone. `named` maps each named path to its targets. A named path above a file of the checkout is a
-/// directory: a file has nothing below it, and a path below a missing one is missing too.
+/// checkout has the targets that name it alone. `named` maps each named path to its targets; only a named path has a row, so a file below
+/// a source directory that no target names has none. A named path above a file of the checkout is a directory: a file has nothing below
+/// it, and a path below a missing one is missing too.
 fn pathOwners(a: Allocator, named: *const std.StringArrayHashMapUnmanaged(std.ArrayList([]const u8)), p: []const u8, by: [][]const u8, state: gt.FileState) Allocator.Error![]const []const u8 {
     switch (state) {
         .directory => return &.{},
