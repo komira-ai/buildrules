@@ -6,7 +6,7 @@
 # tests, so a test is in the closure of what it gates), when its rule only describes a configuration, or when ci/all.bzl lists it under
 # EXCLUDED with a reason. Anything else is an uncovered target: this fails and names it. It also fails when an exclusion matches nothing, or
 # when //ci:all builds a target that is excluded (the exclusion would be a lie). It also holds the known defect of ci/negative red (ci/negative.bzl).
-# It also runs the selector's cases over the real graph of its fixture (ci/affected.bzl).
+# It also runs the selector's cases over the real graph of its fixture, and over the docs_site fixtures, building the sets they select (ci/affected.bzl).
 # It also holds that every library rule has a `[graph]` sub-target made by one `graph_index` action that names its inputs by flags, and builds the comparison of
 # the BXL fallback's outputs with the sub-target's for a few libraries (ci/graph.bzl).
 # It also fails for a package that neither the scrub nor the no-shell lint (//ci:no_shell) is given, unless NO_SHELL_EXCLUDED (ci/no_shell.bzl) lists it with a reason.

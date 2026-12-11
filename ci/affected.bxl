@@ -9,7 +9,7 @@ def _impl(ctx):
     problems = affected_problems(ctx)
     if problems:
         fail("ci/affected: {} problem(s):\n  ".format(len(problems)) + "\n  ".join(problems))
-    ctx.output.print("ok: the selector's cases over {} answer as they should (owners, build files, the loaders of a .bzl, reverse dependencies, the excluded rows)".format(FIXTURE))
+    ctx.output.print("ok: the selector's cases over {} answer as they should (owners, build files, the loaders of a .bzl, reverse dependencies, the excluded rows), and over the docs_site fixtures (a change to a page selects its checks, and the set is red when a block of it fails)".format(FIXTURE))
 
 check = bxl_main(
     impl = _impl,
