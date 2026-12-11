@@ -394,6 +394,7 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
             while (true) : (n += 1) {
                 var arena = std.heap.ArenaAllocator.init(t.allocator);
                 defer arena.deinit();
+                betweenRuns();
                 var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n, .resize_fail_index = resize_fail });
                 if (cli.run(failing.allocator(), tmp.dir, argv)) |_| {
                     try t.expect(!failing.has_induced_failure);
@@ -445,4 +446,12 @@ test "two refusals whose lines are of every length print both, and each allocati
         try tmp.dir.deleteFile(b);
         try tmp.dir.deleteFile(c);
     }
+}
+
+/// The coverage runner's step between runs (rules/coverage/README.md, `saturateCounters`): the sweep above runs thousands of commands in
+/// one test, and a block whose count there lands on a multiple of 256 would wrap round to zero, a count that can hang on the order a
+/// directory is walked in. Nothing under zig's own test runner.
+fn betweenRuns() void {
+    const root = @import("root");
+    if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }
