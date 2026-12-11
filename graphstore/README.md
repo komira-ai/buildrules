@@ -105,11 +105,12 @@ coverage (`:coverage`, held to `coverage_floor.txt` by `:coverage_floor`) is mea
 | `:http_store_against_fake_front` | the HTTP store against an S3 front on loopback: signed requests, ranges, create-only puts, refusals by name |
 | `:graph_errors_propagate` | a write, allocation or store failure at each point reaches the caller as that error |
 | `:producer_is_deterministic` | the same uquery output and checkout give the same tables and manifest bytes, whatever the order of the JSON object |
-| `:deps_rdeps_owner_match_uquery` | deps, rdeps and owner read from the tables equal Buck2's answers for the pinned input, at a base and through a delta; a missing reverse edge, a swapped edge and a wrong owner are each found |
+| `:deps_rdeps_owner_match_uquery` | deps, rdeps and owner read from the tables equal Buck2's answers for the pinned input, at a base and through a delta; a missing reverse edge, a swapped edge and a wrong owner are each found; a dependent of another cell in Buck2's rdeps is not compared |
 | `:delta_layered_equals_scratch` | a base plus a delta reads as a base built from scratch at the later trunk; a delta with no change writes no table; from and to the empty graph |
 | `:removed_target_has_tombstone_and_reads_missing` | a target gone at the later trunk has tombstones in all five tables and reads as missing there, and as present at the base |
 | `:unknown_uquery_attribute_ignored` | attributes that hold no source path of the target change no byte of `targets`, `edges`, `edges_rev` and `files`, and the node rows of `attrs` hold the rule's new ones; a new one that does hold a source path adds the path |
 | `:h64_collision_fails_the_write` | two labels, or two paths, with one h64 fail with `HashCollision`, naming both |
+| `:owner_of_file_in_source_directory` | the `files` row of a named file below a target's source directory lists that target, and a directory's row lists none, as Buck2's `owner()` answers |
 | `:uquery_refusals` | uquery output the producer cannot read is refused by name, with what it refused |
 | `:graph_table_rows` | the exact bytes of each row, the refusal of an unknown version or a cut row, labels, source paths and the state of a path in the checkout |
 | `:attrs_table_rows` | the exact bytes of a node row and a package row, every tag of a value, zigzag integers; every cut, tag, flag, count, version and depth refusal by name; an allocation failure at each allocation of a decode |

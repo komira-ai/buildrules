@@ -45,9 +45,7 @@
     "buildrules//graphstore:key_order_refused",
     "buildrules//graphstore:table"
   ],
-  "graphstore/testdata": [
-    "buildrules//graphstore:key_order_refused"
-  ],
+  "graphstore/testdata": [],
   "graphstore/testkit.zig": [
     "buildrules//graphstore:key_order_refused"
   ],

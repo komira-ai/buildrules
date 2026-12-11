@@ -10,6 +10,8 @@
 //!    says the version of the command line, and hands all of it on as the artifact `beta-native`;
 //!  - no mention of a pull request in the file (the candidate is `github.sha` of the caller), and the one fixed concurrency group `beta` that never cancels (one beta at a time);
 //!  - local mode on every buck2 command of the workflow, and `--exec local` for every leg but the farm's, which takes the farm's settings and never `--exec local`;
+//!  - the graph job, which waits for the tools job, runs in every release, and runs `buildrules graph check` on the runner (its buck2 in local mode, held by
+//!    workflow_check.zig's `localMode` with the rest);
 //!  - the farm job takes the farm-connect action from the repository and commit that variables name, verifies the checkout before the action runs, and runs
 //!    nothing of the repository's before that;
 //!  - no condition on the farm's variables anywhere: the farm job has no `if:` and the tools job no notice that it was not run. With no farm configured the farm job
@@ -48,7 +50,7 @@ fn hasWord(cmd: []const u8, word: []const u8) bool {
     return false;
 }
 
-const all_jobs = [_][]const u8{ "tools", "beta", "beta_mojo", "beta_arm", "beta_macos", "host_arm", "unpack_cross", "unpack_macos", "mojo_macos", "beta_farm" };
+const all_jobs = [_][]const u8{ "tools", "beta", "graph", "beta_mojo", "beta_arm", "beta_macos", "host_arm", "unpack_cross", "unpack_macos", "mojo_macos", "beta_farm" };
 
 /// The jobs that ci.yml ran on every pull request until the owner's rule (x86_64 linux tests are the pull-request checks; every other platform is a beta stage of the release) moved them here: the job and the runner it
 /// must have. Each is held to its own text by another rule (`wc.armLeg` for host_arm, ci/unpack_macos_check.zig for unpack_cross and unpack_macos, `checkBeta` for mojo_macos), and a `run:` block is allowed in it.
@@ -225,6 +227,14 @@ pub fn checkBeta(a: std.mem.Allocator, wf: []const u8, dotslash: []const u8, dir
             if (!contains(jt, "--exec local")) try add(a, &f, "the job `{s}` does not run in local mode (`--exec local`)", .{name});
             if (contains(jt, "--exec farm") or contains(jt, "id-token")) try add(a, &f, "the job `{s}` is a runner job and uses the farm", .{name});
         }
+    }
+    // The graph job: the build graph tables of the candidate checked against buck2's answers, on the runner, in every release.
+    if (rc.jobNamed(jobs, "graph")) |j| {
+        const jt = try j.text(a);
+        if (!rc.hasNeed(j, "tools")) try add(a, &f, "the job `graph` does not wait for `tools`", .{});
+        if (j.if_expr != null) try add(a, &f, "the job `graph` has an `if:`: it runs in every release", .{});
+        if (!contains(jt, "run: tool/buildrules graph check ")) try add(a, &f, "the job `graph` does not run `tool/buildrules graph check `", .{});
+        if (contains(jt, "--exec farm") or contains(jt, "id-token")) try add(a, &f, "the job `graph` is a runner job and uses the farm", .{});
     }
     if (rc.jobNamed(jobs, "beta_mojo")) |j| {
         const jt = try j.text(a);
@@ -541,6 +551,26 @@ const fixture_wf =
     \\      - run: chmod +x tool/stage tool/buildrules tool/buck2
     \\      - name: The repository, as a user starts it, built twice
     \\        run: tool/stage beta --root "$GITHUB_WORKSPACE" --lang "$LANG_DIR" --work "$RUNNER_TEMP/beta" --origin "$ORIGIN" --commit "$COMMIT" --buck2 "$GITHUB_WORKSPACE/tool/buck2" --buildrules "$GITHUB_WORKSPACE/tool/buildrules" --exec local --summary "$GITHUB_STEP_SUMMARY"
+    \\
+    \\  graph:
+    \\    needs: [tools]
+    \\    name: graph tables answer as buck2 (ubuntu x86_64)
+    \\    runs-on: ubuntu-latest
+    \\    timeout-minutes: 60
+    \\    permissions:
+    \\      contents: read
+    \\    steps:
+    \\      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    \\        with:
+    \\          ref: ${{ github.sha }}
+    \\          persist-credentials: false
+    \\      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+    \\        with:
+    \\          name: beta-tools
+    \\          path: tool
+    \\      - run: chmod +x tool/buildrules tool/buck2
+    \\      - name: The tables of this commit answer deps, rdeps and owner as buck2 does
+    \\        run: tool/buildrules graph check --buck2 "$GITHUB_WORKSPACE/tool/buck2" --cell buildrules --buck2-config buildrules_re.mode=local --out "$RUNNER_TEMP/graph"
     \\
     \\  beta_mojo:
     \\    needs: [tools]
@@ -894,6 +924,23 @@ test "rule: the languages of the matrix are the directories of beta/, and mojo i
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta", "--exec local", "--exec farm"), "`beta` does not run in local mode");
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta", "tool/stage beta ", "tool/stage plan "), "`beta` does not run `tool/stage beta `");
     try expectFinding(a, r, try mutateIn(a, r.wf, "beta_mojo", "--exec local", "--exec local --exec farm"), "`beta_mojo` is a runner job and uses the farm");
+}
+
+test "rule: the graph job checks the tables on the runner, its buck2 in local mode, in every release" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = fx();
+    const flag = " --buck2-config buildrules_re.mode=local";
+    // the shape of the job before the flag: its buck2 loads platforms/exec with no mode and fails on a runner with no farm
+    try expectFinding(a, r, try mutateIn(a, r.wf, "graph", flag, ""), "a `buildrules graph check` runs buck2 without `--buck2-config buildrules_re.mode=local`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "graph", flag, " --buck2-config buildrules_re.mode=remote"), "something other than `local`");
+    try expectFinding(a, r, try mutate(a, r.wf, "\n  graph:\n", "\n  graph_x:\n"), "the job `graph` is missing");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "graph", "    needs: [tools]\n", ""), "the job `graph` does not wait for `tools`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "graph", "    needs: [tools]\n", "    needs: [tools]\n    if: ${{ vars.GRAPH == 'on' }}\n"), "the job `graph` has an `if:`");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "graph", "run: tool/buildrules graph check ", "run: echo "), "the job `graph` does not run `tool/buildrules graph check `");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "graph", "      contents: read\n", "      contents: read\n      id-token: write\n"), "the job `graph` is a runner job and uses the farm");
+    try expectFinding(a, r, try mutateIn(a, r.wf, "graph", "run: tool/buildrules graph check ", "run: tool/buildrules graph check --exec farm "), "the job `graph` is a runner job and uses the farm");
 }
 
 test "rule: the mojo leg runs only when the tools job says it is ready" {

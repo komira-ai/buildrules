@@ -11,6 +11,7 @@
 //!    runs in remote mode (every
 //!    `./buck2` command that loads the graph, which is every one but `kill` and `--version`, build and bxl and audit and query and test
 //!    alike, must pass `-c buildrules_re.mode=local`, because the execution platforms are analysed by all of them and fail without a mode;
+//!    a `buildrules graph check`, which runs a buck2 of its own, must pass it as `--buck2-config buildrules_re.mode=local`;
 //!    any other value of that key anywhere is refused; and buck2 is run only as the literal `./buck2`: a bare `buck2`, `/path/buck2`,
 //!    `$BUCK2`, or a shell wrapper (`bash -c`, `eval`, `env`, `sudo`, ...) around one is refused, because a command this check cannot
 //!    read as `./buck2 <subcommand> <args>` is a command whose mode it cannot check), or names a remote-execution endpoint;
@@ -218,6 +219,11 @@ fn inLocalMode(inv: []const u8) bool {
 
 const buck2 = "./buck2 ";
 
+/// The command line's `graph check` runs a buck2 of its own (`--buck2 BUCK2`), whose uquery loads the graph as a `./buck2` command does, and hands
+/// it each `--buck2-config KEY=VALUE` as `-c KEY=VALUE` (graphstore/graph_cmd.zig). It is held to local mode the same way, in its own spelling.
+const graph_check = "buildrules graph check ";
+const graph_check_local = "--buck2-config " ++ mode_key ++ "=local";
+
 /// `./buck2` subcommands that load no graph, so no execution platform is analysed and no mode is needed. Everything else is held to
 /// local mode (an allow-list of the exempt, so a subcommand this parser has not heard of, or a global flag before it, is not exempt).
 const no_graph = [_][]const u8{ "kill", "--version" };
@@ -359,8 +365,8 @@ pub fn pinnedUses(a: std.mem.Allocator, f: *Findings, workflow: []const u8, loca
     return uses;
 }
 
-/// The local-mode rules for every `./buck2` command of `workflow`: the flag on each command that loads the graph (not on an echo, a comment
-/// or another command), no other value of the key anywhere (comments included), no buck2 run any way but the literal `./buck2`, and no
+/// The local-mode rules for every `./buck2` command and every `buildrules graph check` of `workflow`: the flag on each command that loads the
+/// graph, `--buck2-config buildrules_re.mode=local` on each graph check (not on an echo, a comment or another command), no other value of the key anywhere (comments included), no buck2 run any way but the literal `./buck2`, and no
 /// remote-execution endpoint. Returns the number of `./buck2 build` commands.
 pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usize {
     var builds: usize = 0;
@@ -375,13 +381,22 @@ pub fn localMode(a: std.mem.Allocator, f: *Findings, workflow: []const u8) !usiz
             const end = std.mem.indexOfPos(u8, cmd, start, buck2) orelse cmd.len;
             const inv = untilSeparator(cmd[start..end]);
             from = start;
+            // `graph check --buck2 ./buck2`: the buck2 a graph check runs, held by the loop below, not a command of its own
+            if (std.mem.endsWith(u8, cmd[0..i], "--buck2 ")) continue;
             if (!loadsGraph(inv)) continue;
             if (std.mem.startsWith(u8, inv, "build ")) builds += 1;
             mode_on_graph += std.mem.count(u8, inv, mode_key);
             if (!inLocalMode(inv)) try add(a, f, "a `./buck2` command that loads the graph does not pass `-c buildrules_re.mode=local`: {s}", .{cmd});
         }
+        from = 0;
+        while (std.mem.indexOfPos(u8, cmd, from, graph_check)) |i| {
+            const inv = untilSeparator(cmd[i..]);
+            from = i + graph_check.len;
+            mode_on_graph += std.mem.count(u8, inv, mode_key);
+            if (!hasArgs(inv, graph_check_local)) try add(a, f, "a `buildrules graph check` runs buck2 without `{s}`: {s}", .{ graph_check_local, cmd });
+        }
     }
-    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph", .{mode_key});
+    if (mode_uses != mode_on_graph) try add(a, f, "`{s}` appears outside a `./buck2` command that loads the graph or a `buildrules graph check`", .{mode_key});
     var mit = std.mem.splitScalar(u8, workflow, '\n');
     while (mit.next()) |line| {
         var from: usize = 0;
@@ -1138,6 +1153,43 @@ test "every buck2 command that loads the graph must run in local mode" {
     // another value is refused on any of them
     try expectFinding(a, r, try mutate(a, r.wf, "bxl -c buildrules_re.mode=local", "bxl -c buildrules_re.mode=remote"), "something other than `local`");
     try expectFinding(a, r, try mutate(a, r.wf, "bxl -c buildrules_re.mode=local", "bxl -c buildrules_re.mode=remote"), need);
+}
+
+test "a buildrules graph check runs its buck2 in local mode, passed as --buck2-config" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const need = "a `buildrules graph check` runs buck2 without `--buck2-config buildrules_re.mode=local`";
+    const with = struct {
+        const step = "      - run: tool/buildrules graph check --buck2 \"$GITHUB_WORKSPACE/tool/buck2\" --cell buildrules{s} --out \"$RUNNER_TEMP/graph\"\n";
+        fn wf(al: std.mem.Allocator, base: []const u8, flags: []const u8) ![]u8 {
+            return std.mem.concat(al, u8, &.{ base, try std.fmt.allocPrint(al, step, .{flags}) });
+        }
+    };
+    // with the flag it is green: the key is counted as on a command that loads the graph, not outside one
+    const ok = try check(a, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=local"), r.ds, r.cb);
+    for (ok.items) |m| std.debug.print("finding: {s}\n", .{m});
+    try t.expectEqual(@as(usize, 0), ok.items.len);
+    // the shape of the release's beta job before the flag: no mode at all (its buck2 failed to load platforms/exec)
+    try expectFinding(a, r, try with.wf(a, r.wf, ""), need);
+    // another config does not stand for the mode, nor does buck2's own spelling, nor a value glued to another word
+    try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.linux_arm64_enabled=true"), need);
+    try expectFinding(a, r, try with.wf(a, r.wf, " -c buildrules_re.mode=local"), need);
+    try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=localx"), need);
+    // another value is refused
+    try expectFinding(a, r, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=remote"), "something other than `local`");
+    // the flag after a separator belongs to the next command, not to the graph check
+    try expectFinding(a, r, try with.wf(a, r.wf, " && echo --buck2-config buildrules_re.mode=local"), need);
+    // nor does a graph check's flag cover a `./buck2` command beside it
+    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: tool/buildrules graph check --buck2 b2 --buck2-config buildrules_re.mode=local --out o && ./buck2 uquery //...\n" }), "does not pass `-c buildrules_re.mode=local`");
+    // the buck2 a graph check is given as `./buck2` is its own, not a command that needs `-c`; its mode is counted once
+    const lit = try check(a, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --buck2-config buildrules_re.mode=local --out o\n" }), r.ds, r.cb);
+    for (lit.items) |m| std.debug.print("finding: {s}\n", .{m});
+    try t.expectEqual(@as(usize, 0), lit.items.len);
+    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --out o\n" }), need);
+    // two graph checks in one command are each held to it
+    try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: tool/buildrules graph check --buck2-config buildrules_re.mode=local --out o && tool/buildrules graph check --out p\n" }), need);
 }
 
 test "the completeness check must run" {

@@ -10,6 +10,7 @@
 //! | `flood ...` | prints `x` without end |
 //! | `hang FD ...` | writes `started` and a newline to the file descriptor FD, then sleeps without end (SIGTERM ends it) |
 //! | `shut FD ...` | closes its stdout, then does what `hang FD` does |
+//! | `fill FD ...` | reads nothing of its stdin and waits until the pipe is full (the bytes in it reach the pipe's size), then does what `hang FD` does |
 //! | `stubborn FD ...` | the same, but SIGTERM does not end it: each one writes `TERM` and a newline to FD |
 //! | `leave FD ...` | starts a `hang FD` of its own that keeps its stdout, prints `{}` and exits 0 |
 //! | `signal ...` | ends itself with SIGKILL |
@@ -47,6 +48,19 @@ fn onTerm(_: i32) callconv(.c) void {
 
 fn started(to: posix.fd_t) void {
     _ = posix.write(to, "started\n") catch {};
+}
+
+/// Waits, reading nothing, until the pipe `pipe` holds as many bytes as it can (Linux: `F_GETPIPE_SZ`, `FIONREAD`).
+fn waitFull(pipe: posix.fd_t) !void {
+    const linux = std.os.linux;
+    const get_pipe_size = 1032; // F_GETPIPE_SZ
+    const size = try posix.fcntl(pipe, get_pipe_size, 0);
+    while (true) {
+        var held: c_int = 0;
+        if (linux.E.init(linux.ioctl(pipe, linux.T.FIONREAD, @intFromPtr(&held))) != .SUCCESS) return error.Unexpected;
+        if (held >= size) return;
+        std.Thread.sleep(std.time.ns_per_ms);
+    }
 }
 
 fn sleepForever() noreturn {
@@ -90,6 +104,11 @@ pub fn main() u8 {
     }
     if (std.mem.eql(u8, mode, "shut")) {
         posix.close(posix.STDOUT_FILENO);
+        started(to);
+        sleepForever();
+    }
+    if (std.mem.eql(u8, mode, "fill")) {
+        waitFull(posix.STDIN_FILENO) catch return 101;
         started(to);
         sleepForever();
     }

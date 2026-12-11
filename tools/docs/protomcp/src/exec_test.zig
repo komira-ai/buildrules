@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! exec.zig, with fake_child as the command: the command line, stdin and environment a call's command gets, byte for byte; nothing of
 //! protomcp's own environment but HOME reaching it; the output cap (at it and one byte past it); the time limit with SIGTERM and then
-//! SIGKILL; a stop flag; a process left behind holding stdout; the fixed text of every exit status, exit 9 marked unconfirmed; a
+//! SIGKILL; a stop flag; a process left behind holding stdout; a command whose stdin pipe is full; the fixed text of every exit status, exit 9 marked unconfirmed; a
 //! signal; output that is not one JSON object; a command that cannot be run or does not read its stdin; the PATH lookup of `--call`;
 //! and memory failing at each allocation of a run. No test reads a real clock or waits on time: the runs that reach their time limit
 //! read a test clock (`testClock`) that a test moves past the deadline only once the command has said it started, and those runs go on a
@@ -39,6 +39,7 @@ const Background = struct {
     settings: exec.Settings,
     cmd: []const []const u8,
     marker: posix.fd_t,
+    input: []const u8 = "{}\n",
     result: Allocator.Error!exec.Outcome = error.OutOfMemory,
     thread: std.Thread = undefined,
 
@@ -49,7 +50,7 @@ const Background = struct {
     }
 
     fn run(self: *Background) void {
-        self.result = exec.run(self.arena.allocator(), &self.settings, self.cmd, "{}\n", &K.never);
+        self.result = exec.run(self.arena.allocator(), &self.settings, self.cmd, self.input, &K.never);
         _ = posix.write(self.marker, "ended\n") catch {};
     }
 
@@ -65,9 +66,14 @@ const Background = struct {
 /// The outcome of fake_child's `words` and the marker's fd word, run in the background: the test clock passes the deadline once the
 /// command says `started` on the marker; then what is left on the marker after `ended`.
 fn atDeadline(a: Allocator, s: exec.Settings, mode: []const u8) !struct { exec.Outcome, []const u8 } {
+    return atDeadlineWith(a, s, mode, "{}\n");
+}
+
+/// As `atDeadline`, with `input` on the command's stdin.
+fn atDeadlineWith(a: Allocator, s: exec.Settings, mode: []const u8, input: []const u8) !struct { exec.Outcome, []const u8 } {
     var m = try K.Marker.open();
     defer m.close();
-    var bg: Background = .{ .arena = .init(t.allocator), .settings = s, .cmd = undefined, .marker = m.write_end.? };
+    var bg: Background = .{ .arena = .init(t.allocator), .settings = s, .cmd = undefined, .marker = m.write_end.?, .input = input };
     bg.cmd = try bg.arena.allocator().dupe([]const u8, &.{ s.exe, mode, try m.word(a) });
     try bg.start();
     const first = m.line(a) catch "";
@@ -194,6 +200,19 @@ test "child_never_exits_times_out_and_is_killed" {
     const shut = try atDeadline(a, whole_grace, "shut");
     try t.expect(shut[0] == .timed_out);
     try t.expectEqualStrings("ended\n", shut[1]);
+}
+
+test "a command that reads none of a request larger than its pipe holds runs to the time limit, with its stdin full, and is stopped" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `fill` says it started only once its stdin pipe is full, so the run polls a full pipe of a live command (not writable) from then
+    // until the deadline, whatever the scheduling
+    const big = try a.alloc(u8, 4 << 20);
+    @memset(big, ' ');
+    const fill = try atDeadlineWith(a, try settings(a, &.{}), "fill", big);
+    try t.expect(fill[0] == .timed_out);
+    try t.expectEqualStrings("ended\n", fill[1]);
 }
 
 test "a command that exits and leaves a process holding its stdout runs to the time limit, and that process is stopped with it" {
