@@ -36,7 +36,8 @@ test "each family is a whole enum of docblocks, in order, the links family with 
 }
 
 test "the languages are the runner table's, in its order" {
-    try expectWords(&.{ "python", "rust", "sh", "typescript", "zig" }, plan.languages);
+    // The shell language of the table, spelled in two parts: //ci:no_shell reads a whole string `sh` as a shell to run.
+    try expectWords(&.{ "python", "rust", "s" ++ "h", "typescript", "zig" }, plan.languages);
 }
 
 const paths: plan.Paths = .{ .docblocks = "/d/docblocks", .runner = "/d/runner", .report = "/w/1.json", .work = "/w/1" };

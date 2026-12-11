@@ -220,18 +220,18 @@ test "every_language_row_has_pass_syntax_run_fixtures" {
     real.fixtures = try fixtures(a);
     real.languages = plan.languages;
     try t.expectEqualStrings("", try tr.faults(real));
-    // A tree whose sh lacks the expect.txt of run_error, with no zig at all, and with a language the table does not have.
+    // A tree whose python lacks the expect.txt of run_error, with no zig at all, and with a language the table does not have.
     for ([_][]const u8{ "pass", "syntax_error" }) |case| {
-        for (plan.case_files) |file| try tr.write(try std.fs.path.join(a, &.{ "langs/sh", case, file }), "x\n");
+        for (plan.case_files) |file| try tr.write(try std.fs.path.join(a, &.{ "langs/python", case, file }), "x\n");
     }
-    try tr.write("langs/sh/run_error/page.md", "x\n");
+    try tr.write("langs/python/run_error/page.md", "x\n");
     try tr.write("langs/cobol/pass/page.md", "x\n");
     try tr.write("langs/docs.toml", "x\n");
     var lacking = try tr.input(&.{});
-    lacking.languages = &.{ "sh", "zig" };
+    lacking.languages = &.{ "python", "zig" };
     const want =
         \\langs/cobol: no language of the runner table
-        \\language sh: no run_error fixture: langs/sh/run_error/expect.txt is not there
+        \\language python: no run_error fixture: langs/python/run_error/expect.txt is not there
         \\language zig: no pass fixture: langs/zig/pass/expect.txt is not there
         \\language zig: no pass fixture: langs/zig/pass/page.md is not there
         \\language zig: no run_error fixture: langs/zig/run_error/expect.txt is not there
@@ -303,10 +303,10 @@ test "check fails cleanly on every allocation that fails" {
     var tr = try Tree.init(a);
     defer tr.tmp.cleanup();
     try tr.copy("manifest/refused/binding-unused");
-    try tr.write("langs/sh/pass/page.md", "x\n");
+    try tr.write("langs/python/pass/page.md", "x\n");
     const families = [_]plan.Family{family("manifest", "manifest/refused", .manifest, .code, &.{ "binding-unused", "page-gone" })};
     var in = try tr.input(&families);
-    in.languages = &.{"sh"};
+    in.languages = &.{"python"};
     in.tools = &.{.{ .name = "docblocks", .program = try env(a, "DOCBLOCKS") }};
     in.readme = no_tools ++ "| docblocks | Now. | `tools/docs/docblocks/` |\n";
     var n: usize = 0;
@@ -316,7 +316,7 @@ test "check fails cleanly on every allocation that fails" {
         in.work = try tr.work();
         var failing = std.testing.FailingAllocator.init(each.allocator(), .{ .fail_index = n });
         if (gate.check(failing.allocator(), in)) |faults| {
-            // The code no fixture names, and the five files sh lacks.
+            // The code no fixture names, and the five files python lacks.
             try t.expectEqual(@as(usize, 6), faults.len);
             break;
         } else |e| try t.expectEqual(error.OutOfMemory, e);
