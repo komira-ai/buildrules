@@ -83,14 +83,14 @@ fn siteOf(a: Allocator, root: std.fs.Dir, name: []const u8, expect: Expect) ![]c
 fn withTarballs(a: Allocator, files: []const cd.File, trees: []const cd.File) ![]const cd.File {
     var out: std.ArrayList(cd.File) = .empty;
     try out.appendSlice(a, files);
-    var names: std.ArrayList([]const u8) = .empty;
+    var skill_names: std.ArrayList([]const u8) = .empty;
     for (trees) |f| {
         if (!std.mem.startsWith(u8, f.path, "skills/")) continue;
         const rest = f.path["skills/".len..];
         const slash = std.mem.indexOfScalar(u8, rest, '/') orelse continue;
-        if (!contains(names.items, rest[0..slash])) try names.append(a, rest[0..slash]);
+        if (!contains(skill_names.items, rest[0..slash])) try skill_names.append(a, rest[0..slash]);
     }
-    for (names.items) |name| {
+    for (skill_names.items) |name| {
         try out.append(a, .{ .path = try std.fmt.allocPrint(a, "skills/{s}.tar.gz", .{name}), .bytes = try tgz.ofDist(a, name, trees) });
     }
     return out.items;
