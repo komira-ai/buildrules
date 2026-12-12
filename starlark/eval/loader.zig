@@ -72,10 +72,13 @@ pub const Path = struct {
     }
 };
 
-/// A file the host read: its text, and the names it predeclares when they are not those of its type (null: its type's).
+/// A file the host read: its text, the names it predeclares when they are not those of its type (null: its type's), and its place when
+/// the host names it otherwise than the module string did (null: the place the string resolved to). A host whose cells have aliases gives
+/// the file's place in its cell, so that `@alias//x.bzl` and `@cell//x.bzl` are one module, evaluated once.
 pub const File = struct {
     text: []const u8,
     predeclared: ?Predeclared = null,
+    at: ?Path = null,
 };
 
 /// The host's files: the file at `path`, or null when there is none. What it returns lives as long as the session (it allocates from

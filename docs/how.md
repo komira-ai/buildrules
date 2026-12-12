@@ -28,7 +28,7 @@ The install script picks the program for your machine, checks its sha256 against
 `SHA256SUMS`, and installs it as `~/.buildrules/bin/buildrules`. It needs `curl`, `tar` and `awk`, edits
 no startup file, needs no root, and installs nothing if a check fails:
 
-```sh
+```sh no_run
 curl -fsSL https://buildrules.dev/install.sh | sh
 ```
 
@@ -47,7 +47,7 @@ for the two Linux ones, and a source archive (the Homebrew formula and the apt r
 tarball of your platform (`linux-x86_64`, `linux-aarch64`, or `macos-arm64`), check it,
 and put `buildrules` on your `PATH`:
 
-```sh
+```sh no_run
 v=0.0.1     # the release you chose
 t=linux-x86_64     # your platform
 curl -fsSLO "https://github.com/komira-ai/buildrules/releases/download/v$v/buildrules-cli-$v-$t.tar.gz"
@@ -68,7 +68,7 @@ files of the release, checked like the tarballs. The tap and the apt repository 
 their owner has made the settings (RELEASING.md, "The Homebrew tap" and "The apt repository"); until then
 there is no formula to install and no repository to add. After setup:
 
-```sh
+```sh no_run
 brew install OWNER/tap/buildrules
 sudo apt install buildrules     # after adding the repository and its key, RELEASING.md
 ```
@@ -78,7 +78,7 @@ before then, `sudo apt install "./buildrules_${v}_amd64.deb"` (`arm64` on an Arm
 
 Or build the command line from source with Buck2. Check the source archive:
 
-```sh
+```sh no_run
 v=0.0.1     # the release you chose
 curl -fsSLO "https://github.com/komira-ai/buildrules/releases/download/v$v/buildrules-$v.tar.gz"
 curl -fsSLO "https://github.com/komira-ai/buildrules/releases/download/v$v/SHA256SUMS"
@@ -93,7 +93,7 @@ the archive was built by that workflow from a commit of `main`. `gh` is only nee
 
 Build the program. With no farm, use local mode (section 1.4):
 
-```sh
+```sh no_run
 buck2 build -c buildrules_re.mode=local //cli:buildrules --show-output
 ```
 
@@ -109,11 +109,11 @@ released tarballs are stamped with the release number.)
 Run `init` once, in the repository root. It adds buildrules as a Buck2 cell pinned to one commit.
 Get the commit of the release tag:
 
-```sh
+```sh no_run
 git ls-remote https://github.com/komira-ai/buildrules 'refs/tags/v0.0.1^{}'
 ```
 
-```sh
+```text
 buildrules init . --git https://github.com/komira-ai/buildrules --commit <the 40-hex commit above>
 ```
 
@@ -145,13 +145,13 @@ Buck2 needs somewhere to run actions. buildrules has two modes, chosen by `[buil
 **Local mode** runs every action on the machine that runs Buck2, with the same pinned toolchains. Use it
 on a CI runner or without a farm. Either pass the option on every command,
 
-```sh
+```sh no_run
 buck2 build -c buildrules_re.mode=local //crates/hello:test
 ```
 
 or write it once in the gitignored `.buckconfig.local`:
 
-```ini
+```text
 [buildrules_re]
   mode = local
 ```
@@ -162,11 +162,11 @@ that has a farm does not run locally.
 **Remote mode** (the default) runs every action on a farm. Copy the template and fill it in. The copy is
 gitignored; never commit it.
 
-```sh
+```sh no_run
 cp .buckconfig.local.example .buckconfig.local
 ```
 
-```ini
+```text
 [buck2_re_client]
   engine_address = <execution endpoint>
   action_cache_address = <action cache endpoint>
@@ -187,7 +187,7 @@ fallback. Local mode exists; the comment is out of date.)
 
 ### 1.5 Your first build
 
-```sh
+```sh no_run
 buildrules cargo new crates/hello      # a package, adopted: BUCK file, metadata, workspace member
 buildrules sync                        # Cargo's files -> the generated table; commit the output
 buck2 build //crates/hello:test //crates/hello:debug
@@ -250,7 +250,7 @@ Generated files say "Do not edit" in their first line, and editing one is detect
 
 `init` writes, with `CELL` the value of `--cell`:
 
-```ini
+```text
 [cells]
   CELL = .
   prelude = prelude
@@ -377,7 +377,7 @@ refused too.
 
 npm ignores the key.
 
-```json
+```text
 "buildrules": {
   "steps":   { "typecheck": "tsc-check" },
   "actions": { "ci": ["typecheck", "test", "build"] },
@@ -412,7 +412,7 @@ verified byte-identical, and which pins have none.
 `buildrules//platforms:linux_x86_64` is the default target platform and passes no CPU flag. For a CPU
 level, build with a platform of that level:
 
-```sh
+```sh no_run
 buck2 build --target-platforms buildrules//platforms:linux_x86_64_v3 //examples/isa:audit //examples/isa:isa_lib_test
 ```
 
@@ -443,7 +443,7 @@ Replace `<origin>` and `<commit>` as in section 1.3.
 
 ### 3.1 Rust
 
-```sh
+```text
 buildrules init . --git <origin> --commit <commit>
 buildrules cargo new crates/hello
 buildrules sync
@@ -459,7 +459,7 @@ the member's or the workspace's `rustfmt.toml`), `:flycheck` (the lint as diagno
 
 A member's BUCK file:
 
-```python
+```text
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
@@ -475,14 +475,14 @@ alternate-registry dependencies, git dependencies not pinned by commit or not on
 
 The one command, run where the farm builds (nothing runs cargo on your machine):
 
-```sh
+```sh no_run
 buck2 build //:sync --out .
 ```
 
 It writes into the repository every file the sync changed (`Cargo.lock` too, if cargo had to change it); commit them. `buck2 build
 //:sync_check` is red until the committed files are what a sync writes. The targets are a `cargo_sync` call in the root `BUCK`, once:
 
-```python
+```text
 load("@buildrules//rules/rust:sync.bzl", "cargo_sync")
 
 [
@@ -510,7 +510,7 @@ build's output, to be deleted by hand: `--out` only adds and replaces.
 Every workspace root also has `:sync_patch` (`cargo_workspace` declares it; nothing to add): the same sync on the farm, whose output says
 what the sync changed instead of being it.
 
-```sh
+```sh no_run
 buck2 build //:sync_patch --out DIR
 ```
 
@@ -524,7 +524,7 @@ A repository whose farm lane runs on GitHub Actions offers that patch when the f
 changed a Cargo.toml or Cargo.lock gets its regenerated tables without anyone running `buildrules sync`. Three steps after the build, in
 the same job (they use its connection to the farm), where `"$RUNNER_TEMP/bin/buck2"` is the job's buck2:
 
-```yaml
+```text
       - name: Regenerate the generated files on the farm (when the build failed)
         id: sync_patch
         if: failure()
@@ -544,7 +544,7 @@ the same job (they use its connection to the farm), where `"$RUNNER_TEMP/bin/buc
 The job stays red. Its summary gives the verdict and, for a stale table, the two commands that take the patch, run at the root of a
 checkout of the pull request's head; then commit the result and push:
 
-```sh
+```text
 gh run download <run> -R <owner>/<repo> -n sync-patch -D ../sync-patch-<run>
 git apply ../sync-patch-<run>/sync.patch
 ```
@@ -562,7 +562,7 @@ sync` runs.
 
 #### rust-analyzer
 
-```sh
+```sh no_run
 buildrules rust-project develop
 ```
 
@@ -576,7 +576,7 @@ changes or `buck2 clean`. The command and the file: `docs/contract.md`, sections
 
 ### 3.2 Node.js
 
-```sh
+```text
 buildrules init . --git <origin> --commit <commit>
 buildrules npm sync web
 buildrules npm check web
@@ -598,7 +598,7 @@ buck2 build //web:ci //web:dist
 `web/package-lock.json` is npm's own (lockfile version 3). `npm sync` writes `buildrules.lock.bzl` and
 `buildrules.bzl` beside it and, if absent, a BUCK file:
 
-```python
+```text
 load(":buildrules.bzl", "npm_package")
 
 npm_package(path = ".")
@@ -617,7 +617,7 @@ Other `npm_package` arguments: `node` (a `node_dist` of your own), `step_data`, 
 
 No `sync` step. Write the rules by hand:
 
-```python
+```text
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 
 zig_test(
@@ -634,7 +634,7 @@ zig_exe(
 )
 ```
 
-```sh
+```sh no_run
 buck2 build //:hello
 ```
 
@@ -647,7 +647,7 @@ The executable is not built unless its unit tests pass. The rules use Zig 0.12.0
 
 Add the C/C++ toolchain to `toolchains/BUCK` (`init` writes only Rust):
 
-```python
+```text
 load("@buildrules//rules/cxx:toolchain.bzl", "cxx_toolchains")
 load("@buildrules//rules/rust:toolchain.bzl", "rust_toolchains")
 load(":rust_pins.bzl", "EXTRA_RUST_VERSIONS")
@@ -659,7 +659,7 @@ cxx_toolchains()
 
 Then use the prelude's rules with no load:
 
-```python
+```text
 cxx_binary(
     name = "hello_c",
     srcs = ["hello.c"],
@@ -667,7 +667,7 @@ cxx_binary(
 )
 ```
 
-```sh
+```sh no_run
 buck2 build //:hello_c
 ```
 
@@ -681,7 +681,7 @@ CPU level pass `cxx_toolchains(target_cpu = zig_cpu())` with `zig_cpu` from `@bu
 
 A Mojo package is a mopm project. Layout (from the `beta/mojo` repository):
 
-```
+```text
 mopm-toolchain.toml
 toolchains/BUCK            rust, cxx, mopm and mojo toolchains (see below)
 hello/mopm.toml            [package] name, version, mojo; [targets] lib, tests
@@ -691,7 +691,7 @@ hello/src/hello/__init__.mojo
 hello/tests/test_hello.mojo
 ```
 
-```python
+```text
 load(":buildrules.mojo.bzl", "mojo_package")
 
 mojo_package(path = ".")
@@ -699,7 +699,7 @@ mojo_package(path = ".")
 
 `toolchains/BUCK`:
 
-```python
+```text
 load("@buildrules//rules:isa.bzl", "zig_cpu")
 load("@buildrules//rules/cxx:toolchain.bzl", "cxx_toolchains")
 load("@buildrules//rules/mojo:toolchain.bzl", "mojo_toolchains")
@@ -715,7 +715,7 @@ mopm_toolchains(extra = EXTRA_MOPM_VERSIONS)
 mojo_toolchains(MOJO_TOOLCHAINS)
 ```
 
-```sh
+```sh no_run
 mopm lock                         # mopm's own: mopm.toml -> mopm.lock (needs the package registry)
 buildrules mojo sync              # mopm's unit graph -> buildrules.mojo.lock.bzl
 buck2 build //hello:ci //hello:coverage
@@ -736,7 +736,7 @@ shows which it is. Against a stand-in, point the download at a copy of its tarba
 `buildrules.url_map`; with either, you can pin a different mopm version you supply yourself in
 `buildrules-pins.toml`:
 
-```toml
+```text
 [mopm."0.0.2"]   # a version buildrules does not pin; one it pins (0.0.48 today) is refused here
 url = "<release url>"
 sha256 = "<64 hex>"
@@ -749,7 +749,7 @@ Mojo builds with the one Mojo version that mopm pins. One Mojo version per repos
 
 `beta/mixed` is a Rust package, a C program, a Zig program and a Node package in one repository:
 
-```sh
+```text
 buildrules init . --git <origin> --commit <commit>
 buildrules cargo new crates/hello
 buildrules sync
@@ -766,7 +766,7 @@ covers each npm package.
 
 `examples/isa` builds Rust and C at an instruction-set level and reads the machine code:
 
-```sh
+```sh no_run
 buck2 build --target-platforms buildrules//platforms:linux_x86_64_v3 \
     //examples/isa:audit //examples/isa:audit_c //examples/isa:isa_lib_test
 ```
@@ -778,7 +778,7 @@ below. The test runs on a worker that reports `ISA=x86-64-v3`.
 
 For a crate described without Cargo, `rust_library`, `rust_binary`, `rust_test` and `run_check`:
 
-```python
+```text
 load("@buildrules//rules/rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@buildrules//rules/core:run_check.bzl", "run_check")
 

@@ -256,7 +256,9 @@ a wildcard build of a package whose site declares no server is red: build the ta
   file is loaded: it runs through a runner.
 - `examples`: the `doc_examples` targets, and `example_roots` the directories of `[examples] roots`, relative to the package.
 - `pages`: the Markdown files on disk, every `.md` file of the package by default (a glob does not go into a package below). A package
-  that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`.
+  that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`. Each check is given each page
+  and `docs.toml` by its repository path, the path docs.toml names it with, also for a file of the root package (Buck2 writes `README.md`
+  there as `./README.md`); this repository's own site, `//:docs` (docs/docs.toml), has README.md as a page.
 - `skill`: True exactly when `docs.toml` has `[skill]`: the call makes `:docs_skill` and gives its bundle to the render, which refuses a
   `[skill]` without one and one without `[skill]` (exit 2). A skill that includes `cli` or `api` is not assembled by the call yet:
   `assemble` stops, exit 2, without `--cli` or `--api`.
@@ -300,7 +302,7 @@ the skill, one of blocks that run, one of them calling the bound tool `example-c
 `doc_examples` target. `//rules/docs/tests/fixture:docs_check`
 builds green (built by `//ci:all`). `tests/fixture_faulty` holds the same with one defect each; each red target is left out of `//ci:all`
 and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires its code in the failure, and requires its control in
-`tests/fixture` to build (ci/negative.bzl, `FAULTY`):
+`tests/fixture` (for `wrong_flag`, in this repository's own site) to build (ci/negative.bzl, `FAULTY`):
 
 | target | the defect | red with | control |
 |---|---|---|---|
@@ -310,8 +312,10 @@ and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires i
 | `unbound_runner_manifest` | the runner of `sql` names no `[[binding]]` | `runner-unbound` | `docs_manifest` |
 | `unused_binding_manifest` | the call binds a tool no `[[binding]]` declares | `binding-unused` | `docs_manifest` |
 | `missing_binding_manifest` | a `[[binding]]` the call does not bind | `binding-missing` | `docs_manifest` |
+| `wrong_flag_blocks_wrong_flag_index` | README.md's block that runs `buildrules check --help`, the flag misspelt `--hlep` (the tool `buildrules` is `//cli:buildrules`) | `exit 2, expected 0` | `//:docs_blocks_README`, the same block in this repository's README.md |
 | `failing_block` (row failing_block_means_no_dist) | the site of `failing_block`: its block check is red, so render does not run | `output differs` | `docs` |
 | `dead_link` (row failing_link_means_no_dist) | the site of `dead_link`: its links check is red, so render does not run | `link-dead` | `docs` |
+| `wrong_flag` | the site of `wrong_flag`: its block check is red, so render does not run | `exit 2, expected 0` | `//:docs`, this repository's site |
 
 `tests/fixture`'s own `:docs_mcp` is red with `mcp-off` (the FAULTY row docs_mcp_with_mcp_false_fails_mcp_off): its `docs.toml` declares no
 `[api.mcp]`. It is left out of `//ci:all` and held the same way, its control the fixture's site, `:docs`; the case of a `docs.toml` that

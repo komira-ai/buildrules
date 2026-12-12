@@ -272,6 +272,11 @@ pub const HostKind = struct {
     add: ?*const fn (ev: *Eval, lhs: Value, rhs: Value) Error!?Value = null,
     /// Freezes the values a value of this kind holds (`freeze` of each); null for a kind that holds none.
     freeze: ?*const fn (ptr: *const anyopaque) void = null,
+    /// Calls the value, as a builtin is called (call.zig, `callValue`); null: the value is not callable.
+    call: ?*const fn (ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value = null,
+    /// Told the name of each global the value is assigned to, at the time of the assignment (record.zig, `exportAs`; upstream's
+    /// `export_as`, which Buck2's `rule()` names a rule by); null: the value takes no name.
+    export_as: ?*const fn (ptr: *const anyopaque, name: []const u8) void = null,
 };
 
 /// A record type: the fields of its records, in the order `record(...)` named them, each with its type and its default.
