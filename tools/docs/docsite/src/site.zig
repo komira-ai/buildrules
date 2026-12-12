@@ -23,6 +23,9 @@
 //! The raw twins, llms.txt, llms-full.txt, sitemap.xml and robots.txt name the site by `domain`, `https://<domain>/`: a docs.toml without
 //! one is refused, `domain-missing`.
 //!
+//! The skill of `[skill]`, when docs.toml has one, is its `name` and its `use_when`: dist.zig publishes the bundle `skillbundle assemble`
+//! wrote for it under `skills/<name>/` and lists it in llms.txt by them.
+//!
 //! `mcpOn` reads the same docs.toml for one thing: whether it declares the MCP server of the site, `[api.mcp]`. One that does not is
 //! `mcp-off`. `mcpFlags` reads it for what the server is made from: the flags of `protodoc catalog` (the descriptor set, the server's
 //! name, the instructions page and the methods left out), as the text of a flags file with one `--name=value` a line.
@@ -37,6 +40,9 @@ const Allocator = std.mem.Allocator;
 /// `optional`.
 pub const Section = struct { name: []const u8, pages: []const usize, note: ?[]const u8 = null, optional: bool = false };
 
+/// The skill of a site (`[skill]` of docs.toml): its name and when to use it, which llms.txt lists it by.
+pub const Skill = struct { name: []const u8, use_when: []const u8 };
+
 pub const Site = struct {
     /// `name` of docs.toml.
     name: []const u8,
@@ -49,6 +55,8 @@ pub const Site = struct {
     /// The pages, home first (see the file comment), and the example roots.
     links: links.Site,
     sections: []const Section,
+    /// `[skill]` of docs.toml, when it has one.
+    skill: ?Skill = null,
 };
 
 /// What `load` makes of a docs.toml.
@@ -207,6 +215,8 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
         .lang = root.get("lang").?.string,
         .links = .{ .pages = pages.items, .examples = examples },
         .sections = sections.items,
+        // The schema refuses a `[skill]` without `name` or `use_when` (skill-name-bad, skill-use-when-bad), so a decoded one has both.
+        .skill = if (m.skill) |k| .{ .name = k.name.?.text, .use_when = k.use_when.?.text } else null,
     } };
 }
 

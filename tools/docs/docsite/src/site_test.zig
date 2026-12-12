@@ -1,7 +1,8 @@
 //! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, a page at the URL of a
 //! file dist writes, the summary, domain, note and optional of a section, pages excluded, a docs.toml with no domain or an excluded home
-//! page, a docs.toml that is not TOML or that its schema refuses, whether docs.toml declares the MCP server (mcpOn), the flags file of
-//! the MCP server (mcpFlags: its lines and their order, its refusals, a value with a newline), and every allocation failing.
+//! page, a docs.toml that is not TOML or that its schema refuses, the skill of `[skill]` and none without it, whether docs.toml declares
+//! the MCP server (mcpOn), the flags file of the MCP server (mcpFlags: its lines and their order, its refusals, a value with a newline),
+//! and every allocation failing.
 
 const std = @import("std");
 const site = @import("site.zig");
@@ -203,6 +204,16 @@ test "mcpOn: [api.mcp] is on; no [api], [api] without mcp, and skill.mcp alone a
     try t.expectEqualStrings("docs.toml:2: not TOML: expected `=` after a key", (try site.mcpOn(a, "docs.toml", "schema = 1\nname\n")).unusable);
     try t.expectEqualStrings("docs.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)", (try site.mcpOn(a, "docs.toml", head ++
         "[pages]\nroots = [\"d\"]\n[api.mcp]\n")).unusable);
+}
+
+test "the skill is the name and use_when of [skill]; a docs.toml without [skill] has none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const base = head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n";
+    const k = (try load(&arena, base ++ "[skill]\nname = \"demo-skill\"\nuse_when = \"Use it when the demo is asked for.\"\ntext = \"d/s.md\"\n")).site.skill.?;
+    try t.expectEqualStrings("demo-skill", k.name);
+    try t.expectEqualStrings("Use it when the demo is asked for.", k.use_when);
+    try t.expect((try load(&arena, base)).site.skill == null);
 }
 
 const mcp_base = head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n";

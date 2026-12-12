@@ -78,7 +78,9 @@ test "optional_sections_merge" {
     try t.expect(std.mem.endsWith(u8, try llms.index(arena.allocator(), in), "c](https://docs.example.org/docs/a%20b.md): Two lines, collapsed.\n"));
 }
 
-test "llms-full.txt: the H1 and blockquote, then each page of llms.txt in order, apart by ---, each after its URL" {
+test "llms-full.txt: the H1 and blockquote, then each page of llms.txt in order, apart by ---, each after its URL, and no skill" {
+    // `input` lists the skill demo, which llms.txt holds (above) and llms-full.txt does not: its SKILL.md starts with front matter,
+    // which llms-lint refuses after a page marker.
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var in = input;
@@ -99,13 +101,6 @@ test "llms-full.txt: the H1 and blockquote, then each page of llms.txt in order,
         \\
         \\<!-- https://docs.example.org/docs/a%20b.md -->
         \\# A [b] \ c
-        \\
-        \\---
-        \\
-        \\<!-- https://docs.example.org/skills/demo/SKILL.md -->
-        \\---
-        \\name: demo
-        \\---
         \\
         \\---
         \\

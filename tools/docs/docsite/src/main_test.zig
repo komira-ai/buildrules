@@ -109,7 +109,7 @@ test "the program exits 2 with the usage for an unknown verb, and 1 for a refuse
     const root = try tree(a, "refused");
     const verb = try docsite(a, root, &.{"publish"});
     try t.expectEqual(@as(u8, 2), verb.code);
-    try t.expectEqualStrings("docsite: unknown verb publish\nusage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n" ++
+    try t.expectEqualStrings("docsite: unknown verb publish\nusage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n" ++
         "       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n" ++
         "       docsite mcp-flags --docs FILE --out FILE [--descriptors FILE]\n", verb.stdout);
     try std.fs.cwd().writeFile(.{ .sub_path = try std.fs.path.join(a, &.{ root, "docs/faq.md" }), .data = "# FAQ\n\n[x](/x)\n" });

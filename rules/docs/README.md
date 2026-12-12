@@ -205,6 +205,7 @@ docs_site(
     examples = [":greet"],
     example_roots = ["examples"],
     descriptors = ":descriptors",
+    skill = True,
 )
 ```
 
@@ -217,6 +218,7 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 | `:docs_examples` | `doc_examples_check` over the files under `example_roots` and the targets of `examples` | `example-untested`, or a run of an example that failed |
 | `:docs_blocks_<page>` | `docblocks run` over one page: one action and one report per page | a block that failed (`output differs`, `exit 1, expected 0`, ...) and the `fence-*` and `hidden-*` codes |
 | `:docs_check` | all of the above | what any of them is red with |
+| `:docs_skill` | `skillbundle assemble`, when `skill = True`: the bundle of the skill of `docs.toml`'s `[skill]`, its tree and tarball | a code of `assemble` (`skill-link-outside`, `link-dead`, ...) |
 | `:docs` | `docsite render`: the site, `dist`, written only once every check above passed | what any check is red with, or a refusal of `render` |
 | `:docs_check_dist` | `docsite check-dist` on `dist` | a code of `check-dist` |
 | `:docs_publish` | `docsite publish-script` on `dist`, once `:docs_check_dist` passed: the bundle of the held publish script | a code of `publish-script` |
@@ -230,7 +232,8 @@ the check passed on exactly the same inputs. The action of a page takes `docs.to
 an edit of one page runs one block action again (and the manifest and links checks, which read every page).
 
 `:docs` is the site (tools/docs/README.md, "docsite"): each page as HTML and its raw twin, `llms.txt` and `llms-full.txt`, `sitemap.xml`
-and `robots.txt`, `404.html`, the style sheets under their hash and the example files the pages link to, written by `docsite render` into
+and `robots.txt`, `404.html`, the style sheets under their hash, the example files the pages link to and, with `skill = True`, the skill's
+tree and tarball under `skills/` (copied from `:docs_skill`, whose bundle render is given by `--skill`), written by `docsite render` into
 the directory `dist` in `buck-out`, never into the tree. The report of each check is a hidden input of the render: a check writes its
 report only when it found nothing, so the render does not run while one is red, there is no `dist`, and a cached `dist` means every check
 passed on the same inputs. `docs.toml` names its pages by their path from the repository's root, and render reads them from the directory
@@ -254,8 +257,9 @@ docs_repro: link: a sym_link in both renders; a site holds files and directories
 So an absolute path, the clock or the order of a hash map written into the site turns it red, where it shows: a path differs between
 the two renders, and the clock and a map's order between two runs. The renders do not wait for the checks of the site (their reports
 are no input of them), so the target says whether the renderer is reproducible whatever the checks say. `docs_repro` is also a rule of
-its own, with the attributes `docs`, `pages` and `example_files` of the site and `renderer`, the program run as `<renderer> render
---docs FILE --out DIR` (docsite by default; its tests give a variant of docsite with a defect).
+its own, with the attributes `docs`, `pages` and `example_files` of the site, `skill`, the `:<name>_skill` bundle that both renders are
+given as `--skill` when docs.toml has `[skill]` (the macro passes it), and `renderer`, the program run as `<renderer> render --docs FILE
+--out DIR` (docsite by default; its tests give a variant of docsite with a defect).
 
 `:docs_mcp` is the MCP server of the site (tools/docs/README.md, "docsite mcp-flags", "protodoc" and "protomcp"), made of three actions in a
 directory of the target's own, where `docs.toml` is at its root and each page at its repository path (the instructions page is one of the
@@ -305,12 +309,15 @@ build the targets by name.
   that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`. Each check is given each page
   and `docs.toml` by its repository path, the path docs.toml names it with, also for a file of the root package (Buck2 writes `README.md`
   there as `./README.md`); this repository's own site, `//:docs` (docs/docs.toml), has README.md as a page.
+- `skill`: True exactly when `docs.toml` has `[skill]`: the call makes `:docs_skill` and gives its bundle to the render, which refuses a
+  `[skill]` without one and one without `[skill]` (exit 2). A skill that includes `cli` or `api` is not assembled by the call yet:
+  `assemble` stops, exit 2, without `--cli` or `--api`.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
 
 Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector
 (rules/affected/README.md, "The mapping") reads it: a pull request that changes a page builds that page's block check, `:docs_manifest`,
-`:docs_links`, `:docs_check`, and `:docs`, `:docs_check_dist`, `:docs_publish` and `:docs_repro`, which read every page, so a block that fails turns the
-check red, and a change no check of the site reads builds none of them.
+`:docs_links`, `:docs_check`, and `:docs_skill`, `:docs`, `:docs_check_dist`, `:docs_publish` and `:docs_repro`, which read every page, so a
+block that fails turns the check red, and a change no check of the site reads builds none of them.
 
 `tests/fixture/docs.toml` is the `docs.toml` side of such a call: its `[[binding]]`s, the `runner = { sql = "fixture-sql" }` of a section and its
 `[examples] roots`, each path relative to the repository.
@@ -339,9 +346,10 @@ in tools/docs/docblocks (`examples_unit`, `docblocks_driver`).
 
 ### docs_site
 
-`tests/fixture` is a repository's documentation written by hand: a `docs.toml`, two pages (one of shown blocks, one of blocks that run,
-one of them calling the bound tool `example-check`, and an sql block run by the bound runner `fixture-sql`, docblocks' fixture runner),
-an example and its `doc_examples` target. `//rules/docs/tests/fixture:docs_check`
+`tests/fixture` is a repository's documentation written by hand: a `docs.toml`, two pages (one of shown blocks and the install block of
+the skill, one of blocks that run, one of them calling the bound tool `example-check`, and an sql block run by the bound runner
+`fixture-sql`, docblocks' fixture runner), the text of its skill (`docs/skill.md`, linking the guide and the example), an example and its
+`doc_examples` target. `//rules/docs/tests/fixture:docs_check`
 builds green (built by `//ci:all`). `tests/fixture_faulty` holds the same with one defect each; each red target is left out of `//ci:all`
 and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires its code in the failure, and requires its control in
 `tests/fixture` (for `wrong_flag`, in this repository's own site) to build (ci/negative.bzl, `FAULTY`):
@@ -400,9 +408,12 @@ The red ones are in `tests/fixture_faulty` and `tests/fixture`, left out of `//c
 
 `//rules/docs/tests:docs_site_output` (`tests/site_test.zig`) reads back what the green fixture's targets wrote:
 `docs_green_makes_dist` (`dist` holds each page and its raw twin, `llms.txt` and `llms-full.txt`, `sitemap.xml` and `robots.txt`,
-`404.html`, the two style sheets under their hash and the example file a page links to, and no other file; the sitemap and robots.txt
-byte for byte), `dist_passes_check_dist` (the marker `:docs_check_dist` writes only when check-dist passed on that `dist` is there) and
-`publish_bundle_of_the_checked_dist` (the bundle holds `dist` byte for byte, a manifest line for each file and `publish_docs.sh`) and
+`404.html`, the two style sheets under their hash, the example file a page links to and the skill's tree and tarball, and no other
+file; the sitemap and robots.txt byte for byte; the `## Skills` line of `llms.txt`), `dist_passes_check_dist` (the marker
+`:docs_check_dist` writes only when check-dist passed on that `dist` is there), `publish_bundle_of_the_checked_dist` (the bundle holds
+`dist` byte for byte, a manifest line for each file and `publish_docs.sh`), `dist_skill_md_equals_bundle` (the skill's tree and tarball
+in `dist` are the bundle `:docs_skill` wrote, byte for byte, its links rewritten to their places in the tree),
+`tarball_in_dist_equals_tree` (the tarball in `dist` unpacks to the tree in `dist`, file for file and byte for byte) and
 `repro_green_for_fixture_site` (`:docs_repro` wrote its listing, so the two renders of the fixture at two paths were the same bytes, and
 it names the same files as `dist`).
 

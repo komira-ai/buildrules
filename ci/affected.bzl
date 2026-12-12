@@ -75,8 +75,8 @@ def docs_problems(ctx):
     # failing_block_turns_pr_check_red: the page's block action, the manifest and links checks (they read every page), the site's group,
     # and the site written behind the checks (it renders every page) with check-dist on it, its publish bundle and its reproducibility
     # check (it renders every page twice), and no other site's, though the scope holds none of them; the build of that set is red with the
-    # block's code. The control: a page of the green site
-    # selects its own block action (not the other page's), the same targets of its own site, and builds. The gate of the MCP server
+    # block's code. The control: a page of the green site selects its own block action (not the other page's), the same targets of its own
+    # site and the bundle of its skill (which reads every page a link of the skill may name), and builds. The gate of the MCP server
     # (`_mcp`) carries no docs_site label and is never selected.
     faulty = _DOCS_FAULTY + ":failing_block"
     out += _docs_case(
@@ -92,7 +92,7 @@ def docs_problems(ctx):
         g,
         "failing_block_turns_pr_check_red (control: a green page)",
         ["rules/docs/tests/fixture/docs/guide.md"],
-        [_DOCS + ":docs" + s for s in ["", "_blocks_docs_guide", "_check", "_check_dist", "_links", "_manifest", "_publish", "_repro"]],
+        [_DOCS + ":docs" + s for s in ["", "_blocks_docs_guide", "_check", "_check_dist", "_links", "_manifest", "_publish", "_repro", "_skill"]],
         "",
     )
 

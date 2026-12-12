@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The commands of docsite (main.zig): their flags, the files they read and write, what they print and their exit status.
 //!
-//!     docsite render --docs <docs.toml> --out <dir>
+//!     docsite render --docs <docs.toml> --out <dir> [--skill <dir>]
 //!         Writes the site docs.toml describes into --out (dist.zig): each page of its sections as an HTML document and its raw twin, the
-//!         style sheets, the example files the pages link to, llms.txt and llms-full.txt, and prints nothing. --docs is the docs.toml of
-//!         the tree; its directory is the root the pages are named from. --out is made when it is not there. Both are paths from the
-//!         working directory, relative or absolute. What is written depends on the bytes of the tree alone: not on where the tree or --out
+//!         style sheets, the example files the pages link to, the skill, llms.txt and llms-full.txt, and prints nothing. --docs is the
+//!         docs.toml of the tree; its directory is the root the pages are named from. --out is made when it is not there. --skill is
+//!         the directory `skillbundle assemble` wrote the skill of docs.toml's `[skill]` into (its `--out`, which holds `<name>/` and
+//!         `<name>.tar.gz`), given exactly when docs.toml has `[skill]`. Each is a path from the working directory, relative or
+//!         absolute. What is written depends on the bytes of the tree alone: not on where the tree or --out
 //!         is, the order of the flags, the clock or the user. A site that refuses (no domain, a home page excluded, a diagram that cannot
 //!         be drawn, a link that leaves dist, a page with no H1, two pages at one URL, a page the Content-Security-Policy would block)
 //!         writes nothing and prints one line per refusal, `docsite: <code>: <page>...`.
@@ -41,13 +43,14 @@
 //!         the script would not read as S3 does, a path under `_publish/`, no file at all) writes nothing and prints one line per
 //!         refusal, `docsite: <code>: <path>: ...`.
 //!
-//! A flag is `--name value` or `--name=value`; every flag a verb names is required, non-empty and given once, and any other is refused;
-//! the one exception is `--descriptors` of mcp-flags, which may be left out and, when given, is non-empty. Everything goes to stdout.
-//! Exit status: 0 when the site, the bundle or the flags file was written, the llms files or the dist hold no refusal, or docs.toml
-//! declares the MCP server; 1 when the site, a rule of the llms files or of the dist, or a site to publish is refused, docs.toml declares
-//! no MCP server, or mcp-flags refuses it; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks
-//! manifest` names why), a page or example file that cannot be read, an --out that cannot be written, a --dist, a file of it, its
-//! llms.txt or its llms-full.txt that cannot be read, or a flag of mcp-flags whose value holds a newline. Every setting is a flag; no
+//! A flag is `--name value` or `--name=value`; every flag a verb names is required but `--skill` of render and `--descriptors` of
+//! mcp-flags, each is non-empty and given once, and any other is refused.
+//! Everything goes to stdout. Exit status: 0 when the site, the bundle or the flags file was written, the llms files or the dist hold
+//! no refusal, or docs.toml declares the MCP server; 1 when the site, a rule of the llms files or of the dist, or a site to publish is
+//! refused, docs.toml declares no MCP server, or mcp-flags refuses it; 2 on bad usage, a docs.toml that cannot be read, is not TOML or
+//! fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, an --out that cannot be written, a
+//! --skill given for a docs.toml with no `[skill]` or none for one with it, a skill's tree or tarball that cannot be read, a --dist, a
+//! file of it, its llms.txt or its llms-full.txt that cannot be read, or a flag of mcp-flags whose value holds a newline. Every setting is a flag; no
 //! environment variable is read.
 //!
 //! `flags` is docblocks' flag parser (tools/docs/docblocks/src/cli.zig), the same grammar and the same messages.
@@ -63,7 +66,7 @@ const Allocator = std.mem.Allocator;
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docsite render --docs FILE --out DIR\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n       docsite mcp-flags --docs FILE --out FILE [--descriptors FILE]\n";
+const USAGE = "usage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n       docsite mcp-flags --docs FILE --out FILE [--descriptors FILE]\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docsite: ", why, "\n", USAGE }) };
@@ -77,9 +80,9 @@ fn Flags(comptime n: usize) type {
     return union(enum) { values: [n][]const u8, refused: Outcome };
 }
 
-/// The value of each flag in `names` (from argv[2]), the first `required` of them required and every one non-empty and given at most
-/// once; or the usage outcome that refuses them. A flag of `names` that is not required and was not given is the empty string.
-fn flagsOf(alloc: Allocator, argv: []const []const u8, comptime names: []const []const u8, comptime required: usize) Allocator.Error!Flags(names.len) {
+/// The value of each flag in `names` (from argv[2]), the first `required` of them required, each non-empty and none twice (an optional
+/// flag not given is ""); or the usage outcome that refuses them.
+fn flags(alloc: Allocator, argv: []const []const u8, comptime names: []const []const u8, comptime required: usize) Allocator.Error!Flags(names.len) {
     var values: [names.len][]const u8 = .{""} ** names.len;
     var seen: [names.len]bool = .{false} ** names.len;
     var i: usize = 2;
@@ -110,16 +113,9 @@ fn flagsOf(alloc: Allocator, argv: []const []const u8, comptime names: []const [
     inline for (names, 0..) |n, k| {
         if (k < required) {
             if (!seen[k] or values[k].len == 0) return .{ .refused = try usage(alloc, "--" ++ n ++ " is required") };
-        } else if (seen[k] and values[k].len == 0) {
-            return .{ .refused = try usage(alloc, "--" ++ n ++ " is empty") };
-        }
+        } else if (seen[k] and values[k].len == 0) return .{ .refused = try usage(alloc, "--" ++ n ++ " needs a value") };
     }
     return .{ .values = values };
-}
-
-/// `flagsOf` with every flag of `names` required.
-fn flags(alloc: Allocator, argv: []const []const u8, comptime names: []const []const u8) Allocator.Error!Flags(names.len) {
-    return flagsOf(alloc, argv, names, names.len);
 }
 
 /// Each line of `lines` after `docsite: `, for exit 1.
@@ -134,11 +130,11 @@ fn refusedLines(alloc: Allocator, lines: []const []const u8) Allocator.Error!Out
 }
 
 fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
-    const v = switch (try flags(alloc, argv, &.{ "docs", "out" })) {
+    const v = switch (try flags(alloc, argv, &.{ "docs", "out", "skill" }, 2)) {
         .values => |v| v,
         .refused => |o| return o,
     };
-    const docs, const out = v;
+    const docs, const out, const skill = v;
     var root = dir.openDir(std.fs.path.dirname(docs) orelse ".", .{}) catch |e| return failed(alloc, "cannot read {s}: {s}", .{ docs, @errorName(e) });
     defer root.close();
     const src = root.readFileAlloc(alloc, std.fs.path.basename(docs), dist.max_page_bytes) catch |e| switch (e) {
@@ -150,9 +146,12 @@ fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Alloc
         .unusable => |why| return failed(alloc, "{s}", .{why}),
         .refused => |lines| return refusedLines(alloc, lines),
     };
+    var bundle: ?std.fs.Dir = null;
+    if (skill.len > 0) bundle = dir.openDir(skill, .{}) catch |e| return failed(alloc, "cannot read {s}: {s}", .{ skill, @errorName(e) });
+    defer if (bundle) |*b| b.close();
     var into = dir.makeOpenPath(out, .{}) catch |e| return failed(alloc, "cannot write {s}: {s}", .{ out, @errorName(e) });
     defer into.close();
-    return switch (try dist.write(alloc, s, root, into, out)) {
+    return switch (try dist.write(alloc, s, root, bundle, into, out)) {
         .written => Outcome{ .code = 0, .stdout = "" },
         .refused => |lines| try refusedLines(alloc, lines),
         .failed => |why| try failed(alloc, "{s}", .{why}),
@@ -161,7 +160,7 @@ fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Alloc
 
 /// `llms-lint` (`m` is llms_lint.zig) and `check-dist` (check_dist.zig): the refusals of the dist `--dist` names, one line each.
 fn distVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, comptime m: type) Allocator.Error!Outcome {
-    const v = switch (try flags(alloc, argv, &.{"dist"})) {
+    const v = switch (try flags(alloc, argv, &.{"dist"}, 1)) {
         .values => |v| v,
         .refused => |o| return o,
     };
@@ -190,7 +189,7 @@ fn readDocs(alloc: Allocator, dir: std.fs.Dir, docs: []const u8) Allocator.Error
 }
 
 fn mcpVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
-    const v = switch (try flags(alloc, argv, &.{"docs"})) {
+    const v = switch (try flags(alloc, argv, &.{"docs"}, 1)) {
         .values => |v| v,
         .refused => |o| return o,
     };
@@ -207,7 +206,7 @@ fn mcpVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
 }
 
 fn mcpFlagsVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
-    const v = switch (try flagsOf(alloc, argv, &.{ "docs", "out", "descriptors" }, 2)) {
+    const v = switch (try flags(alloc, argv, &.{ "docs", "out", "descriptors" }, 2)) {
         .values => |v| v,
         .refused => |o| return o,
     };
@@ -227,7 +226,7 @@ fn mcpFlagsVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) All
 }
 
 fn publishVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
-    const v = switch (try flags(alloc, argv, &.{ "dist", "name", "out" })) {
+    const v = switch (try flags(alloc, argv, &.{ "dist", "name", "out" }, 3)) {
         .values => |v| v,
         .refused => |o| return o,
     };
