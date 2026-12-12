@@ -82,15 +82,6 @@ rules/zig/zig.bzl	shell-c	1
 rules/zig/zig.bzl	heredoc	2
 rules/zig/zig_launch.zig	busybox	13
 rules/zig/zig_launch_test.zig	busybox	14
-site/preview.bzl	busybox	4
-site/test/build.test.ts	bin-sh	1
-site/test/build.test.ts	shebang	1
-site/test/docs_facts.test.ts	busybox	4
-site/test/pins_doc.test.ts	busybox	3
-site/tools/content/concepts.ts	busybox	1
-site/tools/content/rules.ts	busybox	1
-site/tools/content/why.ts	busybox	1
-site/tools/inline.ts	heredoc	1
 tools/bootstrap/BUCK	busybox	1
 tools/bootstrap/src/real.zig	busybox	1
 tools/bootstrap/src/real_test.zig	busybox	2

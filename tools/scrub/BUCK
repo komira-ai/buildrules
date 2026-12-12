@@ -207,7 +207,6 @@ scrub_test(
     "//rules/zig/tests:scrub_files",
     "//rules/zig:scrub_files",
     "//rules:scrub_files",
-    "//site:scrub_files",
     "//starlark/cmd:scrub_files",
     "//starlark/conformance:scrub_files",
     "//starlark/eval:scrub_files",

@@ -197,11 +197,4 @@ glibc_floor_check(
     max = "2.34",
 )
 
-# Read by the buildrules.dev site tests (site/BUCK), which check the C/C++ page against this file.
-export_file(
-    name = "BUCK.txt",
-    src = "BUCK",
-    visibility = ["//site:"],
-)
-
 scrub_files()

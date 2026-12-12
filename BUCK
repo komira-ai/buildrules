@@ -13,48 +13,35 @@ export_file(
     ],
 )
 
-# Read by the CI workflow check (ci/BUCK) and by the buildrules.dev site tests (site/BUCK).
+# Read by the CI workflow check (ci/BUCK).
 export_file(
     name = "ci.yml",
     src = ".github/workflows/ci.yml",
-    visibility = ["//ci:", "//site:"],
+    visibility = ["//ci:"],
 )
 
 export_file(
     name = "release.yml",
     src = ".github/workflows/release.yml",
-    visibility = ["//ci:", "//site:", "//tools/channels:"],
+    visibility = ["//ci:", "//tools/channels:"],
 )
 
 export_file(
     name = "beta.yml",
     src = ".github/workflows/beta.yml",
-    visibility = ["//ci:", "//site:"],
+    visibility = ["//ci:"],
 )
 
 export_file(
     name = "farm-macos.yml",
     src = ".github/workflows/farm-macos.yml",
-    visibility = ["//ci:", "//site:"],
+    visibility = ["//ci:"],
 )
 
 # Read by the blackbox workflow check (ci/BUCK).
 export_file(
     name = "blackbox.yml",
     src = ".github/workflows/blackbox.yml",
-    visibility = ["//ci:"],
-)
-
-# Read by the site workflow check (ci/BUCK).
-export_file(
-    name = "site.yml",
-    src = ".github/workflows/site.yml",
-    visibility = ["//ci:"],
-)
-
-export_file(
-    name = "site-publish.yml",
-    src = ".github/workflows/site-publish.yml",
     visibility = ["//ci:"],
 )
 
@@ -100,17 +87,11 @@ export_file(
     visibility = ["//ci:"],
 )
 
-# Read by the buildrules.dev site tests (site/BUCK), which check the Releases section against these.
-export_file(
-    name = "RELEASING.md",
-    src = "RELEASING.md",
-    visibility = ["//site:"],
-)
-
+# Read by the command line (cli/BUCK): the version it reports and the tests of its release binaries.
 export_file(
     name = "VERSION",
     src = "VERSION",
-    visibility = ["//site:", "//cli:"],
+    visibility = ["//cli:"],
 )
 
 # Read by the AGENTS.md check (ci/BUCK, `agents_check`): the shared core against its copy, and CLAUDE.md's import of AGENTS.md.
@@ -146,38 +127,6 @@ docs_site(
     visibility = ["//ci:"],
 )
 
-# The pages under docs/, read by the buildrules.dev site's tests (site/BUCK), which check its pages against them: the contract, the two parts
-# of the documentation (the site's Why and How pages repeat their facts), the list of faulty C/C++ defects and the pins.
-export_file(
-    name = "docs/contract.md",
-    src = "docs/contract.md",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "docs/cxx_defects.md",
-    src = "docs/cxx_defects.md",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "docs/how.md",
-    src = "docs/how.md",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "docs/pins.md",
-    src = "docs/pins.md",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "docs/why.md",
-    src = "docs/why.md",
-    visibility = ["//site:"],
-)
-
 # The schema of RULES.toml: the tests of engine/rules_toml load each `toml` block of it.
 export_file(
     name = "docs/rules-toml.md",
@@ -200,8 +149,6 @@ scrub_files(extra = [
     ".github/workflows/beta.yml",
     ".github/workflows/blackbox.yml",
     ".github/workflows/farm-macos.yml",
-    ".github/workflows/site.yml",
-    ".github/workflows/site-publish.yml",
     ".github/workflows/advisories.yml",
     ".github/workflows/lintian.yml",
     ".github/workflows/publish-unpack.yml",

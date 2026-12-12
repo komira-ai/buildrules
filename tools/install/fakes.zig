@@ -1,4 +1,4 @@
-//! The stand-ins the test of site/static/install.sh runs it with (install_script_test.zig). One program that is several: it does what its own name says, so
+//! The stand-ins the test of tools/install/install.sh runs it with (install_script_test.zig). One program that is several: it does what its own name says, so
 //! the test links it as `curl`, `uname`, `shasum` and `cosign`, and packs a copy of it as the `buildrules` program inside the fake release tarballs.
 //!
 //!   curl        the few options the script uses (-f -s -S -L, --retry N, -o FILE, -w '%{url_effective}') and one `http://` URL: a GET over a plain socket,

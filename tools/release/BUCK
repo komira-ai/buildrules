@@ -22,39 +22,6 @@ _SRCS = [
     "release.zig",
 ]
 
-# Every rule of the version scheme, the gzip (decoded by the standard library, and a pinned digest), the tar reader, the SHA256SUMS and
-# release-asset rules, and each step against a fake `git` and `gh`: the tests inject a defect for every check the steps make.
-# Read by the buildrules.dev site tests (site/BUCK), which check the Releases section against these.
-export_file(
-    name = "cmds.zig",
-    src = "cmds.zig",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "version.zig",
-    src = "version.zig",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "page.zig",
-    src = "page.zig",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "binhdr.zig",
-    src = "binhdr.zig",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "binaries.zig",
-    src = "binaries.zig",
-    visibility = ["//site:"],
-)
-
 # What a release binary's file header must say for its target (an ELF of the right machine, static; a Mach-O of the right cpu). `release package` refuses a
 # binary that is not its target's, and cli/header_test.zig checks the three built binaries with it. Importers wait for its tests.
 zig_test(
@@ -90,6 +57,8 @@ zig_module(
     visibility = ["PUBLIC"],
 )
 
+# Every rule of the version scheme, the gzip (decoded by the standard library, and a pinned digest), the tar reader, the SHA256SUMS and
+# release-asset rules, and each step against a fake `git` and `gh`: the tests inject a defect for every check the steps make.
 zig_test(
     name = "release_unit",
     exec_compatible_with = LINUX_X86_64,

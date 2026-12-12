@@ -1,4 +1,4 @@
-# The test of the install script (site/static/install.sh, served as buildrules.dev/install.sh). The script is shell because `curl | sh` needs one;
+# The test of the install script (install.sh, to be served as buildrules.dev/install.sh). The script is shell because `curl | sh` needs one;
 # its test is Zig: install_script_test.zig runs it under the busybox `sh` against fake releases served over loopback, with the stand-ins of
 # fakes.zig for curl, uname, shasum and cosign, and then injects a defect for each check the script makes and requires a failing check for every one.
 # It runs as a build action on the test farm and on the public runner (local mode); no step of the pipeline reaches the network.
@@ -17,7 +17,7 @@ zig_test(
     name = "install_script_test",
     exec_compatible_with = LINUX_X86_64,
     src = "install_script_test.zig",
-    data = {"site/static/install.sh": "//site:install.sh"},
+    data = {"tools/install/install.sh": "install.sh"},
     exec_tools = {"FAKES": ":fakes"},
     visibility = ["//ci:"],
 )

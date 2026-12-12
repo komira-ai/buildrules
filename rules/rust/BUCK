@@ -143,13 +143,6 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "cargo.bzl",
-    src = "cargo.bzl",
-    visibility = ["//site:"],
-)
-
 # `buildrules sync` on the farm, in a copy of a workspace, against the packages of its Cargo.lock fetched by hash (sync_stage.zig, rules/rust/sync.bzl).
 seed_zig_test(
     name = "sync_stage_unit",
@@ -255,23 +248,11 @@ seed_zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site tests (site/BUCK).
+# Read by the known-defect check of ci/negative (negative_check).
 export_file(
     name = "test_run.bzl",
     src = "test_run.bzl",
-    visibility = ["//site:", "//ci/negative:"],
-)
-
-export_file(
-    name = "toolchain.bzl",
-    src = "toolchain.bzl",
-    visibility = ["//site:"],
-)
-
-export_file(
-    name = "rust.bzl",
-    src = "rust.bzl",
-    visibility = ["//site:"],
+    visibility = ["//ci/negative:"],
 )
 
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. crate_patch.zig is

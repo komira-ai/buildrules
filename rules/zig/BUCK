@@ -23,11 +23,4 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site's tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "zig.bzl",
-    src = "zig.bzl",
-    visibility = ["//site:"],
-)
-
 scrub_files()
