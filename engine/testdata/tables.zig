@@ -17,7 +17,12 @@ pub const Diag = struct {
     message: []const u8 = "",
 
     pub fn fail(d: *Diag, comptime fmt: []const u8, args: anytype) Error {
-        d.message = try std.fmt.allocPrint(d.a, fmt, args);
+        return d.refuse(std.fmt.allocPrint(d.a, fmt, args));
+    }
+
+    /// The one place a refusal's message is kept, or its allocation's failure answered, whatever the message's format.
+    fn refuse(d: *Diag, message: Allocator.Error![]u8) Error {
+        d.message = try message;
         return error.Refused;
     }
 };

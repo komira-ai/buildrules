@@ -77,31 +77,32 @@ pub fn entry(a: Allocator, gpa: Allocator, argv: []const []const u8, sys: Sys, e
     }
     var v: [flags.len][]const u8 = undefined;
     for (given, flags, 0..) |g, f, k| v[k] = g orelse return usage(err, "missing ", f);
-    const vendored = sys.openTree(sys.ctx, a, v[0]) catch |e| return say(err, exit_error, "cannot open {s}: {s}", .{ v[0], @errorName(e) });
-    const own = sys.openTree(sys.ctx, a, v[1]) catch |e| return say(err, exit_error, "cannot open {s}: {s}", .{ v[1], @errorName(e) });
+    const vendored = sys.openTree(sys.ctx, a, v[0]) catch |e| return say(err, exit_error, .{ "cannot open ", v[0], ": ", @errorName(e) });
+    const own = sys.openTree(sys.ctx, a, v[1]) catch |e| return say(err, exit_error, .{ "cannot open ", v[1], ": ", @errorName(e) });
     var report: Writer.Allocating = .init(a);
     var d: tables.Diag = .{ .a = a };
     const summary = run(a, .{ .gpa = gpa, .vendored = vendored, .tables = own, .group = v[2], .engine = eng }, &report.writer, &d) catch |e| switch (e) {
-        error.Refused => return say(err, exit_error, "{s}", .{d.message}),
-        error.OutOfMemory, error.WriteFailed => return say(err, exit_error, "out of memory", .{}),
+        error.Refused => return say(err, exit_error, .{ d.message, "", "", "" }),
+        error.OutOfMemory, error.WriteFailed => return say(err, exit_error, .{ "out of memory", "", "", "" }),
     };
     if (summary.passed < summary.cases) {
         err.writeAll(report.written()) catch {};
         return exit_fail;
     }
-    sys.writeFile(sys.ctx, v[3], report.written()) catch |e| return say(err, exit_error, "cannot write {s}: {s}", .{ v[3], @errorName(e) });
+    sys.writeFile(sys.ctx, v[3], report.written()) catch |e| return say(err, exit_error, .{ "cannot write ", v[3], ": ", @errorName(e) });
     return exit_pass;
 }
 
 fn usage(err: *Writer, what: []const u8, arg: []const u8) u8 {
-    _ = say(err, exit_error, "{s}{s}", .{ what, arg });
+    _ = say(err, exit_error, .{ what, arg, "", "" });
     err.writeAll(usage_text) catch {};
     return exit_error;
 }
 
-/// Writes `buck2_cases: `, the message and a newline to `err`, and answers `code`; a message the stream refuses is dropped.
-fn say(err: *Writer, code: u8, comptime fmt: []const u8, args: anytype) u8 {
-    err.print("buck2_cases: " ++ fmt ++ "\n", args) catch {};
+/// Writes `buck2_cases: `, the four parts of the message and a newline to `err`, and answers `code`; a message the stream refuses is
+/// dropped. One function for every message, so that the stream's refusal is one path.
+fn say(err: *Writer, code: u8, parts: [4][]const u8) u8 {
+    err.print("buck2_cases: {s}{s}{s}{s}\n", .{ parts[0], parts[1], parts[2], parts[3] }) catch {};
     return code;
 }
 

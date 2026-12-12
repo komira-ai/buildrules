@@ -125,7 +125,7 @@ pub fn runGroup(a: Allocator, vendored_tree: tree.Tree, tables_tree: tree.Tree, 
     return .{ .summary = s, .report = report.written(), .refusal = "" };
 }
 
-/// An allocator that fails its `i`-th allocation, over an arena of its own; each `allocator()` call moves to the next index. A test calls the code under
+/// An allocator that fails its `i`-th allocation and refuses every resize (so a list that grows allocates, and that allocation can fail), over an arena of its own; each `allocator()` call moves to the next index. A test calls the code under
 /// test with `allocator()` for i = 0, 1, ... until a call no longer fails for want of memory, so every allocation's failure is taken once.
 pub const Failing = struct {
     arena: std.heap.ArenaAllocator,
@@ -143,7 +143,7 @@ pub const Failing = struct {
     /// The allocator failing at the current index, over a fresh arena.
     pub fn allocator(f: *Failing) Allocator {
         _ = f.arena.reset(.free_all);
-        f.failing = std.testing.FailingAllocator.init(f.arena.allocator(), .{ .fail_index = f.i });
+        f.failing = std.testing.FailingAllocator.init(f.arena.allocator(), .{ .fail_index = f.i, .resize_fail_index = 0 });
         f.i += 1;
         return f.failing.allocator();
     }

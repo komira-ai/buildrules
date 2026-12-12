@@ -34,11 +34,12 @@ pub fn translate(a: Allocator, argv: []const []const u8) Allocator.Error!Transla
         return .{ .refused = try std.fmt.allocPrint(a, "the engine has no `{s}` over a tree", .{argv[0]}) };
     }
     var args: std.ArrayList([]const u8) = .empty;
-    try args.append(a, "--json");
+    try args.ensureTotalCapacityPrecise(a, argv.len);
+    args.appendAssumeCapacity("--json");
     for (argv[1..]) |arg| {
-        if (!std.mem.eql(u8, arg, "--json")) try args.append(a, arg);
+        if (!std.mem.eql(u8, arg, "--json")) args.appendAssumeCapacity(arg);
     }
-    return .{ .command = .{ .verb = .targets, .args = try args.toOwnedSlice(a) } };
+    return .{ .command = .{ .verb = .targets, .args = args.items } };
 }
 
 /// An engine: runs a command over the tree of a repository (RULES.toml at its root), writes to `out` and `err`, and answers the exit status.

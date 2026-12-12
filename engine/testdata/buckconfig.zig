@@ -56,16 +56,14 @@ fn parse(a: Allocator, text: []const u8, d: *Diag) Error![]Entry {
         const eq = std.mem.indexOfScalar(u8, line, '=') orelse return d.fail(".buckconfig:{d}: `{s}` is not a section, a key or a comment", .{ number, line });
         const in = section orelse return d.fail(".buckconfig:{d}: the key `{s}` is in no section", .{ number, line });
         const first = number;
-        var value: std.ArrayList(u8) = .empty;
-        try value.appendSlice(a, std.mem.trim(u8, line[eq + 1 ..], " \t"));
-        while (std.mem.endsWith(u8, value.items, "\\")) {
-            value.items.len -= 1;
+        var value: []const u8 = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        while (std.mem.endsWith(u8, value, "\\")) {
+            value = value[0 .. value.len - 1];
             const next = lines.next() orelse break;
             number += 1;
-            try value.append(a, ' ');
-            try value.appendSlice(a, std.mem.trim(u8, next, " \t\r"));
+            value = try std.mem.concat(a, u8, &.{ value, " ", std.mem.trim(u8, next, " \t\r") });
         }
-        const v = std.mem.trim(u8, value.items, " \t");
+        const v = std.mem.trim(u8, value, " \t");
         try out.append(a, .{ .line = first, .section = in, .key = std.mem.trim(u8, line[0..eq], " \t"), .value = v });
     }
     return out.toOwnedSlice(a);
@@ -116,18 +114,16 @@ pub fn translate(a: Allocator, text: []const u8, paths: []const []const u8, d: *
         if (std.mem.eql(u8, c.path, ".")) break;
     } else return d.fail(".buckconfig: no cell is at `.`, the root", .{});
 
-    var out: std.ArrayList(u8) = .empty;
-    try out.appendSlice(a, "build_file_name = \"BUCK\"\n");
-    if (try prelude(a, cells.items, aliases.items, paths)) |file| {
-        try out.appendSlice(a, "globals = ");
-        try quote(a, &out, file);
-        try out.append(a, '\n');
-    }
-    try out.appendSlice(a, "\n[cells]\n");
-    for (cells.items) |c| try entry(a, &out, c);
-    if (aliases.items.len > 0) try out.appendSlice(a, "\n[cell_aliases]\n");
-    for (aliases.items) |c| try entry(a, &out, c);
-    return .{ .rules_toml = out.items, .build_file = build_file };
+    // The file as its pieces, joined once: six pieces around the entries, and four for each entry.
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.ensureTotalCapacityPrecise(a, 6 + 4 * (cells.items.len + aliases.items.len));
+    out.appendAssumeCapacity("build_file_name = \"BUCK\"\n");
+    if (try prelude(a, cells.items, aliases.items, paths)) |file| out.appendSliceAssumeCapacity(&.{ "globals = ", try quote(a, file), "\n" });
+    out.appendAssumeCapacity("\n[cells]\n");
+    for (cells.items) |c| out.appendSliceAssumeCapacity(&.{ try quote(a, c.name), " = ", try quote(a, c.path), "\n" });
+    if (aliases.items.len > 0) out.appendAssumeCapacity("\n[cell_aliases]\n");
+    for (aliases.items) |c| out.appendSliceAssumeCapacity(&.{ try quote(a, c.name), " = ", try quote(a, c.path), "\n" });
+    return .{ .rules_toml = try std.mem.concat(a, u8, out.items), .build_file = build_file };
 }
 
 /// The path of the prelude's `prelude.bzl` when the cell (or alias) `prelude` is a directory of the data directory holding one.
@@ -146,22 +142,28 @@ fn prelude(a: Allocator, cells: []const Cell, aliases: []const Cell, paths: []co
     return null;
 }
 
-/// `name = "value"`: the name as a quoted key (a name RULES.toml refuses is refused there, with its line).
-fn entry(a: Allocator, out: *std.ArrayList(u8), c: Cell) Allocator.Error!void {
-    try quote(a, out, c.name);
-    try out.appendSlice(a, " = ");
-    try quote(a, out, c.path);
-    try out.append(a, '\n');
-}
-
-/// `s` as a TOML basic string: `"` and `\` escaped, a tab as `\t`.
-fn quote(a: Allocator, out: *std.ArrayList(u8), s: []const u8) Allocator.Error!void {
-    try out.append(a, '"');
-    for (s) |c| switch (c) {
-        '"' => try out.appendSlice(a, "\\\""),
-        '\\' => try out.appendSlice(a, "\\\\"),
-        '\t' => try out.appendSlice(a, "\\t"),
-        else => try out.append(a, c),
-    };
-    try out.append(a, '"');
+/// `s` as a TOML basic string: `"` and `\` escaped, a tab as `\t`. A name is written as a quoted key, so a name RULES.toml refuses is
+/// refused there, with its line.
+fn quote(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    var escaped: usize = 0;
+    for (s) |c| escaped += @intFromBool(c == '"' or c == '\\' or c == '\t');
+    const out = try a.alloc(u8, s.len + escaped + 2);
+    out[0] = '"';
+    var i: usize = 1;
+    for (s) |c| {
+        const code: u8 = switch (c) {
+            '"', '\\' => c,
+            '\t' => 't',
+            else => {
+                out[i] = c;
+                i += 1;
+                continue;
+            },
+        };
+        out[i] = '\\';
+        out[i + 1] = code;
+        i += 2;
+    }
+    out[i] = '"';
+    return out;
 }

@@ -21,8 +21,7 @@ pub fn openTree(_: *anyopaque, a: Allocator, path: []const u8) anyerror!tree.Tre
     return d.tree();
 }
 
-/// Writes `bytes` to the file `path`, making its directory first.
+/// Writes `bytes` to the file `path`, whose directory exists (Buck2 makes the directory of an action's output).
 pub fn writeFile(_: *anyopaque, path: []const u8, bytes: []const u8) anyerror!void {
-    try std.fs.cwd().makePath(std.fs.path.dirname(path) orelse ".");
     try std.fs.cwd().writeFile(.{ .sub_path = path, .data = bytes });
 }

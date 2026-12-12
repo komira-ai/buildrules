@@ -1,4 +1,4 @@
-//! The real machine: a directory read as a tree, a missing one refused, the report written where its directory must first be made, and a
+//! The real machine: a directory read as a tree, a missing one refused, the report written into its directory, and a
 //! report that cannot be written refused.
 
 const std = @import("std");
@@ -39,15 +39,17 @@ test "a directory opens only when the tree can be allocated" {
     try t.expectError(error.OutOfMemory, s.openTree(s.ctx, failing.allocator(), try pathIn(arena.allocator(), tmp, ".")));
 }
 
-test "the report is written, its directory made first; a file in the way is refused" {
+test "the report is written into its existing directory; a missing directory, a file in the way or a directory at the path is refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const s = sys.real();
-    try s.writeFile(s.ctx, try pathIn(a, tmp, "out/report.txt"), "cases 1/1 excluded 0\n");
-    try t.expectEqualStrings("cases 1/1 excluded 0\n", try tmp.dir.readFileAlloc(a, "out/report.txt", 1 << 10));
-    try t.expectError(error.NotDir, s.writeFile(s.ctx, try pathIn(a, tmp, "out/report.txt/x"), ""));
+    try s.writeFile(s.ctx, try pathIn(a, tmp, "report.txt"), "cases 1/1 excluded 0\n");
+    try t.expectEqualStrings("cases 1/1 excluded 0\n", try tmp.dir.readFileAlloc(a, "report.txt", 1 << 10));
+    try t.expectError(error.FileNotFound, s.writeFile(s.ctx, try pathIn(a, tmp, "out/report.txt"), ""));
+    try t.expectError(error.NotDir, s.writeFile(s.ctx, try pathIn(a, tmp, "report.txt/x"), ""));
+    try tmp.dir.makePath("out");
     try t.expectError(error.IsDir, s.writeFile(s.ctx, try pathIn(a, tmp, "out"), ""));
 }

@@ -57,18 +57,22 @@ fn firstLine(s: []const u8) []const u8 {
 
 /// Whether `output` matches the golden file whose bytes are `golden`.
 pub fn goldenMatches(a: Allocator, output: []const u8, golden: []const u8) Allocator.Error!bool {
-    var produced: std.ArrayList(u8) = .empty;
-    for (try splitLines(a, try std.mem.concat(a, u8, &.{ golden_header, output }))) |line| {
-        try produced.appendSlice(a, line);
-        try produced.append(a, '\n');
+    const lines = try splitLines(a, try std.mem.concat(a, u8, &.{ golden_header, output }));
+    // Each line and its `\n`, joined once.
+    const ended = try a.alloc([]const u8, 2 * lines.len);
+    for (lines, 0..) |line, k| {
+        ended[2 * k] = line;
+        ended[2 * k + 1] = "\n";
     }
-    return std.mem.eql(u8, try withoutCiLabels(a, golden), try withoutCiLabels(a, produced.items));
+    return std.mem.eql(u8, try withoutCiLabels(a, golden), try withoutCiLabels(a, try std.mem.concat(a, u8, ended)));
 }
 
 /// The lines of `s`, split as Python's `str.splitlines` splits them: at `\n`, `\r`, `\r\n`, `\x0b`, `\x0c`, `\x1c`, `\x1d`, `\x1e`, U+0085,
 /// U+2028 and U+2029; a break at the end gives no empty last line.
 pub fn splitLines(a: Allocator, s: []const u8) Allocator.Error![]const []const u8 {
+    // A line holds at least one byte, or ends at a break of at least one byte: `s` has at most `s.len` lines.
     var lines: std.ArrayList([]const u8) = .empty;
+    try lines.ensureTotalCapacityPrecise(a, s.len);
     var start: usize = 0;
     var i: usize = 0;
     while (i < s.len) {
@@ -77,12 +81,12 @@ pub fn splitLines(a: Allocator, s: []const u8) Allocator.Error![]const []const u
             i += 1;
             continue;
         }
-        try lines.append(a, s[start..i]);
+        lines.appendAssumeCapacity(s[start..i]);
         i += n;
         start = i;
     }
-    if (start < s.len) try lines.append(a, s[start..]);
-    return lines.toOwnedSlice(a);
+    if (start < s.len) lines.appendAssumeCapacity(s[start..]);
+    return lines.items;
 }
 
 /// The length in bytes of the line break at `s[i]`, or 0 when none starts there. U+0085 is C2 85 in UTF-8, U+2028 and U+2029 are E2 80 A8
