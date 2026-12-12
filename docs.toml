@@ -11,4 +11,5 @@ roots = [
 name = "Engine"
 pages = [
     "engine/README.md",
+    "engine/testdata/README.md",
 ]

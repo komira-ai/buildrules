@@ -14,16 +14,20 @@ engine_module(
     srcs = [
         "json.zig",
         "package.zig",
+        "package_file.zig",
         "spec.zig",
         "targets.zig",
+        "visibility.zig",
     ],
     test_srcs = [
         "json_test.zig",
         "kit_test.zig",
         "natives_test.zig",
+        "package_file_test.zig",
         "package_test.zig",
         "spec_test.zig",
         "targets_test.zig",
+        "visibility_test.zig",
     ],
     visibility = ["//cli:"],
 )

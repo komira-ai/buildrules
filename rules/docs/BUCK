@@ -1,6 +1,7 @@
 # rules/docs (README.md): `proto_descriptors`, the rule that runs a repository's descriptor dump binary with an empty environment in an empty
 # directory and keeps the descriptors.binpb it writes, and its action, proto_descriptors_run, a Zig program built behind its unit tests.
-# The doc_examples rules (defs.bzl, README.md) have their fixtures in tests/.
+# dist_same, the action of docs_site's reproducibility check (`docs_repro`), a Zig program built behind its unit tests too. The doc_examples
+# rules (defs.bzl, README.md) have their fixtures in tests/.
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
@@ -55,12 +56,40 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# The coverage of the runner (rules/coverage/README.md, "Zig coverage") and the floor it is held to. dump_fixture.zig is test code: the
-# tests import it for `bytes`, and its `main` runs in the fixture's own process, so it is not in `expect`. `main` of the runner is
-# compiled into no unit test (rule_e2e runs it, through buck2).
+# The check of docs_site's `:<name>_repro` (defs.bzl, `docs_repro`; README.md, "docs_site"), in-process (dist_same_test.zig): two
+# renders the same in their paths, kinds and bytes pass and list their files; a path in one render only, a path of two kinds, a link,
+# and bytes that differ, at the first byte, the last, past 64 KiB and after the end of the shorter file, each named at its place in
+# path order with nothing written; a render that cannot be opened, a listing that cannot be written and each bad command line, exit 2;
+# and every allocation failing.
+zig_test(
+    name = "dist_same_unit",
+    src = "dist_same_test.zig",
+    imports = ["dist_same.zig"],
+    zig = _ZIG,
+)
+
+# The action of `:<name>_repro`, built only when its unit tests passed.
+zig_exe(
+    name = "dist_same",
+    src = "dist_same.zig",
+    unit_tests = [":dist_same_unit", _ZIG_VERSION],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The coverage of the runner and of dist_same (rules/coverage/README.md, "Zig coverage") and the floor it is held to. dump_fixture.zig
+# is test code: the tests import it for `bytes`, and its `main` runs in the fixture's own process, so it is not in `expect`. `main` of
+# the runner and of dist_same is compiled into no unit test (rule_e2e runs the runner, through buck2; the docs_site fixtures run
+# dist_same, rules/docs/tests).
 zig_coverage(
-    test_targets = [":run_unit"],
-    expect = ["rules/docs/proto_descriptors_run.zig"],
+    test_targets = [
+        ":dist_same_unit",
+        ":run_unit",
+    ],
+    expect = [
+        "rules/docs/dist_same.zig",
+        "rules/docs/proto_descriptors_run.zig",
+    ],
 )
 
 # The rule end to end (rule_test.zig): proto_descriptors targets over the fixture, built by buck2 like any user's, and read back.

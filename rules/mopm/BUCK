@@ -1,9 +1,9 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
-# Read by the buildrules.dev site tests (site/BUCK), which check its pages against this file.
+# Read by the checks of ci/BUCK (pin_mirrors_check, mopm_pin_unit, mopm_pin_workflow_check).
 export_file(
     name = "pins.bzl",
     src = "pins.bzl",
-    visibility = ["//site:", "//ci:"],
+    visibility = ["//ci:"],
 )
 
 # The mopm tarballs of the other hosts: read by ci/mopm_pin.zig (signature) and ci/pin_mirrors_check.zig (hosts of the URLs).
@@ -11,12 +11,6 @@ export_file(
     name = "hosts.bzl",
     src = "hosts.bzl",
     visibility = ["//ci:"],
-)
-
-export_file(
-    name = "toolchain.bzl",
-    src = "toolchain.bzl",
-    visibility = ["//site:"],
 )
 
 scrub_files()

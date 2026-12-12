@@ -1,0 +1,122 @@
+//! The judgement of one run: the exit first, then each kind of match, each failure's exact message; Buck2's golden comparison; the line
+//! split and the CI-label filter it rests on.
+
+const std = @import("std");
+const t = std.testing;
+const tables = @import("tables.zig");
+const verdict = @import("verdict.zig");
+const kit = @import("kit_test.zig");
+
+fn case(exit: tables.Exit, stream: tables.Stream, match: tables.Match, text: []const u8) tables.Case {
+    return .{ .line = 1, .id = "x", .dir = "d", .argv = &.{"targets"}, .exit = exit, .stream = stream, .match = match, .text = text, .source = "x.rs:1" };
+}
+
+/// The verdict of `c` on `got` (null: passed), with the golden `golden`.
+fn judged(a: std.mem.Allocator, c: tables.Case, got: verdict.Outcome, golden: []const u8) !?[]const u8 {
+    return verdict.judge(a, c, got, golden);
+}
+
+test "a contains or exact match one character off fails, naming the text or the byte where it differs" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got: verdict.Outcome = .{ .exit = 0, .stdout = "root//:hello\n", .stderr = "" };
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .stdout, .contains, "root//:hello"), got, ""));
+    try t.expectEqualStrings("stdout does not contain `root//:hellp`", (try judged(a, case(.{ .code = 0 }, .stdout, .contains, "root//:hellp"), got, "")).?);
+    try t.expectEqualStrings("stdout does not contain `root//:hello!`", (try judged(a, case(.{ .code = 0 }, .stdout, .contains, "root//:hello!"), got, "")).?);
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .stdout, .exact, "root//:hello\n"), got, ""));
+    try t.expectEqualStrings("stdout differs from the expected text at byte 11", (try judged(a, case(.{ .code = 0 }, .stdout, .exact, "root//:hellO\n"), got, "")).?);
+    // One character more, and one fewer: the shorter text's length is where they differ.
+    try t.expectEqualStrings("stdout differs from the expected text at byte 13", (try judged(a, case(.{ .code = 0 }, .stdout, .exact, "root//:hello\n\n"), got, "")).?);
+    try t.expectEqualStrings("stdout differs from the expected text at byte 12", (try judged(a, case(.{ .code = 0 }, .stdout, .exact, "root//:hello"), got, "")).?);
+}
+
+test "lacks passes on an absent text and fails, naming it, on a present one; stderr is read when the case says so" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got: verdict.Outcome = .{ .exit = 0, .stdout = "out", .stderr = "print me\n" };
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .stdout, .lacks, "print me"), got, ""));
+    try t.expectEqualStrings("stderr contains `print me`", (try judged(a, case(.{ .code = 0 }, .stderr, .lacks, "print me"), got, "")).?);
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .stderr, .contains, "print me"), got, ""));
+}
+
+test "the exit is judged before the stream: a wrong code, a zero where any nonzero is wanted, with stderr's first line when there is one" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const contains = case(.{ .code = 0 }, .stdout, .contains, "x");
+    try t.expectEqualStrings("exit 1, want 0", (try judged(a, contains, .{ .exit = 1, .stdout = "x", .stderr = "" }, "")).?);
+    try t.expectEqualStrings("exit 2, want 0 (stderr: unknown flag --x)", (try judged(a, contains, .{ .exit = 2, .stdout = "x", .stderr = "unknown flag --x\nusage\n" }, "")).?);
+    try t.expectEqualStrings("exit 1, want 0 (stderr: no newline)", (try judged(a, contains, .{ .exit = 1, .stdout = "x", .stderr = "no newline" }, "")).?);
+    const failure = case(.nonzero, .stderr, .contains, "boom");
+    try t.expectEqualStrings("exit 0, want nonzero", (try judged(a, failure, .{ .exit = 0, .stdout = "", .stderr = "" }, "")).?);
+    try t.expectEqual(null, try judged(a, failure, .{ .exit = 3, .stdout = "", .stderr = "boom" }, ""));
+    try t.expectEqualStrings("exit 1, want 7", (try judged(a, case(.{ .code = 7 }, .stdout, .lacks, "x"), .{ .exit = 1, .stdout = "", .stderr = "" }, "")).?);
+}
+
+test "a golden matches the output with Buck2's header, line ends and CI labels as golden() compares them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = verdict.golden_header;
+    try t.expect(try verdict.goldenMatches(a, "[\n  \"a\"\n]\n", h ++ "[\n  \"a\"\n]\n"));
+    // Output without a final newline: golden() ends every line with one.
+    try t.expect(try verdict.goldenMatches(a, "x", h ++ "x\n"));
+    // `\r\n` output against a `\n` golden.
+    try t.expect(try verdict.goldenMatches(a, "x\r\ny\r\n", h ++ "x\ny\n"));
+    // A CI label in either text is dropped before the comparison.
+    try t.expect(try verdict.goldenMatches(a, "[\n  \"ci:linux\",\n  \"a\"\n]\n", h ++ "[\n  \"a\"\n]\n"));
+    try t.expect(try verdict.goldenMatches(a, "[\n  \"a\"\n]\n", h ++ "[\n\t\"ci:mac\"\n  \"a\"\n]\n"));
+    // Without the header, one character off, or a line more: no match.
+    try t.expect(!try verdict.goldenMatches(a, "x\n", "x\n"));
+    try t.expect(!try verdict.goldenMatches(a, "x\n", h ++ "y\n"));
+    try t.expect(!try verdict.goldenMatches(a, "x\n", h ++ "x\nx\n"));
+    const golden = case(.{ .code = 0 }, .stdout, .golden, "golden/out.json");
+    try t.expectEqual(null, try judged(a, golden, .{ .exit = 0, .stdout = "x\n", .stderr = "" }, h ++ "x\n"));
+    try t.expectEqualStrings("stdout differs from the golden golden/out.json", (try judged(a, golden, .{ .exit = 0, .stdout = "y\n", .stderr = "" }, h ++ "x\n")).?);
+}
+
+test "lines split at every break Python's splitlines knows, and nowhere else" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try verdict.splitLines(a, "a\nb\rc\r\nd\x0be\x0cf\x1cg\x1dh\x1ei\xc2\x85j\xe2\x80\xa8k\xe2\x80\xa9l");
+    const want = [_][]const u8{ "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l" };
+    try t.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try t.expectEqualStrings(w, g);
+    // Lead bytes that start another character, and a lone `\r` at the end.
+    const other = try verdict.splitLines(a, "\xc2\xa9\xe2\x80\x94\xe2\x82\xac\r");
+    try t.expectEqual(@as(usize, 1), other.len);
+    try t.expectEqualStrings("\xc2\xa9\xe2\x80\x94\xe2\x82\xac", other[0]);
+    try t.expectEqual(@as(usize, 0), (try verdict.splitLines(a, "")).len);
+    try t.expectEqual(@as(usize, 2), (try verdict.splitLines(a, "\n\n")).len);
+}
+
+test "a CI label is a quoted ci: string alone on its line, with an optional comma" {
+    for ([_][]const u8{ "\"ci:x\"", "  \"ci:linux\",", "\t\"ci:\"" }) |l| try t.expect(verdict.isCiLabel(l));
+    for ([_][]const u8{ "\"cix\"", "\"ci:x\",,", "\"ci:x\" ", "\"ci:x", "x \"ci:x\"", "\"ci:x\"]" }) |l| try t.expect(!verdict.isCiLabel(l));
+}
+
+test "a judgement answers OutOfMemory, never a wrong verdict, when an allocation fails" {
+    const h = verdict.golden_header;
+    const runs = [_]struct { c: tables.Case, got: verdict.Outcome, golden: []const u8 }{
+        .{ .c = case(.{ .code = 0 }, .stdout, .contains, "y"), .got = .{ .exit = 1, .stdout = "", .stderr = "e\n" }, .golden = "" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .contains, "y"), .got = .{ .exit = 1, .stdout = "", .stderr = "" }, .golden = "" },
+        .{ .c = case(.nonzero, .stdout, .contains, "y"), .got = .{ .exit = 0, .stdout = "", .stderr = "" }, .golden = "" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .contains, "y"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .lacks, "x"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .exact, "y"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .golden, "golden/g"), .got = .{ .exit = 0, .stdout = "x\n\"ci:a\"\n", .stderr = "" }, .golden = h ++ "y\n" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .golden, "golden/g"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = h ++ "y" },
+    };
+    for (runs) |r| {
+        var fa = kit.Failing.init();
+        defer fa.deinit();
+        while (true) {
+            const why = verdict.judge(fa.allocator(), r.c, r.got, r.golden) catch continue;
+            try t.expect(why != null);
+            break;
+        }
+    }
+}

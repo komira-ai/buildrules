@@ -81,8 +81,8 @@ pub const Permanent = struct { file: []const u8, rule: Rule, max: usize, why: []
 
 /// What stays after the migration, each with its reason. A permanent entry that no longer applies is red: delete it.
 pub const permanent = [_]Permanent{
-    .{ .file = "site/static/install.sh", .rule = .sh_file, .max = 1, .why = "the installer people run as `curl | sh`: the one file that needs a shell on a machine we know nothing about" },
-    .{ .file = "site/static/install.sh", .rule = .shebang, .max = 1, .why = "the same installer: its first line names the shell that runs it" },
+    .{ .file = "tools/install/install.sh", .rule = .sh_file, .max = 1, .why = "the installer people run as `curl | sh`: the one file that needs a shell on a machine we know nothing about" },
+    .{ .file = "tools/install/install.sh", .rule = .shebang, .max = 1, .why = "the same installer: its first line names the shell that runs it" },
     .{ .file = "tools/install/install_script_test.zig", .rule = .shell_word, .max = 1, .why = "the installer's test runs it with the absolute path of the system shell and an empty PATH" },
 };
 
@@ -659,7 +659,7 @@ const opt_strict = Options{ .strict = true, .held_excluded = true };
 
 /// The tree of the permanent entries, so that a test can be about its own file.
 const perm_tree = [_]Entry{
-    .{ .path = "site/static/install.s" ++ "h", .text = "#!/bin/s" ++ "h\necho\n" },
+    .{ .path = "tools/install/install.s" ++ "h", .text = "#!/bin/s" ++ "h\necho\n" },
     .{ .path = "tools/install/install_script_test.zig", .text = "const x = &.{ \"/bin/s" ++ "h\" };\n" },
 };
 
@@ -811,8 +811,8 @@ test "VARIANT: a permanent entry whose file no longer needs it is red; so is one
     defer arena.deinit();
     const a = arena.allocator();
     const rep = try run(a, &.{perm_tree[1]}, "", opt_loose);
-    try expectErr(rep, "permanent entry site/static/install.s" ++ "h sh-file: the file no longer needs it");
-    try expectErr(rep, "permanent entry site/static/install.s" ++ "h shebang");
+    try expectErr(rep, "permanent entry tools/install/install.s" ++ "h sh-file: the file no longer needs it");
+    try expectErr(rep, "permanent entry tools/install/install.s" ++ "h shebang");
     try t.expectEqual(@as(usize, 2), rep.errors.items.len);
     const swapped = [_]Entry{ perm_tree[0], .{ .path = "tools/install/install_script_test.zig", .text = "const x = 1;\n" } };
     const rep2 = try run(a, &swapped, "", opt_loose);

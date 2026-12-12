@@ -1,11 +1,11 @@
 # infra/site: AWS infrastructure for the buildrules.dev website
 
 CDK (TypeScript, us-east-1) for a static site: a private S3 bucket behind CloudFront (origin access control), a
-Route 53 zone, a certificate, and an IAM role that the publish workflow assumes through GitHub OIDC. It is
+Route 53 zone, a certificate, and an IAM role that a publish workflow would assume through GitHub OIDC (see "Publishing"). It is
 self-contained: nothing else in this repository depends on it.
 
-The bucket holds the build of `site/` (its `dist/`) at its root. The publish workflow uploads with `aws s3`; it does not
-run CDK and has no rights beyond the bucket and one distribution.
+The bucket holds the documentation site, `//:docs` (README.md and the pages of `docs/`), at its root. The held script that
+publishes it uploads with `aws s3`; it does not run CDK (see "Publishing").
 
 **Every step is held**: an operator runs it with their own AWS credentials (an administrator of the AWS account you
 deploy to) and their own `gh` login. Each step is a dry run unless `--apply` is given, never forces, and refuses to run
@@ -94,31 +94,19 @@ cd infra/site && npm ci --ignore-scripts
 - Step 1: delete the stack; the zone is RETAINed, delete it in Route 53 by hand once nothing delegates to it.
 - Step 0: delete the environment; restore the sub template with `use_default=true`.
 
-## The publish workflow
+## Publishing
 
-The role trusts a workflow named exactly `.github/workflows/site-publish.yml`, run from `refs/heads/main`, in GitHub
-environment `prod`. That file exists: it is a reusable workflow, called by `.github/workflows/site.yml` (after a green
-`release` run on `main`, or by hand), and `ci/site_check.zig` holds both files to what follows.
+The site is `//:docs`, and the bundle that publishes it is `//:docs_publish`: the tree, its manifest and the held script
+`publish_docs.sh` (tools/docs/README.md, "docsite publish-script"). A person runs it with their own AWS credentials and a
+target file of two lines, `bucket=<the stack's bucket>` and `distribution=<the stack's distribution id>`: without `--go` it
+reads the live manifest and prints its plan, with `--go` it uploads, deletes what the new manifest no longer lists,
+invalidates what changed and records the manifest. No workflow publishes the site.
 
-- Its one job declares `environment: prod` and `permissions: id-token: write` (with `contents: read`), inside that file.
-  The caller grants `id-token: write` to that one call and to nothing else.
-- The call is `uses: ./.github/workflows/site-publish.yml`. The public repository's scrub does not allow the owner's name
-  in a file, so the explicit `<owner>/<name>/.github/workflows/site-publish.yml@refs/heads/main` form is not used. For a run
-  from `main` the local path is the same file at the same ref, so `job_workflow_ref` should be the one the role trusts; this
-  is the claim step 5 below prints, and it decides. If it differs, change `PUBLISH_WORKFLOW`, `WORKFLOW_REF` or
-  `GITHUB_ENVIRONMENT` in `lib/config.ts`, or the call, and redeploy step 3.
-- It reads the three variables of step 4 from the environment, masks them before use, assumes the role (1 h session;
-  the exchange is two calls, no third-party action), `aws s3 sync`s the tree built by `//site:dist` (the stylesheet whose
-  name carries a hash first, immutable; the pages with `--delete`, sparing the hashed stylesheets and `releases/`; the page
-  of the release, never pruned), creates an invalidation of `/*`, and fetches the site back to compare it.
-- **Fail safe**: until the setup is done it deploys nothing and is green. With no environment `prod` the plan job of
-  `site.yml` gives a notice and stops; with a variable of the environment empty the first step of the job gives a notice
-  and every later step is skipped. Nothing here makes a release red.
-
-5. **Claims**: after steps 0 to 4 and the merge of the workflows, run the workflow `site` from `main` with `claims_only`
-   set (Actions > site > Run workflow). It prints the token's `sub`, `job_workflow_ref`, `environment`, `repository_id`,
-   `repository_owner_id`, `ref` and `aud` (never the token) and deploys nothing. Compare `sub` with the one below.
-6. **First publish**: run `site` again without `claims_only`, or merge to `main`. Nothing else is needed.
+The publish role of the stack (below) trusts a workflow named exactly `.github/workflows/site-publish.yml`, run from
+`refs/heads/main`, in GitHub environment `prod`. **That file no longer exists**: the workflows `site.yml` and
+`site-publish.yml`, which built the TypeScript site and uploaded it, were deleted with it. The role and its trust are left as
+they are (`lib/config.ts`); no workflow of the repository can assume the role while no file of that name runs from `main`.
+Removing the role, or making it trust another publisher, is a change to this stack and to its step 3.
 
 ## The OIDC `sub`
 
@@ -132,8 +120,7 @@ Role `buildrules-prod-publish`, max session 1 h, trust `sts:AssumeRoleWithWebIde
 `<ownerId>` and `<repoId>` are the immutable numeric ids of `gh api repos/<owner>/<name> --jq '.owner.id,.id'`, in the
 immutable-subject form. `job_workflow_ref` is the ref of the workflow file that contains the job: for a reusable
 workflow it is the CALLED file, not the caller. This follows GitHub's documentation of the claim; it is NOT verified
-against a live token. Verify before relying on it (step 5 above): run the workflow `site` with `claims_only`, which runs from `site-publish.yml@refs/heads/main` in
-environment `prod`, prints the token's `sub` and `job_workflow_ref` (never the token itself) and compare. If the
+against a live token, and cannot be while the workflow file it names does not exist (see "Publishing"). If a token's
 printed `sub` differs, change `PUBLISH_WORKFLOW`, `WORKFLOW_REF` or `GITHUB_ENVIRONMENT` in `lib/config.ts`, re-run
 `npm test`, and redeploy step 3.
 

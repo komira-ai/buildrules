@@ -32,8 +32,8 @@ no startup file, needs no root, and installs nothing if a check fails:
 curl -fsSL https://buildrules.dev/install.sh | sh
 ```
 
-The site is not published yet (**planned**), so that address answers only after the repository owner has
-published it. Until then run the script from a checkout of the repository: `sh site/static/install.sh`.
+That address is **planned**: the site does not serve the script yet, so it answers only once the repository
+owner publishes it there. Until then run the script from a checkout of the repository: `sh tools/install/install.sh`.
 Options follow `sh -s --` when the script is piped: `--version V` installs that release instead of the
 latest, `--prefix DIR` installs `DIR/bin/buildrules` instead of under `~/.buildrules`, `--verify` also
 checks the keyless signature of the tarball with `cosign verify-blob` (it stops if `cosign` is not

@@ -1,4 +1,4 @@
-//! Runs site/static/install.sh (under the busybox `sh` this test runs beside: it is the one shell script of the project, because `curl | sh` needs one)
+//! Runs tools/install/install.sh (under the busybox `sh` this test runs beside: it is the one shell script of the project, because `curl | sh` needs one)
 //! against fake releases served over loopback, and then injects defects in copies of the script and requires the same checks to go red for each.
 //!
 //! The script runs the way a user's does, on a PATH this test builds for it: the busybox applets it needs (awk, tar, mktemp, mkdir, cp, chmod, mv, rm,
@@ -22,7 +22,7 @@
 //! the wrong identity, ...) and requires a failing check for every one of them.
 //!
 //! The standing limit: the real curl is not on the PATH of a build action, so the HTTP client is fakes.zig's. What it leaves untested is curl itself and the
-//! TLS to GitHub; the release workflow's own steps and the live smoke test of the site are where a real curl meets the real URL.
+//! TLS to GitHub; the release workflow's own steps are where a real curl meets the real URL.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -726,7 +726,7 @@ test "install.sh against fake releases, and the known defects are caught" {
 
     const fx = try Fx.init(a);
     defer fx.stop();
-    const script = try join(a, &.{ fx.work, "site", "static", "install.sh" });
+    const script = try join(a, &.{ fx.work, "tools", "install", "install.sh" });
 
     // The script as it is: every check passes.
     var rep = Rep{ .verbose = true };

@@ -32,10 +32,10 @@ beta/             the files and commands (STEPS) of those hello-world repositori
 ci/               the CI matrix (`buck2 build //ci:matrix`): examples on the default and oldest Rust, both zigs, ISA v1 and v3, the refusals, examples/crates, examples/gitcrates;
                   `//ci:mojo`: the Mojo examples; ci/negative known defects; `//ci:no_shell`: the lint that keeps shells and busybox out of the rules (ci/no_shell_allow.tsv lists what is left)
 AGENTS.md         the rules every change is written and reviewed against; CLAUDE.md imports it, `//ci:agents_check` holds its shared core to ci/shared_core.md
-docs/             docs/why.md (the argument and the design) and docs/how.md (the manual): the site's Why and How pages repeat them and its tests check both against the sources;
+docs/             docs/why.md (the argument and the design) and docs/how.md (the manual);
                   docs/contract.md, docs/pins.md, docs/cxx_defects.md; docs/docs.toml lists them and this page for the documentation site,
                   `buck2 build //:docs`: every block classified, the blocks that run run, then the site written (the docs tools of tools/docs, built here)
-site/, infra/     the buildrules.dev site (built and tested on the farm) and its infrastructure
+infra/            the hosting stack of the buildrules.dev site (CDK), whose steps a person runs
 examples/hello    rust_binary + rust_library + rust_test (welded) + run_check
 examples/isa      Rust and C built at an ISA level; isa_audit reads the machine code for ymm
 examples/crates   a workspace of its own (the cell `crates`) with crates.io dependencies: a build script (cc) that compiles zstd and a crate that links it;

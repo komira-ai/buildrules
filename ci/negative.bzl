@@ -575,10 +575,13 @@ FAULTY = [
     # target and this repository's site. The site written behind the checks (`:<name>`, `docsite render`) does not exist while one is red: the rows
     # failing_block_means_no_dist and failing_link_means_no_dist, the control the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
     # declares none, is red with mcp-off; the control is the fixture's site. The same gate of the repository's own site (docs/docs.toml declares
-    # no server either) is red the same way, its control that site. The API: a method with no comment that no allow file lists is
-    # red with `undocumented-new` (:undocumented_new_api, and the site behind it, :undocumented_new), an allow file that lists a method with a
-    # comment with `allowlist-stale` (:allowlist_stale_api), the control of both the green fixture's API pages (:docs_api, whose allow file
-    # lists exactly its method with none), and an `[api.excluded]` key no proto declares with `excluded-unused` (:excluded_unused_manifest).
+    # no server either) is red the same way, its control that site. The reproducibility check (`docs_repro`, `:<name>_repro`) given docsite's
+    # variant with one defect each, the rows map_order_dependence_turns_red, absolute_path_turns_red and clock_turns_red: red with the file the
+    # two renders differ in; the control the same check given the variant with no defect. The API: a method with no comment that no allow
+    # file lists is red with `undocumented-new` (:undocumented_new_api, and the site behind it, :undocumented_new), an allow file that lists
+    # a method with a comment with `allowlist-stale` (:allowlist_stale_api), the control of both the green fixture's API pages (:docs_api,
+    # whose allow file lists exactly its method with none), and an `[api.excluded]` key no proto declares with `excluded-unused`
+    # (:excluded_unused_manifest).
     ("//:docs_mcp", "//:docs", "docsite: mcp-off: docs/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docsite: mcp-off: rules/docs/tests/fixture/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture_faulty:allowlist_stale_api", "//rules/docs/tests/fixture:docs_api", "protodoc: allowlist-stale: fixture.v1.Greeter.Hello: listed in rules/docs/tests/fixture_faulty/allowlist_stale/api_undocumented.txt but is not shown without a comment"),
@@ -588,6 +591,9 @@ FAULTY = [
     ("//rules/docs/tests/fixture_faulty:failing_block", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:failing_block_blocks_failing_block_index", "//rules/docs/tests/fixture:docs_blocks_docs_guide", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:missing_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/missing_binding/docs.toml:17:binding-missing: the binding `greet` is not given to docblocks"),
+    ("//rules/docs/tests/fixture_faulty:repro_absolute_path_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: index.html: the two renders differ at byte "),
+    ("//rules/docs/tests/fixture_faulty:repro_clock_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: sitemap.xml: the two renders differ at byte "),
+    ("//rules/docs/tests/fixture_faulty:repro_map_order_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: files.txt: the two renders differ at byte "),
     ("//rules/docs/tests/fixture_faulty:unbound_runner_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unbound_runner/docs.toml:15:runner-unbound: the runner of `sql` is `fixture-sq`"),
     ("//rules/docs/tests/fixture_faulty:undocumented_new", "//rules/docs/tests/fixture:docs", "protodoc: undocumented-new: fixture.v1.Greeter.Wave: no comment in the proto"),
     ("//rules/docs/tests/fixture_faulty:undocumented_new_api", "//rules/docs/tests/fixture:docs_api", "protodoc: undocumented-new: fixture.v1.Greeter.Wave: no comment in the proto"),
@@ -609,6 +615,8 @@ FAULTY = [
     ("//ci/faulty:typecheck_of_a_type_error", "//ci/faulty:typecheck_of_a_clippy_warning", "error[E0308]: mismatched types"),
     ("//ci/faulty:typecheck_of_a_type_error_in_its_tests", "//ci/faulty:typecheck_of_the_library_beside_a_type_error_in_its_tests", "cannot add `&str` to `u32`"),
     ("//ci/faulty:lint_of_a_clippy_warning", "//ci/faulty:typecheck_of_a_clippy_warning", "unneeded `return` statement"),
+    # The check that the TypeScript site is gone (ci/no_ts_site_check.zig) given a TypeScript file under site/: red, naming the file.
+    ("//ci/faulty:no_typescript_site_files_remain_with_a_ts_file_under_site", "//ci:no_typescript_site_files_remain", "RED: site/tools/build.ts: a file of the TypeScript site under site/, which was deleted"),
 ]
 
 # Defects only a farm shows. An action of local mode runs in the checkout (docs/contract.md, section 14), where a file a unit does not declare is there to

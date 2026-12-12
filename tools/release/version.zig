@@ -98,7 +98,7 @@ pub fn previousOf(existing: []const Version, v: Version) ?Version {
 ///  - `docs/` (the documents), `*.md` anywhere (READMEs, RELEASING.md), `LICENSE`, `.gitignore`;
 ///  - `.github/` (the workflows) and `ci/` (the CI target groups, the completeness check, the workflow check).
 /// Everything else is released: the rules, the toolchain pins, the command line, `VERSION`, `tools/` (the release tool included),
-/// the examples, and also `site/` and `infra/`, which are code that is built and tested.
+/// the examples, and also `infra/`, which is code that is built and tested.
 pub fn isDocOrCi(path: []const u8) bool {
     if (std.mem.startsWith(u8, path, "docs/")) return true;
     if (std.mem.startsWith(u8, path, ".github/")) return true;

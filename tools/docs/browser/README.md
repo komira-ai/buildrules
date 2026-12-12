@@ -38,7 +38,7 @@ their own, since jsdom has neither.
 `package.json` names the development packages at exact versions: `typescript` (the tsc that compiles the modules), `jest`,
 `ts-jest`, `@types/jest` and `jest-environment-jsdom` (which brings jsdom). `package-lock.json` holds every package of their closure
 with its integrity hash, and `pins.lock.bzl` holds each tarball's URL, sha512, sha256 and size, which `npm_modules` fetches and
-checks. The pins are made the way `site/` makes its own (`site/pins.toml`): `pins.toml` lists nothing, since the package pins only
+checks. The pins are made the way `infra/site` makes its own (`infra/site/pins.toml`): `pins.toml` lists nothing, since the package pins only
 npm tarballs; after a change to `package.json`, `npm install --package-lock-only --ignore-scripts` writes `package-lock.json`, and
 `./buck2 run buildrules//rules/kpin -- update --pins pins.toml --lock pins.lock.bzl --npm package-lock.json`, run in this directory,
 fetches what the lock lacks and writes `pins.lock.bzl`. Neither step runs in a build.
