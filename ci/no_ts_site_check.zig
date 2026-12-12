@@ -79,6 +79,41 @@ pub fn run(a: std.mem.Allocator, paths: []const []const u8) !Report {
     return rep;
 }
 
+/// What one run of the command line comes to: its exit status, the file to write the report to (none for a usage error) and the text it prints.
+pub const Outcome = struct { code: u8, out: ?[]const u8, text: []const u8 };
+
+pub const usage = "usage: no_ts_site <out> [--require <path>]... <path>...";
+
+/// The command line of ci/no_ts_site_main.zig, without the program's name: `<out> [--require <path>]... <path>...`. A usage error, a
+/// `--require` without its path, or a required path that is not among the paths is status 2 with the reason and no report; otherwise the
+/// report, and status 0 when nothing is red or 1 when something is.
+pub fn cli(a: std.mem.Allocator, args: []const []const u8) !Outcome {
+    if (args.len < 1) return .{ .code = 2, .out = null, .text = "no_ts_site: " ++ usage ++ "\n" };
+    var required = std.ArrayList([]const u8).init(a);
+    var paths = std.ArrayList([]const u8).init(a);
+    var k: usize = 1;
+    while (k < args.len) : (k += 1) {
+        if (std.mem.eql(u8, args[k], "--require")) {
+            if (k + 1 >= args.len) return .{ .code = 2, .out = null, .text = "no_ts_site: --require takes a path\n" };
+            try required.append(args[k + 1]);
+            k += 1;
+            continue;
+        }
+        try paths.append(args[k]);
+    }
+    for (required.items) |r| {
+        const found = for (paths.items) |p| {
+            if (std.mem.eql(u8, p, r)) break true;
+        } else false;
+        if (!found) return .{ .code = 2, .out = null, .text = try std.fmt.allocPrint(a, "no_ts_site: the required file {s} is not among the inputs: a package is missing its scrub_files\n", .{r}) };
+    }
+    const rep = try run(a, paths.items);
+    var text = std.ArrayList(u8).init(a);
+    try text.writer().print("no_ts_site: {d} files scanned, {d} red\n", .{ rep.scanned, rep.errors.items.len });
+    for (rep.errors.items) |e| try text.writer().print("RED: {s}\n", .{e});
+    return .{ .code = if (rep.errors.items.len == 0) 0 else 1, .out = args[0], .text = text.items };
+}
+
 // ---- tests ---------------------------------------------------------------------------------------------------------------------------------
 
 const t = std.testing;
@@ -170,4 +205,38 @@ test "an empty tree is red for every entry of allowed, so a check given no packa
 
 test "every entry of allowed ends with a slash, so that a directory never matches another that only starts alike" {
     for (allowed) |d| try t.expect(std.mem.endsWith(u8, d.dir, "/") and d.why.len > 0);
+}
+
+test "cli: a required path among the paths passes, with the report and status 0" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const o = try cli(arena.allocator(), &.{ "report.txt", "--require", "BUCK", "BUCK", "tools/docs/browser/src/copy.ts", "infra/site/lib/config.ts" });
+    try t.expectEqual(@as(u8, 0), o.code);
+    try t.expectEqualStrings("report.txt", o.out.?);
+    try t.expectEqualStrings("no_ts_site: 3 files scanned, 0 red\n", o.text);
+}
+
+test "cli: a required path that is not among the paths is status 2, names it, and writes no report" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const o = try cli(arena.allocator(), &.{ "report.txt", "--require", "BUCK", "--require", "tools/docs/browser/src/copy.ts", "BUCK", "infra/site/lib/config.ts" });
+    try t.expectEqual(@as(u8, 2), o.code);
+    try t.expect(o.out == null);
+    try t.expectEqualStrings("no_ts_site: the required file tools/docs/browser/src/copy.ts is not among the inputs: a package is missing its scrub_files\n", o.text);
+}
+
+test "cli: a red tree is status 1 with each finding; --require without a path and no arguments are status 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const red = try cli(a, &.{ "out", "tools/docs/browser/src/copy.ts", "infra/site/lib/config.ts", "site/tools/build.ts" });
+    try t.expectEqual(@as(u8, 1), red.code);
+    try t.expectEqualStrings("no_ts_site: 3 files scanned, 1 red\nRED: " ++ comptime underSite("site/tools/build.ts") ++ "\n", red.text);
+    const dangling = try cli(a, &.{ "out", "BUCK", "--require" });
+    try t.expectEqual(@as(u8, 2), dangling.code);
+    try t.expect(dangling.out == null);
+    try t.expectEqualStrings("no_ts_site: --require takes a path\n", dangling.text);
+    const none = try cli(a, &.{});
+    try t.expectEqual(@as(u8, 2), none.code);
+    try t.expectEqualStrings("no_ts_site: usage: no_ts_site <out> [--require <path>]... <path>...\n", none.text);
 }
