@@ -14,7 +14,7 @@
 # the validate tests read are written by the tests (src/kit_test.zig). Not in a release yet.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_module", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -122,6 +122,25 @@ zig_test(
     src = "src/tarball_test.zig",
     imports = ["src/tarball.zig", "src/tree.zig"] + _KIT,
     zig = _ZIG,
+)
+
+# validate's readers, for docsite's check-dist (tools/docs/docsite/src/check_skills.zig), which holds the skills of a built site with
+# them: the reader of a tarball and the check that it unpacks to a tree (src/tarball.zig, with the tree it reads, src/tree.zig), and the
+# finder of the links of a SKILL.md body (src/links.zig). Readers only: the writer of the tarball (src/tar.zig) and the assembler are in
+# neither, and docsite's :check_dist_has_no_dependency_on_writer holds that.
+zig_module(
+    name = "skill_links",
+    src = "src/links.zig",
+    unit_tests = [":links_unit"],
+    visibility = ["//tools/docs/docsite:"],
+)
+
+zig_module(
+    name = "skill_tarball",
+    src = "src/tarball.zig",
+    imports = ["src/tree.zig"],
+    unit_tests = [":tarball_unit"],
+    visibility = ["//tools/docs/docsite:"],
 )
 
 # golden_bundle_for_tierstore_example, tarball_equal_bytes_two_builds, links_rewritten_both_kinds, include_cli_without_api_cli_fails,

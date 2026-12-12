@@ -28,6 +28,10 @@ Base URL: https://tierstore.dev/
 - [A cache of hot objects in front of a cold store](https://tierstore.dev/docs/examples/cache-hot-cold.md): A fast directory that holds the objects read most, in front of a slow one that holds them all.
 - [A cache in front of S3](https://tierstore.dev/docs/examples/cache-in-front-of-s3.md): A local directory in front of a remote bucket, so that a read of an object in use does not leave the node.
 
+## Skills
+
+- [tierstore](https://tierstore.dev/skills/tierstore/SKILL.md): Configure, run and check tierstore, an S3 server in front of a hot and a cold tier. Use when the user mentions tierstore, a hot and cold S3 cache, or needs a tierstore.toml.
+
 ## Optional
 
 - [The tree manifest](https://tierstore.dev/docs/tree-manifest.md): The manifest of the files of a tree, which a cold tier reads to list a directory without listing its store.

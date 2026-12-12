@@ -15,13 +15,16 @@
 //!     - [<title>](https://<domain>/<raw path>): <note>
 //!
 //! Line 1 is the H1, line 3 the blockquote, line 5 the Base URL. Then the sections that are not optional, in the order of docs.toml,
-//! then `## Reference` (the reference pages), `## Skills` (the skills), and one `## Optional` that holds the pages of every
+//! then `## Reference` (the reference pages), `## Skills` (the skills, each by its name, the URL of its `SKILL.md` and its
+//! `use_when`), and one `## Optional` that holds the pages of every
 //! `optional = true` section, in the order of docs.toml; a section with no page is not written. Each page is a line of its title (its
 //! H1, with `\`, `[` and `]` escaped by a `\`), the URL of its raw twin (twin.zig, `url`), and its note: the section's `note` when it
 //! has one, else the first sentence of the page's first paragraph cut at 160 characters (`note`), white space collapsed to single
 //! spaces; a page with neither has no `: <note>`. Sections are a blank line apart; the file ends with one line ending.
 //!
-//! llms-full.txt is `# <name>: the docs in one file`, the blockquote, and each page of llms.txt in the same order: a line
+//! llms-full.txt is `# <name>: the docs in one file`, the blockquote, and each page of llms.txt in the same order, the skills left out (a
+//! skill is not a page: an agent installs its tree or tarball, and its SKILL.md starts with front matter, which llms-lint refuses after a
+//! page marker): a line
 //! `<!-- <its URL> -->`, its raw twin whole (and a line ending when the twin has none at its end), then each example file the page links
 //! to that is text (UTF-8, no NUL byte; a picture helps no agent), in the order the page first links each: a blank line,
 //! `<!-- file: <its path from the tree's root> -->` and the file in a fence of backticks one longer than the longest run of backticks in
@@ -57,8 +60,8 @@ pub const Input = struct {
     domain: []const u8,
     /// The sections that are not optional, in the order of docs.toml.
     sections: []const Section,
-    /// The reference pages (the command reference and the API pages, site.zig `withReference`) and the skills: render is given no
-    /// skill yet (tools/docs/README.md), so dist.zig passes none.
+    /// The reference pages (the command reference and the API pages, site.zig `withReference`) and the skills, which llms.txt lists
+    /// and llms-full.txt leaves out.
     reference: []const Item = &.{},
     skills: []const Item = &.{},
     /// The pages of every optional section, in the order of docs.toml.
@@ -112,8 +115,10 @@ pub fn full(alloc: Allocator, in: Input) Allocator.Error![]u8 {
 /// llms-full.txt of `in`, written to `w`; `full` gives it as bytes.
 pub fn writeFull(w: *std.Io.Writer, alloc: Allocator, in: Input) (std.Io.Writer.Error || Allocator.Error)!void {
     try w.print("# {s}: the docs in one file\n\n> {s}\n", .{ in.name, try collapse(alloc, in.summary) });
+    var pages = in;
+    pages.skills = &.{};
     var first = true;
-    for (try ordered(alloc, in)) |s| {
+    for (try ordered(alloc, pages)) |s| {
         for (s.items) |item| {
             if (!first) try w.writeAll("\n---\n");
             first = false;

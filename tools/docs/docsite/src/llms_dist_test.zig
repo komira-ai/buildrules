@@ -1,5 +1,6 @@
 //! The raw twins, llms.txt and llms-full.txt dist.zig writes: writer_matches_hand_written_sample (the tierstore site of the docs design,
-//! testdata/llms/README.md), excluded_page_in_neither_file, llms_full_holds_example_file_after_page, the twin of every page of the
+//! testdata/llms/README.md, with its skill), llms_skills_section_lists_skill_md, excluded_page_in_neither_file,
+//! llms_full_holds_example_file_after_page, the twin of every page of the
 //! fixture site, a section's note, the optional sections merged, a home page no section lists, the example files llms-full.txt holds and
 //! leaves out, llms-lint finding nothing in what is written, and every allocation failing.
 
@@ -8,14 +9,27 @@ const dist = @import("dist.zig");
 const fixture = @import("fixture_test.zig");
 const lint = @import("llms_lint.zig");
 const site = @import("site.zig");
+const tgz = @import("skill_tgz_test.zig");
 const t = std.testing;
 
-/// A scratch directory: a tree of `files` under `tree/`, its site written under `out/`.
+/// The bundle of the tierstore skill as `skillbundle assemble` writes it, written by hand for these tests: llms.txt names the skill by
+/// docs.toml's `[skill]`, and dist copies the bundle as it is.
+const tierstore_skill = [_]tgz.File{
+    .{ .path = "SKILL.md", .bytes = "---\nname: tierstore\ndescription: \"Configure, run and check tierstore, an S3 server in front of a hot " ++
+        "and a cold tier. Use when the user mentions tierstore, a hot and cold S3 cache, or needs a tierstore.toml.\"\nlicense: Apache-2.0\n---\n\n" ++
+        "# tierstore\n\nWrite a [tierstore.toml](examples/tierstore.toml) as [the guide](references/configure.md) says.\n" },
+    .{ .path = "examples/tierstore.toml", .bytes = @embedFile("testdata/llms/tierstore/examples/directory-as-bucket/tierstore.toml") },
+    .{ .path = "references/configure.md", .bytes = @embedFile("testdata/llms/tierstore/docs/configure.md") },
+};
+
+/// A scratch directory: a tree of `files` under `tree/`, its site written under `out/`, and the tierstore skill's bundle under `bundle/`,
+/// which a render is given when docs.toml has `[skill]`.
 const Run = struct {
     tmp: t.TmpDir,
     arena: std.heap.ArenaAllocator,
     tree: std.fs.Dir,
     out: std.fs.Dir,
+    bundle: std.fs.Dir,
 
     fn init(files: []const fixture.File) !Run {
         var tmp = t.tmpDir(.{});
@@ -26,21 +40,36 @@ const Run = struct {
             if (std.fs.path.dirname(f.path)) |d| try tree.makePath(d);
             try tree.writeFile(.{ .sub_path = f.path, .data = f.bytes });
         }
-        return .{ .tmp = tmp, .arena = .init(t.allocator), .tree = tree, .out = try tmp.dir.makeOpenPath("out", .{ .iterate = true }) };
+        var bundle = try tmp.dir.makeOpenPath("bundle", .{});
+        errdefer bundle.close();
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        errdefer arena.deinit();
+        try bundle.makePath("tierstore/examples");
+        try bundle.makePath("tierstore/references");
+        for (tierstore_skill) |f| try bundle.writeFile(.{ .sub_path = try std.mem.concat(arena.allocator(), u8, &.{ "tierstore/", f.path }), .data = f.bytes });
+        try bundle.writeFile(.{ .sub_path = "tierstore.tar.gz", .data = try tgz.of(arena.allocator(), "tierstore", &tierstore_skill) });
+        return .{ .tmp = tmp, .arena = arena, .tree = tree, .out = try tmp.dir.makeOpenPath("out", .{ .iterate = true }), .bundle = bundle };
     }
 
     fn deinit(r: *Run) void {
+        r.bundle.close();
         r.out.close();
         r.tree.close();
         r.arena.deinit();
         r.tmp.cleanup();
     }
 
+    /// The bundle to render the site `s` with: the tierstore skill's when `s` has a skill.
+    fn bundleOf(r: *Run, s: site.Site) ?std.fs.Dir {
+        return if (s.skill != null) r.bundle else null;
+    }
+
     /// Renders the tree into `out/`; it must be written.
     fn render(r: *Run) !void {
         const a = r.arena.allocator();
         const src = try r.tree.readFileAlloc(a, "docs.toml", 1 << 20);
-        try t.expectEqual(dist.Outcome.written, try dist.write(a, (try site.load(a, "docs.toml", src)).site, r.tree, r.out, "out"));
+        const s = (try site.load(a, "docs.toml", src)).site;
+        try t.expectEqual(dist.Outcome.written, try dist.write(a, s, r.tree, r.bundleOf(s), r.out, "out"));
     }
 
     fn read(r: *Run, path: []const u8) ![]u8 {
@@ -95,6 +124,22 @@ test "writer_matches_hand_written_sample" {
     defer r.deinit();
     try r.render();
     try t.expectEqualStrings(@embedFile("testdata/llms/tierstore.llms.txt"), try r.read("llms.txt"));
+    try r.lintClean();
+}
+
+test "llms_skills_section_lists_skill_md" {
+    // The skill of docs.toml is the one line of `## Skills`, after the sections and before `## Optional`: its name, the URL of the
+    // SKILL.md dist holds (the bundle's, byte for byte) and its use_when whole; llms-full.txt holds no skill, and llms-lint finds the URL.
+    var r = try Run.init(&tierstore);
+    defer r.deinit();
+    try r.render();
+    const llms = try r.read("llms.txt");
+    try expectContains(llms, "\n\n## Skills\n\n- [tierstore](https://tierstore.dev/skills/tierstore/SKILL.md): Configure, run and check tierstore, " ++
+        "an S3 server in front of a hot and a cold tier. Use when the user mentions tierstore, a hot and cold S3 cache, or needs a " ++
+        "tierstore.toml.\n\n## Optional\n");
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, llms, "/skills/"));
+    try t.expectEqualStrings(tierstore_skill[0].bytes, try r.read("skills/tierstore/SKILL.md"));
+    try t.expect(std.mem.indexOf(u8, try r.read("llms-full.txt"), "/skills/") == null);
     try r.lintClean();
 }
 
@@ -277,7 +322,7 @@ test "every allocation that fails on the way to the twins and the llms files is 
             var arena = std.heap.ArenaAllocator.init(t.allocator);
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
-            if (dist.write(failing.allocator(), s, r.tree, r.out, "out")) |got| {
+            if (dist.write(failing.allocator(), s, r.tree, r.bundleOf(s), r.out, "out")) |got| {
                 try t.expect(!failing.has_induced_failure);
                 try t.expectEqual(dist.Outcome.written, got);
                 break;

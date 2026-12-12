@@ -31,6 +31,9 @@
 //! `reference/api/` (the services and packages, which link to the methods); llms.txt's `## Reference` lists every reference page. A
 //! page of docs.toml at a reference page's path is refused, `page-url-twice`.
 //!
+//! The skill of `[skill]`, when docs.toml has one, is its `name` and its `use_when`: dist.zig publishes the bundle `skillbundle assemble`
+//! wrote for it under `skills/<name>/` and lists it in llms.txt by them.
+//!
 //! `mcpOn` reads the same docs.toml for one thing: whether it declares the MCP server of the site, `[api.mcp]`. One that does not is
 //! `mcp-off`.
 
@@ -43,6 +46,9 @@ const Allocator = std.mem.Allocator;
 /// A section of the navigation and of llms.txt: its name, its pages (as indices into `Site.links.pages`), its `note` and whether it is
 /// `optional`.
 pub const Section = struct { name: []const u8, pages: []const usize, note: ?[]const u8 = null, optional: bool = false };
+
+/// The skill of a site (`[skill]` of docs.toml): its name and when to use it, which llms.txt lists it by.
+pub const Skill = struct { name: []const u8, use_when: []const u8 };
 
 pub const Site = struct {
     /// `name` of docs.toml.
@@ -66,6 +72,8 @@ pub const Site = struct {
     reference_nav: []const usize = &.{},
     /// The bytes of the pages that are no file of the tree: the reference pages, by their path.
     generated: []const Source = &.{},
+    /// `[skill]` of docs.toml, when it has one.
+    skill: ?Skill = null,
 };
 
 /// A page that is no file of the tree: its path on the site's tree and its bytes.
@@ -175,6 +183,8 @@ pub fn load(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error
         .sections = sections.items,
         .api = if (m.api) |a| a.protos.len > 0 else false,
         .cli = if (m.api) |a| (if (a.cli) |c| c.text else null) else null,
+        // The schema refuses a `[skill]` without `name` or `use_when` (skill-name-bad, skill-use-when-bad), so a decoded one has both.
+        .skill = if (m.skill) |k| .{ .name = k.name.?.text, .use_when = k.use_when.?.text } else null,
     } };
 }
 

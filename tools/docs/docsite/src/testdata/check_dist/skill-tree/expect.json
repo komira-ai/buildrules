@@ -1,0 +1,9 @@
+{
+  "refusals": [
+    {
+      "code": "skill-tree",
+      "file": "skills/demo/examples/unlinked.toml",
+      "line": 0
+    }
+  ]
+}

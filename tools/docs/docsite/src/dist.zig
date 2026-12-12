@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The site written into dist: every page of docs.toml as its HTML document and its raw twin, 404.html, the style sheets, a copy of each
-//! example file a page links to, llms.txt and llms-full.txt, robots.txt and sitemap.xml. Nothing is written until every page is rendered
-//! and checked, so a refused site leaves no page behind.
+//! example file a page links to, the skill, llms.txt and llms-full.txt, robots.txt and sitemap.xml. Nothing is written until every page
+//! is rendered and checked, so a refused site leaves no page behind.
 //!
 //! 1. Each page (site.zig, in its order) is read from the tree, or is a reference page the build wrote (site.zig, `withReference`), and
 //!    is rendered (render.zig), its links resolved on the site (links.zig).
 //!    A page that refuses (a diagram, `link-escape`) or has no H1, the title it is listed by (`page-h1`), refuses the site.
-//! 2. The example files the pages link to are each read, once: one that is not there, is not a file, or is larger than a page may be,
-//!    is exit 2 before anything is written. A page that links to one is rendered again with those of at most `max_view_bytes`, so a
-//!    link to a short one shows it (render.zig, `max_view_lines`).
+//! 2. The example files the pages link to are each read, once: one that is not there, is not a file, or is larger than a page may be, is
+//!    exit 2 before anything is written. A page that links to one is rendered again with those of at most `max_view_bytes`, so a link to a
+//!    short one shows it (render.zig, `max_view_lines`). Then the skill, when docs.toml has `[skill]`: the bundle `skillbundle assemble`
+//!    wrote for it, read from the directory given (`--skill`, the assembler's `--out`): the tree `<name>/` (every file of it, through
+//!    skillbundle validate's reader of a tree, which takes files and directories only) and its tarball `<name>.tar.gz`. A docs.toml with
+//!    `[skill]` and no bundle, a bundle and no `[skill]`, and a tree or tarball that is not there or cannot be read are exit 2, before
+//!    anything is written: a site with a skill is never published without it.
 //! 3. The navigation is the sections of docs.toml, then a section Reference of the command reference and the API pages directly under
 //!    `reference/api/` when the site has reference pages, each page by its title (layout.zig); each page is laid out in its document, and a
 //!    document holding what the Content-Security-Policy would block (csp.zig) refuses the site, `csp-inline`.
@@ -16,20 +20,23 @@
 //!    `404.html`, the page of an address the site does not have, with the same navigation and the body and title of
 //!    assets/404.html (assets/assets.zig); the raw twin of each page (twin.zig) to the path of its raw URL, `index.md` and `docs/x.md`;
 //!    assets/theme.css and assets/site.css to `assets/<hash>/`; each example file linked, once, copied byte for byte to
-//!    `examples/<its path from the tree's root>`, the path of its URL (links.zig), in the order of the paths; llms.txt and llms-full.txt
+//!    `examples/<its path from the tree's root>`, the path of its URL (links.zig), in the order of the paths; the skill's tree, each file
+//!    byte for byte, to `skills/<name>/` and its tarball, byte for byte, to `skills/<name>.tar.gz`; llms.txt and llms-full.txt
 //!    (llms.zig); and `robots.txt` and `sitemap.xml` (sitemap.zig), which list the pages by their URL at `domain` of docs.toml.
 //!
 //! llms.txt lists the sections of docs.toml with each page's title, the URL of its raw twin and its note (the section's `note`, else the
 //! first sentence of the page's first paragraph, render.zig); every reference page goes under `## Reference`, with no note; the pages
 //! of the optional sections go under one `## Optional`. A home
 //! page no section lists is the first page of the first section that is not optional, or of a section `Docs` before the optional ones
-//! when there is none. llms-full.txt holds each page's twin and the example files it links to that are text.
+//! when there is none. The skill is the line of `## Skills`: its name, the URL of `skills/<name>/SKILL.md` and its `use_when`.
+//! llms-full.txt holds each page's twin and the example files it links to that are text, and no skill (llms.zig says why).
 //!
 //! What is written depends on the bytes of docs.toml, of the pages and of the example files alone: no clock, no path of the tree or of
 //! `out`, no order but docs.toml's and the paths'.
 
 const std = @import("std");
 const assets = @import("assets");
+const bundle_reader = @import("skill_tarball");
 const csp = @import("csp.zig");
 const layout = @import("layout.zig");
 const links = @import("links.zig");
@@ -59,8 +66,8 @@ pub const Outcome = union(enum) {
 };
 
 /// Renders every page of `s`, each read from `tree` (the directory of docs.toml), and writes the site into `out`, named `out_name` in a
-/// message.
-pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, out_name: []const u8) Allocator.Error!Outcome {
+/// message. `bundle` is the directory `skillbundle assemble` wrote the skill of `s` into (`--skill`); given exactly when `s` has a skill.
+pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, bundle: ?std.fs.Dir, out: std.fs.Dir, out_name: []const u8) Allocator.Error!Outcome {
     const pages = s.links.pages;
     const rendered = try alloc.alloc(render.Page, pages.len);
     const sources = try alloc.alloc([]const u8, pages.len);
@@ -94,6 +101,10 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
         b.* = tree.readFileAlloc(alloc, e, max_page_bytes) catch |err| return cannotRead(alloc, e, err);
         if (b.len <= max_view_bytes) try files.append(alloc, .{ .path = e, .bytes = b.* });
     }
+    const skill = switch (try skillOf(alloc, s.skill, bundle)) {
+        .skill => |k| k,
+        .failed => |why| return .{ .failed = why },
+    };
     // A page that links to an example file, rendered again with the files: the same page (it rendered once), with their views.
     for (pages, rendered, sources) |p, *r, bytes| {
         if (r.examples.len == 0) continue;
@@ -133,7 +144,13 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
 
     const twins = try alloc.alloc([]u8, pages.len);
     for (pages, sources, twins) |p, bytes, *t| t.* = try twin.write(alloc, p.path, bytes, s.links, s.domain);
-    const in = try llmsInput(alloc, s, rendered, twins, .{ .paths = examples.items, .bytes = example_bytes });
+    var in = try llmsInput(alloc, s, rendered, twins, .{ .paths = examples.items, .bytes = example_bytes });
+    if (skill) |k| in.skills = try alloc.dupe(llms.Item, &.{.{
+        .title = k.name,
+        .path = try std.mem.concat(alloc, u8, &.{ "/skills/", k.name, "/SKILL.md" }),
+        .note = k.use_when,
+        .text = "",
+    }});
     const index = try llms.index(alloc, in);
     const full = try llms.full(alloc, in);
 
@@ -151,6 +168,12 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
         const to = try std.mem.concat(alloc, u8, &.{ "examples/", e });
         out.makePath(std.fs.path.dirname(to).?) catch |err| return .{ .failed = try cannotWrite(alloc, out_name, to, err) };
         tree.copyFile(e, out, to, .{}) catch |err| return .{ .failed = try std.fmt.allocPrint(alloc, "cannot copy {s} to {s}/{s}: {s}", .{ e, out_name, to, @errorName(err) }) };
+    }
+    if (skill) |k| {
+        for (k.tree.files) |f| {
+            if (try put(alloc, out, out_name, try std.mem.concat(alloc, u8, &.{ "skills/", k.name, "/", f.path }), f.bytes)) |why| return .{ .failed = why };
+        }
+        if (try put(alloc, out, out_name, try std.mem.concat(alloc, u8, &.{ "skills/", k.name, ".tar.gz" }), k.tarball)) |why| return .{ .failed = why };
     }
     if (try put(alloc, out, out_name, "llms.txt", index)) |why| return .{ .failed = why };
     if (try put(alloc, out, out_name, "llms-full.txt", full)) |why| return .{ .failed = why };
@@ -177,6 +200,34 @@ fn generatedOf(s: site.Site, path: []const u8) ?[]const u8 {
         if (std.mem.eql(u8, g.path, path)) return g.bytes;
     }
     return null;
+}
+
+/// The skill of the site, as dist publishes it: its name and `use_when` (docs.toml), and its tree and tarball as the assembler wrote them.
+const Skill = struct { name: []const u8, use_when: []const u8, tree: bundle_reader.Tree, tarball: []const u8 };
+
+const SkillOf = union(enum) { skill: ?Skill, failed: []const u8 };
+
+/// The skill `wanted` (docs.toml's `[skill]`) read from `bundle`, or null when there is neither; why not, for exit 2, when only one of
+/// them is there or the bundle cannot be read.
+fn skillOf(alloc: Allocator, wanted: ?site.Skill, bundle: ?std.fs.Dir) Allocator.Error!SkillOf {
+    const k = wanted orelse {
+        if (bundle == null) return .{ .skill = null };
+        return .{ .failed = "a skill bundle is given (--skill), but docs.toml has no [skill]" };
+    };
+    const b = bundle orelse return .{ .failed = try std.fmt.allocPrint(alloc, "docs.toml has the skill {s}: render needs its bundle, the directory " ++
+        "`skillbundle assemble` wrote it into (--skill)", .{k.name}) };
+    var dir = b.openDir(k.name, .{ .iterate = true }) catch |e| return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read the skill bundle {s}/: {s}", .{ k.name, @errorName(e) }) };
+    defer dir.close();
+    const tree = switch (try bundle_reader.readTree(alloc, dir, k.name)) {
+        .tree => |x| x,
+        .unreadable => |why| return .{ .failed = try std.fmt.allocPrint(alloc, "the skill bundle: {s}", .{why}) },
+    };
+    const name = try std.mem.concat(alloc, u8, &.{ k.name, ".tar.gz" });
+    const tarball = b.readFileAlloc(alloc, name, bundle_reader.max_tar) catch |e| {
+        if (e == error.OutOfMemory) return error.OutOfMemory;
+        return .{ .failed = try std.fmt.allocPrint(alloc, "cannot read the skill bundle's {s}: {s}", .{ name, @errorName(e) }) };
+    };
+    return .{ .skill = .{ .name = k.name, .use_when = k.use_when, .tree = tree, .tarball = tarball } };
 }
 
 /// The example files of the site, in the order of their paths, and the bytes of each.
