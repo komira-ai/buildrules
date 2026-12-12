@@ -75,7 +75,7 @@ const skill_md =
     \\description: A skill.
     \\---
     \\
-    \\[guide](references/guide.md#top) [anchor](#here) [empty]() [site](https://x.example/a.md) [mail](mailto:a@x.example)
+    \\[guide](references/guide.md#top) [anchor](#here) [empty]() [site](https://x.example/a.md) [scheme](git+ssh.v-2:examples/f.toml)
     \\[query](examples/a.toml?raw) [escaped](examples/b%2Dc.toml) [dot](./examples/d.toml) [twice](examples//e.toml)
     \\[colon first](:examples/f.toml) [digit scheme](1x:examples/f.toml) [odd scheme](a_b:examples/f.toml)
     \\[absolute](/examples/f.toml) [only query](?x) [bad escape](examples/%zz.toml) [short escape](examples/f%2)
