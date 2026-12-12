@@ -563,6 +563,34 @@ zig_exe(
     unit_tests = [":fake_aws_unit", "buildrules//rules/pins:zig_next_version"],
 )
 
+# The fixture of the tests of docs_site's `:<name>_repro` (rules/docs/tests/fixture_faulty/BUCK): docsite with a defect chosen by the flag
+# `--fault` of this program alone (src/repro_variant.zig), written by hand and never shipped. Its test: no fault writes what docsite writes
+# byte for byte; map-order, absolute-path and clock each add their defect alone, and the first two follow the --out they are given; the
+# flag refused when missing or unknown; and any other verb, or a render docsite refuses, docsite's outcome unchanged. Test code, like
+# fake_aws: not in the coverage below.
+zig_test(
+    name = "repro_variant_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/repro_variant_test.zig",
+    imports = _SRCS + _SITE + ["src/repro_variant.zig"],
+    deps = _DEPS,
+    zig = _ZIG,
+)
+
+zig_exe(
+    name = "repro_variant",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/repro_variant.zig",
+    imports = _SRCS,
+    deps = _DEPS,
+    zig = _ZIG,
+    unit_tests = [":repro_variant_unit", "buildrules//rules/pins:zig_next_version"],
+    visibility = [
+        "//ci:",
+        "//rules/docs/tests/...",
+    ],
+)
+
 # The bash :publish_integration runs the script with, and the libraries it links: the conda-forge packages pinned in rules/pins/pins.bzl
 # (bash) and rules/postgres/pins.bzl (readline, ncurses), each unpacked (conda.bzl). Each payload tar's sha256 and size were measured
 # from the pinned file (docs/pins.md, "bash 5.3").

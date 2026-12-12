@@ -575,7 +575,9 @@ FAULTY = [
     # target and this repository's site. The site written behind the checks (`:<name>`, `docsite render`) does not exist while one is red: the rows
     # failing_block_means_no_dist and failing_link_means_no_dist, the control the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
     # declares none, is red with mcp-off; the control is the fixture's site. The same gate of the repository's own site (docs/docs.toml declares
-    # no server either) is red the same way, its control that site.
+    # no server either) is red the same way, its control that site. The reproducibility check (`docs_repro`, `:<name>_repro`) given docsite's
+    # variant with one defect each, the rows map_order_dependence_turns_red, absolute_path_turns_red and clock_turns_red: red with the file the
+    # two renders differ in; the control the same check given the variant with no defect.
     ("//:docs_mcp", "//:docs", "docsite: mcp-off: docs/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docsite: mcp-off: rules/docs/tests/fixture/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture_faulty:dead_link", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
@@ -583,6 +585,9 @@ FAULTY = [
     ("//rules/docs/tests/fixture_faulty:failing_block", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:failing_block_blocks_failing_block_index", "//rules/docs/tests/fixture:docs_blocks_docs_guide", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:missing_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/missing_binding/docs.toml:17:binding-missing: the binding `greet` is not given to docblocks"),
+    ("//rules/docs/tests/fixture_faulty:repro_absolute_path_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: index.html: the two renders differ at byte "),
+    ("//rules/docs/tests/fixture_faulty:repro_clock_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: sitemap.xml: the two renders differ at byte "),
+    ("//rules/docs/tests/fixture_faulty:repro_map_order_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: files.txt: the two renders differ at byte "),
     ("//rules/docs/tests/fixture_faulty:unbound_runner_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unbound_runner/docs.toml:15:runner-unbound: the runner of `sql` is `fixture-sq`"),
     ("//rules/docs/tests/fixture_faulty:unlisted_page_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unlisted_page/extra.md:1:page-unlisted: "),
     ("//rules/docs/tests/fixture_faulty:unused_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unused_binding/docs.toml:1:binding-unused: `--bind greet=command` names no [[binding]]"),

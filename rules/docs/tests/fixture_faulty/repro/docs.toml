@@ -1,0 +1,16 @@
+# The docs.toml of the reproducibility fixture of docs_site (rules/docs/tests/fixture_faulty/BUCK, the repro_* targets), written by hand:
+# one page, which docsite's variant renders twice, at two paths, with each defect.
+schema = 1
+name = "docs-site-repro"
+summary = "The fixture of the reproducibility check of docs_site."
+domain = "docs.example.org"
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/repro/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/repro"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/repro/index.md"]

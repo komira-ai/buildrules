@@ -1553,6 +1553,7 @@ group(name = "all", deps = [
     "//tools/docs/docsite:docsite",
     "//tools/docs/docsite:docsite_driver",
     "//tools/docs/docsite:publish_integration",
+    "//tools/docs/docsite:repro_variant",
     "//tools/docs/fixture_gate:docblocks_fixtures_gated",
     "//tools/docs/fixture_gate:fixture_gate",
     "//tools/docs/protodoc:linux_aarch64_is_aarch64_linux_musl",
@@ -1584,12 +1585,13 @@ group(name = "all", deps = [
     "//rules/check:linux_aarch64_is_aarch64_linux_musl",
     "//rules/check:macos_arm64_is_aarch64_macos",
     # The repository's own documentation site (docs_site `docs` of the root BUCK, docs/docs.toml): every check of README.md and docs/*.md,
-    # the site written behind them, check-dist on it and its publish bundle (built, never run). Its :docs_mcp is red with mcp-off, held by
-    # ci/negative.bzl (FAULTY).
+    # the site written behind them, check-dist on it, its publish bundle (built, never run) and the check that two renders of it at two paths
+    # are the same bytes. Its :docs_mcp is red with mcp-off, held by ci/negative.bzl (FAULTY).
     "//:docs",
     "//:docs_check",
     "//:docs_check_dist",
     "//:docs_publish",
+    "//:docs_repro",
     # The docs_site fixture: every check the macro makes is green; its red twins in rules/docs/tests/fixture_faulty are held by ci/negative.bzl (FAULTY).
     "//rules/docs/tests/fixture:docs_check",
     # The site the docs_site macro writes for that fixture, check-dist on it and its publish bundle, built and read back (rules/docs/tests/site_test.zig).
