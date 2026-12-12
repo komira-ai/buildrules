@@ -585,7 +585,10 @@ zig_exe(
     deps = _DEPS,
     zig = _ZIG,
     unit_tests = [":repro_variant_unit", "buildrules//rules/pins:zig_next_version"],
-    visibility = ["//rules/docs/tests/..."],
+    visibility = [
+        "//ci:",
+        "//rules/docs/tests/...",
+    ],
 )
 
 # The bash :publish_integration runs the script with, and the libraries it links: the conda-forge packages pinned in rules/pins/pins.bzl
