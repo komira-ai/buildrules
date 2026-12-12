@@ -64,7 +64,6 @@ scrub_test(
     "//ci:scrub_files",
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
-    "//docs:scrub_files",
     "//engine:scrub_files",
     "//engine/actions:scrub_files",
     "//engine/analysis:scrub_files",

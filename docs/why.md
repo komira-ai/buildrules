@@ -117,7 +117,7 @@ Buck2 supplies the scheduler, the content-addressed cache and the Remote Executi
 
 ## 4. What a user sees
 
-```
+```text
 buildrules init . --git <origin> --commit <40 hex>   # once per repository
 buildrules cargo new crates/hello                    # or: cargo adopt
 buildrules sync                                      # after Cargo.toml, Cargo.lock or rust-toolchain.toml change
@@ -127,7 +127,7 @@ buildrules check                                     # offline, read-only: the p
 
 A member's `BUCK` file is two lines and the command line writes it:
 
-```python
+```text
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
@@ -140,7 +140,7 @@ call per package). The manual is part 2.
 
 ### 5.1 Layers
 
-```
+```text
  your repository
    .buckconfig          cells, execution platforms, pinned buildrules commit
    toolchains/BUCK      one call per toolchain family

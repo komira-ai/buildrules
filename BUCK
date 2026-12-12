@@ -1,4 +1,5 @@
-# The files of the repository root (README, LICENSE, .buckconfig, prelude.bzl, tools/buck2, ...), for the scrub (tools/scrub/README.md).
+# The files of the repository root (README, LICENSE, .buckconfig, prelude.bzl, tools/buck2, docs/, ...), for the scrub (tools/scrub/README.md).
+load("@buildrules//rules/docs:defs.bzl", "docs_site")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 # The cells the build engine reads, Buck2's prelude among them (docs/prelude-pin.md): the tests of engine/rules_toml and engine/tree check
@@ -125,11 +126,63 @@ export_file(
     visibility = ["//ci:"],
 )
 
-# Read by the docs check (ci/BUCK, `docs_check`): the documents of the repository, held to the tree.
+# Read by the docs check (ci/BUCK, `docs_check`): the documents of engine/, held to the tree.
 export_file(
     name = "docs.toml",
     src = "docs.toml",
     visibility = ["//ci:"],
+)
+
+# The documentation site of the repository (rules/docs/README.md, "docs_site"): README.md and docs/*.md, the pages docs/docs.toml lists, and
+# the checks of each. docs/ has no BUCK file of its own, so that the root README.md and the pages under docs/ are files of one package, the
+# package of the call. The docs tools are this commit's: every action runs the docblocks and docsite built from tools/docs here, not a
+# release. The tool `buildrules` is the command line of this commit, on the PATH of every block; README.md runs it.
+docs_site(
+    name = "docs",
+    manifest = "docs/docs.toml",
+    tools = {"buildrules": "//cli:buildrules"},
+    interpreters = {"sh": "buildrules//rules/pins:busybox"},
+    pages = ["README.md"] + glob(["docs/*.md"]),
+    visibility = ["//ci:"],
+)
+
+# The pages under docs/, read by the buildrules.dev site's tests (site/BUCK), which check its pages against them: the contract, the two parts
+# of the documentation (the site's Why and How pages repeat their facts), the list of faulty C/C++ defects and the pins.
+export_file(
+    name = "docs/contract.md",
+    src = "docs/contract.md",
+    visibility = ["//site:"],
+)
+
+export_file(
+    name = "docs/cxx_defects.md",
+    src = "docs/cxx_defects.md",
+    visibility = ["//site:"],
+)
+
+export_file(
+    name = "docs/how.md",
+    src = "docs/how.md",
+    visibility = ["//site:"],
+)
+
+export_file(
+    name = "docs/pins.md",
+    src = "docs/pins.md",
+    visibility = ["//site:"],
+)
+
+export_file(
+    name = "docs/why.md",
+    src = "docs/why.md",
+    visibility = ["//site:"],
+)
+
+# The schema of RULES.toml: the tests of engine/rules_toml load each `toml` block of it.
+export_file(
+    name = "docs/rules-toml.md",
+    src = "docs/rules-toml.md",
+    visibility = ["//engine/rules_toml:"],
 )
 
 export_file(
