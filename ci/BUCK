@@ -1758,7 +1758,7 @@ zig_test(
     data = {"engine": "//engine:tree"},
 )
 
-# docs.toml, the documents of the repository, against the tree (a listed page is there, a Markdown file under a root is listed), and every code
+# docs.toml, the documents of engine/, against the tree (a listed page is there, a Markdown file under a root is listed), and every code
 # block of engine/README.md run against it (ci/docs_check.zig). Each rule is also tested against edited text.
 zig_test(
     name = "docs_check",
