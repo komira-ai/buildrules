@@ -4,10 +4,14 @@
 //! opened under the context's directory) or by `--endpoint URL --bucket NAME` (an S3 front, over HTTP); exactly one of the two is given.
 //! Requests to the front are signed when `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are both set (with `AWS_REGION` when it is set),
 //! and go anonymous otherwise. Every other argument is the command's own.
+//!
+//! `targets --json` with no store is the engine's `rule` module instead (engine/rule/targets.zig): the build files of the context's
+//! directory are evaluated, and each target of the patterns is printed as `buck2 targets --json --output-all-attributes` prints it.
 
 const std = @import("std");
 const bg = @import("buck2_graph");
 const query = @import("query");
+const rule = @import("rule");
 const command = query.command;
 const Allocator = std.mem.Allocator;
 
@@ -70,6 +74,10 @@ const Split = struct {
 
 /// `run` with the environment `env`.
 pub fn runWith(io: Io, env: Env, verb: []const u8, argv: []const []const u8) u8 {
+    if (std.mem.eql(u8, verb, "targets") and rule.targets.wants(argv)) {
+        var dir = query.tree.DirTree.init(io.dir);
+        return rule.targets.run(.{ .gpa = io.gpa, .out = io.out, .err = io.err, .tree = dir.tree() }, argv);
+    }
     const root = io.dir.realpathAlloc(io.gpa, ".") catch |e| return fail(io, verb, &.{ "cannot resolve the root of the repository: ", @errorName(e) });
     defer io.gpa.free(root);
     var split: Split = .{};

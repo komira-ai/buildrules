@@ -37,6 +37,14 @@ def _repo_path(where, package, src):
         fail("{}: {} is made by a rule, not a file of the tree: doc_examples lists the files of the tree its run tests".format(where, src))
     return (package + "/" if package else "") + src.short_path
 
+def _tree_path(package, src):
+    """`src`, a docs.toml or a page, on a command line by its repository path, the file a hidden input: docblocks and docsite take a page by
+    the path docs.toml names it with, and Buck2 writes a file of the root package (README.md) as `./README.md`. A file a rule makes is
+    given as it is."""
+    if not src.is_source:
+        return src
+    return cmd_args((package + "/" if package else "") + src.short_path, hidden = src)
+
 def _doc_examples_impl(ctx):
     where = str(ctx.label.raw_target())
     if not ctx.attrs.srcs:
@@ -94,7 +102,7 @@ def _doc_examples_check_impl(ctx):
         for f in e[DocExamplesInfo].files:
             listed[f] = True
     report = ctx.actions.declare_output(ctx.label.name + ".json")
-    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "examples", "--docs", ctx.attrs.docs, "--report", report.as_output())
+    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "examples", "--docs", _tree_path(ctx.label.package, ctx.attrs.docs), "--report", report.as_output())
     if files:
         cmd.add("--file", files)
     if listed:
@@ -194,10 +202,10 @@ def _docs_manifest_impl(ctx):
 
     # `manifest` writes its marker beside the report, `<report>.sha256`, only when it found nothing.
     marker = ctx.actions.declare_output(ctx.label.name + ".json.sha256")
-    # The protos `[api] protos` names are read from the tree by their repository paths, so they are inputs.
-    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "manifest", "--docs", ctx.attrs.docs, "--report", report.as_output(), hidden = [marker.as_output()] + ctx.attrs.protos)
+    # The protos `[api] protos` names are read by their repository paths, so they are inputs.
+    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "manifest", "--docs", _tree_path(ctx.label.package, ctx.attrs.docs), "--report", report.as_output(), hidden = [marker.as_output()] + ctx.attrs.protos)
     if ctx.attrs.pages:
-        cmd.add("--page", ctx.attrs.pages)
+        cmd.add("--page", [_tree_path(ctx.label.package, p) for p in ctx.attrs.pages])
     if ctx.attrs.binds:
         cmd.add("--bind", ["{}={}".format(n, ctx.attrs.binds[n]) for n in sorted(ctx.attrs.binds.keys())])
     ctx.actions.run(cmd, category = "docs_manifest")
@@ -224,9 +232,9 @@ def _docs_links_impl(ctx):
     report = ctx.actions.declare_output(ctx.label.name + ".json")
 
     # The files under the example roots are read where a link names one, so they are inputs.
-    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "links", "--docs", ctx.attrs.docs, "--report", report.as_output(), hidden = ctx.attrs.example_files)
+    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "links", "--docs", _tree_path(ctx.label.package, ctx.attrs.docs), "--report", report.as_output(), hidden = ctx.attrs.example_files)
     if ctx.attrs.pages:
-        cmd.add("--page", ctx.attrs.pages)
+        cmd.add("--page", [_tree_path(ctx.label.package, p) for p in ctx.attrs.pages])
     if ctx.attrs.example_roots:
         cmd.add("--example-root", ctx.attrs.example_roots)
     ctx.actions.run(cmd, category = "docs_links")
@@ -258,9 +266,9 @@ def _docs_blocks_impl(ctx):
         ctx.attrs._docblocks[RunInfo],
         "run",
         "--docs",
-        ctx.attrs.docs,
+        _tree_path(ctx.label.package, ctx.attrs.docs),
         "--page",
-        ctx.attrs.page,
+        _tree_path(ctx.label.package, ctx.attrs.page),
         "--work",
         work.as_output(),
         "--report",

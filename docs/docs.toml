@@ -1,0 +1,37 @@
+# The documentation site of the repository: README.md and the pages of docs/, written by hand (the docs_site `docs` of the root BUCK; the
+# shared docs tools, tools/docs/README.md). Its paths are relative to the repository. `docblocks manifest` (//:docs_manifest) holds it to the
+# pages: each Markdown file of docs/ is listed by one section, once. docs/design/ is not part of the site: its notes are not pages the build
+# is given. The root docs.toml is another manifest, of engine/ alone, read by //ci:docs_check; the two list no file in common.
+schema = 1
+name = "buildrules"
+summary = "Hermetic Buck2 rules and pinned toolchains for Rust, Node, Zig, C/C++ and Mojo."
+domain = "buildrules.dev"
+repo = "https://github.com/komira-ai/buildrules"
+license = "Apache-2.0"
+lang = "en"
+home = "README.md"
+
+[pages]
+roots = ["docs"]
+
+# README.md holds a block the build runs: `buildrules check --help` and its output, compared byte for byte.
+[[section]]
+name = "Overview"
+pages = ["README.md"]
+blocks = "run"
+
+[[section]]
+name = "Why and how"
+pages = ["docs/why.md", "docs/how.md"]
+
+[[section]]
+name = "Contract"
+pages = ["docs/contract.md", "docs/rules-toml.md", "docs/pins.md", "docs/prelude-pin.md"]
+
+[[section]]
+name = "Known defects"
+pages = ["docs/cxx_defects.md"]
+
+[[binding]]
+name = "buildrules"
+kind = "command"

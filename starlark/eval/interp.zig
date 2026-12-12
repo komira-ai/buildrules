@@ -230,8 +230,8 @@ pub const Eval = struct {
         return f;
     }
 
-    /// Assigns the name assigned at `at`. A global names a record type or an enum type it is assigned, if nothing has named it yet
-    /// (record.zig, `exportAs`).
+    /// Assigns the name assigned at `at`. A global names a record type or an enum type it is assigned, if nothing has named it yet,
+    /// and tells a value of the host's type its name when its kind takes one (record.zig, `exportAs`).
     pub fn setName(ev: *Eval, at: usize, v: Value) void {
         switch (ev.binding(at)) {
             .local => |s| ev.frame.slots[s] = v,
