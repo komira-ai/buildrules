@@ -16,6 +16,14 @@ const std = @import("std");
 const tree = @import("tree.zig");
 const Allocator = std.mem.Allocator;
 
+/// The tree of a bundle directory and its reader, for a caller that imports this file as the module :skill_tarball: docsite's check-dist
+/// builds the tree `unpacksTo` holds a tarball to from the files of dist, and `docsite render` reads the tree `skillbundle assemble`
+/// wrote with `readTree` before it copies it into dist.
+pub const Tree = tree.Tree;
+pub const TreeFile = tree.File;
+pub const TreeRead = tree.Read;
+pub const readTree = tree.read;
+
 /// The most bytes a tarball may inflate to.
 pub const max_tar: usize = 256 << 20;
 

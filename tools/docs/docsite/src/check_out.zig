@@ -25,6 +25,8 @@ pub const Code = enum {
     @"file-kind",
     required,
     budget,
+    @"skill-tree",
+    @"skill-tarball",
     @"llms-h1",
     @"llms-summary",
     @"llms-base-url",
