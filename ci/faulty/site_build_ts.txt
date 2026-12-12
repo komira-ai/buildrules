@@ -1,0 +1,3 @@
+// A TypeScript file of the old site, as the check that the site is gone sees it at site/tools/build.ts
+// (ci/faulty/BUCK, no_typescript_site_files_remain_with_a_ts_file_under_site). Its text is not read: the path is what is judged.
+export function build(): void {}

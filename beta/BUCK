@@ -23,14 +23,7 @@ zig_test(
 export_file(
     name = "check.zig",
     src = "check.zig",
-    visibility = ["//ci:", "//site:"],
-)
-
-# Read by the buildrules.dev site tests (site/BUCK): the Mojo leg runs; its STEPS carry no planned-until line.
-export_file(
-    name = "mojo_steps",
-    src = "mojo/STEPS",
-    visibility = ["//site:"],
+    visibility = ["//ci:"],
 )
 
 # Read by the tests of the engine's package-lock.json reader (engine/npm_lock/repo_test.zig), which read the lockfile of each npm package of the repository.

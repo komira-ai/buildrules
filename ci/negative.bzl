@@ -602,6 +602,8 @@ FAULTY = [
     ("//ci/faulty:typecheck_of_a_type_error", "//ci/faulty:typecheck_of_a_clippy_warning", "error[E0308]: mismatched types"),
     ("//ci/faulty:typecheck_of_a_type_error_in_its_tests", "//ci/faulty:typecheck_of_the_library_beside_a_type_error_in_its_tests", "cannot add `&str` to `u32`"),
     ("//ci/faulty:lint_of_a_clippy_warning", "//ci/faulty:typecheck_of_a_clippy_warning", "unneeded `return` statement"),
+    # The check that the TypeScript site is gone (ci/no_ts_site_check.zig) given a TypeScript file under site/: red, naming the file.
+    ("//ci/faulty:no_typescript_site_files_remain_with_a_ts_file_under_site", "//ci:no_typescript_site_files_remain", "RED: site/tools/build.ts: a file of the TypeScript site under site/, which was deleted"),
 ]
 
 # Defects only a farm shows. An action of local mode runs in the checkout (docs/contract.md, section 14), where a file a unit does not declare is there to

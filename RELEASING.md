@@ -235,25 +235,14 @@ farm-connect action writes, so none is printed in a log by this repository's wor
 
 For every release the `site` job writes `site/releases/<tag>/index.html` from the verified `SHA256SUMS`: the tag, the commit to pin in `.buckconfig`
 (the `[external_cell_buildrules]` lines), the archive's URL and its sha256, and the commands that check them. It is uploaded as the artifact
-`release-site` of the run. The workflow `site` (see "The site") uploads it with the rest of the site.
+`release-site` of the run. Nothing uploads it: the site (see "The site") is made from the pages of the repository alone.
 
 ## The site
 
-The website, buildrules.dev, is published by two workflows, apart from `release.yml` (which keeps its job order and its token scopes, and whose `ci/release_check.zig` is unchanged by them):
-
-- `.github/workflows/site.yml` runs when a `release` run finishes for a push to `main` and is green (and from the Actions tab, for `main`, with the input `claims_only`). Its `plan` job lets a commit
-  through only if it is still the tip of `main` (a superseded run says so in a notice and deploys nothing) and the environment `prod` exists. Its `build` job checks the commit out and builds
-  `//site:test //site:dist` on the runner in local mode, adds the `release-site` artifact of the triggering run when that run released, and uploads both as the artifact `site-dist`. It holds no cloud token.
-- `.github/workflows/site-publish.yml` is the reusable workflow the call makes: one job, in the environment `prod`, with `id-token: write`. It asks GitHub for a token for the audience `sts.amazonaws.com`,
-  exchanges it for the role `buildrules-prod-publish` (one hour; no third-party action), uploads the stylesheet with the hash in its name first and immutable, then the pages (pruned, but not the
-  hashed stylesheets and not `releases/`), then the page of the release (never pruned), flushes the CloudFront cache, and fetches the site back until the edge serves the bytes that were uploaded
-  (the home page, the 404 page, the `Content-Security-Policy` header and the page of the newest release).
-
-The call is `uses: ./.github/workflows/site-publish.yml`, which for a run from `main` is the file `.github/workflows/site-publish.yml@refs/heads/main` that the role trusts. The one-time setup is `infra/site/README.md`
-(steps 0 to 4, run by an administrator of the repository and of the AWS account: the environment, the zone, the stack and three variables of the environment `prod`); step 5 there is a manual run of `site` with `claims_only`, which prints the claims of the token
-(never the token) to compare with the role's `sub`. **Until the setup is done the workflows deploy nothing and fail nothing**: with no environment `prod` the plan job gives a notice, with a variable of it
-empty the publish job gives a notice, and both end green, so a release is never made red by the site. `ci/site_check.zig` (part of `//ci:workflow`) holds both files to this, to the triggers (no pull request, no push), to
-the one place the token is held, to the environment and workflow file that `infra/site/lib/config.ts` makes the role trust, to the masks, to the order of the uploads, and injects a defect for each.
+The website, buildrules.dev, is the documentation site `//:docs` (the `docs_site` call of the root BUCK and `docs/docs.toml`; rules/docs/README.md, "docs_site"): README.md and the
+pages of `docs/`, written by `docsite render` into `buck-out` only once every check of the pages has passed, and built by the pull request check. `//:docs_publish` is the bundle that
+publishes it: the tree, its manifest and the held script `publish_docs.sh` (tools/docs/README.md, "docsite publish-script"), a dry run unless given `--go`. The repository owner runs it
+with their own AWS credentials, against the bucket and the distribution that `infra/site/README.md` sets up. No workflow publishes the site, and no build runs the script.
 
 ## The version
 
@@ -332,7 +321,7 @@ filter (`isDocOrCi` in `tools/release/version.zig`, tested path by path) exclude
 - `.github/` and `ci/` (the workflows, the CI target groups, the completeness and workflow checks).
 
 Everything else is released: the rules, the pins and toolchains, the command line, `VERSION`, `tools/` (the release tool too), the examples, and
-also `site/` and `infra/`, which are built and tested code. The comparison is with the last release tag, not with the previous commit: a
+also `infra/`, which is built and tested code. The comparison is with the last release tag, not with the previous commit: a
 docs-only push after a release makes nothing, and the next code push releases the lot. A commit that is not after the last release tag (an older run
 finishing late) is skipped, never released out of order. A re-run of a released commit creates no tag and carries on with the one it has.
 
@@ -516,7 +505,7 @@ gh attestation verify buildrules-cli-0.0.1-linux-x86_64.tar.gz --repo OWNER/REPO
 `sudo apt install buildrules` from the apt repository, or `sudo apt install ./buildrules_0.0.1_amd64.deb` (`arm64` on Arm) with the file of a release, checked as above. `--version` prints `buildrules <version>`, the number of the release. The program is static, so it needs nothing else on the machine. The macOS program
 is not code-signed or notarised, and the release is not a promise that it runs: the user beta walks the linux-x86_64 program only (see "The command-line binaries").
 
-The same steps are the install script, `site/static/install.sh`, which the site serves as `https://buildrules.dev/install.sh` once it is published: `curl -fsSL https://buildrules.dev/install.sh | sh` picks the tarball of the machine (Linux x86_64 and arm64, macOS arm64; an Intel Mac is refused by name before any request), checks it against `SHA256SUMS`, and installs `~/.buildrules/bin/buildrules` (`--prefix DIR` for another place, `--version V` for another release). `--verify` also runs `cosign verify-blob` with the tarball's `.sigstore.json` bundle, the identity of the release workflow on `refs/heads/main` and the Actions issuer, and stops if `cosign` is not installed. The sha256 check proves the tarball is the one `SHA256SUMS` lists from the same place; `--verify` proves who signed it; neither is a promise about macOS code signing. `tools/install` tests the script as a build action against fake releases over loopback and injects a defect for each of its checks (`buck2 build //tools/install:install_script_test`).
+The same steps are the install script, `tools/install/install.sh`, planned to be served as `https://buildrules.dev/install.sh` (the documentation site `//:docs` does not carry it yet: `docsite check-dist` admits only pages, raw pages, style sheets and scripts): `curl -fsSL https://buildrules.dev/install.sh | sh` picks the tarball of the machine (Linux x86_64 and arm64, macOS arm64; an Intel Mac is refused by name before any request), checks it against `SHA256SUMS`, and installs `~/.buildrules/bin/buildrules` (`--prefix DIR` for another place, `--version V` for another release). `--verify` also runs `cosign verify-blob` with the tarball's `.sigstore.json` bundle, the identity of the release workflow on `refs/heads/main` and the Actions issuer, and stops if `cosign` is not installed. The sha256 check proves the tarball is the one `SHA256SUMS` lists from the same place; `--verify` proves who signed it; neither is a promise about macOS code signing. `tools/install` tests the script as a build action against fake releases over loopback and injects a defect for each of its checks (`buck2 build //tools/install:install_script_test`).
 ## The tag ruleset
 
 A ruleset on the repository lets only one GitHub App, the release bot (the repository owner's release bot, installed on this repository), create, update or delete a
@@ -739,12 +728,12 @@ command the stage tool starts (beta, on a farm and off it, native, gamma, farm-m
 
 The workflow runs one push at a time. Its concurrency is one group for every push (`release-push`; any other event would get a group of its own, its run id)
 with `cancel-in-progress: false`: a run that is publishing is never stopped, GitHub keeps at most one pending run, and a newer pending run replaces an older
-pending one, which ends **cancelled** (not red) and releases nothing. `site.yml` runs only when a release run ended green (success only), so a cancelled run starts no deploy of the site. So when several pull requests merge within minutes, the runs go one after the other, the
+pending one, which ends **cancelled** (not red) and releases nothing. So when several pull requests merge within minutes, the runs go one after the other, the
 plan of each reads the tags only after the run before it (tag included) has finished, and the race below cannot happen; the newest push is the one that
 releases, and it carries the changes of the commits it replaced. What follows is the second line of defence, for a race that serialization does not cover (a
 re-run of an old run, say). `ci/release_check.zig` refuses a workflow-level group per commit and a `cancel-in-progress` other than `false`.
 
-The rule is one concurrent run of each workflow of the release pipeline: one fixed group per workflow, `cancel-in-progress: false` (`ci/release_check.zig`, `ci/stages_check.zig` and `ci/site_check.zig` pin each). The groups: `release.yml` `release-push` (a push; a run id for any other event), the job `tag` `release`, `beta.yml` `beta` (called by `release.yml`; a different name from the caller's, so neither waits for the other), `site.yml` `site`, `site-publish.yml` none (called by `site.yml`, whose group serializes it; a group of its own with the caller's name would deadlock, and the check refuses any). `ci.yml` is the pull request check and cancels the superseded run of a pull request; it is not part of the release pipeline's serialization.
+The rule is one concurrent run of each workflow of the release pipeline: one fixed group per workflow, `cancel-in-progress: false` (`ci/release_check.zig` and `ci/stages_check.zig` pin each). The groups: `release.yml` `release-push` (a push; a run id for any other event), the job `tag` `release`, `beta.yml` `beta` (called by `release.yml`; a different name from the caller's, so neither waits for the other). `ci.yml` is the pull request check and cancels the superseded run of a pull request; it is not part of the release pipeline's serialization.
 
 The plan runs before the build, so two pushes that land within the time of a build (minutes) both plan the same number: with `v0.0.5` the newest tag, both plan
 `v0.0.6`. The binaries, the archive, the sums, the signatures and the attestations of each carry its planned number. The `tag` job is the one place the

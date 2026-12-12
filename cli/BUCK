@@ -165,13 +165,6 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site's tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "main.zig",
-    src = "src/main.zig",
-    visibility = ["//site:"],
-)
-
 # The binaries of a release (RELEASING.md): the same program built for the three release targets. Each is a zig_exe of the same source and tests; only `target`
 # differs. They are built on the linux execution platform (zig cross-compiles a program that needs no SDK). An asset is named for the release target
 # (`linux-x86_64`...); the zig triple of each is written out twice on purpose: here, and again as the `expect` of its zig_exe_target_test below, so a
@@ -224,7 +217,6 @@ zig_test(
     visibility = ["PUBLIC"],
 )
 
-
 # The TOML reader (toml.zig and the value type it builds, val.zig) as a module, for a tool of rules/rust that reads a manifest (cargo_shape), so
 # the repository has one reader of Cargo.toml.
 zig_module(
@@ -242,83 +234,6 @@ zig_module(
     src = "src/val.zig",
     unit_tests = [":val_unit"],
     visibility = ["//rules/rust:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "autopin.zig",
-    src = "src/autopin.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "init.zig",
-    src = "src/init.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "cargo_cmd.zig",
-    src = "src/cargo_cmd.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "sync.zig",
-    src = "src/sync.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "check.zig",
-    src = "src/check.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "npm_cmd.zig",
-    src = "src/npm_cmd.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "mojo_cmd.zig",
-    src = "src/mojo_cmd.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against its flags.
-export_file(
-    name = "rust_project.zig",
-    src = "src/rust_project.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK).
-export_file(
-    name = "buckgen.zig",
-    src = "src/buckgen.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK).
-export_file(
-    name = "pins_toml.zig",
-    src = "src/pins_toml.zig",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK).
-export_file(
-    name = "contract.zig",
-    src = "src/contract.zig",
-    visibility = ["//site:"],
 )
 
 scrub_files()

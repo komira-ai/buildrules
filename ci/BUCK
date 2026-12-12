@@ -8,6 +8,7 @@ load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
 load(":build_setting.bzl", "setting_at")
 load(":workflow_lint.bzl", "actionlint_check")
 load(":no_shell.bzl", "no_shell")
+load(":no_ts_site.bzl", "no_ts_site")
 load(":lock_hashes.bzl", "lock_hashes")
 
 # The program of examples/mojo/build_setting run as the target platform builds it (the package's setting, a machine of its owner), and built for AWS Lambda and for
@@ -731,8 +732,6 @@ actionlint_check(
         "//:release.yml",
         "//:beta.yml",
         "//:blackbox.yml",
-        "//:site.yml",
-        "//:site-publish.yml",
         "//:advisories.yml",
         "//:lintian.yml",
         "//:publish-unpack.yml",
@@ -784,26 +783,6 @@ zig_test(
         "beta/check.zig": "//beta:check.zig",
         # the tests of the two files this one imports run here too
         ".github/workflows/release.yml": "//:release.yml",
-        ".github/workflows/ci.yml": "//:ci.yml",
-        "ci/BUCK": "BUCK",
-    },
-)
-
-# The site workflows (.github/workflows/site.yml and site-publish.yml, RELEASING.md "The site"): actionlint accepts them (above), and ci/site_check.zig holds them to the
-# triggers, the tip-of-main guard, the fail-safe when the environment or its variables are absent, the one job that holds the token (declaring the environment and the
-# workflow file that infra/site/lib/config.ts makes the role trust), no third-party action, the masks, the upload commands and the smoke test. It reuses the rules of
-# workflow_check.zig and injects a defect for each of its own.
-zig_test(
-    name = "site_check",
-    exec_compatible_with = LINUX_X86_64,
-    src = "site_check.zig",
-    imports = ["workflow_check.zig"],
-    data = {
-        ".github/workflows/site.yml": "//:site.yml",
-        ".github/workflows/site-publish.yml": "//:site-publish.yml",
-        "infra/site/lib/config.ts": "//infra/site:config.ts",
-        "tools/buck2": "//:buck2.pin",
-        # the tests of workflow_check.zig, which this file imports, run here too
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
     },
@@ -946,8 +925,6 @@ zig_test(
         ".github/workflows/mopm-pin.yml": "//:mopm-pin.yml",
         ".github/workflows/publish-unpack.yml": "//:publish-unpack.yml",
         ".github/workflows/release.yml": "//:release.yml",
-        ".github/workflows/site-publish.yml": "//:site-publish.yml",
-        ".github/workflows/site.yml": "//:site.yml",
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
@@ -994,6 +971,26 @@ zig_exe(
     src = "no_shell_main.zig",
     imports = ["no_shell_check.zig"],
     unit_tests = [":no_shell_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# The check that the TypeScript site is gone (ci/no_ts_site_check.zig): the docs site is //:docs, made from README.md and docs/*.md, and the TypeScript
+# generator of site/ was deleted. `no_typescript_site_files_remain` reads the path of every package's file (the same list as the no-shell lint; a directory
+# with no BUCK file is a part of the package above it, so a file under site/ is one of //:scrub_files) and is red for a TypeScript or npm file under site/,
+# and for a TypeScript file outside tools/docs/browser/ and infra/site/. Its unit tests hold each rule and its green controls; the known defect
+# //ci/faulty:no_typescript_site_files_remain_with_a_ts_file_under_site is the same check given a TypeScript file at site/tools/build.ts.
+zig_test(
+    name = "no_ts_site_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "no_ts_site_check.zig",
+)
+
+zig_exe(
+    name = "no_ts_site_exe",
+    exec_compatible_with = LINUX_X86_64,
+    src = "no_ts_site_main.zig",
+    imports = ["no_ts_site_check.zig"],
+    unit_tests = [":no_ts_site_unit"],
     visibility = ["PUBLIC"],
 )
 
@@ -1164,7 +1161,6 @@ _PACKAGES = [
     "//third_party/cmark-gfm:scrub_files",
     "//third_party/tree_vectors:scrub_files",
     "//rules:scrub_files",
-    "//site:scrub_files",
     "//starlark/cmd:scrub_files",
     "//starlark/conformance:scrub_files",
     "//starlark/eval:scrub_files",
@@ -1219,7 +1215,13 @@ no_shell(
     name = "no_shell",
     allow = "no_shell_allow.tsv",
     packages = _PACKAGES,
-    require = ["BUCK", "ci/no_shell_check.zig", "ci/no_shell_allow.tsv", "rules/zig/zig.bzl", "site/static/install.sh", "tools/held/BUCK", "examples/crates/Cargo.toml", ".github/workflows/ci.yml"],
+    require = ["BUCK", "ci/no_shell_check.zig", "ci/no_shell_allow.tsv", "rules/zig/zig.bzl", "tools/install/install.sh", "tools/held/BUCK", "examples/crates/Cargo.toml", ".github/workflows/ci.yml"],
+)
+
+no_ts_site(
+    name = "no_typescript_site_files_remain",
+    packages = _PACKAGES,
+    require = ["BUCK", "ci/no_ts_site_check.zig", "infra/site/lib/config.ts", "tools/docs/browser/src/copy.ts"],
 )
 
 # The committed unit graphs (`buildrules.mojo.lock.bzl`) against the sources they list (ci/lock_hashes_check.zig): the public runner cannot build //ci:mojo (no package
@@ -1287,7 +1289,7 @@ zig_test(
     },
 )
 
-group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":site_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":farm_macos_check", ":blackbox_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
+group(name = "workflow", deps = [":mopm_pin_workflow_check", ":mopm_pin_unit", ":mopm_pin", ":no_shell", ":workflow_lint", ":workflow_check", ":release_check", ":stages_check", ":advisories_check", ":apt_rotation_check", ":lintian_check", ":farm_macos_check", ":blackbox_check", ":publish_unpack_check", ":pr_runners_check", ":pin_mirrors_check", ":unpack_macos_check", ":macho_minos", ":macho_minos_exe", ":unpack_pin_check", ":agents_check", "//ci/negative:negative_check"])
 
 # The coverage of every package with Zig unit tests (rules/coverage/README.md, "Zig coverage"), each held to its floor (`coverage_floor.txt` beside its
 # BUCK file) both ways: a fall fails, and so does a rise the floor has not been raised to. Building this builds the tests again under kcov and with block
@@ -1360,7 +1362,6 @@ group(name = "floors", deps = [
     "//tools/scrub:coverage_floor",
     "//tools/stage:coverage_floor",
     "//tools/testkit:coverage_floor",
-    "//site:coverage_floor",
     "//infra/site:coverage_floor",
 ])
 
@@ -1415,7 +1416,7 @@ group(name = "mojo_tables", deps = [
 ])
 
 # Everything the public runner can build: the public CI builds this one target, and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
-# aws-lc, the gate and kpin tools, the Node toolchain, the type checks of the sites, the cargo units outside the matrix. ci/completeness.bxl
+# aws-lc, the gate and kpin tools, the Node toolchain, the type check of the hosting stack, the cargo units outside the matrix. ci/completeness.bxl
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [
     ":matrix",
@@ -1457,6 +1458,7 @@ group(name = "all", deps = [
     ":workflow",
     ":mojo_tables",
     ":lock_hashes",
+    ":no_typescript_site_files_remain",
     ":floors",
     ":docs_check",
     ":engine_names_check",
@@ -1478,10 +1480,6 @@ group(name = "all", deps = [
     "//graphstore:libgraphstore",
     "//graphstore:ownership_doc_example_runs",
     "//graphstore:table",
-    "//site:test",
-    "//site:dist",
-    "//site:preview",
-    "//site:typecheck",
     "//starlark/cmd:starlark",
     "//starlark/conformance:run_goldens",
     "//infra/site:test",
@@ -1717,19 +1715,12 @@ export_file(
     visibility = ["//beta:", "//ci/negative:"],
 )
 
-# Read by the buildrules.dev site tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "BUCK.txt",
-    src = "BUCK",
-    visibility = ["//site:"],
-)
-
-# The coverage of the workflow checks, the no-shell lint and the AGENTS.md check (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. They are built by
+# The coverage of the workflow checks, the no-shell lint, the TypeScript site check and the AGENTS.md check (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. They are built by
 # zig 0.12, which has no block counters, so the report is lines only; each file holds its tests, whose lines are counted with the rest.
 zig_coverage(
     blocks = False,
-    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":agents_check"],
-    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/agents_check.zig"],
+    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check"],
+    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig"],
 )
 
 # AGENTS.md, the rules every change is written and reviewed against: its shared core (between the marker lines) is ci/shared_core.md byte for byte, that copy

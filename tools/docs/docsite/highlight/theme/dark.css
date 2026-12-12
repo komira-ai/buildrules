@@ -1,4 +1,4 @@
-/* The colours of a highlighted code block on the dark theme, written by hand. The background and the plain text are the site's dark ones (site/static/site.css:
+/* The colours of a highlighted code block on the dark theme, written by hand. The background and the plain text are the docs site's dark ones (assets/theme.css:
    --code-bg, --text); each .hl-KIND is a kind of span of highlight/scan.zig. contrast_test.zig holds every colour here to a contrast
    ratio of at least 4.5:1 on the background, and contrast.zig refuses any other shape of rule. */
 

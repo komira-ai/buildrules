@@ -177,27 +177,6 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site's tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "defs.bzl",
-    src = "defs.bzl",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK).
-export_file(
-    name = "archive.bzl",
-    src = "archive.bzl",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "toolchain.bzl",
-    src = "toolchain.bzl",
-    visibility = ["//site:"],
-)
-
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. zig_cc_launcher.zig and
 # elfsyms.c have no unit test and are not measured.
 zig_coverage(

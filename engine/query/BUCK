@@ -39,10 +39,3 @@ engine_module(
     # The `buildrules` program runs the commands of command.zig.
     visibility = ["//cli:"],
 )
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against the commands' usage text.
-export_file(
-    name = "command.zig",
-    src = "command.zig",
-    visibility = ["//site:"],
-)

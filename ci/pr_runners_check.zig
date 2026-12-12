@@ -25,8 +25,6 @@ const workflows = [_][]const u8{
     "mopm-pin.yml",
     "publish-unpack.yml",
     "release.yml",
-    "site-publish.yml",
-    "site.yml",
 };
 
 const Named = struct { name: []const u8, text: []const u8 };

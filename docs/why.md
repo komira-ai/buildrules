@@ -1,7 +1,7 @@
 # Why buildrules, and how it is designed
 
 Part 1 of 2. This part is the argument and the design. Part 2 ([how.md](how.md)) is
-the manual: install, configure, build. The same text is on the site, under Why and How.
+the manual: install, configure, build. The documentation site, `//:docs`, is made from these pages.
 
 Everything here describes the repository at its current `main`. Where a thing is
 planned and not built, the text says "planned". Where a claim rests on an
@@ -427,9 +427,9 @@ The public repository is built by its own rules. `//ci:all` is every target of t
 neither `//ci:all` nor `//ci:mojo` and is not excluded, so a new target cannot go unbuilt.
 
 `//ci:matrix` builds the examples on the default and the oldest Rust, on both pinned Zigs, and at ISA
-levels v1 and v3. The site `buildrules.dev` is built and tested by the Node rules, and its tests read
-the sources the pages describe (the usage text, the contract, the pin tables) and fail when a page
-names a command, rule or version that does not exist.
+levels v1 and v3. The documentation site `buildrules.dev` is `//:docs`, made from README.md and the pages
+of `docs/` only once their checks pass: every code block is classified, the blocks that run are run and
+their output compared, and every link and anchor resolves.
 
 ## 7. Determinism, and its proof
 
@@ -518,7 +518,7 @@ same bytes. A consumer relies on the published file and its sha256, not on remak
 runs the linux x86_64 program only; the other two are built from the same source behind the same
 tests and checked for their file header and their version, and are not yet run on their own
 platform. The command line is also built from the source archive on your farm or machine (part 2).
-The install script (`site/static/install.sh`, served by the site once it is published) installs the command
+The install script (`tools/install/install.sh`, planned to be served by the site) installs the command
 line for your platform after checking its sha256, and `--verify` adds a cosign check of its signature
 (part 2). A test runs it against fake releases and injects a defect for each of its checks. Other
 channels are planned (section 9).
@@ -568,8 +568,8 @@ channels are planned (section 9).
   script or unpacked by hand (part 2), and only the linux x86_64 one is run by a user beta.
 - Arm and macOS hosts (planned): a build on them (their beta legs run the command line natively up to
   the build, and no further), and execution platforms for the Arm instruction-set levels.
-- A published, deployed `buildrules.dev` (the site is built and tested; its hosting stack is a step
-  the repository owner runs).
+- A published, deployed `buildrules.dev` (the site is built behind its checks by `//:docs`; its hosting
+  stack and its publish script are steps the repository owner runs).
 
 ### Why it may still be the right trade
 
