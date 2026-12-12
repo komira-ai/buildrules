@@ -1,7 +1,7 @@
 //! site.zig: the pages of docs.toml and their order, the URL, raw URL and file of each, two pages at one URL, a page at the URL of a
 //! file dist writes, the summary, domain, note and optional of a section, pages excluded, a docs.toml with no domain or an excluded home
-//! page, a docs.toml that is not TOML or that its schema refuses, whether docs.toml declares the MCP server (mcpOn), and every
-//! allocation failing.
+//! page, a docs.toml that is not TOML or that its schema refuses, whether docs.toml declares the MCP server (mcpOn), the flags file of
+//! the MCP server (mcpFlags: its lines and their order, its refusals, a value with a newline), and every allocation failing.
 
 const std = @import("std");
 const site = @import("site.zig");
@@ -205,6 +205,97 @@ test "mcpOn: [api.mcp] is on; no [api], [api] without mcp, and skill.mcp alone a
         "[pages]\nroots = [\"d\"]\n[api.mcp]\n")).unusable);
 }
 
+const mcp_base = head ++ "home = \"d/h.md\"\n[pages]\nroots = [\"d\"]\n";
+const mcp_api = "[api]\nprotos = [\"p/a.proto\"]\ncli = \"demo-cli\"\n";
+
+test "mcpFlags: the flags of protodoc catalog, one a line in the order descriptors, server, instructions, exclude, the excluded sorted by bytes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = mcp_base ++ mcp_api ++ "[api.mcp]\nserver_name = \"srv\"\ninstructions = \"d/mcp.md\"\n" ++
+        "[api.excluded]\n\"Z/Last\" = \"Left out, the last.\"\n\"A/First\" = \"Left out, the first.\"\n\"M/Mid\" = \"Left out, in the middle.\"\n\"A/First2\" = \"Left out, after the first.\"\n";
+    try t.expectEqualStrings(
+        "--descriptors=bin/set.pb\n--server=srv\n--instructions=site/d/mcp.md\n--exclude=A/First\n--exclude=A/First2\n--exclude=M/Mid\n--exclude=Z/Last\n",
+        (try site.mcpFlags(a, "site/docs.toml", src, "bin/set.pb")).flags,
+    );
+}
+
+test "mcpFlags: no server_name is the name of the site, no instructions is no line, nothing excluded is no line; the descriptors are as given" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = mcp_base ++ mcp_api ++ "[api.mcp]\n";
+    try t.expectEqualStrings("--descriptors=set.pb\n--server=demo\n", (try site.mcpFlags(a, "docs.toml", src, "set.pb")).flags);
+    try t.expectEqualStrings("--descriptors=/abs/../set.pb\n--server=demo\n", (try site.mcpFlags(a, "a/b/docs.toml", src, "/abs/../set.pb")).flags);
+}
+
+test "mcpFlags: the instructions path is from the directory of docs.toml, and the path alone when docs.toml has no directory part" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = mcp_base ++ mcp_api ++ "[api.mcp]\ninstructions = \"d/mcp.md\"\n";
+    try t.expectEqualStrings("--descriptors=s\n--server=demo\n--instructions=d/mcp.md\n", (try site.mcpFlags(a, "docs.toml", src, "s")).flags);
+    try t.expectEqualStrings("--descriptors=s\n--server=demo\n--instructions=x/y/d/mcp.md\n", (try site.mcpFlags(a, "x/y/docs.toml", src, "s")).flags);
+    try t.expectEqualStrings("--descriptors=s\n--server=demo\n--instructions=/d/mcp.md\n", (try site.mcpFlags(a, "/docs.toml", src, "s")).flags);
+}
+
+test "mcpFlags: no [api.mcp] is mcp-off, whether there is no [api] or an [api] without it, and it is refused before the other refusals" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const off = "mcp-off: site/docs.toml has no `[api.mcp]`: the site declares no MCP server";
+    try t.expectEqualStrings(off, (try site.mcpFlags(a, "site/docs.toml", mcp_base, "set.pb")).refused);
+    try t.expectEqualStrings(off, (try site.mcpFlags(a, "site/docs.toml", mcp_base ++ mcp_api, "set.pb")).refused);
+    try t.expectEqualStrings(off, (try site.mcpFlags(a, "site/docs.toml", mcp_base ++ "[api]\ncli = \"demo-cli\"\n", null)).refused);
+}
+
+test "mcpFlags: [api.mcp] without both protos and cli is mcp-needs-api, before mcp-descriptors-missing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const want = "mcp-needs-api: site/docs.toml: an MCP server is made from `[api]` `protos` and `cli`, and docs.toml has not both";
+    inline for ([_][]const u8{
+        "[api.mcp]\n",
+        "[api]\ncli = \"demo-cli\"\n[api.mcp]\n",
+        "[api]\nprotos = []\ncli = \"demo-cli\"\n[api.mcp]\n",
+        "[api]\nprotos = [\"p/a.proto\"]\n[api.mcp]\n",
+    }) |tail| {
+        try t.expectEqualStrings(want, (try site.mcpFlags(a, "site/docs.toml", mcp_base ++ tail, "set.pb")).refused);
+        try t.expectEqualStrings(want, (try site.mcpFlags(a, "site/docs.toml", mcp_base ++ tail, null)).refused);
+    }
+}
+
+test "mcpFlags: [api.mcp] and no descriptors is mcp-descriptors-missing" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings(
+        "mcp-descriptors-missing: site/docs.toml declares `[api.mcp]` and the build gives no --descriptors (the FileDescriptorSet of `[api] protos`)",
+        (try site.mcpFlags(a, "site/docs.toml", mcp_base ++ mcp_api ++ "[api.mcp]\n", null)).refused,
+    );
+}
+
+test "mcpFlags: a docs.toml that is not TOML or fails its schema is unusable, as for mcpOn" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("docs.toml:2: not TOML: expected `=` after a key", (try site.mcpFlags(a, "docs.toml", "schema = 1\nname\n", "set.pb")).unusable);
+    try t.expectEqualStrings("docs.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)", (try site.mcpFlags(a, "docs.toml", head ++
+        "[pages]\nroots = [\"d\"]\n" ++ mcp_api ++ "[api.mcp]\n", "set.pb")).unusable);
+}
+
+test "mcpFlags: a descriptors path, an instructions path or an excluded method that holds a newline is unusable, nothing is written as a line" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const mcp = mcp_base ++ mcp_api ++ "[api.mcp]\n";
+    try t.expectEqualStrings("--descriptors holds a newline: the flags file holds one flag on each line", (try site.mcpFlags(a, "docs.toml", mcp, "a\nb")).unusable);
+    try t.expectEqualStrings("--instructions holds a newline: the flags file holds one flag on each line", (try site.mcpFlags(a, "docs.toml", mcp ++
+        "instructions = \"d/a\\nb.md\"\n", "set.pb")).unusable);
+    try t.expectEqualStrings("--exclude holds a newline: the flags file holds one flag on each line", (try site.mcpFlags(a, "docs.toml", mcp ++
+        "[api.excluded]\n\"A/B\\nC\" = \"Left out, a name with a newline.\"\n", "set.pb")).unusable);
+}
+
 test "urlOf, rawUrlOf and fileOf" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -258,6 +349,28 @@ test "every allocation that fails is returned as OutOfMemory" {
             defer arena.deinit();
             var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
             if (site.mcpOn(failing.allocator(), "docs.toml", src)) |_| {
+                try t.expect(!failing.has_induced_failure);
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+    for ([_]struct { src: []const u8, docs: []const u8, set: ?[]const u8 }{
+        .{ .src = mcp_base ++ mcp_api ++ "[api.mcp]\nserver_name = \"srv\"\ninstructions = \"d/mcp.md\"\n[api.excluded]\n\"Z/B\" = \"Left out, the last.\"\n\"A/B\" = \"Left out, the first.\"\n", .docs = "s/docs.toml", .set = "set.pb" },
+        .{ .src = mcp_base ++ mcp_api ++ "[api.mcp]\ninstructions = \"d/mcp.md\"\n", .docs = "docs.toml", .set = "set.pb" },
+        .{ .src = mcp_base ++ mcp_api ++ "[api.mcp]\n", .docs = "docs.toml", .set = null },
+        .{ .src = mcp_base ++ "[api.mcp]\n", .docs = "docs.toml", .set = "set.pb" },
+        .{ .src = mcp_base ++ mcp_api, .docs = "docs.toml", .set = "set.pb" },
+        .{ .src = mcp_base, .docs = "docs.toml", .set = "set.pb" },
+        .{ .src = mcp_base ++ mcp_api ++ "[api.mcp]\n", .docs = "docs.toml", .set = "a\nb" },
+        .{ .src = head ++ "[pages]\nroots = [\"d\"]\n", .docs = "docs.toml", .set = "set.pb" },
+        .{ .src = "name\n", .docs = "docs.toml", .set = "set.pb" },
+    }) |c| {
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (site.mcpFlags(failing.allocator(), c.docs, c.src, c.set)) |_| {
                 try t.expect(!failing.has_induced_failure);
                 break;
             } else |err| try t.expectEqual(error.OutOfMemory, err);

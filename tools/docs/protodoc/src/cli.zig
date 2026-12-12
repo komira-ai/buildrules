@@ -8,11 +8,15 @@
 //!     protodoc pages --descriptors FILE --out DIR [the flags of check]
 //!         The same, then writes each page under DIR (made when it does not exist), at its path; prints how many it wrote.
 //!     protodoc catalog --descriptors FILE --server NAME --out FILE [--service PKG.SERVICE]... [--exclude SERVICE/METHOD]...
-//!                      [--secret-option N] [--cli-style hk|call]
+//!                      [--secret-option N] [--cli-style hk|call] [--instructions FILE] [--flags-file FILE]
 //!         Writes the MCP tool catalog (catalog.zig) of the services named, or of every service, to FILE (its directory made when it
 //!         does not exist); prints the file and how many tools it holds. `--server` is the server's name (1 to 64 of a-z, 0-9 and `-`, no `-` at either
 //!         end or twice), `--exclude` a method kept out (docs.toml's `[api.excluded]`), `--secret-option` the number of the FieldOptions
 //!         extension that marks a secret field (hostkeeper's is 50000), `--cli-style` how a tool's `argv` names the call (default hk).
+//!         `--instructions` is a file of the text an MCP server hands a client when a session opens (the catalog's `instructions` key):
+//!         1 to 4096 bytes of UTF-8, else refused, exit 1. `--flags-file` is a file of more flags of `catalog`, one `--name=value` to a
+//!         line (white space round a line trimmed, blank lines skipped); they are read as if written after the other arguments, so a flag
+//!         given in both is given twice. A line that is no `--name=value`, or that is `--flags-file`, is refused, exit 2.
 //!
 //! `--max-page-lines` is the most lines a page may have (default 1200, a whole number above 0); a page over it is refused.
 //! `--cli-style` is how a method page writes the CLI path (default hk). `--require-comments` refuses each element a page shows with no
@@ -44,7 +48,7 @@ const USAGE = "usage: protodoc check --descriptors FILE [--out DIR] [--service P
     "                      [--allow-undocumented FILE] [--max-page-lines N] [--cli-style hk|call|none]\n" ++
     "       protodoc pages --descriptors FILE --out DIR [the flags of check]\n" ++
     "       protodoc catalog --descriptors FILE --server NAME --out FILE [--service PKG.SERVICE]... [--exclude SERVICE/METHOD]...\n" ++
-    "                        [--secret-option N] [--cli-style hk|call]\n";
+    "                        [--secret-option N] [--cli-style hk|call] [--instructions FILE] [--flags-file FILE]\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "protodoc: ", why, "\n", USAGE }) };
@@ -66,18 +70,20 @@ pub const Args = struct {
     server: []const u8 = "",
     excluded: []const []const u8 = &.{},
     secret_option: ?u32 = null,
+    instructions: []const u8 = "",
+    flags_file: []const u8 = "",
 };
 
 pub const Parsed = union(enum) { args: Args, refused: Outcome };
 
-const Name = enum { descriptors, out, service, @"require-comments", @"allow-undocumented", @"max-page-lines", @"cli-style", server, exclude, @"secret-option" };
+const Name = enum { descriptors, out, service, @"require-comments", @"allow-undocumented", @"max-page-lines", @"cli-style", server, exclude, @"secret-option", instructions, @"flags-file" };
 
 /// Whether flag `name` is one of `catalog`'s (when `for_catalog`) or of check's and pages'.
 fn belongs(name: Name, for_catalog: bool) bool {
     return switch (name) {
         .descriptors, .out, .service, .@"cli-style" => true,
         .@"require-comments", .@"allow-undocumented", .@"max-page-lines" => !for_catalog,
-        .server, .exclude, .@"secret-option" => for_catalog,
+        .server, .exclude, .@"secret-option", .instructions, .@"flags-file" => for_catalog,
     };
 }
 
@@ -136,6 +142,8 @@ pub fn parse(alloc: Allocator, argv: []const []const u8) Allocator.Error!Parsed 
                 return .{ .refused = try usage(alloc, "--exclude takes SERVICE/METHOD") }),
             .@"secret-option" => args.secret_option = fieldNumber(value) orelse
                 return .{ .refused = try usage(alloc, "--secret-option takes a field number from 1 to 536870911") },
+            .instructions => args.instructions = value,
+            .@"flags-file" => args.flags_file = value,
         }
     }
     args.services = services.items;
@@ -182,10 +190,21 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     const for_catalog = std.mem.eql(u8, verb, "catalog");
     const write = std.mem.eql(u8, verb, "pages");
     if (!for_catalog and !write and !std.mem.eql(u8, verb, "check")) return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
-    const args = switch (try parse(alloc, argv)) {
-        .args => |args| args,
+    var args = switch (try parse(alloc, argv)) {
+        .args => |first| first,
         .refused => |o| return o,
     };
+    if (args.flags_file.len != 0) {
+        // The flags of the file are parsed as if written after the others, so each rule of the grammar holds across both.
+        const expanded = switch (try withFlagsFile(alloc, dir, argv, args.flags_file)) {
+            .argv => |v| v,
+            .refused => |o| return o,
+        };
+        args = switch (try parse(alloc, expanded)) {
+            .args => |second| second,
+            .refused => |o| return o,
+        };
+    }
     if (args.descriptors.len == 0) return usage(alloc, "--descriptors is required");
     if (for_catalog) {
         if (args.server.len == 0) return usage(alloc, "--server is required");
@@ -196,6 +215,34 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     if (write and args.out.len == 0) return usage(alloc, "--out is required");
     if (args.allow_undocumented.len != 0 and !args.require_comments) return usage(alloc, "--allow-undocumented needs --require-comments");
     return render(alloc, dir, args, write);
+}
+
+/// `argv` followed by the flags of the file `path`: one `--name=value` to a line, white space round a line trimmed, blank lines skipped. A
+/// line that is not that, or that names `--flags-file`, is refused as usage, with the file and the line number.
+fn withFlagsFile(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, path: []const u8) Allocator.Error!union(enum) { argv: []const []const u8, refused: Outcome } {
+    const bytes = switch (try read(alloc, dir, path)) {
+        .bytes => |b| b,
+        .failed => |o| return .{ .refused = o },
+    };
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.ensureTotalCapacity(alloc, argv.len + std.mem.count(u8, bytes, "\n") + 1);
+    out.appendSliceAssumeCapacity(argv);
+    var it = std.mem.splitScalar(u8, bytes, '\n');
+    var number: usize = 0;
+    while (it.next()) |raw| {
+        number += 1;
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0) continue;
+        const eq = std.mem.indexOfScalar(u8, line, '=');
+        if (!std.mem.startsWith(u8, line, "--") or eq == null) {
+            return .{ .refused = try usage(alloc, try std.fmt.allocPrint(alloc, "{s}:{d}: a line of a flags file is --name=value", .{ path, number })) };
+        }
+        if (std.mem.eql(u8, line[0..eq.?], "--flags-file")) {
+            return .{ .refused = try usage(alloc, try std.fmt.allocPrint(alloc, "{s}:{d}: a flags file does not name another flags file", .{ path, number })) };
+        }
+        out.appendAssumeCapacity(line);
+    }
+    return .{ .argv = out.items };
 }
 
 /// The contents of `path`, or the outcome that says it cannot be read.
@@ -236,8 +283,27 @@ fn load(alloc: Allocator, dir: std.fs.Dir, args: Args) Allocator.Error!union(enu
     return .{ .loaded = .{ .p = p, .selected = selected } };
 }
 
+/// The instructions file `path`: its text when it is 1 to `catalog.max_instructions` bytes of UTF-8, else the outcome that says why not
+/// (exit 2 when it cannot be read, exit 1 when it is refused).
+fn instructionsOf(alloc: Allocator, dir: std.fs.Dir, path: []const u8) Allocator.Error!union(enum) { text: []const u8, failed: Outcome } {
+    const bytes = switch (try read(alloc, dir, path)) {
+        .bytes => |b| b,
+        .failed => |o| return .{ .failed = o },
+    };
+    if (bytes.len == 0) return .{ .failed = try say(alloc, 1, "{s}: the instructions are empty", .{path}) };
+    if (bytes.len > catalog.max_instructions) {
+        return .{ .failed = try say(alloc, 1, "{s}: the instructions are {d} bytes; an MCP server's are at most {d}", .{ path, bytes.len, catalog.max_instructions }) };
+    }
+    if (!std.unicode.utf8ValidateSlice(bytes)) return .{ .failed = try say(alloc, 1, "{s}: the instructions are not UTF-8", .{path}) };
+    return .{ .text = bytes };
+}
+
 /// `catalog`: the catalog of the set written to `args.out`, or its refusals.
 fn writeCatalog(alloc: Allocator, dir: std.fs.Dir, args: Args) Allocator.Error!Outcome {
+    const instructions: ?[]const u8 = if (args.instructions.len == 0) null else switch (try instructionsOf(alloc, dir, args.instructions)) {
+        .text => |text| text,
+        .failed => |o| return o,
+    };
     const loaded = switch (try load(alloc, dir, args)) {
         .loaded => |l| l,
         .failed => |o| return o,
@@ -247,6 +313,7 @@ fn writeCatalog(alloc: Allocator, dir: std.fs.Dir, args: Args) Allocator.Error!O
         .argv_style = if (args.cli_style == .call) .call else .hk,
         .secret_option = args.secret_option,
         .excluded = args.excluded,
+        .instructions = instructions,
     };
     const result = catalog.build(alloc, loaded.p, loaded.selected, opts) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,

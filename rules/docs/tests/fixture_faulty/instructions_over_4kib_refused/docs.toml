@@ -1,0 +1,28 @@
+# The docs.toml of the docs_site fixture instructions_over_4kib_refused (rules/docs/tests/fixture_faulty/BUCK), written by hand with one
+# defect: the page `[api.mcp] instructions` names is 4097 bytes, one over what an MCP server's instructions may be.
+schema = 1
+name = "docs-site-long-instructions"
+summary = "A docs_site fixture with one defect."
+domain = "docs.example.org"
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/instructions_over_4kib_refused/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/instructions_over_4kib_refused"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/instructions_over_4kib_refused/index.md"]
+
+[[binding]]
+name = "demo-cli"
+kind = "command"
+
+[api]
+protos = ["rules/docs/tests/fixture_faulty/instructions_over_4kib_refused/demo.proto"]
+cli = "demo-cli"
+
+[api.mcp]
+server_name = "long-instructions"
+instructions = "rules/docs/tests/fixture_faulty/instructions_over_4kib_refused/instructions.md"

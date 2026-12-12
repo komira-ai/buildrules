@@ -1,0 +1,76 @@
+# The docs_site fixture with an MCP server (rules/docs/README.md, "docs_site"), written by hand: a docs.toml whose `[api]` names one proto
+# (proto/demo.proto) and `[api.mcp]` the server, two pages (docs/index.md, and docs/mcp.md, the text the server tells a client when a session
+# opens), and the FileDescriptorSet of the proto, which dump.zig writes. Every target builds green (//ci:all):
+#
+#   :docs_mcp   the server of the site `docs`: the program `docs-mcp` (protomcp, copied) and its catalog `docs-mcp.catalog.json`, side by side
+#   :again_mcp  the same inputs under another site name: `again-mcp` and `again-mcp.catalog.json`, byte for byte as the first two
+#
+# //rules/docs/tests:mcp_output reads both back, and //rules/docs/tests:mcp_start starts the program. The sites with one defect each are in
+# rules/docs/tests/fixture_faulty, and the site that declares no server is rules/docs/tests/fixture.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/docs:defs.bzl", "docs_site", "proto_descriptors")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_ZIG = "buildrules//rules/pins:zig_next"
+
+# The dump of the descriptor set (dump.zig, dump_main.zig) and its tests: the set and the program, read back with a reader of the wire format.
+zig_test(
+    name = "dump_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "dump_test.zig",
+    imports = ["dump.zig"],
+    zig = _ZIG,
+    visibility = ["//ci:"],
+)
+
+zig_exe(
+    name = "dump",
+    src = "dump_main.zig",
+    imports = ["dump.zig"],
+    zig = _ZIG,
+    unit_tests = [":dump_unit", "buildrules//rules/pins:zig_next_version"],
+    visibility = ["//ci:"],
+)
+
+# The coverage of dump.zig and the floor it is held to (rules/coverage/README.md, "Zig coverage"). dump_main.zig only hands the arguments to it.
+zig_coverage(
+    test_targets = [":dump_unit"],
+    expect = ["rules/docs/tests/fixture_mcp/dump.zig"],
+)
+
+# The FileDescriptorSet of the proto: the bytes the dump wrote, run with no environment in an empty directory (rules/docs/README.md).
+proto_descriptors(
+    name = "descriptors",
+    dump = ":dump",
+)
+
+# The site, twice: `docs` and `again` are the same call but for the name, so their programs and catalogs differ in their names alone.
+[
+    docs_site(
+        name = name,
+        manifest = "docs.toml",
+        tools = {"demo-cli": "//rules/docs/tests:example_check"},
+        descriptors = ":descriptors",
+        visibility = ["//ci:", "//rules/docs/tests:"],
+    )
+    for name in ["docs", "again"]
+]
+
+# What the read-back tests compare with: the catalog written by hand, and the instructions page whose text the catalog holds.
+export_file(
+    name = "expect_catalog",
+    src = "expect.catalog.json",
+    mode = "reference",
+    visibility = ["//rules/docs/tests:"],
+)
+
+export_file(
+    name = "instructions_page",
+    src = "docs/mcp.md",
+    mode = "reference",
+    visibility = ["//rules/docs/tests:"],
+)
+
+scrub_files()

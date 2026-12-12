@@ -57,4 +57,23 @@ docs_site(
     pages = glob(["missing_binding/**/*.md"]),
 )
 
+# mcp_without_protos_fails: docs.toml declares `[api.mcp]` and `[api]` names a `cli` and no proto. :mcp_without_protos_fails_manifest is red
+# with `mcp-needs-api`, and so is :mcp_without_protos_fails_mcp: its flags are written only behind the manifest's report.
+docs_site(
+    name = "mcp_without_protos_fails",
+    manifest = "mcp_without_protos_fails/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:example_check"},
+    pages = glob(["mcp_without_protos_fails/**/*.md"]),
+)
+
+# instructions_over_4kib_refused: the page `[api.mcp] instructions` names is 4097 bytes. :instructions_over_4kib_refused_manifest is red with
+# `mcp-instructions-long`, and so is :instructions_over_4kib_refused_mcp.
+docs_site(
+    name = "instructions_over_4kib_refused",
+    manifest = "instructions_over_4kib_refused/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:example_check"},
+    pages = glob(["instructions_over_4kib_refused/**/*.md"]),
+    protos = glob(["instructions_over_4kib_refused/**/*.proto"]),
+)
+
 scrub_files()

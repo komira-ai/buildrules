@@ -179,6 +179,7 @@ scrub_test(
     "//rules/cxx:scrub_files",
     "//rules/docs/tests/fixture:scrub_files",
     "//rules/docs/tests/fixture_faulty:scrub_files",
+    "//rules/docs/tests/fixture_mcp:scrub_files",
     "//rules/docs/tests:scrub_files",
     "//rules/docs:scrub_files",
     "//rules/native/tests:scrub_files",

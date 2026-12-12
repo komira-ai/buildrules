@@ -21,6 +21,9 @@
 //! runner (`Runner`, cli.zig and calls.zig), whose reply becomes the tool result (`callResult`). A `notifications/cancelled` whose
 //! `requestId` is an id gives that id to the loop, which stops the call and writes nothing for it. Any other method is -32601.
 //!
+//! The catalog's `instructions`, when it has them, are the `instructions` of the legacy `initialize` result (after `serverInfo`). The
+//! modern `server/discover` result is unchanged: the result tools/docs/README.md documents for it has no such member.
+//!
 //! The server never writes a request or a notification: no `ping` of its own, no sampling, elicitation, roots, logging or progress,
 //! and it declares only the `tools` capability (no resources, prompts, tasks or list-changed notifications).
 
@@ -168,11 +171,20 @@ pub const Server = struct {
             if (std.mem.eql(u8, rev, asked.?.string)) chosen = rev;
         }
         self.legacy = chosen;
-        return rpc.resultLine(a, r.id, try rpc.object(a, &.{
+        var entries: [4]rpc.Entry = .{
             .{ "protocolVersion", .{ .string = chosen } },
             .{ "capabilities", try self.capabilities(a) },
             .{ "serverInfo", try self.serverInfo(a) },
-        }));
+            undefined,
+        };
+        // the catalog's instructions (an MCP InitializeResult member) come after serverInfo; a catalog without them gives the three members alone
+        var n: usize = 3;
+        if (self.cat.instructions) |text| {
+            entries[n] = .{ "instructions", .{ .string = text } };
+            n += 1;
+        }
+        const result = try rpc.object(a, entries[0..n]);
+        return rpc.resultLine(a, r.id, result);
     }
 
     fn capabilities(_: *Server, a: Allocator) Allocator.Error!Value {

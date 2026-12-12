@@ -7,8 +7,10 @@
 //! characters MCP allows, and no name twice), `method`, `access` (`read` or `write`; protodoc leaves a hidden method out of the catalog,
 //! so a hidden method is no tool here either), `argv` (one or more non-empty strings), `description`, and `inputSchema`, a JSON Schema
 //! object whose `type` is `object` and whose every keyword is one the argument check (args.zig) knows. `outputSchema` and `annotations`
-//! are optional objects (protodoc writes both). A key this file does not name, at the top or in a tool, is passed over: a later protodoc
-//! may add one without breaking this reader.
+//! are optional objects (protodoc writes both). The top-level `instructions` is optional too: a string of 1 to 4096 bytes (the text of
+//! the docs.toml `[api.mcp]` instructions page), which server.zig serves as the `instructions` of an `initialize` result; a catalog
+//! without it is served as before. A key this file does not name, at the top or in a tool, is passed over: a later protodoc may add one
+//! without breaking this reader.
 //!
 //! Numbers are kept as the text the file holds (std.json's `number_string`), so a schema is served byte for byte as it was written.
 
@@ -22,6 +24,9 @@ pub const schema_number = "1";
 
 /// The longest tool name MCP allows.
 pub const max_name_len = 128;
+
+/// The longest `instructions` text a catalog may hold, in bytes (the limit of the docs.toml `[api.mcp]` instructions page).
+pub const max_instructions_bytes = 4096;
 
 pub const Access = enum { read, write };
 
@@ -39,6 +44,8 @@ pub const Tool = struct {
 
 pub const Catalog = struct {
     server: []const u8,
+    /// The text the server gives a client with its `initialize` reply (1 to `max_instructions_bytes` bytes), or null when the catalog has none.
+    instructions: ?[]const u8,
     /// In the catalog's order (protodoc sorts them by name).
     tools: []const Tool,
 
@@ -82,6 +89,13 @@ pub fn load(a: Allocator, bytes: []const u8) Allocator.Error!Loaded {
     }
     const server = top.get("server") orelse return refuse(a, "no server", .{});
     if (server != .string or server.string.len == 0) return refuse(a, "server is not a non-empty string", .{});
+    var instructions: ?[]const u8 = null;
+    if (top.get("instructions")) |text| {
+        if (text != .string or text.string.len == 0 or text.string.len > max_instructions_bytes) {
+            return refuse(a, "instructions: not a string of 1 to {d} bytes", .{max_instructions_bytes});
+        }
+        instructions = text.string;
+    }
     const tools_value = top.get("tools") orelse return refuse(a, "no tools", .{});
     if (tools_value != .array) return refuse(a, "tools is not an array", .{});
     const tools = try a.alloc(Tool, tools_value.array.items.len);
@@ -94,7 +108,7 @@ pub fn load(a: Allocator, bytes: []const u8) Allocator.Error!Loaded {
             if (std.mem.eql(u8, earlier.name, tool.name)) return refuse(a, "tool {s}: named twice", .{tool.name});
         }
     }
-    return .{ .catalog = .{ .server = server.string, .tools = tools } };
+    return .{ .catalog = .{ .server = server.string, .instructions = instructions, .tools = tools } };
 }
 
 const ReadTool = union(enum) { tool: Tool, refused: []const u8 };

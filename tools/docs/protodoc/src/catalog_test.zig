@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! catalog.zig: the catalog of the real Releases.Converge against its hand-written golden file, and each rule of the catalog on a set
 //! written in code: the access option read from the bytes, unclassified methods, streams, secret fields and non-objects, the comment
-//! checks (secret names, addresses, length, the class lint), tool names, exclusions, the hints, and every allocation failing.
+//! checks (secret names, addresses, length, the class lint), tool names, exclusions, the hints, the `instructions` key, and every allocation
+//! failing.
 //!
 //! The sets below stand for:
 //!
@@ -478,6 +479,29 @@ test "tools are sorted by name, and two runs write the same bytes" {
     try t.expectEqualStrings("Sets things.", get(tools[0], "description").string);
 }
 
+test "catalog: instructions are the key after server, JSON-escaped, and absent when there are none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const excluded: []const []const u8 = &.{"Releases/Converge"};
+    const none = try run(a, try C.bytes(a), .{ .server = "hk", .excluded = excluded }, null);
+    try t.expectEqualStrings("{\n  \"schema\": 1,\n  \"server\": \"hk\",\n  \"tools\": []\n}\n", none.catalog.json);
+    const text = "Say \"hi\" \\ then\nline two\t\x01 \xc3\xa9";
+    const got = try run(a, try C.bytes(a), .{ .server = "hk", .excluded = excluded, .instructions = text }, null);
+    try t.expectEqualStrings("{\n  \"schema\": 1,\n  \"server\": \"hk\",\n" ++
+        "  \"instructions\": \"Say \\\"hi\\\" \\\\ then\\nline two\\t\\u0001 \xc3\xa9\",\n  \"tools\": []\n}\n", got.catalog.json);
+    try t.expectEqual(@as(usize, 0), got.catalog.tools);
+    // With tools the key still sits between `server` and `tools`, and the tool is what it is without it.
+    const full = try run(a, try C.bytes(a), .{ .server = "hostkeeper", .instructions = "Use it.\n" }, null);
+    const golden = @embedFile("testdata/releases_converge.catalog.json");
+    const at = std.mem.indexOf(u8, golden, "  \"tools\": [").?;
+    try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ golden[0..at], "  \"instructions\": \"Use it.\\n\",\n", golden[at..] }), full.catalog.json);
+    try t.expectEqual(@as(usize, 1), full.catalog.tools);
+    // Its length is a bound of cli.zig, not of the writer: a catalog of the longest text is written whole.
+    const longest = try run(a, try C.bytes(a), .{ .server = "hk", .excluded = excluded, .instructions = "y" ** catalog.max_instructions }, null);
+    try t.expect(std.mem.indexOf(u8, longest.catalog.json, "\"instructions\": \"" ++ "y" ** 4096 ++ "\",\n") != null);
+}
+
 fn buildAll(alloc: Allocator, bytes: []const u8, opts: catalog.Options) !void {
     _ = try run(alloc, bytes, opts, null);
 }
@@ -488,6 +512,7 @@ test "catalog: each allocation failing returns error.OutOfMemory, with every ref
     const a = arena.allocator();
     const secret: catalog.Options = .{ .server = "acme", .secret_option = secret_option, .excluded = &.{"Ops/Gone"} };
     try E.everyAllocationFails(buildAll, .{ try C.bytes(a), catalog.Options{ .server = "hostkeeper" } });
+    try E.everyAllocationFails(buildAll, .{ try C.bytes(a), catalog.Options{ .server = "hostkeeper", .instructions = "Use it.\n" } });
     // One method for each refusal; a secret name first in a comment and an address last in one.
     const stream = [_][]const u8{try E.int(a, 6, 1)};
     const refusing = try ops(a, &.{

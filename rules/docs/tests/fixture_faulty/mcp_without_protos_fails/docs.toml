@@ -1,0 +1,26 @@
+# The docs.toml of the docs_site fixture mcp_without_protos_fails (rules/docs/tests/fixture_faulty/BUCK), written by hand with one defect:
+# `[api.mcp]` declares an MCP server, and `[api]` names a command (`cli`) and no proto, so there is nothing to make its tools from.
+schema = 1
+name = "docs-site-mcp-without-protos"
+summary = "A docs_site fixture with one defect."
+domain = "docs.example.org"
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/mcp_without_protos_fails/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/mcp_without_protos_fails"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/mcp_without_protos_fails/index.md"]
+
+[[binding]]
+name = "demo-cli"
+kind = "command"
+
+[api]
+cli = "demo-cli"
+
+[api.mcp]
+server_name = "no-protos"

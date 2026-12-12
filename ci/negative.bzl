@@ -572,9 +572,14 @@ FAULTY = [
     # binding, a binding the build gives that docs.toml does not declare, and one docs.toml declares that the build does not give, each red at its line with its code
     # (a block that fails: `output differs`). The control of each is the same check of the green fixture. The site written behind the checks
     # (`:<name>`, `docsite render`) does not exist while one is red: the rows failing_block_means_no_dist and failing_link_means_no_dist, the control
-    # the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
-    # declares none, is red with mcp-off; the control is the fixture's site.
-    ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docsite: mcp-off: rules/docs/tests/fixture/docs.toml has no `[api.mcp]`"),
+    # the green fixture's site. mcp_false_fails_mcp_off: the MCP server of the green fixture, whose docs.toml declares none, is red with mcp-off
+    # (`docsite mcp-flags` reads the docs.toml of the tree the action is given, so the path in its line is that tree's); the control is the
+    # fixture's site. mcp_without_protos_fails and instructions_over_4kib_refused: a docs.toml that declares `[api.mcp]` with no proto in `[api]`,
+    # and one whose instructions page is 4097 bytes, are refused by the manifest, whose report the flags of the server wait for; the control is
+    # the green fixture with an MCP server, //rules/docs/tests/fixture_mcp:docs_mcp.
+    ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docs_mcp.tree/docs.toml has no `[api.mcp]`: the site declares no MCP server"),
+    ("//rules/docs/tests/fixture_faulty:mcp_without_protos_fails_mcp", "//rules/docs/tests/fixture_mcp:docs_mcp", "rules/docs/tests/fixture_faulty/mcp_without_protos_fails/docs.toml:25:mcp-needs-api: `[api.mcp]` is there; an MCP server is made from `[api]` `protos` and `cli`, and docs.toml has not both"),
+    ("//rules/docs/tests/fixture_faulty:instructions_over_4kib_refused_mcp", "//rules/docs/tests/fixture_mcp:docs_mcp", "rules/docs/tests/fixture_faulty/instructions_over_4kib_refused/docs.toml:28:mcp-instructions-long: `api.mcp.instructions` `rules/docs/tests/fixture_faulty/instructions_over_4kib_refused/instructions.md` is 4097 bytes; an MCP server's instructions are at most 4096"),
     ("//rules/docs/tests/fixture_faulty:dead_link", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
     ("//rules/docs/tests/fixture_faulty:dead_link_links", "//rules/docs/tests/fixture:docs_links", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
     ("//rules/docs/tests/fixture_faulty:failing_block", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),

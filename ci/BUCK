@@ -1136,6 +1136,7 @@ _PACKAGES = [
     "//rules/cxx:scrub_files",
     "//rules/docs/tests/fixture:scrub_files",
     "//rules/docs/tests/fixture_faulty:scrub_files",
+    "//rules/docs/tests/fixture_mcp:scrub_files",
     "//rules/docs/tests:scrub_files",
     "//rules/docs:scrub_files",
     "//rules/check:scrub_files",
@@ -1325,6 +1326,7 @@ group(name = "floors", deps = [
     "//rules/coverage/branch:coverage_floor",
     "//rules/coverage:coverage_floor",
     "//rules/cxx:coverage_floor",
+    "//rules/docs/tests/fixture_mcp:coverage_floor",
     "//rules/docs:coverage_floor",
     "//rules/gate:coverage_floor",
     "//rules/kpin:coverage_floor",
@@ -1565,8 +1567,10 @@ group(name = "all", deps = [
     "//tools/docs/protodoc:protodoc_linux_aarch64",
     "//tools/docs/protodoc:protodoc_linux_x86_64",
     "//tools/docs/protodoc:protodoc_macos_arm64",
+    "//tools/docs/protomcp:macos_arm64_is_aarch64_macos",
     "//tools/docs/protomcp:protomcp_cli",
     "//tools/docs/protomcp:protomcp_driver",
+    "//tools/docs/protomcp:protomcp_macos_arm64",
     "//tools/docs/skillbundle:skillbundle",
     "//tools/docs/skillbundle:skillbundle_driver",
     "//tools/docs:release_set_lists_every_docs_tool",
@@ -1588,6 +1592,21 @@ group(name = "all", deps = [
     "//rules/docs/tests/fixture:docs_check",
     # The site the docs_site macro writes for that fixture, check-dist on it and its publish bundle, built and read back (rules/docs/tests/site_test.zig).
     "//rules/docs/tests:docs_site_output",
+    # The docs_site fixture with an MCP server (rules/docs/tests/fixture_mcp): two sites of the same inputs, each with its checks, site, check-dist
+    # and publish bundle, and the server: the program and its catalog side by side. Read back (rules/docs/tests/mcp_test.zig) and started on linux
+    # (rules/docs/tests/mcp_start_test.zig); its red twins are held by ci/negative.bzl (FAULTY), and its Mac start is a farm-macos target (ci/all.bzl).
+    "//rules/docs/tests/fixture_mcp:again",
+    "//rules/docs/tests/fixture_mcp:again_check",
+    "//rules/docs/tests/fixture_mcp:again_check_dist",
+    "//rules/docs/tests/fixture_mcp:again_publish",
+    "//rules/docs/tests/fixture_mcp:docs",
+    "//rules/docs/tests/fixture_mcp:docs_check",
+    "//rules/docs/tests/fixture_mcp:docs_check_dist",
+    "//rules/docs/tests/fixture_mcp:docs_publish",
+    "//rules/docs/tests/fixture_mcp:dump",
+    "//rules/docs/tests/fixture_mcp:dump_unit",
+    "//rules/docs/tests:mcp_output",
+    "//rules/docs/tests:mcp_start",
     # The doc_examples rules (rules/docs): every example under the fixture root listed and passing its run; the red fixtures beside them are held by ci/negative.bzl (FAULTY).
     "//rules/docs/tests:listed_file_passes",
     "//rules/docs:proto_descriptors_run",
