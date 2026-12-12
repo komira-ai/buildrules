@@ -23,6 +23,6 @@ pub fn openTree(_: *anyopaque, a: Allocator, path: []const u8) anyerror!tree.Tre
 
 /// Writes `bytes` to the file `path`, making its directory first.
 pub fn writeFile(_: *anyopaque, path: []const u8, bytes: []const u8) anyerror!void {
-    if (std.fs.path.dirname(path)) |dir| try std.fs.cwd().makePath(dir);
+    try std.fs.cwd().makePath(std.fs.path.dirname(path) orelse ".");
     try std.fs.cwd().writeFile(.{ .sub_path = path, .data = bytes });
 }

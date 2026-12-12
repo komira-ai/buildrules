@@ -113,6 +113,7 @@ test "a continuation on the last line ends the value; a `\\r\\n` file reads as a
 test "a translation answers OutOfMemory, never a wrong file, when an allocation fails" {
     const texts = [_][]const u8{
         "[cells]\nroot = .\nprelude = p\nsame = .\n[cell_aliases]\na = root\n[buildfile]\nname = \\\n X\n",
+        "[cells]\nroot = .\nq\"b = x\\y\n[cell_aliases]\nc\td = root\n",
         "[cells]\nroot = .\n[nope]\nx = 1\n",
     };
     for (texts) |text| {

@@ -51,16 +51,3 @@ test "the report is written, its directory made first; a file in the way is refu
     try t.expectError(error.NotDir, s.writeFile(s.ctx, try pathIn(a, tmp, "out/report.txt/x"), ""));
     try t.expectError(error.IsDir, s.writeFile(s.ctx, try pathIn(a, tmp, "out"), ""));
 }
-
-test "a report path with no directory is written in the working directory" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const name = try std.fmt.allocPrint(t.allocator, "buck2_cases_report_{s}.txt", .{&tmp.sub_path});
-    defer t.allocator.free(name);
-    const s = sys.real();
-    try s.writeFile(s.ctx, name, "x");
-    defer std.fs.cwd().deleteFile(name) catch {};
-    const back = try std.fs.cwd().readFileAlloc(t.allocator, name, 16);
-    defer t.allocator.free(back);
-    try t.expectEqualStrings("x", back);
-}

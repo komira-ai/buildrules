@@ -82,26 +82,30 @@ test "a stub engine that exits 1 gives 0 passes" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const g = try simpleGroup(a, print_case ++ "q\td\ttargets root//:\tnonzero\tstdout\tlacks\tprint me\tp.rs:2\n" ++
-        "q2\td\ttargets root//:\t0\tstderr\tcontains\tx\tp.rs:3\n");
+    const g = try simpleGroup(a, print_case ++ "q2\td\ttargets root//:\t0\tstderr\tcontains\tx\tp.rs:3\n");
     var s: kit.Scripted = .{ .a = a, .code = 1, .err = "boom\n" };
     const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
-    // `q` wants a failure, and its expectation is still read: the stub's stdout lacks the text, so it passes on its own row.
+    try t.expectEqual(runner.Summary{ .passed = 0, .cases = 2, .excluded = 2 }, r.summary.?);
     try t.expectEqualStrings(
         "fail p (p.rs:1): exit 1, want 0 (stderr: boom)\n" ++
-            "pass q (p.rs:2)\n" ++
             "fail q2 (p.rs:3): exit 1, want 0 (stderr: boom)\n" ++
             "excluded x::daemon (x.rs:5): daemon-only\n" ++
             "excluded x::build (x.rs:9): the engine has no `build` over a tree\n" ++
             "excluded as daemon-only: 1\n" ++
-            "cases 1/3 excluded 2\n",
+            "cases 0/2 excluded 2\n",
         r.report,
     );
-    var stub: kit.Scripted = .{ .a = a, .code = 1 };
-    const only_zero = try simpleGroup(a, print_case ++ "q2\td\ttargets root//:\t0\tstderr\tcontains\tx\tp.rs:3\n");
-    const z = try kit.runGroup(a, only_zero.vendored.tree(), only_zero.tables.tree(), stub.engine_());
-    try t.expectEqual(runner.Summary{ .passed = 0, .cases = 2, .excluded = 2 }, z.summary.?);
-    try t.expect(std.mem.endsWith(u8, z.report, "\ncases 0/2 excluded 2\n"));
+}
+
+test "a case that wants any nonzero exit passes on an engine that exits 1, its stream still read" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try simpleGroup(a, "q\td\ttargets root//:\tnonzero\tstderr\tcontains\tboom\tp.rs:2\n" ++
+        "r\td\ttargets root//:\tnonzero\tstderr\tcontains\tbang\tp.rs:4\n");
+    var s: kit.Scripted = .{ .a = a, .code = 1, .err = "boom\n" };
+    const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
+    try t.expectStringStartsWith(r.report, "pass q (p.rs:2)\nfail r (p.rs:4): stderr does not contain `bang`\n");
 }
 
 /// A group with one case for each way a case fails without the engine's answer being judged, and a golden case.

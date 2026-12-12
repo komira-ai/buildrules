@@ -29,7 +29,7 @@ pub const verdict = @import("verdict.zig");
 pub const exit_pass: u8 = 0;
 /// A case failed; the report is written to the error stream.
 pub const exit_fail: u8 = 1;
-/// The command line, a table or the pinned files were refused, or memory ran out; no report is written.
+/// The command line, a table or the pinned files were refused, memory ran out, or the report could not be written to `--out`.
 pub const exit_error: u8 = 2;
 
 pub const usage_text = "usage: buck2_cases --vendored DIR --tables DIR --group NAME --out FILE\n";

@@ -24,7 +24,7 @@ the tests of the harness.
 | `<group>/cases.tsv` | the cases of the group that the harness runs, one row for each check |
 | `<group>/exclusions.tsv` | every other test of the group, one row for each test, with the reason |
 | `runner.zig` | one group run (`run`) and the program's command line (`entry`) |
-| `tables.zig` | how the three tables are read |
+| `tables.zig` | how `PINS.tsv`, `cases.tsv` and `exclusions.tsv` are read |
 | `buckconfig.zig` | a data directory's `.buckconfig` as `RULES.toml` |
 | `engine.zig` | Buck2's command as the engine's command, and the engine that runs it |
 | `verdict.zig` | whether a run is what its case expects; Buck2's golden comparison |

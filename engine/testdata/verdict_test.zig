@@ -108,6 +108,7 @@ test "a judgement answers OutOfMemory, never a wrong verdict, when an allocation
         .{ .c = case(.{ .code = 0 }, .stdout, .lacks, "x"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
         .{ .c = case(.{ .code = 0 }, .stdout, .exact, "y"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
         .{ .c = case(.{ .code = 0 }, .stdout, .golden, "golden/g"), .got = .{ .exit = 0, .stdout = "x\n\"ci:a\"\n", .stderr = "" }, .golden = h ++ "y\n" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .golden, "golden/g"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = h ++ "y" },
     };
     for (runs) |r| {
         var fa = kit.Failing.init();

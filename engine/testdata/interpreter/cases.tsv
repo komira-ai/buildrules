@@ -2,7 +2,7 @@
 # written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason.
 #
 # Columns, tab-separated:
-#   id      FILE::FUNCTION#LINE, the assertion's line
+#   id      FILE::FUNCTION, then #LINE (the assertion's line) when one test gives more than one row
 #   dir     the data directory, under ../buck2/interpreter/
 #   argv    Buck2's command line without `buck2`, words separated by one space (engine.zig translates it)
 #   exit    the exit status: a number, or `nonzero` (Buck2's `expect_failure()`)

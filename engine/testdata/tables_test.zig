@@ -47,6 +47,7 @@ test "PINS.tsv refuses each malformed row with its line" {
         .{ "/abs" ++ row, "PINS.tsv:1: `/abs` is not a path under buck2/" },
         .{ "a\tnocolon\t" ++ hex40 ++ "\t" ++ hex64 ++ "\t1\n", "PINS.tsv:1: the upstream `nocolon` is not owner/repository:path" },
         .{ "a\to/r:p\tABC\t" ++ hex64 ++ "\t1\n", "PINS.tsv:1: the commit ABC is not 40 lowercase hex digits" },
+        .{ "a\to/r:p\t" ++ ("A" ** 40) ++ "\t" ++ hex64 ++ "\t1\n", "PINS.tsv:1: the commit " ++ ("A" ** 40) ++ " is not 40 lowercase hex digits" },
         .{ "a\to/r:p\t" ++ hex40 ++ "\t" ++ ("g" ** 64) ++ "\t1\n", "PINS.tsv:1: the sha256 " ++ ("g" ** 64) ++ " is not 64 lowercase hex digits" },
         .{ "a\to/r:p\t" ++ hex40 ++ "\t" ++ hex64 ++ "\tten\n", "PINS.tsv:1: the size ten is not a number of bytes" },
         .{ "a" ++ row ++ "a" ++ row, "PINS.tsv:2: a is pinned on line 1 already" },
