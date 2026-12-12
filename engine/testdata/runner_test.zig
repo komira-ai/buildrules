@@ -8,15 +8,15 @@ const runner = @import("runner.zig");
 const tree = runner.tree;
 const kit = @import("kit_test.zig");
 
-const print_case = "p\td\ttargets root//:\t0\tstdout\tlacks\tprint me\tp.rs:1\n";
-const exclusions = "x::daemon\tx.rs:5\tdaemon-only\nx::build\tx.rs:9\tthe engine has no `build` over a tree\n";
+const print_case = "p\td\ttargets root//:\t-\t0\tstdout\tlacks\tprint me\tp.rs:1\n";
+const exclusions = "x::daemon\tx.rs:5\tdaemon-only\tit restarts the daemon\nx::build\tx.rs:9\tlater:build\tthe engine has no `build` over a tree\n";
 
 /// The group most tests run: `group_files` pinned, the case `p`, and two exclusions.
 fn simpleGroup(a: Allocator, cases: []const u8) !struct { vendored: *tree.MemTree, tables: *tree.MemTree } {
     return .{ .vendored = try kit.vendored(a, &kit.group_files), .tables = try kit.tablesTree(a, cases, exclusions) };
 }
 
-test "a passing case, then each exclusion with its reason, the daemon-only count and the totals" {
+test "a passing case, then each exclusion with its reason and why, the count of each reason and the totals" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -25,9 +25,10 @@ test "a passing case, then each exclusion with its reason, the daemon-only count
     const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
     try t.expectEqualStrings(
         "pass p (p.rs:1)\n" ++
-            "excluded x::daemon (x.rs:5): daemon-only\n" ++
-            "excluded x::build (x.rs:9): the engine has no `build` over a tree\n" ++
+            "excluded x::daemon (x.rs:5): daemon-only: it restarts the daemon\n" ++
+            "excluded x::build (x.rs:9): later:build: the engine has no `build` over a tree\n" ++
             "excluded as daemon-only: 1\n" ++
+            "excluded as later:build: 1\n" ++
             "cases 1/1 excluded 2\n",
         r.report,
     );
@@ -41,8 +42,8 @@ test "an excluded case prints its reason" {
     const g = try simpleGroup(a, print_case);
     var s: kit.Scripted = .{ .a = a };
     const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
-    try t.expect(std.mem.indexOf(u8, r.report, "\nexcluded x::build (x.rs:9): the engine has no `build` over a tree\n") != null);
-    try t.expect(std.mem.indexOf(u8, r.report, "\nexcluded x::daemon (x.rs:5): daemon-only\n") != null);
+    try t.expect(std.mem.indexOf(u8, r.report, "\nexcluded x::build (x.rs:9): later:build: the engine has no `build` over a tree\n") != null);
+    try t.expect(std.mem.indexOf(u8, r.report, "\nexcluded x::daemon (x.rs:5): daemon-only: it restarts the daemon\n") != null);
     // An excluded test is never run: the engine ran once, for the one case.
     try t.expectEqual(@as(usize, 1), s.runs);
 }
@@ -67,9 +68,9 @@ test "the runner fails a case whose expected text differs by one character" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const g = try simpleGroup(a, "c\td\ttargets root//:\t0\tstdout\tcontains\troot//:hellp\tc.rs:3\n" ++
-        "e\td\ttargets root//:\t0\tstdout\texact\troot//:hello\\n\\n\tc.rs:4\n" ++
-        "k\td\ttargets root//:\t0\tstdout\tcontains\troot//:hello\tc.rs:5\n");
+    const g = try simpleGroup(a, "c\td\ttargets root//:\t-\t0\tstdout\tcontains\troot//:hellp\tc.rs:3\n" ++
+        "e\td\ttargets root//:\t-\t0\tstdout\texact\troot//:hello\\n\\n\tc.rs:4\n" ++
+        "k\td\ttargets root//:\t-\t0\tstdout\tcontains\troot//:hello\tc.rs:5\n");
     var s: kit.Scripted = .{ .a = a, .out = "root//:hello\n" };
     const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
     try t.expectStringStartsWith(r.report, "fail c (c.rs:3): stdout does not contain `root//:hellp`\n" ++
@@ -82,16 +83,17 @@ test "a stub engine that exits 1 gives 0 passes" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const g = try simpleGroup(a, print_case ++ "q2\td\ttargets root//:\t0\tstderr\tcontains\tx\tp.rs:3\n");
+    const g = try simpleGroup(a, print_case ++ "q2\td\ttargets root//:\t-\t0\tstderr\tcontains\tx\tp.rs:3\n");
     var s: kit.Scripted = .{ .a = a, .code = 1, .err = "boom\n" };
     const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
     try t.expectEqual(runner.Summary{ .passed = 0, .cases = 2, .excluded = 2 }, r.summary.?);
     try t.expectEqualStrings(
         "fail p (p.rs:1): exit 1, want 0 (stderr: boom)\n" ++
             "fail q2 (p.rs:3): exit 1, want 0 (stderr: boom)\n" ++
-            "excluded x::daemon (x.rs:5): daemon-only\n" ++
-            "excluded x::build (x.rs:9): the engine has no `build` over a tree\n" ++
+            "excluded x::daemon (x.rs:5): daemon-only: it restarts the daemon\n" ++
+            "excluded x::build (x.rs:9): later:build: the engine has no `build` over a tree\n" ++
             "excluded as daemon-only: 1\n" ++
+            "excluded as later:build: 1\n" ++
             "cases 0/2 excluded 2\n",
         r.report,
     );
@@ -101,8 +103,8 @@ test "a case that wants any nonzero exit passes on an engine that exits 1, its s
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const g = try simpleGroup(a, "q\td\ttargets root//:\tnonzero\tstderr\tcontains\tboom\tp.rs:2\n" ++
-        "r\td\ttargets root//:\tnonzero\tstderr\tcontains\tbang\tp.rs:4\n");
+    const g = try simpleGroup(a, "q\td\ttargets root//:\t-\tnonzero\tstderr\tcontains\tboom\tp.rs:2\n" ++
+        "r\td\ttargets root//:\t-\tnonzero\tstderr\tcontains\tbang\tp.rs:4\n");
     var s: kit.Scripted = .{ .a = a, .code = 1, .err = "boom\n" };
     const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
     try t.expectStringStartsWith(r.report, "pass q (p.rs:2)\nfail r (p.rs:4): stderr does not contain `bang`\n");
@@ -110,6 +112,12 @@ test "a case that wants any nonzero exit passes on an engine that exits 1, its s
 
 /// A group with one case for each way a case fails without the engine's answer being judged, and a golden case.
 const failing_files = kit.group_files ++ [_][2][]const u8{
+    .{ "bundled/nano/prelude.bzl", "stub = 1\n" },
+    .{ "bundled/nano/sub/defs.bzl", "" },
+    .{ "bundled/other/x.bzl", "" },
+    .{ "g/bund/.buckconfig", "[cells]\nroot = .\nnano = some/nano\n[cell_aliases]\nprelude = nano\n[external_cells]\nnano = bundled\n" },
+    .{ "g/taken/.buckconfig", "[cells]\nroot = .\nnano = nano\n[external_cells]\nnano = bundled\n" },
+    .{ "g/taken/nano/prelude.bzl", "" },
     .{ "g/nobc/BUCK", "" },
     .{ "g/bad/.buckconfig", "[cells]\nroot = .\n[buck2]\nx = 1\n" },
     .{ "g/both/.buckconfig", kit.buckconfig },
@@ -119,12 +127,15 @@ const failing_files = kit.group_files ++ [_][2][]const u8{
     .{ "g/rules/RULES.toml", "" },
 };
 const failing_cases =
-    "gold\td\ttargets root//:\t0\tstdout\tgolden\tgolden/out.golden.txt\tf.rs:1\n" ++
-    "verb\td\tbuild root//:\t0\tstdout\tcontains\tx\tf.rs:2\n" ++
-    "nobc\tnobc\ttargets //:\t0\tstdout\tcontains\tx\tf.rs:3\n" ++
-    "bad\tbad\ttargets //:\t0\tstdout\tcontains\tx\tf.rs:4\n" ++
-    "both\tboth\ttargets //:\t0\tstdout\tcontains\tx\tf.rs:5\n" ++
-    "rules\trules\ttargets //:\t0\tstdout\tcontains\tx\tf.rs:6\n";
+    "gold\td\ttargets root//:\t-\t0\tstdout\tgolden\tgolden/out.golden.txt\tf.rs:1\n" ++
+    "verb\td\tbuild root//:\t-\t0\tstdout\tcontains\tx\tf.rs:2\n" ++
+    "nobc\tnobc\ttargets //:\t-\t0\tstdout\tcontains\tx\tf.rs:3\n" ++
+    "bad\tbad\ttargets //:\t-\t0\tstdout\tcontains\tx\tf.rs:4\n" ++
+    "both\tboth\ttargets //:\t-\t0\tstdout\tcontains\tx\tf.rs:5\n" ++
+    "rules\trules\ttargets //:\t-\t0\tstdout\tcontains\tx\tf.rs:6\n" ++
+    "setup\td\ttargets root//:\t.buckconfig+=[project]\\nignore = q\\n\t0\tstdout\tcontains\tprint me\tf.rs:7\n" ++
+    "bund\tbund\ttargets root//:\t-\t0\t-\texit\t-\tf.rs:8\n" ++
+    "taken\ttaken\ttargets root//:\t-\t0\t-\texit\t-\tf.rs:9\n";
 
 test "a case the engine cannot run fails with the reason: another verb, no .buckconfig, an untranslatable one, a name the copy takes" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -139,14 +150,85 @@ test "a case the engine cannot run fails with the reason: another verb, no .buck
             "fail verb (f.rs:2): the engine has no `build` over a tree\n" ++
             "fail nobc (f.rs:3): the data directory has no .buckconfig\n" ++
             "fail bad (f.rs:4): .buckconfig:4: [buck2] has no RULES.toml translation\n" ++
-            "fail both (f.rs:5): BUCK is in the data directory already: the copy writes RULES.toml and names each build file BUCK\n" ++
-            "fail rules (f.rs:6): RULES.toml is in the data directory already: the copy writes RULES.toml and names each build file BUCK\n" ++
-            "excluded as daemon-only: 0\n" ++
-            "cases 1/6 excluded 0\n",
+            "fail both (f.rs:5): BUCK is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path\n" ++
+            "fail rules (f.rs:6): RULES.toml is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path\n" ++
+            "pass setup (f.rs:7)\n" ++
+            "pass bund (f.rs:8)\n" ++
+            "fail taken (f.rs:9): nano/prelude.bzl is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path\n" ++
+            "cases 3/9 excluded 0\n",
         r.report,
     );
-    // Only the golden case reached the engine.
-    try t.expectEqual(@as(usize, 1), s.runs);
+    // Only the golden, setup and bundled cases reached the engine.
+    try t.expectEqual(@as(usize, 3), s.runs);
+}
+
+test "the setup is made in the copy before the translation: a file appended to, a file written, a file added" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try kit.vendored(a, &kit.group_files);
+    const appended = try kit.tablesTree(a, "s\td\ttargets root//:\t.buckconfig+=[project]\\nignore = a}\\n\t0\t-\texit\t-\ts.rs:1\n", "");
+    var s: kit.Scripted = .{ .a = a, .probe = ".buckconfig" };
+    _ = try kit.runGroup(a, v.tree(), appended.tree(), s.engine_());
+    try t.expectEqualStrings("build_file_name = \"BUCK\"\nignore = [\"a}\"]\n\n[cells]\n\"root\" = \".\"\n", s.rules_toml);
+    try t.expectEqualStrings(kit.buckconfig ++ "[project]\nignore = a}\n", s.probed);
+    const written = try kit.tablesTree(a, "s\td\ttargets root//:\tTARGETS.fixture=x = 1\t0\t-\texit\t-\ts.rs:1\n", "");
+    var w: kit.Scripted = .{ .a = a, .probe = "BUCK" };
+    _ = try kit.runGroup(a, v.tree(), written.tree(), w.engine_());
+    try t.expectEqualStrings("x = 1", w.probed);
+    const added = try kit.tablesTree(a, "s\td\ttargets root//:\tsub/new.txt+=hi\t0\t-\texit\t-\ts.rs:1\n", "");
+    var n: kit.Scripted = .{ .a = a, .probe = "sub/new.txt" };
+    _ = try kit.runGroup(a, v.tree(), added.tree(), n.engine_());
+    try t.expectEqualStrings("hi", n.probed);
+    // The vendored files are not changed: the next case reads them as pinned.
+    try t.expectEqual(@as(usize, 1), (try kit.runGroup(a, v.tree(), (try kit.tablesTree(a, print_case, "")).tree(), n.engine_())).summary.?.passed);
+}
+
+test "a bundled cell's files are copied to the cell's path, and its prelude.bzl is the globals" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try kit.vendored(a, &failing_files);
+    const tb = try kit.tablesTree(a, "bund\tbund\ttargets root//:\t-\t0\t-\texit\t-\tf.rs:8\n", "");
+    var s: kit.Scripted = .{ .a = a, .probe = "some/nano/sub/defs.bzl" };
+    const r = try kit.runGroup(a, v.tree(), tb.tree(), s.engine_());
+    try t.expectEqualStrings("pass bund (f.rs:8)\ncases 1/1 excluded 0\n", r.report);
+    try t.expectEqualStrings("", s.probed_failure);
+    try t.expectStringStartsWith(s.rules_toml, "build_file_name = \"BUCK\"\nglobals = \"some/nano/prelude.bzl\"\n");
+    // Only the cell the .buckconfig names is copied.
+    var other: kit.Scripted = .{ .a = a, .probe = "some/other/x.bzl" };
+    _ = try kit.runGroup(a, v.tree(), tb.tree(), other.engine_());
+    try t.expect(other.probed_failure.len > 0);
+}
+
+test "a group whose every test is excluded has no case, runs nothing and passes" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try simpleGroup(a, "");
+    var s: kit.Scripted = .{ .a = a };
+    const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
+    try t.expectEqual(runner.Summary{ .passed = 0, .cases = 0, .excluded = 2 }, r.summary.?);
+    try t.expectEqualStrings(
+        "excluded x::daemon (x.rs:5): daemon-only: it restarts the daemon\n" ++
+            "excluded x::build (x.rs:9): later:build: the engine has no `build` over a tree\n" ++
+            "excluded as daemon-only: 1\n" ++
+            "excluded as later:build: 1\n" ++
+            "cases 0/0 excluded 2\n",
+        r.report,
+    );
+    try t.expectEqual(@as(usize, 0), s.runs);
+}
+
+test "the counts of the reasons follow the closed list's order, whatever the order of the rows" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try kit.vendored(a, &kit.group_files);
+    const rows = "a\ta.rs:1\tlater:targets\tw\nb\tb.rs:1\trage/log-only\tw\nc\tc.rs:1\tlater:query\tw\nd\td.rs:1\tconsole-only\tw\ne\te.rs:1\tlater:query\tw\n";
+    var s: kit.Scripted = .{ .a = a };
+    const r = try kit.runGroup(a, v.tree(), (try kit.tablesTree(a, "", rows)).tree(), s.engine_());
+    try t.expect(std.mem.endsWith(u8, r.report, "excluded as console-only: 1\nexcluded as rage/log-only: 1\nexcluded as later:query: 2\nexcluded as later:targets: 1\ncases 0/0 excluded 5\n"));
 }
 
 /// The refusal of a run of `vendored_tree` with `tables_tree` (the scripted engine is never reached).
@@ -220,20 +302,20 @@ test "a table or directory that cannot be read is refused, naming it" {
     try t.expectEqualStrings("g/d/.buckconfig cannot be read", try refusalOf(a, unreadable.tree_(), g.tables.tree()));
 }
 
-test "the tables are refused: a malformed row, no case, an id in both tables, an unknown data directory, a missing golden" {
+test "the tables are refused: a malformed row, no row at all, an id in both tables, an unknown data directory, a missing golden" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const v = try kit.vendored(a, &kit.group_files);
     const refusals = [_]struct { cases: []const u8, exclusions: []const u8, want: []const u8 }{
-        .{ .cases = "p\n", .exclusions = "", .want = "cases.tsv:2: 1 fields, want 8, separated by tabs" },
-        .{ .cases = print_case, .exclusions = "x\n", .want = "exclusions.tsv:2: 1 fields, want 3, separated by tabs" },
-        .{ .cases = "", .exclusions = exclusions, .want = "cases.tsv has no case" },
-        .{ .cases = print_case, .exclusions = "p\tp.rs:1\tdaemon-only\n", .want = "exclusions.tsv:2: p is the id of cases.tsv:2" },
-        .{ .cases = "p\tnope\ttargets\t0\tstdout\tlacks\tx\tp.rs:1\n", .exclusions = "", .want = "cases.tsv:2: nope is no data directory of g" },
+        .{ .cases = "p\n", .exclusions = "", .want = "cases.tsv:2: 1 fields, want 9, separated by tabs" },
+        .{ .cases = print_case, .exclusions = "x\n", .want = "exclusions.tsv:2: 1 fields, want 4, separated by tabs" },
+        .{ .cases = "", .exclusions = "", .want = "the tables of g have no row: every test of the group is a case or an exclusion" },
+        .{ .cases = print_case, .exclusions = "p\tp.rs:1\tdaemon-only\tw\n", .want = "exclusions.tsv:2: p is the id of cases.tsv:2" },
+        .{ .cases = "p\tnope\ttargets\t-\t0\tstdout\tlacks\tx\tp.rs:1\n", .exclusions = "", .want = "cases.tsv:2: nope is no data directory of g" },
         // A directory is matched with its `/`: `d/gold` is not the start of `d/golden`.
-        .{ .cases = "p\td/gold\ttargets\t0\tstdout\tlacks\tx\tp.rs:1\n", .exclusions = "", .want = "cases.tsv:2: d/gold is no data directory of g" },
-        .{ .cases = "p\td\ttargets\t0\tstdout\tgolden\tgolden/none.txt\tp.rs:1\n", .exclusions = "", .want = "cases.tsv:2: the golden golden/none.txt is not in d" },
+        .{ .cases = "p\td/gold\ttargets\t-\t0\tstdout\tlacks\tx\tp.rs:1\n", .exclusions = "", .want = "cases.tsv:2: d/gold is no data directory of g" },
+        .{ .cases = "p\td\ttargets\t-\t0\tstdout\tgolden\tgolden/none.txt\tp.rs:1\n", .exclusions = "", .want = "cases.tsv:2: the golden golden/none.txt is not in d" },
     };
     for (refusals) |r| {
         const tb = try kit.tablesTree(a, r.cases, r.exclusions);
@@ -247,12 +329,20 @@ test "a group run answers OutOfMemory, never a wrong report, when an allocation 
     const a = arena.allocator();
     const v = try kit.vendored(a, &failing_files);
     const tb = try kit.tablesTree(a, failing_cases, exclusions);
+    var whole: kit.Scripted = .{ .a = a, .out = "print me\n" };
+    const want = (try kit.runGroup(a, v.tree(), tb.tree(), whole.engine_())).report;
+    try t.expect(std.mem.endsWith(u8, want, "\ncases 3/9 excluded 2\n"));
     var fa = kit.Failing.init();
     defer fa.deinit();
     while (true) {
         var s: kit.Scripted = .{ .a = a, .out = "print me\n" };
-        const r = kit.runGroup(fa.allocator(), v.tree(), tb.tree(), s.engine_()) catch continue;
-        try t.expect(std.mem.endsWith(u8, r.report, "\ncases 1/6 excluded 2\n"));
+        // The report is written to memory from the same allocator: its failure is the writer's WriteFailed.
+        const r = kit.runGroup(fa.allocator(), v.tree(), tb.tree(), s.engine_()) catch |e| {
+            try t.expect(e == error.OutOfMemory or e == error.WriteFailed);
+            continue;
+        };
+        // The first run with memory enough is the whole report, line for line: no failure was taken for another answer.
+        try t.expectEqualStrings(want, r.report);
         break;
     }
 }

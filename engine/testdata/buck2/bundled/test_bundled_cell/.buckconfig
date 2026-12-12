@@ -1,0 +1,8 @@
+[cell_aliases]
+  prelude_alias = prelude
+
+[buildfile]
+  name = BUCK.fixture
+
+[user_section]
+  key = value

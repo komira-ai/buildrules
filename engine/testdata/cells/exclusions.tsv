@@ -1,0 +1,17 @@
+# The tests of Buck2's tests/core/cells (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row each,
+# written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_buckconfig_paths::test_include_external_file	test_buckconfig_paths.rs:23	later:buckconfig	a .buckconfig include of a file outside the project, read back by `audit config`
+test_buckconfig_paths::test_external_symlink_resolution	test_buckconfig_paths.rs:44	later:buckconfig	a .buckconfig include through a symlink outside the project
+test_buckconfig_paths::test_changing_external_include	test_buckconfig_paths.rs:72	daemon-only	it changes an included file between two commands and checks the daemon reads it again
+test_buckconfig_paths::test_external_symlink_source_file	test_buckconfig_paths.rs:92	later:buckconfig	a .buckconfig include through a symlinked directory the test makes, read back by `audit config`
+test_cell_aliases::test_target_aliases	test_cell_aliases.rs:14	later:query	the engine has no `uquery` over a tree (and the cells' own .buckconfig files have no RULES.toml translation)
+test_empty_buckconfig::test_empty_buckconfig	test_empty_buckconfig.rs:14	later:query	the engine has no `uquery` over a tree
+test_ignore_state_invalidation::test_ignore_state_invalidation_with_re_override_in_arg	test_ignore_state_invalidation.rs:59	rage/log-only	it reads DiceEqualityCheck and CellHasNewConfigs from the event log
+test_ignore_state_invalidation::test_ignore_state_invalidation_with_re_override_in_config	test_ignore_state_invalidation.rs:84	rage/log-only	it reads DiceEqualityCheck and CellHasNewConfigs from the event log
+test_ignore_state_invalidation::test_ignore_state_invalidation_with_re_override_in_external_config	test_ignore_state_invalidation.rs:107	rage/log-only	it reads DiceEqualityCheck and CellHasNewConfigs from the event log
+test_ignore_state_invalidation::test_ignore_state_invalidation_with_re_override_in_external_config_source	test_ignore_state_invalidation.rs:132	rage/log-only	it reads DiceEqualityCheck and CellHasNewConfigs from the event log
+test_reuse_current_config::test_reuse_current_config_with_config_overrides_and_previous_invocation	test_reuse_current_config.rs:16	daemon-only	`--reuse-current-config` reuses the configuration of the daemon's previous command
+test_reuse_current_config::test_reuse_current_config_with_config_overrides_and_no_previous_invocation	test_reuse_current_config.rs:50	daemon-only	`--reuse-current-config` reuses the configuration of the daemon's previous command
+test_reuse_current_config::test_reuse_current_config_with_no_previous_invocation	test_reuse_current_config.rs:75	daemon-only	`--reuse-current-config` reuses the configuration of the daemon's previous command
+test_root_cell_command::test_root_cell_with_ignored_buckconfig	test_root_cell_command.rs:16	later:buckconfig	`buck2 root --kind=cell`, run from abc/ whose .buckconfig is not a cell: the engine has no `root`, and abc/.buckconfig has no RULES.toml translation

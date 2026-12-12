@@ -41,14 +41,24 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# The interpreter group, tests/core/interpreter: every case of engine/testdata/interpreter/cases.tsv must pass. The PR check builds it
-# (//ci:all) and prints it (`buck2 build //tools/buck2_cases:run_interpreter --out -`): the report ends `cases P/N excluded M`.
-buck2_cases_run(
-    name = "run_interpreter",
-    vendored = "//engine/testdata:buck2",
-    tables = "//engine/testdata:interpreter",
-    group = "interpreter",
-    visibility = ["//ci:"],
-)
+# One run for each group of Buck2's tests/core (tests/core/<group>): every case of engine/testdata/<group>/cases.tsv must pass. The PR
+# check builds them (//ci:all) and prints each (`buck2 build //tools/buck2_cases:run_<group> --out -`): the report ends with the count of
+# each reason of the exclusions and `cases P/N excluded M`.
+[
+    buck2_cases_run(
+        name = "run_" + group,
+        vendored = "//engine/testdata:buck2",
+        tables = "//engine/testdata:" + group,
+        group = group,
+        visibility = ["//ci:"],
+    )
+    for group in [
+        "cells",
+        "external_cells",
+        "interpreter",
+        "target_graph",
+        "targets_command",
+    ]
+]
 
 scrub_files()

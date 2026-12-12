@@ -146,10 +146,19 @@ jobs:
       - name: The evaluator on the ported upstream tests
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_ours
 
-      # The report of the engine on the data directories of Buck2's tests/core/interpreter (engine/testdata/README.md), built by the step
-      # above when it builds them and here otherwise: one line per case and per exclusion, and `cases P/N excluded M`, printed into the log.
+      # The reports of the engine on the data directories of Buck2's tests/core groups (engine/testdata/README.md), built by the step above
+      # when it builds them and here otherwise: one line per case and per exclusion, the count of each reason of the exclusions, and
+      # `cases P/N excluded M`, printed into the log, one step per group.
+      - name: The engine on Buck2's cells test data
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cells
+      - name: The engine on Buck2's external_cells test data
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_external_cells
       - name: The engine on Buck2's interpreter test data
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_interpreter
+      - name: The engine on Buck2's target_graph test data
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_target_graph
+      - name: The engine on Buck2's targets_command test data
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_targets_command
 
       # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
       # request proves this here; the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl
