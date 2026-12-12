@@ -93,9 +93,10 @@ What a test can and cannot do today, as measured on the farm:
 
 ## A FUSE mount: `devices = ["fuse"]`
 
-A test whose service mounts a FUSE file system asks for the FUSE device with `devices = ["fuse"]`. The rule adds the property `fuse-jobs=true` to the
-test's executor: the job service's key for the FUSE device, which places the job only on a host that offers it and starts the job with `/dev/fuse`.
-A test without it has no `/dev/fuse`.
+A test whose service mounts a FUSE file system asks for the FUSE device with `devices = ["fuse"]`. The rule adds the property `fuse-device=true` to the
+test's executor: the job service's key for the FUSE device alone, which places the job only on a host that offers it and starts the job with
+`/dev/fuse` and no capability. The rule never sends `fuse-jobs`, the job service's key for the device with a capability. A test without `devices`
+has no `/dev/fuse`.
 
 The job stays an ordinary user, and the test needs no capability of the job: the driver makes a user namespace and a mount namespace of its own
 (`unshare(CLONE_NEWUSER | CLONE_NEWNS)`, its user and group mapped to 0 there), and the service it starts in them mounts with `mount(2)` and the `fd=`
@@ -112,8 +113,8 @@ through it, live in those namespaces, and nothing outside sees it. Rules of that
 `//ci/faulty:blackbox_test_without_the_fuse_device` is the same test without `devices`, red by design: toy-fuse says `cannot open /dev/fuse`.
 
 What the farm gives today, as measured: the job makes its own namespaces and mounts in them (the driver's first step passes, as the job's ordinary
-user with no capability), and has no `/dev/fuse`. The frontend does not yet pass `fuse-jobs` on to the job service, and the job service's job API has
-no field yet to ask for the device, so `//rules/blackbox/tests:fuse` is red on the farm the way the test without `devices` is, until both carry it.
+user with no capability), and has no `/dev/fuse`. Until the farm carries `fuse-device=true` from the executor to the job and a host offers the device,
+`//rules/blackbox/tests:fuse` is red on the farm the way the test without `devices` is.
 
 An unset `[buildrules_re] linux_x86_64_properties` fails the target when it is analysed (the package still loads, so a query of it works).
 

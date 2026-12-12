@@ -1366,8 +1366,8 @@ number from 1 to 4294967295, required with `vm_image` and refused without it. `p
 three or none; an empty one is refused), or a target label. `driver` is a binary target; `driver_in_package`, in its place, is the path of a
 program one of the packages ships (relative, as the package names it, with no empty, `.` or `..` part), so a driver built elsewhere, such as a Rust
 program a service's own macOS build makes, is pinned as a package beside the service. `devices` names the devices the job is asked for: `fuse`
-(`/dev/fuse`, asked for by the property `fuse-jobs=true`; Linux only). `access` names what a Mac job is asked for beyond its loopback TCP and UDP:
-`loopback` (Unix sockets below the job's directory) and `mount` (a mount strictly below the job's directory,
+(`/dev/fuse`, asked for by the property `fuse-device=true`, the device alone and no capability; Linux only). `access` names what a Mac job is
+asked for beyond its loopback TCP and UDP: `loopback` (Unix sockets below the job's directory) and `mount` (a mount strictly below the job's directory,
 such as an NFS export served on 127.0.0.1); macOS only, each by the platform properties of its `[buildrules_re]` key (`macos_loopback_properties`,
 `macos_mount_properties`, `key=value` pairs as the workers' sets are; the farm's own words, so configured, not written here). `platform` is `linux-x86_64` or `macos-arm64`; `linux-arm64` is refused, naming
 what the farm needs first. `labels` are what a selection finds the target by (`blackbox-scheduled`: run daily, and in each release before it is archived, where a red run stops the release). The refusals
