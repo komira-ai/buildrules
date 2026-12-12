@@ -19,6 +19,17 @@ def check_bindings(who, tools, runners, refuse = fail):
         if n in runners:
             refuse("{}: `{}` is bound as a tool and as a runner; a [[binding]] has one kind".format(who, n))
 
+def check_cli(who, cli, commands, tools, refuse = fail):
+    """`cli` is the name `docs_site` writes the command reference of (`[api] cli` of docs.toml), `commands` the commands it gives, and `tools`
+    the names it binds as tools. The reference runs the program a tool is bound to, so `cli` must be one of `tools`, and commands without
+    `cli` would be the commands of no program."""
+    if cli == None:
+        if commands:
+            refuse("{}: `cli_commands` is given without `cli`; name the tool whose command reference they are".format(who))
+        return
+    if cli not in tools:
+        refuse("{}: `cli` is `{}`, which is not one of `tools` ({}); the command reference runs the program of a tool".format(who, cli, ", ".join(sorted(tools)) or "none"))
+
 def check_interpreters(who, langs, known, refuse = fail):
     """`langs` are the languages `docs_site` is given an interpreter of, and `known` those `docblocks run` takes an interpreter of by a flag of
     its own (defs.bzl, `_INTERPRETER_FLAGS`). Any other language runs through a runner docs.toml names and the call binds in `runners`."""

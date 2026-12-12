@@ -205,6 +205,7 @@ docs_site(
     examples = [":greet"],
     example_roots = ["examples"],
     skill = True,
+    cli = "demo-cli",
 )
 ```
 
@@ -217,7 +218,8 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 | `:docs_examples` | `doc_examples_check` over the files under `example_roots` and the targets of `examples` | `example-untested`, or a run of an example that failed |
 | `:docs_blocks_<page>` | `docblocks run` over one page: one action and one report per page | a block that failed (`output differs`, `exit 1, expected 0`, ...) and the `fence-*` and `hidden-*` codes |
 | `:docs_check` | all of the above | what any of them is red with |
-| `:docs_skill` | `skillbundle assemble`, when `skill = True`: the bundle of the skill of `docs.toml`'s `[skill]`, its tree and tarball | a code of `assemble` (`skill-link-outside`, `link-dead`, ...) |
+| `:docs_cli` | `cli_reference`, when `cli` is given: the command reference page of that tool, from the `--help` of each command (tools/docs/README.md, "cli_reference") | a code of `cli_reference` (`help-exit`, `help-stderr`, `help-differs`, `help-path`, ...) |
+| `:docs_skill` | `skillbundle assemble`, when `skill = True`: the bundle of the skill of `docs.toml`'s `[skill]`, its tree and tarball, with the command reference of `:docs_cli` as `references/cli.md` when `cli` is given | a code of `assemble` (`skill-link-outside`, `link-dead`, ...) |
 | `:docs` | `docsite render`: the site, `dist`, written only once every check above passed | what any check is red with, or a refusal of `render` |
 | `:docs_check_dist` | `docsite check-dist` on `dist` | a code of `check-dist` |
 | `:docs_publish` | `docsite publish-script` on `dist`, once `:docs_check_dist` passed: the bundle of the held publish script | a code of `publish-script` |
@@ -281,8 +283,15 @@ a wildcard build of a package whose site declares no server is red: build the ta
   and `docs.toml` by its repository path, the path docs.toml names it with, also for a file of the root package (Buck2 writes `README.md`
   there as `./README.md`); this repository's own site, `//:docs` (docs/docs.toml), has README.md as a page.
 - `skill`: True exactly when `docs.toml` has `[skill]`: the call makes `:docs_skill` and gives its bundle to the render, which refuses a
-  `[skill]` without one and one without `[skill]` (exit 2). A skill that includes `cli` or `api` is not assembled by the call yet:
-  `assemble` stops, exit 2, without `--cli` or `--api`.
+  `[skill]` without one and one without `[skill]` (exit 2). A skill that includes `api` is not assembled by the call yet: `assemble` stops,
+  exit 2, without `--api`.
+- `cli`: the name `[api] cli` of `docs.toml` gives, one of `tools` (a name that is not is refused when the BUCK file is loaded): the call
+  makes `:docs_cli`, `cli_reference` run on the program of that tool, and, with `skill = True`, gives the page to `assemble` as `--cli`,
+  so the skill must include `cli` (`assemble` refuses `--cli` for a skill that does not, and a skill that includes `cli` without it, exit
+  2). `cli_commands`: the commands of the reference in order, each its words after the program's name, `""` the program itself; none,
+  and they are discovered from the program's own help: its clap `Commands:` block, or the program alone when it has none. Commands without `cli` are refused
+  when the BUCK file is loaded. This repository's own site names the commands of `buildrules` (the root BUCK), whose help lists them in a
+  block of its own.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
 
 Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector
@@ -374,8 +383,10 @@ changes, so an edit of one page runs one block action again. `check_page_actions
 this directory (`BUCK`): `page_in_its_own_action_only_is_accepted`, `action_taking_two_pages_is_refused`, `page_in_no_action_is_refused`,
 `page_in_another_action_is_refused` and `action_taking_no_page_is_refused`; and `check_program`, the refusal of a tool or runner that is not
 one program, has `program_with_one_output_is_accepted`, `program_with_no_output_is_refused` and `program_with_two_outputs_is_refused`.
-The refusals of a call when its BUCK file is loaded are `check_bindings`, `check_interpreters` and `check_page_targets` (checks.bzl), held
-the same way: `tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`,
+The refusals of a call when its BUCK file is loaded are `check_bindings`, `check_cli`, `check_interpreters` and `check_page_targets`
+(checks.bzl), held the same way: `tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`,
+`cli_of_a_tool_is_accepted`, `no_cli_and_no_commands_are_accepted`, `cli_that_is_no_tool_is_refused`,
+`cli_commands_without_cli_are_refused`,
 `interpreters_of_their_languages_are_accepted`, `interpreter_of_another_language_is_refused`, `pages_of_distinct_targets_are_accepted` and `pages_of_one_target_are_refused` (`docs/a-b.md` and `docs/a_b.md`, both
 `docs_blocks_docs_a_b`).
 

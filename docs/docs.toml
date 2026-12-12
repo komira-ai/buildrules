@@ -1,4 +1,5 @@
-# The documentation site of the repository: README.md and the pages of docs/, written by hand (the docs_site `docs` of the root BUCK; the
+# The documentation site of the repository: README.md, the pages of docs/ and the skill (skills/buildrules/), written by hand; the skill's
+# bundle carries the command reference of `buildrules`, which the build writes from its `--help` (the docs_site `docs` of the root BUCK; the
 # shared docs tools, tools/docs/README.md). Its paths are relative to the repository. `docblocks manifest` (//:docs_manifest) holds it to the
 # pages: each Markdown file of docs/ is listed by one section, once. docs/design/ is not part of the site: its notes are not pages the build
 # is given. The root docs.toml is another manifest, of engine/ alone, read by //ci:docs_check; the two list no file in common.
@@ -35,3 +36,19 @@ pages = ["docs/cxx_defects.md"]
 [[binding]]
 name = "buildrules"
 kind = "command"
+
+# The command reference of `buildrules`, written from its `--help` by the build (the docs_site call's `cli`, the root BUCK).
+[api]
+cli = "buildrules"
+
+# The examples the skill links, each run by a doc_examples target of the root BUCK.
+[examples]
+roots = ["skills/buildrules/examples"]
+
+# The skill an agent installs: the text skills/buildrules/skill.md, which no section lists, the pages and example files it links, and the
+# command reference (`include`), assembled by the build into the bundle the site serves under /skills/.
+[skill]
+name = "buildrules"
+use_when = "Use when a repository builds with Buck2 and pins buildrules as a cell: pinning the buildrules commit, adding docs_site with its docs.toml, a skill or a command reference, or running the buildrules command line."
+text = "skills/buildrules/skill.md"
+include = ["cli"]

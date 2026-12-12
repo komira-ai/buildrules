@@ -13,9 +13,10 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
                       platform: `docblocks selftest-pass --report <name>.json` (rules/docs/README.md, "docs_check"; RELEASING.md, "The docs
                       tools").
   docs_site           a macro: the checks of a repository's documentation (`docblocks manifest`, `docblocks links`, `doc_examples_check`, and
-                      one `docblocks run` action per page) and a target that groups them; the bundle of its skill (`skillbundle assemble`)
-                      when it has one; the site, `docsite render`'s dist, written only once every check passed, check-dist on it and the
-                      bundle of its held publish script; the check that two renders of the same tree at two paths are the same bytes
+                      one `docblocks run` action per page) and a target that groups them; the command reference of its command line
+                      (`cli_reference`) when it names one; the bundle of its skill (`skillbundle assemble`) when it has one; the site,
+                      `docsite render`'s dist, written only once every check passed, check-dist on it and the bundle of its held publish
+                      script; the check that two renders of the same tree at two paths are the same bytes
                       (`docs_repro`); and the gate of its MCP server, red with mcp-off when docs.toml declares none (rules/docs/README.md,
                       "docs_site").
   docs_repro          renders a site twice, from copies of its tree at two paths into two directories, and holds the two to each
@@ -28,7 +29,7 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
 """
 
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
-load(":checks.bzl", "check_bindings", "check_dump", "check_interpreters", "check_page_targets", "check_program")
+load(":checks.bzl", "check_bindings", "check_cli", "check_dump", "check_interpreters", "check_page_targets", "check_program")
 load(":site_label.bzl", "DOCS_SITE_LABEL")
 
 # files: the repository paths of the files the target lists (its srcs), sorted. marker: the sha256 of the srcs, written only after the run
@@ -331,6 +332,46 @@ def _dist_of(dep):
     """The directory `docsite render` wrote: the one default output of a `_docs_dist` target."""
     return dep[DefaultInfo].default_outputs[0]
 
+def _docs_cli_impl(ctx):
+    # `cli_reference` runs `<program> <words> --help` for each command, twice, each run in a new empty directory under `scratch` with an
+    # environment of its own, and writes the page only when no help is refused (tools/docs/README.md, "cli_reference"): the action fails and
+    # writes no page otherwise. `--command=` is the program itself.
+    where = str(ctx.label.raw_target())
+    page = ctx.actions.declare_output(ctx.label.name + ".md")
+    scratch = ctx.actions.declare_output(ctx.label.name + ".scratch", dir = True)
+    cmd = cmd_args(
+        ctx.attrs._cli_reference[RunInfo],
+        "--exe",
+        cmd_args(_program(where, ctx.attrs.tool), hidden = ctx.attrs.tool[RunInfo]),
+        "--name",
+        ctx.attrs.tool_name,
+        "--scratch",
+        scratch.as_output(),
+        "--out",
+        page.as_output(),
+    )
+    for c in ctx.attrs.commands:
+        cmd.add("--command=" + c)
+    ctx.actions.run(cmd, category = "docs_cli")
+    return [DefaultInfo(default_output = page, other_outputs = [scratch])]
+
+_docs_cli = rule(
+    impl = _docs_cli_impl,
+    attrs = {
+        # The commands whose help the page holds, in order, each its words after the program's name ("" is the program itself); none
+        # means they are discovered from the program's own help (a clap `Commands:` block).
+        "commands": attrs.list(attrs.string(), default = []),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
+        # The program: the tool of `tools` that `[api] cli` names.
+        "tool": attrs.exec_dep(providers = [RunInfo]),
+        # Its name, `[api] cli` of docs.toml: the H1 of the page and the first word of each H2.
+        "tool_name": attrs.string(),
+        "_cli_reference": attrs.exec_dep(default = "buildrules//tools/docs/cli_reference:cli_reference", providers = [RunInfo]),
+    },
+)
+
 def _docs_skill_impl(ctx):
     # `skillbundle assemble` writes the skill of docs.toml's `[skill]` under `skill/`, its tree `<name>/` and tarball `<name>.tar.gz`, and
     # the report; it exits 1 with a refusal, so the action fails and writes no bundle. Every path it is given is a repository path, as
@@ -352,12 +393,19 @@ def _docs_skill_impl(ctx):
         cmd.add("--page", [_tree_path(ctx.label.package, p) for p in ctx.attrs.pages])
     if ctx.attrs.example_roots:
         cmd.add("--example-root", ctx.attrs.example_roots)
+
+    # The command reference, `references/cli.md` of the bundle: given exactly when the call has `cli` (assemble refuses it, exit 2, unless
+    # the skill includes `cli`, and a skill that includes `cli` without it).
+    if ctx.attrs.cli:
+        cmd.add("--cli", ctx.attrs.cli[DefaultInfo].default_outputs[0])
     ctx.actions.run(cmd, category = "docs_skill")
     return [DefaultInfo(default_output = bundle, other_outputs = [report])]
 
 _docs_skill = rule(
     impl = _docs_skill_impl,
     attrs = {
+        # The `_docs_cli` target of the site, when the call has `cli`: the command reference page cli_reference wrote.
+        "cli": attrs.option(attrs.dep(), default = None),
         "docs": attrs.source(),
         # The repository paths of the example roots: `[examples] roots` of `docs`, held both ways by skillbundle.
         "example_roots": attrs.list(attrs.string(), default = []),
@@ -587,6 +635,8 @@ def docs_site(
         example_roots = [],
         pages = None,
         skill = False,
+        cli = None,
+        cli_commands = [],
         visibility = None):
     """The checks of a repository's documentation (rules/docs/README.md, "docs_site"):
 
@@ -595,8 +645,9 @@ def docs_site(
       <name>_examples          `doc_examples_check`: every file under an example root is listed by a doc_examples target that passed
       <name>_blocks_<page>     `docblocks run`: the blocks of one page, one action and one report per page
       <name>_check             all of the above
+      <name>_cli               `cli_reference`, when `cli` is given: the command reference page of the tool `cli`, from its `--help`
       <name>_skill             `skillbundle assemble`, when `skill` is True: the bundle of the skill of docs.toml's `[skill]`, its tree
-                               and tarball
+                               and tarball, with the command reference as `references/cli.md` when `cli` is given
       <name>                   `docsite render`: dist, the site, written only once every check above passed (their reports are hidden
                                inputs of the render), with the skill's tree and tarball under `skills/` when there is one
       <name>_check_dist        `docsite check-dist` on dist
@@ -612,12 +663,15 @@ def docs_site(
     on the PATH of every block by its name, and a runner runs the blocks of the language docs.toml gives it, as `PROGRAM FILE DIR`.
     `interpreters` give the interpreter of `sh`, `python` and `mojo` blocks by language. `examples` are the doc_examples targets
     and `example_roots` the directories (relative to the package) of `[examples] roots`. `pages` are the Markdown files on disk, every
-    `.md` file of the package by default. `skill` is True exactly when docs.toml has `[skill]` (render refuses either alone); a skill that
-    includes `cli` or `api` is not assembled here yet (`skillbundle assemble` stops, exit 2, without `--cli` or `--api`).
+    `.md` file of the package by default. `skill` is True exactly when docs.toml has `[skill]` (render refuses either alone). `cli` is the
+    name `[api] cli` of docs.toml gives, one of `tools`, and `cli_commands` the commands of its reference in order ("" the program itself;
+    none: discovered from a clap `Commands:` block); with `skill` too, the skill must include `cli` (assemble refuses the reference
+    otherwise, exit 2). A skill that includes `api` is not assembled here yet (`skillbundle assemble` stops, exit 2, without `--api`).
     """
     who = "docs_site " + name
     check_bindings(who, tools.keys(), runners.keys())
     check_interpreters(who, interpreters.keys(), _INTERPRETER_FLAGS.keys())
+    check_cli(who, cli, cli_commands, tools.keys())
     package = native.package_name()
     prefix = package + "/" if package else ""
     pages = native.glob(["**/*.md"]) if pages == None else pages
@@ -656,6 +710,15 @@ def docs_site(
         )
         checks.append(":" + target)
     _docs_group(name = name + "_check", checks = checks, **extra)
+    if cli != None:
+        _docs_cli(
+            name = name + "_cli",
+            tool = tools[cli],
+            tool_name = cli,
+            commands = cli_commands,
+            exec_compatible_with = LINUX_X86_64,
+            **extra
+        )
     if skill:
         _docs_skill(
             name = name + "_skill",
@@ -663,6 +726,7 @@ def docs_site(
             pages = pages,
             example_roots = [prefix + r for r in example_roots],
             example_files = example_files,
+            cli = ":" + name + "_cli" if cli != None else None,
             exec_compatible_with = LINUX_X86_64,
             **extra
         )

@@ -306,12 +306,16 @@ group(name = "refusals", deps = [
     "//rules/cxx/tests:all",
     "//rules/docs:action_taking_no_page_is_refused",
     "//rules/docs:action_taking_two_pages_is_refused",
+    "//rules/docs:cli_commands_without_cli_are_refused",
+    "//rules/docs:cli_of_a_tool_is_accepted",
+    "//rules/docs:cli_that_is_no_tool_is_refused",
     "//rules/docs:dump_with_no_output_is_refused",
     "//rules/docs:dump_with_one_output_is_accepted",
     "//rules/docs:dump_with_two_outputs_is_refused",
     "//rules/docs:interpreter_of_another_language_is_refused",
     "//rules/docs:interpreters_of_their_languages_are_accepted",
     "//rules/docs:name_bound_as_tool_and_runner_is_refused",
+    "//rules/docs:no_cli_and_no_commands_are_accepted",
     "//rules/docs:page_in_another_action_is_refused",
     "//rules/docs:page_in_its_own_action_only_is_accepted",
     "//rules/docs:page_in_no_action_is_refused",
@@ -1599,6 +1603,9 @@ group(name = "all", deps = [
     "//:docs_check_dist",
     "//:docs_publish",
     "//:docs_repro",
+    # The skill of that site as the build writes it, read back (skills/buildrules/skill_test.zig): the bundle and dist's copy of it, its
+    # links, the command reference of `buildrules`, and the example rendered against its hand-written llms.txt.
+    "//:skill_output",
     # The docs_site fixture: every check the macro makes is green; its red twins in rules/docs/tests/fixture_faulty are held by ci/negative.bzl (FAULTY).
     "//rules/docs/tests/fixture:docs_check",
     # The site the docs_site macro writes for that fixture, check-dist on it and its publish bundle, built and read back (rules/docs/tests/site_test.zig).
