@@ -13,7 +13,11 @@ The mapping is the selector of rules/affected (rules/affected/README.md) over th
     builds //ci:all: the checks of a documentation site join the answer when a changed page is theirs, and the red docs_site fixtures are
     such targets;
   - a target that builds nothing of its own is left out of the answer: a group (rules/matrix.bzl), whose every member the change reaches is
-    in the answer itself, and the configuration rules (NOT_BUILT_KINDS of ci/all.bzl). Building a group would build its unaffected members.
+    in the answer itself, and the configuration rules (NOT_BUILT_KINDS of ci/all.bzl). Building a group would build its unaffected members;
+  - a target is built the way //ci:all builds it: one that its dependents in the check set name only by sub-targets (`x[sources]`) is in
+    the answer as those sub-targets, not whole. //ci:all never builds its own outputs, and they may be red by design (the sync patch of
+    examples/gitcrates whose output is the sync's refusal, which //rules/rust/tests:sync_patch_new_member reads by `[sources]` and
+    `[workspace]`).
 
 A failed query fails the run with Buck2's own error: a broken graph is never read as a small change.
 
@@ -60,15 +64,29 @@ WIDEN = [
 # targets builds AGGREGATE.
 CONFIG = affected_config(universe = UNIVERSE, aggregate = AGGREGATE, widen = WIDEN, excluded = sorted(EXCLUDED.items()))
 
-def pr_labels(event, r, not_built):
+def built_as(labels, references):
+    """`labels`, each as //ci:all builds it, in order. `references` maps a label to the forms its dependents in the check set name it by
+    (a dict whose keys are `""` for the whole target and `"[sub]"` for a sub-target): a label named only by sub-targets is replaced by
+    those, sorted; a label named whole, or not named, stays whole."""
+    out = []
+    for l in labels:
+        forms = references.get(l, {})
+        if forms and "" not in forms:
+            out.extend([l + f for f in sorted(forms.keys())])
+        else:
+            out.append(l)
+    return out
+
+def pr_labels(event, r, not_built, references = {}):
     """The labels a run builds, and why: struct(labels, why).
 
     `event` is the GitHub event of the run; `r` the selector's answer (`affected_answer`) for a pull request, None for any other event;
-    `not_built` a dict whose keys are the labels of targets that build nothing of their own."""
+    `not_built` a dict whose keys are the labels of targets that build nothing of their own; `references` how the check set names each
+    label (`built_as`)."""
     if event != PULL_REQUEST:
         return struct(labels = [AGGREGATE], why = "the whole set: a run of event `{}` builds every target".format(event))
     if r.kind == AFFECTED:
-        kept = [l for l in r.labels if l not in not_built]
+        kept = built_as([l for l in r.labels if l not in not_built], references)
         if kept:
             return struct(labels = kept, why = "{} target(s) the change can affect: {}".format(len(kept), r.log))
         return struct(labels = [AGGREGATE], why = "the whole set: the change reaches only targets that build nothing of their own")
@@ -87,11 +105,56 @@ def pr_targets(ctx, event, changed):
     left_out = [p for p, _ in CONFIG.excluded]
     r = affected_answer(CONFIG, changed, g, lambda targets: without_left_out(ctx, targets, left_out))
     not_built = {}
+    references = {}
     if r.kind == AFFECTED:
         q = ctx.uquery()
         for t in q.eval("kind('{}', {})".format(NOT_BUILT, " + ".join(["(" + u + ")" for u in CONFIG.universe]))):
             not_built[str(t.label)] = True
-    return pr_labels(event, r, not_built)
+        references = _references(ctx, [l for l in r.labels if l not in not_built])
+    return pr_labels(event, r, not_built, references)
+
+# The characters a label may continue with: a name that only starts with a label is another target, not a reference to it. A `,` is left
+# out, though a name may hold one: it separates the items of a list written out, and a reference read as whole is the safe side.
+_LABEL_CHARS = "_-.+=@~/"
+
+def _continues(c):
+    return c.isalnum() or c in _LABEL_CHARS
+
+def _forms(text, label):
+    """The forms `label` is named by in `text` (the attributes of a dependent, written out): `""` where it stands whole, `"[sub]"` where a
+    sub-target follows it."""
+    forms = {}
+    parts = text.split(label)
+    for i in range(1, len(parts)):
+        before = parts[i - 1]
+        after = parts[i]
+        if before and _continues(before[-1]):
+            continue
+        if after.startswith("["):
+            end = after.find("]")
+            forms[after[:end + 1] if end > 0 else ""] = True
+        elif not (after and _continues(after[0])):
+            forms[""] = True
+    return forms
+
+def _references(ctx, labels):
+    """How the check set names each of `labels` (`built_as`): the forms in the attributes of each of its direct dependents in the whole
+    set, //ci:all included."""
+    if not labels:
+        return {}
+    uq = ctx.uquery()
+    universe = uq.eval(" + ".join(["(" + u + ")" for u in UNIVERSE]))
+    references = {}
+    for node in uq.rdeps(universe, uq.eval("set({})".format(" ".join(labels))), 1):
+        own = str(node.label)
+        text = " ".join([str(v) for v in node.get_attrs().values()])
+        for l in labels:
+            if l == own or l not in text:
+                continue
+            forms = references.get(l, {})
+            forms.update(_forms(text, l))
+            references[l] = forms
+    return references
 
 def expect_problems(labels, expect):
     """One line per expectation of `expect` the labels `labels` do not meet, in order; none when they meet them all.

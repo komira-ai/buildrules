@@ -50,6 +50,9 @@ pub const Module = struct {
     /// The arena, counted against the session's budget: what the evaluation allocates from.
     counting: heap.Counting = undefined,
     frozen: bool = false,
+    /// The names a builtin of the host set during the evaluation (`setSymbol`: Buck2's `load_symbols`), in the order they were set: each
+    /// exported, unless a global of the module has the name (a load refuses a name starting with `_` before it looks).
+    extra: std.ArrayList(value.Named) = .empty,
 
     /// What `load` finds under a name.
     pub const Symbol = union(enum) {
@@ -69,13 +72,27 @@ pub const Module = struct {
             if (name[0] == '_' or (load_only and !m.dialect.enable_load_reexport)) return .private;
             return .{ .exported = v };
         }
+        var i = m.extra.items.len;
+        while (i > 0) {
+            i -= 1;
+            const x = m.extra.items[i];
+            if (std.mem.eql(u8, x.name, name)) return .{ .exported = x.value };
+        }
         return .missing;
     }
 
-    /// The names the module exports, in the order of their slots.
+    /// Sets the symbol `name` of the module to `v` while it is evaluated, as Buck2's `load_symbols` sets a module variable: a later set of
+    /// the name wins, and a module that loads this one finds it as it finds a global. The module must not be frozen.
+    pub fn setSymbol(m: *Module, name: []const u8, v: Value) Allocator.Error!void {
+        const arena = m.counting.allocator();
+        try m.extra.append(arena, .{ .name = try arena.dupe(u8, name), .value = v });
+    }
+
+    /// The names the module exports, in the order of their slots, then those set by `setSymbol`.
     fn exportedNames(m: *const Module, arena: Allocator) Allocator.Error![]const []const u8 {
         var out: std.ArrayList([]const u8) = .empty;
         for (m.resolution.globals) |n| if (m.symbol(n) == .exported) try out.append(arena, n);
+        for (m.extra.items) |x| if (m.symbol(x.name) == .exported) try out.append(arena, x.name);
         return out.items;
     }
 };
@@ -211,6 +228,7 @@ pub const Session = struct {
         _ = try ev.exec(&tree);
         // The module is frozen: its globals and everything they hold.
         for (m.slots) |v| if (v) |x| value.freeze(x);
+        for (m.extra.items) |x| value.freeze(x.value);
         top.freeze();
         m.frozen = true;
         return m;
@@ -234,7 +252,11 @@ pub const Session = struct {
         if (s.modules.get(key)) |found| return found orelse s.cycle(key);
         if (s.stack.items.len > s.options.limits.max_depth) return ev.fail("load: more than {} nested loads", &.{.{ .u = s.options.limits.max_depth }});
         const file = try loader.read(loader.ctx, own, at) orelse return ev.fail("cannot load {}: file {} not found", &.{ .{ .s = spec }, .{ .s = key } });
-        return s.enter(.{ .path = key, .text = file.text, .file_type = .bzl, .at = at, .predeclared = file.predeclared });
+        // The host's place of the file, when it names it otherwise: the module of that place, if the session has it.
+        const place = file.at orelse at;
+        const place_key = if (file.at == null) key else try std.fmt.allocPrint(own, "{f}", .{place});
+        if (file.at != null) if (s.modules.get(place_key)) |found| return found orelse s.cycle(place_key);
+        return s.enter(.{ .path = place_key, .text = file.text, .file_type = .bzl, .at = place, .predeclared = file.predeclared });
     }
 
     /// The error of a load of `key` while its evaluation runs: the modules from `key` to the one that loads it, in the order each loads

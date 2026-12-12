@@ -570,12 +570,15 @@ FAULTY = [
     ("//rules/docs/tests:marker_absent_when_run_fails", "//rules/docs/tests:greet", "check marker: TEST FAILED: "),
     # docs_site (rules/docs/defs.bzl, rules/docs/tests/fixture_faulty/BUCK): a block whose output differs, a dead link, a page in no section, a runner naming no
     # binding, a binding the build gives that docs.toml does not declare, and one docs.toml declares that the build does not give, each red at its line with its code
-    # (a block that fails: `output differs`). The control of each is the same check of the green fixture. The site written behind the checks
-    # (`:<name>`, `docsite render`) does not exist while one is red: the rows failing_block_means_no_dist and failing_link_means_no_dist, the control
-    # the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
-    # declares none, is red with mcp-off; the control is the fixture's site. The reproducibility check (`docs_repro`, `:<name>_repro`) given docsite's
-    # variant with one defect each, the rows map_order_dependence_turns_red, absolute_path_turns_red and clock_turns_red: red with the file the two renders
-    # differ in; the control the same check given the variant with no defect.
+    # (a block that fails: `output differs`). The control of each is the same check of the green fixture. wrong_flag: README.md's block that runs
+    # `buildrules check --help`, with the flag misspelt, is red with the exit status buildrules gives a wrong flag; its controls are README.md's block
+    # target and this repository's site. The site written behind the checks (`:<name>`, `docsite render`) does not exist while one is red: the rows
+    # failing_block_means_no_dist and failing_link_means_no_dist, the control the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
+    # declares none, is red with mcp-off; the control is the fixture's site. The same gate of the repository's own site (docs/docs.toml declares
+    # no server either) is red the same way, its control that site. The reproducibility check (`docs_repro`, `:<name>_repro`) given docsite's
+    # variant with one defect each, the rows map_order_dependence_turns_red, absolute_path_turns_red and clock_turns_red: red with the file the
+    # two renders differ in; the control the same check given the variant with no defect.
+    ("//:docs_mcp", "//:docs", "docsite: mcp-off: docs/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docsite: mcp-off: rules/docs/tests/fixture/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture_faulty:dead_link", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
     ("//rules/docs/tests/fixture_faulty:dead_link_links", "//rules/docs/tests/fixture:docs_links", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
@@ -588,6 +591,8 @@ FAULTY = [
     ("//rules/docs/tests/fixture_faulty:unbound_runner_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unbound_runner/docs.toml:15:runner-unbound: the runner of `sql` is `fixture-sq`"),
     ("//rules/docs/tests/fixture_faulty:unlisted_page_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unlisted_page/extra.md:1:page-unlisted: "),
     ("//rules/docs/tests/fixture_faulty:unused_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unused_binding/docs.toml:1:binding-unused: `--bind greet=command` names no [[binding]]"),
+    ("//rules/docs/tests/fixture_faulty:wrong_flag", "//:docs", "rules/docs/tests/fixture_faulty/wrong_flag/index.md:5: exit 2, expected 0"),
+    ("//rules/docs/tests/fixture_faulty:wrong_flag_blocks_wrong_flag_index", "//:docs_blocks_README", "rules/docs/tests/fixture_faulty/wrong_flag/index.md:5: exit 2, expected 0"),
     # A commit stamp is an input of the build script's run (cargo_package's stamp_env and stamp_rustc_env, examples/crates/crates/stamped/BUCK): the same
     # units run without it find no `git`, say `unknown`, and the library's test refuses that. The control is the package's test, given the stamp.
     ("crates//crates/stamped:test_without_the_stamps", "crates//crates/stamped:test", "the commit is not the stamp given as an input"),

@@ -273,7 +273,9 @@ a wildcard build of a package whose site declares no server is red: build the ta
   file is loaded: it runs through a runner.
 - `examples`: the `doc_examples` targets, and `example_roots` the directories of `[examples] roots`, relative to the package.
 - `pages`: the Markdown files on disk, every `.md` file of the package by default (a glob does not go into a package below). A package
-  that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`.
+  that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`. Each check is given each page
+  and `docs.toml` by its repository path, the path docs.toml names it with, also for a file of the root package (Buck2 writes `README.md`
+  there as `./README.md`); this repository's own site, `//:docs` (docs/docs.toml), has README.md as a page.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
 
 Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector
@@ -313,7 +315,7 @@ one of them calling the bound tool `example-check`, and an sql block run by the 
 an example and its `doc_examples` target. `//rules/docs/tests/fixture:docs_check`
 builds green (built by `//ci:all`). `tests/fixture_faulty` holds the same with one defect each; each red target is left out of `//ci:all`
 and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires its code in the failure, and requires its control in
-`tests/fixture` to build (ci/negative.bzl, `FAULTY`):
+`tests/fixture` (for `wrong_flag`, in this repository's own site) to build (ci/negative.bzl, `FAULTY`):
 
 | target | the defect | red with | control |
 |---|---|---|---|
@@ -323,11 +325,13 @@ and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires i
 | `unbound_runner_manifest` | the runner of `sql` names no `[[binding]]` | `runner-unbound` | `docs_manifest` |
 | `unused_binding_manifest` | the call binds a tool no `[[binding]]` declares | `binding-unused` | `docs_manifest` |
 | `missing_binding_manifest` | a `[[binding]]` the call does not bind | `binding-missing` | `docs_manifest` |
+| `wrong_flag_blocks_wrong_flag_index` | README.md's block that runs `buildrules check --help`, the flag misspelt `--hlep` (the tool `buildrules` is `//cli:buildrules`) | `exit 2, expected 0` | `//:docs_blocks_README`, the same block in this repository's README.md |
 | `failing_block` (row failing_block_means_no_dist) | the site of `failing_block`: its block check is red, so render does not run | `output differs` | `docs` |
 | `dead_link` (row failing_link_means_no_dist) | the site of `dead_link`: its links check is red, so render does not run | `link-dead` | `docs` |
 | `repro_map_order_turns_red` (row map_order_dependence_turns_red) | the renderer writes `files.txt` in the order of a hash map keyed by where each file was written | `docs_repro: files.txt: the two renders differ at byte ` | `repro_without_fault` |
 | `repro_absolute_path_turns_red` (row absolute_path_turns_red) | the renderer writes the absolute path of `--out` at the end of `index.html` | `docs_repro: index.html: the two renders differ at byte ` | `repro_without_fault` |
 | `repro_clock_turns_red` (row clock_turns_red) | the renderer writes the clock's time at the end of `sitemap.xml` | `docs_repro: sitemap.xml: the two renders differ at byte ` | `repro_without_fault` |
+| `wrong_flag` | the site of `wrong_flag`: its block check is red, so render does not run | `exit 2, expected 0` | `//:docs`, this repository's site |
 
 The `repro_*` targets are `docs_repro` over `tests/fixture_faulty/repro` (a `docs.toml` and one page), each given
 `//tools/docs/docsite:repro_variant` with one `--fault` (`tests/flagged.bzl` puts the flag before docsite's arguments): a program written
