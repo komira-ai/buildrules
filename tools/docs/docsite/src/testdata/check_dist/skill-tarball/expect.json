@@ -1,0 +1,10 @@
+{
+  "stale_tarball": true,
+  "refusals": [
+    {
+      "code": "skill-tarball",
+      "file": "skills/demo.tar.gz",
+      "line": 0
+    }
+  ]
+}

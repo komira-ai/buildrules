@@ -4,17 +4,23 @@
 //! dist that cannot be read; every allocation failing; and the browser scripts of tools/docs/browser, as tsc compiles them, in the
 //! clean site: refused nothing, and refused script-api, at its line, once an eval or a fetch call is added to one of them.
 //!
+//! check_dist_fails_on_unlinked_skill_file, and the kinds of file under skills/. A fixture holds no tarball: the test writes the tarball
+//! of each skill tree of a fixture site from that tree (skill_tgz_test.zig), or from the tree of `pass` when its expect.json says
+//! `stale_tarball`.
+//!
 //! The fixtures are given as `check_dist/` of the directory BUILDRULES_TEST_WORK, which the build rule hands a test its data in
 //! (rules/zig/zig.bzl), and the compiled scripts as `browser/` of it; docsite itself reads no environment variable.
 
 const std = @import("std");
 const cd = @import("check_dist.zig");
 const llms_lint = @import("llms_lint.zig");
+const tgz = @import("skill_tgz_test.zig");
 const t = std.testing;
 const Allocator = std.mem.Allocator;
 
 const Want = struct { code: []const u8, file: []const u8, line: u32 };
-const Expect = struct { remove: []const []const u8 = &.{}, refusals: []const Want };
+/// `stale_tarball`: the tarball of each skill is written from the tree of `pass`, not from the fixture's own.
+const Expect = struct { remove: []const []const u8 = &.{}, stale_tarball: bool = false, refusals: []const Want };
 
 /// The directory of the fixture sites.
 fn fixtures(a: Allocator) !std.fs.Dir {
@@ -61,7 +67,7 @@ fn expectOf(a: Allocator, root: std.fs.Dir, name: []const u8) !Expect {
 /// or added to from its own.
 fn siteOf(a: Allocator, root: std.fs.Dir, name: []const u8, expect: Expect) ![]const cd.File {
     const base = try filesOf(a, root, "pass");
-    if (std.mem.eql(u8, name, "pass")) return base;
+    if (std.mem.eql(u8, name, "pass")) return withTarballs(a, base, base);
     for (expect.remove) |r| try t.expect(findFile(base, r) != null);
     const own = try filesOf(a, root, name);
     var out: std.ArrayList(cd.File) = .empty;
@@ -70,6 +76,23 @@ fn siteOf(a: Allocator, root: std.fs.Dir, name: []const u8, expect: Expect) ![]c
         try out.append(a, f);
     }
     try out.appendSlice(a, own);
+    return withTarballs(a, out.items, if (expect.stale_tarball) base else out.items);
+}
+
+/// `files`, and the tarball `skills/<name>.tar.gz` of each skill tree `skills/<name>/` of `trees`, written from that tree.
+fn withTarballs(a: Allocator, files: []const cd.File, trees: []const cd.File) ![]const cd.File {
+    var out: std.ArrayList(cd.File) = .empty;
+    try out.appendSlice(a, files);
+    var skill_names: std.ArrayList([]const u8) = .empty;
+    for (trees) |f| {
+        if (!std.mem.startsWith(u8, f.path, "skills/")) continue;
+        const rest = f.path["skills/".len..];
+        const slash = std.mem.indexOfScalar(u8, rest, '/') orelse continue;
+        if (!contains(skill_names.items, rest[0..slash])) try skill_names.append(a, rest[0..slash]);
+    }
+    for (skill_names.items) |name| {
+        try out.append(a, .{ .path = try std.fmt.allocPrint(a, "skills/{s}.tar.gz", .{name}), .bytes = try tgz.ofDist(a, name, trees) });
+    }
     return out.items;
 }
 
@@ -202,7 +225,7 @@ fn expectCodes(files: []const cd.File, codes: []const cd.Code, want: []const []c
     try everyAllocationFails(files);
 }
 
-test "file-kind: what dist publishes outside examples/, its four files at the root alone, style sheets and scripts under assets/ alone, and no HTML under examples/" {
+test "file-kind: what dist publishes outside examples/ and skills/, its four files at the root alone, style sheets and scripts under assets/ alone, and no HTML under examples/ or skills/" {
     const files = [_]cd.File{
         .{ .path = "a.txt", .bytes = "" },
         .{ .path = "x.css", .bytes = "" },
@@ -212,6 +235,10 @@ test "file-kind: what dist publishes outside examples/, its four files at the ro
         .{ .path = "examples/p.html", .bytes = "" },
         .{ .path = "examples/x.bin", .bytes = "\x00" },
         .{ .path = "examples/x.css", .bytes = "" },
+        .{ .path = "skills/s/SKILL.md", .bytes = "[a](a.html) [x](examples/x.css) [b](examples/x.bin)" },
+        .{ .path = "skills/s/a.html", .bytes = "" },
+        .{ .path = "skills/s/examples/x.bin", .bytes = "\x00" },
+        .{ .path = "skills/s/examples/x.css", .bytes = "" },
         .{ .path = "assets/h/s.css", .bytes = "" },
         .{ .path = "assets/h/m.js", .bytes = "" },
         .{ .path = "llms.txt", .bytes = "" },
@@ -220,7 +247,7 @@ test "file-kind: what dist publishes outside examples/, its four files at the ro
         .{ .path = "docs/robots.txt", .bytes = "" },
         .{ .path = "docs/x.md", .bytes = "" },
     };
-    const other = "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, and at its root llms.txt, llms-full.txt, robots.txt and sitemap.xml";
+    const other = "a file dist does not publish: outside examples/ and skills/ it holds .html, .md, .css and .js files, and at its root llms.txt, llms-full.txt, robots.txt and sitemap.xml";
     try expectCodes(&files, &.{ .@"file-kind", .required }, &.{
         "file-kind a.txt:0: " ++ other,
         "file-kind docs/llms.txt:0: " ++ other,
@@ -229,9 +256,27 @@ test "file-kind: what dist publishes outside examples/, its four files at the ro
         "file-kind examples/p.html:0: an HTML file under examples/, which would be served as a page no check reads",
         "required index.html:0: dist has no index.html, which every site holds",
         "required llms-full.txt:0: dist has no llms-full.txt, which every site holds",
+        "file-kind skills/s/a.html:0: an HTML file under skills/, which would be served as a page no check reads",
         "file-kind x.css:0: a style sheet outside assets/",
         "file-kind x.js:0: a script outside assets/",
     });
+}
+
+test "check_dist_fails_on_unlinked_skill_file" {
+    // The clean site with one file added to its skill that nothing links, and the tarball written from the tree it is in, so the two
+    // agree: the file alone is refused, skill-tree, by its path, and nothing else is.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var root = try fixtures(a);
+    defer root.close();
+    const pass = try filesOf(a, root, "pass");
+    try t.expectEqual(@as(usize, 0), (try lines(a, try withTarballs(a, pass, pass))).len);
+    const site = try std.mem.concat(a, cd.File, &.{ pass, &[_]cd.File{.{ .path = "skills/demo/examples/unlinked.toml", .bytes = "x = 1\n" }} });
+    const got = try lines(a, try withTarballs(a, site, site));
+    try t.expectEqual(@as(usize, 1), got.len);
+    try t.expectEqualStrings("skill-tree skills/demo/examples/unlinked.toml:0: no chain of links from skills/demo/SKILL.md reaches the file: " ++
+        "each file of a skill is linked from SKILL.md or from a page it links", got[0]);
 }
 
 const page =

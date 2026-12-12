@@ -9,11 +9,18 @@ added, and its `expect.json` says which files of `pass` are left out (`remove`) 
 the file and the line of each, 0 for a whole file), written by hand. The test refuses a code with no directory, a directory of no code, and
 a refusal of any code but its directory's.
 
+No tarball is checked in: for each skill tree `skills/<name>/` of a fixture site, the test writes its tarball `skills/<name>.tar.gz` from
+that tree as `skillbundle assemble` writes one (`src/skill_tgz_test.zig`), or from the tree of `pass` when `expect.json` says
+`"stale_tarball": true`.
+
 `pass` holds three pages (`index.html`, `docs/a/index.html`, `docs/b/index.html`) as `docsite render` lays them out, each with its raw
 twin (`index.md`, `docs/a.md`, `docs/b.md`), two style sheets and two scripts under `assets/0123456789abcdef/` (`menu.js` imports
 `open.js`), two example files, `llms.txt` and `llms-full.txt`, and what render writes besides: `404.html` (no page links to it and it
-has no raw twin), `robots.txt` and `sitemap.xml`. It holds what only looks like a refusal: a comment with an event attribute
-in it, an inline SVG, a link to another site, an anchor on another page, `@media print` colours, and a `url()` on the site.
+has no raw twin), `robots.txt` and `sitemap.xml`; and the skill `demo`, its tree `skills/demo/` (SKILL.md, two references, two API
+pages and two example files) listed under `## Skills` of `llms.txt`, with its tarball. It holds what only looks like a refusal: a
+comment with an event attribute in it, an inline SVG, a link to another site, an anchor on another page, `@media print` colours, and a
+`url()` on the site; in the skill, a link with an anchor, one with a query and a percent-escape, a link in a code block, a file reached
+only through another page of the skill (`references/api/store.md`, from the API index), and a link that climbs out of the tree.
 
 | directory | what differs from `pass` |
 | --- | --- |
@@ -35,6 +42,8 @@ in it, an inline SVG, a link to another site, an anchor on another page, `@media
 | `file-kind` | a `notes.txt` |
 | `required` | `llms-full.txt` is left out |
 | `budget` | `menu.js` is a script of 70 KiB (71680 bytes), over the budget of one script (64 KiB) |
+| `skill-tree` | `skills/demo/examples/unlinked.toml`, a file of the skill no link reaches (the tarball written from that tree, so it holds it) |
+| `skill-tarball` | `skills/demo/references/guide.md` changed after the tarball was written (`stale_tarball`): the tarball does not unpack to the tree |
 | `llms-h1` | a second H1 `# Again` in the top part of `llms.txt` |
 | `llms-summary` | the `> ` summary of `llms.txt` is gone |
 | `llms-base-url` | a second `Base URL:` line in `llms.txt` |

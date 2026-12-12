@@ -13,10 +13,11 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
                       platform: `docblocks selftest-pass --report <name>.json` (rules/docs/README.md, "docs_check"; RELEASING.md, "The docs
                       tools").
   docs_site           a macro: the checks of a repository's documentation (`docblocks manifest`, `docblocks links`, `doc_examples_check`, and
-                      one `docblocks run` action per page) and a target that groups them; the site, `docsite render`'s dist, written only
-                      once every check passed, check-dist on it and the bundle of its held publish script; the check that two
-                      renders of the same tree at two paths are the same bytes (`docs_repro`); and the gate of its MCP server, red with
-                      mcp-off when docs.toml declares none (rules/docs/README.md, "docs_site").
+                      one `docblocks run` action per page) and a target that groups them; the bundle of its skill (`skillbundle assemble`)
+                      when it has one; the site, `docsite render`'s dist, written only once every check passed, check-dist on it and the
+                      bundle of its held publish script; the check that two renders of the same tree at two paths are the same bytes
+                      (`docs_repro`); and the gate of its MCP server, red with mcp-off when docs.toml declares none (rules/docs/README.md,
+                      "docs_site").
   docs_repro          renders a site twice, from copies of its tree at two paths into two directories, and holds the two to each
                       other with `dist_same` (dist_same.zig): the same paths and the same bytes, or red naming each that differs. Its
                       one output, the listing of the files, is written only when they are the same.
@@ -330,6 +331,47 @@ def _dist_of(dep):
     """The directory `docsite render` wrote: the one default output of a `_docs_dist` target."""
     return dep[DefaultInfo].default_outputs[0]
 
+def _docs_skill_impl(ctx):
+    # `skillbundle assemble` writes the skill of docs.toml's `[skill]` under `skill/`, its tree `<name>/` and tarball `<name>.tar.gz`, and
+    # the report; it exits 1 with a refusal, so the action fails and writes no bundle. Every path it is given is a repository path, as
+    # `docblocks links` takes them; the files under the example roots are read where the text links one, so they are inputs.
+    bundle = ctx.actions.declare_output("skill", dir = True)
+    report = ctx.actions.declare_output(ctx.label.name + ".json")
+    cmd = cmd_args(
+        ctx.attrs._skillbundle[RunInfo],
+        "assemble",
+        "--docs",
+        _tree_path(ctx.label.package, ctx.attrs.docs),
+        "--out",
+        bundle.as_output(),
+        "--report",
+        report.as_output(),
+        hidden = ctx.attrs.example_files,
+    )
+    if ctx.attrs.pages:
+        cmd.add("--page", [_tree_path(ctx.label.package, p) for p in ctx.attrs.pages])
+    if ctx.attrs.example_roots:
+        cmd.add("--example-root", ctx.attrs.example_roots)
+    ctx.actions.run(cmd, category = "docs_skill")
+    return [DefaultInfo(default_output = bundle, other_outputs = [report])]
+
+_docs_skill = rule(
+    impl = _docs_skill_impl,
+    attrs = {
+        "docs": attrs.source(),
+        # The repository paths of the example roots: `[examples] roots` of `docs`, held both ways by skillbundle.
+        "example_roots": attrs.list(attrs.string(), default = []),
+        # The files under the example roots.
+        "example_files": attrs.list(attrs.source(), default = []),
+        # The pages a link of the skill's text may name, and the text itself.
+        "pages": attrs.list(attrs.source(), default = []),
+        # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
+        # (rules/affected) queries.
+        "labels": attrs.list(attrs.string(), default = []),
+        "_skillbundle": attrs.exec_dep(default = "buildrules//tools/docs/skillbundle:skillbundle", providers = [RunInfo]),
+    },
+)
+
 def _site_tree(ctx, name):
     """The tree docs.toml names its files in, as the directory `name`: render reads every page and example file from the directory of
     `--docs` by the path docs.toml gives, a path from the repository's root, so the action is given a directory of its own that holds
@@ -349,18 +391,20 @@ def _docs_dist_impl(ctx):
     checks = []
     for c in ctx.attrs.checks:
         checks.extend(c[DefaultInfo].default_outputs)
-    ctx.actions.run(
-        cmd_args(
-            ctx.attrs._docsite[RunInfo],
-            "render",
-            "--docs",
-            cmd_args(tree, format = "{}/docs.toml"),
-            "--out",
-            dist.as_output(),
-            hidden = checks,
-        ),
-        category = "docs_render",
+    cmd = cmd_args(
+        ctx.attrs._docsite[RunInfo],
+        "render",
+        "--docs",
+        cmd_args(tree, format = "{}/docs.toml"),
+        "--out",
+        dist.as_output(),
+        hidden = checks,
     )
+
+    # The skill's bundle, which render copies into skills/: given exactly when docs.toml has `[skill]` (render refuses either alone).
+    if ctx.attrs.skill:
+        cmd.add("--skill", ctx.attrs.skill[DefaultInfo].default_outputs[0])
+    ctx.actions.run(cmd, category = "docs_render")
     return [DefaultInfo(default_output = dist)]
 
 _docs_dist = rule(
@@ -375,6 +419,8 @@ _docs_dist = rule(
         # (rules/affected) queries.
         "labels": attrs.list(attrs.string(), default = []),
         "pages": attrs.list(attrs.source(), default = []),
+        # The `_docs_skill` target of the site, when docs.toml has `[skill]`: the directory `skillbundle assemble` wrote.
+        "skill": attrs.option(attrs.dep(), default = None),
         "_docsite": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
     },
 )
@@ -484,8 +530,13 @@ def _docs_repro_impl(ctx):
     for at in _REPRO_PATHS:
         tree = _site_tree(ctx, at + "/tree")
         dist = ctx.actions.declare_output(at + "/dist", dir = True)
+        cmd = cmd_args(ctx.attrs.renderer[RunInfo], "render", "--docs", cmd_args(tree, format = "{}/docs.toml"), "--out", dist.as_output())
+
+        # The skill's bundle, as `_docs_dist` gives it: render refuses `[skill]` without it.
+        if ctx.attrs.skill:
+            cmd.add("--skill", ctx.attrs.skill[DefaultInfo].default_outputs[0])
         ctx.actions.run(
-            cmd_args(ctx.attrs.renderer[RunInfo], "render", "--docs", cmd_args(tree, format = "{}/docs.toml"), "--out", dist.as_output()),
+            cmd,
             category = "docs_repro_render",
             identifier = at,
         )
@@ -508,6 +559,8 @@ docs_repro_rule = rule(
         # The program run as `<renderer> render --docs FILE --out DIR`: docsite. The tests of the rule give a variant of it with a defect
         # (rules/docs/tests/fixture_faulty/BUCK); `docs_site` gives none.
         "renderer": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
+        # The `_docs_skill` target of the site, when docs.toml has `[skill]`: the directory `skillbundle assemble` wrote.
+        "skill": attrs.option(attrs.dep(), default = None),
         "_dist_same": attrs.exec_dep(default = "buildrules//rules/docs:dist_same", providers = [RunInfo]),
     },
 )
@@ -533,6 +586,7 @@ def docs_site(
         examples = [],
         example_roots = [],
         pages = None,
+        skill = False,
         visibility = None):
     """The checks of a repository's documentation (rules/docs/README.md, "docs_site"):
 
@@ -541,8 +595,10 @@ def docs_site(
       <name>_examples          `doc_examples_check`: every file under an example root is listed by a doc_examples target that passed
       <name>_blocks_<page>     `docblocks run`: the blocks of one page, one action and one report per page
       <name>_check             all of the above
+      <name>_skill             `skillbundle assemble`, when `skill` is True: the bundle of the skill of docs.toml's `[skill]`, its tree
+                               and tarball
       <name>                   `docsite render`: dist, the site, written only once every check above passed (their reports are hidden
-                               inputs of the render)
+                               inputs of the render), with the skill's tree and tarball under `skills/` when there is one
       <name>_check_dist        `docsite check-dist` on dist
       <name>_publish           `docsite publish-script` on dist, once check-dist passed: the bundle of the held publish script
       <name>_repro             `docsite render` twice, from the tree at two paths into two directories, and `dist_same` on the two:
@@ -556,7 +612,8 @@ def docs_site(
     on the PATH of every block by its name, and a runner runs the blocks of the language docs.toml gives it, as `PROGRAM FILE DIR`.
     `interpreters` give the interpreter of `sh`, `python` and `mojo` blocks by language. `examples` are the doc_examples targets
     and `example_roots` the directories (relative to the package) of `[examples] roots`. `pages` are the Markdown files on disk, every
-    `.md` file of the package by default.
+    `.md` file of the package by default. `skill` is True exactly when docs.toml has `[skill]` (render refuses either alone); a skill that
+    includes `cli` or `api` is not assembled here yet (`skillbundle assemble` stops, exit 2, without `--cli` or `--api`).
     """
     who = "docs_site " + name
     check_bindings(who, tools.keys(), runners.keys())
@@ -599,12 +656,23 @@ def docs_site(
         )
         checks.append(":" + target)
     _docs_group(name = name + "_check", checks = checks, **extra)
+    if skill:
+        _docs_skill(
+            name = name + "_skill",
+            docs = manifest,
+            pages = pages,
+            example_roots = [prefix + r for r in example_roots],
+            example_files = example_files,
+            exec_compatible_with = LINUX_X86_64,
+            **extra
+        )
     _docs_dist(
         name = name,
         docs = manifest,
         pages = pages,
         example_files = example_files,
         checks = checks,
+        skill = ":" + name + "_skill" if skill else None,
         exec_compatible_with = LINUX_X86_64,
         **extra
     )
@@ -617,6 +685,13 @@ def docs_site(
         exec_compatible_with = LINUX_X86_64,
         **extra
     )
-    docs_repro(name = name + "_repro", docs = manifest, pages = pages, example_files = example_files, **extra)
+    docs_repro(
+        name = name + "_repro",
+        docs = manifest,
+        pages = pages,
+        example_files = example_files,
+        skill = ":" + name + "_skill" if skill else None,
+        **extra
+    )
     mcp_extra = {} if visibility == None else {"visibility": visibility}
     _docs_mcp(name = name + "_mcp", docs = manifest, exec_compatible_with = LINUX_X86_64, **mcp_extra)

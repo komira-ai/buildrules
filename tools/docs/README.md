@@ -9,7 +9,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | browser | Now: the scripts a docs site runs in the browser, the only TypeScript of the docs tools: `copy.js`, a copy button on each code block that puts its text on the clipboard (none where the browser has no clipboard API), and `docs-menu.js`, which closes the docs menu, open in the markup, below 60rem and opens it again at 60rem or more; compiled by the pinned tsc and tested in jsdom on the farm, each passes `docsite check-dist`'s script scan; ships in every release as modules, the same for every platform (below). | `tools/docs/browser/` (browser modules) |
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line; a block of a language docs.toml binds a runner to runs as `RUNNER FILE DIR`, toml and json blocks are checked by docblocks itself, and a language of `[code] skip` is not run, with its reason in the report; with `--sh`, `--python`, `--rustc`, `--zig`, and `--node` with `--tsc`, sh, python, Rust, Zig and TypeScript blocks run with the programs given. Planned: language runners for other languages. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. `mcp-on` exits 1, `mcp-off`, for a `docs.toml` that declares no MCP server (`[api.mcp]`). The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages and skills each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; the skill's tree and tarball, given by `--skill`, under `skills/`; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. `mcp-on` exits 1, `mcp-off`, for a `docs.toml` that declares no MCP server (`[api.mcp]`). The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -513,7 +513,7 @@ with keycheck and goes red with `testdata/keycheck_accepts_all.zig`, the same to
 
     buck2 build //tools/docs/docsite:docsite
 
-    docsite render --docs docs.toml --out dist
+    docsite render --docs docs.toml --out dist [--skill bundle]
     docsite llms-lint --dist dist
     docsite publish-script --dist dist --name NAME --out bundle
     docsite mcp-on --docs docs.toml
@@ -579,6 +579,12 @@ Besides the pages, `--out` gets (`src/dist.zig`):
 - `404.html`, the page of an address the site does not have: laid out as a page, with the navigation, its body and title from
   `docsite/assets/404.html` (written by hand), no raw twin and `<meta name="robots" content="noindex">`;
 - each example file a page links to, once, at `examples/<its path from the tree's root>`, byte for byte as it is in the tree;
+- the skill of `[skill]`: `--skill` is the directory `skillbundle assemble` wrote it into (its `--out`), and render copies its tree
+  `<name>/` to `skills/<name>/` and its tarball `<name>.tar.gz` to `skills/<name>.tar.gz`, each file byte for byte, so the `SKILL.md`
+  an agent reads on the site is the one the assembler wrote. `--skill` is given exactly when `docs.toml` has `[skill]`: either alone is
+  exit 2, so a skill is never left off its site unseen, and a tree or tarball that cannot be read is exit 2, each before anything is
+  written. A file of the tree is written without its mode; the tarball keeps the modes. A page that tells an agent how to install the
+  skill writes its own install block, `sh ignore (downloads from the live site)`: render adds no text to a page;
 - `robots.txt`: every crawler allowed everything, the sitemap named by its full URL, and `llms.txt` named in a comment;
 - `sitemap.xml`: the URL of each page once, `https://<domain><url>`, in the order of `docs.toml`, and no date (no `<lastmod>`), so a
   build on another day writes the same bytes (`src/sitemap.zig`). `domain` is the one key `docs.toml` may leave out that docsite needs.
@@ -621,20 +627,23 @@ is written `%XX`.
 
 Line 1 is the H1, line 3 the blockquote, line 5 the Base URL. Then the sections in the order of `docs.toml`, then `## Reference`,
 `## Skills`, and one `## Optional` that merges the pages of every `optional = true` section; a section with no page is not written, and
-`render` is given no reference page or skill yet, so those two are not written yet. A line is a page's title (its H1, `\`, `[` and `]`
-escaped), the URL of its raw twin, and its note: the section's `note` when it has one, else the first sentence of the page's first
-paragraph (the first paragraph not inside a quote, list or table; its text and code spans, each line break a space, no image or HTML),
-up to and with the first `.`, `!` or `?` followed by a space or the end, cut at 160 characters; white space collapses to one space, and a
-page with no note has no `: `. A home page no section lists is the first line of the first section that is not optional, or of a
-section `Docs` written first when there is none.
+`render` is given no reference page yet, so `## Reference` is not written yet. The line of the skill under `## Skills` is
+`- [<name>](https://<domain>/skills/<name>/SKILL.md): <use_when>`, its `use_when` whole, white space collapsed. A line of a page is a page's
+title (its H1, `\`, `[` and `]` escaped), the URL of its raw twin, and its note: the section's `note` when it has one, else the first
+sentence of the page's first paragraph (the first paragraph not inside a quote, list or table; its text and code spans, each line break a
+space, no image or HTML), up to and with the first `.`, `!` or `?` followed by a space or the end, cut at 160 characters; white space
+collapses to one space, and a page with no note has no `: `. A home page no section lists is the first line of the first section that is not
+optional, or of a section `Docs` written first when there is none.
 
-`llms-full.txt` is `# <name>: the docs in one file`, the blockquote, and each page of `llms.txt` in the same order: a line
+`llms-full.txt` is `# <name>: the docs in one file`, the blockquote, and each page of `llms.txt` in the same order, the skill left out
+(an agent installs a skill's tree or tarball, and its `SKILL.md` starts with front matter, which `llms-template` refuses there): a line
 `<!-- <its URL> -->`, its raw twin whole, then each example file the page links to that is text (UTF-8 without a NUL byte), once, in the
 order first linked, under a line `<!-- file: <its path> -->` in a fence of backticks longer than any run in the file, its info string the
 file's extension. Pages are apart by a blank line, `---` and a blank line.
 
-`writer_matches_hand_written_sample` renders the tierstore site of the docs design (`docsite/src/testdata/llms/tierstore/`) and holds its
-`llms.txt` to the one written by hand beside it.
+`writer_matches_hand_written_sample` renders the tierstore site of the docs design (`docsite/src/testdata/llms/tierstore/`), with a
+bundle of its skill, and holds its `llms.txt` to the one written by hand beside it; `llms_skills_section_lists_skill_md` holds its
+`## Skills` line, the `SKILL.md` it names in `dist`, and `llms-full.txt` without it.
 
 ### docsite llms-lint
 
@@ -668,8 +677,9 @@ Holds the built site in `DIR` to the rules of a published site, before anything 
 server would make of each file, and llms-lint's rules of `llms.txt` and `llms-full.txt` (above) on the same files. It is the port of the
 checks of the TypeScript site generators (`check-dist.ts`, `csp.ts` and `links.ts` of the tierstore site), written from the rules and not
 from the writer: `check_dist_has_no_dependency_on_writer` holds, in the build graph, that its tests compile nothing of the writer
-(`docsite/sources.bzl`). A page is an `.html` file outside `examples/`; a raw page, as for llms-lint, a `.md` file outside `examples/` and
-`skills/`.
+(`docsite/sources.bzl`). A page is an `.html` file outside `examples/` and `skills/`; a raw page, as for llms-lint, a `.md` file outside
+`examples/` and `skills/`. A skill is a tree `skills/<name>/` and its tarball `skills/<name>.tar.gz`; the tarball and the links of the
+tree are read with `skillbundle validate`'s readers (`skillbundle/src/tarball.zig` and `links.zig`), not its writer.
 
 Each page is read by a scanner that reads tags as a browser's tokenizer does and fails closed (`src/check_html.zig`): a comment runs to
 `-->` or `--!>`, the text of `script`, `style`, `title`, `textarea`, `xmp`, `iframe`, `noembed` and `noframes` runs to its own end tag, an
@@ -693,9 +703,11 @@ control characters too).
 | `twin` | a page other than `404.html` without its raw twin (`x/index.html`'s is `x.md`), or without one `<link rel="alternate" type="text/markdown">` that names it; a raw page without its page |
 | `title` | a page without exactly one `<title>`, or with one that holds only white space |
 | `contrast` | text below 4.5:1 on its background in the light or the dark colour scheme, or a `var()` colour of a property no `:root` declares |
-| `file-kind` | outside `examples/`, a file that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt`, `llms-full.txt`, `robots.txt` or `sitemap.xml` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/` |
+| `file-kind` | outside `examples/` and `skills/`, a file that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt`, `llms-full.txt`, `robots.txt` or `sitemap.xml` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/` or `skills/` |
 | `required` | no `index.html`, `llms.txt` or `llms-full.txt` |
 | `budget` | a page over 512 KiB, a script over 64 KiB, a style sheet over 24 KiB, the scripts one page loads (with every module they import) over 128 KiB, or the style sheets it links over 40 KiB |
+| `skill-tree` | a file directly in `skills/` that is no `<name>.tar.gz`; a tree `skills/<name>/` without `SKILL.md`; a file of a tree no chain of links from its `SKILL.md` reaches (through the `.md` files of the tree) |
+| `skill-tarball` | a tree without its tarball, a tarball without its tree, a tarball that is not one (gzip and tar as `skillbundle validate` reads them), or one that does not unpack to its tree byte for byte |
 | `llms-h1` ... `llms-template` | llms-lint's refusals, when `DIR` holds both llms files |
 
 The policy (`src/check_csp.zig`) is the one of the docs design: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';

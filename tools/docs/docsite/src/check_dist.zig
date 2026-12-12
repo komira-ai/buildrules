@@ -5,7 +5,8 @@
 //! llms-lint (llms_lint.zig) run on the same files. It is written from the rules and not from the writer (dist.zig): it imports
 //! nothing of it, so a bug the two shared would still show.
 //!
-//! A page is an `.html` file outside `examples/`. Each is read by check_html.zig, which reads tags as a browser does and fails closed:
+//! A page is an `.html` file outside `examples/` and `skills/`. Each is read by check_html.zig, which reads tags as a browser does and
+//! fails closed:
 //!
 //! - `html-scan`: a `<` the reader does not take for what a browser would (check_html.zig).
 //! - `script-inline`: a `<script>` with text, or without one `src` that starts with `/assets/`.
@@ -20,11 +21,13 @@
 //!   that dist does not hold.
 //! - `css-import`, `contrast`: the style sheets (check_css.zig).
 //! - `script-api`: what no script may use (check_js.zig).
-//! - `file-kind`: a file outside `examples/` that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt`, `llms-full.txt`, `robots.txt`
-//!   or `sitemap.xml` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/`, which would be served as a page no check
-//!   reads.
+//! - `file-kind`: a file outside `examples/` and `skills/` that is not `.html`, `.md`, `.css` or `.js`, nor `llms.txt`, `llms-full.txt`,
+//!   `robots.txt` or `sitemap.xml` at the root; a style sheet or a script outside `assets/`; an `.html` file under `examples/` or
+//!   `skills/`, which would be served as a page no check reads.
 //! - `required`: no `index.html`, `llms.txt` or `llms-full.txt`.
 //! - `budget`: a file, or what one page loads, larger than `budgets` allows.
+//! - `skill-tree`, `skill-tarball`: a skill under `skills/` whose tree is not all linked from its SKILL.md, or whose tarball is not
+//!   there or does not unpack to its tree (check_skills.zig).
 //! - the llms codes: llms-lint's refusals of `llms.txt` and `llms-full.txt`, when dist holds both.
 //!
 //! Pure but for `lint`, which reads dist.
@@ -37,6 +40,7 @@ const js = @import("check_js.zig");
 const links = @import("check_links.zig");
 const out = @import("check_out.zig");
 const llms_lint = @import("llms_lint.zig");
+const skills = @import("check_skills.zig");
 const Allocator = std.mem.Allocator;
 const quote = html.quote;
 
@@ -118,6 +122,7 @@ pub fn check(alloc: Allocator, given: []const File) Allocator.Error![]const Refu
     }
     try css.check(&o, sheets.items);
     try links.check(&o, pages.items, paths);
+    try skills.check(&o, files);
     if (d.bytesOf("llms.txt")) |llms| if (d.bytesOf("llms-full.txt")) |full| {
         for (try llms_lint.check(alloc, llms, full, files)) |r| {
             try o.list.append(alloc, .{ .code = codeOf(r.code), .file = r.file, .line = r.line, .message = r.message });
@@ -165,8 +170,10 @@ const Kind = enum { page, sheet, script, other };
 fn kind(o: *out.Out, path: []const u8) Allocator.Error!Kind {
     const ext = std.fs.path.extension(path);
     const html_file = std.mem.eql(u8, ext, ".html");
-    if (std.mem.startsWith(u8, path, "examples/")) {
-        if (html_file) try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "an HTML file under examples/, which would be served as a page no check reads", .{}));
+    // Copies of files a page or a skill links, of any kind; served as they are, so none may be a page.
+    for ([_][]const u8{ "examples/", skills.dir }) |copies| {
+        if (!std.mem.startsWith(u8, path, copies)) continue;
+        if (html_file) try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "an HTML file under {s}, which would be served as a page no check reads", .{copies}));
         return .other;
     }
     if (html_file) return .page;
@@ -179,7 +186,7 @@ fn kind(o: *out.Out, path: []const u8) Allocator.Error!Kind {
     }
     if (std.mem.eql(u8, ext, ".md")) return .other;
     for (root_files) |r| if (std.mem.eql(u8, path, r)) return .other;
-    try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "a file dist does not publish: outside examples/ it holds .html, .md, .css and .js files, and at its root llms.txt, llms-full.txt, robots.txt and sitemap.xml", .{}));
+    try o.add(.@"file-kind", path, 0, std.fmt.allocPrint(o.alloc, "a file dist does not publish: outside examples/ and skills/ it holds .html, .md, .css and .js files, and at its root llms.txt, llms-full.txt, robots.txt and sitemap.xml", .{}));
     return .other;
 }
 
