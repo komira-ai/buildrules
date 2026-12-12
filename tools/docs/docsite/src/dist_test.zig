@@ -464,8 +464,8 @@ const Failure = struct { setup: *const fn (*Run) anyerror!void, want: []const u8
 const skill_table = "\n[skill]\nname = \"demo\"\nuse_when = \"Use it to try the fixture.\"\ntext = \"docs/faq.md\"\n";
 const bundle_tree = [_]tgz.File{
     .{ .path = "SKILL.md", .bytes = "---\nname: demo\ndescription: Use it to try the fixture.\n---\n\n# Demo\n\n" ++
-        "Read [the guide](references/guide.md) and run [the script](examples/run.sh).\n" },
-    .{ .path = "examples/run.sh", .bytes = "#!/bin/sh\necho demo\n" },
+        "Read [the guide](references/guide.md) and follow [the steps](examples/run.txt).\n" },
+    .{ .path = "examples/run.txt", .bytes = "Run the demo.\n" },
     .{ .path = "references/guide.md", .bytes = "# Guide\n\nHow to try the fixture.\n" },
 };
 

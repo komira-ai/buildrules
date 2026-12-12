@@ -114,10 +114,12 @@ test "docs_green_makes_dist: the pages, their raw twins, the llms files, the sit
     // The skill: its name, the URL of its SKILL.md and its use_when, the one line of `## Skills`, the last section.
     try t.expect(std.mem.endsWith(u8, llms, "\n\n## Skills\n\n- [" ++ skill ++ "](https://docs.example.org/skills/" ++ skill ++ "/SKILL.md): " ++
         "Use when a test of the docs rules needs a skill with a reference page and an example file.\n"));
-    // llms-full.txt: each page's raw twin whole, and the example file a page links to after it; no skill.
+    // llms-full.txt: each page's raw twin whole, and the example file a page links to after it; no skill, so no part of it is under
+    // `/skills/` (the home page's install block names the tarball's URL in its text, which is the page's, not a part of its own).
     const full = try dist.readFileAlloc(a, "llms-full.txt", 1 << 20);
     try t.expect(std.mem.startsWith(u8, full, "# docs-site-fixture: the docs in one file\n"));
-    try t.expect(std.mem.indexOf(u8, full, "/skills/") == null);
+    try t.expect(std.mem.indexOf(u8, full, "<!-- https://docs.example.org/skills/") == null);
+    try t.expect(std.mem.indexOf(u8, full, "curl -fsSL https://docs.example.org/skills/" ++ skill ++ ".tar.gz") != null);
     try t.expect(std.mem.indexOf(u8, full, "<!-- file: rules/docs/tests/fixture/examples/greet.conf -->\n```conf\n" ++ greet ++ "```\n") != null);
 
     // The raw twin of the home page: its Markdown with each link to a page made the URL of that page's raw twin, and the example file

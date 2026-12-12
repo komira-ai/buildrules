@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Demo
 
-Read [the guide](references/guide.md#start), then copy [the settings](examples/demo.toml) and [the script](examples/run%2Dit.sh?raw).
+Read [the guide](references/guide.md#start), then copy [the settings](examples/demo.toml) and [the steps](examples/run%2Dit.txt?raw).
 The services are listed in [the API index](references/api/index.md). See also [this section](#demo) and [the site](https://fixture.example/).
 
 ```markdown
