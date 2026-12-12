@@ -211,13 +211,6 @@ zig_module(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site's tests (site/BUCK), which check the CLI page against the command's usage text.
-export_file(
-    name = "graph_cmd.zig",
-    src = "graph_cmd.zig",
-    visibility = ["//site:"],
-)
-
 # The C ABI as a shared library (docs/capi.md, declared by graphstore.h), welded to the C ABI's unit tests. Linux x86_64 with the glibc floor
 # of the repository's native libraries; macOS arm64 cross-built after the merge by the beta stage (ci/all.bzl says why no pull request builds it).
 [

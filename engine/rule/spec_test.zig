@@ -257,7 +257,7 @@ test "rule: a target's values are coerced in the order of the rule's attributes,
     try refused(bzl, load_r ++ "r(b = 1, a = \"x\", name = \"n\")\nr(b = 2, a = \"y\", name = \"n\")\n", "Attempted to register target root//pkg:n twice, re-run the command with `--stack` to obtain a call stack of the first registration");
 }
 
-test "rule: visibility and within_view are lists of PUBLIC or target patterns of the package" {
+test "rule: visibility and within_view are lists of PUBLIC or target patterns of the package, an empty within_view PUBLIC" {
     const bzl = "r = rule(impl = len, attrs = {})\n";
     const fs = files(bzl, load_r ++
         \\r(name = "a", visibility = ("//x/...", "PUBLIC"), within_view = [":b", "//y:"])
@@ -282,13 +282,15 @@ test "rule: visibility and within_view are lists of PUBLIC or target patterns of
         \\    "buck.package":"root//pkg",
         \\    "name":"b",
         \\    "visibility":["root//x/...","root//pkg:a","other//z:z","other//:w"],
-        \\    "within_view":[]
+        \\    "within_view":["PUBLIC"]
         \\  }
         \\]
         \\
     );
     try refused(bzl, load_r ++ "r(name = \"a\", visibility = \"PUBLIC\")\n", "Expected `list`, but got `string (repr: \"PUBLIC\")`");
     try refused(bzl, load_r ++ "r(name = \"a\", within_view = [1])\n", "Visibility must be a list of strings or target_name_glob values, got `1`");
+    // A pattern after `PUBLIC` is still read, as Buck2 reads it.
+    try refused(bzl, load_r ++ "r(name = \"a\", visibility = [\"PUBLIC\", 1])\n", "Visibility must be a list of strings or target_name_glob values, got `1`");
     try refusedWith(bzl, load_r ++ "r(name = \"a\", visibility = [\"nope//x:y\"])\n", "nope");
 }
 

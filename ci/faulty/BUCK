@@ -24,6 +24,7 @@ load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//tools/bootstrap:macos.bzl", "host_run", "zig_test_bin")
 load("@buildrules//rules/zig:zig.bzl", "zig_dist", "zig_exe", "zig_module", "zig_test")
 load(":fixture.bzl", "faulty_mojo_exe", "faulty_mojo_toolchain")
+load("@buildrules//ci:no_ts_site.bzl", "no_ts_site")
 
 # Bad inputs for the checks and markers of the rules. Each target below is a rule given an input its action must refuse, so its build must be red: an action
 # that wrote its output and exited 0 on a failure (a marker that exists after a failed test, a comparison that is never made) would leave the target green.
@@ -893,6 +894,14 @@ blackbox_test(
     packages = ["//rules/blackbox/toy:toy_nfs_macos_tar_gz"],
     driver = "//rules/blackbox/toy:toy_nfs_driver_macos_aarch64",
     access = ["loopback"],
+)
+
+# The check that the TypeScript site is gone (ci/no_ts_site_check.zig), given the files of the tree and one TypeScript file at site/tools/build.ts, where the
+# old site's build program was: red by design, naming the file. (Control: //ci:no_typescript_site_files_remain, the same check over the tree alone.)
+no_ts_site(
+    name = "no_typescript_site_files_remain_with_a_ts_file_under_site",
+    packages = ["//:scrub_files", "//tools/docs/browser:scrub_files", "//infra/site:scrub_files"],
+    files = {"site/tools/build.ts": "site_build_ts.txt"},
 )
 
 scrub_files()

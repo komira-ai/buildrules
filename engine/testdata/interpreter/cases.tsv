@@ -1,0 +1,14 @@
+# The cases of Buck2's tests/core/interpreter (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion,
+# written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason.
+#
+# Columns, tab-separated:
+#   id      FILE::FUNCTION, then #LINE (the assertion's line) when one test gives more than one row
+#   dir     the data directory, under ../buck2/interpreter/
+#   argv    Buck2's command line without `buck2`, words separated by one space (engine.zig translates it)
+#   exit    the exit status: a number, or `nonzero` (Buck2's `expect_failure()`)
+#   stream  stdout or stderr
+#   match   contains, lacks (`!...contains(...)`), exact (`assert_eq!`) or golden (`golden()`, the text is the golden file's path)
+#   text    the text, with \n, \t and \\ for a newline, a tab and a backslash
+#   source  the test's file and the assertion's line
+# id	dir	argv	exit	stream	match	text	source
+test_print::test_print#17	test_print_data	targets root//:	0	stdout	lacks	print me	test_print.rs:17

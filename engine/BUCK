@@ -22,7 +22,10 @@ group(
 # under engine/ adds its `:scrub_files` here.
 engine_tree(
     name = "tree",
-    packages = [":scrub_files"] + ["//engine/" + m + ":scrub_files" for m in ENGINE_MODULES],
+    packages = [
+        ":scrub_files",
+        "//engine/testdata:scrub_files",
+    ] + ["//engine/" + m + ":scrub_files" for m in ENGINE_MODULES],
     visibility = ["//ci:"],
 )
 

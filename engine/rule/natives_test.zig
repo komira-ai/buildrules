@@ -185,5 +185,5 @@ test "natives: native holds the natives and fail, and a build file sees each nat
     try refused("native.fail(\"a\", \"b\")\n", &.{}, "fail: a b");
     // The natives are methods of the package being evaluated.
     try refused("fail(repr(native.glob))\n", &.{}, "fail: <built-in method glob of package value>");
-    try expectOut("fail glob implicit_package_symbol load_symbols package_name read_config repository_name rule_exists", "\" \".join(dir(native))", &.{}, .{});
+    try expectOut("fail glob implicit_package_symbol load_symbols package package_name read_config read_package_value read_parent_package_value repository_name rule_exists write_package_value", "\" \".join(dir(native))", &.{}, .{});
 }

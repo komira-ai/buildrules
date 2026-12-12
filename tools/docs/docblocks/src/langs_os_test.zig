@@ -10,7 +10,7 @@
 //!                with the zig of the toolchain (toolchains//:zig)
 //!     --zig      the pinned zig 0.15.2 of rules/pins (zig_next), the one docblocks is built with
 //!     --node     the pinned node of rules/node, with the C++ runtime of its conda packages
-//!     --tsc      lib/tsc.js of the typescript package the site pins (site/pins.lock.bzl)
+//!     --tsc      lib/tsc.js of the typescript package the browser scripts pin (tools/docs/browser/pins.lock.bzl)
 //!     --tool     keycheck=testdata/keycheck.zig
 //!
 //! The launcher of rustc takes the sysroot and the zig before rustc's arguments, and node loads the C++ runtime through LD_LIBRARY_PATH,

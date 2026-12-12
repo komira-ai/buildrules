@@ -579,6 +579,9 @@ FAULTY = [
     # declares none either) is red the same way, its control that site. mcp_without_protos_fails and instructions_over_4kib_refused: a docs.toml
     # that declares `[api.mcp]` with no proto in `[api]`, and one whose instructions page is 4097 bytes, are refused by the manifest, whose report
     # the flags of the server wait for; the control is the green fixture with an MCP server, //rules/docs/tests/fixture_mcp:docs_mcp.
+    # The reproducibility check (`docs_repro`, `:<name>_repro`) given docsite's variant with one defect each, the rows
+    # map_order_dependence_turns_red, absolute_path_turns_red and clock_turns_red: red with the file the two renders differ in; the control the
+    # same check given the variant with no defect.
     ("//:docs_mcp", "//:docs", "docs_mcp.tree/docs.toml has no `[api.mcp]`: the site declares no MCP server"),
     ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docs_mcp.tree/docs.toml has no `[api.mcp]`: the site declares no MCP server"),
     ("//rules/docs/tests/fixture_faulty:mcp_without_protos_fails_mcp", "//rules/docs/tests/fixture_mcp:docs_mcp", "rules/docs/tests/fixture_faulty/mcp_without_protos_fails/docs.toml:25:mcp-needs-api: `[api.mcp]` is there; an MCP server is made from `[api]` `protos` and `cli`, and docs.toml has not both"),
@@ -588,6 +591,9 @@ FAULTY = [
     ("//rules/docs/tests/fixture_faulty:failing_block", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:failing_block_blocks_failing_block_index", "//rules/docs/tests/fixture:docs_blocks_docs_guide", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:missing_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/missing_binding/docs.toml:17:binding-missing: the binding `greet` is not given to docblocks"),
+    ("//rules/docs/tests/fixture_faulty:repro_absolute_path_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: index.html: the two renders differ at byte "),
+    ("//rules/docs/tests/fixture_faulty:repro_clock_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: sitemap.xml: the two renders differ at byte "),
+    ("//rules/docs/tests/fixture_faulty:repro_map_order_turns_red", "//rules/docs/tests/fixture_faulty:repro_without_fault", "docs_repro: files.txt: the two renders differ at byte "),
     ("//rules/docs/tests/fixture_faulty:unbound_runner_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unbound_runner/docs.toml:15:runner-unbound: the runner of `sql` is `fixture-sq`"),
     ("//rules/docs/tests/fixture_faulty:unlisted_page_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unlisted_page/extra.md:1:page-unlisted: "),
     ("//rules/docs/tests/fixture_faulty:unused_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unused_binding/docs.toml:1:binding-unused: `--bind greet=command` names no [[binding]]"),
@@ -607,6 +613,8 @@ FAULTY = [
     ("//ci/faulty:typecheck_of_a_type_error", "//ci/faulty:typecheck_of_a_clippy_warning", "error[E0308]: mismatched types"),
     ("//ci/faulty:typecheck_of_a_type_error_in_its_tests", "//ci/faulty:typecheck_of_the_library_beside_a_type_error_in_its_tests", "cannot add `&str` to `u32`"),
     ("//ci/faulty:lint_of_a_clippy_warning", "//ci/faulty:typecheck_of_a_clippy_warning", "unneeded `return` statement"),
+    # The check that the TypeScript site is gone (ci/no_ts_site_check.zig) given a TypeScript file under site/: red, naming the file.
+    ("//ci/faulty:no_typescript_site_files_remain_with_a_ts_file_under_site", "//ci:no_typescript_site_files_remain", "RED: site/tools/build.ts: a file of the TypeScript site under site/, which was deleted"),
 ]
 
 # Defects only a farm shows. An action of local mode runs in the checkout (docs/contract.md, section 14), where a file a unit does not declare is there to

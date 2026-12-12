@@ -1,0 +1,54 @@
+# The program that runs a group of Buck2's test data against the engine (engine/testdata/README.md), and the runs the PR check builds. The
+# harness itself is the library //engine/testdata:testdata; this package opens the directories it reads.
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules:matrix.bzl", "group")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":defs.bzl", "buck2_cases_run")
+
+# Zig 0.15 code (std.Io): it builds with the pinned zig_next, as the library does.
+_ZIG = "buildrules//rules/pins:zig_next"
+_ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
+
+zig_test(
+    name = "sys_unit",
+    src = "sys_test.zig",
+    imports = ["sys.zig"],
+    deps = ["//engine/testdata:testdata"],
+    zig = _ZIG,
+)
+
+group(
+    name = "tests",
+    deps = [":sys_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# main.zig only forwards its arguments and streams to the library's `entry`, and is compiled into no unit test.
+zig_coverage(
+    test_targets = [":sys_unit"],
+    expect = ["tools/buck2_cases/sys.zig"],
+)
+
+# The program, built only when the unit tests passed.
+zig_exe(
+    name = "buck2_cases",
+    src = "main.zig",
+    imports = ["sys.zig"],
+    deps = ["//engine/testdata:testdata"],
+    unit_tests = [":sys_unit", _ZIG_VERSION],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+# The interpreter group, tests/core/interpreter: every case of engine/testdata/interpreter/cases.tsv must pass. The PR check builds it
+# (//ci:all) and prints it (`buck2 build //tools/buck2_cases:run_interpreter --out -`): the report ends `cases P/N excluded M`.
+buck2_cases_run(
+    name = "run_interpreter",
+    vendored = "//engine/testdata:buck2",
+    tables = "//engine/testdata:interpreter",
+    group = "interpreter",
+    visibility = ["//ci:"],
+)
+
+scrub_files()

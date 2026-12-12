@@ -1,0 +1,66 @@
+//! The engine as the harness runs it: Buck2's command line translated to the engine's command (`translate`), and that command run over a
+//! tree (`Engine`; `real` is the engine's own, the tests give others).
+//!
+//! The translation: `targets ARGS` is the engine's `targets --json ARGS`, the only form of the command that evaluates the build files of
+//! a tree; every other argument is passed as written, and the engine refuses a flag it does not have. Buck2's `targets` without `--json`
+//! prints labels, so a case that reads that list from stdout cannot pass through this translation (its row is in exclusions.tsv). Any
+//! other command of Buck2 (`uquery`, `cquery`, `build`, `audit`, ...) has no command of the engine over a tree yet: it is refused, and the
+//! case fails with that reason.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const tree = @import("tree");
+const rule = @import("rule");
+
+/// The commands of the engine the harness runs.
+pub const Verb = enum { targets };
+
+pub const Command = struct {
+    verb: Verb,
+    /// The arguments after the verb.
+    args: []const []const u8,
+};
+
+/// A command of Buck2 as the engine's command, or why the engine cannot run it.
+pub const Translated = union(enum) {
+    command: Command,
+    refused: []const u8,
+};
+
+/// `argv` (Buck2's command line without `buck2`, at least one word) as the engine's command.
+pub fn translate(a: Allocator, argv: []const []const u8) Allocator.Error!Translated {
+    if (!std.mem.eql(u8, argv[0], "targets")) {
+        return .{ .refused = try std.fmt.allocPrint(a, "the engine has no `{s}` over a tree", .{argv[0]}) };
+    }
+    var args: std.ArrayList([]const u8) = .empty;
+    try args.ensureTotalCapacityPrecise(a, argv.len);
+    args.appendAssumeCapacity("--json");
+    for (argv[1..]) |arg| {
+        if (!std.mem.eql(u8, arg, "--json")) args.appendAssumeCapacity(arg);
+    }
+    return .{ .command = .{ .verb = .targets, .args = args.items } };
+}
+
+/// An engine: runs a command over the tree of a repository (RULES.toml at its root), writes to `out` and `err`, and answers the exit status.
+pub const Engine = struct {
+    ctx: *anyopaque,
+    runFn: *const fn (ctx: *anyopaque, gpa: Allocator, repo: tree.Tree, command: Command, out: *Writer, err: *Writer) u8,
+
+    pub fn run(e: Engine, gpa: Allocator, repo: tree.Tree, command: Command, out: *Writer, err: *Writer) u8 {
+        return e.runFn(e.ctx, gpa, repo, command, out, err);
+    }
+};
+
+var no_state: u8 = 0;
+
+/// The engine itself: `targets` is engine/rule's `buildrules targets --json` over the tree.
+pub fn real() Engine {
+    return .{ .ctx = &no_state, .runFn = runReal };
+}
+
+fn runReal(_: *anyopaque, gpa: Allocator, repo: tree.Tree, command: Command, out: *Writer, err: *Writer) u8 {
+    return switch (command.verb) {
+        .targets => rule.targets.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
+    };
+}

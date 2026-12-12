@@ -1,5 +1,5 @@
-/* The colours of a highlighted code block on the light theme, written by hand. The background and the plain text are the site's
-   (site/static/site.css: --code-bg, --text); each .hl-KIND is a kind of span of highlight/scan.zig. contrast_test.zig holds every
+/* The colours of a highlighted code block on the light theme, written by hand. The background and the plain text are the docs site's
+   (assets/theme.css: --code-bg, --text); each .hl-KIND is a kind of span of highlight/scan.zig. contrast_test.zig holds every
    colour here to a contrast ratio of at least 4.5:1 on the background, and contrast.zig refuses any other shape of rule. */
 
 pre { background: #f3f5f7; color: #1b1f24; }

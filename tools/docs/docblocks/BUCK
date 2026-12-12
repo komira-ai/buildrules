@@ -20,7 +20,7 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/node:defs.bzl", "npm_tarball")
 load("@buildrules//rules/pins:pins.bzl", "PINS")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
-load("@buildrules//site:pins.lock.bzl", SITE_NPM = "NPM")
+load("@buildrules//tools/docs/browser:pins.lock.bzl", BROWSER_NPM = "NPM")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load(":python.bzl", "conda_python")
 
@@ -450,8 +450,8 @@ zig_exe(
     zig = _ZIG,
 )
 
-# The typescript package of the tests of the typescript runner: the one the site pins (site/pins.lock.bzl), whose lib/tsc.js is --tsc.
-_TS = [p for p in SITE_NPM.values() if p["name"] == "typescript"][0]
+# The typescript package of the tests of the typescript runner: the one the browser scripts pin (tools/docs/browser/pins.lock.bzl), whose lib/tsc.js is --tsc.
+_TS = [p for p in BROWSER_NPM.values() if p["name"] == "typescript"][0]
 
 pinned_file(
     name = "typescript.tgz",
@@ -469,8 +469,8 @@ npm_tarball(
 )
 
 # The language runners with the kernel (src/langs_os_test.zig): each fixture of testdata/langs run by `docblocks run` with the pinned
-# toolchains (busybox as --sh, CPython as --python, rustc through its launcher as --rustc, zig 0.15.2 as --zig, node and the site's
-# typescript as --node and --tsc) and keycheck as a tool, its report held to the hand-written expect.txt beside it: sh_pass,
+# toolchains (busybox as --sh, CPython as --python, rustc through its launcher as --rustc, zig 0.15.2 as --zig, node and the browser
+# scripts' typescript as --node and --tsc) and keycheck as a tool, its report held to the hand-written expect.txt beside it: sh_pass,
 # sh_syntax_error, sh_run_error, sh_no_run_syntax_only, sh_tools_on_path_only_bound_names, block_goes_red_when_tool_refuses, py_pass,
 # py_syntax_error, py_run_error, py_no_run_compiles_only, py_isolated_mode_ignores_cwd_module, rust_pass, rust_syntax_error,
 # rust_run_error, rust_no_run_compiles_only, zig_pass, zig_syntax_error, zig_run_error, zig_no_run_ast_check_only, ts_pass,

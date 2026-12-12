@@ -499,7 +499,7 @@ bound runner replace them) and `language_without_runner_or_reason_fails` (a bloc
 `every_language_has_pass_syntax_error_and_run_error_fixtures` fails when a language of the table has no `pass`, `syntax_error` or
 `run_error` fixture in `testdata/langs/<lang>/`, or a directory there is no language. `langs_integration` (`src/langs_os_test.zig`) runs
 each fixture page through `docblocks run` with the pinned toolchains (the busybox as `--sh`, the CPython as `--python`, the rustc of
-`rules/rust` through its launcher as `--rustc`, zig 0.15.2 as `--zig`, the node of `rules/node` and the typescript the site pins as
+`rules/rust` through its launcher as `--rustc`, zig 0.15.2 as `--zig`, the node of `rules/node` and the typescript the browser scripts pin as
 `--node` and `--tsc`; rustc's launcher and node, which needs its C++ runtime on LD_LIBRARY_PATH, through copies of the stand-in
 `testdata/launch.zig`) and the tool `testdata/keycheck.zig` bound, and holds its report to the hand-written `expect.txt` beside it (for
 each block: line, class, exit status, passed or failed, and a text the failure holds): `sh_pass`, `sh_syntax_error`, `sh_run_error`,
@@ -859,7 +859,7 @@ end of its line or of the block, and a NUL, a CR LF or bytes that are not UTF-8 
 over every sample and a 100-line text made to break each tokenizer). The output depends on the block and its info string alone.
 
 The colours of the kinds are written by hand in `highlight/theme/light.css` and `highlight/theme/dark.css`, each with the background and
-text colour of a code block of the site (`site/static/site.css`). `highlight/contrast.zig` reads such a file, refusing any rule, property or
+text colour of a code block of the site (`--code-bg` and `--text` of `docsite/assets/theme.css`). `highlight/contrast.zig` reads such a file, refusing any rule, property or
 colour form it does not expect, and `contrast_ratio_at_least_4_5` holds every colour of both files to a contrast ratio of at least 4.5:1 on
 its background, by WCAG 2's definitions.
 
