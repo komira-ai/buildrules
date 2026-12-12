@@ -9,7 +9,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | browser | Now: the scripts a docs site runs in the browser, the only TypeScript of the docs tools: `copy.js`, a copy button on each code block that puts its text on the clipboard (none where the browser has no clipboard API), and `docs-menu.js`, which closes the docs menu, open in the markup, below 60rem and opens it again at 60rem or more; compiled by the pinned tsc and tested in jsdom on the farm, each passes `docsite check-dist`'s script scan; ships in every release as modules, the same for every platform (below). | `tools/docs/browser/` (browser modules) |
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line; a block of a language docs.toml binds a runner to runs as `RUNNER FILE DIR`, toml and json blocks are checked by docblocks itself, and a language of `[code] skip` is not run, with its reason in the report; with `--sh`, `--python`, `--rustc`, `--zig`, and `--node` with `--tsc`, sh, python, Rust, Zig and TypeScript blocks run with the programs given. Planned: language runners for other languages. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; the skill's tree and tarball, given by `--skill`, under `skills/`; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. `mcp-on` exits 1, `mcp-off`, for a `docs.toml` that declares no MCP server (`[api.mcp]`). The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; the reference pages the build writes (protodoc's API pages and cli_reference's command reference, given by `--api` and `--cli`) under `/reference/`; the skill's tree and tarball, given by `--skill`, under `skills/`; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. `mcp-on` exits 1, `mcp-off`, for a `docs.toml` that declares no MCP server (`[api.mcp]`). The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -513,7 +513,7 @@ with keycheck and goes red with `testdata/keycheck_accepts_all.zig`, the same to
 
     buck2 build //tools/docs/docsite:docsite
 
-    docsite render --docs docs.toml --out dist [--skill bundle]
+    docsite render --docs docs.toml --out dist [--api DIR] [--cli FILE] [--skill bundle]
     docsite llms-lint --dist dist
     docsite publish-script --dist dist --name NAME --out bundle
     docsite mcp-on --docs docs.toml
@@ -532,6 +532,18 @@ an HTML document at its URL:
 | `home` | `/` | `index.html` |
 | `<dir>/index.md` or `<dir>/README.md` | `/<dir>/` | `<dir>/index.html` |
 | `<path>.md` | `/<path>/` | `<path>/index.html` |
+
+The reference pages are pages the build writes, no file of the tree (`src/site.zig`, `withReference`): `--api DIR` is the directory
+`protodoc pages` wrote, and each file under it, `<p>`, is the page at the path `reference/api/<p>` (`<Service>/<Method>.md` at
+`/reference/api/<Service>/<Method>/`, `<Service>.md` at `/reference/api/<Service>/`, `<package>.md` at `/reference/api/<package>/`);
+`--cli FILE` is the page cli_reference wrote, at the path `reference/cli.md` and the URL `/reference/cli/`. Each is rendered as any page,
+with its raw twin, and its links resolve as in protodoc's output directory (`../acme.v1.md#req` of a method page is the package page's
+section). `--api` is given exactly when `docs.toml` names `[api] protos`, and `--cli` exactly when it names `[api] cli`; either given
+otherwise, or left out, is exit 2, as is a file under `--api` that is not a `.md` page and one that cannot be read. A page of `docs.toml` at
+the path or the URL of a reference page is refused, `page-url-twice`. The navigation ends with a section `Reference` of the command
+reference and the API pages directly under `reference/api/` (the services and packages; a service page links to its methods), and
+`llms.txt` lists every reference page under `## Reference`, in that order: the command reference, then the API pages in the order of their
+paths.
 
 Each document (`src/layout.zig`) holds:
 
@@ -626,14 +638,14 @@ is written `%XX`.
     - [<title>](https://<domain>/<raw path>): <note>
 
 Line 1 is the H1, line 3 the blockquote, line 5 the Base URL. Then the sections in the order of `docs.toml`, then `## Reference`,
-`## Skills`, and one `## Optional` that merges the pages of every `optional = true` section; a section with no page is not written, and
-`render` is given no reference page yet, so `## Reference` is not written yet. The line of the skill under `## Skills` is
-`- [<name>](https://<domain>/skills/<name>/SKILL.md): <use_when>`, its `use_when` whole, white space collapsed. A line of a page is a page's
-title (its H1, `\`, `[` and `]` escaped), the URL of its raw twin, and its note: the section's `note` when it has one, else the first
-sentence of the page's first paragraph (the first paragraph not inside a quote, list or table; its text and code spans, each line break a
-space, no image or HTML), up to and with the first `.`, `!` or `?` followed by a space or the end, cut at 160 characters; white space
-collapses to one space, and a page with no note has no `: `. A home page no section lists is the first line of the first section that is not
-optional, or of a section `Docs` written first when there is none.
+`## Skills`, and one `## Optional` that merges the pages of every `optional = true` section; a section with no page is not written.
+`## Reference` lists the reference pages, each with no note (the first sentence of a page protodoc writes is its header line, not a
+summary). The line of the skill under `## Skills` is `- [<name>](https://<domain>/skills/<name>/SKILL.md): <use_when>`, its `use_when`
+whole, white space collapsed. A line of a page is a page's title (its H1, `\`, `[` and `]` escaped), the URL of its raw twin, and its
+note: the section's `note` when it has one, else the first sentence of the page's first paragraph (the first paragraph not inside a quote,
+list or table; its text and code spans, each line break a space, no image or HTML), up to and with the first `.`, `!` or `?` followed by a
+space or the end, cut at 160 characters; white space collapses to one space, and a page with no note has no `: `. A home page no section
+lists is the first line of the first section that is not optional, or of a section `Docs` written first when there is none.
 
 `llms-full.txt` is `# <name>: the docs in one file`, the blockquote, and each page of `llms.txt` in the same order, the skill left out
 (an agent installs a skill's tree or tarball, and its `SKILL.md` starts with front matter, which `llms-template` refuses there): a line
@@ -905,7 +917,9 @@ their files' names, then of declaration; nothing depends on the machine or the r
 Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two pages for one path (two services of one name), two headings of a
 page with one anchor (`A.B` and `AB`, or a type named `Types`), a service, method or package name that is not a protobuf identifier (a page
 path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
-not list, and each name that file lists that is not such an element (the list only shrinks). `check` writes nothing; `pages` writes nothing
+not list (`undocumented-new`), and each name that file lists that is not such an element (`allowlist-stale`: the list only shrinks); these
+two are each a line `protodoc: <code>: <full name>: <why>`. The docs_site rule (rules/docs/README.md) runs `pages` with
+`--require-comments`. `check` writes nothing; `pages` writes nothing
 when anything is refused. Exit 2: bad usage (a flag of one verb given to another, too), and a file that cannot be read or written. A page
 that cannot be written ends the run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own,
 fresh for each run.

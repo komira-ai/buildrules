@@ -3,14 +3,16 @@
 //! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); check-dist the same, a site render wrote passing it;
 //! publish-script's flags, the bundle it writes, a site it refuses (exit 1), and a --dist, a file of it or an --out that cannot be read
 //! or written (exit 2); mcp-on's flags, a docs.toml that declares the MCP server (exit 0), one that does not (exit 1, mcp-off) and one
-//! that cannot be read, is not TOML or fails its schema (exit 2); and an allocation that fails on every path.
+//! that cannot be read, is not TOML or fails its schema (exit 2); render's reference pages (api_pages_in_llms_reference_section,
+//! reference_links_resolve), its --api and --cli given exactly when docs.toml calls for them, an API directory or page that cannot be read
+//! and a page of docs.toml where a reference page goes; and an allocation that fails on every path.
 
 const std = @import("std");
 const cli = @import("cli.zig");
 const fixture = @import("fixture_test.zig");
 const t = std.testing;
 
-const usage_text = "usage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
+const usage_text = "usage: docsite render --docs FILE --out DIR [--api DIR] [--cli FILE] [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
 
 /// `docsite <args>` in `dir`; the outcome's bytes live in `arena`.
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
@@ -25,12 +27,21 @@ const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\ndomain = \"doc
 /// diagram with a box off the grid), twice.toml (two pages at one URL), escape.toml (a link out of the tree), missing.toml (a page that
 /// is not there), broken.toml (not TOML) and schema.toml (no home); mcp.toml, docs.toml with `[api.mcp]`; skill.toml, docs.toml with
 /// the `[skill]` demo, whose bundle, as `skillbundle assemble` writes one, is under bundle/ (render copies the tarball's bytes and reads
-/// nothing in them); and skill-bad.toml, bad.toml with the same `[skill]`.
+/// nothing in them); skill-bad.toml, bad.toml with the same `[skill]`; and api.toml, docs.toml with `[api] protos` and `cli`, the API
+/// pages under api/ as protodoc lays them out and the command reference cli.md, apionly.toml (`[api] protos` and no `cli`), clash.toml (a
+/// page of docs.toml at the path of the command reference), url.toml (one at its URL), and notmd/ (an API directory holding a file that
+/// is no page) and link/ (one whose page is a link to a directory).
 fn tree(dir: std.fs.Dir, root: []const u8) !void {
     try dir.makePath(root);
     var r = try dir.openDir(root, .{});
     defer r.close();
     try r.makePath("docs/x");
+    try r.makePath("api/Greeter");
+    try r.makePath("notmd");
+    try r.makePath("link");
+    try r.symLink("../docs", "link/x.md", .{ .is_directory = true });
+    try r.makePath("reference/cli");
+    const api = "[api]\nprotos = [\"proto/greeter.proto\"]\ncli = \"demo-cli\"\n[[binding]]\nname = \"demo-cli\"\nkind = \"command\"\n";
     try r.makePath("bundle/demo/examples");
     const section = "[pages]\nroots = [\"docs\"]\n[[section]]\nname = \"S\"\n";
     for ([_][2][]const u8{
@@ -42,6 +53,18 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
         .{ "broken.toml", "schema = \n" },
         .{ "schema.toml", head ++ section ++ "pages = [\"docs/a.md\"]\n" },
         .{ "mcp.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n[api.mcp]\nserver_name = \"demo\"\n" },
+        .{ "api.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" ++ api },
+        .{ "apionly.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n[api]\nprotos = [\"proto/greeter.proto\"]\n" },
+        .{ "clash.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\", \"reference/cli.md\"]\n" ++ api },
+        .{ "url.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\", \"reference/cli/index.md\"]\n" ++ api },
+        .{ "api/acme.v1.md", api_package },
+        .{ "api/Greeter.md", api_service },
+        .{ "api/Greeter/Hello.md", api_method },
+        .{ "cli.md", "# demo-cli command reference\n\n## demo-cli\n\n```text\nusage: demo-cli\n```\n" },
+        .{ "notmd/acme.v1.md", api_package },
+        .{ "notmd/descriptors.binpb", "\x0a" },
+        .{ "reference/cli.md", "# Not the command reference\n" },
+        .{ "reference/cli/index.md", "# Not the command reference either\n" },
         .{ "skill.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" ++ skill_table },
         .{ "skill-bad.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\", \"docs/bad.md\"]\n" ++ skill_table },
         .{ "bundle/demo/SKILL.md", skill_md },
@@ -54,6 +77,17 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
         .{ "docs/x/index.md", "# X index\n" },
     }) |f| try r.writeFile(.{ .sub_path = f[0], .data = f[1] });
 }
+
+// The API pages of tree(), as protodoc writes them: the package page, the index of the service, and the page of its one method,
+// whose type links to its section on the package page.
+const api_package = "# acme.v1\n\n## Conventions\n\nFrom `greeter.proto`:\n\nThe greeter API.\n\n## Services\n\n- [Greeter](Greeter.md)\n\n" ++
+    "## Types\n\n### Req\n\n`acme.v1.Req` · message\n\nA request.\n\n| field | JSON name | type | no. | comment |\n|---|---|---|---|---|\n" ++
+    "| `name` | `name` | string | 1 | Who. |\n";
+const api_service = "# Greeter\n\n`acme.v1.Greeter` · package: [acme.v1](acme.v1.md)\n\nGreets.\n\n| method | access | comment |\n|---|---|---|\n" ++
+    "| [Hello](Greeter/Hello.md) | unclassified | Says hello. |\n";
+const api_method = "# Greeter.Hello\n\n`acme.v1.Greeter/Hello` · access: unclassified · gateway: `POST /acme.v1.Greeter/Hello`\n\nSays hello.\n\n" ++
+    "## Request: Req\n\n| field | JSON name | type | no. | comment |\n|---|---|---|---|---|\n| `name` | `name` | string | 1 | Who. |\n\n" ++
+    "## Response: Req\n\nSee [Req](../acme.v1.md#req).\n";
 
 const skill_table = "[skill]\nname = \"demo\"\nuse_when = \"Use it for the demo.\"\ntext = \"docs/skill.md\"\n";
 const skill_md = "---\nname: demo\ndescription: Use it for the demo.\n---\n\n# Demo\n\n[x](examples/x.toml)\n";
@@ -319,6 +353,133 @@ test "render names the pages from the directory of --docs, and renders the fixtu
     for ([_][]const u8{ "out/404.html", "out/robots.txt", "out/sitemap.xml" }) |f| try tmp.dir.access(f, .{});
 }
 
+/// render of api.toml with its API pages and command reference into `out` of a fresh tree in `tmp`: exit 0, nothing printed.
+fn renderReference(arena: *std.heap.ArenaAllocator, tmp: *std.testing.TmpDir) !void {
+    try tree(tmp.dir, ".");
+    const got = try run(arena, tmp.dir, &.{ "render", "--docs", "api.toml", "--out", "out", "--api", "api", "--cli=cli.md" });
+    try t.expectEqualStrings("", got.stdout);
+    try t.expectEqual(@as(u8, 0), got.code);
+}
+
+test "api_pages_in_llms_reference_section" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try renderReference(&arena, &tmp);
+    const a = arena.allocator();
+    // llms.txt: the pages of docs.toml, then one `## Reference` of the command reference and every API page in the order of their paths,
+    // each by its H1 and its raw twin, with no note; and nothing after it.
+    const index = try tmp.dir.readFileAlloc(a, "out/llms.txt", 1 << 16);
+    const reference = "\n## Reference\n\n" ++
+        "- [demo-cli command reference](https://docs.example.org/reference/cli.md)\n" ++
+        "- [Greeter](https://docs.example.org/reference/api/Greeter.md)\n" ++
+        "- [Greeter.Hello](https://docs.example.org/reference/api/Greeter/Hello.md)\n" ++
+        "- [acme.v1](https://docs.example.org/reference/api/acme.v1.md)\n";
+    try t.expect(std.mem.endsWith(u8, index, reference));
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, index, "## Reference"));
+    try t.expect(std.mem.indexOf(u8, index, "\n## S\n").? < std.mem.indexOf(u8, index, "\n## Reference\n").?);
+    // llms-full.txt holds each reference page's twin after its URL, in the same order; and llms-lint finds every raw page listed.
+    const full = try tmp.dir.readFileAlloc(a, "out/llms-full.txt", 1 << 16);
+    var at: usize = 0;
+    for ([_][]const u8{ "reference/cli.md", "reference/api/Greeter.md", "reference/api/Greeter/Hello.md", "reference/api/acme.v1.md" }) |raw| {
+        const marker = try std.fmt.allocPrint(a, "<!-- https://docs.example.org/{s} -->\n", .{raw});
+        at = (std.mem.indexOfPos(u8, full, at, marker) orelse return error.TestUnexpectedResult) + marker.len;
+        try t.expect(std.mem.startsWith(u8, full[at..], try tmp.dir.readFileAlloc(a, try std.mem.concat(a, u8, &.{ "out/", raw }), 1 << 16)));
+    }
+    const lint = try run(&arena, tmp.dir, &.{ "llms-lint", "--dist", "out" });
+    try t.expectEqualStrings("", lint.stdout);
+    try t.expectEqual(@as(u8, 0), lint.code);
+    // Each reference page is at its URL with its raw twin, and in the sitemap.
+    for ([_][]const u8{ "out/reference/cli/index.html", "out/reference/api/Greeter/index.html", "out/reference/api/Greeter/Hello/index.html", "out/reference/api/acme.v1/index.html" }) |f| try tmp.dir.access(f, .{});
+    const map = try tmp.dir.readFileAlloc(a, "out/sitemap.xml", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, map, "<loc>https://docs.example.org/reference/api/Greeter/Hello/</loc>") != null);
+    // The navigation's Reference section lists the command reference, the service and the package, and not the method: the service
+    // page links to it.
+    const home = try tmp.dir.readFileAlloc(a, "out/index.html", 1 << 16);
+    for ([_][]const u8{ "Reference", "href=\"/reference/cli/\"", "href=\"/reference/api/Greeter/\"", "href=\"/reference/api/acme.v1/\"" }) |want| {
+        try t.expect(std.mem.indexOf(u8, home, want) != null);
+    }
+    try t.expect(std.mem.indexOf(u8, home, "/reference/api/Greeter/Hello/") == null);
+    const service = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/index.html", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, service, "href=\"/reference/api/Greeter/Hello/\"") != null);
+}
+
+test "API pages without a command reference: no page at /reference/cli/, and the Reference sections list the API pages alone" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(tmp.dir, ".");
+    const got = try run(&arena, tmp.dir, &.{ "render", "--docs", "apionly.toml", "--out", "out", "--api", "api" });
+    try t.expectEqualStrings("", got.stdout);
+    try t.expectEqual(@as(u8, 0), got.code);
+    const a = arena.allocator();
+    try t.expectError(error.FileNotFound, tmp.dir.access("out/reference/cli/index.html", .{}));
+    const llms_txt = try tmp.dir.readFileAlloc(a, "out/llms.txt", 1 << 16);
+    try t.expect(std.mem.endsWith(u8, llms_txt, "## Reference\n\n" ++
+        "- [Greeter](https://docs.example.org/reference/api/Greeter.md)\n" ++
+        "- [Greeter.Hello](https://docs.example.org/reference/api/Greeter/Hello.md)\n" ++
+        "- [acme.v1](https://docs.example.org/reference/api/acme.v1.md)\n"));
+    const home = try tmp.dir.readFileAlloc(a, "out/index.html", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, home, "href=\"/reference/api/Greeter/\"") != null);
+    try t.expect(std.mem.indexOf(u8, home, "/reference/cli/") == null);
+    // Without `[api] cli`, --cli is refused as when docs.toml has no `[api]` at all.
+    try expectNoSite(&.{ "render", "--docs", "apionly.toml", "--out", "out", "--api", "api", "--cli", "cli.md" }, 2,
+        "docsite: --cli is given exactly when apionly.toml names `[api] cli`, the program of its command reference\n");
+}
+
+test "reference_links_resolve" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try renderReference(&arena, &tmp);
+    const a = arena.allocator();
+    // The method page's link to its type on the package page, `../acme.v1.md#req`, is the package page's URL and anchor on the site and
+    // in the raw twin; the service page's link to the package, `acme.v1.md`, the same.
+    const method = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/Hello/index.html", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, method, "<a href=\"/reference/api/acme.v1/#req\">Req</a>") != null);
+    const twin = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/Hello.md", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, twin, "[Req](https://docs.example.org/reference/api/acme.v1.md#req)") != null);
+    const service = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/index.html", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, service, "package: <a href=\"/reference/api/acme.v1/\">acme.v1</a>") != null);
+    // check-dist holds every link and anchor of the site, and that every page is reached from the home page: nothing refused.
+    const checked = try run(&arena, tmp.dir, &.{ "check-dist", "--dist", "out" });
+    try t.expectEqualStrings("", checked.stdout);
+    try t.expectEqual(@as(u8, 0), checked.code);
+}
+
+test "render: --api and --cli are given exactly when docs.toml names [api] protos and cli, nothing written otherwise" {
+    try expectNoSite(&.{ "render", "--docs", "api.toml", "--out", "out", "--cli", "cli.md" }, 2,
+        "docsite: --api is given exactly when api.toml names `[api] protos`, the protos of its API pages\n");
+    try expectNoSite(&.{ "render", "--docs", "api.toml", "--out", "out", "--api", "api" }, 2,
+        "docsite: --cli is given exactly when api.toml names `[api] cli`, the program of its command reference\n");
+    try expectNoSite(&.{ "render", "--docs", "docs.toml", "--out", "out", "--api", "api" }, 2,
+        "docsite: --api is given exactly when docs.toml names `[api] protos`, the protos of its API pages\n");
+    try expectNoSite(&.{ "render", "--docs", "docs.toml", "--out", "out", "--cli", "cli.md" }, 2,
+        "docsite: --cli is given exactly when docs.toml names `[api] cli`, the program of its command reference\n");
+    try refused(&.{ "render", "--docs", "api.toml", "--out", "out", "--api=", "--cli", "cli.md" }, "--api needs a value");
+    try refused(&.{ "render", "--docs", "api.toml", "--out", "out", "--api", "api", "--api", "api" }, "--api given twice");
+}
+
+test "render: an --api directory or --cli page that cannot be read, or an API file that is no page, is exit 2, nothing written" {
+    const both = [_][]const u8{ "render", "--docs", "api.toml", "--out", "out" };
+    try expectNoSite(&(both ++ [_][]const u8{ "--api", "none", "--cli", "cli.md" }), 2, "docsite: cannot read none: FileNotFound\n");
+    try expectNoSite(&(both ++ [_][]const u8{ "--api", "api", "--cli", "none.md" }), 2, "docsite: cannot read none.md: FileNotFound\n");
+    try expectNoSite(&(both ++ [_][]const u8{ "--api", "notmd", "--cli", "cli.md" }), 2,
+        "docsite: cannot read notmd/descriptors.binpb: not a page: the API pages are `.md` files\n");
+    try expectNoSite(&(both ++ [_][]const u8{ "--api", "cli.md", "--cli", "cli.md" }), 2, "docsite: cannot read cli.md: NotDir\n");
+    try expectNoSite(&(both ++ [_][]const u8{ "--api", "link", "--cli", "cli.md" }), 2, "docsite: cannot read link/x.md: IsDir\n");
+}
+
+test "render: a page of docs.toml at the path or URL of a reference page is refused, exit 1, nothing written" {
+    try expectNoSite(&.{ "render", "--docs", "clash.toml", "--out", "out", "--api", "api", "--cli", "cli.md" }, 1,
+        "docsite: page-url-twice: reference/cli.md is a page of docs.toml and the path of a reference page the build writes\n");
+    try expectNoSite(&.{ "render", "--docs", "url.toml", "--out", "out", "--api", "api", "--cli", "cli.md" }, 1,
+        "docsite: page-url-twice: reference/cli/index.md and reference/cli.md are both at /reference/cli/\n");
+}
+
 test "render --skill copies the skill's tree and tarball into skills/ byte for byte, and llms.txt lists its SKILL.md under ## Skills" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -426,6 +587,16 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         &.{ "docsite", "check-dist", "--dist", "none" },
         &.{ "docsite", "check-dist" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out" },
+        &.{ "docsite", "render", "--docs", "api.toml", "--out", "out-api", "--api", "api", "--cli", "cli.md" },
+        &.{ "docsite", "render", "--docs", "apionly.toml", "--out", "out-apionly", "--api", "api" },
+        &.{ "docsite", "render", "--docs", "api.toml", "--out", "out", "--api", "notmd", "--cli", "cli.md" },
+        &.{ "docsite", "render", "--docs", "api.toml", "--out", "out", "--api", "none", "--cli", "cli.md" },
+        &.{ "docsite", "render", "--docs", "api.toml", "--out", "out", "--api", "link", "--cli", "cli.md" },
+        &.{ "docsite", "render", "--docs", "api.toml", "--out", "out", "--api", "api", "--cli", "none.md" },
+        &.{ "docsite", "render", "--docs", "api.toml", "--out", "out", "--api", "api" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out", "--api", "api" },
+        &.{ "docsite", "render", "--docs", "clash.toml", "--out", "out", "--api", "api", "--cli", "cli.md" },
+        &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out", "--api=" },
         &.{ "docsite", "render", "--docs", "skill.toml", "--out", "out-skill", "--skill", "bundle" },
         &.{ "docsite", "render", "--docs", "skill.toml", "--out", "out" },
         &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out", "--skill", "bundle" },

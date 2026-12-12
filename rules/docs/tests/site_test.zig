@@ -1,6 +1,8 @@
 //! The site the docs_site macro writes for the green fixture (rules/docs/tests/fixture, rules/docs/README.md "docs_site"), read back
-//! after buck2 built it: docs_green_makes_dist (dist holds every page and its raw twin, the llms files, the sitemap and robots.txt,
-//! 404.html, the style sheets under their hash and the example file a page links to, and nothing else), dist_passes_check_dist (the
+//! after buck2 built it: docs_green_makes_dist (dist holds every page and its raw twin, the reference pages of the API and of the
+//! program, the llms files, the sitemap and robots.txt, 404.html, the style sheets under their hash and the example file a page links to,
+//! and nothing else), reference_pages_of_the_descriptor_set (the API pages are protodoc's of the fixture's descriptor set, listed under
+//! llms.txt's `## Reference`, their links resolved on the site, and the command reference is the program's help), dist_passes_check_dist (the
 //! marker `check marker` writes only when `docsite check-dist` passed on that dist is there), publish_bundle_of_the_checked_dist
 //! (the bundle of the held publish script holds that dist byte for byte, its manifest and the script named after the site),
 //! dist_skill_md_equals_bundle (the skill's tree and tarball in dist are the bundle `skillbundle assemble` wrote, byte for byte),
@@ -49,8 +51,9 @@ fn files(a: Allocator, dir: std.fs.Dir) ![]const []const u8 {
 const skill = "docs-site-fixture";
 
 /// The files of the fixture's site, written by hand from rules/docs/tests/fixture/docs.toml: its home page (at `/`, its raw twin
-/// `/index.md`), guide.md at the URL of its path, the example file index.md links to under `examples/`, the skill's tarball and its tree
-/// (SKILL.md, the page and the example file its text links to), and the files of every site.
+/// `/index.md`), guide.md at the URL of its path, the example file index.md links to under `examples/`, the reference pages (the
+/// command reference of `greeter` and the API pages of the service Greeter, its two methods and its package), the skill's tarball and its
+/// tree (SKILL.md, the page and the example file its text links to), and the files of every site.
 const want_dist = [_][]const u8{
     "404.html",
     "assets/HASH/site.css",
@@ -60,6 +63,16 @@ const want_dist = [_][]const u8{
     "index.md",
     "llms-full.txt",
     "llms.txt",
+    "reference/api/Greeter.md",
+    "reference/api/Greeter/Hello.md",
+    "reference/api/Greeter/Hello/index.html",
+    "reference/api/Greeter/Wave.md",
+    "reference/api/Greeter/Wave/index.html",
+    "reference/api/Greeter/index.html",
+    "reference/api/fixture.v1.md",
+    "reference/api/fixture.v1/index.html",
+    "reference/cli.md",
+    "reference/cli/index.html",
     "robots.txt",
     "rules/docs/tests/fixture/docs/guide.md",
     "rules/docs/tests/fixture/docs/guide/index.html",
@@ -97,6 +110,11 @@ test "docs_green_makes_dist: the pages, their raw twins, the llms files, the sit
         \\<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
         \\<url><loc>https://docs.example.org/</loc></url>
         \\<url><loc>https://docs.example.org/rules/docs/tests/fixture/docs/guide/</loc></url>
+        \\<url><loc>https://docs.example.org/reference/cli/</loc></url>
+        \\<url><loc>https://docs.example.org/reference/api/Greeter/</loc></url>
+        \\<url><loc>https://docs.example.org/reference/api/Greeter/Hello/</loc></url>
+        \\<url><loc>https://docs.example.org/reference/api/Greeter/Wave/</loc></url>
+        \\<url><loc>https://docs.example.org/reference/api/fixture.v1/</loc></url>
         \\</urlset>
         \\
     , try dist.readFileAlloc(a, "sitemap.xml", 1 << 16));
@@ -136,6 +154,56 @@ test "docs_green_makes_dist: the pages, their raw twins, the llms files, the sit
     const guide = try dist.readFileAlloc(a, "rules/docs/tests/fixture/docs/guide/index.html", 1 << 20);
     try t.expect(std.mem.indexOf(u8, guide, "<title>") != null);
     try t.expect(std.mem.indexOf(u8, guide, "/rules/docs/tests/fixture/docs/guide.md") != null);
+}
+
+test "reference_pages_of_the_descriptor_set: the API pages and the command reference, listed and linked" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dist = try std.fs.cwd().openDir(try std.fs.path.join(a, &.{ try work(a), "dist" }), .{});
+    defer dist.close();
+    // llms.txt's `## Reference`, after the sections of docs.toml and just before `## Skills` (the last section, docs_green_makes_dist):
+    // the command reference, then every API page in the order of its path, each by its H1, no note.
+    const llms = try dist.readFileAlloc(a, "llms.txt", 1 << 16);
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, llms, "\n## Reference\n"));
+    try t.expect(std.mem.indexOf(u8, llms, "\n## Reference\n\n" ++
+        "- [greeter command reference](https://docs.example.org/reference/cli.md)\n" ++
+        "- [Greeter](https://docs.example.org/reference/api/Greeter.md)\n" ++
+        "- [Greeter.Hello](https://docs.example.org/reference/api/Greeter/Hello.md)\n" ++
+        "- [Greeter.Wave](https://docs.example.org/reference/api/Greeter/Wave.md)\n" ++
+        "- [fixture.v1](https://docs.example.org/reference/api/fixture.v1.md)\n" ++
+        "\n## Skills\n") != null);
+    try t.expect(std.mem.indexOf(u8, llms, "\n## Run\n").? < std.mem.indexOf(u8, llms, "\n## Reference\n").?);
+    // The method page protodoc wrote from the descriptor set: its full name, its comment from the proto, and its request and response
+    // with the comment of each field.
+    const hello = try dist.readFileAlloc(a, "reference/api/Greeter/Hello.md", 1 << 16);
+    // The docs_site call gives no api_cli_style, so the header line names no command line.
+    try t.expect(std.mem.startsWith(u8, hello, "# Greeter.Hello\n\n`fixture.v1.Greeter/Hello` · access: unclassified · gateway: "));
+    try t.expect(std.mem.indexOf(u8, hello, "\nSays hello to a name. Changes nothing.\n") != null);
+    try t.expect(std.mem.indexOf(u8, hello, "\n## Request: HelloRequest\n") != null);
+    try t.expect(std.mem.indexOf(u8, hello, "| `name` | `name` | string | 1 | The name to greet. |\n") != null);
+    try t.expect(std.mem.indexOf(u8, hello, "\n## Response: HelloReply\n") != null);
+    // The service page links to its package and its methods at their URLs on the site, absolute in the raw twin.
+    const greeter = try dist.readFileAlloc(a, "reference/api/Greeter.md", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, greeter, "package: [fixture.v1](https://docs.example.org/reference/api/fixture.v1.md)") != null);
+    try t.expect(std.mem.indexOf(u8, greeter, "| [Hello](https://docs.example.org/reference/api/Greeter/Hello.md) |") != null);
+    // Wave has no comment, which the allow file lets through: its page says so.
+    const wave = try dist.readFileAlloc(a, "reference/api/Greeter/Wave.md", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, wave, "\n_No comment in the proto._\n") != null);
+    // The package page holds the conventions, the comment above `syntax`.
+    const package = try dist.readFileAlloc(a, "reference/api/fixture.v1.md", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, package, "The API of the docs_site fixture: one service that greets.") != null);
+    // The command reference: the help of the program, byte for byte, under its H1.
+    const cli = try dist.readFileAlloc(a, "reference/cli.md", 1 << 16);
+    try t.expect(std.mem.startsWith(u8, cli, "# greeter command reference\n"));
+    try t.expect(std.mem.indexOf(u8, cli, "Greets by name: the program of the docs_site fixture.\n") != null);
+    // The navigation of every page lists the command reference, the service and the package; the service page links to its methods.
+    const home = try dist.readFileAlloc(a, "index.html", 1 << 20);
+    for ([_][]const u8{ "href=\"/reference/cli/\"", "href=\"/reference/api/Greeter/\"", "href=\"/reference/api/fixture.v1/\"" }) |want| {
+        try t.expect(std.mem.indexOf(u8, home, want) != null);
+    }
+    const service = try dist.readFileAlloc(a, "reference/api/Greeter/index.html", 1 << 20);
+    try t.expect(std.mem.indexOf(u8, service, "href=\"/reference/api/Greeter/Wave/\"") != null);
 }
 
 test "dist_passes_check_dist: the marker of check-dist on the fixture's dist is there, written only when it passed" {

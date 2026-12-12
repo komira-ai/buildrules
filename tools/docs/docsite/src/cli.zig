@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The commands of docsite (main.zig): their flags, the files they read and write, what they print and their exit status.
 //!
-//!     docsite render --docs <docs.toml> --out <dir> [--skill <dir>]
+//!     docsite render --docs <docs.toml> --out <dir> [--api <dir>] [--cli <file>] [--skill <dir>]
 //!         Writes the site docs.toml describes into --out (dist.zig): each page of its sections as an HTML document and its raw twin, the
-//!         style sheets, the example files the pages link to, the skill, llms.txt and llms-full.txt, and prints nothing. --docs is the
-//!         docs.toml of the tree; its directory is the root the pages are named from. --out is made when it is not there. --skill is
-//!         the directory `skillbundle assemble` wrote the skill of docs.toml's `[skill]` into (its `--out`, which holds `<name>/` and
-//!         `<name>.tar.gz`), given exactly when docs.toml has `[skill]`. Each is a path from the working directory, relative or
-//!         absolute. What is written depends on the bytes of the tree alone: not on where the tree or --out
+//!         reference pages, the style sheets, the example files the pages link to, the skill, llms.txt and llms-full.txt, and prints
+//!         nothing. --api is the directory protodoc's `pages` wrote, every file under it a page (`.md`), given exactly when docs.toml names
+//!         `[api] protos`; --cli is the page cli_reference wrote, given exactly when docs.toml names `[api] cli`. They are the reference
+//!         pages, at /reference/api/<path>/ and /reference/cli/ (site.zig, `withReference`). --skill is the directory `skillbundle
+//!         assemble` wrote the skill of docs.toml's `[skill]` into (its `--out`, which holds `<name>/` and `<name>.tar.gz`), given exactly
+//!         when docs.toml has `[skill]`. --docs is the docs.toml of the tree; its directory is the root the pages are named from. --out is
+//!         made when it is not there. Each is a path from the working directory, relative or absolute. What is written depends on the
+//!         bytes of the tree alone: not on where the tree or --out
 //!         is, the order of the flags, the clock or the user. A site that refuses (no domain, a home page excluded, a diagram that cannot
 //!         be drawn, a link that leaves dist, a page with no H1, two pages at one URL, a page the Content-Security-Policy would block)
 //!         writes nothing and prints one line per refusal, `docsite: <code>: <page>...`.
@@ -34,11 +37,13 @@
 //!         the script would not read as S3 does, a path under `_publish/`, no file at all) writes nothing and prints one line per
 //!         refusal, `docsite: <code>: <path>: ...`.
 //!
-//! A flag is `--name value` or `--name=value`; every flag a verb names is required but `--skill`, each is non-empty and given once, and
-//! any other is refused.
+//! A flag is `--name value` or `--name=value`; every flag a verb names is required but `--api`, `--cli` and `--skill` of render, each is
+//! non-empty and given once, and any other is refused.
 //! Everything goes to stdout. Exit status: 0 when the site or the bundle was written, the llms files or the dist hold no refusal,
 //! or docs.toml declares the MCP server; 1 when the site, a rule of the llms files or of the dist, or a site to publish is
-//! refused, or docs.toml declares no MCP server; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, an --out that
+//! refused, or docs.toml declares no MCP server; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest` names why), an --api or --cli
+//! given that docs.toml does not call for or missing where it does, an --api directory that holds a file other than a `.md` page, a page
+//! or example file that cannot be read, an --out that
 //! cannot be written, a --skill given for a docs.toml with no `[skill]` or none for one with it, a skill's tree or tarball that cannot be
 //! read, or a --dist, a file of it, its llms.txt or its llms-full.txt that cannot be read. Every setting is a flag; no
 //! environment variable is read.
@@ -56,7 +61,7 @@ const Allocator = std.mem.Allocator;
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
+const USAGE = "usage: docsite render --docs FILE --out DIR [--api DIR] [--cli FILE] [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docsite: ", why, "\n", USAGE }) };
@@ -70,8 +75,8 @@ fn Flags(comptime n: usize) type {
     return union(enum) { values: [n][]const u8, refused: Outcome };
 }
 
-/// The value of each flag in `names` (from argv[2]), the first `required` of them required, each non-empty and none twice (an optional
-/// flag not given is ""); or the usage outcome that refuses them.
+/// The value of each flag in `names` (from argv[2]), the first `required` of them required, every one given non-empty, none twice (an
+/// optional one not given is ""); or the usage outcome that refuses them.
 fn flags(alloc: Allocator, argv: []const []const u8, comptime names: []const []const u8, comptime required: usize) Allocator.Error!Flags(names.len) {
     var values: [names.len][]const u8 = .{""} ** names.len;
     var seen: [names.len]bool = .{false} ** names.len;
@@ -100,12 +105,18 @@ fn flags(alloc: Allocator, argv: []const []const u8, comptime names: []const []c
         seen[k] = true;
         values[k] = value;
     }
-    inline for (names, 0..) |n, k| {
-        if (k < required) {
-            if (!seen[k] or values[k].len == 0) return .{ .refused = try usage(alloc, "--" ++ n ++ " is required") };
-        } else if (seen[k] and values[k].len == 0) return .{ .refused = try usage(alloc, "--" ++ n ++ " needs a value") };
-    }
+    if (try emptyFlag(alloc, names, &values, &seen, required)) |why| return .{ .refused = try usage(alloc, why) };
     return .{ .values = values };
+}
+
+/// Why the flags are refused when one is empty, or null: a flag not given is "", so an empty value is a required flag (one of the first
+/// `required` of `names`) left out or given empty, or an optional one given empty. One function for every verb, not one per `flags`.
+fn emptyFlag(alloc: Allocator, names: []const []const u8, values: []const []const u8, seen: []const bool, required: usize) Allocator.Error!?[]const u8 {
+    for (names, 0..) |n, k| {
+        const why: []const u8 = if (values[k].len > 0) continue else if (k < required) "is required" else if (seen[k]) "needs a value" else continue;
+        return try std.fmt.allocPrint(alloc, "--{s} {s}", .{ n, why });
+    }
+    return null;
 }
 
 /// Each line of `lines` after `docsite: `, for exit 1.
@@ -120,20 +131,31 @@ fn refusedLines(alloc: Allocator, lines: []const []const u8) Allocator.Error!Out
 }
 
 fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
-    const v = switch (try flags(alloc, argv, &.{ "docs", "out", "skill" }, 2)) {
+    const v = switch (try flags(alloc, argv, &.{ "docs", "out", "api", "cli", "skill" }, 2)) {
         .values => |v| v,
         .refused => |o| return o,
     };
-    const docs, const out, const skill = v;
+    const docs, const out, const api, const cli, const skill = v;
     var root = dir.openDir(std.fs.path.dirname(docs) orelse ".", .{}) catch |e| return failed(alloc, "cannot read {s}: {s}", .{ docs, @errorName(e) });
     defer root.close();
     const src = root.readFileAlloc(alloc, std.fs.path.basename(docs), dist.max_page_bytes) catch |e| switch (e) {
         error.OutOfMemory => |oom| return oom,
         else => return failed(alloc, "cannot read {s}: {s}", .{ docs, @errorName(e) }),
     };
-    const s = switch (try site.load(alloc, docs, src)) {
+    const loaded = switch (try site.load(alloc, docs, src)) {
         .site => |s| s,
         .unusable => |why| return failed(alloc, "{s}", .{why}),
+        .refused => |lines| return refusedLines(alloc, lines),
+    };
+    if (loaded.api != (api.len != 0)) return failed(alloc, "--api is given exactly when {s} names `[api] protos`, the protos of its API pages", .{docs});
+    if ((loaded.cli != null) != (cli.len != 0)) return failed(alloc, "--cli is given exactly when {s} names `[api] cli`, the program of its command reference", .{docs});
+    const api_pages: []const site.Source = if (api.len == 0) &.{} else switch (try apiPages(alloc, dir, api)) {
+        .pages => |p| p,
+        .failed => |o| return o,
+    };
+    const cli_bytes: ?[]const u8 = if (cli.len == 0) null else dir.readFileAlloc(alloc, cli, dist.max_page_bytes) catch |e| return cannotRead(alloc, cli, "", e);
+    const s = switch (try site.withReference(alloc, loaded, api_pages, cli_bytes)) {
+        .site => |s| s,
         .refused => |lines| return refusedLines(alloc, lines),
     };
     var bundle: ?std.fs.Dir = null;
@@ -146,6 +168,37 @@ fn renderVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Alloc
         .refused => |lines| try refusedLines(alloc, lines),
         .failed => |why| try failed(alloc, "{s}", .{why}),
     };
+}
+
+/// The API pages under the directory `api`: each file's path from `api` and its bytes, in the order of the paths; or the outcome that
+/// says why they cannot be read (exit 2): a file that is not a `.md` page, or one that cannot be read.
+fn apiPages(alloc: Allocator, dir: std.fs.Dir, api: []const u8) Allocator.Error!union(enum) { pages: []const site.Source, failed: Outcome } {
+    var d = dir.openDir(api, .{ .iterate = true }) catch |e| return .{ .failed = try cannotRead(alloc, api, "", e) };
+    defer d.close();
+    var walker = try d.walk(alloc);
+    defer walker.deinit();
+    var pages = std.ArrayList(site.Source).empty;
+    while (walker.next() catch |e| return .{ .failed = try cannotRead(alloc, api, "", e) }) |entry| {
+        if (entry.kind == .directory) continue;
+        const path = try alloc.dupe(u8, entry.path);
+        if (!std.mem.endsWith(u8, path, ".md")) return .{ .failed = try failed(alloc, "cannot read {s}/{s}: not a page: the API pages are `.md` files", .{ api, path }) };
+        const bytes = d.readFileAlloc(alloc, path, dist.max_page_bytes) catch |e| return .{ .failed = try cannotRead(alloc, api, path, e) };
+        try pages.append(alloc, .{ .path = path, .bytes = bytes });
+    }
+    std.mem.sort(site.Source, pages.items, {}, lessPath);
+    return .{ .pages = pages.items };
+}
+
+/// The outcome of the file `path` under `dir` (`dir` itself when `path` is empty) that cannot be read for `e`: OutOfMemory returned as
+/// itself.
+fn cannotRead(alloc: Allocator, dir: []const u8, path: []const u8, e: anyerror) Allocator.Error!Outcome {
+    if (e == error.OutOfMemory) return error.OutOfMemory;
+    if (path.len == 0) return failed(alloc, "cannot read {s}: {s}", .{ dir, @errorName(e) });
+    return failed(alloc, "cannot read {s}/{s}: {s}", .{ dir, path, @errorName(e) });
+}
+
+fn lessPath(_: void, a: site.Source, b: site.Source) bool {
+    return std.mem.lessThan(u8, a.path, b.path);
 }
 
 /// `llms-lint` (`m` is llms_lint.zig) and `check-dist` (check_dist.zig): the refusals of the dist `--dist` names, one line each.

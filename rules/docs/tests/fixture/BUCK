@@ -1,9 +1,10 @@
-# The docs_site fixture (rules/docs/README.md, "docs_site"): a docs.toml, two pages, the text of its skill and an example, all written by
-# hand, and the checks the macro makes of them, the skill's bundle, the site and what is made of it. :docs_check, :docs_skill, :docs,
-# :docs_check_dist, :docs_publish and :docs_repro build green (//ci:all), and //rules/docs/tests:docs_site_output reads the last five
-# back; :docs_mcp is red with mcp-off (docs.toml declares no MCP server), a FAULTY row of ci/negative.bzl.
-# rules/docs/tests/fixture_faulty holds the same with one defect each.
-load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site")
+# The docs_site fixture (rules/docs/README.md, "docs_site"): a docs.toml, two pages, the text of its skill, an example, a .proto and the
+# allow file of its elements with no comment, all written by hand, and the checks the macro makes of them, the reference pages of its API
+# and of its program (greeter, rules/docs/tests/greeter.zig, which also writes the descriptor set), the skill's bundle, the site and what is
+# made of it. :docs_check, :docs_skill, :docs, :docs_check_dist, :docs_publish and :docs_repro build green (//ci:all), and
+# //rules/docs/tests:docs_site_output reads the last five back; :docs_mcp is red with mcp-off (docs.toml declares no MCP server), a FAULTY
+# row of ci/negative.bzl. rules/docs/tests/fixture_faulty holds the same with one defect each.
+load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site", "proto_descriptors")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 doc_examples(
@@ -13,10 +14,24 @@ doc_examples(
     args = ["rules/docs/tests/fixture/examples/greet.conf"],
 )
 
+# The FileDescriptorSet of proto/greeter.proto, as the fixture's program writes it. The faulty sites with an API take it too.
+proto_descriptors(
+    name = "descriptors",
+    dump = "//rules/docs/tests:greeter",
+    visibility = ["//rules/docs/tests/fixture_faulty:"],
+)
+
 docs_site(
     name = "docs",
     manifest = "docs.toml",
-    tools = {"example-check": "//rules/docs/tests:example_check"},
+    tools = {
+        "example-check": "//rules/docs/tests:example_check",
+        "greeter": "//rules/docs/tests:greeter",
+    },
+    protos = ["proto/greeter.proto"],
+    descriptors = ":descriptors",
+    allow_undocumented = "api_undocumented.txt",
+    cli = "greeter",
     runners = {"fixture-sql": "//tools/docs/docblocks:fixture_runner"},
     interpreters = {"sh": "buildrules//rules/pins:busybox"},
     examples = [":greet"],
