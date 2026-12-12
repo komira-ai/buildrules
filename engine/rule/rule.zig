@@ -3,6 +3,10 @@
 //! - spec.zig: `rule()`, the rules it makes and the attributes every rule has, as Buck2 has them;
 //! - package.zig: `evalPackage`, one package evaluated over the repository's tree: its nodes, the files it loaded and its validity set,
 //!   with the natives a build file and a `.bzl` file see;
+//! - package_file.zig: the package files (`RULES.defaults`, `PACKAGE`) of a package's directory and the directories above it, evaluated
+//!   before its build file into its super package, and `package()` and the package values;
+//! - visibility.zig: `visibility` and `within_view`, a dependency edge refused when its target is not visible to the depender, and a
+//!   target's dependencies held to its `within_view`;
 //! - json.zig: target nodes as `buck2 targets --json --output-all-attributes` prints them;
 //! - targets.zig: `buildrules targets --json PATTERN...`, the packages of the patterns evaluated and printed over a tree;
 //! - here: `holds`, whether a package's validity set holds at another tree.
@@ -15,6 +19,8 @@ pub const spec = @import("spec.zig");
 pub const package = @import("package.zig");
 pub const json = @import("json.zig");
 pub const targets = @import("targets.zig");
+pub const package_file = @import("package_file.zig");
+pub const visibility = @import("visibility.zig");
 
 pub const Rule = spec.Rule;
 pub const Node = package.Node;
