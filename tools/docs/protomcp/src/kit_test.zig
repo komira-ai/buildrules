@@ -20,6 +20,8 @@ const t = std.testing;
 
 pub const weather = @embedFile("testdata/weather.catalog.json");
 pub const hostkeeper = @embedFile("testdata/hostkeeper.catalog.json");
+/// A catalog with top-level `instructions` (two lines, the second after a newline) and one read tool.
+pub const guided = @embedFile("testdata/guided.catalog.json");
 /// A catalog in the `call` form (`--cli-style call`): its one tool's argv is `call <package>.<Service>/<Method>`.
 pub const jobs = @embedFile("testdata/jobs.catalog.json");
 

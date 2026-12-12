@@ -221,12 +221,26 @@ test "a docs.toml with every key decodes to its Manifest, with no refusal" {
     try t.expectEqualStrings("proto/demo.proto", api.protos[0].text);
     try t.expectEqualStrings("demo-cli", api.cli.?.text);
     try t.expectEqualStrings("docs/mcp.md", api.mcp.?.instructions.?.text);
+    try t.expectEqualStrings("demo", api.mcp.?.server_name.?.text);
+    try t.expectEqual(@as(u32, 59), api.mcp.?.server_name.?.line);
     try t.expectEqual(@as(u32, 58), api.mcp.?.line);
     try t.expectEqualStrings("Demo/Internal", api.excluded[0].key);
     try t.expectEqual(@as(u32, 63), api.excluded[0].value.line);
     try t.expectEqual(@as(usize, 1), m.examples.len);
     try t.expectEqualStrings("examples", m.examples[0].text);
     try t.expectEqual(@as(u32, 52), m.examples[0].line);
+}
+
+test "[api.mcp] without server_name has none, and keeps its instructions" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try decode(arena.allocator(), "[api.mcp]\ninstructions = \"docs/mcp.md\"\n");
+    const mcp = got.m.api.?.mcp.?;
+    try t.expect(mcp.server_name == null);
+    try t.expectEqualStrings("docs/mcp.md", mcp.instructions.?.text);
+    const bare = try decode(arena.allocator(), "[api.mcp]\n");
+    try t.expect(bare.m.api.?.mcp.?.server_name == null);
+    try t.expect(bare.m.api.?.mcp.?.instructions == null);
 }
 
 const wrong_root =
@@ -410,6 +424,8 @@ test "keys the root and its tables need and lack, and values out of their range"
         \\
     , got.found);
     try t.expect(got.m.skill.?.mcp == null);
+    // A server_name the schema refuses is not kept; one that is absent is null too.
+    try t.expect(got.m.api.?.mcp.?.server_name == null);
     const empty = try decode(a, "");
     try t.expectEqualStrings(
         \\1 schema-version docs.toml has no `schema`; this docblocks reads schema 1
