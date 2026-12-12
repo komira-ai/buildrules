@@ -76,8 +76,8 @@ pub const public_list: NodeValue = .{ .list = &.{.{ .string = public }} };
 /// The text of the visibility pattern that is every target.
 pub const public = "PUBLIC";
 
-/// The value of `visibility` of a target that gives none and of a package with no `PACKAGE` file: no pattern (Buck2's
-/// `VisibilitySpecification::DEFAULT`); of `within_view`: `PUBLIC`.
+/// The defaults the attributes `visibility` and `within_view` declare (their `repr`): no pattern (Buck2's
+/// `VisibilitySpecification::DEFAULT`) and `PUBLIC`. A target that gives neither takes its package's (package_file.zig).
 pub const default_visibility = empty_list;
 pub const default_within_view = public_list;
 
@@ -198,7 +198,7 @@ pub fn ruleFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const is_configuration = (try optionalBool(ev, "is_configuration_rule", out[5])) orelse false;
     const is_toolchain = (try optionalBool(ev, "is_toolchain_rule", out[6])) orelse false;
     const plugins = try pluginKinds(ev, host, out[7]);
-    if (host.inBuildFile(ev)) return ev.fail("`rule` can only be declared in bzl files", &.{});
+    if (host.context(ev) != .bzl) return ev.fail("`rule` can only be declared in bzl files", &.{});
 
     std.mem.sort(Named, given, {}, byName);
     for (given) |g| if (std.mem.eql(u8, g.name, "name")) return ev.fail("`{}` is not a valid attribute name", &.{.{ .s = g.name }});

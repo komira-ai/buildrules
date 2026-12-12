@@ -136,32 +136,11 @@ node_dist(
     visibility = ["PUBLIC"],
 ) for p in NPM]
 
-# Read by the buildrules.dev site's tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "modules.bzl",
-    src = "modules.bzl",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "defs.bzl",
-    src = "defs.bzl",
-    visibility = ["//site:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK).
+# Read by the pin mirrors check of ci/BUCK (pin_mirrors_check).
 export_file(
     name = "pins.bzl",
     src = "pins.bzl",
-    visibility = ["//site:", "//ci:"],
-)
-
-# Read by the buildrules.dev site's tests (site/BUCK), which check its pages against this file.
-export_file(
-    name = "npm.bzl",
-    src = "npm.bzl",
-    visibility = ["//site:"],
+    visibility = ["//ci:"],
 )
 
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. main.zig, the entry point, is

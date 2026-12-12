@@ -221,6 +221,7 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 | `:docs` | `docsite render`: the site, `dist`, written only once every check above passed | what any check is red with, or a refusal of `render` |
 | `:docs_check_dist` | `docsite check-dist` on `dist` | a code of `check-dist` |
 | `:docs_publish` | `docsite publish-script` on `dist`, once `:docs_check_dist` passed: the bundle of the held publish script | a code of `publish-script` |
+| `:docs_repro` | `docsite render` twice, from copies of the tree at two paths into two directories, then `dist_same` on the two | `docs_repro: <path>: ...`, a path or a byte that differs |
 | `:docs_mcp` | `docsite mcp-on`: the gate of the site's MCP server | `mcp-off`, when `docs.toml` declares no `[api.mcp]` |
 
 The names start with `name`: a call with `name = "site"` makes `:site_manifest` and so on. The page `docs/run-a-query.md` (relative to the
@@ -238,6 +239,26 @@ passed on the same inputs. `docs.toml` names its pages by their path from the re
 of `docs.toml`, so the action is given a directory of its own that holds `docs.toml` at its root and each page and example file at its
 repository path. `:docs_publish` writes the bundle of `docsite publish-script` (its `publish_<name>.sh`, held: the owner runs it, and no
 build does); its input is the marker of `:docs_check_dist`, so there is no bundle of a site check-dist refuses.
+
+`:docs_repro` holds the site to depending on the bytes of its tree alone: the same tree, copied to two paths of two depths
+(`first/tree` and `second/deeper/tree` in the target's directory), is rendered by two actions into two directories, and `dist_same`
+(`dist_same.zig`) holds the two to each other. Its one output, the paths of the files of the site, sorted, one a line, is written only
+when the two hold the same paths, each a file in both or a directory in both, and each file the same bytes; otherwise it is red, with one
+line for each path that differs, in path order, and a last line that says what it means:
+
+```text
+docs_repro: index.html: the two renders differ at byte 2041 (2101 and 2112 bytes)
+docs_repro: files.txt: in the first render only
+docs_repro: assets: a directory in the first render and a file in the second
+docs_repro: link: a sym_link in both renders; a site holds files and directories alone
+```
+
+So an absolute path, the clock or the order of a hash map written into the site turns it red, where it shows: a path differs between
+the two renders, and the clock and a map's order between two runs. The renders do not wait for the checks of the site (their reports
+are no input of them), so the target says whether the renderer is reproducible whatever the checks say. `docs_repro` is also a rule of
+its own, with the attributes `docs`, `pages` and `example_files` of the site, `skill`, the `:<name>_skill` bundle that both renders are
+given as `--skill` when docs.toml has `[skill]` (the macro passes it), and `renderer`, the program run as `<renderer> render --docs FILE
+--out DIR` (docsite by default; its tests give a variant of docsite with a defect).
 
 `:docs_mcp` is red with `mcp-off` when `docs.toml` declares no MCP server (`[api.mcp]`, tools/docs/README.md, "docsite mcp-on"); its
 one output is the marker that `docsite mcp-on` passed, and nothing of the server is built yet. It carries no `docs_site` label, so no change selects it, and
@@ -266,8 +287,8 @@ a wildcard build of a package whose site declares no server is red: build the ta
 
 Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector
 (rules/affected/README.md, "The mapping") reads it: a pull request that changes a page builds that page's block check, `:docs_manifest`,
-`:docs_links`, `:docs_check`, and `:docs_skill`, `:docs`, `:docs_check_dist` and `:docs_publish`, which read every page, so a block that
-fails turns the check red, and a change no check of the site reads builds none of them.
+`:docs_links`, `:docs_check`, and `:docs_skill`, `:docs`, `:docs_check_dist`, `:docs_publish` and `:docs_repro`, which read every page, so a
+block that fails turns the check red, and a change no check of the site reads builds none of them.
 
 `tests/fixture/docs.toml` is the `docs.toml` side of such a call: its `[[binding]]`s, the `runner = { sql = "fixture-sql" }` of a section and its
 `[examples] roots`, each path relative to the repository.
@@ -315,7 +336,16 @@ and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires i
 | `wrong_flag_blocks_wrong_flag_index` | README.md's block that runs `buildrules check --help`, the flag misspelt `--hlep` (the tool `buildrules` is `//cli:buildrules`) | `exit 2, expected 0` | `//:docs_blocks_README`, the same block in this repository's README.md |
 | `failing_block` (row failing_block_means_no_dist) | the site of `failing_block`: its block check is red, so render does not run | `output differs` | `docs` |
 | `dead_link` (row failing_link_means_no_dist) | the site of `dead_link`: its links check is red, so render does not run | `link-dead` | `docs` |
+| `repro_map_order_turns_red` (row map_order_dependence_turns_red) | the renderer writes `files.txt` in the order of a hash map keyed by where each file was written | `docs_repro: files.txt: the two renders differ at byte ` | `repro_without_fault` |
+| `repro_absolute_path_turns_red` (row absolute_path_turns_red) | the renderer writes the absolute path of `--out` at the end of `index.html` | `docs_repro: index.html: the two renders differ at byte ` | `repro_without_fault` |
+| `repro_clock_turns_red` (row clock_turns_red) | the renderer writes the clock's time at the end of `sitemap.xml` | `docs_repro: sitemap.xml: the two renders differ at byte ` | `repro_without_fault` |
 | `wrong_flag` | the site of `wrong_flag`: its block check is red, so render does not run | `exit 2, expected 0` | `//:docs`, this repository's site |
+
+The `repro_*` targets are `docs_repro` over `tests/fixture_faulty/repro` (a `docs.toml` and one page), each given
+`//tools/docs/docsite:repro_variant` with one `--fault` (`tests/flagged.bzl` puts the flag before docsite's arguments): a program written
+by hand for these tests and never shipped, docsite (its `cli.zig`) with a defect only this flag turns on, so the shipped docsite has
+no such flag. `repro_without_fault`, the variant with `--fault none`, builds green: the variant writes what docsite writes but for its
+defect (its own test, `repro_variant_unit`, holds that byte for byte), so each red row is red for its defect alone.
 
 `tests/fixture`'s own `:docs_mcp` is red with `mcp-off` (the FAULTY row docs_mcp_with_mcp_false_fails_mcp_off): its `docs.toml` declares no
 `[api.mcp]`. It is left out of `//ci:all` and held the same way, its control the fixture's site, `:docs`; the case of a `docs.toml` that
@@ -327,8 +357,16 @@ declares one is held by docsite's unit tests (`mcp_on_with_api_mcp_exits_0`).
 file; the sitemap and robots.txt byte for byte; the `## Skills` line of `llms.txt`), `dist_passes_check_dist` (the marker
 `:docs_check_dist` writes only when check-dist passed on that `dist` is there), `publish_bundle_of_the_checked_dist` (the bundle holds
 `dist` byte for byte, a manifest line for each file and `publish_docs.sh`), `dist_skill_md_equals_bundle` (the skill's tree and tarball
-in `dist` are the bundle `:docs_skill` wrote, byte for byte, its links rewritten to their places in the tree) and
-`tarball_in_dist_equals_tree` (the tarball in `dist` unpacks to the tree in `dist`, file for file and byte for byte).
+in `dist` are the bundle `:docs_skill` wrote, byte for byte, its links rewritten to their places in the tree),
+`tarball_in_dist_equals_tree` (the tarball in `dist` unpacks to the tree in `dist`, file for file and byte for byte) and
+`repro_green_for_fixture_site` (`:docs_repro` wrote its listing, so the two renders of the fixture at two paths were the same bytes, and
+it names the same files as `dist`).
+
+`dist_same_unit` (`dist_same_test.zig`, in this directory's `BUCK`) runs `dist_same` in-process: two renders the same in their paths,
+kinds and bytes pass and list their files; a path in one render only, a path of two kinds, a link, and bytes that differ (at the first
+byte, the last, past 64 KiB and after the end of the shorter file) are each named at their place, in path order, and nothing is written;
+a render that cannot be opened, a listing that cannot be written and each bad command line exit 2; and every allocation failing ends the
+run with `OutOfMemory`. Its coverage is held to `coverage_floor.txt` with the runner's.
 
 `one_page_change_reruns_one_action` (ci/docs_site.bzl, run by the same check) reads the action graph of `tests/fixture`: each block action
 takes exactly one page, and each page is taken by its own block action and by no other. An action runs again exactly when one of its inputs

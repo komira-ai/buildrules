@@ -82,11 +82,11 @@ zig_test(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site tests (site/BUCK), which check the Zig versions the pages state.
+# Read by the checks of ci/BUCK (advisories_check, pin_mirrors_check).
 export_file(
     name = "pins.bzl",
     src = "pins.bzl",
-    visibility = ["//site:", "//ci:"],
+    visibility = ["//ci:"],
 )
 
 # Read by ci/pin_mirrors_check.zig, which checks the hosts of every download.
@@ -95,7 +95,6 @@ export_file(
     src = "hosts.bzl",
     visibility = ["//ci:"],
 )
-
 
 # ---- the other hosts (hosts.bzl) -----------------------------------------------------------------
 # Downloads of linux-aarch64 and macos-aarch64: zig, node, rustc and its components. Nothing unpacks them yet (hosts.bzl says why); each is
@@ -161,11 +160,11 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-# Read by tools/bootstrap:pin_check_unit, and by the buildrules.dev site tests.
+# Read by tools/bootstrap:pin_check_unit and by the checks of ci/BUCK (unpack_macos_check).
 export_file(
     name = "bootstrap.bzl",
     src = "bootstrap.bzl",
-    visibility = ["//tools/bootstrap:", "//ci:", "//site:"],
+    visibility = ["//tools/bootstrap:", "//ci:"],
 )
 
 scrub_files()

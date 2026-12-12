@@ -128,8 +128,7 @@ Short context. None of it is ported. The last step of section 10 deletes it.
   into a `pins.lock.bzl`. That file holds a SHA-256 and a size per tarball (`KPIN_LOCK_VERSION = 1`, an `NPM` dict
   of `name`, `version`, `url`, `sri512`, `sha256`, `size`). It exists because Starlark under Buck2 cannot read JSON
   and Buck2's `download_file` cannot check a SHA-512.
-- **The generated files**: `pins.toml` and `pins.lock.bzl` in `examples/node` and `infra/site`. (`site/` is deleted
-  by the separate change that retires it.)
+- **The generated files**: `pins.toml` and `pins.lock.bzl` in `examples/node` and `infra/site`.
 - **The other npm table**: `buildrules npm sync` and `npm check` (`cli/src/npm_cmd.zig`), which write and check an
   npm `buildrules.lock.bzl`, and the beta stage's two lines that run them (`beta/node/STEPS`, `beta/mixed/STEPS`).
 - **`buildrules autopin`** (`cli/src/autopin*.zig`), which regenerates both kinds of table on Dependabot pull

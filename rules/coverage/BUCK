@@ -404,11 +404,11 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# Read by the buildrules.dev site tests (site/BUCK), which check its pages against this file.
+# Read by the pin mirrors check of ci/BUCK (pin_mirrors_check).
 export_file(
     name = "pins.bzl",
     src = "pins.bzl",
-    visibility = ["//site:", "//ci:"],
+    visibility = ["//ci:"],
 )
 
 # The coverage of the sources the unit tests compile (README.md, "Zig coverage"), and the floor it is held to. The process tests (`*_exe_test`) run the

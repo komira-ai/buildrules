@@ -1,0 +1,100 @@
+# The harness that runs the data directories of Buck2's own tests against the engine (README.md). buck2/ holds the files of Buck2, copied byte
+# for byte and pinned in buck2/PINS.tsv; each group's tables (interpreter/) are written here. The library reads every file through a tree; the
+# program that opens the directories and the target that runs a group are in tools/buck2_cases.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_module", "zig_test")
+load("@buildrules//rules:matrix.bzl", "group")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Zig 0.15, whose block counters give the branch figure of the coverage (rules/coverage/README.md, "Zig coverage").
+_ZIG = "buildrules//rules/pins:zig_next"
+
+# The library's sources beside its root, runner.zig.
+_SRCS = [
+    "buckconfig.zig",
+    "engine.zig",
+    "tables.zig",
+    "verdict.zig",
+]
+
+_DEPS = [
+    "//engine/rule:rule",
+    "//engine/tree:tree",
+]
+
+# One test target per part. Each is given the files of Buck2 and the interpreter group's tables at their paths below BUILDRULES_TEST_WORK.
+_TESTS = [
+    "buckconfig",
+    "engine",
+    "interpreter",
+    "runner",
+    "tables",
+    "verdict",
+]
+
+_DATA = {
+    "buck2": "buck2",
+    "interpreter": "interpreter",
+}
+
+[
+    zig_test(
+        name = name + "_unit",
+        exec_compatible_with = LINUX_X86_64,
+        src = name + "_test.zig",
+        imports = ["runner.zig", "kit_test.zig"] + _SRCS,
+        data = _DATA,
+        deps = _DEPS,
+        zig = _ZIG,
+    )
+    for name in _TESTS
+]
+
+# All the tests in one program, on which the coverage is measured.
+zig_test(
+    name = "all_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "all_test.zig",
+    imports = ["runner.zig", "kit_test.zig"] + _SRCS + [name + "_test.zig" for name in _TESTS],
+    data = _DATA,
+    deps = _DEPS,
+    zig = _ZIG,
+)
+
+group(
+    name = "tests",
+    deps = [":" + name + "_unit" for name in _TESTS] + [":all_unit"],
+    visibility = ["PUBLIC"],
+)
+
+# The library, imported as `testdata`: built only when its tests passed.
+zig_module(
+    name = "testdata",
+    src = "runner.zig",
+    imports = _SRCS,
+    deps = _DEPS,
+    unit_tests = [":" + name + "_unit" for name in _TESTS] + [":all_unit"],
+    visibility = ["//tools/buck2_cases:"],
+)
+
+# The files of Buck2 and the interpreter group's tables, each as one directory: what //tools/buck2_cases:run_interpreter reads.
+export_file(
+    name = "buck2",
+    src = "buck2",
+    visibility = ["//tools/buck2_cases:"],
+)
+
+export_file(
+    name = "interpreter",
+    src = "interpreter",
+    visibility = ["//tools/buck2_cases:"],
+)
+
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = ["engine/testdata/" + f for f in ["runner.zig"] + _SRCS],
+)
+
+# The files of Buck2 include dotfiles (each data directory's .buckconfig and .buckroot), which `**` does not match.
+scrub_files(extra = native.glob(["buck2/**/.buckconfig", "buck2/**/.buckroot"]))

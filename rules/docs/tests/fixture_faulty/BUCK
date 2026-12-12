@@ -1,9 +1,10 @@
 # The docs_site fixtures with one defect each (rules/docs/README.md, "docs_site"), all written by hand: each directory is a docs.toml and its
 # pages, and each check that holds the defect is red with its code, and so is the site written behind the checks (`:<name>`). They are
 # left out of //ci:all (ci/all.bzl), and `buck2 bxl //ci:completeness.bxl:check` builds each red one, requires its code in the failure,
-# and requires its control in the green fixture (rules/docs/tests/fixture), or for wrong_flag in this repository's own site (//:docs), to build
-# (ci/negative.bzl, FAULTY).
-load("@buildrules//rules/docs:defs.bzl", "docs_site")
+# and requires its control in the green fixture (rules/docs/tests/fixture), or for wrong_flag in this repository's own site (//:docs), or for
+# the repro_* targets repro_without_fault, to build (ci/negative.bzl, FAULTY).
+load("@buildrules//rules/docs:defs.bzl", "docs_repro", "docs_site")
+load("@buildrules//rules/docs/tests:flagged.bzl", "program_with_flags")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _SH = {"sh": "buildrules//rules/pins:busybox"}
@@ -67,5 +68,43 @@ docs_site(
     manifest = "missing_binding/docs.toml",
     pages = glob(["missing_binding/**/*.md"]),
 )
+
+# The reproducibility check of docs_site (`docs_repro`, the `:<name>_repro` of every site) over repro/, a docs.toml and one page, given
+# the variant of docsite (//tools/docs/docsite:repro_variant) with each defect by its flag `--fault`. Each render is the same tree at two
+# paths rendered into two directories, and dist_same holds the two to each other:
+#   repro_without_fault                no defect: green, the control of the three below (the variant is docsite but for its defect)
+#   repro_map_order_turns_red          files.txt in the order of a hash map keyed by where each file was written: red with
+#                                      `docs_repro: files.txt: the two renders differ at byte ...`
+#   repro_absolute_path_turns_red      the absolute path of --out at the end of index.html: red with `docs_repro: index.html: ...`
+#   repro_clock_turns_red              the clock's time at the end of sitemap.xml: red with `docs_repro: sitemap.xml: ...`
+# The green fixture's own `:docs_repro` (rules/docs/tests/fixture) is the check with docsite itself.
+_REPRO_FAULTS = [
+    "absolute-path",
+    "clock",
+    "map-order",
+    "none",
+]
+
+[
+    program_with_flags(
+        name = "docsite_" + f.replace("-", "_"),
+        program = "//tools/docs/docsite:repro_variant",
+        flags = ["--fault", f],
+    )
+    for f in _REPRO_FAULTS
+]
+
+_REPRO_SITE = {
+    "docs": "repro/docs.toml",
+    "pages": glob(["repro/**/*.md"]),
+}
+
+docs_repro(name = "repro_absolute_path_turns_red", renderer = ":docsite_absolute_path", **_REPRO_SITE)
+
+docs_repro(name = "repro_clock_turns_red", renderer = ":docsite_clock", **_REPRO_SITE)
+
+docs_repro(name = "repro_map_order_turns_red", renderer = ":docsite_map_order", **_REPRO_SITE)
+
+docs_repro(name = "repro_without_fault", renderer = ":docsite_none", **_REPRO_SITE)
 
 scrub_files()

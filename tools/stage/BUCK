@@ -95,13 +95,6 @@ zig_exe_target_test(name = "linux_aarch64_is_aarch64_linux_musl", exe = ":stage_
 
 zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":stage_macos_arm64", expect = "aarch64-macos", same_tests_as = ":stage", visibility = ["PUBLIC"])
 
-# Read by the buildrules.dev site tests (site/BUCK), which check the Releases section against the stage tool's messages.
-export_file(
-    name = "gamma.zig",
-    src = "gamma.zig",
-    visibility = ["//site:"],
-)
-
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to.
 zig_coverage(
     test_targets = [":stage_unit"],

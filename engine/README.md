@@ -51,7 +51,7 @@ client
 | `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target; the tree of an external cell, which answers no call until its tree is the pinned one; the loader, which reads the file a `load()` names from the tree of its cell |
 | `attrs` | the `attrs.*` constructors of the value kinds (`string`, `int`, `bool`, `list`, `dict`, `tuple`, `set`, `option`, `enum`, `one_of`, `any`, `default_only`, ...) and of the dependency kinds (`dep`, `exec_dep`, `toolchain_dep`, `transition_dep`, `source`, `label`, `arg`, `query`, `plugin_dep`), attribute objects that are values of the Starlark evaluator, the coercion of a literal value to an attribute's type with Buck2's error texts (a label parsed by `labels` relative to the package, the providers a dependency requires kept, a source checked against the package's files through a recording `tree`), and the node value it gives: immutable, with equality, a hash, Buck2's text and a canonical text |
 | `npm_lock` | reading a lockfileVersion 2 or 3 `package-lock.json` (docs/design/npm-from-package-lock.md, section 3), bytes in, values out: the entries of `packages`, the pin of each registry package from its `integrity` and the path of its tarball below the registry, or every refusal of the file with its message; and the agreement of package.json and each workspace member's package.json with the lockfile (section 7), or the message of the first difference; and the entries one target platform installs, by their `os`, `cpu` and `libc` (section 4) |
-| `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions |
+| `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions; the package files (`RULES.defaults`, and `PACKAGE`) of its directory and those above it, `package()` and the package values, read through the package's recorded tree; `visibility` and `within_view`: a target refused when a dependency it names is outside its `within_view`, and `checkEdge`, which refuses a dependency edge whose dependency is not visible to the depender, for the module that makes the edges |
 | `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
 | `config` | constraints, platforms, `config_setting` and execution platforms; configuring a target for a platform, resolving `select()` by the most specific match |
 | `analysis` | the analysis of one configured target from its dependencies' stored providers: its providers, action records and pending dynamic steps |
@@ -76,6 +76,10 @@ graphstore's build graph tables (`//graphstore:buck2_graph`), which `query` read
 Outside engine/, two programs import a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, and the `buildrules` command (`cli/`) imports `query`
 for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`, and `rule` for `targets --json` with no graph store; `toml`,
 `query` and `rule` name them in `engine_module(visibility = [...])`.
+
+**Buck2's test data.** `engine/testdata` is a package of engine/ that is not a module: the harness that runs the data directories of Buck2's
+own tests against the engine ([testdata/README.md](testdata/README.md)). It imports `rule` and `tree`, and nothing imports it but its
+program, `tools/buck2_cases`.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the
 `buildrules` command (`cli/`), which imports the `query` module for the commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`,

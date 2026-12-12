@@ -3,11 +3,13 @@
 //! 404.html, the style sheets under their hash and the example file a page links to, and nothing else), dist_passes_check_dist (the
 //! marker `check marker` writes only when `docsite check-dist` passed on that dist is there), publish_bundle_of_the_checked_dist
 //! (the bundle of the held publish script holds that dist byte for byte, its manifest and the script named after the site),
-//! dist_skill_md_equals_bundle (the skill's tree and tarball in dist are the bundle `skillbundle assemble` wrote, byte for byte) and
-//! tarball_in_dist_equals_tree (the tarball in dist unpacks to the tree in dist, file for file and byte for byte).
+//! dist_skill_md_equals_bundle (the skill's tree and tarball in dist are the bundle `skillbundle assemble` wrote, byte for byte),
+//! tarball_in_dist_equals_tree (the tarball in dist unpacks to the tree in dist, file for file and byte for byte) and
+//! repro_green_for_fixture_site (the listing `:docs_repro` writes only when the site rendered twice, from its tree at two paths, is the
+//! same bytes, and it names every file of dist).
 //!
-//! The four outputs are given as `dist/`, `checked`, `bundle/` and `skill/` of the directory BUILDRULES_TEST_WORK, which the build rule
-//! hands a test its data in (rules/zig/zig.bzl).
+//! The five outputs are given as `dist/`, `checked`, `bundle/`, `skill/` and `repro` of the directory BUILDRULES_TEST_WORK, which the
+//! build rule hands a test its data in (rules/zig/zig.bzl).
 
 const std = @import("std");
 const t = std.testing;
@@ -247,4 +249,23 @@ test "tarball_in_dist_equals_tree: the tarball in dist unpacks to the tree in di
         try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ skill, "/", f }), e[0]);
         try t.expectEqualStrings(try dist.readFileAlloc(a, try std.mem.concat(a, u8, &.{ "skills/", skill, "/", f }), 1 << 20), e[1]);
     }
+}
+
+test "repro_green_for_fixture_site: two renders of the fixture's tree at two paths are the same, and the listing names every file of dist" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The listing `:docs_repro` writes only when dist_same found the two renders the same: each file's path, sorted, one a line.
+    const listing = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ try work(a), "repro" }), 1 << 16);
+    try t.expect(std.mem.endsWith(u8, listing, "\n"));
+    var got: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, listing[0 .. listing.len - 1], '\n');
+    while (lines.next()) |line| {
+        var path = line;
+        if (std.mem.startsWith(u8, path, "assets/")) path = try std.mem.concat(a, u8, &.{ "assets/HASH", path["assets/".len + 16 ..] });
+        try got.append(a, path);
+    }
+    std.mem.sort([]const u8, got.items, {}, lessThan);
+    // The same files as the dist of `:docs`: the check rendered the same site.
+    try expectFiles(&want_dist, got.items);
 }
