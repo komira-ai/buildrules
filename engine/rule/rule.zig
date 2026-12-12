@@ -1,7 +1,51 @@
-//! The `rule` module of the build engine; engine/README.md says what it owns. Its code comes with the change that builds it. Until then it
-//! holds its name only, so that its tests and its coverage measure a line and a branch from the start.
+//! The `rule` module of the build engine (engine/README.md): rules and the target nodes of a package.
+//!
+//! - spec.zig: `rule()`, the rules it makes and the attributes every rule has, as Buck2 has them;
+//! - package.zig: `evalPackage`, one package evaluated over the repository's tree: its nodes, the files it loaded and its validity set,
+//!   with the natives a build file and a `.bzl` file see;
+//! - json.zig: target nodes as `buck2 targets --json --output-all-attributes` prints them;
+//! - targets.zig: `buildrules targets --json PATTERN...`, the packages of the patterns evaluated and printed over a tree;
+//! - here: `holds`, whether a package's validity set holds at another tree.
 
-/// The module's name, as engine/modules.bzl and engine/README.md list it.
-pub fn name() []const u8 {
-    return "rule";
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const tree = @import("tree");
+
+pub const spec = @import("spec.zig");
+pub const package = @import("package.zig");
+pub const json = @import("json.zig");
+pub const targets = @import("targets.zig");
+
+pub const Rule = spec.Rule;
+pub const Node = package.Node;
+pub const Package = package.Package;
+pub const evalPackage = package.evalPackage;
+
+/// Whether the package whose validity set is `records` holds at the tree `t`: each call made again at `t` sees the digest it saw, or
+/// fails with the class it failed with.
+pub fn holds(a: Allocator, records: []const tree.Recording.Record, t: tree.Tree) Allocator.Error!bool {
+    for (records) |r| {
+        if (!std.meta.eql(try replay(a, r, t), r.seen)) return false;
+    }
+    return true;
+}
+
+/// What the call of the record `r`, made again at `t`, sees.
+fn replay(a: Allocator, r: tree.Recording.Record, t: tree.Tree) Allocator.Error!tree.Recording.Seen {
+    var tf: tree.Failure = .{};
+    const got: tree.Error!tree.Recording.Seen = switch (r.op) {
+        .read => if (t.read(a, r.path, &tf)) |bytes| .{ .digest = tree.sha256(bytes) } else |e| e,
+        .list => if (t.list(a, r.path, &tf)) |entries| .{ .digest = tree.listingDigest(entries) } else |e| e,
+        .stat => if (t.stat(a, r.path, &tf)) |st| .{ .digest = tree.statDigest(st) } else |e| e,
+        .digest => if (t.digest(a, r.path, &tf)) |d| known(d) else |e| e,
+    };
+    return got catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => .{ .failed = tf.class },
+    };
+}
+
+fn known(d: ?tree.Digest) tree.Recording.Seen {
+    const x = d orelse return .unknown;
+    return .{ .digest = x };
 }

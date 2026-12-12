@@ -2,4 +2,28 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    deps = [
+        "//engine/attrs:attrs",
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+        "//starlark/eval:starlark_eval",
+        "//starlark/syntax:starlark_syntax",
+    ],
+    srcs = [
+        "json.zig",
+        "package.zig",
+        "spec.zig",
+        "targets.zig",
+    ],
+    test_srcs = [
+        "json_test.zig",
+        "kit_test.zig",
+        "natives_test.zig",
+        "package_test.zig",
+        "spec_test.zig",
+        "targets_test.zig",
+    ],
+    visibility = ["//cli:"],
+)

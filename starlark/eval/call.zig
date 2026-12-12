@@ -114,6 +114,7 @@ pub fn callValue(ev: *Eval, callee: Value, args: value.Args) Error!Value {
         .record_type => |t| @import("record.zig").call(ev, t, args),
         .enum_type => |t| @import("enums.zig").call(ev, t, args),
         .partial => |p| @import("partial.zig").call(ev, p, args),
+        .host => |h| if (h.kind.call) |c| c(ev, h.ptr, args) else ev.fail("invalid call of non-function ({})", &.{.{ .t = callee }}),
         else => ev.fail("invalid call of non-function ({})", &.{.{ .t = callee }}),
     };
 }
