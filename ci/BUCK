@@ -1554,6 +1554,7 @@ group(name = "all", deps = [
     "//tools/docs/docsite:docsite",
     "//tools/docs/docsite:docsite_driver",
     "//tools/docs/docsite:publish_integration",
+    "//tools/docs/docsite:repro_variant",
     "//tools/docs/fixture_gate:docblocks_fixtures_gated",
     "//tools/docs/fixture_gate:fixture_gate",
     "//tools/docs/protodoc:linux_aarch64_is_aarch64_linux_musl",

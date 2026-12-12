@@ -14,8 +14,12 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
                       tools").
   docs_site           a macro: the checks of a repository's documentation (`docblocks manifest`, `docblocks links`, `doc_examples_check`, and
                       one `docblocks run` action per page) and a target that groups them; the site, `docsite render`'s dist, written only
-                      once every check passed, check-dist on it and the bundle of its held publish script; and the gate of its MCP
-                      server, red with mcp-off when docs.toml declares none (rules/docs/README.md, "docs_site").
+                      once every check passed, check-dist on it and the bundle of its held publish script; the check that two
+                      renders of the same tree at two paths are the same bytes (`docs_repro`); and the gate of its MCP server, red with
+                      mcp-off when docs.toml declares none (rules/docs/README.md, "docs_site").
+  docs_repro          renders a site twice, from copies of its tree at two paths into two directories, and holds the two to each
+                      other with `dist_same` (dist_same.zig): the same paths and the same bytes, or red naming each that differs. Its
+                      one output, the listing of the files, is written only when they are the same.
   proto_descriptors   runs `<dump> --out descriptors.binpb` (proto_descriptors_run.zig) with an empty environment in an empty directory,
                       and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default
                       output is the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes it
@@ -318,16 +322,18 @@ def _dist_of(dep):
     """The directory `docsite render` wrote: the one default output of a `_docs_dist` target."""
     return dep[DefaultInfo].default_outputs[0]
 
-def _docs_dist_impl(ctx):
+def _site_tree(ctx, name):
+    """The tree docs.toml names its files in, as the directory `name`: render reads every page and example file from the directory of
+    `--docs` by the path docs.toml gives, a path from the repository's root, so the action is given a directory of its own that holds
+    docs.toml at its root and each page and example file at its repository path. A docs.toml at the repository's root is at the same path
+    in both."""
     where = str(ctx.label.raw_target())
-    package = ctx.label.package
-
-    # The tree docs.toml names its files in: render reads every page and example file from the directory of `--docs` by the path docs.toml
-    # gives, a path from the repository's root, so the action is given a directory of its own that holds docs.toml at its root and each
-    # page and example file at its repository path. A docs.toml at the repository's root is at the same path in both.
-    files = {_repo_path(where, package, f): f for f in ctx.attrs.pages + ctx.attrs.example_files}
+    files = {_repo_path(where, ctx.label.package, f): f for f in ctx.attrs.pages + ctx.attrs.example_files}
     files["docs.toml"] = ctx.attrs.docs
-    tree = ctx.actions.copied_dir(ctx.label.name + ".tree", files)
+    return ctx.actions.copied_dir(name, files)
+
+def _docs_dist_impl(ctx):
+    tree = _site_tree(ctx, ctx.label.name + ".tree")
 
     # dist: written only once every check of the site passed, each report a hidden input of the action. A check writes its report only
     # when it found nothing, so the action never runs while one is red, and a cache hit of dist means they all passed on these inputs.
@@ -458,6 +464,52 @@ _docs_mcp = rule(
     },
 )
 
+# The two places `:<name>_repro` renders the site at, each the directory of a copy of the tree and of its dist: two paths of two depths,
+# so a path or its length written into the site makes the two renders differ.
+_REPRO_PATHS = ["first", "second/deeper"]
+
+def _docs_repro_impl(ctx):
+    # The same tree copied to two paths and rendered into two directories, two actions; then dist_same (rules/docs/dist_same.zig) holds
+    # the two dists to each other, the paths of their files and the bytes of each, and writes the listing of the files only when they are
+    # the same. The renders take none of the reports of the checks: this target holds what the renderer writes, whatever the checks say.
+    dists = []
+    for at in _REPRO_PATHS:
+        tree = _site_tree(ctx, at + "/tree")
+        dist = ctx.actions.declare_output(at + "/dist", dir = True)
+        ctx.actions.run(
+            cmd_args(ctx.attrs.renderer[RunInfo], "render", "--docs", cmd_args(tree, format = "{}/docs.toml"), "--out", dist.as_output()),
+            category = "docs_repro_render",
+            identifier = at,
+        )
+        dists.append(dist)
+    listing = ctx.actions.declare_output(ctx.label.name + ".files")
+    ctx.actions.run(
+        cmd_args(ctx.attrs._dist_same[RunInfo], "--first", dists[0], "--second", dists[1], "--out", listing.as_output()),
+        category = "docs_repro",
+    )
+    return [DefaultInfo(default_output = listing)]
+
+docs_repro_rule = rule(
+    impl = _docs_repro_impl,
+    doc = "Renders a site twice, from its tree at two paths into two directories, and fails on any path or byte that differs between them.",
+    attrs = {
+        "docs": attrs.source(),
+        "example_files": attrs.list(attrs.source(), default = []),
+        "labels": attrs.list(attrs.string(), default = []),
+        "pages": attrs.list(attrs.source(), default = []),
+        # The program run as `<renderer> render --docs FILE --out DIR`: docsite. The tests of the rule give a variant of it with a defect
+        # (rules/docs/tests/fixture_faulty/BUCK); `docs_site` gives none.
+        "renderer": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
+        "_dist_same": attrs.exec_dep(default = "buildrules//rules/docs:dist_same", providers = [RunInfo]),
+    },
+)
+
+def docs_repro(**kwargs):
+    """`docs_repro_rule` on a linux x86_64 execution platform unless the call says otherwise."""
+    if "exec_compatible_with" not in kwargs:
+        kwargs["exec_compatible_with"] = LINUX_X86_64
+    docs_repro_rule(**kwargs)
+
 def docs_page_target(name, page):
     """The name of the block target of `page` (a path relative to the package) in the docs_site `name`: `<name>_blocks_` and the path without
     `.md`, each character but a letter or digit made `_`: `docs/run-a-query.md` is `docs_blocks_docs_run_a_query`."""
@@ -485,6 +537,8 @@ def docs_site(
                                inputs of the render)
       <name>_check_dist        `docsite check-dist` on dist
       <name>_publish           `docsite publish-script` on dist, once check-dist passed: the bundle of the held publish script
+      <name>_repro             `docsite render` twice, from the tree at two paths into two directories, and `dist_same` on the two:
+                               red with `docs_repro: <path>: ...` for each path or byte that differs
       <name>_mcp               `docsite mcp-on`: red with `mcp-off` when docs.toml declares no MCP server (`[api.mcp]`)
 
     Each target but `<name>_mcp` carries the label `docs_site` (site_label.bzl), by which the affected-target selector (rules/affected)
@@ -555,5 +609,6 @@ def docs_site(
         exec_compatible_with = LINUX_X86_64,
         **extra
     )
+    docs_repro(name = name + "_repro", docs = manifest, pages = pages, example_files = example_files, **extra)
     mcp_extra = {} if visibility == None else {"visibility": visibility}
     _docs_mcp(name = name + "_mcp", docs = manifest, exec_compatible_with = LINUX_X86_64, **mcp_extra)
