@@ -63,9 +63,10 @@ def check_candidate(who, candidate, values, refuse = fail):
     return struct(url = url, sha256 = sha256, size = size)
 
 # The devices a test may ask its farm job for (`blackbox_test(devices = [...])`), and the properties each adds to the test's executor. `fuse`: the job
-# service's FUSE device (`/dev/fuse`), asked for by its capability key `fuse-jobs`, which places the job on a host that offers the device and no other.
+# service's FUSE device (`/dev/fuse`), asked for by its key for the device alone, `fuse-device`, which places the job on a host that offers the device
+# and no other and gives the job no capability (the job service's `fuse-jobs`, the device with a capability, is never asked for).
 DEVICES = {
-    "fuse": {"fuse-jobs": "true"},
+    "fuse": {"fuse-device": "true"},
 }
 
 def _check_names(who, arg, what, one, names, table, refuse):
