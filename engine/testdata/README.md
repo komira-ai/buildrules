@@ -32,8 +32,13 @@ the tests of the harness.
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
-The only group so far is `interpreter` (`tests/core/interpreter`). `tests/core/interpreter/test_load_toml_data/example.toml` is pinned
-and not copied (its row has `-` for the file): the scrub refuses a date in it. Its test is listed in `exclusions.tsv`.
+The only group so far is `interpreter` (`tests/core/interpreter`). A few of its files are pinned and not copied (their rows have `-` for
+the file), because the scrub (`//tools/scrub:scrub`) refuses something in them:
+- `test_load_toml_data/example.toml` holds a date.
+- Some golden files of the visibility, `within_view` and peak-allocation tests hold a log line with the address of a host of Buck2's
+  maintainers.
+
+The tests that read those files are listed in `exclusions.tsv`.
 
 ## A group run
 
