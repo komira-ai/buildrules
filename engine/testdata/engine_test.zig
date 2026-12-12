@@ -1,0 +1,69 @@
+//! Buck2's command as the engine's: `targets` with `--json` once, every other argument as written, every other verb refused; and the real
+//! engine run over a tree.
+
+const std = @import("std");
+const t = std.testing;
+const runner = @import("runner.zig");
+const engine = runner.engine;
+const tree = runner.tree;
+const kit = @import("kit_test.zig");
+
+test "targets is the engine's targets --json, each other argument kept in its place, a second --json dropped" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try engine.translate(a, &.{ "targets", "root//:", "--json", "--output-attribute", "name" });
+    try t.expectEqual(engine.Verb.targets, got.command.verb);
+    const want = [_][]const u8{ "--json", "root//:", "--output-attribute", "name" };
+    try t.expectEqual(want.len, got.command.args.len);
+    for (want, got.command.args) |w, g| try t.expectEqualStrings(w, g);
+    const bare = try engine.translate(a, &.{"targets"});
+    try t.expectEqual(@as(usize, 1), bare.command.args.len);
+}
+
+test "a verb the engine has no command for over a tree is refused, naming it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "uquery", "build", "audit", "ctargets" }) |verb| {
+        const got = try engine.translate(arena.allocator(), &.{ verb, "//:" });
+        try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "the engine has no `{s}` over a tree", .{verb}), got.refused);
+    }
+}
+
+test "the real engine evaluates the tree's build files and prints the JSON of its targets; an unknown flag is its exit 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try kit.memTree(a, &.{
+        .{ "RULES.toml", "build_file_name = \"BUCK\"\n\n[cells]\n\"root\" = \".\"\n" },
+        .{ "BUCK", "print(\"print me\")\n" },
+    });
+    const e = engine.real();
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    const code = e.run(t.allocator, m.tree(), .{ .verb = .targets, .args = &.{ "--json", "root//:" } }, &out.writer, &err.writer);
+    try t.expectEqualStrings("", err.written());
+    try t.expectEqual(@as(u8, 0), code);
+    try t.expectEqualStrings("[\n\n]\n", out.written());
+    var out2: std.Io.Writer.Allocating = .init(a);
+    var err2: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 2), e.run(t.allocator, m.tree(), .{ .verb = .targets, .args = &.{ "--json", "--nope", "root//:" } }, &out2.writer, &err2.writer));
+    try t.expect(std.mem.indexOf(u8, err2.written(), "--nope") != null);
+}
+
+test "a translation answers OutOfMemory when an allocation fails" {
+    var fa = kit.Failing.init();
+    defer fa.deinit();
+    while (true) {
+        const got = engine.translate(fa.allocator(), &.{ "targets", "--json", "x" }) catch continue;
+        try t.expectEqual(@as(usize, 2), got.command.args.len);
+        break;
+    }
+    var fb = kit.Failing.init();
+    defer fb.deinit();
+    while (true) {
+        const got = engine.translate(fb.allocator(), &.{"build"}) catch continue;
+        try t.expectEqualStrings("the engine has no `build` over a tree", got.refused);
+        break;
+    }
+}
