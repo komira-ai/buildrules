@@ -40,7 +40,7 @@ engine_module(
     ],
     data = {
         # The schema; docs_test.zig loads each `toml` block of it.
-        "rules-toml.md": "//docs:rules-toml.md",
+        "rules-toml.md": "//:docs/rules-toml.md",
         # This repository's RULES.toml and the archive of the commit its external cell `prelude` pins, unpacked; upstream_test.zig reads both.
         "RULES.toml": "//:RULES.toml",
         "buck2": ":buck2",

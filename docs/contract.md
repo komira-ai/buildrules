@@ -11,7 +11,7 @@ this document does.
 
 ## 1. What a user sees
 
-```
+```text
 buildrules init . --git <origin> --commit <40 hex>      # once per repository
 buildrules cargo new crates/hello                       # or: cargo init PATH / cargo adopt [PATH...]
 buildrules sync                                         # after every change to Cargo.toml, Cargo.lock, rust-toolchain.toml
@@ -21,7 +21,7 @@ buildrules check                                        # offline, read-only; th
 
 A member's BUCK file is two lines **[chosen]**:
 
-```python
+```text
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
@@ -123,8 +123,7 @@ Refused at load (the rule `fail`s with the fix): a table whose `RUSTC` is neithe
 `TOOLCHAIN` hashes are not the pinned ones; lto, a codegen backend, rpath, incremental or split-debuginfo profile fields (v0).
 
 A path that is not a member in the table (a member a pull request adds, before the table is regenerated) is refused when built, not at
-load: its package declares `:sources` (its files, which the workspace's `:sync_patch` stages) and `:lib :bin :debug :release :test :lint
-:typecheck :fmt :flycheck :coverage`, each failing with `cargo_package: <dir> is not a member in the table (known: ...)` and the two
+load: its package declares `:sources` (its files, which the workspace's `:sync_patch` stages) and `:lib :bin :debug :release :test :lint :typecheck :fmt :flycheck :coverage`, each failing with `cargo_package: <dir> is not a member in the table (known: ...)` and the two
 ways to regenerate it.
 
 `:fmt` (`rules/rust/fmt.bzl`) runs the pinned rustfmt of the table's Rust version as `rustfmt --check --edition <E> --config-path <config> <roots>`,
@@ -173,7 +172,7 @@ Generated files say "Do not edit" in their first line. `check` fails on a hand-e
 Pure Starlark data (literals only), deterministic: a second `sync` on unchanged inputs is byte-identical.
 The first lines, which readers outside Starlark (the Zig CLI) parse by line **[chosen]**:
 
-```
+```text
 SCHEMA = 2
 RUSTC = "1.95.0"
 TARGET = "x86_64-unknown-linux-gnu"
@@ -255,8 +254,7 @@ of the same build in the crates those files touch read as what follows from it.
 A reader refuses a table whose `SCHEMA` is not the one it understands (`2`). `sync` first lets cargo resolve: `cargo fetch` creates
 `Cargo.lock` if there is none and changes it only as far as the manifests require (a new dependency adds its crates; nothing else is
 upgraded), and downloads the sources into `buck-out/buildrules/cargo-home`. The unit graphs are then made by
-`cargo build|test|build --release -p <member> --locked --offline --target x86_64-unknown-linux-gnu -Z
-unstable-options --unit-graph` under `RUSTC_BOOTSTRAP=1` (nothing compiles).
+`cargo build|test|build --release -p <member> --locked --offline --target x86_64-unknown-linux-gnu -Z unstable-options --unit-graph` under `RUSTC_BOOTSTRAP=1` (nothing compiles).
 
 `buildrules.bzl` (written by `sync`, verbatim in `cli/src/contract.zig`) loads the table's names and defines
 `CARGO`, `THIRD_PARTY = "//third_party/buildrules"` and the two bound macros.
@@ -369,7 +367,7 @@ only proc-macros it built.
 **A version of your own: `buildrules-pins.toml`** at the repository root (optional, committed, hand-written). An unknown version
 is **refused** (by `sync`, with this format in the message, and by the rules at load) unless this file supplies the hashes:
 
-```toml
+```text
 [rust."1.86.0"]
 [rust."1.86.0".rustc]
 sha256 = "<64 lower-case hex>" # the `hash` of rustc-1.86.0-x86_64-unknown-linux-gnu.tar.gz in the dist manifest
@@ -393,7 +391,7 @@ in the file generated from it, and a wrong hash fails the download (Buck2 checks
 **The toolchain lock** is where the choice is recorded **[chosen]**. `sync` writes into `buildrules.lock.bzl`, after
 `MANIFEST_SHA256`:
 
-```
+```text
 TOOLCHAIN = {
     "version": "1.85.0",
     "origin": "builtin",            # or "buildrules-pins.toml"
@@ -414,7 +412,7 @@ is part of `MANIFEST_SHA256`); the rules compare the table with the pins. `sync`
 
 (`CELL` is `--cell`, default `root`.)
 
-```
+```text
 [cells]            CELL = .   prelude = prelude   toolchains = toolchains   none = none
                    buildrules = buildrules-ext          (--path: buildrules = <RELPATH>)
 [cell_aliases]     config = prelude  ovr_config = prelude  fbcode = none  fbsource = none  fbcode_macros = none  buck = none
@@ -591,14 +589,14 @@ files do. Everything below was exercised on the farm with `local: 0` (see "Statu
 
 ### 12.1 What a user sees
 
-```
+```text
 mopm lock                                          # mopm's own: mopm.toml -> mopm.lock (needs the registry)
 buildrules mojo sync                               # mopm's unit graph of every package -> buildrules.mojo.lock.bzl
 buck2 build //pkg:lib //pkg:test //pkg:build //pkg:coverage
 buildrules mojo check                              # offline, read-only; also run by `buildrules check` when a repository has Mojo packages
 ```
 
-```python
+```text
 # pkg/BUCK: one line per package; a workspace member (a path dependency) has a BUCK file of its own
 load(":buildrules.mojo.bzl", "mojo_package")
 mojo_package(path = ".", natives = {"libcnative.so.1": "//registry/cnative:libcnative"})   # natives only if the graph names some
@@ -669,7 +667,7 @@ the Rust side is, and one rule is easier to teach; the other choice, a default i
 
 ### 12.3 The table: `buildrules.mojo.lock.bzl`, schema 1
 
-```python
+```text
 SCHEMA = 1
 MOPM = {"version": "0.0.40", "origin": "builtin", "workspace_root": True}   # origin: "builtin" or "buildrules-pins.toml"; workspace_root only when true, spelled True (Starlark)
 MOJO = "1.0.0"
@@ -708,7 +706,7 @@ per conda subdir: the same units, sources and dependencies, with the toolchain (
 of that subdir. `sync` asks for the graph of every other subdir whose toolchain closure the package's `mopm.lock` records (`"toolchain": {"1.0.0": {"linux-64": ..., "osx-arm64": ...}}`, which `mopm lock` writes for all three
 from mopm 0.0.73 on; a lock that records linux-64 alone gets the table it always had, whatever mopm is pinned), and a subdir mopm cannot plan stops the sync. The table then holds, after `GRAPH`, one block per other subdir and the map of all of them:
 
-```python
+```text
 GRAPH_JSON_LINUX_AARCH64 = r'''<the same, for --subdir linux-aarch64>'''
 GRAPH_JSON_OSX_ARM64 = r'''<the same, for --subdir osx-arm64>'''
 GRAPHS = {"linux-64": GRAPH, "linux-aarch64": json.decode(GRAPH_JSON_LINUX_AARCH64), "osx-arm64": json.decode(GRAPH_JSON_OSX_ARM64)}
@@ -731,7 +729,7 @@ requires when the manifest lists several, and `--subdir <s>` for every other sub
 default's, unchanged; after it the table holds, for each other version in the order the manifest lists them, its blocks, and then `MOJOS`, which names every version (the default by
 reference) with its own closure hash and its graph per subdir:
 
-```python
+```text
 GRAPH_JSON_MOJO_1_2_0 = r'''<plan --mojo 1.2.0>'''
 GRAPH_JSON_MOJO_1_2_0_OSX_ARM64 = r'''<plan --mojo 1.2.0 --subdir osx-arm64>'''
 MOJOS = {
@@ -758,7 +756,7 @@ so a repository whose packages list one Mojo and whose platforms set none builds
 examples to the paths of their outputs). A package's dependencies are configured with the same platform, so each is built from its own graph for that version with that version's
 toolchain, and the closure check of 12.4 refuses a library built for another. A platform that asks for a version a package's table has no graph for fails the analysis of its `:check`, and so of every target that carries it (the units, the tests, `:lib`, `:conda`, `:coverage`, the groups):
 
-```
+```text
 <pkg>:check: the target platform asks for Mojo 1.2.0 and buildrules.mojo.lock.bzl holds unit graphs for Mojo 1.0.0 only. List 1.2.0 in `mojo = [...]` of the package's mopm.toml,
 run `mopm lock`, then `buildrules mojo sync` (default Mojo: 1.0.0, from mopm-toolchain.toml)
 ```
@@ -884,8 +882,7 @@ a line is left out of the figures only with it (the rules of the full-source che
    call, a value, `mod.f`, an alias's name; not a comment, string, import line or its own declaration), a function declared more than once is never gated, and a use inside the function itself does not count. A use is dropped
    when it is inside a compile-time arm, of a function with a record, and **no line of that arm** has one (the gate line is not in the arm: its condition runs whichever arm is compiled), or inside another gated function
    (computed to a fixpoint). Any other use is live. A function with no use counts; functions that only call each other from a dropped arm count (the fixpoint starts from nothing gated).
-4. **The report says what it left out.** `:coverage[excluded_uncompiled]` is `uncompiled.excluded.txt`: `excluded <path> <lines> lines <arms> arms` for each source that lost lines or arms to call evidence, `excluded total
-   <lines> lines <arms> arms`, `gated <path> <function> <def line> <lines> lines` for each gated function, and `gated total <n> functions <lines> lines <arms> arms`. The lines and arms it lists are in neither `coverage.txt` nor
+4. **The report says what it left out.** `:coverage[excluded_uncompiled]` is `uncompiled.excluded.txt`: `excluded <path> <lines> lines <arms> arms` for each source that lost lines or arms to call evidence, `excluded total <lines> lines <arms> arms`, `gated <path> <function> <def line> <lines> lines` for each gated function, and `gated total <n> functions <lines> lines <arms> arms`. The lines and arms it lists are in neither `coverage.txt` nor
    `uncompiled.cobertura.xml` / `uncompiled.branches.info`; only the evidence moves a line out, and none of it moves a figure down.
 
 **What `:coverage` gives a consumer.** Three outputs of one target, built from the same reports and records:
@@ -913,7 +910,7 @@ a line is left out of the figures only with it (the rules of the full-source che
 
 A consumer selects them by sub-target, and the build report (or `--show-full-output`) names one path per test:
 
-```
+```text
 buck2 build //pkg:coverage                       # coverage.txt
 buck2 build //pkg:coverage[reports] --show-full-output
 buck2 build //pkg:coverage[branches] --show-full-output
@@ -927,7 +924,7 @@ refuses a source that is in no report. A package says so explicitly: `coverage_u
 and the reason (required); blank lines and lines starting with `#` are skipped. The file is an input of `:coverage` (and not of `:workspace`, so the table does not move with it); with no file the package is as it was. A listed source that no
 report names is accepted and printed after the totals as `unmeasured: <repository path>: <reason>`, followed by `unmeasured total N files: left out of the line and branch totals and the floors`: it is counted in no total and in no floor, and it is
 never listed `0/0`, so a figure never claims to have measured it. The action fails, naming the file and the path, for an entry whose source a report names ("listed as unmeasured but measured: remove the entry": the entry went stale when kcov began
-to record the file), an entry that is no library source of the package (no such file, a test, another file), a path listed twice, an entry without a reason, and an entry for a source with no statement (it is listed `0/0` already). A path starting with `/` is refused. An entry is accepted only if kcov cannot record the source: every function and method it defines must be `@always_inline("nodebug")` and it must define one, and outside the bodies of those functions it may hold nothing but declarations. The rule is strict and fails closed: no `;` and no backslash outside a string or comment anywhere in the source; each statement outside a body is exactly one of an import (`import NAME(.NAME)*( as NAME)?` items, or `from NAME(.NAME)* import` such items, optionally in one pair of parentheses: plain names, a byte of 128 or more counting as part of a name), an `alias` or `comptime` constant (`NAME = expr` or `NAME: Type = expr`) whose text has no `(` (no call; `[ ]` is fine), a `struct` or `trait` header whose first colon outside brackets ends it, a field `var NAME: Type` with no initializer and no call, a decorator (`@always_inline("nodebug")` in double quotes, `@fieldwise_init`, `@value`, `@register_passable` or `@deprecated`, the last two with at most one string argument; `@parameter` is refused outside a body), a docstring (a string literal and nothing else), a `def` or `fn` whose whole body is `...` and whose signature has no `=` (no default value), or `pass`; anything else is refused, naming its line. In a nodebug function (its lines after the header, and the header after the signature) the words `fn`, `def` and `lambda` are refused (also in the signature, so a parameter of a function type such as `f: fn(Int) -> Int` is refused, and inside a format string whose literal has a `{`) unless the `def` starts a nested `@always_inline("nodebug")` function the lister also found, and so is a `def` or `fn` the lister could not name. A source indented with tabs in one place and spaces in another, and a line in a body that dedents to a level no enclosing block has, are refused. A struct with `@fieldwise_init` or `@value` is accepted by decision: the methods the compiler writes for it are assumed to have no source line for kcov to record, and that is not checked by a build. Source that merely looks like one of these (a one-line `struct S: pass`, `"x".format(f())`, `var g = f()`, a field with an initializer) is refused, so listing a source cannot hide code that runs. The first function that is not nodebug is refused ("listed as unmeasured but <name> at line N is not @always_inline(\"nodebug\"): kcov can record it; test it instead"). The line splits at the first TAB or two spaces, whichever comes first, so a TAB inside the reason stays in it. The cases are the two tables of `rules/coverage/tools/cov_unmeasured_test.zig` (`source_cases`, `joined_cases`, `reviewed_cases`) and the tests beside them. A package with the file but no library or no test fails analysis of `:coverage` naming the file. A source that is in no
+to record the file), an entry that is no library source of the package (no such file, a test, another file), a path listed twice, an entry without a reason, and an entry for a source with no statement (it is listed `0/0` already). A path starting with `/` is refused. An entry is accepted only if kcov cannot record the source: every function and method it defines must be `@always_inline("nodebug")` and it must define one, and outside the bodies of those functions it may hold nothing but declarations. The rule is strict and fails closed: no `;` and no backslash outside a string or comment anywhere in the source; each statement outside a body is exactly one of an import (`import NAME(.NAME)*( as NAME)?` items, or `from NAME(.NAME)* import` such items, optionally in one pair of parentheses: plain names, a byte of 128 or more counting as part of a name), an `alias` or `comptime` constant (`NAME = expr` or `NAME: Type = expr`) whose text has no `(` (no call; `[ ]` is fine), a `struct` or `trait` header whose first colon outside brackets ends it, a field `var NAME: Type` with no initializer and no call, a decorator (`@always_inline("nodebug")` in double quotes, `@fieldwise_init`, `@value`, `@register_passable` or `@deprecated`, the last two with at most one string argument; `@parameter` is refused outside a body), a docstring (a string literal and nothing else), a `def` or `fn` whose whole body is `...` and whose signature has no `=` (no default value), or `pass`; anything else is refused, naming its line. In a nodebug function (its lines after the header, and the header after the signature) the words `fn`, `def` and `lambda` are refused (also in the signature, so a parameter of a function type such as `f: fn(Int) -> Int` is refused, and inside a format string whose literal has a `{`) unless the `def` starts a nested `@always_inline("nodebug")` function the lister also found, and so is a `def` or `fn` the lister could not name. A source indented with tabs in one place and spaces in another, and a line in a body that dedents to a level no enclosing block has, are refused. A struct with `@fieldwise_init` or `@value` is accepted by decision: the methods the compiler writes for it are assumed to have no source line for kcov to record, and that is not checked by a build. Source that merely looks like one of these (a one-line `struct S: pass`, `"x".format(f())`, `var g = f()`, a field with an initializer) is refused, so listing a source cannot hide code that runs. The first function that is not nodebug is refused ("listed as unmeasured but `<name>` at line N is not @always_inline(\"nodebug\"): kcov can record it; test it instead"). The line splits at the first TAB or two spaces, whichever comes first, so a TAB inside the reason stays in it. The cases are the two tables of `rules/coverage/tools/cov_unmeasured_test.zig` (`source_cases`, `joined_cases`, `reviewed_cases`) and the tests beside them. A package with the file but no library or no test fails analysis of `:coverage` naming the file. A source that is in no
 report and is not listed is refused as it always was (`rules/coverage/README.md`, "Unmeasured sources"; `examples/mojo/unmeasured`).
 
 *The floor.* A package with a `coverage_floor.txt` beside its BUCK file (the file every other package's floor is, `rules/coverage/README.md`) gets `:coverage_floor`: `lines NN.NN`, the line total of
@@ -1019,7 +1016,7 @@ A test that reads a golden file, a fixture, a pinned third-party file (a `.thrif
 build action of a test sees only its inputs, and its working directory is the execution root, so `mojo_package` takes them as arguments and makes them inputs of the test run
 and of the coverage run:
 
-```python
+```text
 mojo_package(
     path = ".",
     test_data = {
@@ -1036,9 +1033,7 @@ mojo_package(
   treat it as read-only and write under `TMPDIR`.
 - **Files and programs.** A value is a file of the package or a target (`//pkg:name`, `:name`, resolved from the BUCK file's directory); a target is staged as its default output, with the executable bit it has,
   so a program built by another target starts from the staged path. A target with more than one default output is refused by Buck2.
-- **The test run and the coverage run.** `:<stem>` (and `buck2 test`, whose command is the same start without a marker) runs `check marker|run --private-scratch --env BUILDRULES_TEST_DATA=<dir> --abs BUILDRULES_TEST_DATA
-  --cwd-env BUILDRULES_TEST_DATA`, then one `--env NAME=VALUE` per `test_env` entry. `:<stem>__cov` stages the same files into the tree that is kcov's working directory (`cov_run --private-scratch --data-env BUILDRULES_TEST_DATA
-  --env NAME=VALUE`): that tree also holds the test's source and the library's sources under the names the line tables use, so the test sees the same files plus those.
+- **The test run and the coverage run.** `:<stem>` (and `buck2 test`, whose command is the same start without a marker) runs `check marker|run --private-scratch --env BUILDRULES_TEST_DATA=<dir> --abs BUILDRULES_TEST_DATA --cwd-env BUILDRULES_TEST_DATA`, then one `--env NAME=VALUE` per `test_env` entry. `:<stem>__cov` stages the same files into the tree that is kcov's working directory (`cov_run --private-scratch --data-env BUILDRULES_TEST_DATA --env NAME=VALUE`): that tree also holds the test's source and the library's sources under the names the line tables use, so the test sees the same files plus those.
 - **Compile-time defines.** A test whose code is chosen at compile time (a flag read with `is_defined`, `get_defined_int` or `get_defined_string`) cannot get it from `test_env`, which is a run-time variable. `test_defines = {"NAME": value}`
   gives the build of every test `-D NAME=value`: a string, a bool (`true` or `false`) or an int, in the order of the names. The three builds of a test get them, so each is the program that ran: `:<stem>__bin` (the run), `:<stem>__cov_bin` (the kcov run) and `:<stem>__bc` (the
   bitcode of the branch run, whose instrumented link and run follow from it). Nothing else does: `:lib_ungated` and `:lib` are the `.mojoc` that every dependent imports and are built as mopm's graph says, a binary (`[targets] bins`) and a dependent member are built without them. The library's own `.mojoc` is compiled without them, but a `.mojoc` holds the library as IR that the importing build compiles again, so the library's code reads the test's defines: a module-level `comptime` gate
@@ -1053,14 +1048,13 @@ mojo_package(
 - **The installed layout.** `test_layout = "installed"` (the default is `"default"`, the layout above, unchanged) runs each test the way a program installed on a machine runs: from a fresh root made for that run, in the
   private scratch directory (`<scratch>/root`, an absolute path with no link in it):
 
-  ```
+  ```text
   <root>/bin/<exe>      the test binary, a copy of it (so /proc/self/exe, and argv[0], is this path); the directory that held the binary is copied to <root>/bin, so its lib/ is there for its runpath
   <root>/share/...      the test_data, each key relative to share/ ({"golden/out.txt": ...} is <root>/share/golden/out.txt); the directory exists, empty, for a test without data
   working directory     <root>; BUILDRULES_TEST_DATA, when the test has data, is <root>/share
   ```
 
-  `check marker|run --private-scratch --installed --install-share <data dir> --share-env BUILDRULES_TEST_DATA` does it for the test run. The coverage run uses the same layout (`cov_run --private-scratch --installed --data <data dir>
-  --data-env BUILDRULES_TEST_DATA`): kcov wraps the copy at `<root>/bin/<exe>` with `<root>` as its working directory, and the root also holds the test's source and the library's sources under the names the line tables
+  `check marker|run --private-scratch --installed --install-share <data dir> --share-env BUILDRULES_TEST_DATA` does it for the test run. The coverage run uses the same layout (`cov_run --private-scratch --installed --data <data dir> --data-env BUILDRULES_TEST_DATA`): kcov wraps the copy at `<root>/bin/<exe>` with `<root>` as its working directory, and the root also holds the test's source and the library's sources under the names the line tables
   use, beside `bin/` and `share/`; a source whose first directory is `bin` or `share` is refused. In this layout a staged path may be any path (the data is under `share/`, apart from the sources). A value other than
   `"default"` and `"installed"` is refused when the package loads. The branch coverage run (`cov_branch run --installed --data <data dir> --data-env BUILDRULES_TEST_DATA`) lays out the same tree for the
   instrumented binary, so a package in this layout has branch records and a `branches` floor like any other.
@@ -1106,7 +1100,7 @@ that list lacks is refused until it is added there (`native_archive` takes `allo
 built binary (a session that builds only on the farm) cannot run it, and so could not follow a mopm bump or a change to a `mopm.toml`. `mojo_sync` (rules/mojo/sync.bzl, the Mojo counterpart of
 `cargo_sync`) runs it as an action. Nothing in the action needs a shell: the staging, the run and the comparison are one Zig program (rules/mojo/tools/mojo_sync.zig).
 
-```python
+```text
 load("@buildrules//rules/mojo:sync.bzl", "mojo_sync")
 mojo_sync(
     name = "sync",
@@ -1214,14 +1208,14 @@ and package.json as the single source of what is run.
 
 ### User view
 
-```
+```text
 buildrules npm sync [PATH...]        # after npm install / npm update, or an edit of a script or of the "buildrules" key
 buildrules npm check [PATH...]       # offline, read-only; the pull-request gate
 buck2 build //pkg:typecheck //pkg:test //pkg:build //pkg:dist //pkg:ci
 npm ci && npm test && npm run build  # still work, untouched: nothing here changes how npm reads its files
 ```
 
-```python
+```text
 # pkg/BUCK (written once by `sync` if absent)
 load(":buildrules.bzl", "npm_package")            # generated: binds the table to the macro
 
@@ -1254,7 +1248,7 @@ sha256 and size of a table or a kpin lock for the same integrity (no download).
 
 ### Policy: the `"buildrules"` key of package.json (npm ignores it)
 
-```json
+```text
 "buildrules": {
   "steps":   { "typecheck": "tsc-check" },
   "actions": { "ci": ["typecheck", "test", "build"] },
@@ -1368,8 +1362,7 @@ memory_gib = None)`; `packages` is required, and the driver is given once, as `d
 `linux-x86_64` unless `vm_image` is given, and refused on `macos-arm64`. `vm_image`, in its place on `linux-x86_64` alone, is the label of a guest
 image (a target that returns `VmImageInfo`: a reference `<name>@sha256:<64 lower-case hex>`, the SHA-256 of the image's manifest, and the manifest;
 `blackbox_vm_image(name, reference, manifest)` makes one): the test books a VM of its own of `cpus` whole CPUs and `memory_gib` GiB, each a whole
-number from 1 to 4294967295, required with `vm_image` and refused without it. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url",
-"sha256", "size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all
+number from 1 to 4294967295, required with `vm_image` and refused without it. `packages` is a non-empty list, in the order the packages are put onto the image: each a pin `{"url", "sha256", "size"}` with an optional `"candidate"` naming the `-c blackbox.<candidate>_url/_sha256/_size` keys a release passes its package by (all
 three or none; an empty one is refused), or a target label. `driver` is a binary target; `driver_in_package`, in its place, is the path of a
 program one of the packages ships (relative, as the package names it, with no empty, `.` or `..` part), so a driver built elsewhere, such as a Rust
 program a service's own macOS build makes, is pinned as a package beside the service. `devices` names the devices the job is asked for: `fuse`

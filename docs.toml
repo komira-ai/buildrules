@@ -1,5 +1,6 @@
-# The documents of this repository: one manifest for the repository. //ci:docs_check (ci/docs_check.zig) holds it to the tree: every page a
-# section lists exists, no page is listed twice, and every Markdown file under a root of [pages] is listed in a section.
+# The documents of engine/. //ci:docs_check (ci/docs_check.zig) holds it to the tree: every page a section lists exists, no page is listed
+# twice, and every Markdown file under a root of [pages] is listed in a section. The documentation site (README.md and docs/) has its own
+# manifest, docs/docs.toml, in the shared format of the docs tools; the two list no file in common.
 
 [pages]
 roots = [

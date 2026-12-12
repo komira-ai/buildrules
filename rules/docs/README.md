@@ -253,7 +253,9 @@ a wildcard build of a package whose site declares no server is red: build the ta
   file is loaded: it runs through a runner.
 - `examples`: the `doc_examples` targets, and `example_roots` the directories of `[examples] roots`, relative to the package.
 - `pages`: the Markdown files on disk, every `.md` file of the package by default (a glob does not go into a package below). A package
-  that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`.
+  that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`. Each check is given each page
+  and `docs.toml` by its repository path, the path docs.toml names it with, also for a file of the root package (Buck2 writes `README.md`
+  there as `./README.md`); this repository's own site, `//:docs` (docs/docs.toml), has README.md as a page.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
 
 Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector

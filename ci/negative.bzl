@@ -570,11 +570,13 @@ FAULTY = [
     ("//rules/docs/tests:marker_absent_when_run_fails", "//rules/docs/tests:greet", "check marker: TEST FAILED: "),
     # docs_site (rules/docs/defs.bzl, rules/docs/tests/fixture_faulty/BUCK): a block whose output differs, a dead link, a page in no section, a runner naming no
     # binding, a binding the build gives that docs.toml does not declare, and one docs.toml declares that the build does not give, each red at its line with its code
-    # (a block that fails: `output differs`). The control of each is the same check of the green fixture. wrong_flag: README.md's `buildrules check --help` block
-    # with the flag misspelt is red with the exit status buildrules gives a wrong flag; its controls are this repository's site and README.md's block target. The site written behind the checks
-    # (`:<name>`, `docsite render`) does not exist while one is red: the rows failing_block_means_no_dist and failing_link_means_no_dist, the control
-    # the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
-    # declares none, is red with mcp-off; the control is the fixture's site.
+    # (a block that fails: `output differs`). The control of each is the same check of the green fixture. wrong_flag: README.md's block that runs
+    # `buildrules check --help`, with the flag misspelt, is red with the exit status buildrules gives a wrong flag; its controls are README.md's block
+    # target and this repository's site. The site written behind the checks (`:<name>`, `docsite render`) does not exist while one is red: the rows
+    # failing_block_means_no_dist and failing_link_means_no_dist, the control the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
+    # declares none, is red with mcp-off; the control is the fixture's site. The same gate of the repository's own site (docs/docs.toml declares
+    # no server either) is red the same way, its control that site.
+    ("//:docs_mcp", "//:docs", "docsite: mcp-off: docs/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docsite: mcp-off: rules/docs/tests/fixture/docs.toml has no `[api.mcp]`"),
     ("//rules/docs/tests/fixture_faulty:dead_link", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
     ("//rules/docs/tests/fixture_faulty:dead_link_links", "//rules/docs/tests/fixture:docs_links", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
