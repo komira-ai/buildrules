@@ -16,8 +16,9 @@
 //!
 //! `--max-page-lines` is the most lines a page may have (default 1200, a whole number above 0); a page over it is refused.
 //! `--cli-style` is how a method page writes the CLI path (default hk). `--require-comments` refuses each element a page shows with no
-//! comment, unless its full name is a line of the `--allow-undocumented` file (blank lines and lines starting with `#` are skipped);
-//! that file may only shrink: a name in it that a page does not show without a comment (it has one now, or is on no page) is refused.
+//! comment, unless its full name is a line of the `--allow-undocumented` file (blank lines and lines starting with `#` are skipped):
+//! `undocumented-new`. That file may only shrink: a name in it that a page does not show without a comment (it has one now, or is on no
+//! page) is refused, `allowlist-stale`. Each such refusal is a line `protodoc: <code>: <full name>: <why>`.
 //!
 //! A flag is `--name value` or `--name=value`; `--require-comments` takes no value. Every flag but `--service` and `--exclude` is given
 //! at most once, and no value is empty; a flag of one verb given to another is refused. Nothing is read from the environment: every
@@ -327,19 +328,20 @@ fn lessString(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.lessThan(u8, a, b);
 }
 
-/// The refusals of `--require-comments`, one line each, sorted: each element shown with no comment that `allowed` does not list, and
-/// each name `allowed` lists that is not such an element.
+/// The refusals of `--require-comments`, one line each, sorted: each element shown with no comment that `allowed` does not list
+/// (`undocumented-new`), and each name `allowed` lists that is not such an element (`allowlist-stale`).
 fn commentRefusals(alloc: Allocator, p: *const pool.Pool, undocumented: []const []const u8, allowed: []const []const u8, file: []const u8) Allocator.Error![]const u8 {
     var lines_out: std.ArrayList([]const u8) = .empty;
     try lines_out.ensureTotalCapacity(alloc, undocumented.len + allowed.len);
     for (undocumented) |name| {
         if (contains(allowed, name)) continue;
-        lines_out.appendAssumeCapacity(try std.fmt.allocPrint(alloc, "protodoc: {s}: no comment in the proto (--require-comments)\n", .{name}));
+        lines_out.appendAssumeCapacity(try std.fmt.allocPrint(alloc, "protodoc: undocumented-new: {s}: no comment in the proto, and not " ++
+            "listed by --allow-undocumented (--require-comments)\n", .{name}));
     }
     for (allowed) |name| {
         if (contains(undocumented, name)) continue;
         const why = if (p.lookup(name) == null) "names nothing in the descriptor set" else "is not shown without a comment: take it off the list";
-        lines_out.appendAssumeCapacity(try std.fmt.allocPrint(alloc, "protodoc: {s}: listed in {s} but {s}\n", .{ name, file, why }));
+        lines_out.appendAssumeCapacity(try std.fmt.allocPrint(alloc, "protodoc: allowlist-stale: {s}: listed in {s} but {s}\n", .{ name, file, why }));
     }
     std.mem.sort([]const u8, lines_out.items, {}, lessString);
     return std.mem.concat(alloc, u8, lines_out.items);

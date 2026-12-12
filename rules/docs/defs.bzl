@@ -13,9 +13,11 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
                       platform: `docblocks selftest-pass --report <name>.json` (rules/docs/README.md, "docs_check"; RELEASING.md, "The docs
                       tools").
   docs_site           a macro: the checks of a repository's documentation (`docblocks manifest`, `docblocks links`, `doc_examples_check`, and
-                      one `docblocks run` action per page) and a target that groups them; the site, `docsite render`'s dist, written only
-                      once every check passed, check-dist on it and the bundle of its held publish script; and the gate of its MCP
-                      server, red with mcp-off when docs.toml declares none (rules/docs/README.md, "docs_site").
+                      one `docblocks run` action per page) and a target that groups them; the reference pages of its API (`protodoc
+                      pages` on its descriptor set, comments required but where a shrink-only allow file lists them) and of its command
+                      line (`cli_reference`); the site, `docsite render`'s dist, written only once every check passed, check-dist on it
+                      and the bundle of its held publish script; and the gate of its MCP server, red with mcp-off when docs.toml declares
+                      none (rules/docs/README.md, "docs_site").
   proto_descriptors   runs `<dump> --out descriptors.binpb` (proto_descriptors_run.zig) with an empty environment in an empty directory,
                       and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default
                       output is the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes it
@@ -23,7 +25,7 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
 """
 
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
-load(":checks.bzl", "check_bindings", "check_dump", "check_interpreters", "check_page_targets", "check_program")
+load(":checks.bzl", "check_api", "check_bindings", "check_dump", "check_interpreters", "check_page_targets", "check_program")
 load(":site_label.bzl", "DOCS_SITE_LABEL")
 
 # files: the repository paths of the files the target lists (its srcs), sorted. marker: the sha256 of the srcs, written only after the run
@@ -193,7 +195,8 @@ def _docs_manifest_impl(ctx):
 
     # `manifest` writes its marker beside the report, `<report>.sha256`, only when it found nothing.
     marker = ctx.actions.declare_output(ctx.label.name + ".json.sha256")
-    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "manifest", "--docs", ctx.attrs.docs, "--report", report.as_output(), hidden = [marker.as_output()])
+    # The protos of `[api] protos` are read at their repository paths (api-proto-missing, excluded-unused), so they are inputs.
+    cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "manifest", "--docs", ctx.attrs.docs, "--report", report.as_output(), hidden = [marker.as_output()] + ctx.attrs.protos)
     if ctx.attrs.pages:
         cmd.add("--page", ctx.attrs.pages)
     if ctx.attrs.binds:
@@ -209,6 +212,8 @@ _docs_manifest = rule(
         "docs": attrs.source(),
         # The Markdown files on disk: every page under a root, excluded ones too.
         "pages": attrs.list(attrs.source(), default = []),
+        # The .proto files of `[api] protos`, files of the tree.
+        "protos": attrs.list(attrs.source(), default = []),
         # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
         # (rules/affected) queries.
         "labels": attrs.list(attrs.string(), default = []),
@@ -293,6 +298,68 @@ _docs_blocks = rule(
     },
 )
 
+def _docs_api_impl(ctx):
+    # `protodoc pages` writes the API pages of the descriptor set into `api`, and nothing when it refuses one: a page over its cap, a name
+    # no page path can be made of, and with --require-comments each element shown with no comment that the allow file does not list
+    # (`undocumented-new`) and each name the allow file lists that is no such element (`allowlist-stale`): the list only shrinks.
+    out = ctx.actions.declare_output("api", dir = True)
+    cmd = cmd_args(ctx.attrs._protodoc[RunInfo], "pages", "--descriptors", ctx.attrs.descriptors, "--out", out.as_output(), "--cli-style", ctx.attrs.cli_style)
+    if ctx.attrs.require_comments:
+        cmd.add("--require-comments")
+    if ctx.attrs.allow_undocumented:
+        cmd.add("--allow-undocumented", ctx.attrs.allow_undocumented)
+    ctx.actions.run(cmd, category = "docs_api")
+    return [DefaultInfo(default_output = out)]
+
+_docs_api = rule(
+    impl = _docs_api_impl,
+    attrs = {
+        # The file of names of elements with no comment yet, one a line, which may only shrink: a file of the tree, written by hand.
+        "allow_undocumented": attrs.option(attrs.source(), default = None),
+        # How a method page names its command line (protodoc's --cli-style): `none` leaves it out, `hk` and `call` are protodoc's forms.
+        "cli_style": attrs.enum(["call", "hk", "none"], default = "none"),
+        # The FileDescriptorSet of the API: a `proto_descriptors` target, as a source (its one default output, which buck2 holds it to).
+        "descriptors": attrs.source(),
+        "labels": attrs.list(attrs.string(), default = []),
+        "require_comments": attrs.bool(default = True),
+        "_protodoc": attrs.exec_dep(default = "buildrules//tools/docs/protodoc:protodoc_cli", providers = [RunInfo]),
+    },
+)
+
+def _docs_cli_reference_impl(ctx):
+    # `cli_reference` writes the command reference of the program from its `--help`, each help run twice in a directory of its own under
+    # the scratch directory, and no page when a help is refused.
+    page = ctx.actions.declare_output("cli.md")
+    scratch = ctx.actions.declare_output("cli.scratch", dir = True)
+    program = _program(str(ctx.label.raw_target()), ctx.attrs.program)
+    ctx.actions.run(
+        cmd_args(
+            ctx.attrs._cli_reference[RunInfo],
+            "--exe",
+            cmd_args(program, hidden = ctx.attrs.program[RunInfo]),
+            "--name",
+            ctx.attrs.cli_name,
+            "--scratch",
+            scratch.as_output(),
+            "--out",
+            page.as_output(),
+        ),
+        category = "docs_cli_reference",
+    )
+    return [DefaultInfo(default_output = page, other_outputs = [scratch])]
+
+_docs_cli_reference = rule(
+    impl = _docs_cli_reference_impl,
+    attrs = {
+        # The name of the program on the page: the binding of docs.toml's `[api] cli`.
+        "cli_name": attrs.string(),
+        "labels": attrs.list(attrs.string(), default = []),
+        # The program: the target the call binds the tool `cli_name` to.
+        "program": attrs.exec_dep(providers = [RunInfo]),
+        "_cli_reference": attrs.exec_dep(default = "buildrules//tools/docs/cli_reference:cli_reference", providers = [RunInfo]),
+    },
+)
+
 def _docs_group_impl(ctx):
     outputs = []
     for d in ctx.attrs.checks:
@@ -335,25 +402,25 @@ def _docs_dist_impl(ctx):
     checks = []
     for c in ctx.attrs.checks:
         checks.extend(c[DefaultInfo].default_outputs)
-    ctx.actions.run(
-        cmd_args(
-            ctx.attrs._docsite[RunInfo],
-            "render",
-            "--docs",
-            cmd_args(tree, format = "{}/docs.toml"),
-            "--out",
-            dist.as_output(),
-            hidden = checks,
-        ),
-        category = "docs_render",
-    )
+    cmd = cmd_args(ctx.attrs._docsite[RunInfo], "render", "--docs", cmd_args(tree, format = "{}/docs.toml"), "--out", dist.as_output(), hidden = checks)
+
+    # The reference pages the build wrote: the API pages (`protodoc pages`' directory) and the command reference (cli_reference's page).
+    if ctx.attrs.api:
+        cmd.add("--api", ctx.attrs.api[DefaultInfo].default_outputs[0])
+    if ctx.attrs.cli:
+        cmd.add("--cli", ctx.attrs.cli[DefaultInfo].default_outputs[0])
+    ctx.actions.run(cmd, category = "docs_render")
     return [DefaultInfo(default_output = dist)]
 
 _docs_dist = rule(
     impl = _docs_dist_impl,
     attrs = {
+        # The `_docs_api` target: its directory of API pages is render's --api.
+        "api": attrs.option(attrs.dep(), default = None),
         # The checks of the site (the manifest, links, examples and block targets): their reports are hidden inputs of the render.
         "checks": attrs.list(attrs.dep(), default = []),
+        # The `_docs_cli_reference` target: its page is render's --cli.
+        "cli": attrs.option(attrs.dep(), default = None),
         "docs": attrs.source(),
         # The files under the example roots: render copies each a page links to.
         "example_files": attrs.list(attrs.source(), default = []),
@@ -473,6 +540,12 @@ def docs_site(
         examples = [],
         example_roots = [],
         pages = None,
+        protos = [],
+        descriptors = None,
+        require_comments = True,
+        allow_undocumented = None,
+        api_cli_style = "none",
+        cli = None,
         visibility = None):
     """The checks of a repository's documentation (rules/docs/README.md, "docs_site"):
 
@@ -480,6 +553,9 @@ def docs_site(
       <name>_links             `docblocks links`: every link and anchor of the pages
       <name>_examples          `doc_examples_check`: every file under an example root is listed by a doc_examples target that passed
       <name>_blocks_<page>     `docblocks run`: the blocks of one page, one action and one report per page
+      <name>_api               `protodoc pages`: the API pages of `descriptors`, red with undocumented-new and allowlist-stale (with
+                               `protos` alone)
+      <name>_cli_reference     `cli_reference`: the command reference of the tool `cli` (with `cli` alone)
       <name>_check             all of the above
       <name>                   `docsite render`: dist, the site, written only once every check above passed (their reports are hidden
                                inputs of the render)
@@ -495,10 +571,19 @@ def docs_site(
     `interpreters` give the interpreter of `sh`, `python` and `mojo` blocks by language. `examples` are the doc_examples targets
     and `example_roots` the directories (relative to the package) of `[examples] roots`. `pages` are the Markdown files on disk, every
     `.md` file of the package by default.
+
+    `protos` are the .proto files docs.toml's `[api] protos` names (files of the package), inputs of the manifest check, and `descriptors`
+    the target whose one default output is their FileDescriptorSet (a `proto_descriptors` target), which `protodoc pages` writes the API
+    pages from: comments required (`require_comments`, True by default) but on the elements the hand-written file `allow_undocumented`
+    lists, a list that may only shrink; `api_cli_style` is how a method page names its command line (protodoc's `--cli-style`, `none` by
+    default, which writes none). `cli` is the name of a tool of `tools`, docs.toml's `[api] cli`, whose command reference
+    `cli_reference` writes. render puts them under /reference/ (tools/docs/README.md, "docsite"); `[api.excluded]` is held by the manifest
+    check to the methods of `protos` (excluded-unused).
     """
     who = "docs_site " + name
     check_bindings(who, tools.keys(), runners.keys())
     check_interpreters(who, interpreters.keys(), _INTERPRETER_FLAGS.keys())
+    check_api(who, protos, descriptors != None, cli, tools.keys(), allow_undocumented != None, require_comments)
     package = native.package_name()
     prefix = package + "/" if package else ""
     pages = native.glob(["**/*.md"]) if pages == None else pages
@@ -509,7 +594,7 @@ def docs_site(
     binds.update({n: _RUNNER_KIND for n in runners})
     example_files = native.glob([r + "/**" for r in example_roots]) if example_roots else []
 
-    _docs_manifest(name = name + "_manifest", docs = manifest, pages = pages, binds = binds, exec_compatible_with = LINUX_X86_64, **extra)
+    _docs_manifest(name = name + "_manifest", docs = manifest, pages = pages, protos = protos, binds = binds, exec_compatible_with = LINUX_X86_64, **extra)
     _docs_links(
         name = name + "_links",
         docs = manifest,
@@ -536,6 +621,24 @@ def docs_site(
             **extra
         )
         checks.append(":" + target)
+    api = None
+    if descriptors != None:
+        api = ":" + name + "_api"
+        _docs_api(
+            name = name + "_api",
+            descriptors = descriptors,
+            require_comments = require_comments,
+            allow_undocumented = allow_undocumented,
+            cli_style = api_cli_style,
+            exec_compatible_with = LINUX_X86_64,
+            **extra
+        )
+        checks.append(api)
+    cli_reference = None
+    if cli != None:
+        cli_reference = ":" + name + "_cli_reference"
+        _docs_cli_reference(name = name + "_cli_reference", cli_name = cli, program = tools[cli], exec_compatible_with = LINUX_X86_64, **extra)
+        checks.append(cli_reference)
     _docs_group(name = name + "_check", checks = checks, **extra)
     _docs_dist(
         name = name,
@@ -543,6 +646,8 @@ def docs_site(
         pages = pages,
         example_files = example_files,
         checks = checks,
+        api = api,
+        cli = cli_reference,
         exec_compatible_with = LINUX_X86_64,
         **extra
     )

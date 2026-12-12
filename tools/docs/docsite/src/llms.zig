@@ -57,7 +57,8 @@ pub const Input = struct {
     domain: []const u8,
     /// The sections that are not optional, in the order of docs.toml.
     sections: []const Section,
-    /// The reference pages and the skills: render is given neither yet (tools/docs/README.md), so dist.zig passes none.
+    /// The reference pages (the command reference and the API pages, site.zig `withReference`) and the skills: render is given no
+    /// skill yet (tools/docs/README.md), so dist.zig passes none.
     reference: []const Item = &.{},
     skills: []const Item = &.{},
     /// The pages of every optional section, in the order of docs.toml.

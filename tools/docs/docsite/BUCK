@@ -422,7 +422,8 @@ zig_sources_test(
     forbidden = ["tools/docs/docsite/" + f for f in _SRCS if f not in _CHECK and f != "src/cli.zig"],
 )
 
-# The flag grammar and its refusals, the site written, the tree named from --docs, a docs.toml that cannot be read, is not TOML or fails
+# The flag grammar and its refusals, the site written, the tree named from --docs, the reference pages (--api and --cli, given exactly when
+# docs.toml calls for them: api_pages_in_llms_reference_section, reference_links_resolve), a docs.toml that cannot be read, is not TOML or fails
 # its schema (exit 2), a site refused (exit 1), a page or --out that cannot be read or written (exit 2), llms-lint and check-dist on a site
 # written, on one that breaks a rule (exit 1) and on a --dist that cannot be read (exit 2), publish-script's flags and --name, the bundle
 # it writes, a site it refuses (exit 1) and a --dist, a file of it or an --out it cannot use (exit 2), mcp-on's flags,

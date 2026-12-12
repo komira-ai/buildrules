@@ -5,7 +5,7 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
-load(":checks.bzl", "check_bindings", "check_dump", "check_interpreters", "check_page_actions", "check_page_targets", "check_program")
+load(":checks.bzl", "check_api", "check_bindings", "check_dump", "check_interpreters", "check_page_actions", "check_page_targets", "check_program")
 load(":defs.bzl", "docs_page_target", "proto_descriptors")
 
 # Zig 0.15 code (std.Io, ArrayList.empty): built with the pinned zig_next, behind the check that the pin is that release.
@@ -122,6 +122,28 @@ accepts("pages_of_distinct_targets_are_accepted", check_page_targets, ["docs_sit
 
 refuses("pages_of_one_target_are_refused", check_page_targets, ["docs_site docs", {p: docs_page_target("docs", p) for p in ["docs/a-b.md", "docs/a_b.md"]}], [
     "docs_site docs: the pages docs/a-b.md and docs/a_b.md are both the target docs_blocks_docs_a_b; rename one",
+])
+
+# The refusals of a docs_site call's API (checks.bzl): protos and the descriptor set come together, the command reference's program is a
+# bound tool, and an allow file of undocumented elements goes with required comments.
+accepts("api_of_protos_descriptors_and_a_bound_cli_is_accepted", check_api, ["docs_site docs", ["proto/demo.proto"], True, "demo-cli", ["demo-cli"], True, True])
+
+accepts("site_without_api_is_accepted", check_api, ["docs_site docs", [], False, None, [], False, True])
+
+refuses("protos_without_descriptors_are_refused", check_api, ["docs_site docs", ["proto/demo.proto"], False, None, [], False, True], [
+    "docs_site docs: `protos` is given and `descriptors` is not; the API pages are written from the descriptor set of the protos",
+])
+
+refuses("descriptors_without_protos_are_refused", check_api, ["docs_site docs", [], True, None, [], False, True], [
+    "docs_site docs: `descriptors` is given and `protos` is not",
+])
+
+refuses("cli_not_a_bound_tool_is_refused", check_api, ["docs_site docs", [], False, "demo-cli", ["demo-config"], False, True], [
+    "docs_site docs: `cli` is `demo-cli`, which `tools` does not bind",
+])
+
+refuses("allow_file_without_required_comments_is_refused", check_api, ["docs_site docs", ["proto/demo.proto"], True, None, [], True, False], [
+    "docs_site docs: `allow_undocumented` is given and `require_comments` is False",
 ])
 
 # one_page_change_reruns_one_action, the check //ci:completeness.bxl:check holds the action graph of the docs_site fixture to

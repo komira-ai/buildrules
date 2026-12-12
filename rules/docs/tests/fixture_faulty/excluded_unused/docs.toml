@@ -1,0 +1,21 @@
+# The docs.toml of the docs_site fixture excluded_unused (rules/docs/tests/fixture_faulty/BUCK), written by hand with one defect.
+schema = 1
+name = "docs-site-excluded-unused"
+summary = "A docs_site fixture with one defect."
+domain = "docs.example.org"
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/excluded_unused/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/excluded_unused"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/excluded_unused/index.md"]
+
+[api]
+protos = ["rules/docs/tests/fixture_faulty/greeter.proto"]
+
+[api.excluded]
+"Greeter/Gone" = "No method of the protos: the defect of this fixture."

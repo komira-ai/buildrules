@@ -3,12 +3,14 @@
 //! example file a page links to, llms.txt and llms-full.txt, robots.txt and sitemap.xml. Nothing is written until every page is rendered
 //! and checked, so a refused site leaves no page behind.
 //!
-//! 1. Each page (site.zig, in its order) is read from the tree and rendered (render.zig), its links resolved on the site (links.zig).
+//! 1. Each page (site.zig, in its order) is read from the tree, or is a reference page the build wrote (site.zig, `withReference`), and
+//!    is rendered (render.zig), its links resolved on the site (links.zig).
 //!    A page that refuses (a diagram, `link-escape`) or has no H1, the title it is listed by (`page-h1`), refuses the site.
 //! 2. The example files the pages link to are each read, once: one that is not there, is not a file, or is larger than a page may be,
 //!    is exit 2 before anything is written. A page that links to one is rendered again with those of at most `max_view_bytes`, so a
 //!    link to a short one shows it (render.zig, `max_view_lines`).
-//! 3. The navigation is the sections of docs.toml, each page by its title (layout.zig); each page is laid out in its document, and a
+//! 3. The navigation is the sections of docs.toml, then a section Reference of the command reference and the API pages directly under
+//!    `reference/api/` when the site has reference pages, each page by its title (layout.zig); each page is laid out in its document, and a
 //!    document holding what the Content-Security-Policy would block (csp.zig) refuses the site, `csp-inline`.
 //! 4. Written, each under `out`: the page at `/` to `index.html`, the page at `/docs/x/` to `docs/x/index.html` (site.zig, `fileOf`);
 //!    `404.html`, the page of an address the site does not have, with the same navigation and the body and title of
@@ -18,7 +20,8 @@
 //!    (llms.zig); and `robots.txt` and `sitemap.xml` (sitemap.zig), which list the pages by their URL at `domain` of docs.toml.
 //!
 //! llms.txt lists the sections of docs.toml with each page's title, the URL of its raw twin and its note (the section's `note`, else the
-//! first sentence of the page's first paragraph, render.zig); the pages of the optional sections go under one `## Optional`. A home
+//! first sentence of the page's first paragraph, render.zig); every reference page goes under `## Reference`, with no note; the pages
+//! of the optional sections go under one `## Optional`. A home
 //! page no section lists is the first page of the first section that is not optional, or of a section `Docs` before the optional ones
 //! when there is none. llms-full.txt holds each page's twin and the example files it links to that are text.
 //!
@@ -29,6 +32,7 @@ const std = @import("std");
 const assets = @import("assets");
 const csp = @import("csp.zig");
 const layout = @import("layout.zig");
+const links = @import("links.zig");
 const llms = @import("llms.zig");
 const render = @import("render.zig");
 const site = @import("site.zig");
@@ -62,7 +66,7 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
     const sources = try alloc.alloc([]const u8, pages.len);
     var refused = std.ArrayList([]const u8).empty;
     for (pages, rendered, sources) |p, *r, *bytes| {
-        bytes.* = tree.readFileAlloc(alloc, p.path, max_page_bytes) catch |e| return cannotRead(alloc, p.path, e);
+        bytes.* = generatedOf(s, p.path) orelse (tree.readFileAlloc(alloc, p.path, max_page_bytes) catch |e| return cannotRead(alloc, p.path, e));
         r.* = switch (try render.html(alloc, p.path, bytes.*, s.links, &.{})) {
             .page => |ok| ok,
             .refused => |why| {
@@ -97,12 +101,9 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
     }
 
     const hash = assets.hashOf(&assets.files);
-    const nav = try alloc.alloc(layout.NavSection, s.sections.len);
-    for (s.sections, nav) |section, *n| {
-        const items = try alloc.alloc(layout.NavItem, section.pages.len);
-        for (section.pages, items) |i, *item| item.* = .{ .title = rendered[i].title.?, .url = pages[i].url };
-        n.* = .{ .name = section.name, .items = items };
-    }
+    const nav = try alloc.alloc(layout.NavSection, s.sections.len + @intFromBool(s.reference_nav.len > 0));
+    for (s.sections, nav[0..s.sections.len]) |section, *n| n.* = .{ .name = section.name, .items = try navItems(alloc, pages, rendered, section.pages) };
+    if (s.reference_nav.len > 0) nav[s.sections.len] = .{ .name = reference_section, .items = try navItems(alloc, pages, rendered, s.reference_nav) };
     const documents = try alloc.alloc([]u8, pages.len);
     for (pages, rendered, documents) |p, r, *d| {
         d.* = try layout.write(alloc, .{
@@ -160,6 +161,24 @@ pub fn write(alloc: Allocator, s: site.Site, tree: std.fs.Dir, out: std.fs.Dir, 
     return .written;
 }
 
+/// The name of the section of the reference pages, in the navigation and in llms.txt (docs.toml may not name a section so).
+const reference_section = "Reference";
+
+/// The navigation's items of the pages `at` (indices into `pages`), each by its title.
+fn navItems(alloc: Allocator, pages: []const links.Page, rendered: []const render.Page, at: []const usize) Allocator.Error![]layout.NavItem {
+    const items = try alloc.alloc(layout.NavItem, at.len);
+    for (at, items) |i, *item| item.* = .{ .title = rendered[i].title.?, .url = pages[i].url };
+    return items;
+}
+
+/// The bytes of the page `path` when it is no file of the tree (a reference page), or null.
+fn generatedOf(s: site.Site, path: []const u8) ?[]const u8 {
+    for (s.generated) |g| {
+        if (std.mem.eql(u8, g.path, path)) return g.bytes;
+    }
+    return null;
+}
+
 /// The example files of the site, in the order of their paths, and the bytes of each.
 const Examples = struct { paths: []const []const u8, bytes: []const []const u8 };
 
@@ -189,7 +208,10 @@ fn llmsInput(alloc: Allocator, s: site.Site, rendered: []const render.Page, twin
             try sections.append(alloc, .{ .name = "Docs", .items = try alloc.dupe(llms.Item, &.{home}) });
         }
     }
-    return .{ .name = s.name, .summary = s.summary, .domain = s.domain, .sections = sections.items, .optional = optional.items };
+    // The reference pages, each with no note: the first sentence of a generated page is its header line, not a summary of it.
+    var reference = std.ArrayList(llms.Item).empty;
+    for (s.reference) |i| try reference.append(alloc, try itemOf(alloc, s, rendered, twins, examples, i, ""));
+    return .{ .name = s.name, .summary = s.summary, .domain = s.domain, .sections = sections.items, .reference = reference.items, .optional = optional.items };
 }
 
 /// The line and the part of llms-full.txt of the page `i` of `s`, its note `note` when its section has one.

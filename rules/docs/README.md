@@ -9,7 +9,7 @@ has these rules:
 | `doc_examples` | lists example files (`srcs`) and runs a test program (`run`) over them as a build action. Its output, the marker `<name>.sha256`, holds the sha256 of the srcs and exists only if the run passed. |
 | `doc_examples_check` | fails the build with `example-untested` for each file under a root of `[examples]` in a `docs.toml` that no `doc_examples` target lists. |
 | `docs_check` | runs the docblocks a repository pins from a release, on a linux x86_64 execution platform, and writes its report. |
-| `docs_site` | a macro: the checks of a repository's documentation, one target each, from its `docs.toml`, its pages, its example targets and the programs it binds. |
+| `docs_site` | a macro: the checks of a repository's documentation, one target each, from its `docs.toml`, its pages, its example targets and the programs it binds; the reference pages of its API and its command line; and the site. |
 | `proto_descriptors` | runs a repository's descriptor dump binary with an empty environment in an empty directory; its output is the `descriptors.binpb` the dump wrote, byte for byte. |
 
 The code blocks of this page are not run yet; they are marked `text`.
@@ -204,6 +204,10 @@ docs_site(
     interpreters = {"sh": "buildrules//rules/pins:busybox"},
     examples = [":greet"],
     example_roots = ["examples"],
+    protos = ["proto/demo.proto"],
+    descriptors = ":descriptors",
+    allow_undocumented = "api_undocumented.txt",
+    cli = "demo-cli",
 )
 ```
 
@@ -215,6 +219,8 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 | `:docs_links` | `docblocks links`: every link and anchor of the pages | `link-dead`, `anchor-dead`, `link-escape`, `link-http` |
 | `:docs_examples` | `doc_examples_check` over the files under `example_roots` and the targets of `examples` | `example-untested`, or a run of an example that failed |
 | `:docs_blocks_<page>` | `docblocks run` over one page: one action and one report per page | a block that failed (`output differs`, `exit 1, expected 0`, ...) and the `fence-*` and `hidden-*` codes |
+| `:docs_api` (with `descriptors`) | `protodoc pages --require-comments [--allow-undocumented FILE]` on the descriptor set: the API pages, a directory | `undocumented-new` (an element with no comment that the allow file does not list), `allowlist-stale` (a name the allow file lists that has a comment now or names nothing), and the other refusals of `protodoc pages` |
+| `:docs_cli_reference` (with `cli`) | `cli_reference` on the program of the tool `cli`: the command reference page | a code of `cli_reference` (`help-exit`, `help-differs`, `help-path`, ...) |
 | `:docs_check` | all of the above | what any of them is red with |
 | `:docs` | `docsite render`: the site, `dist`, written only once every check above passed | what any check is red with, or a refusal of `render` |
 | `:docs_check_dist` | `docsite check-dist` on `dist` | a code of `check-dist` |
@@ -227,7 +233,9 @@ to one name are refused when the BUCK file is loaded. Each target writes its rep
 the check passed on exactly the same inputs. The action of a page takes `docs.toml`, that page and the programs bound, and no other page, so
 an edit of one page runs one block action again (and the manifest and links checks, which read every page).
 
-`:docs` is the site (tools/docs/README.md, "docsite"): each page as HTML and its raw twin, `llms.txt` and `llms-full.txt`, `sitemap.xml`
+`:docs` is the site (tools/docs/README.md, "docsite"): each page as HTML and its raw twin, the reference pages (the API pages of
+`:docs_api` under `/reference/api/` and the command reference of `:docs_cli_reference` at `/reference/cli/`, each with its raw twin and
+listed under `## Reference` of `llms.txt`), `llms.txt` and `llms-full.txt`, `sitemap.xml`
 and `robots.txt`, `404.html`, the style sheets under their hash and the example files the pages link to, written by `docsite render` into
 the directory `dist` in `buck-out`, never into the tree. The report of each check is a hidden input of the render: a check writes its
 report only when it found nothing, so the render does not run while one is red, there is no `dist`, and a cached `dist` means every check
@@ -254,15 +262,36 @@ a wildcard build of a package whose site declares no server is red: build the ta
 - `examples`: the `doc_examples` targets, and `example_roots` the directories of `[examples] roots`, relative to the package.
 - `pages`: the Markdown files on disk, every `.md` file of the package by default (a glob does not go into a package below). A package
   that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`.
+- `protos`: the `.proto` files `[api] protos` of docs.toml names, files of the package. They are inputs of `:docs_manifest`, which reads
+  them at their repository paths: `api-proto-missing` for one that is not there, and `excluded-unused` for an `[api.excluded]` key
+  (`"<Service>/<Method>" = reason`) that names no method they declare.
+- `descriptors`: the FileDescriptorSet of the protos, the one default output of a target (a `proto_descriptors` target, below). Given
+  exactly when `protos` is; `:docs_api` writes the API pages from it, and render puts them under `/reference/api/<path>/`: the page of a
+  method at `/reference/api/<Service>/<Method>/`, of a service at `/reference/api/<Service>/`, of a package at `/reference/api/<package>/`.
+- `require_comments` (True by default) and `allow_undocumented`: `protodoc pages --require-comments` refuses each element a page shows
+  with no comment, `undocumented-new`, unless its full name is a line of the `allow_undocumented` file (a file of the package, written by
+  hand; `#` lines and blank lines are skipped); a name the file lists that has a comment now, or names nothing, is `allowlist-stale`. So
+  the file may only shrink: a new element comes with its comment, and an element given its comment leaves the file in the same change.
+  `allow_undocumented` with `require_comments = False` is refused when the BUCK file is loaded.
+- `api_cli_style`: how a method page names its command line, protodoc's `--cli-style`: `none` (the default) writes no command line,
+  `hk` writes `hk <service> <method>` and `call` writes `js call <package>.<Service>/<Method>`.
+- `cli`: the name of a tool of `tools`, the binding `[api] cli` of docs.toml names (`docblocks manifest` holds that it is a
+  `[[binding]]`); `:docs_cli_reference` runs `cli_reference` on its program, and render puts the page at `/reference/cli/`. A `cli` that
+  is no name of `tools` is refused when the BUCK file is loaded.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
+
+render is given the API pages exactly when docs.toml names `[api] protos`, and the command reference exactly when it names `[api] cli`
+(`docsite render` exits 2 when they disagree), so a docs.toml and a call that do not match fail the site. The navigation's Reference
+section lists the command reference and the pages directly under `/reference/api/` (the services and packages, whose pages link to the
+methods), and `## Reference` of `llms.txt` every reference page, after the sections of docs.toml.
 
 Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector
 (rules/affected/README.md, "The mapping") reads it: a pull request that changes a page builds that page's block check, `:docs_manifest`,
 `:docs_links`, `:docs_check`, and `:docs`, `:docs_check_dist` and `:docs_publish`, which read every page, so a block that fails turns the
 check red, and a change no check of the site reads builds none of them.
 
-`tests/fixture/docs.toml` is the `docs.toml` side of such a call: its `[[binding]]`s, the `runner = { sql = "fixture-sql" }` of a section and its
-`[examples] roots`, each path relative to the repository.
+`tests/fixture/docs.toml` is the `docs.toml` side of such a call: its `[[binding]]`s, the `runner = { sql = "fixture-sql" }` of a section, its
+`[examples] roots` and its `[api]` (`protos` and `cli`), each path relative to the repository.
 
 `manifest` holds the bindings both ways: a `[[binding]]` the call does not bind is `binding-missing`, a name the call binds that no
 `[[binding]]` declares is `binding-unused`, and a binding of another kind than the call gives it is `binding-missing` too.
@@ -290,7 +319,10 @@ in tools/docs/docblocks (`examples_unit`, `docblocks_driver`).
 
 `tests/fixture` is a repository's documentation written by hand: a `docs.toml`, two pages (one of shown blocks, one of blocks that run,
 one of them calling the bound tool `example-check`, and an sql block run by the bound runner `fixture-sql`, docblocks' fixture runner),
-an example and its `doc_examples` target. `//rules/docs/tests/fixture:docs_check`
+an example and its `doc_examples` target, and an API: `proto/greeter.proto`, the descriptor set of it (`:descriptors`, a
+`proto_descriptors` target whose dump is `tests/greeter.zig`, which writes the set in code and whose `--help` is the command reference
+of the bound tool `greeter`), and `api_undocumented.txt`, the allow file, which lists the one method with no comment, `Wave`.
+`//rules/docs/tests/fixture:docs_check`
 builds green (built by `//ci:all`). `tests/fixture_faulty` holds the same with one defect each; each red target is left out of `//ci:all`
 and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires its code in the failure, and requires its control in
 `tests/fixture` to build (ci/negative.bzl, `FAULTY`):
@@ -305,16 +337,26 @@ and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires i
 | `missing_binding_manifest` | a `[[binding]]` the call does not bind | `binding-missing` | `docs_manifest` |
 | `failing_block` (row failing_block_means_no_dist) | the site of `failing_block`: its block check is red, so render does not run | `output differs` | `docs` |
 | `dead_link` (row failing_link_means_no_dist) | the site of `dead_link`: its links check is red, so render does not run | `link-dead` | `docs` |
+| `undocumented_new_api` | comments are required and no allow file lists `Wave`, which has none | `undocumented-new` | `docs_api` |
+| `undocumented_new` | the site of `undocumented_new`: its API pages are not written, so render does not run | `undocumented-new` | `docs` |
+| `allowlist_stale_api` | the allow file lists `Hello`, which has a comment | `allowlist-stale` | `docs_api` |
+| `excluded_unused_manifest` | `[api.excluded]` names `Greeter/Gone`, which `greeter.proto` does not declare | `excluded-unused` | `docs_manifest` |
 
 `tests/fixture`'s own `:docs_mcp` is red with `mcp-off` (the FAULTY row docs_mcp_with_mcp_false_fails_mcp_off): its `docs.toml` declares no
 `[api.mcp]`. It is left out of `//ci:all` and held the same way, its control the fixture's site, `:docs`; the case of a `docs.toml` that
 declares one is held by docsite's unit tests (`mcp_on_with_api_mcp_exits_0`).
 
-`//rules/docs/tests:docs_site_output` (`tests/site_test.zig`) reads back what the green fixture's targets wrote:
-`docs_green_makes_dist` (`dist` holds each page and its raw twin, `llms.txt` and `llms-full.txt`, `sitemap.xml` and `robots.txt`,
-`404.html`, the two style sheets under their hash and the example file a page links to, and no other file; the sitemap and robots.txt
-byte for byte), `dist_passes_check_dist` (the marker `:docs_check_dist` writes only when check-dist passed on that `dist` is there) and
-`publish_bundle_of_the_checked_dist` (the bundle holds `dist` byte for byte, a manifest line for each file and `publish_docs.sh`).
+`//rules/docs/tests:docs_site_output` (`tests/site_test.zig`) reads back what the green fixture's targets wrote: `docs_green_makes_dist`
+(`dist` holds each page and its raw twin, the reference pages and theirs, `llms.txt` and `llms-full.txt`, `sitemap.xml` and `robots.txt`,
+`404.html`, the two style sheets under their hash and the example file a page links to, and no other file; the sitemap and robots.txt byte
+for byte), `reference_pages_of_the_descriptor_set` (`llms.txt` ends with `## Reference` of the command reference and the API pages; a method
+page is protodoc's, with the comment of the proto and the fields of its request and response; the service page links to its package and its
+methods; `Wave`, which the allow file lets through, shows no comment; the command reference is the program's help; the navigation lists the
+reference; the green fixture's allow file lists exactly its one element with no comment, so `:docs_api` builds, as protodoc's
+`allowlist_shrinks_ok` holds in its unit tests), `dist_passes_check_dist` (the marker `:docs_check_dist` writes only when check-dist passed
+on that `dist` is there: every link and anchor of the reference pages protodoc and cli_reference wrote resolves, as docsite's
+`reference_links_resolve` holds on hand-written pages) and `publish_bundle_of_the_checked_dist` (the bundle holds `dist` byte for byte, a
+manifest line for each file and `publish_docs.sh`).
 
 `one_page_change_reruns_one_action` (ci/docs_site.bzl, run by the same check) reads the action graph of `tests/fixture`: each block action
 takes exactly one page, and each page is taken by its own block action and by no other. An action runs again exactly when one of its inputs
@@ -322,8 +364,10 @@ changes, so an edit of one page runs one block action again. `check_page_actions
 this directory (`BUCK`): `page_in_its_own_action_only_is_accepted`, `action_taking_two_pages_is_refused`, `page_in_no_action_is_refused`,
 `page_in_another_action_is_refused` and `action_taking_no_page_is_refused`; and `check_program`, the refusal of a tool or runner that is not
 one program, has `program_with_one_output_is_accepted`, `program_with_no_output_is_refused` and `program_with_two_outputs_is_refused`.
-The refusals of a call when its BUCK file is loaded are `check_bindings`, `check_interpreters` and `check_page_targets` (checks.bzl), held
-the same way: `tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`,
+The refusals of a call when its BUCK file is loaded are `check_bindings`, `check_interpreters`, `check_page_targets` and `check_api`
+(checks.bzl), held the same way: `api_of_protos_descriptors_and_a_bound_cli_is_accepted`, `site_without_api_is_accepted`,
+`protos_without_descriptors_are_refused`, `descriptors_without_protos_are_refused`, `cli_not_a_bound_tool_is_refused`,
+`allow_file_without_required_comments_is_refused`, `tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`,
 `interpreters_of_their_languages_are_accepted`, `interpreter_of_another_language_is_refused`, `pages_of_distinct_targets_are_accepted` and `pages_of_one_target_are_refused` (`docs/a-b.md` and `docs/a_b.md`, both
 `docs_blocks_docs_a_b`).
 

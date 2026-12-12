@@ -1,7 +1,8 @@
-# The docs_site fixtures with one defect each (rules/docs/README.md, "docs_site"), all written by hand: each directory is a docs.toml and its
-# pages, and each check that holds the defect is red with its code, and so is the site written behind the checks (`:<name>`). They are
-# left out of //ci:all (ci/all.bzl), and `buck2 bxl //ci:completeness.bxl:check` builds each red one, requires its code in the failure,
-# and requires its control in the green fixture (rules/docs/tests/fixture) to build (ci/negative.bzl, FAULTY).
+# The docs_site fixtures with one defect each (rules/docs/README.md, "docs_site"), all written by hand: each directory is a docs.toml and
+# its pages (and an allow file for two of the three with an API, whose proto is greeter.proto), and each check that holds the defect is red
+# with its code, and so is the site written behind the checks (`:<name>`). They are left out of //ci:all (ci/all.bzl), and `buck2 bxl
+# //ci:completeness.bxl:check` builds each red one, requires its code in the failure, and requires its control in the green fixture
+# (rules/docs/tests/fixture) to build (ci/negative.bzl, FAULTY).
 load("@buildrules//rules/docs:defs.bzl", "docs_site")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
@@ -55,6 +56,41 @@ docs_site(
     name = "missing_binding",
     manifest = "missing_binding/docs.toml",
     pages = glob(["missing_binding/**/*.md"]),
+)
+
+# The sites with an API: greeter.proto (a copy of the green fixture's, written by hand) and the descriptor set of the green fixture, whose
+# method Wave has no comment.
+_DESCRIPTORS = "//rules/docs/tests/fixture:descriptors"
+
+# undocumented_new: comments are required and no allow file lists Wave. :undocumented_new_api is red with `undocumented-new`, and so is
+# :undocumented_new, the site, which takes the API pages the check did not write.
+docs_site(
+    name = "undocumented_new",
+    manifest = "undocumented_new/docs.toml",
+    pages = glob(["undocumented_new/**/*.md"]),
+    protos = ["greeter.proto"],
+    descriptors = _DESCRIPTORS,
+)
+
+# allowlist_stale: the allow file lists Wave and Hello, and Hello has a comment. :allowlist_stale_api is red with `allowlist-stale`.
+docs_site(
+    name = "allowlist_stale",
+    manifest = "allowlist_stale/docs.toml",
+    pages = glob(["allowlist_stale/**/*.md"]),
+    protos = ["greeter.proto"],
+    descriptors = _DESCRIPTORS,
+    allow_undocumented = "allowlist_stale/api_undocumented.txt",
+)
+
+# excluded_unused: `[api.excluded]` names Greeter/Gone, which greeter.proto does not declare. :excluded_unused_manifest is red with
+# `excluded-unused`.
+docs_site(
+    name = "excluded_unused",
+    manifest = "excluded_unused/docs.toml",
+    pages = glob(["excluded_unused/**/*.md"]),
+    protos = ["greeter.proto"],
+    descriptors = _DESCRIPTORS,
+    allow_undocumented = "excluded_unused/api_undocumented.txt",
 )
 
 scrub_files()

@@ -12,7 +12,8 @@ hello
 
 ## A bound tool
 
-The build binds `example-check`, the test program of the examples, and no other program is on the PATH.
+The build binds `example-check`, the test program of the examples, and `greeter`, the program of the fixture's API; no other program
+is on the PATH.
 
 ```sh
 echo 'name = "docs"' > greet.conf

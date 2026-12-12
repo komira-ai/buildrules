@@ -1,0 +1,3 @@
+# The elements of this site's API with no comment yet: Hello has its comment, so its line is the defect (allowlist-stale).
+fixture.v1.Greeter.Hello
+fixture.v1.Greeter.Wave

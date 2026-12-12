@@ -573,14 +573,21 @@ FAULTY = [
     # (a block that fails: `output differs`). The control of each is the same check of the green fixture. The site written behind the checks
     # (`:<name>`, `docsite render`) does not exist while one is red: the rows failing_block_means_no_dist and failing_link_means_no_dist, the control
     # the green fixture's site. docs_mcp_with_mcp_false_fails_mcp_off: the gate of the MCP server of the green fixture, whose docs.toml
-    # declares none, is red with mcp-off; the control is the fixture's site.
+    # declares none, is red with mcp-off; the control is the fixture's site. The API: a method with no comment that no allow file lists is
+    # red with `undocumented-new` (:undocumented_new_api, and the site behind it, :undocumented_new), an allow file that lists a method with a
+    # comment with `allowlist-stale` (:allowlist_stale_api), the control of both the green fixture's API pages (:docs_api, whose allow file
+    # lists exactly its method with none), and an `[api.excluded]` key no proto declares with `excluded-unused` (:excluded_unused_manifest).
     ("//rules/docs/tests/fixture:docs_mcp", "//rules/docs/tests/fixture:docs", "docsite: mcp-off: rules/docs/tests/fixture/docs.toml has no `[api.mcp]`"),
+    ("//rules/docs/tests/fixture_faulty:allowlist_stale_api", "//rules/docs/tests/fixture:docs_api", "protodoc: allowlist-stale: fixture.v1.Greeter.Hello: listed in rules/docs/tests/fixture_faulty/allowlist_stale/api_undocumented.txt but is not shown without a comment"),
     ("//rules/docs/tests/fixture_faulty:dead_link", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
     ("//rules/docs/tests/fixture_faulty:dead_link_links", "//rules/docs/tests/fixture:docs_links", "rules/docs/tests/fixture_faulty/dead_link/index.md:3:link-dead: "),
+    ("//rules/docs/tests/fixture_faulty:excluded_unused_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/excluded_unused/docs.toml:21:excluded-unused: `api.excluded` names `Greeter/Gone`"),
     ("//rules/docs/tests/fixture_faulty:failing_block", "//rules/docs/tests/fixture:docs", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:failing_block_blocks_failing_block_index", "//rules/docs/tests/fixture:docs_blocks_docs_guide", "rules/docs/tests/fixture_faulty/failing_block/index.md:5: output differs"),
     ("//rules/docs/tests/fixture_faulty:missing_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/missing_binding/docs.toml:17:binding-missing: the binding `greet` is not given to docblocks"),
     ("//rules/docs/tests/fixture_faulty:unbound_runner_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unbound_runner/docs.toml:15:runner-unbound: the runner of `sql` is `fixture-sq`"),
+    ("//rules/docs/tests/fixture_faulty:undocumented_new", "//rules/docs/tests/fixture:docs", "protodoc: undocumented-new: fixture.v1.Greeter.Wave: no comment in the proto"),
+    ("//rules/docs/tests/fixture_faulty:undocumented_new_api", "//rules/docs/tests/fixture:docs_api", "protodoc: undocumented-new: fixture.v1.Greeter.Wave: no comment in the proto"),
     ("//rules/docs/tests/fixture_faulty:unlisted_page_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unlisted_page/extra.md:1:page-unlisted: "),
     ("//rules/docs/tests/fixture_faulty:unused_binding_manifest", "//rules/docs/tests/fixture:docs_manifest", "rules/docs/tests/fixture_faulty/unused_binding/docs.toml:1:binding-unused: `--bind greet=command` names no [[binding]]"),
     # A commit stamp is an input of the build script's run (cargo_package's stamp_env and stamp_rustc_env, examples/crates/crates/stamped/BUCK): the same

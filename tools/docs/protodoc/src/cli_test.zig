@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! cli.zig: the verbs, each refusal of the flag grammar, the files read and written and the exit status of each outcome, two runs that
-//! write the same bytes, `--require-comments` and its allow file, `catalog` and its flags, and every allocation failing. Each test works in a directory of its
+//! write the same bytes, `--require-comments` and its allow file (undocumented_new_method_fails, allowlist_entry_with_comment_fails,
+//! allowlist_shrinks_ok), `catalog` and its flags, and every allocation failing. Each test works in a directory of its
 //! own (std.testing.tmpDir) and writes its descriptor set there from code (converge_test.zig).
 
 const std = @import("std");
@@ -232,8 +233,8 @@ test "cli: --require-comments refuses each element shown with no comment, unless
     var s = try Scratch.init();
     defer s.deinit();
     const d = "--descriptors=set.binpb";
-    const p = "protodoc: hostkeeper.operator.v1.";
-    const missing = " no comment in the proto (--require-comments)\n";
+    const p = "protodoc: undocumented-new: hostkeeper.operator.v1.";
+    const missing = " no comment in the proto, and not listed by --allow-undocumented (--require-comments)\n";
     try s.expect(&.{ "pages", d, "--out", "out", "--require-comments" }, 1, p ++ "CONVERGENCE_STATE_UNSPECIFIED:" ++ missing ++
         p ++ "ConvergeRequest.service:" ++ missing ++
         p ++ "ConvergeRequest:" ++ missing ++
@@ -253,9 +254,73 @@ test "cli: --require-comments refuses each element shown with no comment, unless
     try s.expect(&.{ "pages", d, "--out", "out", "--require-comments", "--allow-undocumented", "allow.txt" }, 0, "protodoc: wrote 3 pages\n");
     // A listed name that has a comment, or that names nothing, is refused: the list only shrinks.
     try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = all ++ "hostkeeper.operator.v1.ConvergeRequest.host_group\nacme.Gone\n" });
-    try s.expect(&.{ "check", d, "--require-comments", "--allow-undocumented", "allow.txt" }, 1, "protodoc: acme.Gone: listed in allow.txt but names nothing in the descriptor set\n" ++
-        p ++ "ConvergeRequest.host_group: listed in allow.txt but is not shown without a comment: take it off the list\n");
+    try s.expect(&.{ "check", d, "--require-comments", "--allow-undocumented", "allow.txt" }, 1, "protodoc: allowlist-stale: acme.Gone: listed in allow.txt but names nothing in the descriptor set\n" ++
+        "protodoc: allowlist-stale: hostkeeper.operator.v1.ConvergeRequest.host_group: listed in allow.txt but is not shown without a comment: take it off the list\n");
     try s.expect(&.{ "check", d, "--require-comments", "--allow-undocumented", "gone.txt" }, 2, "protodoc: cannot read gone.txt: FileNotFound\n");
+}
+
+/// A set of one service, `acme.v1.Greeter`, with the methods Hello and Wave and their two messages: every element has a comment but
+/// Wave, which has one only when `wave_documented`.
+fn greeterSet(a: Allocator, wave_documented: bool) ![]u8 {
+    return R.file(a, "greeter.proto", "acme.v1", &.{
+        try R.message(a, "Req", &.{try R.field(a, "name", 1, S.optional_label, S.string_type, "", &.{})}),
+        try R.message(a, "Reply", &.{try R.field(a, "text", 1, S.optional_label, S.string_type, "", &.{})}),
+        try R.service(a, "Greeter", &.{
+            try R.rpc(a, "Hello", ".acme.v1.Req", ".acme.v1.Reply", &.{}),
+            try R.rpc(a, "Wave", ".acme.v1.Req", ".acme.v1.Reply", &.{}),
+        }),
+        try E.msg(a, 9, &.{
+            try R.doc(a, &.{ 4, 0 }, " A request.\n"),
+            try R.doc(a, &.{ 4, 0, 2, 0 }, " Who.\n"),
+            try R.doc(a, &.{ 4, 1 }, " A reply.\n"),
+            try R.doc(a, &.{ 4, 1, 2, 0 }, " What.\n"),
+            try R.doc(a, &.{ 6, 0 }, " Greets.\n"),
+            try R.doc(a, &.{ 6, 0, 2, 0 }, " Says hello.\n"),
+            if (wave_documented) try R.doc(a, &.{ 6, 0, 2, 1 }, " Waves.\n") else "",
+        }),
+    });
+}
+
+const wave_missing = "protodoc: undocumented-new: acme.v1.Greeter.Wave: no comment in the proto, and not listed by --allow-undocumented " ++
+    "(--require-comments)\n";
+
+test "undocumented_new_method_fails" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    try s.tmp.dir.writeFile(.{ .sub_path = "greeter.binpb", .data = try greeterSet(s.arena.allocator(), false) });
+    // A method added with no comment is refused, with no allow file and with one that does not list it; nothing is written.
+    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out", "--require-comments" }, 1, wave_missing);
+    try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = "# Nothing is left undocumented.\n" });
+    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out", "--require-comments", "--allow-undocumented=allow.txt" }, 1, wave_missing);
+    try t.expectError(error.FileNotFound, s.tmp.dir.access("out", .{}));
+    // Without --require-comments the same set is written, the method shown with no comment.
+    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out" }, 0, "protodoc: wrote 4 pages\n");
+}
+
+test "allowlist_entry_with_comment_fails" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    try s.tmp.dir.writeFile(.{ .sub_path = "greeter.binpb", .data = try greeterSet(s.arena.allocator(), true) });
+    // Wave has its comment now, and the allow file still lists it: the list must shrink with it.
+    try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = "acme.v1.Greeter.Wave\n" });
+    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out", "--require-comments", "--allow-undocumented=allow.txt" }, 1, "protodoc: allowlist-stale: " ++
+        "acme.v1.Greeter.Wave: listed in allow.txt but is not shown without a comment: take it off the list\n");
+    try t.expectError(error.FileNotFound, s.tmp.dir.access("out", .{}));
+}
+
+test "allowlist_shrinks_ok" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const a = s.arena.allocator();
+    // Wave has no comment and the allow file lists it: nothing is refused.
+    try s.tmp.dir.writeFile(.{ .sub_path = "greeter.binpb", .data = try greeterSet(a, false) });
+    try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = "acme.v1.Greeter.Wave\n" });
+    try s.expect(&.{ "check", "--descriptors=greeter.binpb", "--require-comments", "--allow-undocumented=allow.txt" }, 0, "protodoc: 4 pages, nothing refused\n");
+    // Wave gets its comment and its line leaves the file: the shorter list passes, and the pages are written.
+    try s.tmp.dir.writeFile(.{ .sub_path = "greeter.binpb", .data = try greeterSet(a, true) });
+    try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = "# Nothing is left undocumented.\n" });
+    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out", "--require-comments", "--allow-undocumented=allow.txt" }, 0, "protodoc: wrote 4 pages\n");
+    try s.tmp.dir.access("out/Greeter/Wave.md", .{});
 }
 
 test "cli: an output directory, a page directory or a page that cannot be written is exit 2" {
