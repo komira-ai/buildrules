@@ -23,9 +23,9 @@ const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\ndomain = \"doc
 
 /// A tree under `root` of `dir`: docs.toml (the page docs/a.md, `# A`), and beside it a docs.toml for each way a site fails: bad.toml (a
 /// diagram with a box off the grid), twice.toml (two pages at one URL), escape.toml (a link out of the tree), missing.toml (a page that
-/// is not there), broken.toml (not TOML) and schema.toml (no home); mcp.toml, docs.toml with `[api.mcp]`; and skill.toml, docs.toml with
+/// is not there), broken.toml (not TOML) and schema.toml (no home); mcp.toml, docs.toml with `[api.mcp]`; skill.toml, docs.toml with
 /// the `[skill]` demo, whose bundle, as `skillbundle assemble` writes one, is under bundle/ (render copies the tarball's bytes and reads
-/// nothing in them).
+/// nothing in them); and skill-bad.toml, bad.toml with the same `[skill]`.
 fn tree(dir: std.fs.Dir, root: []const u8) !void {
     try dir.makePath(root);
     var r = try dir.openDir(root, .{});
@@ -43,6 +43,7 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
         .{ "schema.toml", head ++ section ++ "pages = [\"docs/a.md\"]\n" },
         .{ "mcp.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n[api.mcp]\nserver_name = \"demo\"\n" },
         .{ "skill.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" ++ skill_table },
+        .{ "skill-bad.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\", \"docs/bad.md\"]\n" ++ skill_table },
         .{ "bundle/demo/SKILL.md", skill_md },
         .{ "bundle/demo/examples/x.toml", "x = 1\n" },
         .{ "bundle/demo.tar.gz", "the tarball's bytes\n" },
@@ -364,6 +365,9 @@ test "render: a docs.toml that cannot be read, is not TOML or fails its schema i
 
 test "render: a site refused is exit 1, one line per refusal, nothing written" {
     try expectNoSite(&.{ "render", "--docs", "bad.toml", "--out", "out" }, 1, "docsite: diagram: docs/bad.md: node c is in column 3, not 0 to 2\n");
+    // With its skill's bundle given and opened, the same refusal and nothing written.
+    try expectNoSite(&.{ "render", "--docs", "skill-bad.toml", "--out", "out", "--skill", "bundle" }, 1,
+        "docsite: diagram: docs/bad.md: node c is in column 3, not 0 to 2\n");
     try expectNoSite(&.{ "render", "--docs", "twice.toml", "--out", "out" }, 1, "docsite: page-url-twice: docs/x.md and docs/x/index.md are both at /docs/x/\n");
     try expectNoSite(&.{ "render", "--docs", "escape.toml", "--out", "out" }, 1, "docsite: link-escape: docs/out.md:3: `../../x.md` climbs above the tree of docs.toml\n");
 }
@@ -371,6 +375,8 @@ test "render: a site refused is exit 1, one line per refusal, nothing written" {
 test "render: a page that cannot be read, an --out that cannot be made or written, is exit 2" {
     try expectNoSite(&.{ "render", "--docs", "missing.toml", "--out", "out" }, 2, "docsite: cannot read docs/none.md: FileNotFound\n");
     try expectNoSite(&.{ "render", "--docs", "docs.toml", "--out", "docs/a.md" }, 2, "docsite: cannot write docs/a.md: NotDir\n");
+    // With a skill's bundle given and opened, the same.
+    try expectNoSite(&.{ "render", "--docs", "skill.toml", "--out", "docs/a.md", "--skill", "bundle" }, 2, "docsite: cannot write docs/a.md: NotDir\n");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var tmp = t.tmpDir(.{});
@@ -425,6 +431,8 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         &.{ "docsite", "render", "--docs", "docs.toml", "--out", "out", "--skill", "bundle" },
         &.{ "docsite", "render", "--docs", "skill.toml", "--out", "out", "--skill", "none" },
         &.{ "docsite", "render", "--docs", "skill.toml", "--out", "out", "--skill=" },
+        &.{ "docsite", "render", "--docs", "skill-bad.toml", "--out", "out", "--skill", "bundle" },
+        &.{ "docsite", "render", "--docs", "skill.toml", "--out", "docs/a.md", "--skill", "bundle" },
         &.{ "docsite", "render", "--docs", "bad.toml", "--out", "out" },
         &.{ "docsite", "render", "--docs", "twice.toml", "--out", "out" },
         &.{ "docsite", "render", "--docs", "missing.toml", "--out", "out" },

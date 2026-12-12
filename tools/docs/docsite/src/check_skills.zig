@@ -116,8 +116,9 @@ fn reach(o: *out.Out, name: []const u8, t: tarball.Tree) Allocator.Error!void {
     const reached = try a.alloc(bool, t.files.len);
     @memset(reached, false);
     reached[start] = true;
-    var queue: std.ArrayList([]const u8) = .empty;
-    try queue.append(a, skill_md);
+    // Each file is queued at most once (when it is first reached), so the queue never holds more than the tree has files.
+    var queue = try std.ArrayList([]const u8).initCapacity(a, t.files.len);
+    queue.appendAssumeCapacity(skill_md);
     while (queue.pop()) |from| {
         const bytes = t.files[std.sort.binarySearch(tarball.TreeFile, t.files, from, cmpFile).?].bytes;
         for (try skill_links.find(a, bytes, 1)) |l| {
@@ -125,7 +126,7 @@ fn reach(o: *out.Out, name: []const u8, t: tarball.Tree) Allocator.Error!void {
             const i = std.sort.binarySearch(tarball.TreeFile, t.files, to, cmpFile) orelse continue;
             if (reached[i]) continue;
             reached[i] = true;
-            if (std.mem.endsWith(u8, to, ".md")) try queue.append(a, to);
+            if (std.mem.endsWith(u8, to, ".md")) queue.appendAssumeCapacity(to);
         }
     }
     for (t.files, reached) |f, r| {
@@ -172,9 +173,10 @@ fn resolve(a: Allocator, from: []const u8, dest: []const u8) Allocator.Error!?[]
     const end = std.mem.indexOfAny(u8, dest, "#?") orelse dest.len;
     const path = try decode(a, dest[0..end]) orelse return null;
     if (path.len == 0 or path[0] == '/') return null;
-    var parts: std.ArrayList([]const u8) = .empty;
+    // At most every segment of `from` and of the path.
+    var parts = try std.ArrayList([]const u8).initCapacity(a, std.mem.count(u8, from, "/") + std.mem.count(u8, path, "/") + 2);
     var up = std.mem.splitScalar(u8, from, '/');
-    while (up.next()) |p| try parts.append(a, p);
+    while (up.next()) |p| parts.appendAssumeCapacity(p);
     _ = parts.pop();
     var it = std.mem.splitScalar(u8, path, '/');
     while (it.next()) |p| {
@@ -183,7 +185,7 @@ fn resolve(a: Allocator, from: []const u8, dest: []const u8) Allocator.Error!?[]
             _ = parts.pop() orelse return null;
             continue;
         }
-        try parts.append(a, p);
+        parts.appendAssumeCapacity(p);
     }
     return try std.mem.join(a, "/", parts.items);
 }
