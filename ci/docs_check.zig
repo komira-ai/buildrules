@@ -1,6 +1,7 @@
-//! docs.toml (the documents of the repository) and the code blocks of engine/README.md, held to the tree. A pure function of the texts and of
-//! the files of engine/, so each rule is tested against an edited text as well as against the real files (the zig_test's `data`: docs.toml,
-//! and //engine:tree, the files of every engine package, under BUILDRULES_TEST_WORK).
+//! docs.toml (the documents of engine/; README.md and docs/ are docs/docs.toml's, held by //:docs) and the code blocks of
+//! engine/README.md, held to the tree. A pure function of the texts and of the files of engine/, so each rule is tested against an edited
+//! text as well as against the real files (the zig_test's `data`: docs.toml, and //engine:tree, the files of every engine package, under
+//! BUILDRULES_TEST_WORK).
 //!
 //! What it catches:
 //!  - a docs.toml this reader does not know. It reads comments, the tables `[pages]` and `[[section]]`, `key = "text"`, and `key = [` followed

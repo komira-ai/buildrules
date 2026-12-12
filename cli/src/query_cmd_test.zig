@@ -346,3 +346,33 @@ test "query_commands: an error stream that refuses writes does not change the ex
     try t.expectEqual(@as(u8, 2), query_cmd.runWith(wc, envNone, "targets", &.{"--store"}));
     try t.expect(std.mem.startsWith(u8, fw.buffered(), prefix ++ "--store needs a value\n"));
 }
+
+test "query_commands: targets --json with no store evaluates the build files of the context's directory and prints their targets" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    try h.put("RULES.toml", "[cells]\nroot = \".\"\n");
+    try h.put("rules/defs.bzl", "simple = rule(impl = len, attrs = {\"out\": attrs.string(default = \"\")})\n");
+    try h.put("pkg/RULES", "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"a\", out = package_name())\n");
+    h.out.clearRetainingCapacity();
+    h.err.clearRetainingCapacity();
+    try t.expectEqual(@as(u8, 0), main.run(&h.ctx, &.{ "targets", "--json", "//pkg:" }));
+    try t.expectEqualStrings("", h.err.written());
+    try t.expectEqualStrings(
+        \\[
+        \\  {
+        \\    "buck.type":"root//rules/defs.bzl:simple",
+        \\    "buck.deps":[],
+        \\    "buck.inputs":[],
+        \\    "buck.package":"root//pkg",
+        \\    "name":"a",
+        \\    "visibility":[],
+        \\    "within_view":["PUBLIC"],
+        \\    "out":"pkg"
+        \\  }
+        \\]
+        \\
+    , h.out.written());
+    // With a store, --json is the query's own flag.
+    try t.expectEqual(@as(u8, 1), query_cmd.runWith(io(h), envNone, "targets", &.{ "--json", "--store", "missing", "//..." }));
+    try t.expect(kit.contains(h.err.written(), "cannot open the store missing"));
+}

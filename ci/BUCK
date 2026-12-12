@@ -1025,7 +1025,6 @@ _PACKAGES = [
     "//ci:scrub_files",
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
-    "//docs:scrub_files",
     "//engine:scrub_files",
     "//engine/actions:scrub_files",
     "//engine/analysis:scrub_files",
@@ -1590,6 +1589,13 @@ group(name = "all", deps = [
     "//rules/check:check_exe_test",
     "//rules/check:linux_aarch64_is_aarch64_linux_musl",
     "//rules/check:macos_arm64_is_aarch64_macos",
+    # The repository's own documentation site (docs_site `docs` of the root BUCK, docs/docs.toml): every check of README.md and docs/*.md,
+    # the site written behind them, check-dist on it and its publish bundle (built, never run). Its :docs_mcp is red with mcp-off, held by
+    # ci/negative.bzl (FAULTY).
+    "//:docs",
+    "//:docs_check",
+    "//:docs_check_dist",
+    "//:docs_publish",
     # The docs_site fixture: every check the macro makes is green; its red twins in rules/docs/tests/fixture_faulty are held by ci/negative.bzl (FAULTY).
     "//rules/docs/tests/fixture:docs_check",
     # The site the docs_site macro writes for that fixture, check-dist on it and its publish bundle, built and read back (rules/docs/tests/site_test.zig).
@@ -1758,7 +1764,7 @@ zig_test(
     data = {"engine": "//engine:tree"},
 )
 
-# docs.toml, the documents of the repository, against the tree (a listed page is there, a Markdown file under a root is listed), and every code
+# docs.toml, the documents of engine/, against the tree (a listed page is there, a Markdown file under a root is listed), and every code
 # block of engine/README.md run against it (ci/docs_check.zig). Each rule is also tested against edited text.
 zig_test(
     name = "docs_check",

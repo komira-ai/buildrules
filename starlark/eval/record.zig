@@ -36,9 +36,11 @@ pub fn siteId(ev: *const Eval, domain: []const u8) u64 {
 }
 
 /// Names a record type or an enum type `v` that has no name yet and is not frozen: a global was just assigned it (upstream's
-/// `export_as`). Any other value is left as it is.
+/// `export_as`). A value of the host's type is told the name when its kind takes one (`HostKind.export_as`). Any other value is left
+/// as it is.
 pub fn exportAs(v: Value, name: []const u8) void {
     switch (v) {
+        .host => |h| if (h.kind.export_as) |f| f(h.ptr, name),
         .record_type => |t| if (t.name == null and !t.frozen) {
             t.name = name;
         },

@@ -2,7 +2,7 @@
 # its pages (and an allow file for two of the three with an API, whose proto is greeter.proto), and each check that holds the defect is red
 # with its code, and so is the site written behind the checks (`:<name>`). They are left out of //ci:all (ci/all.bzl), and `buck2 bxl
 # //ci:completeness.bxl:check` builds each red one, requires its code in the failure, and requires its control in the green fixture
-# (rules/docs/tests/fixture) to build (ci/negative.bzl, FAULTY).
+# (rules/docs/tests/fixture), or for wrong_flag in this repository's own site (//:docs), to build (ci/negative.bzl, FAULTY).
 load("@buildrules//rules/docs:defs.bzl", "docs_site")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
@@ -17,6 +17,16 @@ docs_site(
     manifest = "failing_block/docs.toml",
     interpreters = _SH,
     pages = glob(["failing_block/**/*.md"]),
+)
+
+# wrong_flag: README.md's block that runs `buildrules check --help` (//:docs_blocks_README), with the flag misspelt `--hlep`. buildrules
+# refuses it with exit 2, so :wrong_flag_blocks_wrong_flag_index is red with `exit 2, expected 0`, and so is :wrong_flag, the site.
+docs_site(
+    name = "wrong_flag",
+    manifest = "wrong_flag/docs.toml",
+    tools = {"buildrules": "//cli:buildrules"},
+    interpreters = _SH,
+    pages = glob(["wrong_flag/**/*.md"]),
 )
 
 # dead_link: the page links to missing.md, which is not there. :dead_link_links is red with `link-dead`, and so is :dead_link, the site.

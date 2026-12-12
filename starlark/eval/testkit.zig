@@ -26,6 +26,8 @@ pub const Options = struct {
     limits: eval.interp.Limits = .{},
     /// The files the loader has: each its place (as `loader.Path` writes it, `cell//path`) and its text. None: the session has no loader.
     modules: ?[]const [2][]const u8 = null,
+    /// Places the loader names otherwise: each a place a module string resolves to and the place the loader gives for it (`File.at`).
+    places: []const [2][]const u8 = &.{},
     /// The kind of each type of file; null: `dialect` and the kit's predeclared names for every type.
     kinds: ?eval.loader.Kinds = null,
     /// The type of `main.star`.
@@ -97,14 +99,22 @@ pub fn bzlKinds(p: eval.resolve.Predeclared) eval.loader.Kinds {
 /// The fake loader: a table of files, and the record of every place it was asked for.
 const Modules = struct {
     list: []const [2][]const u8,
+    places: []const [2][]const u8,
     arena: Allocator,
     read: std.ArrayList([]const u8) = .empty,
 
     fn readFile(ctx: *anyopaque, arena: Allocator, path: eval.loader.Path) Allocator.Error!?eval.loader.File {
         const self: *Modules = @ptrCast(@alignCast(ctx));
-        const key = try std.fmt.allocPrint(arena, "{f}", .{path});
+        var key: []const u8 = try std.fmt.allocPrint(arena, "{f}", .{path});
         try self.read.append(self.arena, try self.arena.dupe(u8, key));
-        for (self.list) |m| if (std.mem.eql(u8, m[0], key)) return .{ .text = m[1] };
+        var at: ?eval.loader.Path = null;
+        for (self.places) |p| {
+            if (!std.mem.eql(u8, p[0], key)) continue;
+            const slashes = std.mem.indexOf(u8, p[1], "//").?;
+            at = .{ .cell = p[1][0..slashes], .path = p[1][slashes + 2 ..] };
+            key = p[1];
+        }
+        for (self.list) |m| if (std.mem.eql(u8, m[0], key)) return .{ .text = m[1], .at = at };
         return null;
     }
 };
@@ -112,7 +122,7 @@ const Modules = struct {
 /// Evaluates `src` (the file `main.star`) once. What it returns lives in `a`.
 pub fn runOnce(a: Allocator, src: []const u8, o: Options) !Ran {
     const p = try predeclared(a, o.extra);
-    var modules: Modules = .{ .list = o.modules orelse &.{}, .arena = a };
+    var modules: Modules = .{ .list = o.modules orelse &.{}, .places = o.places, .arena = a };
     var out: std.Io.Writer.Allocating = .init(a);
     var session: eval.module.Session = undefined;
     session.init(o.backing orelse t.allocator, .{
