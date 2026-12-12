@@ -1,0 +1,10 @@
+# hello
+
+> A small repository whose documentation the build checks.
+
+Base URL: https://docs.example.org/
+
+## Start
+
+- [Hello](https://docs.example.org/index.md): Hello is a repository whose pages the build checks before it writes its site.
+- [First steps](https://docs.example.org/docs/start.md): Build the target docs to check every page and write the site.

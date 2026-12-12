@@ -240,7 +240,7 @@ For every release the `site` job writes `site/releases/<tag>/index.html` from th
 ## The site
 
 The website, buildrules.dev, is the documentation site `//:docs` (the `docs_site` call of the root BUCK and `docs/docs.toml`; rules/docs/README.md, "docs_site"): README.md and the
-pages of `docs/`, written by `docsite render` into `buck-out` only once every check of the pages has passed, and built by the pull request check. `//:docs_publish` is the bundle that
+pages of `docs/`, and the skill of `skills/buildrules/` under `/skills/` (its tree and tarball, with the command reference of `buildrules`), written by `docsite render` into `buck-out` only once every check of the pages has passed, and built by the pull request check. `//:docs_publish` is the bundle that
 publishes it: the tree, its manifest and the held script `publish_docs.sh` (tools/docs/README.md, "docsite publish-script"), a dry run unless given `--go`. The repository owner runs it
 with their own AWS credentials, against the bucket and the distribution that `infra/site/README.md` sets up. No workflow publishes the site, and no build runs the script.
 
