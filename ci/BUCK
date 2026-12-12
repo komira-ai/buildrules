@@ -1468,10 +1468,14 @@ group(name = "all", deps = [
     ":engine_names_check",
     "//engine:modules",
     "//engine:tests",
-    # The harness of Buck2's own test data (engine/testdata): its tests, the program and the run of the interpreter group.
+    # The harness of Buck2's own test data (engine/testdata): its tests, the program and the run of each group.
     "//engine/testdata:tests",
     "//tools/buck2_cases:buck2_cases",
+    "//tools/buck2_cases:run_cells",
+    "//tools/buck2_cases:run_external_cells",
     "//tools/buck2_cases:run_interpreter",
+    "//tools/buck2_cases:run_target_graph",
+    "//tools/buck2_cases:run_targets_command",
     "//tools/buck2_cases:tests",
     "//cli:buildrules",
     "//cli:buildrules_linux_x86_64",
