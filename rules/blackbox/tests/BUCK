@@ -6,6 +6,7 @@ load("//rules/blackbox:checks.bzl", "MAX_VM_SIZE", "VM_PROPERTIES_KEY", "access_
 load("//rules/blackbox:defs.bzl", "blackbox_package", "blackbox_test", "blackbox_vm_image", "farm_probe_test", "vm_booking_configured")
 load("//rules/rust:refusal.bzl", "accepts", "refuses")
 load("//rules:matrix.bzl", "group")
+load("//rules:platforms.bzl", "linux_x86_64_worker_properties")
 load(":command.bzl", "test_command_check")
 load(":config.bzl", "config_of")
 
@@ -132,7 +133,7 @@ test_command_check(
     command_has = ["blackbox_run", "toy_service_deb", "toy_fake_deb", "toy_driver", "--image", VM_REFERENCE, "--root"],
     command_lacks = ["--farm", "vm_manifest.json", "--macos-job"],
     executor_has = ["{}: [{}]".format(json.encode(k), json.encode(v)) for k, v in sorted(_VM_BOOKED.items())],
-    executor_lacks = ["fuse-jobs", "{image}", "{cpus}", "{memory_gib}"],
+    executor_lacks = ["fuse-device", "fuse-jobs", "{image}", "{cpus}", "{memory_gib}"],
     outputs_have = ["vm_image_digest"],
 )
 
@@ -151,6 +152,32 @@ test_command_check(
 )
 
 _ALL.append(":container_test_books_no_vm")
+
+# ---- the device a test asks for ---------------------------------------------------------------------------------------------------------------
+
+# On a farm (`[buildrules_re] linux_x86_64_properties` set) a container test is sent with an executor of its own; in local mode (the PR check) it has
+# the platform's own, which holds no property of a device.
+_ON_A_FARM = linux_x86_64_worker_properties() != None
+
+# The FUSE test (`:fuse`, `devices = ["fuse"]`) asks for the job service's key for the device alone, `fuse-device`, with the one value `true` (as Buck2
+# prints a property set: the key with the list of its values), and never for `fuse-jobs`, the job service's key for the device with a capability.
+test_command_check(
+    name = "fuse_test_asks_for_the_fuse_device_alone",
+    test = ":fuse",
+    executor_has = ['"fuse-device": ["true"]'] if _ON_A_FARM else [],
+    executor_lacks = ["fuse-jobs"],
+)
+
+_ALL.append(":fuse_test_asks_for_the_fuse_device_alone")
+
+# A container test with no `devices` (`:toy`) asks for no device: neither key is on its executor.
+test_command_check(
+    name = "container_test_without_devices_asks_for_no_device",
+    test = ":toy",
+    executor_lacks = ["fuse-device", "fuse-jobs"],
+)
+
+_ALL.append(":container_test_without_devices_asks_for_no_device")
 
 # ---- the refusals of the checks -----------------------------------------------------------------------------------------------------------------
 
@@ -304,7 +331,7 @@ _ALL.append(refuses("vm_reference_that_is_no_text_is_refused", check_vm_referenc
     ("executor properties", executor_properties({"OSFamily": "Linux", "ISA": "x86-64", "container-image": "docker://base@" + _DIGEST}, "svc@" + _DIGEST), {"OSFamily": "Linux", "ISA": "x86-64", "container-image": "docker://svc@" + _DIGEST}),
     ("executor properties of an image with its scheme", executor_properties({}, "docker://svc@" + _DIGEST), {"container-image": "docker://svc@" + _DIGEST}),
     # A device adds its properties to the workers' set; none adds nothing.
-    ("executor properties with the fuse device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, ["fuse"]), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST, "fuse-jobs": "true"}),
+    ("executor properties with the fuse device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, ["fuse"]), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST, "fuse-device": "true"}),
     ("executor properties with no device", executor_properties({"OSFamily": "Linux"}, "svc@" + _DIGEST, []), {"OSFamily": "Linux", "container-image": "docker://svc@" + _DIGEST}),
     # A Mac test is sent with the Mac workers' set as it is: no image.
     ("executor properties of a Mac test", executor_properties({"OSFamily": "Darwin", "ISA": "arm-a64"}, None), {"OSFamily": "Darwin", "ISA": "arm-a64"}),
@@ -334,8 +361,8 @@ _ALL.append(refuses("vm_reference_that_is_no_text_is_refused", check_vm_referenc
     ("executor properties of a VM test in local mode without the key", executor_properties({}, None, vm = vm_properties({}, "g@sha256:" + _SHA, 1, 1)), {}),
     # A test that books no VM is sent the same bytes as before `vm` existed: the same keys with the same values in the same order, read as the JSON
     # Buck2 would be given, with and without an empty booking.
-    ("executor properties without a VM, as JSON", json.encode(executor_properties({"OSFamily": "Linux", "ISA": "x86-64", "container-image": "docker://base@" + _DIGEST}, "svc@" + _DIGEST, ["fuse"])), '{"OSFamily":"Linux","ISA":"x86-64","container-image":"docker://svc@' + _DIGEST + '","fuse-jobs":"true"}'),
-    ("executor properties with an empty booking, as JSON", json.encode(executor_properties({"OSFamily": "Linux", "ISA": "x86-64"}, "svc@" + _DIGEST, ["fuse"], vm = {})), '{"OSFamily":"Linux","ISA":"x86-64","container-image":"docker://svc@' + _DIGEST + '","fuse-jobs":"true"}'),
+    ("executor properties without a VM, as JSON", json.encode(executor_properties({"OSFamily": "Linux", "ISA": "x86-64", "container-image": "docker://base@" + _DIGEST}, "svc@" + _DIGEST, ["fuse"])), '{"OSFamily":"Linux","ISA":"x86-64","container-image":"docker://svc@' + _DIGEST + '","fuse-device":"true"}'),
+    ("executor properties with an empty booking, as JSON", json.encode(executor_properties({"OSFamily": "Linux", "ISA": "x86-64"}, "svc@" + _DIGEST, ["fuse"], vm = {})), '{"OSFamily":"Linux","ISA":"x86-64","container-image":"docker://svc@' + _DIGEST + '","fuse-device":"true"}'),
     ("executor properties of a Mac test without a VM, as JSON", json.encode(executor_properties({"OSFamily": "Darwin"}, None, access = {"net": "unix"})), '{"OSFamily":"Darwin","net":"unix"}'),
 ] if got != want]
 

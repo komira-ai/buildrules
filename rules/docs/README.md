@@ -209,6 +209,7 @@ docs_site(
     allow_undocumented = "api_undocumented.txt",
     cli = "demo-cli",
     skill = True,
+    cli = "demo-cli",
 )
 ```
 
@@ -221,9 +222,9 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 | `:docs_examples` | `doc_examples_check` over the files under `example_roots` and the targets of `examples` | `example-untested`, or a run of an example that failed |
 | `:docs_blocks_<page>` | `docblocks run` over one page: one action and one report per page | a block that failed (`output differs`, `exit 1, expected 0`, ...) and the `fence-*` and `hidden-*` codes |
 | `:docs_api` (with `descriptors`) | `protodoc pages --require-comments [--allow-undocumented FILE]` on the descriptor set: the API pages, a directory | `undocumented-new` (an element with no comment that the allow file does not list), `allowlist-stale` (a name the allow file lists that has a comment now or names nothing), and the other refusals of `protodoc pages` |
-| `:docs_cli_reference` (with `cli`) | `cli_reference` on the program of the tool `cli`: the command reference page | a code of `cli_reference` (`help-exit`, `help-differs`, `help-path`, ...) |
 | `:docs_check` | all of the above | what any of them is red with |
-| `:docs_skill` | `skillbundle assemble`, when `skill = True`: the bundle of the skill of `docs.toml`'s `[skill]`, its tree and tarball | a code of `assemble` (`skill-link-outside`, `link-dead`, ...) |
+| `:docs_cli` | `cli_reference`, when `cli` is given: the command reference page of that tool, from the `--help` of each command (tools/docs/README.md, "cli_reference") | a code of `cli_reference` (`help-exit`, `help-stderr`, `help-differs`, `help-path`, ...) |
+| `:docs_skill` | `skillbundle assemble`, when `skill = True`: the bundle of the skill of `docs.toml`'s `[skill]`, its tree and tarball, with the command reference of `:docs_cli` as `references/cli.md` when `cli` is given | a code of `assemble` (`skill-link-outside`, `link-dead`, ...) |
 | `:docs` | `docsite render`: the site, `dist`, written only once every check above passed | what any check is red with, or a refusal of `render` |
 | `:docs_check_dist` | `docsite check-dist` on `dist` | a code of `check-dist` |
 | `:docs_publish` | `docsite publish-script` on `dist`, once `:docs_check_dist` passed: the bundle of the held publish script | a code of `publish-script` |
@@ -237,7 +238,7 @@ the check passed on exactly the same inputs. The action of a page takes `docs.to
 an edit of one page runs one block action again (and the manifest and links checks, which read every page).
 
 `:docs` is the site (tools/docs/README.md, "docsite"): each page as HTML and its raw twin, the reference pages (the API pages of
-`:docs_api` under `/reference/api/` and the command reference of `:docs_cli_reference` at `/reference/cli/`, each with its raw twin and
+`:docs_api` under `/reference/api/` and the command reference of `:docs_cli` at `/reference/cli/`, each with its raw twin and
 listed under `## Reference` of `llms.txt`), `llms.txt` and `llms-full.txt`, `sitemap.xml` and `robots.txt`, `404.html`, the style sheets
 under their hash, the example files the pages link to and, with `skill = True`, the skill's tree and tarball under `skills/` (copied from
 `:docs_skill`, whose bundle render is given by `--skill`), written by `docsite render` into
@@ -264,7 +265,7 @@ docs_repro: link: a sym_link in both renders; a site holds files and directories
 So an absolute path, the clock or the order of a hash map written into the site turns it red, where it shows: a path differs between
 the two renders, and the clock and a map's order between two runs. The renders do not wait for the checks of the site (their reports
 are no input of them), so the target says whether the renderer is reproducible whatever the checks say; a site with reference pages is the
-exception, as both renders are given the pages `:docs_api` and `:docs_cli_reference` wrote (`--api`, `--cli`), the same for both, so its
+exception, as both renders are given the pages `:docs_api` and `:docs_cli` wrote (`--api`, `--cli`), the same for both, so its
 `:docs_repro` waits for those two. `docs_repro` is also a rule of its own, with the attributes `docs`, `pages` and `example_files` of the
 site, `api` and `cli`, the targets of its reference pages, `skill`, the `:<name>_skill` bundle that both renders are given as `--skill`
 when docs.toml has `[skill]` (the macro passes it), and `renderer`, the program run as `<renderer> render --docs FILE --out DIR` (docsite
@@ -303,12 +304,17 @@ a wildcard build of a package whose site declares no server is red: build the ta
   `allow_undocumented` with `require_comments = False` is refused when the BUCK file is loaded.
 - `api_cli_style`: how a method page names its command line, protodoc's `--cli-style`: `none` (the default) writes no command line,
   `hk` writes `hk <service> <method>` and `call` writes `js call <package>.<Service>/<Method>`.
-- `cli`: the name of a tool of `tools`, the binding `[api] cli` of docs.toml names (`docblocks manifest` holds that it is a
-  `[[binding]]`); `:docs_cli_reference` runs `cli_reference` on its program, and render puts the page at `/reference/cli/`. A `cli` that
-  is no name of `tools` is refused when the BUCK file is loaded.
 - `skill`: True exactly when `docs.toml` has `[skill]`: the call makes `:docs_skill` and gives its bundle to the render, which refuses a
-  `[skill]` without one and one without `[skill]` (exit 2). A skill that includes `cli` or `api` is not assembled by the call yet:
-  `assemble` stops, exit 2, without `--cli` or `--api`.
+  `[skill]` without one and one without `[skill]` (exit 2). A skill that includes `api` is not assembled by the call yet: `assemble` stops,
+  exit 2, without `--api`.
+- `cli`: the name `[api] cli` of `docs.toml` gives, one of `tools` (a name that is not is refused when the BUCK file is loaded): the call
+  makes `:docs_cli`, `cli_reference` run on the program of that tool, render puts the page at `/reference/cli/` (render takes it as
+  `--cli`), and, with `skill = True`, the call gives the page to `assemble` as `--cli` too,
+  so the skill must include `cli` (`assemble` refuses `--cli` for a skill that does not, and a skill that includes `cli` without it, exit
+  2). `cli_commands`: the commands of the reference in order, each its words after the program's name, `""` the program itself; none,
+  and they are discovered from the program's own help: its clap `Commands:` block, or the program alone when it has none. Commands without `cli` are refused
+  when the BUCK file is loaded. This repository's own site names the commands of `buildrules` (the root BUCK), whose help lists them in a
+  block of its own.
 - `visibility`: given to every target the call makes (a CI target that builds `:docs_check` must see it).
 
 render is given the API pages exactly when docs.toml names `[api] protos`, and the command reference exactly when it names `[api] cli`
@@ -417,10 +423,11 @@ changes, so an edit of one page runs one block action again. `check_page_actions
 this directory (`BUCK`): `page_in_its_own_action_only_is_accepted`, `action_taking_two_pages_is_refused`, `page_in_no_action_is_refused`,
 `page_in_another_action_is_refused` and `action_taking_no_page_is_refused`; and `check_program`, the refusal of a tool or runner that is not
 one program, has `program_with_one_output_is_accepted`, `program_with_no_output_is_refused` and `program_with_two_outputs_is_refused`.
-The refusals of a call when its BUCK file is loaded are `check_bindings`, `check_interpreters`, `check_page_targets` and `check_api`
-(checks.bzl), held the same way: `api_of_protos_descriptors_and_a_bound_cli_is_accepted`, `site_without_api_is_accepted`,
-`protos_without_descriptors_are_refused`, `descriptors_without_protos_are_refused`, `cli_not_a_bound_tool_is_refused`,
-`allow_file_without_required_comments_is_refused`, `tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`,
+The refusals of a call when its BUCK file is loaded are `check_api`, `check_bindings`, `check_cli`, `check_interpreters` and
+`check_page_targets` (checks.bzl), held the same way: `api_of_protos_and_descriptors_is_accepted`, `site_without_api_is_accepted`,
+`protos_without_descriptors_are_refused`, `descriptors_without_protos_are_refused`, `allow_file_without_required_comments_is_refused`,
+`tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`, `cli_of_a_tool_is_accepted`,
+`no_cli_and_no_commands_are_accepted`, `cli_that_is_no_tool_is_refused`, `cli_commands_without_cli_are_refused`,
 `interpreters_of_their_languages_are_accepted`, `interpreter_of_another_language_is_refused`, `pages_of_distinct_targets_are_accepted` and `pages_of_one_target_are_refused` (`docs/a-b.md` and `docs/a_b.md`, both
 `docs_blocks_docs_a_b`).
 

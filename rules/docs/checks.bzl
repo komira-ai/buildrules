@@ -19,6 +19,17 @@ def check_bindings(who, tools, runners, refuse = fail):
         if n in runners:
             refuse("{}: `{}` is bound as a tool and as a runner; a [[binding]] has one kind".format(who, n))
 
+def check_cli(who, cli, commands, tools, refuse = fail):
+    """`cli` is the name `docs_site` writes the command reference of (`[api] cli` of docs.toml), `commands` the commands it gives, and `tools`
+    the names it binds as tools. The reference runs the program a tool is bound to, so `cli` must be one of `tools`, and commands without
+    `cli` would be the commands of no program."""
+    if cli == None:
+        if commands:
+            refuse("{}: `cli_commands` is given without `cli`; name the tool whose command reference they are".format(who))
+        return
+    if cli not in tools:
+        refuse("{}: `cli` is `{}`, which is not one of `tools` ({}); the command reference runs the program of a tool".format(who, cli, ", ".join(sorted(tools)) or "none"))
+
 def check_interpreters(who, langs, known, refuse = fail):
     """`langs` are the languages `docs_site` is given an interpreter of, and `known` those `docblocks run` takes an interpreter of by a flag of
     its own (defs.bzl, `_INTERPRETER_FLAGS`). Any other language runs through a runner docs.toml names and the call binds in `runners`."""
@@ -50,16 +61,13 @@ def check_page_actions(who, actions, pages, refuse = fail):
         if takers != [pages[page]]:
             refuse("{}: an edit of {} re-runs {} block action(s) ({}); it must re-run exactly one, that of {}".format(who, page, len(takers), ", ".join(takers), pages[page]))
 
-def check_api(who, protos, has_descriptors, cli, tools, has_allow_file, require_comments, refuse = fail):
+def check_api(who, protos, has_descriptors, has_allow_file, require_comments, refuse = fail):
     """The API of a `docs_site` call. `protos` (the `.proto` files of docs.toml's `[api] protos`) and the descriptor set the reference pages
-    are written from (`has_descriptors`) come together: render takes the pages exactly when docs.toml names protos. `cli`, the binding of
-    docs.toml's `[api] cli`, is the name of a tool the call binds, whose program cli_reference runs. An allow file of undocumented elements
-    is read only when comments are required, and either needs the descriptor set."""
+    are written from (`has_descriptors`) come together: render takes the pages exactly when docs.toml names protos. An allow file of
+    undocumented elements is read only when comments are required. (`cli`, the command reference, is check_cli's.)"""
     if protos and not has_descriptors:
         refuse("{}: `protos` is given and `descriptors` is not; the API pages are written from the descriptor set of the protos".format(who))
     if has_descriptors and not protos:
         refuse("{}: `descriptors` is given and `protos` is not; list the .proto files docs.toml's `[api] protos` names".format(who))
-    if cli != None and cli not in tools:
-        refuse("{}: `cli` is `{}`, which `tools` does not bind; the command reference is written from the program of a bound tool".format(who, cli))
     if has_allow_file and not require_comments:
         refuse("{}: `allow_undocumented` is given and `require_comments` is False; the allow file lists the exceptions to required comments".format(who))

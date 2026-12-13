@@ -35,7 +35,7 @@ pub const usage_text =
     \\  graph           the pinned cargo's unit graph of one member and verb, with no network, in a copy of
     \\                  the shape (--work, left empty) against the packages of Cargo.lock in --sources;
     \\                  written to the directory --out as <package>.<verb>.json, the copy's path replaced
-    \\                  by /buildrules-graph-root
+    \\                  by a fixed root token, the same on every machine
     \\  --third-party DIR
     \\                  the directory of the git archives' record (third_party/buildrules)
     \\  --sources DIR   the files Cargo.lock pins, as `buildrules sync --list-sources` names them
