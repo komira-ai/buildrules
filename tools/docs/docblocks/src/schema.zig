@@ -78,6 +78,7 @@ pub const Code = enum {
     @"api-proto-missing",
     @"binding-missing",
     @"binding-unused",
+    @"cli-reference-missing",
     @"mcp-needs-api",
     @"mcp-instructions-long",
     @"excluded-unused",

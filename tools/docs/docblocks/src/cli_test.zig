@@ -44,7 +44,7 @@ const Host = struct {
     }
 };
 
-const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+const usage_text = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...] [--cli-reference NAME]\n" ++
     "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]\n" ++
     "                     [--rustc PROGRAM] [--node PROGRAM --tsc FILE] [--zig PROGRAM] [--mojo PROGRAM] [--tool NAME=PROGRAM...]\n" ++
     "                     [--bind NAME=PROGRAM...]\n" ++
@@ -251,6 +251,42 @@ test "manifest: the flags and their refusals" {
     try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--bind", "a=x", "--bind=a=y" }, "--bind a given twice");
     try refused(&.{ "manifest", "--docs", "/a.toml", "--report", "r.json" }, "--docs /a.toml is not a relative path of the tree");
     try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--pages", "a.md" }, "unknown flag --pages");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--cli-reference" }, "--cli-reference needs a value");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--cli-reference=" }, "--cli-reference takes one value, not empty");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--cli-reference", "x", "y" }, "--cli-reference takes one value, not empty");
+    try refused(&.{ "manifest", "--docs", "a", "--report", "r.json", "--cli-reference", "x", "--cli-reference=x" }, "--cli-reference given twice");
+}
+
+test "manifest --cli-reference: the program docs.toml's `api.cli` names, given to the check and to its digest" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = try cleanRepo();
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "docs.toml", .data = clean_toml ++ "\n[api]\ncli = \"demo-cli\"\n" });
+    // docs.toml names `api.cli` and the build writes no command reference: refused, exit 1, no marker.
+    const none = try run(&arena, tmp.dir, manifest_args);
+    try t.expectEqual(@as(u8, 1), none.code);
+    try t.expectEqualStrings("docs.toml:20:cli-reference-missing: `api.cli` names `demo-cli`, and the build writes no command reference of it " ++
+        "(`--cli-reference demo-cli`; docs_site's `cli`)\n", none.stdout);
+    try absent(tmp.dir, "r.json.sha256");
+    // Given its name, clean: the marker is the digest of the inputs with the command reference's program among them.
+    const args: []const []const u8 = &.{ "manifest", "--docs", "docs.toml", "--report", "r.json", "--page", "docs/more.md", "docs/index.md", "--bind", "demo-cli=command", "--cli-reference", "demo-cli" };
+    const clean = try run(&arena, tmp.dir, args);
+    try t.expectEqual(@as(u8, 0), clean.code);
+    try t.expectEqualStrings("", clean.stdout);
+    const input: manifest.Input = .{
+        .docs = "docs.toml",
+        .pages = &.{ "docs/index.md", "docs/more.md" },
+        .binds = &.{.{ .name = "demo-cli", .kind = "command" }},
+        .cli_reference = "demo-cli",
+    };
+    const want = switch (try manifest.run(a, tmp.dir, input)) {
+        .checked => |c| c.digest,
+        .unreadable => return error.Unreadable,
+    };
+    const hex = std.fmt.bytesToHex(want, .lower);
+    try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ &hex, "\n" }), try read(&arena, tmp.dir, "r.json.sha256"));
 }
 
 const clean_toml =

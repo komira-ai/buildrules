@@ -47,12 +47,15 @@ proto_descriptors(
 )
 
 # The site, twice: `docs` and `again` are the same call but for the name, so their programs and catalogs differ in their names alone.
+# `demo-cli`, the program `[api] cli` names, is the green fixture's (rules/docs/tests/greeter.zig), whose help is the command reference
+# `cli` asks for; every element of the proto has its comment, so the API pages need no allow file.
 [
     docs_site(
         name = name,
         manifest = "docs.toml",
-        tools = {"demo-cli": "//rules/docs/tests:example_check"},
+        tools = {"demo-cli": "//rules/docs/tests:greeter"},
         descriptors = ":descriptors",
+        cli = "demo-cli",
         visibility = ["//ci:", "//rules/docs/tests:"],
     )
     for name in ["docs", "again"]

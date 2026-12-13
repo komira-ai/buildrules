@@ -58,11 +58,13 @@ pub const cases = [_][]const u8{ "pass", "syntax_error", "run_error" };
 /// The files of a language fixture: the page, and the rows it gives, written by hand.
 pub const case_files = [_][]const u8{ "page.md", "expect.txt" };
 
-/// What a fixture directory holds, as the gate found it: its files (paths relative to it, `/` between parts, sorted), and the lines of
-/// its `bind.txt` (the bindings the build gives a manifest fixture, `NAME=KIND` a line).
+/// What a fixture directory holds, as the gate found it: its files (paths relative to it, `/` between parts, sorted), the lines of
+/// its `bind.txt` (the bindings the build gives a manifest fixture, `NAME=KIND` a line), and the first line of its `cli.txt` (the
+/// program whose command reference the build writes for a manifest fixture), when it has one.
 pub const Listing = struct {
     files: []const []const u8,
     binds: []const []const u8 = &.{},
+    cli_reference: ?[]const u8 = null,
 };
 
 /// The programs and paths of one run of docblocks on a fixture: docblocks itself, the fixture runner (the language `fixture` of a
@@ -95,16 +97,17 @@ fn hasExamples(files: []const []const u8) bool {
 
 /// The command line of docblocks on a fixture of `verb` that holds `listing`, run in the fixture's directory:
 ///
-///     manifest --docs docs.toml --report REPORT [--page <every .md>] [--bind <each line of bind.txt>]
+///     manifest --docs docs.toml --report REPORT [--page <every .md>] [--bind <each line of bind.txt>] [--cli-reference <cli.txt>]
 ///     links --docs docs.toml --report REPORT [--page <docs/**.md, README.md>] [--example-root examples]
 ///     run --docs docs.toml --page page.md --work WORK --report REPORT --runner fixture=RUNNER --runner absent=no-such-runner --mojo RUNNER
 ///
 /// `absent` is a runner that is not there, for the class `refused`.
 pub fn argv(alloc: Allocator, verb: Verb, listing: Listing, p: Paths) Allocator.Error![]const []const u8 {
-    // The words are allocated once, as many as they can be (the fixed words of `run` are the most, 16), so the one branch on a failed
+    // The words are allocated once, as many as they can be (the fixed words of `run` are the most, 16, and a manifest fixture's
+    // `--cli-reference` and its name two more), so the one branch on a failed
     // allocation is here.
     const runner = try std.fmt.allocPrint(alloc, "fixture={s}", .{p.runner});
-    var out = try std.ArrayList([]const u8).initCapacity(alloc, 16 + listing.files.len + listing.binds.len);
+    var out = try std.ArrayList([]const u8).initCapacity(alloc, 18 + listing.files.len + listing.binds.len);
     out.appendSliceAssumeCapacity(&.{ p.docblocks, @tagName(verb), "--docs", "docs.toml", "--report", p.report });
     switch (verb) {
         .run => out.appendSliceAssumeCapacity(&.{ "--page", "page.md", "--work", p.work, "--runner", runner, "--runner", "absent=no-such-runner", "--mojo", p.runner }),
@@ -120,6 +123,9 @@ pub fn argv(alloc: Allocator, verb: Verb, listing: Listing, p: Paths) Allocator.
             if (verb == .manifest and listing.binds.len > 0) {
                 out.appendAssumeCapacity("--bind");
                 out.appendSliceAssumeCapacity(listing.binds);
+            }
+            if (verb == .manifest) {
+                if (listing.cli_reference) |name| out.appendSliceAssumeCapacity(&.{ "--cli-reference", name });
             }
             if (verb == .links and hasExamples(listing.files)) out.appendSliceAssumeCapacity(&.{ "--example-root", "examples" });
         },

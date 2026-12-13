@@ -1,0 +1,1 @@
+{"refusals":[{"file":"docs.toml","line":21,"code":"cli-reference-missing","message":"`api.cli` names `demo-cli`, and the build writes no command reference of it (`--cli-reference demo-cli`; docs_site's `cli`)"}]}

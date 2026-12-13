@@ -6,7 +6,8 @@
 //! The set is what a compiler writes for proto/demo.proto with imports and source code info: the file (name, package, syntax), its four
 //! messages, the service Greeter and its two methods; `Greet` carries the method option 50300 = 1 (`(buildrules.mcp.access) =
 //! ACCESS_READ`, proto/buildrules/mcp/options.proto) and `Reset` carries none, as docs.toml leaves it out of the catalog by name. The
-//! source code info holds the leading comment of each method, which is the description of its tool, and no other location.
+//! source code info holds the leading comment of each message, field, service and method (a method's is the description of its tool,
+//! and every element has one, as the API pages require), and no other location.
 //!
 //! `run` is the program: `--out FILE` writes the set to FILE in a directory, and anything else is a usage error. dump_main.zig hands it
 //! the arguments.
@@ -74,7 +75,8 @@ fn method(comptime name: []const u8, comptime input: []const u8, comptime output
 }
 
 /// The comment of the element at `path`, `text` as a compiler records it (a leading space on each line and a newline at the end), with the
-/// span of the element's line: a line, the column it starts at and the column it ends at.
+/// span of the element: its line, the column it starts at and the column it ends at, or for an element over several lines its first line,
+/// its first column, its last line and the column after its last character.
 fn comment(comptime path: []const u64, comptime span: []const u64, comptime text: []const u8) []const u8 {
     return msg(1, &.{ packed32(1, path), packed32(2, span), str(3, text) });
 }
@@ -94,10 +96,17 @@ pub const set: []const u8 = msg(1, &.{
         method("Greet", ".demo.v1.GreetRequest", ".demo.v1.GreetReply", msg(4, &.{int(access_option, access_read)})),
         method("Reset", ".demo.v1.ResetRequest", ".demo.v1.ResetReply", ""),
     }),
-    // The source code info: the leading comment of Greet (service 0, method 0) and of Reset (service 0, method 1).
+    // The source code info: the leading comment of each message, field, service and method, in the order of the file.
     msg(9, &.{
-        comment(&.{ 6, 0, 2, 0 }, &.{ 23, 2, 47 }, " Greets the name it is given. Changes nothing.\n"),
-        comment(&.{ 6, 0, 2, 1 }, &.{ 26, 2, 47 }, " Forgets every name greeted so far.\n"),
+        comment(&.{ 4, 0 }, &.{ 10, 0, 13, 1 }, " What to greet.\n"),
+        comment(&.{ 4, 0, 2, 0 }, &.{ 12, 2, 18 }, " The name to greet.\n"),
+        comment(&.{ 4, 1 }, &.{ 16, 0, 19, 1 }, " The greeting.\n"),
+        comment(&.{ 4, 1, 2, 0 }, &.{ 18, 2, 22 }, " The words of the greeting.\n"),
+        comment(&.{ 4, 2 }, &.{ 22, 0, 23 }, " Asks to forget the names greeted so far. It holds nothing.\n"),
+        comment(&.{ 4, 3 }, &.{ 25, 0, 21 }, " The answer to a reset. It holds nothing.\n"),
+        comment(&.{ 6, 0 }, &.{ 28, 0, 34, 1 }, " Greets by name, and forgets the names it greeted.\n"),
+        comment(&.{ 6, 0, 2, 0 }, &.{ 30, 2, 47 }, " Greets the name it is given. Changes nothing.\n"),
+        comment(&.{ 6, 0, 2, 1 }, &.{ 33, 2, 47 }, " Forgets every name greeted so far.\n"),
     }),
     str(12, "proto3"),
 });

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// The API of the docs_site fixture: one service that greets.
+syntax = "proto3";
+
+package fixture.v1;
+
+// What to greet.
+message HelloRequest {
+  // The name to greet.
+  string name = 1;
+}
+
+// The greeting.
+message HelloReply {
+  // The words of the greeting.
+  string message = 1;
+}
+
+// Greets by name.
+service Greeter {
+  // Says hello to a name. Changes nothing.
+  rpc Hello(HelloRequest) returns (HelloReply);
+  rpc Wave(HelloRequest) returns (HelloReply);
+}
