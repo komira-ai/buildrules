@@ -560,14 +560,14 @@ test "cli_named_without_reference_fails: docs.toml names `api.cli` and the build
     defer arena.deinit();
     const a = arena.allocator();
     const api =
-        \
-        \[[binding]]
-        \name = "demo-cli"
-        \kind = "command"
-        \
-        \[api]
-        \cli = "demo-cli"
-        \
+        \\
+        \\[[binding]]
+        \\name = "demo-cli"
+        \\kind = "command"
+        \\
+        \\[api]
+        \\cli = "demo-cli"
+        \\
     ;
     var repo = try Repo.init(&.{ .{ "docs.toml", base_toml ++ api }, .{ "docs/index.md", index_md } });
     defer repo.deinit();
