@@ -7,6 +7,7 @@
 //! | `any` | `*, doc="", default` | `attrs.any()` |
 //! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string kept as written (`json` and `anon_target_compatible` are checked and not used) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
+//! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.tuple(attrs.dep(), attrs.label())`: a pair `(dep, platform)`, the dependency built for the platform (Buck2 coerces the same pair of strings) |
 //! | `default_only` | `inner, /, *, doc=""` | `inner` with its default, which a target may not set |
 //! | `dep` | `*, providers=[], pulls_plugins=[], pulls_and_pushes_plugins=[], default, doc=""` | `attrs.dep()`: a label, built in the target's configuration |
 //! | `dict` | `key, value, *, sorted=False, default, doc=""` | `attrs.dict(key, value, sorted=...)` |
@@ -93,6 +94,7 @@ const constructors = [_]Builtin{
     .{ .name = "any", .call = anyFn },
     .{ .name = "arg", .call = argFn },
     .{ .name = "bool", .call = boolFn },
+    .{ .name = "configured_dep", .call = configuredDepFn },
     .{ .name = "default_only", .call = defaultOnlyFn },
     .{ .name = "dep", .call = depFn },
     .{ .name = "dict", .call = dictFn },
@@ -347,6 +349,20 @@ fn depLike(ev: *Eval, self: ?Value, args: Args, func: []const u8, kind: types.De
     const doc = try docOf(ev, out[2]);
     const ids = try providerIds(ev, env, providers);
     return make(ev, env, .{ .dep = .{ .kind = kind, .providers = ids } }, out[1], doc);
+}
+
+/// `attrs.configured_dep`: a pair of the dependency (with its providers) and the label of the platform it is built for.
+fn configuredDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [3]?Value = undefined;
+    try eval.args.bind(ev, "attrs.configured_dep", args, &.{ providers_param, default_param, doc_param }, &out);
+    const env = envOf(self);
+    const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
+    const doc = try docOf(ev, out[2]);
+    const ids = try providerIds(ev, env, providers);
+    const pair = try ev.arena.alloc(*const AttrType, 2);
+    pair[0] = try new(ev, .{ .dep = .{ .kind = .dep, .providers = ids } });
+    pair[1] = try new(ev, .label);
+    return make(ev, env, .{ .tuple = pair }, out[1], doc);
 }
 
 fn transitionDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {

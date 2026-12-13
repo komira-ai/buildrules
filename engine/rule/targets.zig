@@ -39,6 +39,8 @@ pub const Io = struct {
     err: *Writer,
     /// The repository: RULES.toml at its root.
     tree: tree.Tree,
+    /// What the modules after this one give every file (package.zig, `Natives`).
+    natives: package.Natives = .{},
 };
 
 /// Whether `argv` (the arguments after `targets`) asks for this command: `--json` and no graph store (`--store`, `--endpoint`).
@@ -157,7 +159,7 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
     defer for (evaluated.items) |*p| p.deinit();
     for (wanted.items) |w| {
         var failure: package.Failure = .{};
-        const p = package.evalPackage(a, .{ .gpa = io.gpa, .resolver = resolver, .rules = rules, .repository = io.tree, .package = w.package, .print = io.err }, &failure) catch |e| switch (e) {
+        const p = package.evalPackage(a, .{ .gpa = io.gpa, .resolver = resolver, .rules = rules, .repository = io.tree, .package = w.package, .print = io.err, .natives = io.natives }, &failure) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.PackageFailed => {
                 say(io, &.{ "Error parsing ", w.package.cell, "//", w.package.path, "\n", std.mem.trimEnd(u8, failure.rendered, "\n") });

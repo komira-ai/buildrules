@@ -1,3 +1,10 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
+# The configuration rules of the mini prelude: the prelude of the matrix test of engine/config (matrix_test.zig).
+export_file(
+    name = "rules.bzl",
+    src = "rules.bzl",
+    visibility = ["//engine/config:"],
+)
+
 scrub_files()

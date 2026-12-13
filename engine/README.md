@@ -78,7 +78,7 @@ for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`, 
 `query` and `rule` name them in `engine_module(visibility = [...])`.
 
 **Buck2's test data.** `engine/testdata` is a package of engine/ that is not a module: the harness that runs the data directories of Buck2's
-own tests against the engine ([testdata/README.md](testdata/README.md)). It imports `rule` and `tree`, and nothing imports it but its
+own tests against the engine ([testdata/README.md](testdata/README.md)). It imports `config`, `rule` and `tree`, and nothing imports it but its
 program, `tools/buck2_cases`.
 
 **Two roots.** The library's root is `client` (`//engine/client:client`): what a program that drives builds imports. The binary's root is the

@@ -18,6 +18,9 @@
 //! sorted by name. `labels`, `contacts` and `default_host_platform` are not implicit at that commit: Buck2's prelude declares them on
 //! its rules, as any rule may.
 //!
+//! Of the implicit ones, `name`, `default_target_platform`, `visibility`, `within_view`, `metadata`, `modifiers` and
+//! `incoming_transition` are not configurable (`Entry.configurable`, Buck2's `AttrIsConfigurable::No`): a `select()` in them is refused.
+//!
 //! A rule is named by the global it is assigned to while its file is evaluated (Buck2's `export_as`, through the evaluator's
 //! `HostKind.export_as`): `my_rule = rule(...)` names it `my_rule`, and a later global assignment in the same file renames it. Its
 //! `repr` is `my_rule()`, `<unbound rule>` before it is named; its type is `Rule`. Its place is the file being evaluated when `rule()`
@@ -60,6 +63,9 @@ pub const Entry = struct {
     name: []const u8,
     attr: *const Attr,
     special: Special = .none,
+    /// Whether a target's value may be a `select()` (Buck2's `AttrIsConfigurable`): every attribute a rule declares is, and of the implicit
+    /// ones `target_compatible_with`, `compatible_with`, `exec_compatible_with` and `tests`.
+    configurable: bool = true,
 };
 
 const string_ty: AttrType = .string;
@@ -97,20 +103,20 @@ const incoming_transition_attr: Attr = .{ .ty = &option_label_ty, .default = .no
 
 /// The implicit attributes of every rule, in Buck2's order (`INTERNAL_ATTRS`).
 pub const implicit = [_]Entry{
-    .{ .name = "name", .attr = &name_attr, .special = .name },
-    .{ .name = "default_target_platform", .attr = &default_target_platform_attr },
+    .{ .name = "name", .attr = &name_attr, .special = .name, .configurable = false },
+    .{ .name = "default_target_platform", .attr = &default_target_platform_attr, .configurable = false },
     .{ .name = "target_compatible_with", .attr = &target_compatible_with_attr },
     .{ .name = "compatible_with", .attr = &compatible_with_attr },
     .{ .name = "exec_compatible_with", .attr = &exec_compatible_with_attr },
-    .{ .name = "visibility", .attr = &visibility_attr, .special = .visibility },
-    .{ .name = "within_view", .attr = &within_view_attr, .special = .within_view },
-    .{ .name = "metadata", .attr = &metadata_attr, .special = .metadata },
+    .{ .name = "visibility", .attr = &visibility_attr, .special = .visibility, .configurable = false },
+    .{ .name = "within_view", .attr = &within_view_attr, .special = .within_view, .configurable = false },
+    .{ .name = "metadata", .attr = &metadata_attr, .special = .metadata, .configurable = false },
     .{ .name = "tests", .attr = &tests_attr },
-    .{ .name = "modifiers", .attr = &modifiers_attr },
+    .{ .name = "modifiers", .attr = &modifiers_attr, .configurable = false },
 };
 
 /// The attribute a rule with `supports_incoming_transition = True` has after the implicit ones.
-pub const incoming_transition: Entry = .{ .name = "incoming_transition", .attr = &incoming_transition_attr };
+pub const incoming_transition: Entry = .{ .name = "incoming_transition", .attr = &incoming_transition_attr, .configurable = false };
 
 pub const Kind = enum { normal, configuration, toolchain };
 

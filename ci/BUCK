@@ -1482,6 +1482,7 @@ group(name = "all", deps = [
     "//engine/testdata:tests",
     "//tools/buck2_cases:buck2_cases",
     "//tools/buck2_cases:run_cells",
+    "//tools/buck2_cases:run_configurations",
     "//tools/buck2_cases:run_external_cells",
     "//tools/buck2_cases:run_interpreter",
     "//tools/buck2_cases:run_target_graph",

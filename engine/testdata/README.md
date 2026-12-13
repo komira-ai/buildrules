@@ -12,9 +12,8 @@ program that opens the directories, and the target that runs a group, are in `to
 ./buck2 build //engine/testdata:tests
 ```
 
-The first command prints the report of the interpreter group; `run_cells`, `run_external_cells`, `run_target_graph` and
-`run_targets_command` print the others. The PR check builds each and prints it into its log. The second command builds the tests of the
-harness.
+The first command prints the report of the interpreter group; `run_<group>` prints the report of each other group of `_GROUPS` in `BUCK`.
+The PR check builds each and prints it into its log. The second command builds the tests of the harness.
 
 ## Layout
 
@@ -33,7 +32,8 @@ harness.
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
-The groups are `cells`, `external_cells`, `interpreter`, `target_graph` and `targets_command` (`tests/core/<group>`). The bundled cells of
+Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. The `configurations` group is the top-level
+`test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is a group of its own, not copied yet. The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
 (`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`).
 
@@ -78,7 +78,7 @@ There is one `excluded as` line for each reason with at least one exclusion, in 
 
 **The command.** Buck2's `targets ARGS` is the engine's `targets --json ARGS`, with any `--json` or `--json-lines` in ARGS given once as
 `--json` (the engine prints the same objects; the `labels` match reads either form). Every other argument
-is passed as written, and the engine refuses a flag it does not have. Any other command of Buck2 (`uquery`, `cquery`, `build`, `audit`, ...)
+is passed as written, and the engine refuses a flag it does not have. Buck2's `cquery ARGS` is the engine's `cquery ARGS`. Any other command of Buck2 (`uquery`, `build`, `audit`, ...)
 has no engine command over a tree yet. It is refused, and the case fails with that reason.
 
 **The `.buckconfig`.** These parts are translated:
@@ -119,7 +119,7 @@ comment describes its columns. An error names the table and the line.
   - `console-only`: the test is about Buck2's console output.
   - `rage/log-only`: the test reads Buck2's event log (`log show`, recorded events).
   - `later:WORK`: the first thing in the test that the engine cannot do yet is the later work WORK, one of `buckconfig`, `build`,
-    `configurations`, `load-data`, `macros`, `package-visibility`, `query`, `select`, `sub-packages` and `targets` (tables.zig's `Later` says what
+    `configurations`, `load-data`, `macros`, `package-visibility`, `query`, `sub-packages` and `targets` (tables.zig's `Later` says what
     each covers).
 
   The why says that first thing in words.

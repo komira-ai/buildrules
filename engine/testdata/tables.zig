@@ -84,10 +84,10 @@ pub const Case = struct {
 pub const Later = enum {
     /// A `.buckconfig` the translation refuses: a section, a key or an include RULES.toml has no form for, a cell's own `.buckconfig`.
     buckconfig,
-    /// `buck2 build`, `run`, `clean`, `expand-external-cell` and what a built output is checked for.
+    /// `buck2 build`, `run`, `test`, `clean`, `bxl`, `expand-external-cell`, the analysis of a rule (its implementation run) and what a
+    /// built output is checked for.
     build,
-    /// `buck2 ctargets`, configuration modifiers, `.bucksettings.toml`, and the configuration providers a prelude names when it is loaded
-    /// (`ConfigurationInfo`, `PlatformInfo`, ...; Buck2's bundled `nano_prelude` names them).
+    /// `buck2 ctargets`, configuration modifiers and `.bucksettings.toml`.
     configurations,
     /// `load()` of a `.json` or `.toml` file, bound as its value.
     @"load-data",
@@ -95,10 +95,9 @@ pub const Later = enum {
     macros,
     /// The arguments of `package()` beyond `visibility` and `within_view`: `visibility_exempt_targets` and its checks.
     @"package-visibility",
-    /// `buck2 uquery`, `cquery` and `audit`.
+    /// `buck2 uquery`, `aquery` and `audit`, and what the engine's `cquery` does not take: a query expression, a flag it does not have, the
+    /// output of a configuration rule's own target.
     query,
-    /// `select()` in a build file: engine/rule does not give a build file engine/select's globals (engine/select comes after it).
-    select,
     /// `__internal__.sub_packages()`.
     @"sub-packages",
     /// A flag or an output form of `buck2 targets` the engine's `targets --json` does not have.

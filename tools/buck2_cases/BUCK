@@ -54,6 +54,7 @@ zig_exe(
     )
     for group in [
         "cells",
+        "configurations",
         "external_cells",
         "interpreter",
         "target_graph",
