@@ -96,6 +96,22 @@ test "the real engine's targets answers exit 1 and says so when the globals cann
     try t.expectEqualStrings("out of memory\n", err.written());
 }
 
+test "the real engine's targets still answers exit 1 for want of memory when its error stream cannot be written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try kit.memTree(a, &.{
+        .{ "RULES.toml", "build_file_name = \"BUCK\"\n\n[cells]\n\"root\" = \".\"\n" },
+        .{ "BUCK", "" },
+    });
+    var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err_fails = std.Io.Writer.failing;
+    const code = engine.real().run(failing.allocator(), m.tree(), .{ .verb = .targets, .args = &.{ "--json", "root//:" } }, &out.writer, &err_fails);
+    try t.expectEqual(@as(u8, 1), code);
+    try t.expectEqualStrings("", out.written());
+}
+
 test "a translation answers OutOfMemory when an allocation fails" {
     var fa = kit.Failing.init();
     defer fa.deinit();
