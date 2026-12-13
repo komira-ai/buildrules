@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! cli.zig: each refusal of the flag grammar and its line, the settings a full command line gives, the exit status and stderr of each
 //! outcome of `run` (bad usage, a catalog that cannot be read, a refused catalog, a `--call` that is no program, a session to the end of
-//! stdin, with and without --allow-writes), a call run through fake_child with the settings of the command line, a call, a cancel and a
+//! stdin, with and without --allow-writes), the catalog read beside the executable when `--catalog` is not given (and the refusal when the
+//! path of the executable is not known either), a call run through fake_child with the settings of the command line, a call, a cancel and a
 //! ping served under every allocation failure, a line over the reader's buffer, and stdin or stdout failing. Each test works in a directory of its own (std.testing.tmpDir).
 
 const std = @import("std");
@@ -11,7 +12,7 @@ const K = @import("kit_test.zig");
 const t = std.testing;
 
 const usage =
-    "usage: protomcp serve --catalog FILE --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N]\n" ++
+    "usage: protomcp serve [--catalog FILE] --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N]\n" ++
     "                      [--max-output-bytes N] [--max-concurrent N]\n";
 
 fn refused(argv: []const []const u8, why: []const u8) !void {
@@ -52,8 +53,8 @@ test "cli: the verb, unknown flags, a flag twice, a flag without its value, and 
     try refused(&(base ++ [_][]const u8{"--allow-writes=yes"}), "--allow-writes takes no value");
     try refused(&(base ++ [_][]const u8{"--call-arg"}), "--call-arg needs a value");
     try refused(&(base ++ [_][]const u8{"--call-arg="}), "--call-arg needs a value");
-    try refused(&.{ "protomcp", "serve", "--call", "hk" }, "--catalog is required");
     try refused(&.{ "protomcp", "serve", "--catalog", "c.json" }, "--call is required");
+    try refused(&.{ "protomcp", "serve" }, "--call is required");
 }
 
 test "cli: the numbers: 1 up to each cap, whole, with no sign" {
@@ -87,6 +88,10 @@ test "cli: the settings of a full command line, in either flag form; the default
     try t.expectEqual(@as(u32, 3600), full.timeout_secs);
     try t.expectEqual(@as(u32, 1), full.max_output_bytes);
     try t.expectEqual(@as(u32, 64), full.max_concurrent);
+    // --catalog is optional: left out, the catalog is the one beside the executable (run)
+    const beside = try parsed(a, &.{ "protomcp", "serve", "--call", "hk" });
+    try t.expectEqualStrings("", beside.catalog);
+    try t.expectEqualStrings("hk", beside.call);
     const plain = try parsed(a, &base);
     try t.expect(!plain.allow_writes);
     try t.expectEqual(@as(usize, 0), plain.call_args.len);
@@ -108,23 +113,28 @@ fn makeHk(dir: std.fs.Dir) !void {
 
 /// `run` in `dir` with `argv` and `input` on stdin; then again under every allocation failure (no call runs a command in these).
 fn runIn(a: std.mem.Allocator, dir: std.fs.Dir, argv: []const []const u8, input: []const u8) !Ran {
+    return runWith(a, dir, env, argv, input);
+}
+
+/// `runIn` with the environment `e` in place of `env`.
+fn runWith(a: std.mem.Allocator, dir: std.fs.Dir, e: cli.Env, argv: []const []const u8, input: []const u8) !Ran {
     var in = std.Io.Reader.fixed(input);
     var out = std.Io.Writer.Allocating.init(a);
     var log = std.Io.Writer.Allocating.init(a);
-    const code = try cli.run(t.allocator, dir, argv, env, "0.0-dev", &in, &out.writer, &log.writer);
-    try K.everyAllocationFails(runOnly, .{ dir, argv, input });
+    const code = try cli.run(t.allocator, dir, argv, e, "0.0-dev", &in, &out.writer, &log.writer);
+    try K.everyAllocationFails(runOnly, .{ dir, e, argv, input });
     return .{ .code = code, .stdout = out.written(), .stderr = log.written() };
 }
 
 /// `run` with `a` as its allocator and what it writes going to writers of the testing allocator, the answer dropped: what `runIn` runs
 /// again under every allocation failure.
-fn runOnly(a: std.mem.Allocator, dir: std.fs.Dir, argv: []const []const u8, input: []const u8) !void {
+fn runOnly(a: std.mem.Allocator, dir: std.fs.Dir, e: cli.Env, argv: []const []const u8, input: []const u8) !void {
     var in = std.Io.Reader.fixed(input);
     var out = std.Io.Writer.Allocating.init(t.allocator);
     defer out.deinit();
     var log = std.Io.Writer.Allocating.init(t.allocator);
     defer log.deinit();
-    _ = try cli.run(a, dir, argv, env, "0.0-dev", &in, &out.writer, &log.writer);
+    _ = try cli.run(a, dir, argv, e, "0.0-dev", &in, &out.writer, &log.writer);
 }
 
 /// A writer that holds what fits in `buffer` and fails when it has to pass anything on: a write past the buffer, or a flush of what
@@ -185,6 +195,64 @@ test "cli: run: bad usage is exit 2 with the usage; a catalog that cannot be rea
     const path = try runIn(a, tmp.dir, &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "./data" }, ping);
     try t.expectEqual(@as(u8, 2), path.code);
     try t.expectEqualStrings("protomcp: --call ./data: no executable file of that name\n", path.stderr);
+}
+
+test "cli: run without --catalog reads the file named for the executable (its path and .catalog.json), and --catalog beats it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "site-mcp.catalog.json", .data = K.guided });
+    try tmp.dir.writeFile(.{ .sub_path = "hk.json", .data = K.hostkeeper });
+    try makeHk(tmp.dir);
+    const absolute = try std.fmt.allocPrint(a, "{s}/site-mcp", .{try tmp.dir.realpathAlloc(a, ".")});
+    const init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}\n";
+    const beside = [_][]const u8{ "protomcp", "serve", "--call", "hk" };
+    // the path of the executable, absolute as the system gives it or relative to the working directory
+    for ([_][]const u8{ absolute, "site-mcp" }) |exe_path| {
+        const got = try runWith(a, tmp.dir, .{ .home = "the-home", .path = ".", .exe_path = exe_path }, &beside, init);
+        try t.expectEqual(@as(u8, 0), got.code);
+        try t.expectEqualStrings(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"guided\",\"version\":\"0.0-dev\"},\"instructions\":\"Start with get_weather and pass a city name.\\nset_units changes every later reply.\"}}\n",
+            got.stdout,
+        );
+        try t.expectEqualStrings("protomcp: serving guided: 1 of 1 tools listed, write tools left out (no --allow-writes)\n", got.stderr);
+    }
+    // --catalog names the catalog, whatever sits beside the executable
+    const flagged = try runWith(a, tmp.dir, .{ .home = "the-home", .path = ".", .exe_path = "site-mcp" }, &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "hk" }, "");
+    try t.expectEqual(@as(u8, 0), flagged.code);
+    try t.expectEqualStrings("protomcp: serving hostkeeper: 1 of 2 tools listed, write tools left out (no --allow-writes)\n", flagged.stderr);
+}
+
+test "cli: run without --catalog and without the path of the executable is bad usage; a default catalog that cannot be read or is refused is named by its path" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "old-mcp.catalog.json", .data = "{\"schema\": 2, \"server\": \"s\", \"tools\": []}" });
+    try tmp.dir.writeFile(.{ .sub_path = "bad-mcp.catalog.json", .data = "{\"schema\": 1, \"server\": \"s\", \"instructions\": \"\", \"tools\": []}" });
+    try makeHk(tmp.dir);
+    const serve_hk = [_][]const u8{ "protomcp", "serve", "--call", "hk" };
+    const unknown = try runWith(a, tmp.dir, .{ .home = "the-home", .path = "." }, &serve_hk, "");
+    try t.expectEqual(@as(u8, 2), unknown.code);
+    try t.expectEqualStrings("protomcp: --catalog is required: the path of this executable is not known\n" ++ usage, unknown.stderr);
+    try t.expectEqualStrings("", unknown.stdout);
+    // --call is still checked first
+    const no_call = try runWith(a, tmp.dir, .{}, &.{ "protomcp", "serve" }, "");
+    try t.expectEqualStrings("protomcp: --call is required\n" ++ usage, no_call.stderr);
+    const missing = try runWith(a, tmp.dir, .{ .path = ".", .exe_path = "no/dir/site-mcp" }, &serve_hk, "");
+    try t.expectEqual(@as(u8, 2), missing.code);
+    try t.expectEqualStrings("protomcp: cannot read the catalog no/dir/site-mcp.catalog.json (FileNotFound)\n", missing.stderr);
+    try t.expectEqualStrings("", missing.stdout);
+    const old = try runWith(a, tmp.dir, .{ .path = ".", .exe_path = "old-mcp" }, &serve_hk, "");
+    try t.expectEqual(@as(u8, 1), old.code);
+    try t.expectEqualStrings("protomcp: old-mcp.catalog.json: schema 2: this protomcp reads schema 1 only\n", old.stderr);
+    const bad = try runWith(a, tmp.dir, .{ .path = ".", .exe_path = "bad-mcp" }, &serve_hk, "");
+    try t.expectEqual(@as(u8, 1), bad.code);
+    try t.expectEqualStrings("protomcp: bad-mcp.catalog.json: instructions: not a string of 1 to 4096 bytes\n", bad.stderr);
+    try t.expectEqualStrings("", bad.stdout);
 }
 
 test "cli: run serves stdin to its end: the start line, a call run through --call with its --call-arg and HOME, and exit 0" {
@@ -339,6 +407,14 @@ test "cli: a reply or a log line that cannot be written or flushed ends run with
         &.{ "protomcp", "serve", "--catalog", "hk.json", "--call", "absent" },
         &serve_hk,
     };
+    // the refusal of a missing path of the executable is one more line of the same kind
+    for ([_]usize{ 0, 4096 }) |size| {
+        const buf = try a.alloc(u8, size);
+        var log = failingWriter(buf);
+        var sink = std.Io.Writer.Allocating.init(a);
+        var in = std.Io.Reader.fixed("");
+        try t.expectError(error.WriteFailed, cli.run(a, tmp.dir, &.{ "protomcp", "serve", "--call", "hk" }, .{ .path = "." }, "0.0-dev", &in, &sink.writer, &log));
+    }
     for (outcomes) |argv| {
         for ([_]usize{ 0, 4096 }) |size| {
             const buf = try a.alloc(u8, size);

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "server": "guided",
+  "instructions": "Start with get_weather and pass a city name.\nset_units changes every later reply.",
+  "tools": [
+    {
+      "name": "get_weather",
+      "method": "example.weather.v1.Weather/Get",
+      "access": "read",
+      "argv": [
+        "weather",
+        "get"
+      ],
+      "description": "Get current weather information for a location",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "location"
+        ]
+      }
+    }
+  ]
+}

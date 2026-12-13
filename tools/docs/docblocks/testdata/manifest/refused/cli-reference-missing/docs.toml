@@ -1,0 +1,21 @@
+# `api.cli` names demo-cli, and the build writes no command reference of it: no cli.txt, so no --cli-reference.
+schema = 1
+name = "demo"
+summary = "A demo tool that shows one thing."
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start"
+pages = ["docs/index.md"]
+
+[[binding]]
+name = "demo-cli"
+kind = "command"
+
+[api]
+cli = "demo-cli"

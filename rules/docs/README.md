@@ -9,7 +9,7 @@ has these rules:
 | `doc_examples` | lists example files (`srcs`) and runs a test program (`run`) over them as a build action. Its output, the marker `<name>.sha256`, holds the sha256 of the srcs and exists only if the run passed. |
 | `doc_examples_check` | fails the build with `example-untested` for each file under a root of `[examples]` in a `docs.toml` that no `doc_examples` target lists. |
 | `docs_check` | runs the docblocks a repository pins from a release, on a linux x86_64 execution platform, and writes its report. |
-| `docs_site` | a macro: the checks of a repository's documentation, one target each, from its `docs.toml`, its pages, its example targets and the programs it binds; the reference pages of its API and its command line; and the site. |
+| `docs_site` | a macro: the checks of a repository's documentation, one target each, from its `docs.toml`, its pages, its example targets and the programs it binds; the reference pages of its API and its command line; the site written behind them; and the MCP server of a `docs.toml` that declares one, the program and its catalog. |
 | `proto_descriptors` | runs a repository's descriptor dump binary with an empty environment in an empty directory; its output is the `descriptors.binpb` the dump wrote, byte for byte. |
 
 The code blocks of this page are not run yet; they are marked `text`.
@@ -204,10 +204,7 @@ docs_site(
     interpreters = {"sh": "buildrules//rules/pins:busybox"},
     examples = [":greet"],
     example_roots = ["examples"],
-    protos = ["proto/demo.proto"],
     descriptors = ":descriptors",
-    allow_undocumented = "api_undocumented.txt",
-    cli = "demo-cli",
     skill = True,
     cli = "demo-cli",
 )
@@ -217,7 +214,7 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 
 | target | what it runs | red with |
 |---|---|---|
-| `:docs_manifest` | `docblocks manifest`: `docs.toml` against its schema and the pages, each `--bind` both ways | `page-unlisted`, `runner-unbound`, `binding-missing`, `binding-unused` and the other codes of `manifest` |
+| `:docs_manifest` | `docblocks manifest`: `docs.toml` against its schema and the pages, each `--bind` both ways, and `cli` against `[api] cli` both ways | `page-unlisted`, `runner-unbound`, `binding-missing`, `binding-unused`, `cli-reference-missing` and the other codes of `manifest` |
 | `:docs_links` | `docblocks links`: every link and anchor of the pages | `link-dead`, `anchor-dead`, `link-escape`, `link-http` |
 | `:docs_examples` | `doc_examples_check` over the files under `example_roots` and the targets of `examples` | `example-untested`, or a run of an example that failed |
 | `:docs_blocks_<page>` | `docblocks run` over one page: one action and one report per page | a block that failed (`output differs`, `exit 1, expected 0`, ...) and the `fence-*` and `hidden-*` codes |
@@ -229,7 +226,7 @@ The targets it makes, each on a linux x86_64 execution platform with the docbloc
 | `:docs_check_dist` | `docsite check-dist` on `dist` | a code of `check-dist` |
 | `:docs_publish` | `docsite publish-script` on `dist`, once `:docs_check_dist` passed: the bundle of the held publish script | a code of `publish-script` |
 | `:docs_repro` | `docsite render` twice, from copies of the tree at two paths into two directories, then `dist_same` on the two | `docs_repro: <path>: ...`, a path or a byte that differs |
-| `:docs_mcp` | `docsite mcp-on`: the gate of the site's MCP server | `mcp-off`, when `docs.toml` declares no `[api.mcp]` |
+| `:docs_mcp` | the site's MCP server: `docsite mcp-flags`, `protodoc catalog` and a copy of `protomcp`; its outputs are `docs-mcp` and `docs-mcp.catalog.json` | `mcp-off`, when `docs.toml` declares no `[api.mcp]`; `mcp-needs-api` and `mcp-instructions-long` of the manifest; `mcp-descriptors-missing`, when the call gives no `descriptors` |
 
 The names start with `name`: a call with `name = "site"` makes `:site_manifest` and so on. The page `docs/run-a-query.md` (relative to the
 package) is `:docs_blocks_docs_run_a_query`: the path without `.md`, each character but a letter or a digit made `_`; two pages that come
@@ -271,9 +268,31 @@ site, `api` and `cli`, the targets of its reference pages, `skill`, the `:<name>
 when docs.toml has `[skill]` (the macro passes it), and `renderer`, the program run as `<renderer> render --docs FILE --out DIR` (docsite
 by default; its tests give a variant of docsite with a defect).
 
-`:docs_mcp` is red with `mcp-off` when `docs.toml` declares no MCP server (`[api.mcp]`, tools/docs/README.md, "docsite mcp-on"); its
-one output is the marker that `docsite mcp-on` passed, and nothing of the server is built yet. It carries no `docs_site` label, so no change selects it, and
-a wildcard build of a package whose site declares no server is red: build the targets by name.
+`:docs_mcp` is the MCP server of the site (tools/docs/README.md, "docsite mcp-flags", "protodoc" and "protomcp"), made of three actions in a
+directory of the target's own, where `docs.toml` is at its root and each page at its repository path (the instructions page is one of the
+pages, so it is in it):
+
+1. `docsite mcp-flags --docs <tree>/docs.toml --out docs_mcp.flags [--descriptors SET]` writes the flags of `protodoc catalog`, one
+   `--name=value` a line: the descriptor set, the server's name (`[api.mcp] server_name`, else the site's `name` of `docs.toml`), the
+   instructions page and each method `[api.excluded]` names. The report of `:docs_manifest` is a hidden input, so the action runs only once the
+   manifest passed, and the refusals only the manifest makes, `mcp-needs-api` (`[api.mcp]` with no `[api] protos` and `cli`) and
+   `mcp-instructions-long` (an instructions page over 4096 bytes), fail the target. A `docs.toml` that declares no `[api.mcp]` is `mcp-off`, and
+   one that does with no `descriptors` in the call is `mcp-descriptors-missing`; the paths in those lines are those of the tree.
+2. `protodoc catalog --flags-file docs_mcp.flags --out docs-mcp.catalog.json` writes the catalog (tools/docs/README.md, "protodoc catalog"):
+   the tools made from the descriptor set and the instructions in it, with the descriptor set and the tree as inputs.
+3. `docs-mcp`, a copy of the protomcp executable (`protomcp`, `buildrules//tools/docs/protomcp:protomcp_cli`, linux x86_64, by default;
+   `buildrules//tools/docs/protomcp:protomcp_macos_arm64` is the same program for a Mac). An executable stays one.
+
+The program and the catalog are **two files side by side**, named for the site: `<name>-mcp` and `<name>-mcp.catalog.json`, in the target's
+output directory (`:docs_mcp[binary]` and `:docs_mcp[catalog]` are one each; its default outputs are both, and `buck2 run :docs_mcp` runs the
+program with the catalog beside it). protomcp started with no `--catalog` reads `<its own path>.catalog.json`, so the pair works wherever it is
+copied to, as long as the two files keep their names and stay together. The catalog is not put in the program: bytes appended to a macOS
+executable could break its ad-hoc signature, and the program stays the program of every site, byte for byte. The site's name is in
+neither file but as the server's name, when `docs.toml` leaves `server_name` out: two sites of the same inputs and one `server_name` write the
+same bytes.
+
+`:docs_mcp` carries no `docs_site` label, so no change selects it, and a wildcard build of a package whose site declares no server is red:
+build the targets by name.
 
 - `manifest`: the `docs.toml`, a file of the package.
 - `tools`: a `[[binding]]` of kind `command` for each name, bound to a target whose one default output is a program: it is on the PATH of
@@ -287,30 +306,35 @@ a wildcard build of a package whose site declares no server is red: build the ta
   FILE`, a CPython `python3 -I FILE`, a Mojo compiler `mojo run`. These are no `[[binding]]`. Any other language is refused when the BUCK
   file is loaded: it runs through a runner.
 - `examples`: the `doc_examples` targets, and `example_roots` the directories of `[examples] roots`, relative to the package.
+- `protomcp`: the program the server is a copy of, `buildrules//tools/docs/protomcp:protomcp_cli` by default.
 - `pages`: the Markdown files on disk, every `.md` file of the package by default (a glob does not go into a package below). A package
   that holds other Markdown files gives its own glob: `pages = glob(["docs/**/*.md"]) + ["README.md"]`. Each check is given each page
   and `docs.toml` by its repository path, the path docs.toml names it with, also for a file of the root package (Buck2 writes `README.md`
   there as `./README.md`); this repository's own site, `//:docs` (docs/docs.toml), has README.md as a page.
-- `protos`: the `.proto` files `[api] protos` of docs.toml names, files of the package. They are inputs of `:docs_manifest`, which reads
-  them at their repository paths: `api-proto-missing` for one that is not there, and `excluded-unused` for an `[api.excluded]` key
-  (`"<Service>/<Method>" = reason`) that names no method they declare.
-- `descriptors`: the FileDescriptorSet of the protos, the one default output of a target (a `proto_descriptors` target, below). Given
-  exactly when `protos` is; `:docs_api` writes the API pages from it, and render puts them under `/reference/api/<path>/`: the page of a
-  method at `/reference/api/<Service>/<Method>/`, of a service at `/reference/api/<Service>/`, of a package at `/reference/api/<package>/`.
+- `protos`: the `.proto` files `[api] protos` of docs.toml names, files of the package: every `.proto` file of the package by default.
+  They are inputs of `:docs_manifest`, which reads them at their repository paths: `api-proto-missing` for one that is not there, and
+  `excluded-unused` for an `[api.excluded]` key (`"<Service>/<Method>" = reason`) that names no method they declare.
+- `descriptors`: the target whose one default output is the `FileDescriptorSet` of `[api] protos` (a `proto_descriptors` target, below).
+  `:docs_api` writes the API pages from it, and render puts them under `/reference/api/<path>/`: the page of a method at
+  `/reference/api/<Service>/<Method>/`, of a service at `/reference/api/<Service>/`, of a package at `/reference/api/<package>/`. Render
+  takes the pages exactly when `docs.toml` names `[api] protos` (exit 2 otherwise), so a site whose `[api]` names protos gives
+  `descriptors`. The MCP catalog is made from the same set, so the API the reference describes is the API the server serves; left out,
+  `:docs_mcp` is red with `mcp-descriptors-missing` for a `docs.toml` that declares `[api.mcp]`.
 - `require_comments` (True by default) and `allow_undocumented`: `protodoc pages --require-comments` refuses each element a page shows
   with no comment, `undocumented-new`, unless its full name is a line of the `allow_undocumented` file (a file of the package, written by
   hand; `#` lines and blank lines are skipped); a name the file lists that has a comment now, or names nothing, is `allowlist-stale`. So
   the file may only shrink: a new element comes with its comment, and an element given its comment leaves the file in the same change.
-  `allow_undocumented` with `require_comments = False` is refused when the BUCK file is loaded.
+  `allow_undocumented` with `require_comments = False`, or without `descriptors`, is refused when the BUCK file is loaded.
 - `api_cli_style`: how a method page names its command line, protodoc's `--cli-style`: `none` (the default) writes no command line,
   `hk` writes `hk <service> <method>` and `call` writes `js call <package>.<Service>/<Method>`.
 - `skill`: True exactly when `docs.toml` has `[skill]`: the call makes `:docs_skill` and gives its bundle to the render, which refuses a
   `[skill]` without one and one without `[skill]` (exit 2). A skill that includes `api` is not assembled by the call yet: `assemble` stops,
   exit 2, without `--api`.
-- `cli`: the name `[api] cli` of `docs.toml` gives, one of `tools` (a name that is not is refused when the BUCK file is loaded): the call
+- `cli`: the name `[api] cli` of `docs.toml` gives, one of `tools` (a name that is not is refused when the BUCK file is loaded), given
+  exactly when `docs.toml` names `[api] cli`: `:docs_manifest` is given it as `--cli-reference` and is red with `cli-reference-missing`
+  when `docs.toml` names `[api] cli` and the call gives none or another name, or the call gives one and `docs.toml` names none. The call
   makes `:docs_cli`, `cli_reference` run on the program of that tool, render puts the page at `/reference/cli/` (render takes it as
-  `--cli`), and, with `skill = True`, the call gives the page to `assemble` as `--cli` too,
-  so the skill must include `cli` (`assemble` refuses `--cli` for a skill that does not, and a skill that includes `cli` without it, exit
+  `--cli`), and, with `skill = True`, the call gives the page to `assemble` as `--cli` too, so the skill must include `cli` (`assemble` refuses `--cli` for a skill that does not, and a skill that includes `cli` without it, exit
   2). `cli_commands`: the commands of the reference in order, each its words after the program's name, `""` the program itself; none,
   and they are discovered from the program's own help: its clap `Commands:` block, or the program alone when it has none. Commands without `cli` are refused
   when the BUCK file is loaded. This repository's own site names the commands of `buildrules` (the root BUCK), whose help lists them in a
@@ -379,6 +403,8 @@ and held by `buck2 bxl //ci:completeness.bxl:check`, which builds it, requires i
 | `undocumented_new` | the site of `undocumented_new`: its API pages are not written, so render does not run | `undocumented-new` | `docs` |
 | `allowlist_stale_api` | the allow file lists `Hello`, which has a comment | `allowlist-stale` | `docs_api` |
 | `excluded_unused_manifest` | `[api.excluded]` names `Greeter/Gone`, which `greeter.proto` does not declare | `excluded-unused` | `docs_manifest` |
+| `cli_without_reference_manifest` | `[api] cli` names `demo-cli`, and the call gives no `cli`, so the build writes no command reference | `cli-reference-missing` | `docs_manifest` |
+| `cli_without_reference` | the site of `cli_without_reference`: its manifest check is red, so render does not run | `cli-reference-missing` | `docs` |
 | `repro_map_order_turns_red` (row map_order_dependence_turns_red) | the renderer writes `files.txt` in the order of a hash map keyed by where each file was written | `docs_repro: files.txt: the two renders differ at byte ` | `repro_without_fault` |
 | `repro_absolute_path_turns_red` (row absolute_path_turns_red) | the renderer writes the absolute path of `--out` at the end of `index.html` | `docs_repro: index.html: the two renders differ at byte ` | `repro_without_fault` |
 | `repro_clock_turns_red` (row clock_turns_red) | the renderer writes the clock's time at the end of `sitemap.xml` | `docs_repro: sitemap.xml: the two renders differ at byte ` | `repro_without_fault` |
@@ -390,9 +416,37 @@ by hand for these tests and never shipped, docsite (its `cli.zig`) with a defect
 no such flag. `repro_without_fault`, the variant with `--fault none`, builds green: the variant writes what docsite writes but for its
 defect (its own test, `repro_variant_unit`, holds that byte for byte), so each red row is red for its defect alone.
 
-`tests/fixture`'s own `:docs_mcp` is red with `mcp-off` (the FAULTY row docs_mcp_with_mcp_false_fails_mcp_off): its `docs.toml` declares no
-`[api.mcp]`. It is left out of `//ci:all` and held the same way, its control the fixture's site, `:docs`; the case of a `docs.toml` that
-declares one is held by docsite's unit tests (`mcp_on_with_api_mcp_exits_0`).
+`tests/fixture`'s own `:docs_mcp` is red with `mcp-off` (the FAULTY row mcp_false_fails_mcp_off): its `docs.toml` declares no
+`[api.mcp]`. It is left out of `//ci:all` and held the same way, its control the fixture's site, `:docs`.
+
+### The MCP server of docs_site
+
+`tests/fixture_mcp` is a repository's documentation with an MCP server, written by hand: a `docs.toml` whose `[api]` names `proto/demo.proto`
+(a service of two methods, one read and one excluded by name in `[api.excluded]`) and the binding `demo-cli`, `[api.mcp]` with a `server_name`
+and the page `docs/mcp.md` as the instructions, and the catalog it must write, `expect.catalog.json`, written by hand byte for byte. Its
+descriptor set is the `proto_descriptors` target `:descriptors`, whose dump (`dump.zig`, started by `dump_main.zig`, with its tests in
+`dump_test.zig` and its own coverage floor) writes the set of `demo.proto` with a few lines of protobuf encoding done at compile time: the
+file, its messages, the service, the method option 50300 (`ACCESS_READ`) on the read method and the comment of each message, field,
+service and method in the source code info, so its API pages need no allow file. `docs_site` is called twice there, `docs` and `again`,
+with the same inputs, each with `cli = "demo-cli"`, the binding `[api] cli` names, bound to the program of the green fixture
+(`tests/greeter.zig`), whose help is the command reference. Everything in it is green (`//ci:all`).
+
+| target | what it shows |
+|---|---|
+| `//rules/docs/tests:mcp_output` `mcp_true_builds_binary_and_catalog` | `docs-mcp` and `docs-mcp.catalog.json` exist (the test is handed each file in a directory of its own, so it holds the names), the catalog is named for the program, the program is executable, the catalog is `expect.catalog.json` byte for byte and its `instructions` are the text of `docs/mcp.md` whole |
+| `//rules/docs/tests:mcp_output` `catalog_is_a_separate_file` | the program is the protomcp executable byte for byte and holds neither the catalog nor its instructions |
+| `//rules/docs/tests:mcp_output` `same_inputs_equal_bytes` | `again-mcp` and `again-mcp.catalog.json` are the same bytes as the files of `docs`, each named for its site |
+| `//rules/docs/tests:mcp_start` | the program and the catalog copied into a directory of the test's own as `site-mcp` and `site-mcp.catalog.json` and started with `serve --call`, no `--catalog`: `initialize` carries the instructions, `tools/list` lists `greeter_greet` |
+| `//rules/docs/tests:mcp_start_macos` (`_macos_bin`) | the same test compiled for macOS and run on a farm's Mac with `protomcp_macos_arm64`; no pull request builds it (`farm-macos.yml`, after the merge) |
+
+The red ones are in `tests/fixture_faulty` and `tests/fixture`, left out of `//ci:all` and held by `buck2 bxl //ci:completeness.bxl:check`
+(ci/negative.bzl, `FAULTY`), the control of each `//rules/docs/tests/fixture_mcp:docs_mcp`:
+
+| target | the defect | red with |
+|---|---|---|
+| `fixture:docs_mcp` (row mcp_false_fails_mcp_off) | `docs.toml` declares no `[api.mcp]` | `mcp-off` |
+| `fixture_faulty:mcp_without_protos_fails_mcp` | `[api.mcp]` and `[api]` with a `cli` and no `protos` | `mcp-needs-api` |
+| `fixture_faulty:instructions_over_4kib_refused_mcp` | an instructions page of 4097 bytes | `mcp-instructions-long` |
 
 `//rules/docs/tests:docs_site_output` (`tests/site_test.zig`) reads back what the green fixture's targets wrote: `docs_green_makes_dist`
 (`dist` holds each page and its raw twin, the reference pages and theirs, `llms.txt` and `llms-full.txt`, `sitemap.xml` and `robots.txt`,
@@ -424,8 +478,8 @@ this directory (`BUCK`): `page_in_its_own_action_only_is_accepted`, `action_taki
 `page_in_another_action_is_refused` and `action_taking_no_page_is_refused`; and `check_program`, the refusal of a tool or runner that is not
 one program, has `program_with_one_output_is_accepted`, `program_with_no_output_is_refused` and `program_with_two_outputs_is_refused`.
 The refusals of a call when its BUCK file is loaded are `check_api`, `check_bindings`, `check_cli`, `check_interpreters` and
-`check_page_targets` (checks.bzl), held the same way: `api_of_protos_and_descriptors_is_accepted`, `site_without_api_is_accepted`,
-`protos_without_descriptors_are_refused`, `descriptors_without_protos_are_refused`, `allow_file_without_required_comments_is_refused`,
+`check_page_targets` (checks.bzl), held the same way: `api_of_descriptors_and_an_allow_file_is_accepted`, `site_without_api_is_accepted`,
+`allow_file_without_required_comments_is_refused`, `allow_file_without_descriptors_is_refused`,
 `tools_and_runners_apart_are_accepted`, `name_bound_as_tool_and_runner_is_refused`, `cli_of_a_tool_is_accepted`,
 `no_cli_and_no_commands_are_accepted`, `cli_that_is_no_tool_is_refused`, `cli_commands_without_cli_are_refused`,
 `interpreters_of_their_languages_are_accepted`, `interpreter_of_another_language_is_refused`, `pages_of_distinct_targets_are_accepted` and `pages_of_one_target_are_refused` (`docs/a-b.md` and `docs/a_b.md`, both

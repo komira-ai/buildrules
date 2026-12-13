@@ -1,12 +1,13 @@
 # tools/docs/protomcp: the MCP server of a catalog (tools/docs/README.md, "protomcp"). JSON-RPC lines (src/rpc.zig), the catalog
 # `protodoc catalog` writes, read and checked whole (src/catalog.zig), the check of a call's arguments against its input schema
 # (src/args.zig), both protocol eras chosen for each line (src/server.zig), the command line each call runs (src/exec.zig), the calls
-# running at once and their cancels (src/calls.zig), and the flags and the stdio loop (src/cli.zig). Zig, built and tested as build
+# running at once and their cancels (src/calls.zig), and the flags and the stdio loop (src/cli.zig; the catalog is read beside the
+# executable when it is given no --catalog, the path of the executable coming from src/main.zig). Zig, built and tested as build
 # actions on linux x86_64. The catalogs and the session files of the tests are written by hand (src/testdata); the command the tests'
 # calls run is :fake_child (src/fake_child.zig).
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
-load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 _ZIG = "buildrules//rules/pins:zig_next"
@@ -109,9 +110,28 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
+# The program for macOS on Apple silicon (release bundles and docs_site's :<name>_mcp copy it beside a catalog): :protomcp_cli (the same
+# sources and unit tests) for the aarch64-macos target triple, cross-compiled on the linux execution platform. The triple is written
+# twice on purpose: here, and as the `expect` of its zig_exe_target_test, so a change to one alone is red (as for protodoc's release
+# executables, tools/docs/protodoc/BUCK).
+zig_exe(
+    name = "protomcp_macos_arm64",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/main.zig",
+    imports = _SRCS,
+    deps = ["//cli:buildrules_version"],
+    zig = _ZIG,
+    target = "aarch64-macos",
+    unit_tests = [":" + name for name in _TESTS] + [":all_unit", "buildrules//rules/pins:zig_next_version"],
+    visibility = ["PUBLIC"],
+)
+
+zig_exe_target_test(name = "macos_arm64_is_aarch64_macos", exe = ":protomcp_macos_arm64", expect = "aarch64-macos", same_tests_as = ":protomcp_cli", visibility = ["PUBLIC"])
+
 # The built program end to end: a session on its stdin answered on its stdout with its log on stderr and exit 0, a call run through
-# :fake_child found in its PATH with HOME alone in its environment, a catalog of another schema refused with exit 1, and exit 2 for an
-# unknown flag and for a --call not in its PATH.
+# :fake_child found in its PATH with HOME alone in its environment, a catalog of another schema refused with exit 1, exit 2 for an
+# unknown flag and for a --call not in its PATH, and a copy of the program named site-mcp that reads site-mcp.catalog.json beside it
+# when given no --catalog (exit 2 when none is there).
 zig_test(
     name = "protomcp_driver",
     exec_compatible_with = LINUX_X86_64,

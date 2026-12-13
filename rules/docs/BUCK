@@ -153,22 +153,18 @@ refuses("pages_of_one_target_are_refused", check_page_targets, ["docs_site docs"
     "docs_site docs: the pages docs/a-b.md and docs/a_b.md are both the target docs_blocks_docs_a_b; rename one",
 ])
 
-# The refusals of a docs_site call's API (checks.bzl, `check_api`): protos and the descriptor set come together, and an allow file of
-# undocumented elements goes with required comments.
-accepts("api_of_protos_and_descriptors_is_accepted", check_api, ["docs_site docs", ["proto/demo.proto"], True, True, True])
+# The refusals of a docs_site call's API pages (checks.bzl, `check_api`): an allow file of undocumented elements goes with required comments
+# and with a descriptor set.
+accepts("api_of_descriptors_and_an_allow_file_is_accepted", check_api, ["docs_site docs", True, True, True])
 
-accepts("site_without_api_is_accepted", check_api, ["docs_site docs", [], False, False, True])
+accepts("site_without_api_is_accepted", check_api, ["docs_site docs", False, False, True])
 
-refuses("protos_without_descriptors_are_refused", check_api, ["docs_site docs", ["proto/demo.proto"], False, False, True], [
-    "docs_site docs: `protos` is given and `descriptors` is not; the API pages are written from the descriptor set of the protos",
-])
-
-refuses("descriptors_without_protos_are_refused", check_api, ["docs_site docs", [], True, False, True], [
-    "docs_site docs: `descriptors` is given and `protos` is not",
-])
-
-refuses("allow_file_without_required_comments_is_refused", check_api, ["docs_site docs", ["proto/demo.proto"], True, True, False], [
+refuses("allow_file_without_required_comments_is_refused", check_api, ["docs_site docs", True, True, False], [
     "docs_site docs: `allow_undocumented` is given and `require_comments` is False",
+])
+
+refuses("allow_file_without_descriptors_is_refused", check_api, ["docs_site docs", False, True, True], [
+    "docs_site docs: `allow_undocumented` is given and `descriptors` is not; the allow file lists elements of the descriptor set",
 ])
 
 # The refusals of a call's `cli` when its BUCK file is loaded (checks.bzl, `check_cli`): the command reference runs the program of a tool, so

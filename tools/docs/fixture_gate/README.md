@@ -25,8 +25,8 @@ added to docblocks is a code the gate asks a fixture of with nothing else to cha
 For each family (`src/gate.zig`):
 
 - each fixture has an `expect.json`, a report of docblocks written by hand (`src/expect.zig`), which names only codes of its family;
-- docblocks, run in the fixture's directory (`src/plan.zig` has the command line of each verb: every `.md` file and each line of
-  `bind.txt` for `manifest`; the pages under `docs/`, `README.md` and the root `examples` for `links`; `page.md` with the fixture runner as
+- docblocks, run in the fixture's directory (`src/plan.zig` has the command line of each verb: every `.md` file, each line of
+  `bind.txt` and the line of `cli.txt` as `--cli-reference` for `manifest`; the pages under `docs/`, `README.md` and the root `examples` for `links`; `page.md` with the fixture runner as
   the language `fixture`, a runner that is not there as `absent`, and the fixture runner as the Mojo compiler, which never runs, for
   `run`), exits 0 or 1 and writes that report byte for byte; a fault names the first line that differs, as expect.json has it and as the
   report has it;

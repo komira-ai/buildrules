@@ -51,6 +51,18 @@ test "argv of a manifest fixture: every Markdown file as a page, and each line o
     }, try plan.argv(arena.allocator(), .manifest, listing, paths));
 }
 
+test "argv of a manifest fixture with a cli.txt: its line as --cli-reference, after the bindings; a links fixture takes none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const listing: plan.Listing = .{ .files = &.{ "bind.txt", "cli.txt", "docs.toml", "docs/a.md" }, .binds = &.{"x=command"}, .cli_reference = "x" };
+    try expectWords(&.{
+        "/d/docblocks", "manifest", "--docs", "docs.toml", "--report", "/w/1.json", "--page", "docs/a.md", "--bind", "x=command", "--cli-reference", "x",
+    }, try plan.argv(a, .manifest, listing, paths));
+    try expectWords(&.{ "/d/docblocks", "manifest", "--docs", "docs.toml", "--report", "/w/1.json", "--cli-reference", "x" }, try plan.argv(a, .manifest, .{ .files = &.{"docs.toml"}, .cli_reference = "x" }, paths));
+    try expectWords(&.{ "/d/docblocks", "links", "--docs", "docs.toml", "--report", "/w/1.json", "--page", "docs/a.md" }, try plan.argv(a, .links, listing, paths));
+}
+
 test "argv of a manifest fixture with no page and no binding has neither flag" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -78,7 +90,7 @@ test "argv of a run fixture: page.md with the fixture runner, a runner that is n
 }
 
 test "argv fails cleanly on every allocation that fails" {
-    const listing: plan.Listing = .{ .files = &.{ "docs/a.md", "examples/b.txt" }, .binds = &.{"x=y"} };
+    const listing: plan.Listing = .{ .files = &.{ "docs/a.md", "examples/b.txt" }, .binds = &.{"x=y"}, .cli_reference = "x" };
     for ([_]plan.Verb{ .manifest, .links, .run }) |verb| {
         var n: usize = 0;
         while (true) : (n += 1) {

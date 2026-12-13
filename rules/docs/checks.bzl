@@ -61,13 +61,12 @@ def check_page_actions(who, actions, pages, refuse = fail):
         if takers != [pages[page]]:
             refuse("{}: an edit of {} re-runs {} block action(s) ({}); it must re-run exactly one, that of {}".format(who, page, len(takers), ", ".join(takers), pages[page]))
 
-def check_api(who, protos, has_descriptors, has_allow_file, require_comments, refuse = fail):
-    """The API of a `docs_site` call. `protos` (the `.proto` files of docs.toml's `[api] protos`) and the descriptor set the reference pages
-    are written from (`has_descriptors`) come together: render takes the pages exactly when docs.toml names protos. An allow file of
-    undocumented elements is read only when comments are required. (`cli`, the command reference, is check_cli's.)"""
-    if protos and not has_descriptors:
-        refuse("{}: `protos` is given and `descriptors` is not; the API pages are written from the descriptor set of the protos".format(who))
-    if has_descriptors and not protos:
-        refuse("{}: `descriptors` is given and `protos` is not; list the .proto files docs.toml's `[api] protos` names".format(who))
+def check_api(who, has_descriptors, has_allow_file, require_comments, refuse = fail):
+    """The API pages of a `docs_site` call, written from the descriptor set (`has_descriptors`) with comments required unless the call
+    turns that off. An allow file of undocumented elements lists the exceptions to required comments, so it is read only when comments are
+    required and there is a descriptor set to hold it to. Whether docs.toml's `[api] protos` and the descriptor set come together is held
+    when the site is built: render refuses `--api` without `[api] protos` and `[api] protos` without `--api` (exit 2)."""
     if has_allow_file and not require_comments:
         refuse("{}: `allow_undocumented` is given and `require_comments` is False; the allow file lists the exceptions to required comments".format(who))
+    if has_allow_file and not has_descriptors:
+        refuse("{}: `allow_undocumented` is given and `descriptors` is not; the allow file lists elements of the descriptor set".format(who))

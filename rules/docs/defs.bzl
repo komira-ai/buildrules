@@ -18,14 +18,14 @@ one FileDescriptorSet of a repository's protobuf API, written by that repository
                       reference of its command line (`cli_reference`) when it names one; the bundle of its skill (`skillbundle assemble`)
                       when it has one; the site, `docsite render`'s dist, written only once every check passed, check-dist on it and the
                       bundle of its held publish script; the check that two renders of the same tree at two paths are the same bytes
-                      (`docs_repro`); and the gate of its MCP server, red with mcp-off when docs.toml declares none (rules/docs/README.md,
-                      "docs_site").
+                      (`docs_repro`); and its MCP server, the program and the catalog it reads beside it, red with mcp-off when docs.toml
+                      declares none (rules/docs/README.md, "docs_site").
   docs_repro          renders a site twice, from copies of its tree at two paths into two directories, and holds the two to each
                       other with `dist_same` (dist_same.zig): the same paths and the same bytes, or red naming each that differs. Its
                       one output, the listing of the files, is written only when they are the same.
   proto_descriptors   runs `<dump> --out descriptors.binpb` (proto_descriptors_run.zig) with an empty environment in an empty directory,
                       and the target is that file, the bytes the dump wrote. The directory is the action's output; the target's default
-                      output is the file in it, so a rule that is to read the set (`protodoc pages`, and later the MCP catalog) takes it
+                      output is the file in it, so a rule that is to read the set (`protodoc pages`, the MCP catalog of docs_site) takes it
                       as it takes any file.
 """
 
@@ -208,12 +208,17 @@ def _docs_manifest_impl(ctx):
 
     # `manifest` writes its marker beside the report, `<report>.sha256`, only when it found nothing.
     marker = ctx.actions.declare_output(ctx.label.name + ".json.sha256")
-    # The protos of `[api] protos` are read at their repository paths (api-proto-missing, excluded-unused), so they are inputs.
+    # The protos `[api] protos` names are read by their repository paths (api-proto-missing, excluded-unused), so they are inputs.
     cmd = cmd_args(ctx.attrs._docblocks[RunInfo], "manifest", "--docs", _tree_path(ctx.label.package, ctx.attrs.docs), "--report", report.as_output(), hidden = [marker.as_output()] + ctx.attrs.protos)
     if ctx.attrs.pages:
         cmd.add("--page", [_tree_path(ctx.label.package, p) for p in ctx.attrs.pages])
     if ctx.attrs.binds:
         cmd.add("--bind", ["{}={}".format(n, ctx.attrs.binds[n]) for n in sorted(ctx.attrs.binds.keys())])
+
+    # The program whose command reference the site carries (the call's `cli`): `manifest` holds it to `[api] cli` both ways
+    # (cli-reference-missing), so docs.toml and the call never disagree on it unsaid.
+    if ctx.attrs.cli_reference != None:
+        cmd.add("--cli-reference", ctx.attrs.cli_reference)
     ctx.actions.run(cmd, category = "docs_manifest")
     return [DefaultInfo(default_output = report, other_outputs = [marker])]
 
@@ -222,10 +227,12 @@ _docs_manifest = rule(
     attrs = {
         # Each name the build binds and its kind: `--bind NAME=KIND`, held both ways to the `[[binding]]`s of `docs`.
         "binds": attrs.dict(attrs.string(), attrs.string(), default = {}),
+        # The call's `cli`, the program whose command reference the site carries: `--cli-reference NAME`, given exactly when there is one.
+        "cli_reference": attrs.option(attrs.string(), default = None),
         "docs": attrs.source(),
         # The Markdown files on disk: every page under a root, excluded ones too.
         "pages": attrs.list(attrs.source(), default = []),
-        # The .proto files of `[api] protos`, files of the tree.
+        # The .proto files of `[api] protos`: `manifest` reads each (the methods `[api.excluded]` names must be declared by one).
         "protos": attrs.list(attrs.source(), default = []),
         # The labels of the target: `docs_site` gives each it makes DOCS_SITE_LABEL (site_label.bzl), which the affected-target selector
         # (rules/affected) queries.
@@ -579,32 +586,79 @@ _docs_publish = rule(
 )
 
 def _docs_mcp_impl(ctx):
-    # `docsite mcp-on` exits 1, `mcp-off`, for a docs.toml that declares no MCP server (`[api.mcp]`); `check marker` writes the marker
-    # only when it exits 0, so the target is red with mcp-off. The marker is its one output: nothing of the server is built here yet.
-    on = ctx.actions.declare_output(ctx.label.name + ".on")
+    where = str(ctx.label.raw_target())
+    package = ctx.label.package
+    site = ctx.attrs.site_name
+
+    # The tree docs.toml names its files in, as for the site: docs.toml at its root and each page, the instructions page one of them, at
+    # its repository path. `docsite mcp-flags` writes the path of the instructions page from the directory of docs.toml, and
+    # `protodoc catalog` reads it there.
+    files = {_repo_path(where, package, f): f for f in ctx.attrs.pages}
+    files["docs.toml"] = ctx.attrs.docs
+    tree = ctx.actions.copied_dir(ctx.label.name + ".tree", files)
+
+    # 1. The flags of `protodoc catalog`, one `--name=value` a line: `docsite mcp-flags` exits 1 with mcp-off for a docs.toml that declares
+    # no [api.mcp] and with mcp-descriptors-missing for one that does when the site gives no `descriptors`. The manifest report is a
+    # hidden input: it exists only when `docblocks manifest` found nothing, so mcp-needs-api and mcp-instructions-long, which only the
+    # manifest knows, keep the action from running.
+    flags = ctx.actions.declare_output(ctx.label.name + ".flags")
+    descriptors = None
+    cmd = cmd_args(ctx.attrs._docsite[RunInfo], "mcp-flags", "--docs", cmd_args(tree, format = "{}/docs.toml"), "--out", flags.as_output())
+    if ctx.attrs.descriptors != None:
+        outputs = ctx.attrs.descriptors[DefaultInfo].default_outputs
+        if len(outputs) != 1:
+            fail("{}: {} has {} default outputs; docs_site reads the FileDescriptorSet that is its one default output".format(where, ctx.attrs.descriptors.label.raw_target(), len(outputs)))
+        descriptors = outputs[0]
+        cmd.add("--descriptors", descriptors)
+    ctx.actions.run(cmd_args(cmd, hidden = ctx.attrs.manifest_check[DefaultInfo].default_outputs), category = "docs_mcp_flags")
+
+    # 2. The catalog, named for the program it is read by: `<site>-mcp.catalog.json` beside `<site>-mcp`. The descriptor set and the tree
+    # (the instructions page) are inputs, as the flags file names them by path.
+    catalog = ctx.actions.declare_output(site + "-mcp.catalog.json")
+    inputs = [tree] if descriptors == None else [tree, descriptors]
     ctx.actions.run(
         cmd_args(
-            ctx.attrs._check_exe[RunInfo],
-            "marker",
+            ctx.attrs._protodoc[RunInfo],
+            "catalog",
+            "--flags-file",
+            flags,
             "--out",
-            on.as_output(),
-            "--capture",
-            "--",
-            ctx.attrs._docsite[RunInfo],
-            "mcp-on",
-            "--docs",
-            _tree_path(ctx.label.package, ctx.attrs.docs),
+            catalog.as_output(),
+            hidden = inputs,
         ),
-        category = "docs_mcp_on",
+        category = "docs_mcp_catalog",
     )
-    return [DefaultInfo(default_output = on)]
+
+    # 3. The program: protomcp, byte for byte, copied (an executable stays one). protomcp started with no --catalog reads
+    # `<its own path>.catalog.json`, so the catalog is a file beside it and nothing is appended to the program (appended bytes could
+    # break the ad-hoc signature of a macOS binary).
+    binary = ctx.actions.declare_output(site + "-mcp")
+    ctx.actions.copy_file(binary, _program(where, ctx.attrs.protomcp))
+    return [
+        DefaultInfo(
+            default_outputs = [binary, catalog],
+            sub_targets = {
+                "binary": [DefaultInfo(default_output = binary)],
+                "catalog": [DefaultInfo(default_output = catalog)],
+            },
+        ),
+        RunInfo(args = cmd_args(binary, hidden = catalog)),
+    ]
 
 _docs_mcp = rule(
     impl = _docs_mcp_impl,
     attrs = {
+        "descriptors": attrs.option(attrs.dep(), default = None),
         "docs": attrs.source(),
-        "_check_exe": attrs.exec_dep(default = "buildrules//rules/check:check", providers = [RunInfo]),
+        # The `_docs_manifest` target of the site: its report is a hidden input of the flags.
+        "manifest_check": attrs.dep(),
+        "pages": attrs.list(attrs.source(), default = []),
+        # The program that is copied beside the catalog.
+        "protomcp": attrs.dep(default = "buildrules//tools/docs/protomcp:protomcp_cli", providers = [RunInfo]),
+        # The name of the site: the program is `<site_name>-mcp` and the catalog `<site_name>-mcp.catalog.json`.
+        "site_name": attrs.string(),
         "_docsite": attrs.exec_dep(default = "buildrules//tools/docs/docsite:docsite", providers = [RunInfo]),
+        "_protodoc": attrs.exec_dep(default = "buildrules//tools/docs/protodoc:protodoc_cli", providers = [RunInfo]),
     },
 )
 
@@ -684,23 +738,25 @@ def docs_site(
         examples = [],
         example_roots = [],
         pages = None,
-        protos = [],
+        protos = None,
         descriptors = None,
         require_comments = True,
         allow_undocumented = None,
         api_cli_style = "none",
+        protomcp = None,
         skill = False,
         cli = None,
         cli_commands = [],
         visibility = None):
     """The checks of a repository's documentation (rules/docs/README.md, "docs_site"):
 
-      <name>_manifest          `docblocks manifest`: docs.toml against its schema and the pages, and each binding both ways
+      <name>_manifest          `docblocks manifest`: docs.toml against its schema and the pages, each binding both ways, and `cli`
+                               against `[api] cli` both ways
       <name>_links             `docblocks links`: every link and anchor of the pages
       <name>_examples          `doc_examples_check`: every file under an example root is listed by a doc_examples target that passed
       <name>_blocks_<page>     `docblocks run`: the blocks of one page, one action and one report per page
-      <name>_api               `protodoc pages`: the API pages of `descriptors`, red with undocumented-new and allowlist-stale (with
-                               `protos` alone)
+      <name>_api               `protodoc pages`: the API pages of `descriptors`, red with undocumented-new and allowlist-stale (when
+                               `descriptors` is given)
       <name>_check             all of the above
       <name>_cli               `cli_reference`, when `cli` is given: the command reference page of the tool `cli`, from its `--help`
       <name>_skill             `skillbundle assemble`, when `skill` is True: the bundle of the skill of docs.toml's `[skill]`, its tree
@@ -711,7 +767,9 @@ def docs_site(
       <name>_publish           `docsite publish-script` on dist, once check-dist passed: the bundle of the held publish script
       <name>_repro             `docsite render` twice, from the tree at two paths into two directories, and `dist_same` on the two:
                                red with `docs_repro: <path>: ...` for each path or byte that differs
-      <name>_mcp               `docsite mcp-on`: red with `mcp-off` when docs.toml declares no MCP server (`[api.mcp]`)
+      <name>_mcp               the MCP server of the site: `<name>-mcp`, the program (protomcp, copied), and `<name>-mcp.catalog.json`, the
+                               catalog it reads (`protodoc catalog`), side by side in the target's output directory. `docsite mcp-flags`
+                               is the first step, so the target is red with `mcp-off` when docs.toml declares no MCP server (`[api.mcp]`)
 
     Each target but `<name>_mcp` carries the label `docs_site` (site_label.bzl), by which the affected-target selector (rules/affected)
     finds them: `<name>_mcp` is red for every site that declares no MCP server, so no change selects it; it is built when asked for.
@@ -720,26 +778,29 @@ def docs_site(
     on the PATH of every block by its name, and a runner runs the blocks of the language docs.toml gives it, as `PROGRAM FILE DIR`.
     `interpreters` give the interpreter of `sh`, `python` and `mojo` blocks by language. `examples` are the doc_examples targets
     and `example_roots` the directories (relative to the package) of `[examples] roots`. `pages` are the Markdown files on disk, every
-    `.md` file of the package by default. `skill` is True exactly when docs.toml has `[skill]` (render refuses either alone).
-
-    `protos` are the .proto files docs.toml's `[api] protos` names (files of the package), inputs of the manifest check, and `descriptors`
-    the target whose one default output is their FileDescriptorSet (a `proto_descriptors` target), which `protodoc pages` writes the API
-    pages from: comments required (`require_comments`, True by default) but on the elements the hand-written file `allow_undocumented`
-    lists, a list that may only shrink; `api_cli_style` is how a method page names its command line (protodoc's `--cli-style`, `none` by
-    default, which writes none). `[api.excluded]` is held by the manifest check to the methods of `protos` (excluded-unused). `cli` is the
-    name `[api] cli` of docs.toml gives, one of `tools`, and `cli_commands` the commands of its reference in order ("" the program itself;
-    none: discovered from a clap `Commands:` block); with `skill` too, the skill must include `cli` (assemble refuses the reference
-    otherwise, exit 2). render puts the API pages and the command reference under /reference/ (tools/docs/README.md, "docsite"). A skill
-    that includes `api` is not assembled here yet (`skillbundle assemble` stops, exit 2, without `--api`).
+    `.md` file of the package by default. `protos` are the .proto files of `[api] protos`, which `manifest` reads: every `.proto` file of
+    the package by default. `descriptors` is the target whose default output is the FileDescriptorSet of those protos (a
+    `proto_descriptors` target): `protodoc pages` writes the API pages from it, comments required (`require_comments`, True by default)
+    but on the elements the hand-written file `allow_undocumented` lists, a list that may only shrink, and `api_cli_style` is how a method
+    page names its command line (protodoc's `--cli-style`, `none` by default, which writes none); the MCP catalog is made from it too, and
+    a docs.toml whose `[api]` names protos, or that declares `[api.mcp]`, needs it (render refuses a docs.toml with `[api] protos` without the pages,
+    exit 2). `[api.excluded]` is held by the manifest check to the methods of `protos` (excluded-unused). `protomcp` is the program the
+    server is a copy of: `buildrules//tools/docs/protomcp:protomcp_cli` (linux x86_64) by default, or
+    `buildrules//tools/docs/protomcp:protomcp_macos_arm64`. `skill` is True exactly when docs.toml has `[skill]` (render refuses either
+    alone). `cli` is the name `[api] cli` of docs.toml gives, one of `tools`, and `cli_commands` the commands of its reference in order (""
+    the program itself; none: discovered from a clap `Commands:` block); with `skill` too, the skill must include `cli` (assemble refuses
+    the reference otherwise, exit 2). render puts the API pages and the command reference under /reference/ (tools/docs/README.md,
+    "docsite"). A skill that includes `api` is not assembled here yet (`skillbundle assemble` stops, exit 2, without `--api`).
     """
     who = "docs_site " + name
     check_bindings(who, tools.keys(), runners.keys())
     check_interpreters(who, interpreters.keys(), _INTERPRETER_FLAGS.keys())
-    check_api(who, protos, descriptors != None, allow_undocumented != None, require_comments)
+    check_api(who, descriptors != None, allow_undocumented != None, require_comments)
     check_cli(who, cli, cli_commands, tools.keys())
     package = native.package_name()
     prefix = package + "/" if package else ""
     pages = native.glob(["**/*.md"]) if pages == None else pages
+    protos = native.glob(["**/*.proto"]) if protos == None else protos
     extra = {"labels": [DOCS_SITE_LABEL]}
     if visibility != None:
         extra["visibility"] = visibility
@@ -747,7 +808,7 @@ def docs_site(
     binds.update({n: _RUNNER_KIND for n in runners})
     example_files = native.glob([r + "/**" for r in example_roots]) if example_roots else []
 
-    _docs_manifest(name = name + "_manifest", docs = manifest, pages = pages, protos = protos, binds = binds, exec_compatible_with = LINUX_X86_64, **extra)
+    _docs_manifest(name = name + "_manifest", docs = manifest, pages = pages, protos = protos, binds = binds, cli_reference = cli, exec_compatible_with = LINUX_X86_64, **extra)
     _docs_links(
         name = name + "_links",
         docs = manifest,
@@ -841,4 +902,15 @@ def docs_site(
         **extra
     )
     mcp_extra = {} if visibility == None else {"visibility": visibility}
-    _docs_mcp(name = name + "_mcp", docs = manifest, exec_compatible_with = LINUX_X86_64, **mcp_extra)
+    mcp_args = {"descriptors": descriptors} if descriptors != None else {}
+    if protomcp != None:
+        mcp_args["protomcp"] = protomcp
+    _docs_mcp(
+        name = name + "_mcp",
+        docs = manifest,
+        pages = pages,
+        manifest_check = ":" + name + "_manifest",
+        site_name = name,
+        exec_compatible_with = LINUX_X86_64,
+        **dict(mcp_args, **mcp_extra)
+    )

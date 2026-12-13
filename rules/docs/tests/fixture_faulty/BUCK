@@ -105,6 +105,37 @@ docs_site(
     allow_undocumented = "excluded_unused/api_undocumented.txt",
 )
 
+# mcp_without_protos_fails: docs.toml declares `[api.mcp]` and `[api]` names a `cli` and no proto. :mcp_without_protos_fails_manifest is red
+# with `mcp-needs-api`, and so is :mcp_without_protos_fails_mcp: its flags are written only behind the manifest's report.
+docs_site(
+    name = "mcp_without_protos_fails",
+    manifest = "mcp_without_protos_fails/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:greeter"},
+    pages = glob(["mcp_without_protos_fails/**/*.md"]),
+    cli = "demo-cli",
+)
+
+# instructions_over_4kib_refused: the page `[api.mcp] instructions` names is 4097 bytes. :instructions_over_4kib_refused_manifest is red with
+# `mcp-instructions-long`, and so is :instructions_over_4kib_refused_mcp.
+docs_site(
+    name = "instructions_over_4kib_refused",
+    manifest = "instructions_over_4kib_refused/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:greeter"},
+    pages = glob(["instructions_over_4kib_refused/**/*.md"]),
+    cli = "demo-cli",
+    protos = glob(["instructions_over_4kib_refused/**/*.proto"]),
+)
+
+# cli_without_reference: docs.toml names `[api] cli`, bound as a tool, and the call gives no `cli`, so the build writes no command
+# reference of it. :cli_without_reference_manifest is red with `cli-reference-missing`, and so is :cli_without_reference, the site behind
+# it.
+docs_site(
+    name = "cli_without_reference",
+    manifest = "cli_without_reference/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:greeter"},
+    pages = glob(["cli_without_reference/**/*.md"]),
+)
+
 # The reproducibility check of docs_site (`docs_repro`, the `:<name>_repro` of every site) over repro/, a docs.toml and one page, given
 # the variant of docsite (//tools/docs/docsite:repro_variant) with each defect by its flag `--fault`. Each render is the same tree at two
 # paths rendered into two directories, and dist_same holds the two to each other:
