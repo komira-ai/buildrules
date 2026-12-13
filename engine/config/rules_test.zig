@@ -44,7 +44,7 @@ fn check(c: Case, gpa: std.mem.Allocator) !void {
     try t.expectEqualStrings(c.want, try infoText(arena.allocator(), gpa, c.files, c.target));
 }
 
-/// Expects the info of `target` with `build` as `pkg/RULES` to be `want`, also with each allocation refused in turn (kit `sweep`).
+/// Expects the info of `target` with `build` as `pkg/RULES` to be `want`, also with allocations refused (kit `sweep`).
 fn expectInfo(want: []const u8, build: []const u8, target: []const u8) !void {
     const files = [_][2][]const u8{.{ "pkg/RULES", build }};
     try kit.sweep(Case{ .files = &files, .target = target, .want = want }, check);

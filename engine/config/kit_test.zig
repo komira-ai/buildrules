@@ -1,6 +1,6 @@
 //! What the tests of the module share: a repository in memory (RULES.toml, a prelude of the configuration rules and the files a test
-//! gives), a graph over it (`Fixture`), and `cquery` run over it (`cquery`), each also run with every allocation refused in turn
-//! (`sweep`).
+//! gives), a graph over it (`Fixture`), and `cquery` run over it (`cquery`), each also run with allocations refused, one call stack
+//! at a time (`sweep`).
 //!
 //! The prelude (`prelude/prelude.bzl`, RULES.toml's `globals`) declares the configuration rules as Buck2's nano prelude does
 //! (tests/e2e_util/nano_prelude/cfg_rules.bzl), and `stub`, a rule of every kind of attribute a select is tested in.
@@ -130,30 +130,29 @@ pub fn cquery(a: Allocator, files: []const [2][]const u8, rules_text: []const u8
     return std.fmt.allocPrint(a, "exit {d}\nout:\n{s}err:\n{s}", .{ code, out.written(), err.written() });
 }
 
-/// Expects `cquery` over `files` with `argv` to give `want` (as `cquery` joins it), and, with each allocation refused in turn, to fail
+/// Expects `cquery` over `files` with `argv` to give `want` (as `cquery` joins it), and, with allocations refused as `sweep` refuses them, to fail
 /// with `error.OutOfMemory` or `error.WriteFailed`, to refuse (exit 1: an evaluation that ran out of memory), or to give `want`.
 pub fn expectCquery(files: []const [2][]const u8, argv: []const []const u8, want: []const u8) !void {
     try expectCqueryWith(files, rules_src, argv, want);
 }
 
 pub fn expectCqueryWith(files: []const [2][]const u8, rules_text: []const u8, argv: []const []const u8, want: []const u8) !void {
-    var i: usize = 0;
-    while (true) : (i += 1) {
-        betweenRuns();
-        var arena = std.heap.ArenaAllocator.init(t.allocator);
-        defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
-        const got = cquery(failing.allocator(), files, rules_text, argv) catch |e| {
-            if (failing.has_induced_failure and (e == error.OutOfMemory or e == error.WriteFailed)) continue;
-            return e;
-        };
-        if (!failing.has_induced_failure) return t.expectEqualStrings(want, got);
-        if (!std.mem.eql(u8, got, want)) try t.expect(std.mem.startsWith(u8, got, "exit 1\n"));
-    }
+    const Run = struct {
+        files: []const [2][]const u8,
+        rules_text: []const u8,
+        argv: []const []const u8,
+        want: []const u8,
+        fn run(r: @This(), a: Allocator, refused: bool) !void {
+            const got = try cquery(a, r.files, r.rules_text, r.argv);
+            if (!refused) return t.expectEqualStrings(r.want, got);
+            if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "exit 1\n"));
+        }
+    };
+    try sweepRuns(Run{ .files = files, .rules_text = rules_text, .argv = argv, .want = want }, Run.run);
 }
 
 /// The refusal `cquery` gives for `argv` over `files` (its error stream, the last newline left out), expecting exit 1; also run with
-/// each allocation refused in turn (`expectCquery`).
+/// allocations refused (`expectCquery`).
 pub fn cqueryRefusal(a: Allocator, files: []const [2][]const u8, argv: []const []const u8) ![]const u8 {
     const got = try cquery(a, files, rules_src, argv);
     try expectCquery(files, argv, got);
@@ -161,24 +160,100 @@ pub fn cqueryRefusal(a: Allocator, files: []const [2][]const u8, argv: []const [
     return std.mem.trimEnd(u8, got["exit 1\nout:\nerr:\n".len..], "\n");
 }
 
-/// Runs `f(ctx, a)` with `a` a failing allocator over an arena of the testing allocator, refusing each allocation in turn until a run
-/// needs no refusal (every allocation `f` makes, through `a`, is counted: nothing below `a` batches them). A run that hits a refused
-/// allocation must fail with `error.OutOfMemory` (or `error.WriteFailed`, a text writer that could not grow) or pass; any other error,
-/// or one without a refusal, fails the test.
+/// Runs `f(ctx, a)` with `a` an allocator over an arena of the testing allocator: once refusing nothing, then once for each allocation
+/// that run made from a call stack no earlier allocation had, refusing that allocation and every one after it (`Refuser`). Every resize
+/// is refused, so a growing buffer allocates anew and that allocation is counted. An allocation from a call stack already refused is
+/// not refused again: the code that handles its refusal is the code that handled the first. A run that hits a refused allocation must
+/// fail with `error.OutOfMemory` (or `error.WriteFailed`, a text writer that could not grow) or pass; any other error fails the test.
 pub fn sweep(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator) anyerror!void) !void {
-    var i: usize = 0;
-    while (true) : (i += 1) {
+    const Run = struct {
+        ctx: @TypeOf(ctx),
+        fn run(r: @This(), a: Allocator, _: bool) !void {
+            return f(r.ctx, a);
+        }
+    };
+    try sweepRuns(Run{ .ctx = ctx }, Run.run);
+}
+
+/// `sweep`, with `f` also told whether an allocation was refused in its run (`refused`), for a result it checks only when none was.
+fn sweepRuns(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) anyerror!void) !void {
+    var plan = std.heap.ArenaAllocator.init(t.allocator);
+    defer plan.deinit();
+    var stacks: std.ArrayList(u64) = .empty;
+    {
         betweenRuns();
         var arena = std.heap.ArenaAllocator.init(t.allocator);
         defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
-        f(ctx, failing.allocator()) catch |e| {
-            if (!failing.has_induced_failure) return e;
+        var r: Refuser = .{ .under = arena.allocator(), .stacks = &stacks, .stacks_a = plan.allocator() };
+        try f(ctx, r.allocator(), false);
+        if (r.failed) return error.OutOfMemory;
+    }
+    var seen: std.AutoHashMapUnmanaged(u64, void) = .empty;
+    for (stacks.items, 0..) |stack, i| {
+        if ((try seen.getOrPut(plan.allocator(), stack)).found_existing) continue;
+        betweenRuns();
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var r: Refuser = .{ .under = arena.allocator(), .refuse_from = i };
+        f(ctx, r.allocator(), true) catch |e| {
+            if (!r.refused) return e;
             if (e != error.OutOfMemory and e != error.WriteFailed) return e;
             continue;
         };
-        if (!failing.has_induced_failure) return;
+        try t.expect(r.refused);
     }
+}
+
+/// An allocator over `under` that counts its allocations and refuses each from the `refuse_from`th on, and every resize and remap. With
+/// `stacks`, it appends there (in `stacks_a`) a hash of the call stack of each allocation it makes.
+const Refuser = struct {
+    under: Allocator,
+    refuse_from: ?usize = null,
+    stacks: ?*std.ArrayList(u64) = null,
+    stacks_a: Allocator = undefined,
+    count: usize = 0,
+    refused: bool = false,
+    /// The record of a call stack could not be kept.
+    failed: bool = false,
+
+    fn allocator(r: *Refuser) Allocator {
+        return .{ .ptr = r, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ptr: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const r: *Refuser = @ptrCast(@alignCast(ptr));
+        if (r.refuse_from) |from| if (r.count >= from) {
+            r.refused = true;
+            return null;
+        };
+        if (r.stacks) |s| s.append(r.stacks_a, stackHash()) catch {
+            r.failed = true;
+        };
+        r.count += 1;
+        return r.under.rawAlloc(len, alignment, ret);
+    }
+
+    fn resize(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) bool {
+        return false;
+    }
+
+    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
+        return null;
+    }
+
+    fn free(ptr: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const r: *Refuser = @ptrCast(@alignCast(ptr));
+        r.under.rawFree(memory, alignment, ret);
+    }
+};
+
+/// A hash of the return addresses of the calls on the stack, by its frame pointers (the tests are built in Debug, which keeps them).
+fn stackHash() u64 {
+    var h = std.hash.Wyhash.init(0);
+    var it = std.debug.StackIterator.init(null, null);
+    defer it.deinit();
+    while (it.next()) |address| h.update(std.mem.asBytes(&address));
+    return h.final();
 }
 
 /// The coverage runner's step between the runs of a sweep (rules/coverage/tools/zig_cov_runner.zig, `saturateCounters`: a block's counter

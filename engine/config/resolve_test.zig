@@ -6,7 +6,7 @@ const kit = @import("kit_test.zig");
 const t = std.testing;
 
 /// The JSON of the attribute `attr` of `//pkg:t`, declared `stub(name = "t", <attr> = <expr>)`, configured for `//cfg:<platform>`;
-/// or the refusal (`error: ...`) when the command fails. The command is also run with each allocation refused (kit `expectCquery`).
+/// or the refusal (`error: ...`) when the command fails. The command is also run with allocations refused (kit `expectCquery`).
 fn configured(a: std.mem.Allocator, attr: []const u8, expr: []const u8, platform: []const u8, more: []const u8) ![]const u8 {
     const build = try std.fmt.allocPrint(a, "{s}stub(name = \"t\", {s} = {s})\n", .{ more, attr, expr });
     const files = [_][2][]const u8{.{ "pkg/RULES", build }};
