@@ -2,14 +2,19 @@
 //! the harness writes RULES.toml beside the files it copies and gives each build file the name `BUCK` (`Translation.rename`).
 //!
 //! What is translated, and nothing else:
-//! - `[cells]` and `[repositories]`: each cell and its path; a cell whose path an earlier cell has (`prelude = .`) is an alias of that cell;
+//! - `[cells]` and `[repositories]`: each cell and its path. Buck2 reads a section's keys sorted, so of the cells that share a path the
+//!   first name in byte order is the cell and the others are its aliases (`root = .` and `prelude = .` make the cell `prelude`);
 //! - `[cell_aliases]` and `[repository_aliases]`: each alias;
 //! - `[buildfile] name`: the build file, renamed `BUCK`; without it, Buck2's own default `BUCK`;
+//! - `[project] ignore`: each of its comma-separated paths, RULES.toml's `ignore`;
+//! - `[external_cells]`: a cell (or an alias of one) that is `bundled` is served from the files of Buck2's bundled cell of that name
+//!   (buck2/bundled/NAME/, `Translation.bundled`), which the harness copies to the cell's path; one that is `disabled` is a cell as any;
 //! - the cell `prelude` (or the alias `prelude`) whose directory holds `prelude.bzl`: Buck2 loads that file into every build file, which is
 //!   RULES.toml's `globals`.
 //!
-//! Any other section or key, an include (`<file:...>`), a line that is none of these, and a `.buckconfig` below the root of the data
-//! directory (a cell's own) are refused with the line: the case fails with that reason, as any case the engine cannot run fails.
+//! Any other section or key, another origin of an external cell (`git`), a bundled cell that is not copied or has a `.buckconfig` of its
+//! own, an include (`<file:...>`), a line that is none of these, and a `.buckconfig` below the root of the data directory (a cell's own)
+//! are refused with the line: the case fails with that reason, as any case the engine cannot run fails.
 //!
 //! The file is read as Buck2 reads one: `[section]` lines, `key = value` lines (the value trimmed; a value ending in `\` goes on with the
 //! next line, the parts joined by a space), and comment lines starting with `#` or `;`.
@@ -20,10 +25,15 @@ const tables = @import("tables.zig");
 const Diag = tables.Diag;
 const Error = tables.Error;
 
+/// A cell served from the files of one of Buck2's bundled cells: `buck2/bundled/<name>/` copied to `path`.
+pub const Bundled = struct { name: []const u8, path: []const u8 };
+
 pub const Translation = struct {
     rules_toml: []const u8,
     /// The upstream build file's name, `[buildfile] name`.
     build_file: []const u8,
+    /// The cells `[external_cells]` makes `bundled`, in the order of the section.
+    bundled: []const Bundled = &.{},
 
     /// `path` (a file of the data directory) as the harness copies it: a build file is `BUCK` in its directory.
     pub fn rename(t: Translation, a: Allocator, path: []const u8) Allocator.Error![]const u8 {
@@ -81,61 +91,132 @@ fn cellPath(e: Entry, d: *Diag) Error![]const u8 {
     return p;
 }
 
-/// The translation of `text`, the data directory's `.buckconfig`; `paths` are the files of the data directory.
-pub fn translate(a: Allocator, text: []const u8, paths: []const []const u8, d: *Diag) Error!Translation {
+fn entryLess(_: void, x: Entry, y: Entry) bool {
+    return std.mem.lessThan(u8, x.key, y.key);
+}
+
+/// The translation of `text`, the data directory's `.buckconfig`; `paths` are the files of the data directory, `bundled` the files of
+/// Buck2's bundled cells (`NAME/PATH`, the paths under buck2/bundled/).
+pub fn translate(a: Allocator, text: []const u8, paths: []const []const u8, bundled: []const []const u8, d: *Diag) Error!Translation {
     for (paths) |p| {
         if (std.mem.endsWith(u8, p, "/.buckconfig")) return d.fail("{s}: a .buckconfig below the root has no RULES.toml translation", .{p});
     }
+    const entries = try parse(a, text, d);
+    // The cells first, in the order Buck2 reads them: by name.
+    var cell_entries: std.ArrayList(Entry) = .empty;
+    for (entries) |e| {
+        if (std.mem.eql(u8, e.section, "cells") or std.mem.eql(u8, e.section, "repositories")) try cell_entries.append(a, e);
+    }
+    std.mem.sort(Entry, cell_entries.items, {}, entryLess);
     var cells: std.ArrayList(Cell) = .empty;
     var aliases: std.ArrayList(Cell) = .empty;
+    for (cell_entries.items) |e| {
+        const path = try cellPath(e, d);
+        for (cells.items) |c| {
+            if (std.mem.eql(u8, c.name, e.key)) return d.fail(".buckconfig:{d}: the cell {s} is given twice", .{ e.line, e.key });
+        }
+        for (aliases.items) |c| {
+            if (std.mem.eql(u8, c.name, e.key)) return d.fail(".buckconfig:{d}: the cell {s} is given twice", .{ e.line, e.key });
+        }
+        const same = for (cells.items) |c| {
+            if (std.mem.eql(u8, c.path, path)) break c.name;
+        } else null;
+        if (same) |target| {
+            try aliases.append(a, .{ .name = e.key, .path = target });
+        } else try cells.append(a, .{ .name = e.key, .path = path });
+    }
+    // The aliases so far are the second names of [cells]; [cell_aliases] adds the others after them.
+    const named = aliases.items.len;
     var build_file: []const u8 = "BUCK";
-    for (try parse(a, text, d)) |e| {
+    var ignore: std.ArrayList([]const u8) = .empty;
+    var external: std.ArrayList(Entry) = .empty;
+    for (entries) |e| {
         if (std.mem.eql(u8, e.section, "cells") or std.mem.eql(u8, e.section, "repositories")) {
-            const path = try cellPath(e, d);
-            for (cells.items) |c| {
-                if (std.mem.eql(u8, c.name, e.key)) return d.fail(".buckconfig:{d}: the cell {s} is given twice", .{ e.line, e.key });
-            }
-            const same = for (cells.items) |c| {
-                if (std.mem.eql(u8, c.path, path)) break c.name;
-            } else null;
-            if (same) |target| {
-                try aliases.append(a, .{ .name = e.key, .path = target });
-            } else try cells.append(a, .{ .name = e.key, .path = path });
+            continue;
         } else if (std.mem.eql(u8, e.section, "cell_aliases") or std.mem.eql(u8, e.section, "repository_aliases")) {
-            try aliases.append(a, .{ .name = e.key, .path = e.value });
+            // Buck2 resolves an alias's destination among the names of [cells]: a second name of a cell's path is that cell.
+            const to = for (aliases.items[0..named]) |x| {
+                if (std.mem.eql(u8, x.name, e.value)) break x.path;
+            } else e.value;
+            try aliases.append(a, .{ .name = e.key, .path = to });
         } else if (std.mem.eql(u8, e.section, "buildfile") and std.mem.eql(u8, e.key, "name")) {
             if (std.mem.indexOfScalar(u8, e.value, ',') != null) return d.fail(".buckconfig:{d}: [buildfile] name `{s}` is more than one name; RULES.toml has one build file name", .{ e.line, e.value });
             build_file = e.value;
-        } else if (std.mem.eql(u8, e.section, "buildfile")) {
-            return d.fail(".buckconfig:{d}: [buildfile] {s} has no RULES.toml translation", .{ e.line, e.key });
+        } else if (std.mem.eql(u8, e.section, "project") and std.mem.eql(u8, e.key, "ignore")) {
+            var parts = std.mem.splitScalar(u8, e.value, ',');
+            while (parts.next()) |part| {
+                const item = std.mem.trim(u8, part, " \t");
+                if (item.len > 0) try ignore.append(a, item);
+            }
+        } else if (std.mem.eql(u8, e.section, "external_cells")) {
+            try external.append(a, e);
+        } else if (std.mem.eql(u8, e.section, "buildfile") or std.mem.eql(u8, e.section, "project")) {
+            return d.fail(".buckconfig:{d}: [{s}] {s} has no RULES.toml translation", .{ e.line, e.section, e.key });
         } else return d.fail(".buckconfig:{d}: [{s}] has no RULES.toml translation", .{ e.line, e.section });
     }
     for (cells.items) |c| {
         if (std.mem.eql(u8, c.path, ".")) break;
     } else return d.fail(".buckconfig: no cell is at `.`, the root", .{});
 
-    // The file as its pieces, joined once: six pieces around the entries, and four for each entry.
+    var served: std.ArrayList(Bundled) = .empty;
+    for (external.items) |e| {
+        if (std.mem.eql(u8, e.value, "disabled")) continue;
+        if (!std.mem.eql(u8, e.value, "bundled")) return d.fail(".buckconfig:{d}: [external_cells] {s} = {s} has no RULES.toml translation", .{ e.line, e.key, e.value });
+        const cell = resolveCell(cells.items, aliases.items, e.key) orelse return d.fail(".buckconfig:{d}: [external_cells] {s} is not a cell", .{ e.line, e.key });
+        if (std.mem.eql(u8, cell.path, ".")) return d.fail(".buckconfig:{d}: [external_cells] {s} is the root cell, which cannot be external", .{ e.line, e.key });
+        const dir = try std.mem.concat(a, u8, &.{ cell.name, "/" });
+        const has_files = for (bundled) |b| {
+            if (std.mem.startsWith(u8, b, dir)) break true;
+        } else false;
+        if (!has_files) return d.fail(".buckconfig:{d}: the bundled cell {s} is not copied in buck2/bundled/", .{ e.line, cell.name });
+        for (bundled) |b| {
+            if (std.mem.startsWith(u8, b, dir) and std.mem.eql(u8, b[dir.len..], ".buckconfig")) return d.fail(".buckconfig:{d}: the bundled cell {s} has a .buckconfig of its own, which has no RULES.toml translation", .{ e.line, cell.name });
+        }
+        try served.append(a, .{ .name = cell.name, .path = cell.path });
+    }
+
+    // The file as its pieces, joined once: eight pieces around the entries, two for each ignored path, and four for each entry.
     var out: std.ArrayList([]const u8) = .empty;
-    try out.ensureTotalCapacityPrecise(a, 6 + 4 * (cells.items.len + aliases.items.len));
+    try out.ensureTotalCapacityPrecise(a, 8 + 2 * ignore.items.len + 4 * (cells.items.len + aliases.items.len));
     out.appendAssumeCapacity("build_file_name = \"BUCK\"\n");
-    if (try prelude(a, cells.items, aliases.items, paths)) |file| out.appendSliceAssumeCapacity(&.{ "globals = ", try quote(a, file), "\n" });
+    if (try prelude(a, cells.items, aliases.items, paths, served.items, bundled)) |file| out.appendSliceAssumeCapacity(&.{ "globals = ", try quote(a, file), "\n" });
+    if (ignore.items.len > 0) {
+        out.appendAssumeCapacity("ignore = [");
+        for (ignore.items, 0..) |item, i| out.appendSliceAssumeCapacity(&.{ if (i == 0) "" else ", ", try quote(a, item) });
+        out.appendAssumeCapacity("]\n");
+    }
     out.appendAssumeCapacity("\n[cells]\n");
     for (cells.items) |c| out.appendSliceAssumeCapacity(&.{ try quote(a, c.name), " = ", try quote(a, c.path), "\n" });
     if (aliases.items.len > 0) out.appendAssumeCapacity("\n[cell_aliases]\n");
     for (aliases.items) |c| out.appendSliceAssumeCapacity(&.{ try quote(a, c.name), " = ", try quote(a, c.path), "\n" });
-    return .{ .rules_toml = try std.mem.concat(a, u8, out.items), .build_file = build_file };
+    return .{ .rules_toml = try std.mem.concat(a, u8, out.items), .build_file = build_file, .bundled = served.items };
 }
 
-/// The path of the prelude's `prelude.bzl` when the cell (or alias) `prelude` is a directory of the data directory holding one.
-fn prelude(a: Allocator, cells: []const Cell, aliases: []const Cell, paths: []const []const u8) Allocator.Error!?[]const u8 {
-    var name: []const u8 = "prelude";
+/// The cell `name` names, itself or through an alias, or null.
+fn resolveCell(cells: []const Cell, aliases: []const Cell, name: []const u8) ?Cell {
+    var target = name;
     for (aliases) |x| {
-        if (std.mem.eql(u8, x.name, "prelude")) name = x.path;
+        if (std.mem.eql(u8, x.name, name)) target = x.path;
     }
-    const dir = for (cells) |c| {
-        if (std.mem.eql(u8, c.name, name)) break c.path;
-    } else return null;
-    const file = if (std.mem.eql(u8, dir, ".")) "prelude.bzl" else try std.mem.concat(a, u8, &.{ dir, "/prelude.bzl" });
+    for (cells) |c| {
+        if (std.mem.eql(u8, c.name, target)) return c;
+    }
+    return null;
+}
+
+/// The path of the prelude's `prelude.bzl` when the cell (or alias) `prelude` is a directory holding one: of the data directory, or of
+/// the bundled cell it is served from.
+fn prelude(a: Allocator, cells: []const Cell, aliases: []const Cell, paths: []const []const u8, served: []const Bundled, bundled: []const []const u8) Allocator.Error!?[]const u8 {
+    const cell = resolveCell(cells, aliases, "prelude") orelse return null;
+    const file = if (std.mem.eql(u8, cell.path, ".")) "prelude.bzl" else try std.mem.concat(a, u8, &.{ cell.path, "/prelude.bzl" });
+    for (served) |b| {
+        if (!std.mem.eql(u8, b.name, cell.name)) continue;
+        const own = try std.mem.concat(a, u8, &.{ b.name, "/prelude.bzl" });
+        for (bundled) |p| {
+            if (std.mem.eql(u8, p, own)) return file;
+        }
+        return null;
+    }
     for (paths) |p| {
         if (std.mem.eql(u8, p, file)) return file;
     }

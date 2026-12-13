@@ -6,7 +6,9 @@
 //! `cell//...`, `pkg:name`. The packages of a recursive pattern are the directories at or below it, in its cell, that hold a build file
 //! and are not ignored by RULES.toml. The targets are printed as Buck2 prints them: the packages sorted by cell then path, the targets
 //! of a package by name, each once. A target pattern naming a target the package does not have fails with Buck2's first line,
-//! ``Unknown target `x` from package `root//p`.``; a package that fails to evaluate fails with the interpreter's error.
+//! ``Unknown target `x` from package `root//p`.``; a package that fails to evaluate fails with the interpreter's error. A recursive
+//! pattern whose directory does not exist, or is not a directory, fails with Buck2's text (``Directory `root//p` does not exist``); one
+//! RULES.toml ignores names no package. What `print()` prints while a package is evaluated goes to the error stream, as Buck2's does.
 //!
 //! Exit codes: 0 written; 1 a pattern, RULES.toml or a package was refused (the reason on the error stream); 2 usage.
 
@@ -128,6 +130,10 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
             .target => |l| try want(a, &wanted, l.packagePath(), l.name),
             .package => |cp| try want(a, &wanted, cp, null),
             .recursive => |cp| {
+                if (try notADirectory(a, io.tree, resolver, cp)) |why| {
+                    say(io, &.{ "Error parsing target pattern `", p, "`: ", why });
+                    return exit_fail;
+                }
                 if (dirs == null) {
                     var walked: std.ArrayList([]const u8) = .empty;
                     var wf: tree.Failure = .{};
@@ -151,7 +157,7 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
     defer for (evaluated.items) |*p| p.deinit();
     for (wanted.items) |w| {
         var failure: package.Failure = .{};
-        const p = package.evalPackage(a, .{ .gpa = io.gpa, .resolver = resolver, .rules = rules, .repository = io.tree, .package = w.package }, &failure) catch |e| switch (e) {
+        const p = package.evalPackage(a, .{ .gpa = io.gpa, .resolver = resolver, .rules = rules, .repository = io.tree, .package = w.package, .print = io.err }, &failure) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.PackageFailed => {
                 say(io, &.{ "Error parsing ", w.package.cell, "//", w.package.path, "\n", std.mem.trimEnd(u8, failure.rendered, "\n") });
@@ -227,6 +233,24 @@ fn packageLess(_: void, x: Want, y: Want) bool {
         .gt => false,
         .eq => std.mem.lessThan(u8, x.package.path, y.package.path),
     };
+}
+
+/// Why the directory of the recursive pattern `cp` cannot be walked, in Buck2's text (`ReadDirError`), or null when it is a directory.
+/// A directory RULES.toml ignores is one: its pattern names no package, as Buck2's does.
+fn notADirectory(a: Allocator, t: tree.Tree, resolver: *const labels.Resolver, cp: labels.CellPath) RunError!?[]const u8 {
+    var lf: labels.Failure = .{};
+    // The pattern was resolved by `resolver`, so its cell is one of the resolver's.
+    const path = resolver.projectPath(a, cp, &lf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidLabel => unreachable,
+    };
+    var tf: tree.Failure = .{};
+    const st = t.stat(a, path, &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return try std.fmt.allocPrint(a, "Directory `{s}//{s}` does not exist", .{ cp.cell, cp.path }),
+    };
+    if (st.kind == .directory) return null;
+    return try std.fmt.allocPrint(a, "Path `{s}//{s}` is `{s}`, not a directory", .{ cp.cell, cp.path, @tagName(st.kind) });
 }
 
 /// Appends `dir` (relative to the root of the repository) to `dirs` when it holds a build file, then walks each directory below it that

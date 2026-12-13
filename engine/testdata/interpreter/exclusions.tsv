@@ -1,103 +1,108 @@
 # The tests of Buck2's tests/core/interpreter (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
-# each, written by hand from the Rust test: the id (FILE::FUNCTION, and #LINE for one assertion of it), the source (the test's file and the
-# line of its `async fn`, or of the assertion) and why. `daemon-only`: the test is about Buck2's daemon (preemption, the event log, a
-# restart), which the engine does not have; the report counts these. Any other reason is the first thing in the test the engine cannot do
-# yet; a test moves to cases.tsv when the engine can. A test is never made to pass by editing its data or its expectation: it is listed
+# each, written by hand from the Rust test.
+#
+# Columns, tab-separated:
+#   id      FILE::FUNCTION, then #LINE (the assertion's line) for one assertion of a test split across rows
+#   source  the test's file and the line of its `async fn`, or of the assertion
+#   reason  one of a closed list (README.md, "The tables"): daemon-only, console-only, rage/log-only (the test is about Buck2's daemon,
+#           console or event log, which the engine does not have), or later:WORK (the first thing in the test the engine cannot do yet is
+#           the later work WORK of tables.zig's `Later`)
+#   why     that first thing, in words
+# A test moves to cases.tsv when the engine can run it. A test is never made to pass by editing its data or its expectation: it is listed
 # here instead.
-# id	source	reason
-test_arg_attr_parse_errors::test_malformed_macro_after_multibyte_char_is_an_error	test_arg_attr_parse_errors.rs:16	.buckconfig [external_cells] has no RULES.toml translation
-test_attr_default_coercion::test_default_not_a_label	test_attr_default_coercion.rs:14	the engine has no `uquery` over a tree
-test_attr_select::test_select_fail	test_attr_select.rs:46	the engine has no `cquery` over a tree
-test_attr_select::test_select_incompatible	test_attr_select.rs:99	the engine has no `cquery` over a tree
-test_buck1_flavors::test_subtarget_flavor_is_an_error	test_buck1_flavors.rs:14	the engine has no `uquery` over a tree
-test_buck1_flavors::test_platform_flavor_is_an_error	test_buck1_flavors.rs:30	the engine has no `uquery` over a tree
-test_buck1_flavors::test_unrecognized_flavor_is_an_error	test_buck1_flavors.rs:46	the engine has no `uquery` over a tree
-test_buck1_flavors::test_one_of_does_not_swallow_a_flavored_label	test_buck1_flavors.rs:56	the engine has no `uquery` over a tree
-test_callstack_size::test_stack_overflow	test_callstack_size.rs:14	the engine has no `uquery` over a tree
-test_callstack_size::test_callstack_size	test_callstack_size.rs:22	the engine has no `uquery` over a tree
-test_cancellation::test_cancellation_load	test_cancellation.rs:92	daemon-only
-test_cancellation::test_cancellation_package	test_cancellation.rs:97	daemon-only
-test_cancellation::test_cancellation_analysis	test_cancellation.rs:102	daemon-only
-test_cancellation::test_cancellation_bxl	test_cancellation.rs:107	daemon-only
-test_cancellation::test_cancellation_streaming_targets	test_cancellation.rs:112	daemon-only
-test_cpu_instruction_count::test_cpu_instruction_count	test_cpu_instruction_count.rs:16	daemon-only
-test_infer_target_names::test_eponymous_dep_in_build_file_rejected_by_default	test_infer_target_names.rs:18	the engine has no `uquery` over a tree
-test_infer_target_names::test_eponymous_dep_in_build_file_inferred_when_enabled	test_infer_target_names.rs:29	the engine has no `uquery` over a tree
-test_infer_target_names::test_eponymous_source_in_build_file_rejected_by_default	test_infer_target_names.rs:40	the engine has no `uquery` over a tree
-test_infer_target_names::test_eponymous_source_in_build_file_inferred_when_enabled	test_infer_target_names.rs:51	the engine has no `uquery` over a tree
-test_infer_target_names::test_eponymous_attr_default_in_bzl_rejected_by_default	test_infer_target_names.rs:64	the engine has no `uquery` over a tree
-test_infer_target_names::test_eponymous_attr_default_in_bzl_inferred_when_enabled	test_infer_target_names.rs:79	the engine has no `uquery` over a tree
-test_load_json::test_load_json	test_load_json.rs:93	load() of a .json file: the engine reads every loaded file as Starlark
-test_load_toml::test_load_toml	test_load_toml.rs:93	example.toml is not copied: the scrub refuses the date in it (PINS.tsv pins it as -)
-test_missing_source_file::test_missing_source_file_at_load_time	test_missing_source_file.rs:17	the engine has no `uquery` over a tree
-test_package_file_alt_name::test_package_file_alt_name	test_package_file_alt_name.rs:14	the engine has no `build` over a tree
-test_package_file_package_values::test_package_file_package_values	test_package_file_package_values.rs:48	the engine has no `build` over a tree
-test_package_file_package_values::test_audit_package_values	test_package_file_package_values.rs:56	the engine has no `audit` over a tree
-test_package_file_package_values::test_audit_package_values_select	test_package_file_package_values.rs:63	the engine has no `audit` over a tree
-test_package_file_package_values::test_audit_package_values_visibility_intersection	test_package_file_package_values.rs:88	the engine has no `audit` over a tree
-test_package_file_package_values::test_audit_package_values_visibility_intersection_exempt	test_package_file_package_values.rs:117	the engine has no `audit` over a tree
-test_package_file_package_values::test_targets_package_values	test_package_file_package_values.rs:154	the engine's targets has no --package-values
-test_package_file_package_values::test_targets_package_values_regex	test_package_file_package_values.rs:161	the engine's targets has no --package-values-regex
-test_package_file_package_values::test_targets_streaming_package_values	test_package_file_package_values.rs:219	the engine's targets has no --streaming
-test_package_file_visibility::test_no_package_call_does_not_reset_visibility	test_package_file_visibility.rs:14	the engine has no `build` over a tree
-test_package_file_visibility_exempt_targets::test_off_mode_boundary_is_dormant	test_package_file_visibility_exempt_targets.rs:24	the engine has no `ctargets` over a tree
-test_package_file_visibility_exempt_targets::test_enforce_mode_exempt_package_stays_visible	test_package_file_visibility_exempt_targets.rs:31	the test changes the data directory first (writes .bucksettings.toml)
-test_package_file_visibility_exempt_targets::test_audit_mode_reports_instead_of_failing	test_package_file_visibility_exempt_targets.rs:42	daemon-only
-test_package_file_visibility_exempt_targets::test_exemption_does_not_weaken_ancestor_layer	test_package_file_visibility_exempt_targets.rs:54	the engine has no `ctargets` over a tree
-test_package_file_visibility_exempt_targets::test_exemption_does_not_lift_inherited_default_visibility	test_package_file_visibility_exempt_targets.rs:62	the test changes the data directory first (writes .bucksettings.toml)
-test_package_file_visibility_exempt_targets::test_enforce_mode_nested_cell_inherits_parent_layer	test_package_file_visibility_exempt_targets.rs:74	daemon-only
-test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_requires_visibility_requires_an_explicit_visibility	test_package_file_visibility_exempt_targets.rs:93	.buckconfig [external_cells] has no RULES.toml translation
-test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_public_layer_is_vacuous_with_a_visibility_list_containing	test_package_file_visibility_exempt_targets.rs:105	.buckconfig [external_cells] has no RULES.toml translation
-test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_target_pattern_target_patterns_cell_pkg_name_are_not_accepted	test_package_file_visibility_exempt_targets.rs:117	.buckconfig [external_cells] has no RULES.toml translation
-test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_outside_subtree_is_outside_this_PACKAGE_s_subtree	test_package_file_visibility_exempt_targets.rs:130	.buckconfig [external_cells] has no RULES.toml translation
-test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_covers_subtree_covers_this_PACKAGE_s_entire_subtree	test_package_file_visibility_exempt_targets.rs:143	.buckconfig [external_cells] has no RULES.toml translation
-test_package_file_visibility_exempt_targets::test_audit_visibility_lists_would_blocks	test_package_file_visibility_exempt_targets.rs:155	the test changes the data directory first (writes .bucksettings.toml)
-test_package_file_visibility_exempt_targets::test_audit_visibility_audit_mode_still_fails_real_violations	test_package_file_visibility_exempt_targets.rs:175	the test changes the data directory first (writes .bucksettings.toml)
-test_package_file_visibility_intersection::test_optin_inside_consumer_can_depend_on_public_target	test_package_file_visibility_intersection.rs:22	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_optin_clips_public_target_for_outside_consumer	test_package_file_visibility_intersection.rs:30	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_optin_intersection_blocks_visibility_leak_outside	test_package_file_visibility_intersection.rs:47	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_optin_target_own_visibility_match_passes	test_package_file_visibility_intersection.rs:65	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_inherit_true_child_can_still_tighten	test_package_file_visibility_intersection.rs:72	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_package_with_omitted_visibility_does_not_empty_intersection	test_package_file_visibility_intersection.rs:91	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_optin_preserves_parent_within_view	test_package_file_visibility_intersection.rs:106	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_call_from_bzl_is_rejected	test_package_file_visibility_intersection.rs:124	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_calling_twice_in_one_package_is_rejected	test_package_file_visibility_intersection.rs:139	the engine has no `ctargets` over a tree
-test_package_file_visibility_intersection::test_audit_mode_still_enforces_marker_boundary	test_package_file_visibility_intersection.rs:155	the test changes the data directory first (writes .bucksettings.toml)
-test_package_file_visibility_intersection::test_audit_mode_still_enforces_own_visibility	test_package_file_visibility_intersection.rs:172	the test changes the data directory first (writes .bucksettings.toml)
-test_package_file_within_view_intersection::test_optin_inside_dep_is_allowed	test_package_file_within_view_intersection.rs:39	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_optin_cap_refuses_public_per_target_within_view	test_package_file_within_view_intersection.rs:45	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_optin_cap_refuses_per_target_within_view_listing_outside_dep	test_package_file_within_view_intersection.rs:59	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_per_target_within_view_narrower_than_cap_wins	test_package_file_within_view_intersection.rs:72	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_nested_package_public_within_view_is_still_capped	test_package_file_within_view_intersection.rs:88	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_intersect_grandparent_parent_child	test_package_file_within_view_intersection.rs:104	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_optin_only_package_keeps_parent_default_and_cap	test_package_file_within_view_intersection.rs:119	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_optin_without_within_view_propagates_parent_cap	test_package_file_within_view_intersection.rs:136	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_inherit_true_child_can_still_tighten_cap	test_package_file_within_view_intersection.rs:154	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_public_is_identity	test_package_file_within_view_intersection.rs:171	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_same_package_deps_are_exempt	test_package_file_within_view_intersection.rs:186	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_select_arm_is_capped	test_package_file_within_view_intersection.rs:192	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_exec_and_toolchain_deps_are_capped	test_package_file_within_view_intersection.rs:203	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_outside_optin_message_is_unchanged	test_package_file_within_view_intersection.rs:223	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_audit_package_values_shows_within_view_cap	test_package_file_within_view_intersection.rs:239	the engine has no `audit` over a tree
-test_package_file_within_view_intersection::test_call_from_bzl_is_rejected	test_package_file_within_view_intersection.rs:282	the engine has no `uquery` over a tree
-test_package_file_within_view_intersection::test_calling_twice_in_one_package_is_rejected	test_package_file_within_view_intersection.rs:293	the engine has no `uquery` over a tree
-test_package_includes_parsing::test_empty_items_are_skipped_case	test_package_includes_parsing.rs:32	the test changes the data directory first (appends to .buckconfig)
-test_package_includes_parsing::test_empty_items_are_skipped_src_defs_bzl_my_rule	test_package_includes_parsing.rs:37	the test changes the data directory first (appends to .buckconfig)
-test_package_includes_parsing::test_blanks_around_the_arrow_are_trimmed	test_package_includes_parsing.rs:43	the test changes the data directory first (appends to .buckconfig)
-test_package_values_cross_cell::test_audit_package_values_cross_cell	test_package_values_cross_cell.rs:14	the engine has no `audit` over a tree
-test_package_values_missing_buck_file::test_package_values_missing_buck_file	test_package_values_missing_buck_file.rs:14	the engine has no `audit` over a tree
-test_peak_allocated_bytes::test_peak_allocated_bytes	test_peak_allocated_bytes.rs:15	daemon-only
-test_peak_allocated_bytes_exceeds_limit::test_peak_allocated_bytes_exceeds_limit	test_peak_allocated_bytes_exceeds_limit.rs:23	the engine has no `uquery` over a tree
-test_prelude_typecheck::test_prelude_typecheck	test_prelude_typecheck.rs:15	the engine has no `uquery` over a tree
-test_print::test_print#16	test_print.rs:16	print() output is not written to stderr
-test_print::test_print#19	test_print.rs:19	the engine has no `build` over a tree
-test_project_ignore_patterns::test_plain_ignore_name_with_a_closing_brace	test_project_ignore_patterns.rs:18	the test changes the data directory first (appends [project] ignore = a} to .buckconfig)
-test_read_root_config::test_read_root_config	test_read_root_config.rs:14	the engine has no `build` over a tree
-test_relative_paths::test_relative_path_basic	test_relative_paths.rs:16	.buckconfig [buck2] has no RULES.toml translation
-test_relative_paths::test_relative_path_left_allowed_dir	test_relative_paths.rs:27	.buckconfig [buck2] has no RULES.toml translation
-test_relative_paths::test_relative_path_has_symlink	test_relative_paths.rs:37	the test changes the data directory first (makes a symlink foo/sym)
-test_relative_paths::test_relative_path_in_attribute_default_current	test_relative_paths.rs:59	.buckconfig [buck2] has no RULES.toml translation
-test_relative_paths::test_relative_path_in_attribute_default_up	test_relative_paths.rs:67	.buckconfig [buck2] has no RULES.toml translation
-test_sub_packages::test_sub_packages	test_sub_packages.rs:14	`__internal__.sub_packages()` is not in the engine
-test_unstable_typecheck::test_unstable_typecheck	test_unstable_typecheck.rs:14	the engine has no `cquery` over a tree
-test_v2_only::test_v2_only	test_v2_only.rs:14	the engine has no `build` over a tree
+# id	source	reason	why
+test_arg_attr_parse_errors::test_malformed_macro_after_multibyte_char_is_an_error	test_arg_attr_parse_errors.rs:16	later:macros	the error of a malformed `attrs.arg()` macro, quoted around a multibyte character (the second half checks the daemon was not restarted)
+test_attr_default_coercion::test_default_not_a_label	test_attr_default_coercion.rs:14	later:query	the engine has no `uquery` over a tree
+test_attr_select::test_select_fail	test_attr_select.rs:46	later:query	the engine has no `cquery` over a tree
+test_attr_select::test_select_incompatible	test_attr_select.rs:99	later:query	the engine has no `cquery` over a tree
+test_buck1_flavors::test_subtarget_flavor_is_an_error	test_buck1_flavors.rs:14	later:query	the engine has no `uquery` over a tree
+test_buck1_flavors::test_platform_flavor_is_an_error	test_buck1_flavors.rs:30	later:query	the engine has no `uquery` over a tree
+test_buck1_flavors::test_unrecognized_flavor_is_an_error	test_buck1_flavors.rs:46	later:query	the engine has no `uquery` over a tree
+test_buck1_flavors::test_one_of_does_not_swallow_a_flavored_label	test_buck1_flavors.rs:56	later:query	the engine has no `uquery` over a tree
+test_callstack_size::test_stack_overflow	test_callstack_size.rs:14	later:query	the engine has no `uquery` over a tree
+test_callstack_size::test_callstack_size	test_callstack_size.rs:22	later:query	the engine has no `uquery` over a tree
+test_cancellation::test_cancellation_load	test_cancellation.rs:92	daemon-only	it cancels a command the daemon is running
+test_cancellation::test_cancellation_package	test_cancellation.rs:97	daemon-only	it cancels a command the daemon is running
+test_cancellation::test_cancellation_analysis	test_cancellation.rs:102	daemon-only	it cancels a command the daemon is running
+test_cancellation::test_cancellation_bxl	test_cancellation.rs:107	daemon-only	it cancels a command the daemon is running
+test_cancellation::test_cancellation_streaming_targets	test_cancellation.rs:112	daemon-only	it cancels a command the daemon is running
+test_cpu_instruction_count::test_cpu_instruction_count	test_cpu_instruction_count.rs:16	rage/log-only	it reads the instruction count from the event log
+test_infer_target_names::test_eponymous_dep_in_build_file_rejected_by_default	test_infer_target_names.rs:18	later:query	the engine has no `uquery` over a tree
+test_infer_target_names::test_eponymous_dep_in_build_file_inferred_when_enabled	test_infer_target_names.rs:29	later:query	the engine has no `uquery` over a tree
+test_infer_target_names::test_eponymous_source_in_build_file_rejected_by_default	test_infer_target_names.rs:40	later:query	the engine has no `uquery` over a tree
+test_infer_target_names::test_eponymous_source_in_build_file_inferred_when_enabled	test_infer_target_names.rs:51	later:query	the engine has no `uquery` over a tree
+test_infer_target_names::test_eponymous_attr_default_in_bzl_rejected_by_default	test_infer_target_names.rs:64	later:query	the engine has no `uquery` over a tree
+test_infer_target_names::test_eponymous_attr_default_in_bzl_inferred_when_enabled	test_infer_target_names.rs:79	later:query	the engine has no `uquery` over a tree
+test_load_json::test_load_json	test_load_json.rs:93	later:load-data	load() of a .json file: the engine reads every loaded file as Starlark
+test_load_toml::test_load_toml	test_load_toml.rs:93	later:load-data	load() of a .toml file; example.toml is not copied either, the scrub refuses the date in it (PINS.tsv pins it as -)
+test_missing_source_file::test_missing_source_file_at_load_time	test_missing_source_file.rs:17	later:query	the engine has no `uquery` over a tree
+test_package_file_alt_name::test_package_file_alt_name	test_package_file_alt_name.rs:14	later:build	the engine has no `build` over a tree
+test_package_file_package_values::test_package_file_package_values	test_package_file_package_values.rs:48	later:build	the engine has no `build` over a tree
+test_package_file_package_values::test_audit_package_values	test_package_file_package_values.rs:56	later:query	the engine has no `audit` over a tree
+test_package_file_package_values::test_audit_package_values_select	test_package_file_package_values.rs:63	later:query	the engine has no `audit` over a tree
+test_package_file_package_values::test_audit_package_values_visibility_intersection	test_package_file_package_values.rs:88	later:query	the engine has no `audit` over a tree
+test_package_file_package_values::test_audit_package_values_visibility_intersection_exempt	test_package_file_package_values.rs:117	later:query	the engine has no `audit` over a tree
+test_package_file_package_values::test_targets_package_values	test_package_file_package_values.rs:154	later:targets	the engine's targets has no --package-values
+test_package_file_package_values::test_targets_package_values_regex	test_package_file_package_values.rs:161	later:targets	the engine's targets has no --package-values-regex
+test_package_file_package_values::test_targets_streaming_package_values	test_package_file_package_values.rs:219	later:targets	the engine's targets has no --streaming
+test_package_file_visibility::test_no_package_call_does_not_reset_visibility	test_package_file_visibility.rs:14	later:build	the engine has no `build` over a tree
+test_package_file_visibility_exempt_targets::test_off_mode_boundary_is_dormant	test_package_file_visibility_exempt_targets.rs:24	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_exempt_targets::test_enforce_mode_exempt_package_stays_visible	test_package_file_visibility_exempt_targets.rs:31	later:configurations	the engine has no `ctargets` over a tree, nor `.bucksettings.toml`
+test_package_file_visibility_exempt_targets::test_audit_mode_reports_instead_of_failing	test_package_file_visibility_exempt_targets.rs:42	later:configurations	the engine has no `ctargets` over a tree, nor `.bucksettings.toml` (the test then reads `buck2 log show`)
+test_package_file_visibility_exempt_targets::test_exemption_does_not_weaken_ancestor_layer	test_package_file_visibility_exempt_targets.rs:54	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_exempt_targets::test_exemption_does_not_lift_inherited_default_visibility	test_package_file_visibility_exempt_targets.rs:62	later:configurations	the engine has no `ctargets` over a tree, nor `.bucksettings.toml`
+test_package_file_visibility_exempt_targets::test_enforce_mode_nested_cell_inherits_parent_layer	test_package_file_visibility_exempt_targets.rs:74	later:configurations	the engine has no `ctargets` over a tree (the daemon restart in between changes nothing without a daemon)
+test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_requires_visibility_requires_an_explicit_visibility	test_package_file_visibility_exempt_targets.rs:93	later:package-visibility	`package(visibility_exempt_targets = ...)` and its checks are not in the engine
+test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_public_layer_is_vacuous_with_a_visibility_list_containing	test_package_file_visibility_exempt_targets.rs:105	later:package-visibility	`package(visibility_exempt_targets = ...)` and its checks are not in the engine
+test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_target_pattern_target_patterns_cell_pkg_name_are_not_accepted	test_package_file_visibility_exempt_targets.rs:117	later:package-visibility	`package(visibility_exempt_targets = ...)` and its checks are not in the engine
+test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_outside_subtree_is_outside_this_PACKAGE_s_subtree	test_package_file_visibility_exempt_targets.rs:130	later:package-visibility	`package(visibility_exempt_targets = ...)` and its checks are not in the engine
+test_package_file_visibility_exempt_targets::test_invalid_exemption_is_rejected_covers_subtree_covers_this_PACKAGE_s_entire_subtree	test_package_file_visibility_exempt_targets.rs:143	later:package-visibility	`package(visibility_exempt_targets = ...)` and its checks are not in the engine
+test_package_file_visibility_exempt_targets::test_audit_visibility_lists_would_blocks	test_package_file_visibility_exempt_targets.rs:155	later:query	the engine has no `audit` over a tree, nor `.bucksettings.toml`
+test_package_file_visibility_exempt_targets::test_audit_visibility_audit_mode_still_fails_real_violations	test_package_file_visibility_exempt_targets.rs:175	later:query	the engine has no `audit` over a tree, nor `.bucksettings.toml`
+test_package_file_visibility_intersection::test_optin_inside_consumer_can_depend_on_public_target	test_package_file_visibility_intersection.rs:22	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_optin_clips_public_target_for_outside_consumer	test_package_file_visibility_intersection.rs:30	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_optin_intersection_blocks_visibility_leak_outside	test_package_file_visibility_intersection.rs:47	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_optin_target_own_visibility_match_passes	test_package_file_visibility_intersection.rs:65	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_inherit_true_child_can_still_tighten	test_package_file_visibility_intersection.rs:72	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_package_with_omitted_visibility_does_not_empty_intersection	test_package_file_visibility_intersection.rs:91	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_optin_preserves_parent_within_view	test_package_file_visibility_intersection.rs:106	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_call_from_bzl_is_rejected	test_package_file_visibility_intersection.rs:124	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_calling_twice_in_one_package_is_rejected	test_package_file_visibility_intersection.rs:139	later:configurations	the engine has no `ctargets` over a tree
+test_package_file_visibility_intersection::test_audit_mode_still_enforces_marker_boundary	test_package_file_visibility_intersection.rs:155	later:configurations	the engine has no `ctargets` over a tree, nor `.bucksettings.toml`
+test_package_file_visibility_intersection::test_audit_mode_still_enforces_own_visibility	test_package_file_visibility_intersection.rs:172	later:configurations	the engine has no `ctargets` over a tree, nor `.bucksettings.toml`
+test_package_file_within_view_intersection::test_optin_inside_dep_is_allowed	test_package_file_within_view_intersection.rs:39	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_optin_cap_refuses_public_per_target_within_view	test_package_file_within_view_intersection.rs:45	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_optin_cap_refuses_per_target_within_view_listing_outside_dep	test_package_file_within_view_intersection.rs:59	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_per_target_within_view_narrower_than_cap_wins	test_package_file_within_view_intersection.rs:72	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_nested_package_public_within_view_is_still_capped	test_package_file_within_view_intersection.rs:88	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_intersect_grandparent_parent_child	test_package_file_within_view_intersection.rs:104	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_optin_only_package_keeps_parent_default_and_cap	test_package_file_within_view_intersection.rs:119	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_optin_without_within_view_propagates_parent_cap	test_package_file_within_view_intersection.rs:136	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_inherit_true_child_can_still_tighten_cap	test_package_file_within_view_intersection.rs:154	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_public_is_identity	test_package_file_within_view_intersection.rs:171	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_same_package_deps_are_exempt	test_package_file_within_view_intersection.rs:186	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_select_arm_is_capped	test_package_file_within_view_intersection.rs:192	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_exec_and_toolchain_deps_are_capped	test_package_file_within_view_intersection.rs:203	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_outside_optin_message_is_unchanged	test_package_file_within_view_intersection.rs:223	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_audit_package_values_shows_within_view_cap	test_package_file_within_view_intersection.rs:239	later:query	the engine has no `audit` over a tree
+test_package_file_within_view_intersection::test_call_from_bzl_is_rejected	test_package_file_within_view_intersection.rs:282	later:query	the engine has no `uquery` over a tree
+test_package_file_within_view_intersection::test_calling_twice_in_one_package_is_rejected	test_package_file_within_view_intersection.rs:293	later:query	the engine has no `uquery` over a tree
+test_package_includes_parsing::test_empty_items_are_skipped_case	test_package_includes_parsing.rs:32	later:buckconfig	[buildfile] package_includes has no RULES.toml translation
+test_package_includes_parsing::test_empty_items_are_skipped_src_defs_bzl_my_rule	test_package_includes_parsing.rs:37	later:buckconfig	[buildfile] package_includes has no RULES.toml translation
+test_package_includes_parsing::test_blanks_around_the_arrow_are_trimmed	test_package_includes_parsing.rs:43	later:buckconfig	[buildfile] package_includes has no RULES.toml translation
+test_package_values_cross_cell::test_audit_package_values_cross_cell	test_package_values_cross_cell.rs:14	later:query	the engine has no `audit` over a tree
+test_package_values_missing_buck_file::test_package_values_missing_buck_file	test_package_values_missing_buck_file.rs:14	later:query	the engine has no `audit` over a tree
+test_peak_allocated_bytes::test_peak_allocated_bytes	test_peak_allocated_bytes.rs:15	rage/log-only	it reads the peak allocation from the event log
+test_peak_allocated_bytes_exceeds_limit::test_peak_allocated_bytes_exceeds_limit	test_peak_allocated_bytes_exceeds_limit.rs:23	later:query	the engine has no `uquery` over a tree
+test_prelude_typecheck::test_prelude_typecheck	test_prelude_typecheck.rs:15	later:query	the engine has no `uquery` over a tree
+test_print::test_print#19	test_print.rs:19	later:build	the engine has no `build` over a tree
+test_project_ignore_patterns::test_plain_ignore_name_with_a_closing_brace	test_project_ignore_patterns.rs:18	later:configurations	the bundled nano_prelude, which the .buckconfig makes the prelude, names `ConfigurationInfo` (cfg_rules.bzl:12), which the engine does not have
+test_read_root_config::test_read_root_config	test_read_root_config.rs:14	later:build	the engine has no `build` over a tree
+test_relative_paths::test_relative_path_basic	test_relative_paths.rs:16	later:buckconfig	[buck2] directories_to_allow_relative_paths has no RULES.toml translation
+test_relative_paths::test_relative_path_left_allowed_dir	test_relative_paths.rs:27	later:buckconfig	[buck2] directories_to_allow_relative_paths has no RULES.toml translation
+test_relative_paths::test_relative_path_has_symlink	test_relative_paths.rs:37	later:buckconfig	[buck2] directories_to_allow_relative_paths has no RULES.toml translation (the test also makes a symlink foo/sym first)
+test_relative_paths::test_relative_path_in_attribute_default_current	test_relative_paths.rs:59	later:buckconfig	[buck2] directories_to_allow_relative_paths has no RULES.toml translation
+test_relative_paths::test_relative_path_in_attribute_default_up	test_relative_paths.rs:67	later:buckconfig	[buck2] directories_to_allow_relative_paths has no RULES.toml translation
+test_sub_packages::test_sub_packages	test_sub_packages.rs:14	later:sub-packages	`__internal__.sub_packages()` is not in the engine
+test_unstable_typecheck::test_unstable_typecheck	test_unstable_typecheck.rs:14	later:query	the engine has no `cquery` over a tree
+test_v2_only::test_v2_only	test_v2_only.rs:14	later:build	the engine has no `build` over a tree

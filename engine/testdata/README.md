@@ -12,14 +12,15 @@ program that opens the directories, and the target that runs a group, are in `to
 ./buck2 build //engine/testdata:tests
 ```
 
-The first command prints the report of the interpreter group. The PR check builds it and prints it into its log. The second command builds
-the tests of the harness.
+The first command prints the report of the interpreter group; `run_cells`, `run_external_cells`, `run_target_graph` and
+`run_targets_command` print the others. The PR check builds each and prints it into its log. The second command builds the tests of the
+harness.
 
 ## Layout
 
 | path | what |
 |---|---|
-| `buck2/` | the files of Buck2, copied byte for byte: `buck2/<group>/<test>_data/...` and Buck2's licence files (`LICENSE-MIT`, `LICENSE-APACHE`) |
+| `buck2/` | the files of Buck2, copied byte for byte: `buck2/<group>/<test>_data/...`, `buck2/bundled/<cell>/...` and Buck2's licence files (`LICENSE-MIT`, `LICENSE-APACHE`) |
 | `buck2/PINS.tsv` | one row for each file of `buck2/`: its upstream path, the commit it was read at, its sha256 and its size |
 | `<group>/cases.tsv` | the cases of the group that the harness runs, one row for each check |
 | `<group>/exclusions.tsv` | every other test of the group, one row for each test, with the reason |
@@ -32,23 +33,31 @@ the tests of the harness.
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
-The only group so far is `interpreter` (`tests/core/interpreter`). A few of its files are pinned and not copied (their rows have `-` for
-the file), because the scrub (`//tools/scrub:scrub`) refuses something in them:
-- `test_load_toml_data/example.toml` holds a date.
-- Some golden files of the visibility, `within_view` and peak-allocation tests hold a log line with the address of a host of Buck2's
-  maintainers.
+The groups are `cells`, `external_cells`, `interpreter`, `target_graph` and `targets_command` (`tests/core/<group>`). The bundled cells of
+Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
+(`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`).
 
-The tests that read those files are listed in `exclusions.tsv`.
+A few files are pinned and not copied (their rows have `-` for the file):
+- `test_load_toml_data/example.toml` holds a date, which the scrub (`//tools/scrub:scrub`) refuses.
+- Some golden files of the visibility, `within_view` and peak-allocation tests hold a log line with the address of a host of Buck2's
+  maintainers, which the scrub refuses.
+- `bundled/nano_prelude/BUCK` would be a package of this repository, whose build files are named `BUCK`, and
+  `bundled/nano_prelude/README.md` would be a page of engine/ that docs.toml must list. Neither is read by a case: the cell's build file
+  is not evaluated by a `targets` of another cell, and the engine reads no README.
+
+The tests that read the first two are listed in `exclusions.tsv`. The checks of the tree that read words (`//ci:no_shell`,
+`//ci:engine_names_check`) do not read `buck2/`: its files are Buck2's text, never edited.
 
 ## A group run
 
 1. Every file of `buck2/` must be a row of `PINS.tsv` with that size and sha256, and every row (except a `-` row) must be a file. A symlink is
    refused. A file that is not pinned is refused by name. This check runs before any case.
 2. The tables are read. Each case's data directory must exist under `buck2/<group>/`, and each golden must be a file in it. An id cannot be
-   in both tables. A group with no case is refused.
-3. Each case runs over a copy of its data directory in memory: the files as they are, each build file renamed `BUCK`, and a `RULES.toml`
-   translated from the directory's `.buckconfig`.
-4. The run is judged, and the report gets one line for each case, then one line for each exclusion.
+   in both tables. Tables with no row at all are refused; a group whose every test is excluded runs no case and passes.
+3. Each case runs over a copy of its data directory in memory: the files as they are, changed first as the case's setup says, each build
+   file renamed `BUCK`, a `RULES.toml` translated from the directory's `.buckconfig`, and the files of each bundled cell it names at the
+   cell's path.
+4. The run is judged, and the report gets one line for each case, then one line for each exclusion, then the count of each reason.
 
 A refusal in step 1 or 2 is an error of the data: nothing runs, and the program exits 2. A case that fails is not skipped: its line says
 why, and the program exits 1. The program exits 0 only when every case passes.
@@ -58,30 +67,41 @@ The report:
 ```
 pass ID (SOURCE)
 fail ID (SOURCE): WHY
-excluded ID (SOURCE): REASON
-excluded as daemon-only: K
+excluded ID (SOURCE): REASON: WHY
+excluded as REASON: K
 cases P/N excluded M
 ```
 
+There is one `excluded as` line for each reason with at least one exclusion, in the order of the closed list below.
+
 ## The translation
 
-**The command.** Buck2's `targets ARGS` is the engine's `targets --json ARGS`, with any `--json` in ARGS given once. Every other argument
+**The command.** Buck2's `targets ARGS` is the engine's `targets --json ARGS`, with any `--json` or `--json-lines` in ARGS given once as
+`--json` (the engine prints the same objects; the `labels` match reads either form). Every other argument
 is passed as written, and the engine refuses a flag it does not have. Any other command of Buck2 (`uquery`, `cquery`, `build`, `audit`, ...)
 has no engine command over a tree yet. It is refused, and the case fails with that reason.
 
 **The `.buckconfig`.** These parts are translated:
 
-- `[cells]` and `[repositories]`: each cell and its path. A cell whose path an earlier cell has is an alias of that cell.
-- `[cell_aliases]` and `[repository_aliases]`: each alias.
+- `[cells]` and `[repositories]`: each cell and its path. Buck2 reads a section's names in byte order and keeps the first name of a path,
+  so of `root = .` and `prelude = .` the cell is `prelude` and `root` is its alias.
+- `[cell_aliases]` and `[repository_aliases]`: each alias. An alias of a second name of a cell is an alias of that cell.
 - `[buildfile] name`: the build file. The copy names it `BUCK`. Without it, the build file is `BUCK`, Buck2's default.
-- the cell or alias `prelude`, when its directory holds `prelude.bzl`: Buck2 loads that file into every build file, which is what
-  RULES.toml's `globals` does.
+- `[project] ignore`: the comma-separated paths, as RULES.toml's `ignore`.
+- `[external_cells] <cell> = bundled`: the cell's files come from `buck2/bundled/<cell>/`, copied to the cell's path. `disabled` is
+  skipped.
+- the cell or alias `prelude`, when its directory (or its bundled cell) holds `prelude.bzl`: Buck2 loads that file into every build file,
+  which is what RULES.toml's `globals` does.
 
-Anything else is refused with its line: another section (`[buck2]`, `[external_cells]`, `[project]`, ...), another `[buildfile]` key,
-more than one build file name, an include, and a `.buckconfig` below the root of the data directory. The case fails with that reason.
+Anything else is refused with its line: another section (`[buck2]`, ...), another `[buildfile]` or `[project]` key, an external cell of
+another origin (`git`), a bundled cell that is not copied or has a `.buckconfig` of its own, more than one build file name, an include,
+and a `.buckconfig` below the root of the data directory. The case fails with that reason.
 
 **The output.** A case reads stdout or stderr. It checks that the stream contains the text, lacks it, is exactly it (the byte where they
-differ is reported), or matches a golden file. A golden is compared as Buck2's `golden()` compares one (tests/e2e_util/rust/src/golden.rs):
+differ is reported), matches a golden file, is the JSON value of the text (`json`, Buck2's `assert_eq!` of parsed JSON: objects in any key
+order, numbers by value), or lists the targets of the text (`labels`: each JSON object's `buck.package:name`, sorted, from a JSON array or
+JSON lines; Buck2's `target_list()` and a plain `targets` label list). The `exit` match checks the exit status alone (a bare `.await?` or
+`expect_failure()`). A golden is compared as Buck2's `golden()` compares one (tests/e2e_util/rust/src/golden.rs):
 the output gets Buck2's header, each line ends in `\n`, and the lines that are a CI label (`"ci:...",`) are dropped from both texts. There
 is one difference: before a CI label, only spaces and tabs are skipped. Buck2's pattern also skips the other Unicode spaces.
 
@@ -90,11 +110,19 @@ is one difference: before a CI label, only spaces and tabs are skipped. Buck2's 
 The fields are separated by tabs, and every field is non-empty. A line that is empty or starts with `#` is skipped. Each table's header
 comment describes its columns. An error names the table and the line.
 
-- **cases.tsv**: id, data directory, Buck2's command (words separated by one space), exit (a number, or `nonzero` for
-  `expect_failure()`), stream, match (`contains`, `lacks`, `exact`, `golden`), text (`\n`, `\t` and `\\` are escapes; for `golden`, the
-  golden file's path), and source.
-- **exclusions.tsv**: id, source, reason. The reason `daemon-only` marks a test of Buck2's daemon (preemption, the event log, a restart).
-  The engine has no daemon, and the report counts these tests.
+- **cases.tsv**: id, data directory, Buck2's command (words separated by one space), setup (`-`, `PATH=TEXT` to write a file, or
+  `PATH+=TEXT` to append to one, as the test does before its command), exit (a number, or `nonzero` for `expect_failure()`), stream
+  (`stdout`, `stderr`, or `-` for the `exit` match), match (`contains`, `lacks`, `exact`, `golden`, `json`, `labels`, `exit`), text (`\n`,
+  `\t` and `\\` are escapes, except in `json`, whose text is JSON as written; for `golden`, the golden file's path; for `labels`, the labels separated by spaces; `-` for `exit`), and source.
+- **exclusions.tsv**: id, source, reason, why. The reason is one of a closed list, and anything else is refused:
+  - `daemon-only`: the test is about Buck2's daemon (cancellation, a restart, state kept between commands). The engine has no daemon.
+  - `console-only`: the test is about Buck2's console output.
+  - `rage/log-only`: the test reads Buck2's event log (`log show`, recorded events).
+  - `later:WORK`: the first thing in the test that the engine cannot do yet is the later work WORK, one of `buckconfig`, `build`,
+    `configurations`, `load-data`, `macros`, `package-visibility`, `query`, `select`, `sub-packages` and `targets` (tables.zig's `Later` says what
+    each covers).
+
+  The why says that first thing in words.
 
 An id is `FILE::FUNCTION`. When one test gives more than one row (some of its checks run and others are excluded), each row's id ends in
 `#LINE`, the line of that check. The source is the test's file and line.
@@ -106,8 +134,9 @@ first thing in it that the engine cannot do. When the engine can do it, the test
 
 To copy another group (`tests/core/<group>`), take the GitHub archive of the commit and copy every file of the group's `test_*_data`
 directories to `buck2/<group>/`, byte for byte. Add one row to `PINS.tsv` for each file, in path order. Then write `<group>/cases.tsv` and
-`<group>/exclusions.tsv` from the group's `test_*.rs`, one row for each check or test. Then add a `buck2_cases_run` target for the group in
-`tools/buck2_cases/BUCK`. A file the scrub (`//tools/scrub:scrub`) refuses is pinned with `-` and not copied, and its test is excluded.
+`<group>/exclusions.tsv` from the group's `test_*.rs`, one row for each check or test. Then add the group to `_GROUPS` in `BUCK` (`groups_test.zig`
+reads the staged groups and holds them to the directories of `buck2/`), to the groups of `tools/buck2_cases/BUCK`, and its run to
+`//ci:all` and the PR workflow. A file the scrub (`//tools/scrub:scrub`) refuses is pinned with `-` and not copied, and its test is excluded.
 
 When `tools/buck2` moves to a new release, every file is copied again from that release's commit, and every row of `PINS.tsv` gets the
 new commit, sha256 and size. The tables are then read again against the new tests.

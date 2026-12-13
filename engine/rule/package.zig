@@ -132,6 +132,8 @@ pub const Options = struct {
     external: []const tree.loader.Mount = &.{},
     /// The package: its cell and its path in the cell.
     package: labels.CellPath,
+    /// Where `print()` writes while the package and its package files are evaluated; null: nowhere.
+    print: ?*Writer = null,
     limits: eval.interp.Limits = .{},
     /// The allocations of the interpreter to make before each later one is refused as out of memory (the interpreter's
     /// `heap.Budget.fail_after`, as its own tests use it); null: none is. The tests set it to stop an evaluation at each allocation in turn.
@@ -186,6 +188,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         },
         .limits = o.limits,
         .loader = .{ .ctx = h, .read = Host.read },
+        .out = o.print,
     });
     errdefer session.deinit();
     session.budget.fail_after = o.fail_after;

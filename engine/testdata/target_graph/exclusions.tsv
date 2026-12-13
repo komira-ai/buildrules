@@ -1,0 +1,9 @@
+# The tests of Buck2's tests/core/target_graph (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
+# each, written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_visibility_from_package::test_visibility_from_package_simple	test_visibility_from_package.rs:14	later:query	the engine has no `uquery` over a tree
+test_visibility_from_package::test_visibility_from_package_inherit	test_visibility_from_package.rs:23	later:query	the engine has no `uquery` over a tree
+test_visibility_from_package::test_visibility_from_package_override	test_visibility_from_package.rs:35	later:query	the engine has no `uquery` over a tree
+test_visibility_from_package::test_visibility_from_package_public	test_visibility_from_package.rs:47	later:query	the engine has no `uquery` over a tree
+test_within_view::test_within_view_default_outofview_withnoneselect	test_within_view.rs:50	later:select	the build file calls `select()`, which a build file of the engine does not have
+test_within_view::test_within_view_default_outofview_withdefaultselect	test_within_view.rs:74	later:select	the build file calls `select()`, which a build file of the engine does not have

@@ -8,7 +8,9 @@
 //!  - a protocol word as a whole word: a letter or digit on either side ends the match (`reapi` is a hit, `preapi` is not): `protocol_words`.
 //!
 //! Exempt: a path below engine/store/ or engine/client/ whose next part is `farm` or starts with `farm.` or `farm_` (the directory
-//! engine/client/farm/, or the files engine/client/farm.zig and engine/client/farm_test.zig beside it). `farmer` is not exempt.
+//! engine/client/farm/, or the files engine/client/farm.zig and engine/client/farm_test.zig beside it). `farmer` is not exempt. Exempt
+//! too: the files below engine/testdata/buck2/, Buck2's own files copied byte for byte (engine/testdata/README.md), which speak Buck2's
+//! words and are never edited (`vendored`).
 //!
 //! It holds a second rule, of the same shape: the engine reads files only through engine/tree (engine/README.md). A Zig file of engine/
 //! that is not a test (its name does not end in `_test.zig`) and is not one of `disk_files` (engine/tree/dir_tree.zig, the tree that is a
@@ -71,6 +73,11 @@ pub fn exempt(path: []const u8) bool {
     return std.mem.eql(u8, part, "farm") or std.mem.startsWith(u8, part, "farm.") or std.mem.startsWith(u8, part, "farm_");
 }
 
+/// Whether `path` is one of Buck2's own files, copied byte for byte below engine/testdata/buck2/: see the module comment.
+pub fn vendored(path: []const u8) bool {
+    return std.mem.startsWith(u8, path, "engine/testdata/buck2/");
+}
+
 fn isWordChar(c: u8) bool {
     return std.ascii.isAlphanumeric(c);
 }
@@ -120,7 +127,7 @@ fn holdsName(line: []const u8, name: []const u8) bool {
 
 /// Appends to `hits` every word of the lists on every line of `text`, unless `path` is exempt from a list. A word is named once per line.
 pub fn scan(hits: *std.ArrayList(Hit), path: []const u8, text: []const u8) !void {
-    const farm = !exempt(path);
+    const farm = !exempt(path) and !vendored(path);
     const disk = diskRuled(path);
     var lines = std.mem.splitScalar(u8, text, '\n');
     var n: usize = 0;
@@ -223,6 +230,18 @@ test "the two farm directories, and the farm files beside them, may name the far
     for ([_][]const u8{ "engine/store/farm/farm.zig", "engine/client/farm/runner.zig", "engine/client/farm.zig", "engine/client/farm_test.zig", "engine/store/farm" }) |path| {
         try t.expectEqualStrings("", try reportOf(a, path, text));
     }
+}
+
+test "Buck2's files copied below engine/testdata/buck2 may name the protocol; a path beside that directory may not" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    try t.expectEqualStrings("", try reportOf(a, "engine/testdata/buck2/bundled/cell/cfg_rules.bzl", "remote_execution = True\n"));
+    try t.expectEqualStrings(
+        "engine/testdata/buck2x/cfg_rules.bzl:1: names `remote_execution` (a word of the remote build protocol); only engine/store/farm and engine/client/farm may (engine/README.md)",
+        try reportOf(a, "engine/testdata/buck2x/cfg_rules.bzl", "remote_execution = True\n"),
+    );
+    try t.expect(!vendored("engine/testdata/runner.zig"));
 }
 
 test "a path that only resembles a farm directory is not exempt" {

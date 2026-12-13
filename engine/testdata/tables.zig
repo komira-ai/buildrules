@@ -43,9 +43,18 @@ pub const Pin = struct {
 /// The stream a case reads.
 pub const Stream = enum { stdout, stderr };
 
-/// How a case reads its stream: holds the text, lacks it, is exactly it, or matches a golden file of the data directory as Buck2's
-/// `golden()` compares one (verdict.zig).
-pub const Match = enum { contains, lacks, exact, golden };
+/// How a case reads its stream: holds the text, lacks it, is exactly it, matches a golden file of the data directory as Buck2's
+/// `golden()` compares one, is the JSON value of the text (`json`), or lists the targets of the text (`labels`, Buck2's `target_list()`)
+/// (verdict.zig). `exit` reads no stream: the exit status is all the test asserts.
+pub const Match = enum { contains, lacks, exact, golden, json, labels, exit };
+
+/// A change a test makes to its data directory before it runs the command: the text written to a file of the copy (`path=text`), or
+/// appended to it (`path+=text`, the file made when it is not there).
+pub const Setup = struct {
+    path: []const u8,
+    text: []const u8,
+    append: bool,
+};
 
 /// The exit status a case expects: one code, or any but 0 (Buck2's `expect_failure()`).
 pub const Exit = union(enum) { code: u8, nonzero };
@@ -58,21 +67,105 @@ pub const Case = struct {
     dir: []const u8,
     /// Buck2's command line without `buck2`, its words separated by one space in the table.
     argv: []const []const u8,
+    /// What the test changes in its data directory first, or null (`-`).
+    setup: ?Setup,
     exit: Exit,
-    stream: Stream,
+    /// Null for `exit`, which reads no stream.
+    stream: ?Stream,
     match: Match,
-    /// The text, its escapes read (`\n`, `\t`, `\\`); for `golden`, the path of the golden file under the data directory.
+    /// The text, its escapes read (`\n`, `\t`, `\\`); for `golden`, the path of the golden file under the data directory; for `labels`,
+    /// the labels separated by one space; for `exit`, empty.
     text: []const u8,
     /// The Rust test the row was written from: `test_x.rs:LINE`.
     source: []const u8,
 };
 
-/// A row of exclusions.tsv: a test of Buck2 the harness does not run, and why.
+/// The later work of the engine a test needs (README.md, "The tables"): the reason `later:<name>` of exclusions.tsv.
+pub const Later = enum {
+    /// A `.buckconfig` the translation refuses: a section, a key or an include RULES.toml has no form for, a cell's own `.buckconfig`.
+    buckconfig,
+    /// `buck2 build`, `run`, `clean`, `expand-external-cell` and what a built output is checked for.
+    build,
+    /// `buck2 ctargets`, configuration modifiers, `.bucksettings.toml`, and the configuration providers a prelude names when it is loaded
+    /// (`ConfigurationInfo`, `PlatformInfo`, ...; Buck2's bundled `nano_prelude` names them).
+    configurations,
+    /// `load()` of a `.json` or `.toml` file, bound as its value.
+    @"load-data",
+    /// The macros of `attrs.arg()` (`$(location ...)`, `$(exe ...)`, ...), read and checked.
+    macros,
+    /// The arguments of `package()` beyond `visibility` and `within_view`: `visibility_exempt_targets` and its checks.
+    @"package-visibility",
+    /// `buck2 uquery`, `cquery` and `audit`.
+    query,
+    /// `select()` in a build file: engine/rule does not give a build file engine/select's globals (engine/select comes after it).
+    select,
+    /// `__internal__.sub_packages()`.
+    @"sub-packages",
+    /// A flag or an output form of `buck2 targets` the engine's `targets --json` does not have.
+    targets,
+};
+
+/// Why a test is excluded: one of a closed list. The reasons are counted in the report, in this order.
+pub const Reason = union(enum) {
+    /// The test is about Buck2's daemon: preemption, cancellation, a restart, state kept from one command to the next.
+    daemon,
+    /// The test reads what Buck2's console shows.
+    console,
+    /// The test reads Buck2's event log, `buck2 log` or `buck2 rage`.
+    log,
+    /// The engine needs later work first.
+    later: Later,
+
+    /// The reason as exclusions.tsv writes it.
+    pub fn text(r: Reason) []const u8 {
+        return switch (r) {
+            .daemon => "daemon-only",
+            .console => "console-only",
+            .log => "rage/log-only",
+            .later => |l| switch (l) {
+                inline else => |k| "later:" ++ @tagName(k),
+            },
+        };
+    }
+
+    /// The reason exclusions.tsv writes as `s`, or null when it is not one of the list.
+    pub fn parse(s: []const u8) ?Reason {
+        if (std.mem.eql(u8, s, "daemon-only")) return .daemon;
+        if (std.mem.eql(u8, s, "console-only")) return .console;
+        if (std.mem.eql(u8, s, "rage/log-only")) return .log;
+        if (!std.mem.startsWith(u8, s, "later:")) return null;
+        return .{ .later = std.meta.stringToEnum(Later, s["later:".len..]) orelse return null };
+    }
+
+    /// The position of the reason in the report's counts: the three of Buck2's own, then each later work in the order of `Later`.
+    pub fn index(r: Reason) usize {
+        return switch (r) {
+            .daemon => 0,
+            .console => 1,
+            .log => 2,
+            .later => |l| 3 + @intFromEnum(l),
+        };
+    }
+
+    /// Every reason, in the order of `index`.
+    pub const all: [3 + @typeInfo(Later).@"enum".fields.len]Reason = blk: {
+        var out: [3 + @typeInfo(Later).@"enum".fields.len]Reason = undefined;
+        out[0] = .daemon;
+        out[1] = .console;
+        out[2] = .log;
+        for (@typeInfo(Later).@"enum".fields, 3..) |f, i| out[i] = .{ .later = @enumFromInt(f.value) };
+        break :blk out;
+    };
+};
+
+/// A row of exclusions.tsv: a test of Buck2 the harness does not run, the reason from the closed list, and what in the test needs it.
 pub const Exclusion = struct {
     line: usize,
     id: []const u8,
     source: []const u8,
-    reason: []const u8,
+    reason: Reason,
+    /// The first thing in the test the engine cannot do, or what the test is about.
+    why: []const u8,
 };
 
 const Row = struct { line: usize, fields: []const []const u8 };
@@ -173,10 +266,55 @@ fn unescape(a: Allocator, line: usize, s: []const u8, d: *Diag) Error![]const u8
     return out.toOwnedSlice(a);
 }
 
-/// The rows of cases.tsv: id, data directory, command, exit, stream, match, text and source.
+/// The setup field of cases.tsv: `-`, `path=text` or `path+=text`.
+fn setup(a: Allocator, line: usize, s: []const u8, d: *Diag) Error!?Setup {
+    if (std.mem.eql(u8, s, "-")) return null;
+    const eq = std.mem.indexOfScalar(u8, s, '=') orelse return d.fail("cases.tsv:{d}: the setup `{s}` is not -, PATH=TEXT or PATH+=TEXT", .{ line, s });
+    const append = eq > 0 and s[eq - 1] == '+';
+    const path = s[0 .. eq - @intFromBool(append)];
+    if (!isPath(path)) return d.fail("cases.tsv:{d}: the setup `{s}` writes `{s}`, which is not a path under the data directory", .{ line, s, path });
+    return .{ .path = path, .text = try unescape(a, line, s[eq + 1 ..], d), .append = append };
+}
+
+/// The text field of cases.tsv for the match `m`, checked: a golden path, a JSON value, labels, `-` for `exit`, or escaped text.
+fn caseText(a: Allocator, line: usize, m: Match, s: []const u8, d: *Diag) Error![]const u8 {
+    switch (m) {
+        .exit => {
+            if (!std.mem.eql(u8, s, "-")) return d.fail("cases.tsv:{d}: the match exit reads no text, and the text is `{s}`, not -", .{ line, s });
+            return "";
+        },
+        // Buck2's golden() refuses a path without `golden` in it; so does the table.
+        .golden => {
+            if (!(isPath(s) and std.mem.indexOf(u8, s, "golden") != null)) {
+                return d.fail("cases.tsv:{d}: the golden `{s}` is not a path under the data directory holding `golden`", .{ line, s });
+            }
+            return s;
+        },
+        .labels => {
+            var words = std.mem.splitScalar(u8, s, ' ');
+            while (words.next()) |w| {
+                if (std.mem.indexOf(u8, w, "//") == null or std.mem.indexOfScalar(u8, w, ':') == null) {
+                    return d.fail("cases.tsv:{d}: `{s}` is not labels (cell//package:name) separated by one space", .{ line, s });
+                }
+            }
+            return s;
+        },
+        // JSON has escapes of its own (a newline in a string is `\n`), so the text is read as written.
+        .json => {
+            _ = std.json.parseFromSliceLeaky(std.json.Value, a, s, .{}) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return d.fail("cases.tsv:{d}: the text `{s}` is not JSON", .{ line, s }),
+            };
+            return s;
+        },
+        .contains, .lacks, .exact => return unescape(a, line, s, d),
+    }
+}
+
+/// The rows of cases.tsv: id, data directory, command, setup, exit, stream, match, text and source.
 pub fn cases(a: Allocator, bytes: []const u8, d: *Diag) Error![]Case {
     var out: std.ArrayList(Case) = .empty;
-    for (try rows(a, "cases.tsv", bytes, 8, d)) |r| {
+    for (try rows(a, "cases.tsv", bytes, 9, d)) |r| {
         const f = r.fields;
         for (out.items) |c| {
             if (std.mem.eql(u8, c.id, f[0])) return d.fail("cases.tsv:{d}: the id {s} is on line {d} already", .{ r.line, f[0], c.line });
@@ -188,42 +326,42 @@ pub fn cases(a: Allocator, bytes: []const u8, d: *Diag) Error![]Case {
             if (w.len == 0) return d.fail("cases.tsv:{d}: the command `{s}` has an empty word; its words are separated by one space", .{ r.line, f[2] });
             try argv.append(a, w);
         }
-        const exit: Exit = if (std.mem.eql(u8, f[3], "nonzero")) .nonzero else .{
-            .code = std.fmt.parseUnsigned(u8, f[3], 10) catch return d.fail("cases.tsv:{d}: the exit `{s}` is not 0 to 255 or `nonzero`", .{ r.line, f[3] }),
+        const before = try setup(a, r.line, f[3], d);
+        const exit: Exit = if (std.mem.eql(u8, f[4], "nonzero")) .nonzero else .{
+            .code = std.fmt.parseUnsigned(u8, f[4], 10) catch return d.fail("cases.tsv:{d}: the exit `{s}` is not 0 to 255 or `nonzero`", .{ r.line, f[4] }),
         };
-        const stream = std.meta.stringToEnum(Stream, f[4]) orelse return d.fail("cases.tsv:{d}: the stream `{s}` is not stdout or stderr", .{ r.line, f[4] });
-        const match = std.meta.stringToEnum(Match, f[5]) orelse return d.fail("cases.tsv:{d}: the match `{s}` is not contains, lacks, exact or golden", .{ r.line, f[5] });
-        const text = if (match == .golden) f[6] else try unescape(a, r.line, f[6], d);
-        // Buck2's golden() refuses a path without `golden` in it; so does the table.
-        if (match == .golden and !(isPath(text) and std.mem.indexOf(u8, text, "golden") != null)) {
-            return d.fail("cases.tsv:{d}: the golden `{s}` is not a path under the data directory holding `golden`", .{ r.line, text });
-        }
-        try source("cases.tsv", r.line, f[7], d);
+        const match = std.meta.stringToEnum(Match, f[6]) orelse return d.fail("cases.tsv:{d}: the match `{s}` is not contains, lacks, exact, golden, json, labels or exit", .{ r.line, f[6] });
+        const stream: ?Stream = if (match == .exit) null else std.meta.stringToEnum(Stream, f[5]) orelse return d.fail("cases.tsv:{d}: the stream `{s}` is not stdout or stderr", .{ r.line, f[5] });
+        if (match == .exit and !std.mem.eql(u8, f[5], "-")) return d.fail("cases.tsv:{d}: the match exit reads no stream, and the stream is `{s}`, not -", .{ r.line, f[5] });
+        const text = try caseText(a, r.line, match, f[7], d);
+        try source("cases.tsv", r.line, f[8], d);
         try out.append(a, .{
             .line = r.line,
             .id = f[0],
             .dir = f[1],
             .argv = try argv.toOwnedSlice(a),
+            .setup = before,
             .exit = exit,
             .stream = stream,
             .match = match,
             .text = text,
-            .source = f[7],
+            .source = f[8],
         });
     }
     return out.toOwnedSlice(a);
 }
 
-/// The rows of exclusions.tsv: id, source and reason.
+/// The rows of exclusions.tsv: id, source, reason (one of `Reason`) and why.
 pub fn exclusions(a: Allocator, bytes: []const u8, d: *Diag) Error![]Exclusion {
     var out: std.ArrayList(Exclusion) = .empty;
-    for (try rows(a, "exclusions.tsv", bytes, 3, d)) |r| {
+    for (try rows(a, "exclusions.tsv", bytes, 4, d)) |r| {
         const f = r.fields;
         for (out.items) |x| {
             if (std.mem.eql(u8, x.id, f[0])) return d.fail("exclusions.tsv:{d}: the id {s} is on line {d} already", .{ r.line, f[0], x.line });
         }
         try source("exclusions.tsv", r.line, f[1], d);
-        try out.append(a, .{ .line = r.line, .id = f[0], .source = f[1], .reason = f[2] });
+        const reason = Reason.parse(f[2]) orelse return d.fail("exclusions.tsv:{d}: the reason `{s}` is not daemon-only, console-only, rage/log-only or later:WORK (README.md)", .{ r.line, f[2] });
+        try out.append(a, .{ .line = r.line, .id = f[0], .source = f[1], .reason = reason, .why = f[3] });
     }
     return out.toOwnedSlice(a);
 }

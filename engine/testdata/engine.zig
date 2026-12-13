@@ -2,8 +2,9 @@
 //! tree (`Engine`; `real` is the engine's own, the tests give others).
 //!
 //! The translation: `targets ARGS` is the engine's `targets --json ARGS`, the only form of the command that evaluates the build files of
-//! a tree; every other argument is passed as written, and the engine refuses a flag it does not have. Buck2's `targets` without `--json`
-//! prints labels, so a case that reads that list from stdout cannot pass through this translation (its row is in exclusions.tsv). Any
+//! a tree; `--json` and `--json-lines` in ARGS are dropped (the engine's `--json` prints the objects `--json-lines` prints one on a line,
+//! and the `labels` match reads either form); every other argument is passed as written, and the engine refuses a flag it does not have.
+//! Buck2's `targets` without `--json` prints labels: a case reads that list with the `labels` match, which reads the JSON objects. Any
 //! other command of Buck2 (`uquery`, `cquery`, `build`, `audit`, ...) has no command of the engine over a tree yet: it is refused, and the
 //! case fails with that reason.
 
@@ -37,7 +38,7 @@ pub fn translate(a: Allocator, argv: []const []const u8) Allocator.Error!Transla
     try args.ensureTotalCapacityPrecise(a, argv.len);
     args.appendAssumeCapacity("--json");
     for (argv[1..]) |arg| {
-        if (!std.mem.eql(u8, arg, "--json")) args.appendAssumeCapacity(arg);
+        if (!std.mem.eql(u8, arg, "--json") and !std.mem.eql(u8, arg, "--json-lines")) args.appendAssumeCapacity(arg);
     }
     return .{ .command = .{ .verb = .targets, .args = args.items } };
 }

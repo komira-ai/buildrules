@@ -1,0 +1,5 @@
+# The cases of Buck2's tests/core/targets_command (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/targets_command/.
+# id	dir	argv	setup	exit	stream	match	text	source
+test_skip_targets_with_duplicate_names::test_skip_targets_with_duplicate_names_without_flag	test_skip_targets_with_duplicate_names_data	targets //...	-	nonzero	stderr	contains	Attempted to register target prelude//:aa twice	test_skip_targets_with_duplicate_names.rs:18

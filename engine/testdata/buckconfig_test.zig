@@ -8,15 +8,24 @@ const buckconfig = @import("buckconfig.zig");
 const kit = @import("kit_test.zig");
 
 fn translated(a: std.mem.Allocator, text: []const u8, paths: []const []const u8) !buckconfig.Translation {
+    return translatedWith(a, text, paths, &.{});
+}
+
+/// The translation of `text` with `bundled`, the files of Buck2's bundled cells (`NAME/PATH`).
+fn translatedWith(a: std.mem.Allocator, text: []const u8, paths: []const []const u8, bundled: []const []const u8) !buckconfig.Translation {
     var d: tables.Diag = .{ .a = a };
-    return buckconfig.translate(a, text, paths, &d);
+    return buckconfig.translate(a, text, paths, bundled, &d);
 }
 
 fn expectRefused(text: []const u8, paths: []const []const u8, want: []const u8) !void {
+    return expectRefusedWith(text, paths, &.{}, want);
+}
+
+fn expectRefusedWith(text: []const u8, paths: []const []const u8, bundled: []const []const u8, want: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var d: tables.Diag = .{ .a = arena.allocator() };
-    if (buckconfig.translate(arena.allocator(), text, paths, &d)) |_| return error.TestExpectedRefusal else |e| try t.expectEqual(error.Refused, e);
+    if (buckconfig.translate(arena.allocator(), text, paths, bundled, &d)) |_| return error.TestExpectedRefusal else |e| try t.expectEqual(error.Refused, e);
     try t.expectEqualStrings(want, d.message);
 }
 
@@ -41,12 +50,59 @@ test "repositories, aliases, a second name for a path, continuation lines and co
         "[repository_aliases]\n  o = other\n[cell_aliases]\n  config = root\n" ++
         "[buildfile]\n  name = \\\n    TARGETS.v2\n";
     const tr = try translated(a, text, &.{ ".buckconfig", "TARGETS.v2" });
+    // Buck2 reads the cells by name: `prelude` comes before `root`, so the cell at `.` is `prelude` and `root` is its alias, and the
+    // alias `config` of `root` is an alias of `prelude`.
     try t.expectEqualStrings(
-        "build_file_name = \"BUCK\"\n\n[cells]\n\"root\" = \".\"\n\"other\" = \"other\"\n\"deep\" = \"a/b\"\n\n" ++
-            "[cell_aliases]\n\"prelude\" = \"root\"\n\"o\" = \"other\"\n\"config\" = \"root\"\n",
+        "build_file_name = \"BUCK\"\n\n[cells]\n\"deep\" = \"a/b\"\n\"other\" = \"other\"\n\"prelude\" = \".\"\n\n" ++
+            "[cell_aliases]\n\"root\" = \"prelude\"\n\"o\" = \"other\"\n\"config\" = \"prelude\"\n",
         tr.rules_toml,
     );
     try t.expectEqualStrings("BUCK", try tr.rename(a, "TARGETS.v2"));
+}
+
+test "of the names of one path, the first in byte order is the cell, whatever the order of the file" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try translated(a, "[cells]\nroot = .\nprelude = .\n", &.{".buckconfig"});
+    try t.expectEqualStrings("build_file_name = \"BUCK\"\n\n[cells]\n\"prelude\" = \".\"\n\n[cell_aliases]\n\"root\" = \"prelude\"\n", first.rules_toml);
+    const later = try translated(a, "[cells]\nzed = z\nroot = .\nalso = z\n", &.{".buckconfig"});
+    try t.expectEqualStrings("build_file_name = \"BUCK\"\n\n[cells]\n\"also\" = \"z\"\n\"root\" = \".\"\n\n[cell_aliases]\n\"zed\" = \"also\"\n", later.rules_toml);
+}
+
+test "[project] ignore: each comma-separated path, blanks trimmed and empty items skipped, as RULES.toml's ignore" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const tr = try translated(arena.allocator(), "[cells]\nroot = .\n[project]\nignore = ignored, a} ,,b/c\n", &.{".buckconfig"});
+    try t.expectEqualStrings("build_file_name = \"BUCK\"\nignore = [\"ignored\", \"a}\", \"b/c\"]\n\n[cells]\n\"root\" = \".\"\n", tr.rules_toml);
+    const empty = try translated(arena.allocator(), "[cells]\nroot = .\n[project]\nignore = ,\n", &.{".buckconfig"});
+    try t.expectEqualStrings("build_file_name = \"BUCK\"\n\n[cells]\n\"root\" = \".\"\n", empty.rules_toml);
+}
+
+test "a bundled external cell is served from Buck2's bundled cell of its name, through an alias too; its prelude.bzl is the globals" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bundled = [_][]const u8{ "nano_prelude/prelude.bzl", "nano_prelude/stub_rules.bzl", "nano/x.bzl", "with_config/.buckconfig", "with_config/x" };
+    const text = "[cells]\nroot = .\nnano_prelude = nano_prelude\nlib = lib\n[cell_aliases]\nprelude = nano_prelude\n[external_cells]\nprelude = bundled\nlib = disabled\n";
+    const tr = try translatedWith(a, text, &.{".buckconfig"}, &bundled);
+    try t.expectEqual(@as(usize, 1), tr.bundled.len);
+    try t.expectEqualStrings("nano_prelude", tr.bundled[0].name);
+    try t.expectEqualStrings("nano_prelude", tr.bundled[0].path);
+    try t.expectEqualStrings(
+        "build_file_name = \"BUCK\"\nglobals = \"nano_prelude/prelude.bzl\"\n\n[cells]\n\"lib\" = \"lib\"\n\"nano_prelude\" = \"nano_prelude\"\n\"root\" = \".\"\n\n" ++
+            "[cell_aliases]\n\"prelude\" = \"nano_prelude\"\n",
+        tr.rules_toml,
+    );
+    // Of two bundled cells, the prelude's is the one whose prelude.bzl is the globals.
+    const two = try translatedWith(a, "[cells]\nroot = .\naaa = aaa\nnano_prelude = nano_prelude\n[cell_aliases]\nprelude = nano_prelude\n[external_cells]\naaa = bundled\nnano_prelude = bundled\n", &.{".buckconfig"}, &(bundled ++ [_][]const u8{"aaa/x.bzl"}));
+    try t.expectEqual(@as(usize, 2), two.bundled.len);
+    try t.expectStringStartsWith(two.rules_toml, "build_file_name = \"BUCK\"\nglobals = \"nano_prelude/prelude.bzl\"\n");
+    // A bundled cell at another path, and one without prelude.bzl: served, and no globals.
+    const nano = try translatedWith(a, "[cells]\nroot = .\nnano = some/dir\nprelude = some/dir\n[external_cells]\nnano = bundled\n", &.{ ".buckconfig", "some/dir/prelude.bzl" }, &bundled);
+    try t.expectEqualStrings("nano", nano.bundled[0].name);
+    try t.expectEqualStrings("some/dir", nano.bundled[0].path);
+    try t.expectStringStartsWith(nano.rules_toml, "build_file_name = \"BUCK\"\n\n");
 }
 
 test "without [buildfile], the build file is BUCK, as Buck2's default" {
@@ -78,14 +134,19 @@ test "a quote, a backslash and a tab in a name or path are escaped in the TOML" 
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const tr = try translated(arena.allocator(), "[cells]\nroot = .\na\"b = x\\y\n[cell_aliases]\nc\td = root\n", &.{".buckconfig"});
-    try t.expectEqualStrings("build_file_name = \"BUCK\"\n\n[cells]\n\"root\" = \".\"\n\"a\\\"b\" = \"x\\\\y\"\n\n[cell_aliases]\n\"c\\td\" = \"root\"\n", tr.rules_toml);
+    try t.expectEqualStrings("build_file_name = \"BUCK\"\n\n[cells]\n\"a\\\"b\" = \"x\\\\y\"\n\"root\" = \".\"\n\n[cell_aliases]\n\"c\\td\" = \"root\"\n", tr.rules_toml);
 }
 
 test "each .buckconfig the translation cannot carry is refused with its line" {
     const cells = "[cells]\nroot = .\n";
     const cases = [_][2][]const u8{
         .{ cells ++ "[buck2]\nx = 1\n", ".buckconfig:4: [buck2] has no RULES.toml translation" },
-        .{ cells ++ "[external_cells]\nprelude = bundled\n", ".buckconfig:4: [external_cells] has no RULES.toml translation" },
+        .{ cells ++ "lib = lib\n[external_cells]\nlib = git\n", ".buckconfig:5: [external_cells] lib = git has no RULES.toml translation" },
+        .{ cells ++ "[external_cells]\nprelude = bundled\n", ".buckconfig:4: [external_cells] prelude is not a cell" },
+        .{ cells ++ "[external_cells]\nroot = bundled\n", ".buckconfig:4: [external_cells] root is the root cell, which cannot be external" },
+        .{ cells ++ "[project]\nother = x\n", ".buckconfig:4: [project] other has no RULES.toml translation" },
+        // `zed`, read after `root`, is the second name of `.` (an alias) when [repositories] gives it again.
+        .{ cells ++ "zed = .\n[repositories]\nzed = x\n", ".buckconfig:5: the cell zed is given twice" },
         .{ cells ++ "[buildfile]\nextra = x\n", ".buckconfig:4: [buildfile] extra has no RULES.toml translation" },
         .{ cells ++ "[buildfile]\nname = BUCK,TARGETS\n", ".buckconfig:4: [buildfile] name `BUCK,TARGETS` is more than one name; RULES.toml has one build file name" },
         .{ cells ++ "<file:other.buckconfig>\n", ".buckconfig:3: the include `<file:other.buckconfig>` has no RULES.toml translation" },
@@ -100,6 +161,14 @@ test "each .buckconfig the translation cannot carry is refused with its line" {
     };
     for (cases) |c| try expectRefused(c[0], &.{".buckconfig"}, c[1]);
     try expectRefused(cells, &.{ ".buckconfig", "other/.buckconfig" }, "other/.buckconfig: a .buckconfig below the root has no RULES.toml translation");
+    const external = cells ++ "p = p\n[external_cells]\np = bundled\n";
+    try expectRefusedWith(external, &.{".buckconfig"}, &.{ "pp/x", "q/p/x" }, ".buckconfig:5: the bundled cell p is not copied in buck2/bundled/");
+    try expectRefusedWith(external, &.{".buckconfig"}, &.{ "p/x", "p/.buckconfig" }, ".buckconfig:5: the bundled cell p has a .buckconfig of its own, which has no RULES.toml translation");
+    // Only the .buckconfig at the root of the bundled cell is its own.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const nested = try translatedWith(arena.allocator(), external, &.{".buckconfig"}, &.{ "p/x", "p/sub/.buckconfig", "o" });
+    try t.expectEqualStrings("p", nested.bundled[0].name);
 }
 
 test "a continuation on the last line ends the value; a `\\r\\n` file reads as a `\\n` one" {
@@ -115,6 +184,8 @@ test "a translation answers OutOfMemory, never a wrong file, when an allocation 
         "[cells]\nroot = .\nprelude = p\nsame = .\n[cell_aliases]\na = root\n[buildfile]\nname = \\\n X\n",
         "[cells]\nroot = .\nq\"b = x\\y\n[cell_aliases]\nc\td = root\n",
         "[cells]\nroot = .\n[nope]\nx = 1\n",
+        "[cells]\nroot = .\nn = n\nprelude = n\n[project]\nignore = a, b\n[external_cells]\nn = bundled\n",
+        "[cells]\nroot = .\nn = n\n[cell_aliases]\nprelude = n\nq = root\n[external_cells]\nprelude = bundled\n",
     };
     for (texts) |text| {
         var fa = kit.Failing.init();
@@ -122,7 +193,7 @@ test "a translation answers OutOfMemory, never a wrong file, when an allocation 
         while (true) {
             const a = fa.allocator();
             var d: tables.Diag = .{ .a = a };
-            const tr = buckconfig.translate(a, text, &.{ ".buckconfig", "p/prelude.bzl", "s/X" }, &d) catch |e| {
+            const tr = buckconfig.translate(a, text, &.{ ".buckconfig", "p/prelude.bzl", "s/X" }, &.{ "n/prelude.bzl", "n/a.bzl" }, &d) catch |e| {
                 if (e == error.OutOfMemory) continue;
                 try t.expectEqualStrings(".buckconfig:4: [nope] has no RULES.toml translation", d.message);
                 break;
