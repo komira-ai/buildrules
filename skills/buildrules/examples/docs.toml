@@ -1,0 +1,16 @@
+# The docs.toml of a small repository, at its root: the manifest docs_site checks the pages against. Its paths are from the root of the
+# repository.
+schema = 1
+name = "hello"
+summary = "A small repository whose documentation the build checks."
+domain = "docs.example.org"
+license = "Apache-2.0"
+lang = "en"
+home = "README.md"
+
+[pages]
+roots = ["docs"]
+
+[[section]]
+name = "Start"
+pages = ["docs/start.md"]
