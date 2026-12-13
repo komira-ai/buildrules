@@ -27,7 +27,8 @@
 //! wrote for it under `skills/<name>/` and lists it in llms.txt by them.
 //!
 //! `mcpOn` reads the same docs.toml for one thing: whether it declares the MCP server of the site, `[api.mcp]`. One that does not is
-//! `mcp-off`.
+//! `mcp-off`. `mcpFlags` reads it for what the server is made from: the flags of `protodoc catalog` (the descriptor set, the server's
+//! name, the instructions page and the methods left out), as the text of a flags file with one `--name=value` a line.
 
 const std = @import("std");
 const toml = @import("toml");
@@ -103,6 +104,11 @@ pub const Mcp = union(enum) {
     unusable: []const u8,
 };
 
+/// The refusal `mcp-off` for the docs.toml `docs`, which declares no `[api.mcp]`.
+fn offLine(alloc: Allocator, docs: []const u8) Allocator.Error![]const u8 {
+    return std.fmt.allocPrint(alloc, "mcp-off: {s} has no `[api.mcp]`: the site declares no MCP server", .{docs});
+}
+
 /// Whether the docs.toml `docs` (its name, for messages), whose bytes are `src`, declares the MCP server of the site: `[api.mcp]`, the
 /// table that names it. `skill.mcp` alone does not: it says the skill points to a server, and `[api.mcp]` is what declares one.
 pub fn mcpOn(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Error!Mcp {
@@ -113,7 +119,62 @@ pub fn mcpOn(alloc: Allocator, docs: []const u8, src: []const u8) Allocator.Erro
     if (m.api) |api| {
         if (api.mcp != null) return .on;
     }
-    return .{ .off = try std.fmt.allocPrint(alloc, "mcp-off: {s} has no `[api.mcp]`: the site declares no MCP server", .{docs}) };
+    return .{ .off = try offLine(alloc, docs) };
+}
+
+/// What `mcpFlags` makes of a docs.toml.
+pub const McpFlags = union(enum) {
+    /// The flags file: one `--name=value` line each, in the order `mcpFlags` names.
+    flags: []const u8,
+    /// A refusal, `<code>: ...`, for exit 1: `mcp-off`, `mcp-needs-api` or `mcp-descriptors-missing`.
+    refused: []const u8,
+    /// It is not TOML, or its schema refuses it, or a value of the flags holds a newline: the first fault, for exit 2.
+    unusable: []const u8,
+};
+
+/// One flag of the flags file.
+const Item = struct { name: []const u8, value: []const u8 };
+
+fn valueLess(_: void, a: Item, b: Item) bool {
+    return std.mem.lessThan(u8, a.value, b.value);
+}
+
+/// The flags of `protodoc catalog` for the MCP server of the docs.toml `docs` (its path, for messages, and the directory its own paths
+/// are relative to), whose bytes are `src`, and `descriptors`, the path of the FileDescriptorSet of `[api] protos` as the build gives it
+/// (null when it gives none). In order, one line each and each ending in a newline: `--descriptors=<descriptors>`;
+/// `--server=<[api.mcp] server_name, else the site's name>`; `--instructions=<the directory of docs>/<[api.mcp] instructions>` when
+/// instructions are declared (the path alone when `docs` has no directory part); and `--exclude=<Service/Method>` for each key of
+/// `[api.excluded]`, in byte order. Refused, in this order: no `[api.mcp]` (`mcp-off`), `[api.mcp]` without `[api]` `protos` and `cli`
+/// (`mcp-needs-api`), and no `descriptors` (`mcp-descriptors-missing`). A value that holds a newline cannot be one line and is
+/// unusable.
+pub fn mcpFlags(alloc: Allocator, docs: []const u8, src: []const u8, descriptors: ?[]const u8) Allocator.Error!McpFlags {
+    const m = switch (try decode(alloc, docs, src)) {
+        .manifest => |d| d.m,
+        .unusable => |why| return .{ .unusable = why },
+    };
+    const api = m.api orelse return .{ .refused = try offLine(alloc, docs) };
+    const mcp = api.mcp orelse return .{ .refused = try offLine(alloc, docs) };
+    if (api.protos.len == 0 or api.cli == null) return .{ .refused = try std.fmt.allocPrint(alloc, "mcp-needs-api: {s}: an MCP server is made " ++
+        "from `[api]` `protos` and `cli`, and docs.toml has not both", .{docs}) };
+    const set = descriptors orelse return .{ .refused = try std.fmt.allocPrint(alloc, "mcp-descriptors-missing: {s} declares `[api.mcp]` and " ++
+        "the build gives no --descriptors (the FileDescriptorSet of `[api] protos`)", .{docs}) };
+    const fixed: usize = if (mcp.instructions != null) 3 else 2;
+    const items = try alloc.alloc(Item, fixed + api.excluded.len);
+    items[0] = .{ .name = "descriptors", .value = set };
+    items[1] = .{ .name = "server", .value = if (mcp.server_name) |n| n.text else m.name.?.text };
+    if (mcp.instructions) |i| {
+        const at = if (std.fs.path.dirname(docs)) |dir| try std.fs.path.join(alloc, &.{ dir, i.text }) else i.text;
+        items[2] = .{ .name = "instructions", .value = at };
+    }
+    for (api.excluded, items[fixed..]) |e, *it| it.* = .{ .name = "exclude", .value = e.key };
+    std.mem.sort(Item, items[fixed..], {}, valueLess);
+    var out = std.ArrayList(u8).empty;
+    for (items) |it| {
+        if (std.mem.indexOfScalar(u8, it.value, '\n') != null) return .{ .unusable = try std.fmt.allocPrint(alloc, "--{s} holds a newline: " ++
+            "the flags file holds one flag on each line", .{it.name}) };
+        try out.print(alloc, "--{s}={s}\n", .{ it.name, it.value });
+    }
+    return .{ .flags = out.items };
 }
 
 /// The site of the docs.toml `docs` (its name, for messages), whose bytes are `src`.

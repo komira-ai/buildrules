@@ -1,6 +1,7 @@
-load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64", "MACOS_AARCH64")
 load("@buildrules//rules/docs:defs.bzl", "doc_examples", "doc_examples_check")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/bootstrap:macos.bzl", "MACOS_FARM", "host_run", "macos_gate", "zig_test_bin")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 # The fixtures of the doc_examples rules (rules/docs/README.md). The green ones are built by //ci:all; the red ones are excluded from it
@@ -33,6 +34,64 @@ zig_test(
     },
     zig = "buildrules//rules/pins:zig_next",
     visibility = ["//ci:"],
+)
+
+# The MCP server the docs_site macro writes for the fixture with one (rules/docs/tests/fixture_mcp), read back (mcp_test.zig):
+# mcp_true_builds_binary_and_catalog, catalog_is_a_separate_file and same_inputs_equal_bytes. The red ones, a server of a site that declares
+# none, one with no protos and one whose instructions page is over 4 KiB, are FAULTY rows of ci/negative.bzl.
+zig_test(
+    name = "mcp_output",
+    exec_compatible_with = LINUX_X86_64,
+    src = "mcp_test.zig",
+    env_tools = {
+        "AGAIN_BIN": "//rules/docs/tests/fixture_mcp:again_mcp",
+        "AGAIN_CATALOG": "//rules/docs/tests/fixture_mcp:again_mcp[catalog]",
+        "EXPECT_CATALOG": "//rules/docs/tests/fixture_mcp:expect_catalog",
+        "INSTRUCTIONS_PAGE": "//rules/docs/tests/fixture_mcp:instructions_page",
+        "MCP_BIN": "//rules/docs/tests/fixture_mcp:docs_mcp",
+        "MCP_CATALOG": "//rules/docs/tests/fixture_mcp:docs_mcp[catalog]",
+        "PROTOMCP": "//tools/docs/protomcp:protomcp_cli",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
+# The program of that site started as a client starts it (mcp_start_test.zig): copied with its catalog into a directory of the test's own as
+# `site-mcp` and `site-mcp.catalog.json`, run with no --catalog, sent initialize and tools/list. Linux x86_64 here, in the pull request's set;
+# the same test built for macOS and run on a farm's Mac below.
+zig_test(
+    name = "mcp_start",
+    exec_compatible_with = LINUX_X86_64,
+    src = "mcp_start_test.zig",
+    env_tools = {
+        "MCP_BIN": "//rules/docs/tests/fixture_mcp:docs_mcp",
+        "MCP_CATALOG": "//rules/docs/tests/fixture_mcp:docs_mcp[catalog]",
+    },
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["//ci:"],
+)
+
+# On a Mac: :mcp_start compiled for macOS on linux x86_64 (`mcp_start_macos_bin`) and run on the farm's Mac (`mcp_start_macos`, which
+# farm-macos.yml selects by its label), given the macOS build of protomcp and the catalog of the fixture (a catalog is the same on every
+# platform). A pull request runs on linux x86_64 alone, so these are excluded from //ci:all (ci/all.bzl).
+zig_test_bin(
+    name = "mcp_start_macos_bin",
+    exec_compatible_with = LINUX_X86_64,
+    target = "aarch64-macos",
+    target_compatible_with = macos_gate(),
+    test = ":mcp_start",
+)
+
+host_run(
+    name = "mcp_start_macos",
+    exe = ":mcp_start_macos_bin",
+    env_tools = {
+        "MCP_BIN": "//tools/docs/protomcp:protomcp_macos_arm64",
+        "MCP_CATALOG": "//rules/docs/tests/fixture_mcp:docs_mcp[catalog]",
+    },
+    exec_compatible_with = MACOS_AARCH64,
+    labels = [MACOS_FARM],
+    target_compatible_with = macos_gate(),
 )
 
 _EXAMPLES = "rules/docs/tests/examples/"

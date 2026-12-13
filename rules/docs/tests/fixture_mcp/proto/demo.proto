@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+// The API of the MCP fixture of docs_site (rules/docs/tests/fixture_mcp). dump.zig writes the FileDescriptorSet of this file by hand,
+// so the set is what a compiler would write for it, with the comments of the two methods as source code info. A repository's own
+// proto imports buildrules/mcp/options.proto and writes `option (buildrules.mcp.access) = ACCESS_READ;` in the method; this one is
+// self-contained, and the dump writes that option itself, as the method option 50300.
+syntax = "proto3";
+
+package demo.v1;
+
+message GreetRequest {
+  string name = 1;
+}
+
+message GreetReply {
+  string greeting = 1;
+}
+
+message ResetRequest {}
+
+message ResetReply {}
+
+service Greeter {
+  // Greets the name it is given. Changes nothing.
+  rpc Greet(GreetRequest) returns (GreetReply);
+
+  // Forgets every name greeted so far.
+  rpc Reset(ResetRequest) returns (ResetReply);
+}

@@ -3,14 +3,17 @@
 //! llms.txt breaks a rule (exit 1) and on a --dist that cannot be read (exit 2); check-dist the same, a site render wrote passing it;
 //! publish-script's flags, the bundle it writes, a site it refuses (exit 1), and a --dist, a file of it or an --out that cannot be read
 //! or written (exit 2); mcp-on's flags, a docs.toml that declares the MCP server (exit 0), one that does not (exit 1, mcp-off) and one
-//! that cannot be read, is not TOML or fails its schema (exit 2); and an allocation that fails on every path.
+//! that cannot be read, is not TOML or fails its schema (exit 2); mcp-flags' flags, the flags file it writes (its bytes, the directory of
+//! --out made, the instructions path from the directory of --docs), what it refuses (exit 1: mcp-off, mcp-needs-api,
+//! mcp-descriptors-missing) and what it cannot use (exit 2: a docs.toml, a value with a newline, an --out); and an allocation that fails
+//! on every path.
 
 const std = @import("std");
 const cli = @import("cli.zig");
 const fixture = @import("fixture_test.zig");
 const t = std.testing;
 
-const usage_text = "usage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
+const usage_text = "usage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n       docsite mcp-flags --docs FILE --out FILE [--descriptors FILE]\n";
 
 /// `docsite <args>` in `dir`; the outcome's bytes live in `arena`.
 fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u8) !cli.Outcome {
@@ -21,11 +24,15 @@ fn run(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, args: []const []const u
 
 const head = "schema = 1\nname = \"demo\"\nsummary = \"A demo.\"\ndomain = \"docs.example.org\"\nlicense = \"MIT\"\nlang = \"en\"\n";
 
+const mcp_api = "[api]\nprotos = [\"p/a.proto\"]\ncli = \"demo-cli\"\n";
+
 /// A tree under `root` of `dir`: docs.toml (the page docs/a.md, `# A`), and beside it a docs.toml for each way a site fails: bad.toml (a
 /// diagram with a box off the grid), twice.toml (two pages at one URL), escape.toml (a link out of the tree), missing.toml (a page that
 /// is not there), broken.toml (not TOML) and schema.toml (no home); mcp.toml, docs.toml with `[api.mcp]`; skill.toml, docs.toml with
 /// the `[skill]` demo, whose bundle, as `skillbundle assemble` writes one, is under bundle/ (render copies the tarball's bytes and reads
-/// nothing in them); and skill-bad.toml, bad.toml with the same `[skill]`.
+/// nothing in them); skill-bad.toml, bad.toml with the same `[skill]`; flags.toml (an MCP server with a name, instructions
+/// and three methods left out, unsorted), flags_min.toml (an MCP server with none of them) and newline.toml (a method whose name holds a
+/// newline).
 fn tree(dir: std.fs.Dir, root: []const u8) !void {
     try dir.makePath(root);
     var r = try dir.openDir(root, .{});
@@ -42,6 +49,12 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
         .{ "broken.toml", "schema = \n" },
         .{ "schema.toml", head ++ section ++ "pages = [\"docs/a.md\"]\n" },
         .{ "mcp.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n[api.mcp]\nserver_name = \"demo\"\n" },
+        .{ "flags.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" ++ mcp_api ++
+            "[api.mcp]\nserver_name = \"srv\"\ninstructions = \"docs/mcp.md\"\n" ++
+            "[api.excluded]\n\"Z/Last\" = \"Left out, the last.\"\n\"A/First\" = \"Left out, the first.\"\n\"M/Mid\" = \"Left out, in the middle.\"\n" },
+        .{ "flags_min.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" ++ mcp_api ++ "[api.mcp]\n" },
+        .{ "newline.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" ++ mcp_api ++
+            "[api.mcp]\n[api.excluded]\n\"A/B\\nC\" = \"Left out, a name with a newline.\"\n" },
         .{ "skill.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\"]\n" ++ skill_table },
         .{ "skill-bad.toml", head ++ "home = \"docs/a.md\"\n" ++ section ++ "pages = [\"docs/a.md\", \"docs/bad.md\"]\n" ++ skill_table },
         .{ "bundle/demo/SKILL.md", skill_md },
@@ -283,6 +296,119 @@ test "mcp-on: a docs.toml that cannot be read, is not TOML or fails its schema i
         "docsite: schema.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)\n");
 }
 
+test "mcp-flags: the flags of the verb" {
+    try refused(&.{"mcp-flags"}, "--docs is required");
+    try refused(&.{ "mcp-flags", "--docs", "flags.toml" }, "--out is required");
+    try refused(&.{ "mcp-flags", "--out", "o.txt" }, "--docs is required");
+    try refused(&.{ "mcp-flags", "--docs=", "--out", "o.txt" }, "--docs is required");
+    try refused(&.{ "mcp-flags", "--docs", "flags.toml", "--out=" }, "--out is required");
+    try refused(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--descriptors=" }, "--descriptors needs a value");
+    try refused(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--descriptors" }, "--descriptors needs a value");
+    try refused(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--descriptors", "a", "--descriptors=b" }, "--descriptors given twice");
+    try refused(&.{ "mcp-flags", "--docs", "a", "--docs=b" }, "--docs given twice");
+    try refused(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--server", "x" }, "unknown flag --server");
+    try refused(&.{ "mcp-flags", "docs", "flags.toml" }, "unknown flag docs");
+}
+
+/// The bytes of `path` in `dir`, in `arena`.
+fn bytesOf(arena: *std.heap.ArenaAllocator, dir: std.fs.Dir, path: []const u8) ![]const u8 {
+    return dir.readFileAlloc(arena.allocator(), path, 1 << 16);
+}
+
+test "mcp-flags writes the flags file: descriptors, server, instructions from the directory of --docs, the excluded sorted; the directory of --out is made" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(tmp.dir, ".");
+    try tree(tmp.dir, "site/deep");
+    const want = "--descriptors=bin/set.pb\n--server=srv\n--instructions=docs/mcp.md\n--exclude=A/First\n--exclude=M/Mid\n--exclude=Z/Last\n";
+    const got = try run(&arena, tmp.dir, &.{ "mcp-flags", "--docs", "flags.toml", "--out", "gen/a/b/flags.txt", "--descriptors", "bin/set.pb" });
+    try t.expectEqual(@as(u8, 0), got.code);
+    try t.expectEqualStrings("", got.stdout);
+    try t.expectEqualStrings(want, try bytesOf(&arena, tmp.dir, "gen/a/b/flags.txt"));
+    // Either flag spelling, an --out whose directory is there, and the same bytes.
+    const again = try run(&arena, tmp.dir, &.{ "mcp-flags", "--descriptors=bin/set.pb", "--out=gen/a/b/two.txt", "--docs=flags.toml" });
+    try t.expectEqual(@as(u8, 0), again.code);
+    try t.expectEqualStrings(want, try bytesOf(&arena, tmp.dir, "gen/a/b/two.txt"));
+    // A docs.toml in a directory: the instructions path starts with it.
+    const nested = try run(&arena, tmp.dir, &.{ "mcp-flags", "--docs", "site/deep/flags.toml", "--out", "nested.txt", "--descriptors", "set.pb" });
+    try t.expectEqual(@as(u8, 0), nested.code);
+    try t.expectEqualStrings(
+        "--descriptors=set.pb\n--server=srv\n--instructions=site/deep/docs/mcp.md\n--exclude=A/First\n--exclude=M/Mid\n--exclude=Z/Last\n",
+        try bytesOf(&arena, tmp.dir, "nested.txt"),
+    );
+    // A written file is replaced, not appended to.
+    try t.expectEqual(@as(u8, 0), (try run(&arena, tmp.dir, &.{ "mcp-flags", "--docs", "flags.toml", "--out", "gen/a/b/two.txt", "--descriptors", "s" })).code);
+    try t.expectEqualStrings(
+        "--descriptors=s\n--server=srv\n--instructions=docs/mcp.md\n--exclude=A/First\n--exclude=M/Mid\n--exclude=Z/Last\n",
+        try bytesOf(&arena, tmp.dir, "gen/a/b/two.txt"),
+    );
+}
+
+test "mcp-flags: no server_name is the name of the site, and no instructions and nothing excluded are no line" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(tmp.dir, ".");
+    const got = try run(&arena, tmp.dir, &.{ "mcp-flags", "--docs", "flags_min.toml", "--out", "flags.txt", "--descriptors", "set.pb" });
+    try t.expectEqual(@as(u8, 0), got.code);
+    try t.expectEqualStrings("", got.stdout);
+    try t.expectEqualStrings("--descriptors=set.pb\n--server=demo\n", try bytesOf(&arena, tmp.dir, "flags.txt"));
+}
+
+/// `args` refused or failed with `code` and exactly `want`, and `out` is not written.
+fn expectNoFlagsFile(args: []const []const u8, code: u8, want: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tree(tmp.dir, ".");
+    const got = try run(&arena, tmp.dir, args);
+    try t.expectEqual(code, got.code);
+    try t.expectEqualStrings(want, got.stdout);
+    try t.expectError(error.FileNotFound, tmp.dir.access("gen", .{}));
+}
+
+test "mcp-flags: no [api.mcp] is exit 1, mcp-off, the line mcp-on prints; nothing is written" {
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "docs.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" }, 1,
+        "docsite: mcp-off: docs.toml has no `[api.mcp]`: the site declares no MCP server\n");
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "docs.toml", "--out", "gen/f.txt" }, 1,
+        "docsite: mcp-off: docs.toml has no `[api.mcp]`: the site declares no MCP server\n");
+}
+
+test "mcp-flags: [api.mcp] without [api] protos and cli is exit 1, mcp-needs-api; nothing is written" {
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "mcp.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" }, 1,
+        "docsite: mcp-needs-api: mcp.toml: an MCP server is made from `[api]` `protos` and `cli`, and docs.toml has not both\n");
+}
+
+test "mcp-flags: [api.mcp] and no --descriptors is exit 1, mcp-descriptors-missing; nothing is written" {
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "gen/f.txt" }, 1,
+        "docsite: mcp-descriptors-missing: flags.toml declares `[api.mcp]` and the build gives no --descriptors (the FileDescriptorSet of `[api] protos`)\n");
+}
+
+test "mcp-flags: a docs.toml that cannot be read, is not TOML or fails its schema is exit 2; nothing is written" {
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "none.toml", "--out", "gen/f.txt", "--descriptors", "s" }, 2, "docsite: cannot read none.toml: FileNotFound\n");
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "docs", "--out", "gen/f.txt", "--descriptors", "s" }, 2, "docsite: cannot read docs: IsDir\n");
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "broken.toml", "--out", "gen/f.txt", "--descriptors", "s" }, 2,
+        "docsite: broken.toml:1: not TOML: expected a value\n");
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "schema.toml", "--out", "gen/f.txt", "--descriptors", "s" }, 2,
+        "docsite: schema.toml:1: home-missing: docs.toml has no `home` (docblocks manifest names every refusal)\n");
+}
+
+test "mcp-flags: a value that holds a newline is exit 2; nothing is written" {
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "gen/f.txt", "--descriptors", "a\nb" }, 2,
+        "docsite: --descriptors holds a newline: the flags file holds one flag on each line\n");
+    try expectNoFlagsFile(&.{ "mcp-flags", "--docs", "newline.toml", "--out", "gen/f.txt", "--descriptors", "s" }, 2,
+        "docsite: --exclude holds a newline: the flags file holds one flag on each line\n");
+}
+
+test "mcp-flags: an --out that cannot be made or written is exit 2" {
+    try expectNoSite(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "docs/a.md/f.txt", "--descriptors", "s" }, 2, "docsite: cannot write docs/a.md/f.txt: NotDir\n");
+    try expectNoSite(&.{ "mcp-flags", "--docs", "flags.toml", "--out", "docs", "--descriptors", "s" }, 2, "docsite: cannot write docs: IsDir\n");
+}
+
 test "render writes the site into --out and prints nothing, with either flag spelling" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -392,6 +518,7 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     try tree(tmp.dir, ".");
+    try tree(tmp.dir, "s");
     {
         // A site written, for llms-lint, and a copy whose llms.txt breaks a rule.
         var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -486,6 +613,25 @@ test "every allocation that fails is returned as OutOfMemory, whether or not a b
         &.{ "docsite", "mcp-on", "--docs", "a", "--docs", "b" },
         &.{ "docsite", "mcp-on", "--docs=a", "--docs=b" },
         &.{ "docsite", "mcp-on", "docs", "mcp.toml" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "gen/a/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "s/flags.toml", "--out", "f.txt", "--descriptors=set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags_min.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "docs.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "mcp.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "gen/f.txt" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "gen/f.txt", "--descriptors", "a\nb" },
+        &.{ "docsite", "mcp-flags", "--docs", "newline.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "broken.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "schema.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "none.toml", "--out", "gen/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "docs/a.md/f.txt", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "docs", "--descriptors", "set.pb" },
+        &.{ "docsite", "mcp-flags" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--descriptors" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--descriptors=" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--descriptors", "a", "--descriptors", "b" },
+        &.{ "docsite", "mcp-flags", "--docs", "flags.toml", "--out", "o.txt", "--bogus", "x" },
         &.{"docsite"},
     }) |argv| {
         // resize_fail_index 0 refuses every in-place growth, so a buffer that grows allocates a new one, and that allocation can fail.

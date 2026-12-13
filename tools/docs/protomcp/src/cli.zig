@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The command line of protomcp (main.zig) and its stdio loop.
 //!
-//!     protomcp serve --catalog FILE --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N] [--max-output-bytes N]
+//!     protomcp serve [--catalog FILE] --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N] [--max-output-bytes N]
 //!                    [--max-concurrent N]
 //!
 //! `serve` reads the catalog FILE (catalog.zig) and checks it whole, then answers MCP on stdin and stdout (server.zig) until stdin
 //! ends: each line read is a message, each reply one line on stdout, and nothing else is ever written there. What it logs goes to stderr:
 //! one line at the start (the server, how many tools it lists, whether write tools are served) and one for each line it passes over.
 //! `--allow-writes` lists and calls the catalog's write tools; without it they are neither listed nor called.
+//!
+//! Without `--catalog`, the catalog is the file beside this executable named for it: the path of the executable (`Env.exe_path`, which
+//! main.zig takes from the system, not from the environment) with `.catalog.json` appended, so `site-mcp` reads `site-mcp.catalog.json`
+//! in its own directory. The system gives the path with symbolic links resolved, so a link to the executable finds the catalog beside
+//! the file it points to, not beside the link. When the path of the executable is not known either, `--catalog` is required (bad usage, exit 2).
 //!
 //! `--call` is the program a call runs (exec.zig: looked up in PATH when it holds no `/`), `--call-arg` a word put before the tool's own
 //! words (repeatable, in order), `--timeout-secs` how long a call may take (1 to 3600, default 30), `--max-output-bytes` the most a
@@ -17,7 +22,7 @@
 //! A flag is `--name value` or `--name=value`; `--allow-writes` takes no value. Every flag but `--call-arg` is given at most once, and
 //! no value is empty. No setting is read from the environment: every setting is a flag. The environment gives two things that are not
 //! settings (`Env`, read by main.zig): the HOME a call's command gets, and the PATH a `--call` without a `/` is looked up in (none: no
-//! directory).
+//! directory). The path of the executable (`Env.exe_path`) is not a setting either: it is where the default catalog is.
 //!
 //! When stdin ends, the calls already read are answered (or end at their time limit) before `serve` returns; when it fails, they are
 //! stopped and not answered.
@@ -44,11 +49,12 @@ pub const default_max_output_bytes: u32 = 49152;
 pub const default_max_concurrent: u32 = 8;
 pub const max_concurrent_cap: u32 = 64;
 
-const USAGE = "usage: protomcp serve --catalog FILE --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N]\n" ++
+const USAGE = "usage: protomcp serve [--catalog FILE] --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N]\n" ++
     "                      [--max-output-bytes N] [--max-concurrent N]";
 
 /// The settings of `serve`.
 pub const Args = struct {
+    /// `--catalog`; empty when it was not given (`run` then reads the catalog beside the executable).
     catalog: []const u8 = "",
     call: []const u8 = "",
     call_args: []const []const u8 = &.{},
@@ -121,7 +127,6 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
                 return refused(a, "--max-concurrent takes a whole number from 1 to {d}", .{max_concurrent_cap}),
         }
     }
-    if (out.catalog.len == 0) return refused(a, "--catalog is required", .{});
     if (out.call.len == 0) return refused(a, "--call is required", .{});
     out.call_args = call_args.items;
     return .{ .args = out };
@@ -130,9 +135,13 @@ pub fn parse(a: Allocator, argv: []const []const u8) Allocator.Error!Parsed {
 /// What `serve` and `run` end with when they cannot go on: memory, stdin, stdout or stderr failing, or a thread not starting.
 pub const Error = calls.Error || error{ReadFailed};
 
-/// What protomcp takes from its environment that is not a setting: the HOME a call's command gets (none when null), and the PATH a
-/// `--call` without a `/` is looked up in.
-pub const Env = struct { home: ?[]const u8 = null, path: ?[]const u8 = null };
+/// What protomcp takes from its surroundings that is not a setting: the HOME a call's command gets (none when null), the PATH a
+/// `--call` without a `/` is looked up in, and the path of the running executable (null when it is not known), beside which the
+/// default catalog is. Only the first two are variables of the environment.
+pub const Env = struct { home: ?[]const u8 = null, path: ?[]const u8 = null, exe_path: ?[]const u8 = null };
+
+/// What follows the path of the executable to make the path of the catalog read when `--catalog` is not given.
+pub const catalog_suffix = ".catalog.json";
 
 /// Answers each line of `in` until it ends: replies to `out`, logs to `log`, each line written and flushed as it is answered; calls go
 /// to `srv`'s runner, at most `max_concurrent` at once (calls.zig), and are answered before it returns. `gpa` need not be safe to share
@@ -179,7 +188,7 @@ fn say(log: *std.Io.Writer, comptime fmt: []const u8, fmt_args: anytype) error{W
     try log.flush();
 }
 
-/// Runs `argv` with the catalog path and `--call` read relative to `cwd` (the working directory: a call's command runs in it), `env`
+/// Runs `argv` with the catalog path (`--catalog`, else `env.exe_path` and `catalog_suffix`) and `--call` read relative to `cwd` (the working directory: a call's command runs in it), `env`
 /// from the environment, MCP on `in` and `out`, and logs and refusals on `log`; the exit status.
 pub fn run(gpa: Allocator, cwd: std.fs.Dir, argv: []const []const u8, env: Env, version: []const u8, in: *std.Io.Reader, out: *std.Io.Writer, log: *std.Io.Writer) Error!u8 {
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -192,17 +201,23 @@ pub fn run(gpa: Allocator, cwd: std.fs.Dir, argv: []const []const u8, env: Env, 
             return 2;
         },
     };
-    const bytes = cwd.readFileAlloc(a, args.catalog, max_catalog_bytes) catch |e| switch (e) {
+    const catalog_path = if (args.catalog.len > 0) args.catalog else if (env.exe_path) |exe_path|
+        try std.mem.concat(a, u8, &.{ exe_path, catalog_suffix })
+    else {
+        try say(log, "protomcp: --catalog is required: the path of this executable is not known\n" ++ USAGE, .{});
+        return 2;
+    };
+    const bytes = cwd.readFileAlloc(a, catalog_path, max_catalog_bytes) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {
-            try say(log, "protomcp: cannot read the catalog {s} ({s})", .{ args.catalog, @errorName(e) });
+            try say(log, "protomcp: cannot read the catalog {s} ({s})", .{ catalog_path, @errorName(e) });
             return 2;
         },
     };
     const cat = switch (try catalog.load(a, bytes)) {
         .catalog => |c| c,
         .refused => |why| {
-            try say(log, "protomcp: {s}: {s}", .{ args.catalog, why });
+            try say(log, "protomcp: {s}: {s}", .{ catalog_path, why });
             return 1;
         },
     };

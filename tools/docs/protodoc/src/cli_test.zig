@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! cli.zig: the verbs, each refusal of the flag grammar, the files read and written and the exit status of each outcome, two runs that
-//! write the same bytes, `--require-comments` and its allow file, `catalog` and its flags, and every allocation failing. Each test works in a directory of its
+//! write the same bytes, `--require-comments` and its allow file, `catalog` and its flags (`--instructions` and its bounds, `--flags-file`
+//! and its lines), and every allocation failing. Each test works in a directory of its
 //! own (std.testing.tmpDir) and writes its descriptor set there from code (converge_test.zig).
 
 const std = @import("std");
@@ -16,7 +17,7 @@ const usage_text = "usage: protodoc check --descriptors FILE [--out DIR] [--serv
     "                      [--allow-undocumented FILE] [--max-page-lines N] [--cli-style hk|call|none]\n" ++
     "       protodoc pages --descriptors FILE --out DIR [the flags of check]\n" ++
     "       protodoc catalog --descriptors FILE --server NAME --out FILE [--service PKG.SERVICE]... [--exclude SERVICE/METHOD]...\n" ++
-    "                        [--secret-option N] [--cli-style hk|call]\n";
+    "                        [--secret-option N] [--cli-style hk|call] [--instructions FILE] [--flags-file FILE]\n";
 
 /// A scratch directory holding the Converge set as `set.binpb`.
 const Scratch = struct {
@@ -108,6 +109,112 @@ test "cli: each refusal of catalog's flags is exit 2 with the usage" {
     }
     // The largest field number and the longest name are taken.
     try s.expect(&.{ "catalog", d, out, "--secret-option", "536870911", "--server", "a" ** 64 }, 0, "protodoc: wrote c.json, tools: 1\n");
+}
+
+/// What `catalog` writes for the Converge set with no tool and the instructions `text`: the three keys of the file.
+fn noToolsWith(a: Allocator, text: []const u8) ![]const u8 {
+    return std.mem.concat(a, u8, &.{ "{\n  \"schema\": 1,\n  \"server\": \"hk\",\n  \"instructions\": \"", text, "\",\n  \"tools\": []\n}\n" });
+}
+
+test "cli: --instructions puts the text of its file after the server in the catalog; without it the catalog is as before" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const a = s.arena.allocator();
+    const d = "--descriptors=set.binpb";
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "Use \"hk\".\nSecond line.\n" });
+    try s.expect(&.{ "catalog", d, "--server=hk", "--out=none.json", "--exclude=Releases/Converge", "--instructions", "i.md" }, 0, "protodoc: wrote none.json, tools: 0\n");
+    try t.expectEqualStrings(try noToolsWith(a, "Use \\\"hk\\\".\\nSecond line.\\n"), try s.tmp.dir.readFileAlloc(a, "none.json", 1 << 20));
+    // With the tool: the golden catalog with one line more, after "server".
+    try s.expect(&.{ "catalog", d, "--server=hostkeeper", "--out=full.json", "--instructions=i.md" }, 0, "protodoc: wrote full.json, tools: 1\n");
+    const golden = @embedFile("testdata/releases_converge.catalog.json");
+    const at = std.mem.indexOf(u8, golden, "  \"tools\": [").?;
+    try t.expectEqualStrings(try std.mem.concat(a, u8, &.{ golden[0..at], "  \"instructions\": \"Use \\\"hk\\\".\\nSecond line.\\n\",\n", golden[at..] }), try s.tmp.dir.readFileAlloc(a, "full.json", 1 << 20));
+}
+
+test "cli: --instructions takes 1 to 4096 bytes of UTF-8; anything else is refused, exit 1, and nothing is written" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const a = s.arena.allocator();
+    const base = [_][]const u8{ "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--instructions=i.md" };
+    // 4096 bytes are taken, one byte or one more is not; the bound counts bytes, not characters.
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "x" ** 4096 });
+    try s.expect(&base, 0, "protodoc: wrote c.json, tools: 1\n");
+    try t.expect(std.mem.indexOf(u8, try s.tmp.dir.readFileAlloc(a, "c.json", 1 << 20), "\"instructions\": \"" ++ "x" ** 4096 ++ "\",\n") != null);
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "\xc3\xa9" ** 2048 });
+    try s.expect(&base, 0, "protodoc: wrote c.json, tools: 1\n");
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "x" });
+    try s.expect(&base, 0, "protodoc: wrote c.json, tools: 1\n");
+    try s.tmp.dir.deleteFile("c.json");
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "x" ** 4097 });
+    try s.expect(&base, 1, "protodoc: i.md: the instructions are 4097 bytes; an MCP server's are at most 4096\n");
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "\xc3\xa9" ** 2048 ++ "x" });
+    try s.expect(&base, 1, "protodoc: i.md: the instructions are 4097 bytes; an MCP server's are at most 4096\n");
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "" });
+    try s.expect(&base, 1, "protodoc: i.md: the instructions are empty\n");
+    for ([_][]const u8{ "ok \xff", "\xc3", "\xed\xa0\x80" }) |bad| {
+        try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = bad });
+        try s.expect(&base, 1, "protodoc: i.md: the instructions are not UTF-8\n");
+    }
+    try t.expectError(error.FileNotFound, s.tmp.dir.access("c.json", .{}));
+    // A file that cannot be read is exit 2, as for the other files.
+    try s.expect(&.{ "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--instructions=gone.md" }, 2, "protodoc: cannot read gone.md: FileNotFound\n");
+    // The flag is given once, has a value, and is a flag of catalog alone.
+    try s.refused(&.{ "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--instructions=i.md", "--instructions", "j.md" }, "--instructions given twice");
+    try s.refused(&.{ "catalog", "--descriptors=set.binpb", "--instructions" }, "--instructions needs a value");
+    try s.refused(&.{ "check", "--descriptors=set.binpb", "--instructions=i.md" }, "--instructions is not a flag of check");
+    try s.refused(&.{ "pages", "--descriptors=set.binpb", "--out=o", "--flags-file=f.txt" }, "--flags-file is not a flag of pages");
+}
+
+test "cli: --flags-file adds the flags of its file as if they were written after the others" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const a = s.arena.allocator();
+    try s.tmp.dir.writeFile(.{ .sub_path = "i.md", .data = "Hi.\n" });
+    // Blank lines, CRLF line ends and white space round a line are skipped; a value keeps what is inside it.
+    try s.tmp.dir.writeFile(.{ .sub_path = "f.txt", .data = "\n--server=hk\r\n\n  --out=viaflags.json \n\t--instructions=i.md\n--exclude=Releases/Converge\n\n" });
+    try s.expect(&.{ "catalog", "--descriptors=set.binpb", "--flags-file=f.txt" }, 0, "protodoc: wrote viaflags.json, tools: 0\n");
+    try t.expectEqualStrings(try noToolsWith(a, "Hi.\\n"), try s.tmp.dir.readFileAlloc(a, "viaflags.json", 1 << 20));
+    // The file may come first, and a flag may be written in it and on the line, each once; the result is that of the line alone.
+    try s.tmp.dir.writeFile(.{ .sub_path = "g.txt", .data = "--server=hostkeeper\n--service=hostkeeper.operator.v1.Releases\n" });
+    try s.expect(&.{ "catalog", "--flags-file", "g.txt", "--descriptors=set.binpb", "--out=g.json" }, 0, "protodoc: wrote g.json, tools: 1\n");
+    try t.expectEqualStrings(@embedFile("testdata/releases_converge.catalog.json"), try s.tmp.dir.readFileAlloc(a, "g.json", 1 << 20));
+    // An empty file adds nothing: what is missing is still missing.
+    try s.tmp.dir.writeFile(.{ .sub_path = "e.txt", .data = "" });
+    try s.refused(&.{ "catalog", "--descriptors=set.binpb", "--out=c.json", "--flags-file=e.txt" }, "--server is required");
+    try s.expect(&.{ "catalog", "--descriptors=set.binpb", "--out=c.json", "--server=hk", "--flags-file=e.txt" }, 0, "protodoc: wrote c.json, tools: 1\n");
+}
+
+test "cli: each refusal of --flags-file is exit 2: the file, a line that is not --name=value, a flag given twice or of another verb" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const base = [_][]const u8{ "catalog", "--descriptors=set.binpb", "--out=c.json", "--flags-file=f.txt" };
+    try s.expect(&base, 2, "protodoc: cannot read f.txt: FileNotFound\n");
+    // The line is counted from 1, blank lines included.
+    const bad = [_]struct { data: []const u8, why: []const u8 }{
+        .{ .data = "--server=hk\n\nserver=hk\n", .why = "f.txt:3: a line of a flags file is --name=value" },
+        .{ .data = "--server=hk\n--require-comments\n", .why = "f.txt:2: a line of a flags file is --name=value" },
+        .{ .data = "-server=hk\n", .why = "f.txt:1: a line of a flags file is --name=value" },
+        .{ .data = "--server hk\n", .why = "f.txt:1: a line of a flags file is --name=value" },
+        .{ .data = "--server=hk\n--flags-file=g.txt\n", .why = "f.txt:2: a flags file does not name another flags file" },
+        .{ .data = "--flags-file=f.txt\n", .why = "f.txt:1: a flags file does not name another flags file" },
+        .{ .data = "--server=hk\n--bogus=1\n", .why = "unknown flag --bogus" },
+        .{ .data = "--server=hk\n--out=d.json\n", .why = "--out given twice" },
+        .{ .data = "--server=hk\n--server=hk\n", .why = "--server given twice" },
+        .{ .data = "--server=hk\n--max-page-lines=3\n", .why = "--max-page-lines is not a flag of catalog" },
+        .{ .data = "--server=\n", .why = "--server needs a value" },
+        .{ .data = "--server=-\n", .why = "--server takes a name: 1 to 64 of a-z, 0-9 and -, no - at either end or twice" },
+    };
+    for (bad) |c| {
+        try s.tmp.dir.writeFile(.{ .sub_path = "f.txt", .data = c.data });
+        try s.refused(&base, c.why);
+    }
+    // A flag of the line and the same flag of the file are given twice; the flag of the file given on the line twice is too.
+    try s.tmp.dir.writeFile(.{ .sub_path = "f.txt", .data = "--server=hk\n" });
+    try s.refused(&.{ "catalog", "--descriptors=set.binpb", "--out=c.json", "--server=hk", "--flags-file=f.txt" }, "--server given twice");
+    try s.refused(&.{ "catalog", "--descriptors=set.binpb", "--out=c.json", "--flags-file=f.txt", "--flags-file=f.txt" }, "--flags-file given twice");
+    try s.refused(&.{ "catalog", "--descriptors=set.binpb", "--flags-file" }, "--flags-file needs a value");
+    try s.refused(&.{ "check", "--descriptors=set.binpb", "--flags-file=f.txt" }, "--flags-file is not a flag of check");
+    try t.expectError(error.FileNotFound, s.tmp.dir.access("c.json", .{}));
 }
 
 /// A set whose one method, ACCESS_READ, takes and gives a message with two fields of one JSON name (`a_b` and `aB`).
@@ -288,6 +395,14 @@ test "cli: each allocation failing returns error.OutOfMemory, on every path" {
     const dir = s.tmp.dir;
     try dir.writeFile(.{ .sub_path = "allow.txt", .data = "hostkeeper.operator.v1.Convergence\n# x\n\nacme.Gone\n" });
     try dir.writeFile(.{ .sub_path = "bad.binpb", .data = "\xff" });
+    try dir.writeFile(.{ .sub_path = "i.md", .data = "Use it.\n" });
+    try dir.writeFile(.{ .sub_path = "i_empty.md", .data = "" });
+    try dir.writeFile(.{ .sub_path = "i_over.md", .data = "x" ** 4097 });
+    try dir.writeFile(.{ .sub_path = "i_bad.md", .data = "\xff" });
+    try dir.writeFile(.{ .sub_path = "f_ok.txt", .data = "--server=hk\n\n--instructions=i.md\n" });
+    try dir.writeFile(.{ .sub_path = "f_line.txt", .data = "--server=hk\nserver\n" });
+    try dir.writeFile(.{ .sub_path = "f_nest.txt", .data = "--flags-file=f_ok.txt\n" });
+    try dir.writeFile(.{ .sub_path = "f_dup.txt", .data = "--server=hk\n" });
     try dir.makePath("blocked");
     try dir.writeFile(.{ .sub_path = "blocked/Releases", .data = "" });
     try dir.makePath("taken/Releases.md");
@@ -330,6 +445,16 @@ test "cli: each allocation failing returns error.OutOfMemory, on every path" {
         .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk" }, .code = 2 },
         .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--cli-style=none" }, .code = 2 },
         .{ .args = &.{ "protodoc", "catalog", "--descriptors=twin.binpb", "--server=hk", "--out=c.json" }, .code = 1 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=oom/i.json", "--instructions=i.md" }, .code = 0 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--instructions=i_empty.md" }, .code = 1 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--instructions=i_over.md" }, .code = 1 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--instructions=i_bad.md" }, .code = 1 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--server=hk", "--out=c.json", "--instructions=gone.md" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--out=oom/f.json", "--flags-file=f_ok.txt" }, .code = 0 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--out=c.json", "--flags-file=f_line.txt" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--out=c.json", "--flags-file=f_nest.txt" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--out=c.json", "--flags-file=f_dup.txt", "--server=hk" }, .code = 2 },
+        .{ .args = &.{ "protodoc", "catalog", "--descriptors=set.binpb", "--out=c.json", "--flags-file=gone.txt" }, .code = 2 },
     };
     for (cases) |c| try E.everyAllocationFails(runIn, .{ dir, c.args, c.code });
 }

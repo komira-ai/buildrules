@@ -24,8 +24,17 @@
 //!
 //!     docsite mcp-on --docs <docs.toml>
 //!         Holds docs.toml to declaring the MCP server of the site, `[api.mcp]` (site.zig, `mcpOn`), and prints nothing when it does and
-//!         one line, `docsite: mcp-off: <docs.toml> has no ...`, when it does not. The docs_site rule runs it as the gate of
-//!         `:<name>_mcp`, whose one output is the marker that it passed.
+//!         one line, `docsite: mcp-off: <docs.toml> has no ...`, when it does not. No rule runs it: `:<name>_mcp` of docs_site runs
+//!         `mcp-flags`, which refuses the same docs.toml with the same line.
+//!
+//!     docsite mcp-flags --docs <docs.toml> --out <file> [--descriptors <file>]
+//!         Writes into --out the flags of `protodoc catalog` for the MCP server of the site (site.zig, `mcpFlags`), one `--name=value` a
+//!         line: `--descriptors=` as given, `--server=` (`[api.mcp] server_name`, else the name of the site), `--instructions=` (the
+//!         page `[api.mcp] instructions` names, from the directory of docs.toml) when there is one, and `--exclude=` for each method of
+//!         `[api.excluded]`, in byte order. The directory of --out is made when it is not there. It prints nothing when it writes. A
+//!         docs.toml without `[api.mcp]` is refused, `docsite: mcp-off: ...`, one with `[api.mcp]` and not both `[api]` `protos` and
+//!         `cli`, `docsite: mcp-needs-api: ...`, and one given no --descriptors, `docsite: mcp-descriptors-missing: ...`, each with
+//!         nothing written. The docs_site rule runs it as the first step of `:<name>_mcp`.
 //!
 //!     docsite publish-script --dist <dir> --name <name> --out <dir>
 //!         Writes into --out the bundle that publishes the site in --dist (publish.zig): a copy of each of its files under site/,
@@ -34,13 +43,14 @@
 //!         the script would not read as S3 does, a path under `_publish/`, no file at all) writes nothing and prints one line per
 //!         refusal, `docsite: <code>: <path>: ...`.
 //!
-//! A flag is `--name value` or `--name=value`; every flag a verb names is required but `--skill`, each is non-empty and given once, and
-//! any other is refused.
-//! Everything goes to stdout. Exit status: 0 when the site or the bundle was written, the llms files or the dist hold no refusal,
-//! or docs.toml declares the MCP server; 1 when the site, a rule of the llms files or of the dist, or a site to publish is
-//! refused, or docs.toml declares no MCP server; 2 on bad usage, a docs.toml that cannot be read, is not TOML or fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, an --out that
-//! cannot be written, a --skill given for a docs.toml with no `[skill]` or none for one with it, a skill's tree or tarball that cannot be
-//! read, or a --dist, a file of it, its llms.txt or its llms-full.txt that cannot be read. Every setting is a flag; no
+//! A flag is `--name value` or `--name=value`; every flag a verb names is required but `--skill` of render and `--descriptors` of
+//! mcp-flags, each is non-empty and given once, and any other is refused.
+//! Everything goes to stdout. Exit status: 0 when the site, the bundle or the flags file was written, the llms files or the dist hold
+//! no refusal, or docs.toml declares the MCP server; 1 when the site, a rule of the llms files or of the dist, or a site to publish is
+//! refused, docs.toml declares no MCP server, or mcp-flags refuses it; 2 on bad usage, a docs.toml that cannot be read, is not TOML or
+//! fails its schema (`docblocks manifest` names why), a page or example file that cannot be read, an --out that cannot be written, a
+//! --skill given for a docs.toml with no `[skill]` or none for one with it, a skill's tree or tarball that cannot be read, a --dist, a
+//! file of it, its llms.txt or its llms-full.txt that cannot be read, or a flag of mcp-flags whose value holds a newline. Every setting is a flag; no
 //! environment variable is read.
 //!
 //! `flags` is docblocks' flag parser (tools/docs/docblocks/src/cli.zig), the same grammar and the same messages.
@@ -56,7 +66,7 @@ const Allocator = std.mem.Allocator;
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n";
+const USAGE = "usage: docsite render --docs FILE --out DIR [--skill DIR]\n       docsite llms-lint --dist DIR\n       docsite check-dist --dist DIR\n       docsite publish-script --dist DIR --name NAME --out DIR\n       docsite mcp-on --docs FILE\n       docsite mcp-flags --docs FILE --out FILE [--descriptors FILE]\n";
 
 fn usage(alloc: Allocator, why: []const u8) Allocator.Error!Outcome {
     return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docsite: ", why, "\n", USAGE }) };
@@ -167,21 +177,52 @@ fn distVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8, comptim
     return refusedLines(alloc, lines);
 }
 
+/// The bytes of the docs.toml `docs` read from `dir`, or the exit 2 outcome that says why not.
+const Read = union(enum) { src: []const u8, failed: Outcome };
+
+fn readDocs(alloc: Allocator, dir: std.fs.Dir, docs: []const u8) Allocator.Error!Read {
+    const src = dir.readFileAlloc(alloc, docs, dist.max_page_bytes) catch |e| switch (e) {
+        error.OutOfMemory => |oom| return oom,
+        else => return .{ .failed = try failed(alloc, "cannot read {s}: {s}", .{ docs, @errorName(e) }) },
+    };
+    return .{ .src = src };
+}
+
 fn mcpVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
     const v = switch (try flags(alloc, argv, &.{"docs"}, 1)) {
         .values => |v| v,
         .refused => |o| return o,
     };
     const docs = v[0];
-    const src = dir.readFileAlloc(alloc, docs, dist.max_page_bytes) catch |e| switch (e) {
-        error.OutOfMemory => |oom| return oom,
-        else => return failed(alloc, "cannot read {s}: {s}", .{ docs, @errorName(e) }),
+    const src = switch (try readDocs(alloc, dir, docs)) {
+        .src => |b| b,
+        .failed => |o| return o,
     };
     return switch (try site.mcpOn(alloc, docs, src)) {
         .on => Outcome{ .code = 0, .stdout = "" },
         .off => |why| try refusedLines(alloc, &.{why}),
         .unusable => |why| try failed(alloc, "{s}", .{why}),
     };
+}
+
+fn mcpFlagsVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
+    const v = switch (try flags(alloc, argv, &.{ "docs", "out", "descriptors" }, 2)) {
+        .values => |v| v,
+        .refused => |o| return o,
+    };
+    const docs, const out, const descriptors = v;
+    const src = switch (try readDocs(alloc, dir, docs)) {
+        .src => |b| b,
+        .failed => |o| return o,
+    };
+    const text = switch (try site.mcpFlags(alloc, docs, src, if (descriptors.len == 0) null else descriptors)) {
+        .flags => |text| text,
+        .refused => |why| return refusedLines(alloc, &.{why}),
+        .unusable => |why| return failed(alloc, "{s}", .{why}),
+    };
+    if (std.fs.path.dirname(out)) |parent| dir.makePath(parent) catch |e| return failed(alloc, "cannot write {s}: {s}", .{ out, @errorName(e) });
+    dir.writeFile(.{ .sub_path = out, .data = text }) catch |e| return failed(alloc, "cannot write {s}: {s}", .{ out, @errorName(e) });
+    return .{ .code = 0, .stdout = "" };
 }
 
 fn publishVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
@@ -211,5 +252,6 @@ pub fn run(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocato
     if (std.mem.eql(u8, verb, "check-dist")) return distVerb(alloc, dir, argv, check_dist);
     if (std.mem.eql(u8, verb, "publish-script")) return publishVerb(alloc, dir, argv);
     if (std.mem.eql(u8, verb, "mcp-on")) return mcpVerb(alloc, dir, argv);
+    if (std.mem.eql(u8, verb, "mcp-flags")) return mcpFlagsVerb(alloc, dir, argv);
     return usage(alloc, try std.fmt.allocPrint(alloc, "unknown verb {s}", .{verb}));
 }
