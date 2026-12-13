@@ -50,6 +50,7 @@ _TESTS = {
     "descriptor_unit": "src/descriptor_test.zig",
     "encode_unit": "src/encode_test.zig",
     "fixture_counts": "src/fixture_test.zig",
+    "operator_set": "src/operator_test.zig",
     "pool_unit": "src/pool_test.zig",
     "regex_unit": "src/regex_test.zig",
     "render_cases": "src/render_cases_test.zig",
