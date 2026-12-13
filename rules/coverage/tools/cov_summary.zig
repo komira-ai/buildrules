@@ -14,7 +14,8 @@
 //!
 //! `--blocks` is a zig_cover.zig block report (Zig's branch figure: the compiler's basic blocks, `<file> TAB <line> TAB <column> TAB <k> TAB <hit>
 //! TAB <total>`, `# blocks v3`; the rows of `# blocks v2` have no `k` and are read as `k` 0). With any, the output continues after the line total
-//! with the same listing prefixed `branches `: the `k`-th blocks of a position that ran are the most any report hit, `--expect` limits the total to the package's own sources, and a source in no block report is refused as it is in no line report.
+//! with the same listing prefixed `branches `: the `k`-th blocks of a position that ran are the most any report hit, `--expect` limits the
+//! total to the package's own sources, and a source in no block report is refused as it is in no line report.
 //!
 //! `--branch-lcov` is a branch record file of one Mojo test (cov_branch_classify's output; branch_lcov.zig has the format and what is
 //! refused): lcov `BRDA` lines keyed by decision and arm. With any, the output continues after the line total with the same listing

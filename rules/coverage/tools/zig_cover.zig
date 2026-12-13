@@ -24,8 +24,10 @@
 //! instantiations, and each counts. `k` tells the blocks of one function at one position apart: the first in the runner's rows is 0, the next 1,
 //! and so on. A function compiled from the same source lists its blocks in the same order in every test executable, so `k` names the same block
 //! in the report of each test of a package, and cov_summary.zig keeps a block that one test ran and another did not as run. The row of `k` counts
-//! that block in each function that has it (each instantiation of a generic function). Rows of the test functions themselves are left out: the `try` error exits of a test's assertions never run in
-//! a passing test and are not the code under test.
+//! that block in each function that has it (each instantiation of a generic function).
+//!
+//! Rows of the test functions themselves are left out: the `try` error exits of a test's assertions never run in a passing test and are not the
+//! code under test.
 //!
 //! Exit status: the test's when it fails (kcov passes it on); 1 when zig, kcov or cov_normalize fail, kcov wrote no report, or no block of an
 //! included file was recorded; 2 for a usage error.
@@ -202,7 +204,8 @@ fn lessBlock(_: void, x: Block, y: Block) bool {
 }
 
 /// The blocks of `raw` (the runner's rows) that lie in the included files of the tree rooted at `cwd`, outside the test functions, counted
-/// per source position and `k`, sorted. A row that is not five tab-separated fields is refused; so is a run that
+/// per source position and `k` (a `Block` each, written as a six-field row by `render`), sorted. A runner row that is not five tab-separated
+/// fields is refused; so is a run that
 /// recorded no block of an included file, since a build whose instrumentation did nothing must not read as 0 of 0.
 pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: []const []const u8) BlocksError![]Block {
     var list = std.ArrayList(Block).empty;

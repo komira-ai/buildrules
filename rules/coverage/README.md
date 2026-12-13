@@ -81,8 +81,8 @@ executable holds code of; the summary counts only `expect`.
 **Branches.** kcov records none for a Zig executable: its report has no `branch` attribute (a farm run of `cov_summary_test.zig` gave `grep -c 'branch="true"'`
 = 0), the line table has no branch information. The figure comes from the compiler instead: `-ffuzz` has LLVM insert a counter in every basic block (sanitizer
 coverage's inline 8-bit counters) and list the address of each; the runner resolves each block to a source position with the debug information of its own
-executable, and zig_cover writes `<file> <line> <column> <k> <blocks that ran> <blocks>` per position and `k` (`# blocks v3`). A branch figure is blocks that
-ran over blocks there are.
+executable, and zig_cover writes `<file> <line> <column> <k> <blocks that ran> <blocks>` per position and `k` (`# blocks v3`; `k` is below). A branch
+figure is blocks that ran over blocks there are.
 A block's position is that of the first instruction after the increment of its counter, not that of the block's address: the increment opens the block, ahead
 of the block's first statement, and it (with a register reloaded before it) carries the position of the code compiled just before the block. Read at the
 address, the error arm of `try f()` that no test takes was placed on the `return g()` of the next line, which the tests do run, and an arm that ran looked
@@ -95,8 +95,7 @@ instantiation of a generic function); each is counted, so an arm that never ran 
 function at one position, in the order the runner lists them, which is the same in every test executable built from the same source; the package's figure
 merges the reports of its tests by position and `k`, so two blocks at one position that two tests each ran one of are both run (merged by position alone, each
 report said one of two, and the figure said one of two: in a farm build of `if (names.len < 2) return;` the arm that returns and the arm that goes on share
-the column of `return`). Blocks of the `test` blocks themselves
-are left out (a passing test never runs the error exit of its assertions). zig 0.12 has no `-ffuzz`: the packages whose tests it builds (`ci`, and
+the column of `return`). Blocks of the `test` blocks themselves are left out (a passing test never runs the error exit of its assertions). zig 0.12 has no `-ffuzz`: the packages whose tests it builds (`ci`, and
 `crate_patch` in `rules/rust`) have lines only, and their floor files have no `branches` line.
 
 What both figures leave out:
