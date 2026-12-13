@@ -11,7 +11,7 @@
 //!
 //! Lines are kcov's: the executable is built `-fllvm` (the self-hosted backend writes line tables kcov finds no lines in) and run under
 //! kcov, whose Cobertura report cov_normalize maps to repository paths. Blocks are the compiler's: `-ffuzz` has LLVM count the runs of
-//! every basic block, and zig_cov_runner.zig (the test runner of this build) resolves each block's address to a source position and writes
+//! every basic block, and zig_cov_runner.zig (the test runner of this build) resolves each block to a source position (after its counter increment) and writes
 //! them. kcov records no branch for a Zig executable (its report has no `branch` attribute: the line table has no branch information), so the
 //! blocks are the branch figure; see README.md.
 //!

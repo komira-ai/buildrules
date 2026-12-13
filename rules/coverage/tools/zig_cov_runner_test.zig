@@ -58,3 +58,23 @@ test "a relative displacement that points backwards" {
     const backwards = [_]u8{ 0x8a, 0x05, 0xf0, 0xff, 0xff, 0xff, 0x04, 0x01, 0x88, 0x05, 0xe8, 0xff, 0xff, 0xff, 0xc3 };
     try std.testing.expectEqual(@as(?usize, 0x5000 + 14), runner.afterCounter(&backwards, 0x5000, 0x5000 + 6 - 0x10));
 }
+
+test "the two references back to back: the address after the second" {
+    // Two displacements naming the counter, with no byte between them, then a return.
+    const adjacent = [_]u8{ 0x88, 0x04, 0x25, 0xe8, 0xe8, 0x15, 0x01, 0xe8, 0xe8, 0x15, 0x01, 0xc3 };
+    try std.testing.expectEqual(@as(?usize, 0x3000 + 11), runner.afterCounter(&adjacent, 0x3000, 0x115e8e8));
+}
+
+test "the window: to the end of the executable segment that holds the address, at most counter_window bytes, none outside every segment" {
+    const segments = [_]runner.Segment{ .{ .start = 0x1000, .end = 0x2000 }, .{ .start = 0x8000, .end = 0x8100 } };
+    try std.testing.expectEqual(@as(usize, runner.counter_window), runner.windowAt(&segments, 0x1000));
+    try std.testing.expectEqual(@as(usize, runner.counter_window), runner.windowAt(&segments, 0x2000 - runner.counter_window));
+    try std.testing.expectEqual(@as(usize, runner.counter_window - 1), runner.windowAt(&segments, 0x2000 - runner.counter_window + 1));
+    try std.testing.expectEqual(@as(usize, 1), runner.windowAt(&segments, 0x1fff));
+    try std.testing.expectEqual(@as(usize, 0x10), runner.windowAt(&segments, 0x80f0));
+    // The end of a segment, a gap between two, and an address of 0 are in none.
+    try std.testing.expectEqual(@as(usize, 0), runner.windowAt(&segments, 0x2000));
+    try std.testing.expectEqual(@as(usize, 0), runner.windowAt(&segments, 0x5000));
+    try std.testing.expectEqual(@as(usize, 0), runner.windowAt(&segments, 0));
+    try std.testing.expectEqual(@as(usize, 0), runner.windowAt(&.{}, 0x1000));
+}

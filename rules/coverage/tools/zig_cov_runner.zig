@@ -153,9 +153,11 @@ fn writeBlocks(path: []const u8) !void {
     var rows = std.ArrayList(u8).empty;
     try rows.print(gpa, "# sancov v1 {d}\n", .{counters.len});
     const info = try std.debug.getSelfDebugInfo();
+    var segments: Segments = .{};
+    try std.posix.dl_iterate_phdr(&segments, error{}, Segments.add);
     for (counters, pcs) |*hits, pc| {
         const code: [*]const u8 = @ptrFromInt(pc);
-        const at = afterCounter(code[0..counter_window], pc, @intFromPtr(hits)) orelse pc;
+        const at = afterCounter(code[0..windowAt(segments.list[0..segments.len], pc)], pc, @intFromPtr(hits)) orelse pc;
         const located = locate(gpa, info, at);
         if (located) |l| {
             try rows.print(gpa, "{s}\t{d}\t{d}\t{d}\t{s}\n", .{ l.file, l.line, l.column, hits.*, l.function });
@@ -168,12 +170,44 @@ fn writeBlocks(path: []const u8) !void {
 
 /// How many bytes from a block's address the increment of its counter is looked for in. The increment follows the reload of the registers the block
 /// starts with, and in a function's entry block the prologue and the stack check; 160 bytes hold them in the code zig 0.15 writes for a Debug build.
-const counter_window = 160;
+pub const counter_window = 160;
+
+/// An executable segment of the program, as loaded: the code a block's address points into.
+pub const Segment = struct { start: usize, end: usize };
+
+/// The executable segments of the loaded program and its libraries (`dl_iterate_phdr`); more than `list` holds are left out, and a block in one of
+/// those keeps its address.
+const Segments = struct {
+    list: [16]Segment = undefined,
+    len: usize = 0,
+
+    fn add(info: *std.posix.dl_phdr_info, size: usize, self: *Segments) error{}!void {
+        @disableInstrumentation();
+        _ = size;
+        for (info.phdr[0..info.phnum]) |ph| {
+            if (ph.p_type != std.elf.PT_LOAD or ph.p_flags & std.elf.PF_X == 0 or self.len == self.list.len) continue;
+            self.list[self.len] = .{ .start = info.addr + ph.p_vaddr, .end = info.addr + ph.p_vaddr + ph.p_memsz };
+            self.len += 1;
+        }
+    }
+};
+
+/// How many bytes of code can be read from `pc`: up to the end of the executable segment that holds it, and no more than `counter_window`; none
+/// when no segment holds it (an address of 0, or one outside the code), so nothing outside the loaded code is read.
+pub fn windowAt(segments: []const Segment, pc: usize) usize {
+    @disableInstrumentation();
+    for (segments) |sg| {
+        if (pc >= sg.start and pc < sg.end) return @min(counter_window, sg.end - pc);
+    }
+    return 0;
+}
 
 /// The address just after the instruction of `code` (the machine code at `pc`, x86_64) that writes the counter at address `counter` back: the second
 /// instruction that names it, as a Debug build loads the byte, adds one and stores it; or the only one, for an increment of the byte in place. An
-/// instruction names the counter by its absolute address (a 32-bit displacement) or relative to the instruction's end (a 32-bit displacement that is
-/// the instruction's last field, as in a load or a store). Null when nothing in `code` names it: the caller keeps the block's address.
+/// instruction names the counter by a 32-bit displacement that is its last field (a load, a store or an increment has no field after it): the
+/// counter's absolute address, or its address relative to the instruction's end (the only form that matches when the counters lie above 4 GiB).
+/// An instruction with a field after the displacement (`add byte [counter], 1`) is not read right; zig 0.15 writes none. Null when nothing in `code`
+/// names the counter: the caller keeps the block's address.
 pub fn afterCounter(code: []const u8, pc: usize, counter: usize) ?usize {
     @disableInstrumentation();
     var found: ?usize = null;
