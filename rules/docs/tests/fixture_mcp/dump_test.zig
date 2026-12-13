@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! dump.zig: the encoding it writes the set with (the examples of the protobuf documentation, byte for byte), the set it writes, read back
 //! with a small reader of the wire format written here (the file, its four messages, the service Greeter, the option on Greet and none on
-//! Reset, and the two comments of the source code info, exactly), and the program: `--out FILE` writes the set and replaces a file, every
-//! other command line is a usage error that writes nothing, and a file that cannot be written says why.
+//! Reset, and the comment of each message, field, service and method in the source code info, exactly), and the program: `--out FILE`
+//! writes the set and replaces a file, every other command line is a usage error that writes nothing, and a file that cannot be written
+//! says why.
 
 const std = @import("std");
 const dump = @import("dump.zig");
@@ -134,18 +135,29 @@ test "set: the service Greeter has Greet, classed ACCESS_READ by the option 5030
     try t.expectEqual(@as(usize, 0), try count(reset, 4));
 }
 
-test "set: the source code info holds the leading comment of Greet and of Reset, and no other location" {
+test "set: the source code info holds the leading comment of each message, field, service and method, and no other location" {
     const file = try only(dump.set, 1);
     const info = try only(file, 9);
-    try t.expectEqual(@as(usize, 2), try count(info, 1));
-    const greet = (try nth(info, 1, 0)).?.bytes;
-    try t.expectEqualSlices(u8, &.{ 6, 0, 2, 0 }, try only(greet, 1));
-    try t.expectEqualSlices(u8, &.{ 23, 2, 47 }, try only(greet, 2));
-    try t.expectEqualStrings(" Greets the name it is given. Changes nothing.\n", try text(greet, 3));
-    const reset = (try nth(info, 1, 1)).?.bytes;
-    try t.expectEqualSlices(u8, &.{ 6, 0, 2, 1 }, try only(reset, 1));
-    try t.expectEqualSlices(u8, &.{ 26, 2, 47 }, try only(reset, 2));
-    try t.expectEqualStrings(" Forgets every name greeted so far.\n", try text(reset, 3));
+    // Path, span and text of each location, in the order of demo.proto, as a compiler writes them.
+    const Want = struct { path: []const u8, span: []const u8, text: []const u8 };
+    const want = [_]Want{
+        .{ .path = &.{ 4, 0 }, .span = &.{ 10, 0, 13, 1 }, .text = " What to greet.\n" },
+        .{ .path = &.{ 4, 0, 2, 0 }, .span = &.{ 12, 2, 18 }, .text = " The name to greet.\n" },
+        .{ .path = &.{ 4, 1 }, .span = &.{ 16, 0, 19, 1 }, .text = " The greeting.\n" },
+        .{ .path = &.{ 4, 1, 2, 0 }, .span = &.{ 18, 2, 22 }, .text = " The words of the greeting.\n" },
+        .{ .path = &.{ 4, 2 }, .span = &.{ 22, 0, 23 }, .text = " Asks to forget the names greeted so far. It holds nothing.\n" },
+        .{ .path = &.{ 4, 3 }, .span = &.{ 25, 0, 21 }, .text = " The answer to a reset. It holds nothing.\n" },
+        .{ .path = &.{ 6, 0 }, .span = &.{ 28, 0, 34, 1 }, .text = " Greets by name, and forgets the names it greeted.\n" },
+        .{ .path = &.{ 6, 0, 2, 0 }, .span = &.{ 30, 2, 47 }, .text = " Greets the name it is given. Changes nothing.\n" },
+        .{ .path = &.{ 6, 0, 2, 1 }, .span = &.{ 33, 2, 47 }, .text = " Forgets every name greeted so far.\n" },
+    };
+    try t.expectEqual(want.len, try count(info, 1));
+    for (want, 0..) |w, i| {
+        const loc = (try nth(info, 1, i)).?.bytes;
+        try t.expectEqualSlices(u8, w.path, try only(loc, 1));
+        try t.expectEqualSlices(u8, w.span, try only(loc, 2));
+        try t.expectEqualStrings(w.text, try text(loc, 3));
+    }
 }
 
 /// `got` is the outcome `tag`.

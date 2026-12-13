@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `docblocks manifest`: holds a docs.toml to the pages the build gives it (`--page`), the protos it names and the bindings the build
-//! gives it (`--bind`), in the steps below. `run` returns the refusals and the sha256 of the inputs; cli.zig writes the report and, only
+//! `docblocks manifest`: holds a docs.toml to the pages the build gives it (`--page`), the protos it names, the bindings the build
+//! gives it (`--bind`) and the program whose command reference the build writes (`--cli-reference`), in the steps below. `run` returns the refusals and the sha256 of the inputs; cli.zig writes the report and, only
 //! when it holds no refusal, the marker.
 //!
 //!  1. Read docs.toml (toml.zig); a file TOML refuses stops here, with the refusals of toml.zig. Decode it (schema.zig).
@@ -13,7 +13,9 @@
 //!  5. Each page that is not excluded has its one H1 on line 1, no front matter and no raw HTML (pages.zig), and each page of a section of
 //!     `blocks = "run"` holds a block to run (blocks-none).
 //!  6. Bindings both ways: each `[[binding]]` is given as `--bind NAME=KIND` (binding-missing) and each `--bind` is a `[[binding]]`
-//!     (binding-unused); each runner and `api.cli` names a `[[binding]]` (runner-unbound, binding-missing).
+//!     (binding-unused); each runner and `api.cli` names a `[[binding]]` (runner-unbound, binding-missing). The command reference the
+//!     build writes is of `api.cli`: `--cli-reference NAME` is given exactly when `api.cli` is, with its name (cli-reference-missing), so
+//!     docs.toml and the build never disagree on it unsaid.
 //!  7. No page holds `summary` or `skill.use_when` whole, anywhere in its text and with white space compared as one space (summary-copy,
 //!     use-when-copy): docs.toml is their one home.
 //!  8. The skill and the API: skill-text-long, skill-include-bad, mcp-needs-api, mcp-instructions-long, excluded-unused (not judged when
@@ -45,11 +47,14 @@ pub const Input = struct {
     /// The pages on disk, relative to the repository.
     pages: []const []const u8,
     binds: []const Bind,
+    /// The program whose command reference the build writes (`--cli-reference`), or null when it writes none.
+    cli_reference: ?[]const u8 = null,
 };
 
 pub const Checked = struct {
     refusals: []report.Refusal,
-    /// The sha256 of the inputs: docs.toml, each page and each proto (path and bytes), each binding. The marker holds it.
+    /// The sha256 of the inputs: docs.toml, each page and each proto (path and bytes), each binding and the command reference's
+    /// program. The marker holds it.
     digest: [32]u8,
 };
 
@@ -122,6 +127,7 @@ pub fn run(arena: Allocator, dir: std.fs.Dir, input: Input) Allocator.Error!Resu
     const binds = try arena.dupe(Bind, input.binds);
     std.mem.sort(Bind, binds, {}, bindBefore);
     for (binds) |b| feed(&hash, "bind", b.name, b.kind);
+    if (input.cli_reference) |name| feed(&hash, "cli-reference", name, "");
     var f: Found = .{ .arena = arena };
     switch (try docs.read(arena, input.docs, src, .{})) {
         .refused => |r| try f.list.appendSlice(arena, r),
@@ -133,6 +139,7 @@ pub fn run(arena: Allocator, dir: std.fs.Dir, input: Input) Allocator.Error!Resu
                 .file = input.docs,
                 .pages = all,
                 .binds = input.binds,
+                .cli_reference = input.cli_reference,
                 .hash = &hash,
                 .m = try schema.decode(&f, input.docs, root),
             };
@@ -149,6 +156,7 @@ const Check = struct {
     file: []const u8,
     pages: []const Page,
     binds: []const Bind,
+    cli_reference: ?[]const u8,
     hash: *Sha256,
     m: Manifest,
     /// The methods of every proto read, `<Service>/<Method>`.
@@ -352,9 +360,25 @@ const Check = struct {
             if (!c.bound(r.value.text)) try c.refuse(r.value.line, .@"runner-unbound", std.fmt.allocPrint(c.arena, "the runner of `{s}` is `{s}`, which no [[binding]] " ++
                 "declares", .{ r.key, r.value.text }));
         }
-        const api = c.m.api orelse return;
-        const cli = api.cli orelse return;
-        if (!c.bound(cli.text)) try c.refuse(cli.line, .@"binding-missing", std.fmt.allocPrint(c.arena, "`api.cli` names `{s}`, which no [[binding]] declares", .{cli.text}));
+        const cli: ?Text = if (c.m.api) |api| api.cli else null;
+        if (cli) |x| {
+            if (!c.bound(x.text)) try c.refuse(x.line, .@"binding-missing", std.fmt.allocPrint(c.arena, "`api.cli` names `{s}`, which no [[binding]] declares", .{x.text}));
+        }
+        try c.cliReference(cli);
+    }
+
+    /// Step 6, the command reference: of `api.cli` exactly, or none when docs.toml names no `api.cli`.
+    fn cliReference(c: *Check, cli: ?Text) Allocator.Error!void {
+        const given = c.cli_reference;
+        if (cli) |x| {
+            const name = given orelse return c.refuse(x.line, .@"cli-reference-missing", std.fmt.allocPrint(c.arena, "`api.cli` names `{s}`, and the build " ++
+                "writes no command reference of it (`--cli-reference {s}`; docs_site's `cli`)", .{ x.text, x.text }));
+            if (!eql(name, x.text)) try c.refuse(x.line, .@"cli-reference-missing", std.fmt.allocPrint(c.arena, "`api.cli` names `{s}`, and the build " ++
+                "writes the command reference of `{s}` (`--cli-reference {s}`)", .{ x.text, name, name }));
+        } else if (given) |name| {
+            try c.refuse(1, .@"cli-reference-missing", std.fmt.allocPrint(c.arena, "the build writes the command reference of `{s}` " ++
+                "(`--cli-reference {s}`), and {s} has no `api.cli`", .{ name, name, c.file }));
+        }
     }
 
     /// Step 7.

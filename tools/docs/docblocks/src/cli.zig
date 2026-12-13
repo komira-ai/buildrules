@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The commands of docblocks (main.zig): their flags, the files they write, what they print and their exit status.
 //!
-//!     docblocks manifest --docs <docs.toml> --report <file> [--page <file>...] [--bind <name>=<kind>...]
+//!     docblocks manifest --docs <docs.toml> --report <file> [--page <file>...] [--bind <name>=<kind>...] [--cli-reference <name>]
 //!         Holds docs.toml to the pages (manifest.zig), writes the report to --report and prints its lines. With no refusal it also
 //!         writes the marker `<file>.sha256`: the sha256 of the inputs in hex and a newline; with one, it removes a marker left there.
 //!         --page and --bind may each be given any number of times, and each takes one value or more (up to the next `--` flag); a page,
-//!         or the name of a binding, given twice is bad usage. --docs and each --page are relative paths of the tree. A run that exits 2
+//!         or the name of a binding, given twice is bad usage. --cli-reference, the program whose command reference the build writes,
+//!         is given at most once, with one value. --docs and each --page are relative paths of the tree. A run that exits 2
 //!         before the report is written (bad usage, a file it cannot read) writes and removes nothing.
 //!     docblocks run --docs <docs.toml> --page <file> --work <dir> --report <file> [--runner <lang>=<program>...] [--sh <program>]
 //!                   [--python <program>] [--rustc <program>] [--node <program> --tsc <file>] [--zig <program>] [--mojo <program>]
@@ -80,7 +81,7 @@ const Allocator = std.mem.Allocator;
 /// What the process does: its exit status and the bytes it prints (main.zig writes them to stdout and exits, nothing more).
 pub const Outcome = struct { code: u8, stdout: []const u8 };
 
-const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...]\n" ++
+const USAGE = "usage: docblocks manifest --docs FILE --report FILE [--page FILE...] [--bind NAME=KIND...] [--cli-reference NAME]\n" ++
     "       docblocks run --docs FILE --page FILE --work DIR --report FILE [--runner LANG=PROGRAM...] [--sh PROGRAM] [--python PROGRAM]\n" ++
     "                     [--rustc PROGRAM] [--node PROGRAM --tsc FILE] [--zig PROGRAM] [--mojo PROGRAM] [--tool NAME=PROGRAM...]\n" ++
     "                     [--bind NAME=PROGRAM...]\n" ++
@@ -201,6 +202,7 @@ const ManifestArgs = struct {
     report: []const u8,
     pages: []const []const u8,
     binds: []const manifest.Bind,
+    cli_reference: ?[]const u8,
 };
 
 const ManifestFlags = union(enum) { args: ManifestArgs, refused: Outcome };
@@ -247,10 +249,12 @@ fn readFlag(alloc: Allocator, argv: []const []const u8, i: *usize) Allocator.Err
     return .{ .flag = flag };
 }
 
-/// The flags of `manifest`: --docs and --report once each, --page and --bind any number of times, each with one value or more.
+/// The flags of `manifest`: --docs and --report once each, --cli-reference at most once, each with one value, and --page and --bind any
+/// number of times, each with one value or more.
 fn manifestFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!ManifestFlags {
     var docs: ?[]const u8 = null;
     var out: ?[]const u8 = null;
+    var cli_reference: ?[]const u8 = null;
     var pages: std.ArrayList([]const u8) = .empty;
     var binds: std.ArrayList(manifest.Bind) = .empty;
     var i: usize = 2;
@@ -261,8 +265,8 @@ fn manifestFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!Man
         };
         const name = flag.name;
         const values = flag.values;
-        if (std.mem.eql(u8, name, "--docs") or std.mem.eql(u8, name, "--report")) {
-            const slot = if (std.mem.eql(u8, name, "--docs")) &docs else &out;
+        if (std.mem.eql(u8, name, "--docs") or std.mem.eql(u8, name, "--report") or std.mem.eql(u8, name, "--cli-reference")) {
+            const slot = if (std.mem.eql(u8, name, "--docs")) &docs else if (std.mem.eql(u8, name, "--report")) &out else &cli_reference;
             if (slot.* != null) return refused(alloc, std.fmt.allocPrint(alloc, "{s} given twice", .{name}));
             if (values.items.len != 1 or values.items[0].len == 0) return refused(alloc, std.fmt.allocPrint(alloc, "{s} takes one value, not empty", .{name}));
             slot.* = values.items[0];
@@ -290,7 +294,7 @@ fn manifestFlags(alloc: Allocator, argv: []const []const u8) Allocator.Error!Man
     for (binds.items, names) |b, *n| n.* = b.name;
     const twice: ?[2][]const u8 = if (repeated(pages.items)) |p| .{ "--page", p } else if (repeated(names)) |n| .{ "--bind", n } else null;
     if (twice) |x| return refused(alloc, std.fmt.allocPrint(alloc, "{s} {s} given twice", .{ x[0], x[1] }));
-    return .{ .args = .{ .docs = d, .report = r, .pages = pages.items, .binds = binds.items } };
+    return .{ .args = .{ .docs = d, .report = r, .pages = pages.items, .binds = binds.items, .cli_reference = cli_reference } };
 }
 
 fn manifestVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) Allocator.Error!Outcome {
@@ -298,7 +302,7 @@ fn manifestVerb(alloc: Allocator, dir: std.fs.Dir, argv: []const []const u8) All
         .args => |x| x,
         .refused => |o| return o,
     };
-    const checked = switch (try manifest.run(alloc, dir, .{ .docs = args.docs, .pages = args.pages, .binds = args.binds })) {
+    const checked = switch (try manifest.run(alloc, dir, .{ .docs = args.docs, .pages = args.pages, .binds = args.binds, .cli_reference = args.cli_reference })) {
         .checked => |c| c,
         .unreadable => |why| return .{ .code = 2, .stdout = try std.mem.concat(alloc, u8, &.{ "docblocks: ", why, "\n" }) },
     };

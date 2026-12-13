@@ -124,7 +124,7 @@ export_file(
 # The skill (docs/docs.toml `[skill]`): its text, skills/buildrules/skill.md, is a page of the call like the others (its blocks run, its links
 # resolve), and `:docs_skill` assembles it with the example files it links and the command reference into the bundle the site serves under
 # skills/. `cli` is `[api] cli`: `:docs_cli` writes the command reference of `buildrules` from the `--help` of each command below (its top
-# help is no clap `Commands:` block, so they are named), and the bundle carries it as references/cli.md.
+# help is no clap `Commands:` block, so they are named); the site serves it at /reference/cli/ and the bundle carries it as references/cli.md.
 docs_site(
     name = "docs",
     manifest = "docs/docs.toml",
