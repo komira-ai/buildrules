@@ -334,7 +334,6 @@ zig_test(
     exec_compatible_with = LINUX_X86_64,
     imports = ["tools/zig_cov_runner.zig"],
     src = "tools/zig_cov_runner_test.zig",
-    busybox = _BB,
     zig = _ZIG,
 )
 
