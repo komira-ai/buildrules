@@ -9,7 +9,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | browser | Now: the scripts a docs site runs in the browser, the only TypeScript of the docs tools: `copy.js`, a copy button on each code block that puts its text on the clipboard (none where the browser has no clipboard API), and `docs-menu.js`, which closes the docs menu, open in the markup, below 60rem and opens it again at 60rem or more; compiled by the pinned tsc and tested in jsdom on the farm, each passes `docsite check-dist`'s script scan; ships in every release as modules, the same for every platform (below). | `tools/docs/browser/` (browser modules) |
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line; a block of a language docs.toml binds a runner to runs as `RUNNER FILE DIR`, toml and json blocks are checked by docblocks itself, and a language of `[code] skip` is not run, with its reason in the report; with `--sh`, `--python`, `--rustc`, `--zig`, and `--node` with `--tsc`, sh, python, Rust, Zig and TypeScript blocks run with the programs given. Planned: language runners for other languages. | `tools/docs/docblocks/` |
-| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; the skill's tree and tarball, given by `--skill`, under `skills/`; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. `mcp-on` exits 1, `mcp-off`, for a `docs.toml` that declares no MCP server (`[api.mcp]`). The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages each site carries. | `tools/docs/docsite/` (not in a release yet) |
+| docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; the skill's tree and tarball, given by `--skill`, under `skills/`; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. `mcp-on` exits 1, `mcp-off`, for a `docs.toml` that declares no MCP server (`[api.mcp]`). `mcp-flags` writes the flags of `protodoc catalog` for that server. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting, and the reference pages each site carries. | `tools/docs/docsite/` (not in a release yet) |
 | protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
@@ -195,7 +195,7 @@ path, a page given twice, a `--bind` that is not `NAME=KIND`, a binding name giv
     protos = ["proto/demo.proto"]
     cli = "demo-cli"                   # a [[binding]]
     [api.mcp]
-    server_name = "demo"
+    server_name = "demo"               # the MCP server's name (1 to 64 of a-z, 0-9 and `-`); the site's `name` when left out
     instructions = "docs/mcp.md"       # at most 4096 bytes
     [api.excluded]
     "Demo/Internal" = "A reason of 8 to 160 characters."
@@ -517,6 +517,7 @@ with keycheck and goes red with `testdata/keycheck_accepts_all.zig`, the same to
     docsite llms-lint --dist dist
     docsite publish-script --dist dist --name NAME --out bundle
     docsite mcp-on --docs docs.toml
+    docsite mcp-flags --docs docs.toml --out FILE [--descriptors FILE]
 
 Writes the site `docs.toml` describes into `--out` (made when it is not there), and prints nothing. `--docs` is the `docs.toml` of the
 tree; its directory is where the pages are named from. `docs.toml` is read through docblocks' schema (`src/site.zig`): one that is not TOML
@@ -793,9 +794,34 @@ holds nothing: `bash_n_clean`, `refuses_without_go`, `order_assets_html_raw_llms
 Holds a `docs.toml` to declaring the MCP server of its site, `[api.mcp]` (`src/site.zig`, `mcpOn`), and prints nothing when it does. When it
 does not, it prints one line, ``docsite: mcp-off: FILE has no `[api.mcp]`: the site declares no MCP server``; `skill.mcp = true`
 alone is `mcp-off` too, as it says the skill points to a server and `[api.mcp]` is what declares one. The docs_site rule
-(rules/docs/README.md, "docs_site") runs it as the gate of `:<name>_mcp`, whose one output is the marker that it passed, so a build of
-`:<name>_mcp` for a site that declares no server is red with `mcp-off`. Exit status: 0 when `[api.mcp]` is there; 1 `mcp-off`; 2 on bad usage, or a `FILE` that cannot be read, is
+(rules/docs/README.md, "docs_site") runs `mcp-flags` (below) for `:<name>_mcp`, which gives the same `mcp-off` line, so a build of
+`:<name>_mcp` for a site that declares no server is red with `mcp-off`; no rule runs `mcp-on`. Exit status: 0 when `[api.mcp]` is there; 1 `mcp-off`; 2 on bad usage, or a `FILE` that cannot be read, is
 not TOML or fails its schema (`docblocks manifest` names why).
+
+### docsite mcp-flags
+
+    docsite mcp-flags --docs FILE --out FILE [--descriptors FILE]
+
+Writes the flags of `protodoc catalog` for the MCP server a `docs.toml` declares (`src/site.zig`, `mcpFlags`) into `--out`, one
+`--name=value` a line, each line ending in a newline, in this order: `--descriptors=` the `--descriptors` value as given; `--server=`
+`[api.mcp] server_name`, else the `name` of the site; `--instructions=` the directory of `--docs` joined to `[api.mcp] instructions`
+(the path alone when `--docs` has no directory part), only when instructions are declared; then one `--exclude=<Service/Method>` for each
+key of `[api.excluded]`, in byte order. The directory of `--out` is made when it is not there, an existing `--out` is replaced, and
+nothing is printed. `--descriptors` may be left out of the command line but is non-empty when given (`--descriptors needs a value`), and a
+`[api.mcp]` site needs it. The docs_site rule (rules/docs/README.md, "docs_site") runs it as the first step of `:<name>_mcp`, and passes
+the flags file to `protodoc catalog --flags-file`.
+
+Refusals, exit 1, each a line `docsite: <code>: ...` with nothing written, in this order:
+
+| Code | Line |
+|---|---|
+| `mcp-off` | ``docsite: mcp-off: FILE has no `[api.mcp]`: the site declares no MCP server`` (the line `mcp-on` prints) |
+| `mcp-needs-api` | ``docsite: mcp-needs-api: FILE: an MCP server is made from `[api]` `protos` and `cli`, and docs.toml has not both`` |
+| `mcp-descriptors-missing` | ``docsite: mcp-descriptors-missing: FILE declares `[api.mcp]` and the build gives no --descriptors (the FileDescriptorSet of `[api] protos`)`` |
+
+Exit status: 0 when the flags file is written; 1 for the refusals above; 2 on bad usage, a `FILE` that cannot be read, is not TOML or
+fails its schema (`docblocks manifest` names why), a value that holds a newline (`docsite: --descriptors holds a newline: the flags file
+holds one flag on each line`, and the same for `--instructions` and `--exclude`), or an `--out` that cannot be made or written.
 
 ### Diagrams
 
@@ -857,7 +883,7 @@ its background, by WCAG 2's definitions.
                    [--allow-undocumented FILE] [--max-page-lines 1200] [--cli-style hk|call|none]
     protodoc pages --descriptors FILE --out DIR [the flags of check]
     protodoc catalog --descriptors FILE --server NAME --out FILE [--service pkg.Service]... [--exclude Service/Method]...
-                     [--secret-option N] [--cli-style hk|call]
+                     [--secret-option N] [--cli-style hk|call] [--instructions FILE] [--flags-file FILE]
 
 The program reads a descriptor set with the library below (the Zig module `protodoc`, `buck2 build //tools/docs/protodoc:protodoc`, whose
 root is `src/pool.zig`). The set is the `FileDescriptorSet` a Rust proto crate's descriptor dump writes,
@@ -935,6 +961,7 @@ spaces to a level, and a newline:
     {
       "schema": 1,
       "server": "<--server>",
+      "instructions": "<the text of --instructions; the key is left out without the flag>",
       "tools": [
         {
           "name": "releases_converge",
@@ -966,6 +993,21 @@ Idempotent says a second call does nothing more, not that the first destroys not
 `destructiveHint` false. A method that is `ACCESS_WRITE` and says nothing more gets the hints MCP gives a tool that may destroy, and the
 server serves write tools only when it is started with writes allowed. The tools are sorted by name; nothing in the catalog depends on the
 machine or the run.
+
+`--instructions FILE` puts the text of FILE in the catalog as `instructions`, the key after `server` and before `tools`: what an MCP server
+tells a client when a session opens (`InitializeResult.instructions`). The file is 1 to 4096 bytes of UTF-8, read as it is (a final newline
+stays); an empty file, one over 4096 bytes and one that is not UTF-8 are refused, exit 1, nothing written, one line each:
+
+    protodoc: FILE: the instructions are empty
+    protodoc: FILE: the instructions are N bytes; an MCP server's are at most 4096
+    protodoc: FILE: the instructions are not UTF-8
+
+A server with no instructions leaves the flag out, and its catalog has no `instructions` key. A file that cannot be read is exit 2.
+
+`--flags-file FILE` holds more flags of `catalog`, one `--name=value` to a line (white space round a line is trimmed, blank lines skipped).
+They are read as if written after the other arguments, so a flag in both is given twice and a flag of another verb is refused as usual. A line
+that is not `--name=value` is exit 2, `protodoc: FILE:N: a line of a flags file is --name=value`; a line that is `--flags-file` is exit 2,
+`protodoc: FILE:N: a flags file does not name another flags file`. It lets a build action pass a long flag list as one file.
 
 Each method of the services listed is a tool (`ACCESS_READ`, `ACCESS_WRITE`), left out (`ACCESS_HIDDEN`), or excluded with
 `--exclude <Service>/<Method>` (the keys of docs.toml's `[api.excluded]`; the service's own name, without its package). Refused, exit 1,
@@ -1059,10 +1101,10 @@ and these schemas use, and refuses any other keyword, so a schema it cannot judg
 
     buck2 build //tools/docs/protomcp:protomcp_cli
 
-    protomcp serve --catalog FILE --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N] [--max-output-bytes N]
+    protomcp serve [--catalog FILE] --call EXE [--call-arg ARG]... [--allow-writes] [--timeout-secs N] [--max-output-bytes N]
                    [--max-concurrent N]
 
-An MCP server over stdio (the client starts it as a subprocess): it reads the catalog FILE that `protodoc catalog` wrote (above), checks it
+An MCP server over stdio (the client starts it as a subprocess): it reads the catalog FILE that `protodoc catalog` wrote (above; with no `--catalog`, the file beside the executable, below), checks it
 whole, and then answers each line of its stdin with at most one line on its stdout until stdin ends. Nothing but MCP messages is written to
 stdout; what it logs goes to stderr: one line at the start (the server's name, how many tools it lists, whether write tools are served) and
 one line for each line it passes over (an empty line, a response, a notification it does not take, a line too long to read).
@@ -1075,9 +1117,11 @@ may run at once (1 to 64, default 8). A flag is `--name value` or `--name=value`
 value is empty. No setting is read from the environment: every setting is a flag. Two variables of protomcp's environment are read, neither
 a setting: HOME, which a call's command gets, and PATH, where a `--call` without a `/` is looked up (with no PATH, only a `--call` with a
 `/` is found). Exit status: 0 when stdin ends (after
-the calls already read are answered); 1 when the catalog is refused; 2 on bad usage, a catalog that cannot be read, a `--call` that is no
+the calls already read are answered); 1 when the catalog is refused; 2 on bad usage (a `--call` left out, or neither `--catalog` nor the path of the executable), a catalog that cannot be read, a `--call` that is no
 executable file (`protomcp: --call hk: no executable file of that name in PATH`), or stdin or stdout failing. Each refusal is one line on
 stderr.
+
+**The catalog beside the executable.** Without `--catalog`, protomcp reads `<its own path>.catalog.json`: the path the system gives for the running executable (`std.fs.selfExePathAlloc`, with symbolic links resolved; not an environment variable) with `.catalog.json` appended exactly, so `site-mcp` reads `site-mcp.catalog.json` in its own directory, and a symbolic link to the executable finds the catalog beside the file it points to, not beside the link. That is how the `:<name>_mcp` target of `docs_site` ships a server: the executable and its catalog are two files side by side, and nothing is appended to the executable (appended bytes could break the ad-hoc signature of a macOS binary). `--catalog` wins when it is given. When the system does not give the path of the executable either, `serve` is refused, exit 2, `protomcp: --catalog is required: the path of this executable is not known`. A default catalog that cannot be read is refused as any other, exit 2, naming the path tried (`protomcp: cannot read the catalog <path>.catalog.json (FileNotFound)`); a refused one, exit 1, `protomcp: <path>.catalog.json: <why>`. `//tools/docs/protomcp:protomcp_macos_arm64` is the same program for `aarch64-macos`, cross-compiled on linux.
 
 **How a call runs** (`src/exec.zig`, `src/calls.zig`). The server never holds a credential: each call whose arguments fit starts the
 repository's own command line, which reads its credentials as it does in a terminal.
@@ -1122,7 +1166,7 @@ number 1 (refused by that number before anything else is read: `schema 2: this p
 non-empty string or `tools` not an array; and when a tool has no `name` of 1 to 128 of `A-Z`, `a-z`, `0-9`, `_`, `-` and `.` (MCP's
 tool names), no `method`, an `access` other than `read` or `write`, no `argv` of one or more non-empty words, no `description`, or an
 `inputSchema` that is not an object of `"type": "object"`; when `outputSchema` or `annotations` is there and not an object; when two
-tools have one name; and when an input schema holds a keyword the argument check does not know (below). A key the reader does not name is
+tools have one name; and when an input schema holds a keyword the argument check does not know (below). The top-level `instructions` is optional: when it is there it must be a string of 1 to 4096 bytes (the `[api.mcp]` instructions page of docs.toml), else the catalog is refused, `protomcp: FILE: instructions: not a string of 1 to 4096 bytes`. A key the reader does not name is
 passed over, so a later protodoc may add one. A method that is `ACCESS_HIDDEN` is not in a catalog at all, so it is no tool here either.
 
 **Two protocol eras, chosen for each line** (`src/server.zig`). The MCP revision 2026-07-28 (modern) has no handshake: a request whose
@@ -1139,8 +1183,8 @@ a dual-era server to. Each answer, by its JSON-RPC error code or result:
 | `params` that are not an object | -32602 |
 | modern: a protocol version other than 2026-07-28 | -32022 `Unsupported protocol version`, `data: {"supported": ["2026-07-28", "2025-11-25", "2025-06-18"], "requested": <it>}`: MCP's UnsupportedProtocolVersionError (the code and message of the 2026-07-28 versioning page, "Protocol Version Negotiation", and of the schema's `UNSUPPORTED_PROTOCOL_VERSION`). A legacy revision named in `_meta` gets it too: it is served after `initialize` only |
 | modern: a protocol version that is not a string; no `io.modelcontextprotocol/clientCapabilities`, or one that is not an object | -32602 (the base protocol page, `_meta`: a request missing a required field is Invalid params) |
-| modern `server/discover` | `resultType`, `supportedVersions` (the three, newest first), `capabilities: {"tools": {}}`, `_meta: {"io.modelcontextprotocol/serverInfo": {"name": <catalog server>, "version": <buildrules' version>}}` |
-| legacy `initialize` | `protocolVersion`, `capabilities: {"tools": {}}`, `serverInfo` as above; no `protocolVersion` string is -32602 |
+| modern `server/discover` | `resultType`, `supportedVersions` (the three, newest first), `capabilities: {"tools": {}}`, `_meta: {"io.modelcontextprotocol/serverInfo": {"name": <catalog server>, "version": <buildrules' version>}}`; no `instructions` (the result documented above has none) |
+| legacy `initialize` | `protocolVersion`, `capabilities: {"tools": {}}`, `serverInfo` as above, and `instructions` (the catalog's, after `serverInfo`) when the catalog has them; no `protocolVersion` string is -32602 |
 | legacy `ping` (also before `initialize`) | `{}` |
 | a request with neither the modern `_meta` key nor an `initialize` before it | -32602 `Invalid params: no _meta io.modelcontextprotocol/protocolVersion, and no initialize before this request` |
 | `tools/list` | the tools served, in the catalog's order: `name`, `description`, `inputSchema`, and `outputSchema` and `annotations` when the catalog has them; no `nextCursor`. A request with a `cursor` is -32602 `Invalid params: unknown cursor` (this server never hands one out) |

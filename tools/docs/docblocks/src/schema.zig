@@ -133,6 +133,8 @@ pub const Skill = struct {
 pub const Mcp = struct {
     /// The line of `[api.mcp]`.
     line: u32,
+    /// `server_name`, a name (`nameOk`); null when the key is absent or its value is refused.
+    server_name: ?Text = null,
     instructions: ?Text = null,
 };
 
@@ -763,7 +765,7 @@ fn decodeMcp(d: D, t: *const toml.Table) Allocator.Error!Mcp {
     for (t.keys.items, t.values.items, t.lines.items) |key, v, line| {
         if (eql(key, "server_name")) {
             if (try d.string(v, line, "api.mcp.", key)) |s| {
-                if (!nameOk(s.text)) try d.wrong(line, "api.mcp.", key, "a name: 1 to 64 of a-z, 0-9 and `-`");
+                if (nameOk(s.text)) mcp.server_name = s else try d.wrong(line, "api.mcp.", key, "a name: 1 to 64 of a-z, 0-9 and `-`");
             }
         } else if (eql(key, "instructions")) {
             mcp.instructions = try d.path(v, line, "api.mcp.", key, .@"page-missing");

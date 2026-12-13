@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! server.zig: write tools without and with --allow-writes, unknown and hidden tools, arguments that do not fit, the era chosen for
-//! each line, no request or notification ever written, and each other answer of the two eras (initialize's negotiation, ping, the
+//! each line, no request or notification ever written, and each other answer of the two eras (initialize's negotiation, the
+//! catalog's instructions in its reply and not in server/discover's, ping, the
 //! modern era's -32022 and -32602, unknown methods, cursors, params of the wrong shape), each by its exact line; a call whose
 //! arguments fit handed to the loop rather than answered, the request id a `notifications/cancelled` gives, and the result line of each
 //! kind of reply.
@@ -233,6 +234,27 @@ test "server: initialize answers the client's legacy revision, else the newest; 
         .{ "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"initialize\",\"params\":{\"protocolVersion\":20}}", "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32602,\"message\":\"Invalid params: protocolVersion is not a string\"}}" },
     });
     try t.expectEqualStrings(server.legacy_revisions[1], srv.legacy.?);
+}
+
+test "server: initialize carries the catalog's instructions after serverInfo, in each legacy revision, and server/discover does not" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var fake: K.Fake = .{};
+    var srv = try K.serverOf(arena.allocator(), K.guided, false, &fake);
+    const tail = "\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"guided\",\"version\":\"1.0.0\"},\"instructions\":\"Start with get_weather and pass a city name.\\nset_units changes every later reply.\"}}";
+    try replies(&srv, &.{
+        .{ "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\"," ++ tail },
+        .{ "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}", "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"protocolVersion\":\"2025-06-18\"," ++ tail },
+        // the modern result has no instructions member: server/discover is as it is for a catalog without them
+        .{
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"server/discover\",\"params\":{" ++ meta ++ "}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"],\"capabilities\":{\"tools\":{}},\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"guided\",\"version\":\"1.0.0\"}}}}",
+        },
+    });
+    // a catalog without instructions answers with the three members alone
+    var plain = try K.serverOf(arena.allocator(), K.hostkeeper, false, &fake);
+    const got = try K.reply(arena.allocator(), &plain, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}");
+    try t.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"hostkeeper\",\"version\":\"1.0.0\"}}}", got);
 }
 
 test "server: ping is answered before initialize; any other legacy request is not; unknown methods are -32601 in either era" {

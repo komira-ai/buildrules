@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// The proto of the docs_site fixture instructions_over_4kib_refused: one service, so that `[api] protos` names a file the manifest reads.
+syntax = "proto3";
+
+package long.v1;
+
+message Request {}
+
+message Reply {}
+
+service Long {
+  // Does nothing. Changes nothing.
+  rpc Do(Request) returns (Reply);
+}
