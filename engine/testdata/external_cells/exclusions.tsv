@@ -1,0 +1,17 @@
+# The tests of Buck2's tests/core/external_cells (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
+# each, written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_bundled::test_buckconfig_works_in_external_cells	test_bundled.rs:21	later:query	the engine has no `audit` over a tree (and test_bundled_cell's own .buckconfig has no RULES.toml translation)
+test_bundled::test_uquery	test_bundled.rs:30	later:query	the engine has no `uquery` over a tree
+test_bundled::test_build_local	test_bundled.rs:55	later:build	the engine has no `build` over a tree
+test_bundled::test_build_remote	test_bundled.rs:72	later:build	the engine has no `build` over a tree
+test_bundled::test_materialize_source_directly	test_bundled.rs:89	later:build	the engine has no `build` over a tree
+test_bundled::test_expand_external_cell	test_bundled.rs:111	later:build	the engine has no `expand-external-cell` over a tree
+test_git::test_expand_external	test_git.rs:118	later:buckconfig	[external_cells] libfoo = git has no RULES.toml translation (the test first makes a git repository the cell is fetched from)
+test_git::test_non_master_ancestor	test_git.rs:129	later:buckconfig	[external_cells] libfoo = git has no RULES.toml translation (the test first makes a git repository the cell is fetched from)
+test_git::test_changing_commit	test_git.rs:149	later:buckconfig	[external_cells] libfoo = git has no RULES.toml translation (the test first makes a git repository the cell is fetched from)
+test_git::test_full_clean_cycle	test_git.rs:169	later:buckconfig	[external_cells] libfoo = git has no RULES.toml translation (the test first makes a git repository the cell is fetched from)
+test_git::test_noop_commit_change_causes_rebuild	test_git.rs:191	later:buckconfig	[external_cells] libfoo = git has no RULES.toml translation (the test first makes a git repository the cell is fetched from)
+test_git::test_no_refetch_on_restart	test_git.rs:223	daemon-only	it kills the daemon and checks the next one does not fetch the cell again
+test_in_subdir::test_in_subdir	test_in_subdir.rs:16	later:buckconfig	the bundled cell test_bundled_cell has a .buckconfig of its own, which has no RULES.toml translation
+test_prelude::test_build	test_prelude.rs:14	later:build	the engine has no `build` over a tree

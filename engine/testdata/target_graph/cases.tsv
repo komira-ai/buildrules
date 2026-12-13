@@ -1,0 +1,9 @@
+# The cases of Buck2's tests/core/target_graph (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion,
+# written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those of
+# ../interpreter/cases.tsv; the data directories are under ../buck2/target_graph/.
+# id	dir	argv	setup	exit	stream	match	text	source
+test_within_view::test_within_view	test_within_view_data	targets //a/... --json-lines	-	0	stdout	labels	prelude//a:a	test_within_view.rs:16
+test_within_view::test_within_view_outside_view	test_within_view_data	targets //b/...	-	nonzero	stderr	contains	Target's `within_view` attribute does not allow dependency `prelude//a:a`	test_within_view.rs:25
+test_within_view::test_within_view_default_outofview	test_within_view_data	targets //default/... --json-lines	-	0	stdout	labels	prelude//default:a	test_within_view.rs:33
+test_within_view::test_within_view_default_outofview_withnone	test_within_view_data	targets //default_withnone/none/... --json-lines	-	0	stdout	labels	prelude//default_withnone/none:target	test_within_view.rs:42
+test_within_view::test_within_view_default_outofview_withdefault	test_within_view_data	targets //default_withvalue/value/... --json-lines	-	0	stdout	labels	prelude//default_withvalue/value:target	test_within_view.rs:66

@@ -1,0 +1,4 @@
+# The cases of Buck2's tests/core/external_cells (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/external_cells/.
+# id	dir	argv	setup	exit	stream	match	text	source

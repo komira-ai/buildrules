@@ -1,5 +1,5 @@
-//! Buck2's command as the engine's: `targets` with `--json` once, every other argument as written, every other verb refused; and the real
-//! engine run over a tree.
+//! Buck2's command as the engine's: `targets` with `--json` once (`--json-lines` dropped), every other argument as written, every other
+//! verb refused; and the real engine run over a tree.
 
 const std = @import("std");
 const t = std.testing;
@@ -8,11 +8,11 @@ const engine = runner.engine;
 const tree = runner.tree;
 const kit = @import("kit_test.zig");
 
-test "targets is the engine's targets --json, each other argument kept in its place, a second --json dropped" {
+test "targets is the engine's targets --json, each other argument kept in its place, a second --json and --json-lines dropped" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const got = try engine.translate(a, &.{ "targets", "root//:", "--json", "--output-attribute", "name" });
+    const got = try engine.translate(a, &.{ "targets", "root//:", "--json", "--output-attribute", "name", "--json-lines" });
     try t.expectEqual(engine.Verb.targets, got.command.verb);
     const want = [_][]const u8{ "--json", "root//:", "--output-attribute", "name" };
     try t.expectEqual(want.len, got.command.args.len);
@@ -30,7 +30,7 @@ test "a verb the engine has no command for over a tree is refused, naming it" {
     }
 }
 
-test "the real engine evaluates the tree's build files and prints the JSON of its targets; an unknown flag is its exit 2" {
+test "the real engine evaluates the tree's build files, prints the JSON of its targets and what print() prints to stderr; an unknown flag is its exit 2" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -42,7 +42,7 @@ test "the real engine evaluates the tree's build files and prints the JSON of it
     var out: std.Io.Writer.Allocating = .init(a);
     var err: std.Io.Writer.Allocating = .init(a);
     const code = e.run(t.allocator, m.tree(), .{ .verb = .targets, .args = &.{ "--json", "root//:" } }, &out.writer, &err.writer);
-    try t.expectEqualStrings("", err.written());
+    try t.expectEqualStrings("print me\n", err.written());
     try t.expectEqual(@as(u8, 0), code);
     try t.expectEqualStrings("[\n\n]\n", out.written());
     var out2: std.Io.Writer.Allocating = .init(a);

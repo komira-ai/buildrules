@@ -1,0 +1,29 @@
+# The tests of Buck2's tests/core/targets_command (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one
+# row each, written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_call_stacks::test_target_call_stacks_json	test_call_stacks.rs:14	later:targets	the engine's targets has no --stack (buck.target_call_stack)
+test_content_based_paths::test_targets_show_outputs_with_content_based_path	test_content_based_paths.rs:14	later:targets	the engine's targets has no --show-output
+test_recursive::test_targets_recursive	test_recursive.rs:14	later:configurations	the bundled nano_prelude, which the .buckconfig makes the prelude, names `ConfigurationInfo` (cfg_rules.bzl:12), which the engine does not have
+test_skip_targets_with_duplicate_names::test_skip_targets_with_duplicate_names_with_flag	test_skip_targets_with_duplicate_names.rs:22	later:targets	the engine's targets has no --skip-targets-with-duplicate-names
+test_target_hashing::test_target_hashing_accepts_backreferencing_relative_paths	test_target_hashing.rs:16	later:targets	the engine's targets has no --show-target-hash, and the test runs it from a subdirectory (bin)
+test_target_metadata::test_metadata	test_target_metadata.rs:14	later:targets	the engine's targets has no --keep-going
+test_targets_imports::test_imports	test_targets_imports.rs:16	later:targets	the engine's targets has no --streaming nor --imports
+test_targets_imports_cross_cell::test_imports_cross_cell	test_targets_imports_cross_cell.rs:18	later:targets	the engine's targets has no --streaming nor --imports
+test_targets_imports_json::test_imports_json	test_targets_imports_json.rs:17	later:targets	the engine's targets has no --streaming nor --imports
+test_targets_imports_toml::test_imports_toml	test_targets_imports_toml.rs:17	later:targets	the engine's targets has no --streaming nor --imports
+test_targets_keep_going::test_keep_going_json	test_targets_keep_going.rs:36	later:targets	the engine's targets has no --keep-going
+test_targets_keep_going::test_keep_going	test_targets_keep_going.rs:53	later:targets	the engine's targets has no --keep-going
+test_targets_keep_going::test_keep_going_streaming_False	test_targets_keep_going.rs:81	later:targets	the engine's targets has no --streaming nor --keep-going
+test_targets_keep_going::test_keep_going_streaming_True	test_targets_keep_going.rs:87	later:targets	the engine's targets has no --streaming nor --keep-going
+test_targets_keep_going::test_keep_going_streaming_chunked_stdout	test_targets_keep_going.rs:92	daemon-only	it compares the output of the daemon before and after a restart that splits it into tiny transport messages
+test_targets_keep_going::test_streaming_keep_going_missing_targets	test_targets_keep_going.rs:120	later:targets	the engine's targets has no --streaming nor --keep-going
+test_targets_keep_going::test_streaming_keep_going_with_single_failure	test_targets_keep_going.rs:156	later:targets	the engine's targets has no --streaming nor --keep-going
+test_targets_keep_going::test_streaming_keep_going_with_single_failing_target_and_one_other_target_in_different_package	test_targets_keep_going.rs:176	later:targets	the engine's targets has no --streaming nor --keep-going
+test_unconfigured_target_hashing::test_hash_function_preserves_128_bit_length_false_fast	test_unconfigured_target_hashing.rs:89	later:targets	the engine has no `targets --show-unconfigured-target-hash`
+test_unconfigured_target_hashing::test_hash_function_preserves_128_bit_length_false_strong	test_unconfigured_target_hashing.rs:94	later:targets	the engine has no `targets --show-unconfigured-target-hash`
+test_unconfigured_target_hashing::test_hash_function_preserves_128_bit_length_true_fast	test_unconfigured_target_hashing.rs:101	later:targets	the engine has no `targets --show-unconfigured-target-hash`
+test_unconfigured_target_hashing::test_hash_function_preserves_128_bit_length_true_strong	test_unconfigured_target_hashing.rs:106	later:targets	the engine has no `targets --show-unconfigured-target-hash`
+test_unconfigured_target_hashing::test_unconfigured_target_hashing	test_unconfigured_target_hashing.rs:113	later:targets	the engine has no `targets --show-unconfigured-target-hash`
+test_unconfigured_target_hashing::test_cfg_modifiers_change_target_hash	test_unconfigured_target_hashing.rs:123	later:targets	the engine has no `targets --show-unconfigured-target-hash`
+test_unconfigured_target_hashing::test_visibility_intersection_change_target_hash	test_unconfigured_target_hashing.rs:155	later:targets	the engine has no `targets --show-unconfigured-target-hash`
+test_unconfigured_target_hashing::test_parent_cfg_modifiers_change_target_hash	test_unconfigured_target_hashing.rs:194	later:targets	the engine has no `targets --show-unconfigured-target-hash`

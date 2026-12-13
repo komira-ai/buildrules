@@ -15,7 +15,8 @@
 //! The word rules read these files, by their strings and code: BUCK, .bzl, .bxl, .toml (comments `#`), .zig (`//`; a run of `\\` lines is one string), .rs, .c, .cc, .h,
 //! .js, .mjs, .ts (`//` and `/* */`; .js, .mjs and .ts also backtick strings). A word inside a string is read, so a docstring or a URL that holds one counts. The file rules
 //! (`sh-file`, `shebang` at the first line) read every file. Not read: markdown and every other type for words, `.github/` (the CI `run:` blocks are bash by nature and
-//! linted by workflow_check.zig), `docs/`, `third_party/`, and `tools/held/` until the held scripts are gone (`exclude_held`).
+//! linted by workflow_check.zig), `docs/`, `engine/testdata/buck2/` (Buck2's own files, copied byte for byte: engine/testdata/README.md), `third_party/`, and
+//! `tools/held/` until the held scripts are gone (`exclude_held`).
 //!
 //! The allow-list (ci/no_shell_allow.tsv): one row per `file<TAB>rule<TAB>max`, no line numbers, so an edit that moves a line conflicts with nothing. A file with a
 //! use that no row allows is red, and so is a count above its row's max. A row whose count has fallen below its max is stale: a warning while the migration runs,
@@ -375,7 +376,7 @@ pub const Entry = struct { path: []const u8, text: []const u8 };
 pub const Options = struct { strict: bool = strict_stale, held_excluded: bool = exclude_held };
 pub const Row = struct { file: []const u8, rule: Rule, max: usize };
 
-const excluded_prefixes = [_][]const u8{ ".github/", "docs/", "third_party/" };
+const excluded_prefixes = [_][]const u8{ ".github/", "docs/", "engine/testdata/buck2/", "third_party/" };
 const held_prefix = "tools/held/";
 
 pub fn excluded(path: []const u8, opt: Options) bool {
@@ -819,7 +820,7 @@ test "VARIANT: a permanent entry whose file no longer needs it is red; so is one
     try expectErr(rep2, "permanent entry tools/install/install_script_test.zig shell-word");
 }
 
-test "GREEN control: the same text under .github, docs and third_party is not read" {
+test "GREEN control: the same text under .github, docs, engine/testdata/buck2 and third_party is not read" {
     var arena = Arena.init(t.allocator);
     defer arena.deinit();
     const bad = "x = busy" ++ "box\ny = [\"s" ++ "h\", \"-c\"]\n";
@@ -834,6 +835,11 @@ test "GREEN control: the same text under .github, docs and third_party is not re
     try t.expectEqual(@as(usize, 0), rep.errors.items.len);
     try t.expectEqual(@as(usize, 0), rep.warnings.items.len);
     try t.expectEqual(@as(usize, 2), rep.scanned);
+    // Buck2's files are not read, and a path that only starts like their directory is.
+    const vendored = try runWith(arena.allocator(), &.{entryOf("engine/testdata/buck2/bundled/cell/defs.bzl", bad)}, "", opt_strict);
+    try t.expectEqual(@as(usize, 0), vendored.errors.items.len);
+    const beside = try runWith(arena.allocator(), &.{entryOf("engine/testdata/buck2x/defs.bzl", bad)}, "", opt_strict);
+    try expectErr(beside, "engine/testdata/buck2x/defs.bzl:1: [" ++ bb_word ++ "]");
 }
 
 test "GREEN control: tools/held is not read while exclude_held holds, and is read when it does not" {

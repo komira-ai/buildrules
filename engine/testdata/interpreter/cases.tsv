@@ -5,10 +5,14 @@
 #   id      FILE::FUNCTION, then #LINE (the assertion's line) when one test gives more than one row
 #   dir     the data directory, under ../buck2/interpreter/
 #   argv    Buck2's command line without `buck2`, words separated by one space (engine.zig translates it)
+#   setup   what the test changes in the data directory before its command: `-`, PATH=TEXT (the file is TEXT) or PATH+=TEXT (TEXT is
+#           appended), with \n, \t and \\ for a newline, a tab and a backslash
 #   exit    the exit status: a number, or `nonzero` (Buck2's `expect_failure()`)
-#   stream  stdout or stderr
-#   match   contains, lacks (`!...contains(...)`), exact (`assert_eq!`) or golden (`golden()`, the text is the golden file's path)
-#   text    the text, with \n, \t and \\ for a newline, a tab and a backslash
+#   stream  stdout or stderr; `-` for the exit match
+#   match   contains, lacks (`!...contains(...)`), exact (`assert_eq!`), golden (`golden()`, the text is the golden file's path), json
+#           (`assert_eq!` of parsed JSON), labels (the targets printed, Buck2's `target_list()` or plain `targets`), exit (the status alone)
+#   text    the text, with \n, \t and \\ for a newline, a tab and a backslash (json: JSON as written); `-` for the exit match
 #   source  the test's file and the assertion's line
-# id	dir	argv	exit	stream	match	text	source
-test_print::test_print#17	test_print_data	targets root//:	0	stdout	lacks	print me	test_print.rs:17
+# id	dir	argv	setup	exit	stream	match	text	source
+test_print::test_print#16	test_print_data	targets root//:	-	0	stderr	contains	print me	test_print.rs:16
+test_print::test_print#17	test_print_data	targets root//:	-	0	stdout	lacks	print me	test_print.rs:17

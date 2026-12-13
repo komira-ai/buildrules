@@ -9,12 +9,14 @@
 //!
 //! Every file is read through a `tree.Tree`: the program (tools/buck2_cases) opens the directories, the tests give trees in memory.
 //!
-//! A case runs over a copy of its data directory in memory (a `tree.MemTree`): the files as they are, each build file named `BUCK`, and
-//! RULES.toml, the translation of the directory's `.buckconfig`. The engine reads nothing else.
+//! A case runs over a copy of its data directory in memory (a `tree.MemTree`): the files as they are, with the case's setup made (a file
+//! written or appended to), each build file named `BUCK`, the files of each bundled cell its `.buckconfig` names (buck2/bundled/NAME/) at
+//! the cell's path, and RULES.toml, the translation of the directory's `.buckconfig`. The engine reads nothing else.
 //!
 //! The report, one line each, in this order: `pass ID (SOURCE)` or `fail ID (SOURCE): WHY` for each case, in the order of cases.tsv;
-//! `excluded ID (SOURCE): REASON` for each exclusion; `excluded as daemon-only: K`; and `cases P/N excluded M`. The run passes when every
-//! case passes: a case the engine cannot run fails, with the reason, and nothing is left out without a row of exclusions.tsv.
+//! `excluded ID (SOURCE): REASON: WHY` for each exclusion; `excluded as REASON: K` for each reason of the closed list with K > 0, in the
+//! list's order; and `cases P/N excluded M`. The run passes when every case passes: a case the engine cannot run fails, with the reason,
+//! and nothing is left out without a row of exclusions.tsv. A group whose every test is excluded has no case, and passes.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -33,9 +35,6 @@ pub const exit_fail: u8 = 1;
 pub const exit_error: u8 = 2;
 
 pub const usage_text = "usage: buck2_cases --vendored DIR --tables DIR --group NAME --out FILE\n";
-
-/// The exclusion reason of a test that needs Buck2's daemon; the report counts them.
-pub const daemon_only = "daemon-only";
 
 /// What the program gives the runner of the machine it runs on.
 pub const Sys = struct {
@@ -168,15 +167,23 @@ fn find(files: []const File, path: []const u8) ?[]const u8 {
     return null;
 }
 
-/// A case with what it runs over: the files of its data directory (paths relative to it) and the golden's bytes (empty unless `golden`).
+/// A case with what it runs over: the files of its data directory (paths relative to it), its setup made, and the golden's bytes (empty
+/// unless `golden`).
 const Prepared = struct { case: tables.Case, files: []const File, golden: []const u8 };
+
+/// The directory of buck2/ that holds Buck2's bundled cells, one directory each.
+const bundled_dir = "bundled/";
 
 /// Runs the group: see the file comment for the report.
 pub fn run(a: Allocator, o: Options, report: *Writer, d: *tables.Diag) RunError!Summary {
     const vendored = try checkPins(a, o.vendored, d);
     const cases = try tables.cases(a, try readTable(a, o.tables, "cases.tsv", d), d);
     const excluded = try tables.exclusions(a, try readTable(a, o.tables, "exclusions.tsv", d), d);
-    if (cases.len == 0) return d.fail("cases.tsv has no case", .{});
+    if (cases.len == 0 and excluded.len == 0) return d.fail("the tables of {s} have no row: every test of the group is a case or an exclusion", .{o.group});
+    var bundled: std.ArrayList(File) = .empty;
+    for (vendored) |f| {
+        if (std.mem.startsWith(u8, f.path, bundled_dir)) try bundled.append(a, .{ .path = f.path[bundled_dir.len..], .bytes = f.bytes });
+    }
     var prepared: std.ArrayList(Prepared) = .empty;
     for (cases) |c| {
         for (excluded) |x| {
@@ -188,6 +195,7 @@ pub fn run(a: Allocator, o: Options, report: *Writer, d: *tables.Diag) RunError!
             if (std.mem.startsWith(u8, f.path, prefix)) try files.append(a, .{ .path = f.path[prefix.len..], .bytes = f.bytes });
         }
         if (files.items.len == 0) return d.fail("cases.tsv:{d}: {s} is no data directory of {s}", .{ c.line, c.dir, o.group });
+        if (c.setup) |s| try made(a, &files, s);
         var golden: []const u8 = "";
         if (c.match == .golden) golden = find(files.items, c.text) orelse return d.fail("cases.tsv:{d}: the golden {s} is not in {s}", .{ c.line, c.text, c.dir });
         try prepared.append(a, .{ .case = c, .files = files.items, .golden = golden });
@@ -195,24 +203,38 @@ pub fn run(a: Allocator, o: Options, report: *Writer, d: *tables.Diag) RunError!
 
     var passed: usize = 0;
     for (prepared.items) |p| {
-        if (try runCase(a, o, p)) |why| {
+        if (try runCase(a, o, p, bundled.items)) |why| {
             try report.print("fail {s} ({s}): {s}\n", .{ p.case.id, p.case.source, why });
         } else {
             passed += 1;
             try report.print("pass {s} ({s})\n", .{ p.case.id, p.case.source });
         }
     }
-    var daemon: usize = 0;
+    var counts: [tables.Reason.all.len]usize = @splat(0);
     for (excluded) |x| {
-        if (std.mem.eql(u8, x.reason, daemon_only)) daemon += 1;
-        try report.print("excluded {s} ({s}): {s}\n", .{ x.id, x.source, x.reason });
+        counts[x.reason.index()] += 1;
+        try report.print("excluded {s} ({s}): {s}: {s}\n", .{ x.id, x.source, x.reason.text(), x.why });
     }
-    try report.print("excluded as {s}: {d}\ncases {d}/{d} excluded {d}\n", .{ daemon_only, daemon, passed, cases.len, excluded.len });
+    for (tables.Reason.all, counts) |r, k| {
+        if (k > 0) try report.print("excluded as {s}: {d}\n", .{ r.text(), k });
+    }
+    try report.print("cases {d}/{d} excluded {d}\n", .{ passed, cases.len, excluded.len });
     return .{ .passed = passed, .cases = cases.len, .excluded = excluded.len };
 }
 
-/// Runs one case over a copy of its data directory: null when it passed, else why not.
-fn runCase(a: Allocator, o: Options, p: Prepared) Allocator.Error!?[]const u8 {
+/// Makes the setup `s` in `files`: its text written to its file, or appended to it, the file added when it is not there.
+fn made(a: Allocator, files: *std.ArrayList(File), s: tables.Setup) Allocator.Error!void {
+    for (files.items) |*f| {
+        if (!std.mem.eql(u8, f.path, s.path)) continue;
+        f.bytes = if (s.append) try std.mem.concat(a, u8, &.{ f.bytes, s.text }) else s.text;
+        return;
+    }
+    try files.append(a, .{ .path = s.path, .bytes = s.text });
+}
+
+/// Runs one case over a copy of its data directory: null when it passed, else why not. `bundled` are the files of Buck2's bundled cells,
+/// their paths `NAME/PATH`.
+fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocator.Error!?[]const u8 {
     const command = switch (try engine.translate(a, p.case.argv)) {
         .command => |cmd| cmd,
         .refused => |why| return why,
@@ -220,14 +242,23 @@ fn runCase(a: Allocator, o: Options, p: Prepared) Allocator.Error!?[]const u8 {
     const config = find(p.files, ".buckconfig") orelse return "the data directory has no .buckconfig";
     var paths: std.ArrayList([]const u8) = .empty;
     for (p.files) |f| try paths.append(a, f.path);
+    var bundled_paths: std.ArrayList([]const u8) = .empty;
+    for (bundled) |f| try bundled_paths.append(a, f.path);
     var d: tables.Diag = .{ .a = a };
-    const translation = buckconfig.translate(a, config, paths.items, &d) catch |e| switch (e) {
+    const translation = buckconfig.translate(a, config, paths.items, bundled_paths.items, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => return d.message,
     };
     var mem = try tree.MemTree.init(a);
     for (p.files) |f| {
         if (try put(a, &mem, try translation.rename(a, f.path), f.bytes)) |why| return why;
+    }
+    for (translation.bundled) |b| {
+        const dir = try std.mem.concat(a, u8, &.{ b.name, "/" });
+        for (bundled) |f| {
+            if (!std.mem.startsWith(u8, f.path, dir)) continue;
+            if (try put(a, &mem, try tree.join(a, b.path, f.path[dir.len..]), f.bytes)) |why| return why;
+        }
     }
     if (try put(a, &mem, "RULES.toml", translation.rules_toml)) |why| return why;
     var out: Writer.Allocating = .init(a);
@@ -240,7 +271,7 @@ fn runCase(a: Allocator, o: Options, p: Prepared) Allocator.Error!?[]const u8 {
 fn put(a: Allocator, mem: *tree.MemTree, path: []const u8, bytes: []const u8) Allocator.Error!?[]const u8 {
     mem.addFile(path, bytes) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.PathTaken => return try std.fmt.allocPrint(a, "{s} is in the data directory already: the copy writes RULES.toml and names each build file BUCK", .{path}),
+        error.PathTaken => return try std.fmt.allocPrint(a, "{s} is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path", .{path}),
     };
     return null;
 }
