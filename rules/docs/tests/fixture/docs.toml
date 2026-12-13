@@ -2,7 +2,7 @@
 # docs.toml at its root. Its skill is the text docs/skill.md, which no section lists. The build binds `fixture-sql` (the runner of the sql
 # blocks of the section Run) and `example-check` (a tool) to targets; this file names them and no label. The sh blocks run with the
 # interpreter the build gives (`interpreters`), not a binding. The API is the service of proto/greeter.proto, and `greeter` the program
-# whose command reference the site carries.
+# whose command reference the site carries and the skill includes (`include`, references/cli.md of its bundle).
 schema = 1
 name = "docs-site-fixture"
 summary = "The fixture of the docs_site macro."
@@ -47,3 +47,4 @@ roots = ["rules/docs/tests/fixture/examples"]
 name = "docs-site-fixture"
 use_when = "Use when a test of the docs rules needs a skill with a reference page and an example file."
 text = "rules/docs/tests/fixture/docs/skill.md"
+include = ["cli"]

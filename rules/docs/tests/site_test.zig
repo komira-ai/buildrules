@@ -53,7 +53,7 @@ const skill = "docs-site-fixture";
 /// The files of the fixture's site, written by hand from rules/docs/tests/fixture/docs.toml: its home page (at `/`, its raw twin
 /// `/index.md`), guide.md at the URL of its path, the example file index.md links to under `examples/`, the reference pages (the
 /// command reference of `greeter` and the API pages of the service Greeter, its two methods and its package), the skill's tarball and its
-/// tree (SKILL.md, the page and the example file its text links to), and the files of every site.
+/// tree (SKILL.md, the page and the example file its text links to, and the command reference it includes), and the files of every site.
 const want_dist = [_][]const u8{
     "404.html",
     "assets/HASH/site.css",
@@ -80,11 +80,12 @@ const want_dist = [_][]const u8{
     "skills/" ++ skill ++ ".tar.gz",
     "skills/" ++ skill ++ "/SKILL.md",
     "skills/" ++ skill ++ "/examples/greet.conf",
+    "skills/" ++ skill ++ "/references/cli.md",
     "skills/" ++ skill ++ "/references/guide.md",
 };
 
 /// The files of the skill's tree, each a path below `skills/<skill>/` of dist and below `<skill>/` of the bundle.
-const skill_tree = [_][]const u8{ "SKILL.md", "examples/greet.conf", "references/guide.md" };
+const skill_tree = [_][]const u8{ "SKILL.md", "examples/greet.conf", "references/cli.md", "references/guide.md" };
 
 /// rules/docs/tests/fixture/examples/greet.conf, the example file index.md links to.
 const greet = "# An example of this fixture: a greeting to the world.\nname = \"world\"\n";
@@ -255,7 +256,13 @@ test "dist_skill_md_equals_bundle: the skill's tree and tarball in dist are the 
     var bundle = try openData(a, "skill");
     defer bundle.close();
     // The bundle is the tree and the tarball, and nothing else.
-    const want_bundle = [_][]const u8{ skill ++ ".tar.gz", skill ++ "/SKILL.md", skill ++ "/examples/greet.conf", skill ++ "/references/guide.md" };
+    const want_bundle = [_][]const u8{
+        skill ++ ".tar.gz",
+        skill ++ "/SKILL.md",
+        skill ++ "/examples/greet.conf",
+        skill ++ "/references/cli.md",
+        skill ++ "/references/guide.md",
+    };
     try expectFiles(&want_bundle, try files(a, bundle));
     for (skill_tree) |f| {
         const want = try bundle.readFileAlloc(a, try std.mem.concat(a, u8, &.{ skill, "/", f }), 1 << 20);

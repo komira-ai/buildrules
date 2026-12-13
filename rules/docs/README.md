@@ -356,7 +356,7 @@ in tools/docs/docblocks (`examples_unit`, `docblocks_driver`).
 
 `tests/fixture` is a repository's documentation written by hand: a `docs.toml`, two pages (one of shown blocks and the install block of
 the skill, one of blocks that run, one of them calling the bound tool `example-check`, and an sql block run by the bound runner
-`fixture-sql`, docblocks' fixture runner), the text of its skill (`docs/skill.md`, linking the guide and the example), an example and its
+`fixture-sql`, docblocks' fixture runner), the text of its skill (`docs/skill.md`, linking the guide and the example; the skill includes the command reference, `include = ["cli"]`), an example and its
 `doc_examples` target, and an API: `proto/greeter.proto`, the descriptor set of it (`:descriptors`, a `proto_descriptors` target whose
 dump is `tests/greeter.zig`, which writes the set in code and whose `--help` is the command reference of the bound tool `greeter`), and
 `api_undocumented.txt`, the allow file, which lists the one method with no comment, `Wave`. `//rules/docs/tests/fixture:docs_check`
