@@ -182,9 +182,9 @@ fn executionPlatformInfo(g: *Graph, n: *const rule.Node) Error!Info {
 /// `ExecutionPlatformRegistrationInfo` of the `execution_platforms` target `n`: its `platforms`, or, with none, itself as the one
 /// execution platform, with no constraint.
 fn executionPlatformsInfo(g: *Graph, n: *const rule.Node) Error!Info {
-    // No `platforms` (the attribute, or its value): the target is its own one execution platform.
+    // No `platforms` (the attribute, or its value): the target is its own one execution platform. `depsOf` has refused a select in it.
     const ds = try depsOf(g, n, "platforms");
-    if (ds.len == 0 and isNone(try attr(g, n, "platforms"))) {
+    if (ds.len == 0 and isNone(n.get("platforms"))) {
         const one = try g.a.alloc(ExecutionPlatform, 1);
         one[0] = .{ .label = n.label, .configuration = try data.Configuration.of(g.a, n.text, &.{}), .local_enabled = true, .remote_enabled = false };
         return .{ .execution_platforms = one };

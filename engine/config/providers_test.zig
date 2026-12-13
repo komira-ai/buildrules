@@ -94,3 +94,34 @@ test "providers: a provider's repr is its name" {
     defer arena.deinit();
     try t.expectEqualStrings("\"PlatformInfo\"", try out(arena.allocator(), "str(PlatformInfo)"));
 }
+
+test "providers: a provider call stops cleanly at each allocation the interpreter refuses" {
+    // The call's struct, its fields and the split of a CommandExecutorConfig's named arguments are made in the interpreter's arena.
+    const files = [_][2][]const u8{.{
+        "pkg/RULES",
+        "stub(name = \"t\", out = str(CommandExecutorConfig(use_limited_hybrid = \"yes\", local_enabled = True, remote_enabled = False)) + str(PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {}, values = {}))))\n",
+    }};
+    try kit.sweepInterpreter(&files, "//pkg:t");
+}
+
+test "providers: CommandExecutorConfig with no argument is refused for its first required one" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const missing = try out(arena.allocator(), "str(CommandExecutorConfig())");
+    try t.expect(std.mem.startsWith(u8, missing, "Error evaluating build file: `root//pkg/RULES`\n"));
+    try t.expect(std.mem.indexOf(u8, missing, "missing argument for local_enabled") != null);
+}
+
+test "providers: a provider's repr written to a stream with less room than its name fails with error.WriteFailed" {
+    var room: [16]u8 = undefined;
+    for (0..room.len) |n| {
+        var w: std.Io.Writer = .fixed(room[0..n]);
+        const got = config.providers.kind.repr(named("PlatformInfo"), &w, 0);
+        if (n < "PlatformInfo".len) {
+            try t.expectError(error.WriteFailed, got);
+        } else {
+            try got;
+            try t.expectEqualStrings("PlatformInfo", w.buffered());
+        }
+    }
+}

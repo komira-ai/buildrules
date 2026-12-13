@@ -175,6 +175,30 @@ pub fn sweep(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator) anyerror!voi
     try sweepRuns(Run{ .ctx = ctx }, Run.run);
 }
 
+/// Evaluates the package of `target` in a repository of `files` once for each allocation of the interpreter, refusing that allocation
+/// and every one after it (engine/rule's `fail_after`, which reaches the allocations inside the interpreter's arenas: `sweep` refuses
+/// the allocations of the allocator it is given, and the interpreter makes most of its own from arenas over it). Each run must be
+/// refused as out of memory, until one with no allocation left to refuse gives the target.
+pub fn sweepInterpreter(files: []const [2][]const u8, target: []const u8) !void {
+    var k: usize = 0;
+    while (true) : (k += 1) {
+        betweenRuns();
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var repo = try Repo.init(a, files, rules_src);
+        var g = try repo.graph(a, a);
+        defer g.deinit();
+        g.o.fail_after = k;
+        _ = g.node(try label(&repo, a, target)) catch |e| {
+            if (e != error.Refused) return e;
+            try t.expect(std.mem.endsWith(u8, g.message, "error: out of memory"));
+            continue;
+        };
+        return;
+    }
+}
+
 /// `sweep`, with `f` also told whether an allocation was refused in its run (`refused`), for a result it checks only when none was.
 fn sweepRuns(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) anyerror!void) !void {
     var plan = std.heap.ArenaAllocator.init(t.allocator);

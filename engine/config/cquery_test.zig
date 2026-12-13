@@ -167,3 +167,28 @@ test "cquery: an attribute JSON cannot write, a dict with a key that is not a st
     try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "exit 1\nout:\n{{\n  \"root//pkg:t (<unspecified>)\": {{\n    \"anything\": err:\n{s}\n", .{@import("select").json.non_string_key}), got);
     try kit.expectCquery(&keyed, &argv, got);
 }
+
+test "cquery: an output stream that cannot take all of the output fails the command with error.WriteFailed, at each byte" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    const argv = [_][]const u8{ "//pkg:a", "-a", "out" };
+    var whole: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), try config.cquery.runIn(a, .{ .gpa = a, .out = &whole.writer, .err = &err.writer, .tree = repo.mem.tree() }, &argv));
+    const text = whole.written();
+    // The JSON, then its newline: a stream that takes every byte but the last fails at the newline, one that takes fewer within the JSON.
+    try t.expect(std.mem.endsWith(u8, text, "}\n"));
+    const buf = try a.alloc(u8, text.len);
+    for (0..text.len + 1) |room| {
+        var out: std.Io.Writer = .fixed(buf[0..room]);
+        const got = config.cquery.runIn(a, .{ .gpa = a, .out = &out, .err = &err.writer, .tree = repo.mem.tree() }, &argv);
+        if (room < text.len) {
+            try t.expectError(error.WriteFailed, got);
+        } else {
+            try t.expectEqual(@as(u8, 0), try got);
+            try t.expectEqualStrings(text, out.buffered());
+        }
+    }
+}

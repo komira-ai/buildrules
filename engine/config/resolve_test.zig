@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
+const config = @import("config.zig");
 const t = std.testing;
 
 /// The JSON of the attribute `attr` of `//pkg:t`, declared `stub(name = "t", <attr> = <expr>)`, configured for `//cfg:<platform>`;
@@ -38,6 +39,8 @@ test "resolve: refinement beats a shorter key, wherever it is in the dict" {
     // A constraint value is a key too, with its one constraint.
     try expectValue("\"arm\"", "out", "select({\"//cfg:arm64\": \"arm\", \"//cfg:is_linux_arm64\": \"both\", \"DEFAULT\": \"\"})", "macos_arm64");
     try expectValue("\"both\"", "out", "select({\"//cfg:arm64\": \"arm\", \"//cfg:is_linux_arm64\": \"both\", \"DEFAULT\": \"\"})", "linux_arm64");
+    // The more specific key first: a later key it refines does not displace it.
+    try expectValue("\"linux-arm64\"", "out", "select({\"//cfg:is_linux_arm64\": \"linux-arm64\", \"//cfg:is_linux\": \"linux\"})", "linux_arm64");
 }
 
 test "resolve: two keys that match, neither more specific, with different values, are refused naming both" {
@@ -289,4 +292,24 @@ test "resolve: a target_compatible_with or compatible_with key comparing a list 
             try kit.cqueryRefusal(a, &files, &.{ "//pkg:t", "--target-platforms=//cfg:linux_arm64" }),
         );
     }
+}
+
+fn configuredGet(_: void, a: std.mem.Allocator) !void {
+    const files = [_][2][]const u8{.{ "pkg/RULES", "stub(name = \"t\", out = select({\"//cfg:is_linux\": \"l\", \"DEFAULT\": \"d\"}))\n" }};
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    const n = try g.node(try kit.label(&repo, a, "//pkg:t"));
+    const cfg = try a.create(config.Configuration);
+    cfg.* = try config.platform.configurationOf(&g, try kit.label(&repo, a, "//cfg:linux_x86_64"));
+    const c = switch (try config.configure(&g, n, cfg)) {
+        .configured => |x| x,
+        .incompatible => return error.TestUnexpectedResult,
+    };
+    try t.expectEqualStrings("l", c.get("out").?.string);
+    try t.expect(c.get("no_such_attribute") == null);
+}
+
+test "resolve: a configured target's attribute is its value for the configuration, and an attribute its rule has not is null" {
+    try kit.sweep({}, configuredGet);
 }

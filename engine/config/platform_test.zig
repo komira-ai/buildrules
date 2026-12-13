@@ -191,3 +191,71 @@ fn execNoPlatform(_: void, a: std.mem.Allocator) !void {
     try expectRefused(config.platform.executionPlatforms(&g));
     try t.expectEqualStrings("Expected `root//cfg:linux` to be a `platform()` target, but it had no `PlatformInfo` provider.", g.message);
 }
+
+test "platform: a detector naming a platform whose target is no label is refused, naming it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rules = kit.rules_src ++ "\n[platforms]\nbad = \"not a label\"\n\n[[platform_detectors]]\npath = \".\"\nplatform = \"bad\"\n";
+    const files = [_][2][]const u8{.{ "pkg/RULES", "stub(name = \"t\")\n" }};
+    try t.expectEqualStrings(
+        "exit 1\nout:\nerr:\nRULES.toml: the platform `bad`: Expected pattern to contain `:`, trailing `/...` or literal `...`.\n",
+        try cfgOf(a, &files, rules, "//pkg:t", null),
+    );
+}
+
+test "platform: a detector's path is a path of the repository: a target of another cell is held by its cell's directory" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rules = kit.rules_src ++
+        \\
+        \\[platforms]
+        \\linux = "root//cfg:linux_x86_64"
+        \\mac = "root//cfg:macos_arm64"
+        \\
+        \\[[platform_detectors]]
+        \\path = "pkg/sub"
+        \\platform = "mac"
+        \\
+        \\[[platform_detectors]]
+        \\path = "other"
+        \\platform = "mac"
+        \\
+        \\[[platform_detectors]]
+        \\path = "."
+        \\platform = "linux"
+        \\
+    ;
+    const files = [_][2][]const u8{ .{ "pkg/RULES", "stub(name = \"t\")\n" }, .{ "other/pkg/RULES", "stub(name = \"t\")\n" } };
+    // `pkg/sub` does not hold the package `pkg`, `other` does not hold `pkg` of the root cell; `other` holds `pkg` of the cell `other`.
+    try t.expect(std.mem.startsWith(u8, try cfgOf(a, &files, rules, "//pkg:t", null), "root//cfg:linux_x86_64#"));
+    try t.expect(std.mem.startsWith(u8, try cfgOf(a, &files, rules, "other//pkg:t", null), "root//cfg:macos_arm64#"));
+}
+
+fn execBadLabel(_: void, a: std.mem.Allocator) !void {
+    const fixed = "execution_platforms = [\"bad\"]\n" ++ kit.rules_src ++ "\n[platforms]\nbad = \"not a label\"\n";
+    var repo = try kit.Repo.init(a, &.{}, fixed);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    try expectRefused(config.platform.executionPlatforms(&g));
+    try t.expectEqualStrings("RULES.toml: the platform `bad`: Expected pattern to contain `:`, trailing `/...` or literal `...`.", g.message);
+}
+
+test "platform: an execution platform whose target is no label is refused, naming it" {
+    try kit.sweep({}, execBadLabel);
+}
+
+fn execListKey(_: void, a: std.mem.Allocator) !void {
+    const fixed = "execution_platforms = [\"linux\"]\n" ++ kit.rules_src ++ "\n[platforms]\nlinux = \"root//cfg:linux_x86_64\"\n";
+    const files = [_][2][]const u8{.{ "pkg/RULES", "config_setting(name = \"fl\", values = {\"flags\": \"-g\"})\n" }};
+    var repo = try kit.Repo.init(a, &files, fixed);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    try expectRefused(config.platform.executionFor(&g, "root//pkg:t", &.{try kit.label(&repo, a, "//pkg:fl")}));
+    try t.expectEqualStrings("config_setting `values`: the config key `flags` is a list, and a value compares one string", g.message);
+}
+
+test "platform: an exec_compatible_with key comparing a list config key is refused" {
+    try kit.sweep({}, execListKey);
+}

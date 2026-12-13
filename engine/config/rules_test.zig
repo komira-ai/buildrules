@@ -162,6 +162,28 @@ test "rules: a target of another rule, a cycle, and a select in a configuration 
         "config_setting(name = \"c\", values = {\"mode\": select({\"DEFAULT\": \"opt\"})})\n",
         "//pkg:c",
     );
+    // A select as the dependency of an alias or of an execution platform, as an execution platform's bool, or as the list of an
+    // execution platform list.
+    try expectInfo(
+        "error: `root//pkg:a`: the attribute `actual` of a configuration target cannot hold a `select()`",
+        "configuration_alias(name = \"a\", actual = select({\"DEFAULT\": \"//cfg:linux\"}))\n",
+        "//pkg:a",
+    );
+    try expectInfo(
+        "error: `root//pkg:e`: the attribute `platform` of a configuration target cannot hold a `select()`",
+        "execution_platform(name = \"e\", platform = select({\"DEFAULT\": \"//cfg:linux_x86_64\"}))\n",
+        "//pkg:e",
+    );
+    try expectInfo(
+        "error: `root//pkg:e`: the attribute `local_enabled` of a configuration target cannot hold a `select()`",
+        "execution_platform(name = \"e\", platform = \"//cfg:linux_x86_64\", local_enabled = select({\"DEFAULT\": False}))\n",
+        "//pkg:e",
+    );
+    try expectInfo(
+        "error: `root//pkg:x`: the attribute `platforms` of a configuration target cannot hold a `select()`",
+        "execution_platforms(name = \"x\", platforms = select({\"DEFAULT\": None}))\n",
+        "//pkg:x",
+    );
 }
 
 /// Configuration rules a repository declares with attributes of other types than Buck2's prelude: each in a file of its own, as a
