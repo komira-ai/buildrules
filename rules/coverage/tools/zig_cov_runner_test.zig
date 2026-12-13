@@ -1,0 +1,60 @@
+//! The pure part of zig_cov_runner.zig: where a block's counter increment ends, in machine code a zig 0.15 Debug build with `-ffuzz` wrote
+//! (x86_64; the bytes are copied from such a build, with the addresses they had there).
+
+const std = @import("std");
+const runner = @import("zig_cov_runner.zig");
+
+/// The error arm of `try f()`: a register reload, then the load, add and store of the counter at its absolute address, then the arm's code.
+const reload_then_absolute = [_]u8{
+    0x48, 0x8b, 0x7d, 0xb0, // mov rdi, [rbp-0x50]
+    0x8a, 0x04, 0x25, 0xe8, 0xe8, 0x15, 0x01, // mov al, [0x115e8e8]
+    0x04, 0x01, // add al, 1
+    0x88, 0x04, 0x25, 0xe8, 0xe8, 0x15, 0x01, // mov [0x115e8e8], al
+    0x66, 0x8b, 0x45, 0xe0, // mov ax, [rbp-0x20]: the arm's own first instruction
+    0x66, 0x89, 0x45, 0xe8,
+};
+
+/// An arm that starts with its counter, named relative to the instruction's end.
+const relative = [_]u8{
+    0x8a, 0x05, 0x0a, 0xfb, 0x06, 0x00, // mov al, [rip+0x6fb0a]
+    0x04, 0x01, // add al, 1
+    0x88, 0x05, 0x02, 0xfb, 0x06, 0x00, // mov [rip+0x6fb02], al
+    0x0f, 0xb7, 0x45, 0xf4, // movzx eax, word [rbp-0xc]
+};
+
+test "after a register reload, the counter's absolute load and store: the address after the store" {
+    try std.testing.expectEqual(@as(?usize, 0x1040a22 + 20), runner.afterCounter(&reload_then_absolute, 0x1040a22, 0x115e8e8));
+}
+
+test "a counter named relative to the end of each instruction: the address after the store" {
+    // 0x10f0024 + 6 + 0x6fb0a and 0x10f0024 + 14 + 0x6fb02 are both 0x115fb34.
+    try std.testing.expectEqual(@as(?usize, 0x10f0024 + 14), runner.afterCounter(&relative, 0x10f0024, 0x115fb34));
+}
+
+test "another block's counter is not this block's: the code names no counter of the block, and the caller keeps the block's address" {
+    try std.testing.expectEqual(@as(?usize, null), runner.afterCounter(&reload_then_absolute, 0x1040a22, 0x115e8e9));
+    try std.testing.expectEqual(@as(?usize, null), runner.afterCounter(&relative, 0x10f0024, 0x115fb35));
+    // The same bytes at another address: the relative names point elsewhere.
+    try std.testing.expectEqual(@as(?usize, null), runner.afterCounter(&relative, 0x10f0025, 0x115fb34));
+}
+
+test "one instruction that increments the byte in place: the address after it" {
+    // inc byte [0x115e8e8]; then a return.
+    const in_place = [_]u8{ 0xfe, 0x04, 0x25, 0xe8, 0xe8, 0x15, 0x01, 0xc3 };
+    try std.testing.expectEqual(@as(?usize, 0x2000 + 7), runner.afterCounter(&in_place, 0x2000, 0x115e8e8));
+}
+
+test "code shorter than a displacement, or cut inside the store: nothing past its end is read" {
+    try std.testing.expectEqual(@as(?usize, null), runner.afterCounter(&.{}, 0x1000, 0x115e8e8));
+    try std.testing.expectEqual(@as(?usize, null), runner.afterCounter(reload_then_absolute[0..3], 0x1040a22, 0x115e8e8));
+    // The load is whole and the store's displacement is not: the load's end, as for an increment in place.
+    try std.testing.expectEqual(@as(?usize, 0x1040a22 + 11), runner.afterCounter(reload_then_absolute[0..19], 0x1040a22, 0x115e8e8));
+    // The store's displacement is the last four bytes.
+    try std.testing.expectEqual(@as(?usize, 0x1040a22 + 20), runner.afterCounter(reload_then_absolute[0..20], 0x1040a22, 0x115e8e8));
+}
+
+test "a relative displacement that points backwards" {
+    // mov al, [rip-0x10] at 0x5000: names 0x5000 + 6 - 0x10; the store mov [rip-0x18] at 0x5008 names 0x5008 + 6 - 0x18, the same byte.
+    const backwards = [_]u8{ 0x8a, 0x05, 0xf0, 0xff, 0xff, 0xff, 0x04, 0x01, 0x88, 0x05, 0xe8, 0xff, 0xff, 0xff, 0xc3 };
+    try std.testing.expectEqual(@as(?usize, 0x5000 + 14), runner.afterCounter(&backwards, 0x5000, 0x5000 + 6 - 0x10));
+}

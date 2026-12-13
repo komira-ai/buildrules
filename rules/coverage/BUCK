@@ -328,6 +328,16 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
+# The pure part of the runner: where a block's counter increment ends, over machine code a coverage build wrote.
+zig_test(
+    name = "zig_cov_runner_unit",
+    exec_compatible_with = LINUX_X86_64,
+    imports = ["tools/zig_cov_runner.zig"],
+    src = "tools/zig_cov_runner_test.zig",
+    busybox = _BB,
+    zig = _ZIG,
+)
+
 zig_test(
     name = "zig_cover_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -347,7 +357,7 @@ zig_exe(
     imports = ["tools/cov_run.zig"],
     deps = ["buildrules//rules/check:install_root"],
     src = "tools/zig_cover.zig",
-    unit_tests = [":zig_cover_unit", _ZIG_VERSION],
+    unit_tests = [":zig_cov_runner_unit", ":zig_cover_unit", _ZIG_VERSION],
     busybox = _BB,
     zig = _ZIG,
 )
@@ -364,6 +374,8 @@ zig_test(
         "ZIG_COVER": ":zig_cover_exe",
     },
     imports = [
+        "tools/fixtures/zig_cover/arms.zig",
+        "tools/fixtures/zig_cover/arms_test.zig",
         "tools/fixtures/zig_cover/fail_test.zig",
         "tools/fixtures/zig_cover/leak_test.zig",
         "tools/fixtures/zig_cover/log_test.zig",

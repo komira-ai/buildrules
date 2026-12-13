@@ -80,8 +80,13 @@ executable holds code of; the summary counts only `expect`.
 
 **Branches.** kcov records none for a Zig executable: its report has no `branch` attribute (a farm run of `cov_summary_test.zig` gave `grep -c 'branch="true"'`
 = 0), the line table has no branch information. The figure comes from the compiler instead: `-ffuzz` has LLVM insert a counter in every basic block (sanitizer
-coverage's inline 8-bit counters) and list the address of each; the runner resolves each address to a source position with the debug information of its own
+coverage's inline 8-bit counters) and list the address of each; the runner resolves each block to a source position with the debug information of its own
 executable and writes `<file> <line> <column> <blocks there that ran> <blocks there>` per position. A branch figure is blocks that ran over blocks there are.
+A block's position is that of the first instruction after the increment of its counter, not that of the block's address: the increment opens the block, ahead
+of the block's first statement, and it (with a register reloaded before it) carries the position of the code compiled just before the block. Read at the
+address, the error arm of `try f()` that no test takes was placed on the `return g()` of the next line, which the tests do run, and an arm that ran looked
+missed. The runner finds the increment by the counter's address in the block's first bytes (`afterCounter`); a block whose bytes do not name it keeps its
+address. An arm with no statement of its own (the empty `else` of an `if`, the path on after a `try`) still has only the position of the code before it.
 What a block is: the entry of a function, each arm of an `if` or `switch`, the join after them, and the error return of every call made with `try` (that arm
 is a block, as the `Err` arm of a Rust `?` is a branch in llvm-cov). Several blocks can share a position (both arms of a condition, or one block per
 instantiation of a generic function); each is counted, so an arm that never ran is not hidden behind the arm that did. Blocks of the `test` blocks themselves

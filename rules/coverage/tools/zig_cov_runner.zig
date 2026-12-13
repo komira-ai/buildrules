@@ -13,6 +13,11 @@
 //! are blocks of the control-flow graph (the entry of every function, both arms of every branch, the join points), the nearest
 //! thing to branch coverage the compiler gives; zig_cover.zig turns the rows into the package's report.
 //!
+//! The position of a block is that of the instruction after its counter's increment (`afterCounter`), not that of the block's address. The compiler
+//! puts the increment at the start of the block, before the block's first statement, and the increment (with any register it reloads first) carries
+//! the source position of the code compiled just before it: for the error arm of `try f()` on one line, the `return g()` of the next line, which
+//! the tests may well run. The first instruction after the increment is the block's own.
+//!
 //! The runner is a root module of its own, so its own functions carry `@disableInstrumentation()`: they must not count.
 //!
 //! It also defines the callbacks instrumented code calls for a comparison, a switch and an indirect call, as functions that do nothing. Zig's
@@ -148,15 +153,42 @@ fn writeBlocks(path: []const u8) !void {
     var rows = std.ArrayList(u8).empty;
     try rows.print(gpa, "# sancov v1 {d}\n", .{counters.len});
     const info = try std.debug.getSelfDebugInfo();
-    for (counters, pcs) |hits, pc| {
-        const located = locate(gpa, info, pc);
+    for (counters, pcs) |*hits, pc| {
+        const code: [*]const u8 = @ptrFromInt(pc);
+        const at = afterCounter(code[0..counter_window], pc, @intFromPtr(hits)) orelse pc;
+        const located = locate(gpa, info, at);
         if (located) |l| {
-            try rows.print(gpa, "{s}\t{d}\t{d}\t{d}\t{s}\n", .{ l.file, l.line, l.column, hits, l.function });
+            try rows.print(gpa, "{s}\t{d}\t{d}\t{d}\t{s}\n", .{ l.file, l.line, l.column, hits.*, l.function });
         } else {
-            try rows.print(gpa, "?\t0\t0\t{d}\t?\n", .{hits});
+            try rows.print(gpa, "?\t0\t0\t{d}\t?\n", .{hits.*});
         }
     }
     try std.fs.cwd().writeFile(.{ .sub_path = path, .data = rows.items });
+}
+
+/// How many bytes from a block's address the increment of its counter is looked for in. The increment follows the reload of the registers the block
+/// starts with, and in a function's entry block the prologue and the stack check; 160 bytes hold them in the code zig 0.15 writes for a Debug build.
+const counter_window = 160;
+
+/// The address just after the instruction of `code` (the machine code at `pc`, x86_64) that writes the counter at address `counter` back: the second
+/// instruction that names it, as a Debug build loads the byte, adds one and stores it; or the only one, for an increment of the byte in place. An
+/// instruction names the counter by its absolute address (a 32-bit displacement) or relative to the instruction's end (a 32-bit displacement that is
+/// the instruction's last field, as in a load or a store). Null when nothing in `code` names it: the caller keeps the block's address.
+pub fn afterCounter(code: []const u8, pc: usize, counter: usize) ?usize {
+    @disableInstrumentation();
+    var found: ?usize = null;
+    var j: usize = 0;
+    while (j + 4 <= code.len) : (j += 1) {
+        const v = std.mem.readInt(u32, code[j..][0..4], .little);
+        const end = pc +% j +% 4;
+        const relative = end +% @as(usize, @bitCast(@as(isize, @as(i32, @bitCast(v)))));
+        if (@as(usize, v) == counter or relative == counter) {
+            if (found != null) return end;
+            found = end;
+            j += 3;
+        }
+    }
+    return found;
 }
 
 const Located = struct { file: []const u8, line: u64, column: u64, function: []const u8 };

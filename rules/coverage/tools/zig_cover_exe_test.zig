@@ -15,6 +15,8 @@ const fail_test = @embedFile("fixtures/zig_cover/fail_test.zig");
 const leak_test = @embedFile("fixtures/zig_cover/leak_test.zig");
 const log_test = @embedFile("fixtures/zig_cover/log_test.zig");
 const wrap_test = @embedFile("fixtures/zig_cover/wrap_test.zig");
+const arms = @embedFile("fixtures/zig_cover/arms.zig");
+const arms_test = @embedFile("fixtures/zig_cover/arms_test.zig");
 const runner = @embedFile("zig_cov_runner.zig");
 
 fn tool(a: std.mem.Allocator, name: []const u8) ![]const u8 {
@@ -41,12 +43,18 @@ const Run = struct { code: u8, stderr: []const u8, lines: ?[]const u8, blocks: ?
 var shared_cache = [2]?[]const u8{ null, null };
 
 /// A fresh directory with the fixtures (`fx/mini.zig`, the test file as `fx/t_test.zig` and the runner), zig_cover run in it over
-/// `fx/t_test.zig` including `fx/mini.zig` and `extra_include`, and what it wrote.
+/// `fx/t_test.zig` including `fx/mini.zig` and `extra`, and what it wrote.
 fn cover(a: std.mem.Allocator, zig: []const u8, test_source: []const u8, extra: []const []const u8) !Run {
+    return coverCode(a, zig, "mini.zig", mini, test_source, extra);
+}
+
+/// `cover` with another code under test: `code_source` written as `fx/<code_name>`, which the test file imports, and the one file included.
+fn coverCode(a: std.mem.Allocator, zig: []const u8, code_name: []const u8, code_source: []const u8, test_source: []const u8, extra: []const []const u8) !Run {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.makePath("fx");
-    try tmp.dir.writeFile(.{ .sub_path = "fx/mini.zig", .data = mini });
+    const code_path = try std.fmt.allocPrint(a, "fx/{s}", .{code_name});
+    try tmp.dir.writeFile(.{ .sub_path = code_path, .data = code_source });
     try tmp.dir.writeFile(.{ .sub_path = "fx/t_test.zig", .data = test_source });
     try tmp.dir.writeFile(.{ .sub_path = "zig_cov_runner.zig", .data = runner });
     const root = try tmp.dir.realpathAlloc(a, ".");
@@ -71,9 +79,9 @@ fn cover(a: std.mem.Allocator, zig: []const u8, test_source: []const u8, extra: 
         "--out-lines",
         "out/lines.xml",
         "--must-contain",
-        "fx/mini.zig",
+        code_path,
         "--include",
-        "fx/mini.zig",
+        code_path,
     });
     try argv.appendSlice(a, extra);
     var env = std.process.EnvMap.init(a);
@@ -131,6 +139,27 @@ fn blockTotals(blocks: []const u8) !struct { hit: usize, total: usize } {
         _ = f.next();
         hit += try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
         total += try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
+    }
+    return .{ .hit = hit, .total = total };
+}
+
+/// The blocks on `line` that ran and the blocks there are, over all its rows.
+fn blocksOn(blocks: []const u8, line: usize) !struct { hit: usize, total: usize } {
+    var hit: usize = 0;
+    var total: usize = 0;
+    var it = std.mem.splitScalar(u8, blocks, '\n');
+    _ = it.next();
+    while (it.next()) |row| {
+        if (row.len == 0) continue;
+        var f = std.mem.splitScalar(u8, row, '\t');
+        _ = f.next();
+        const l = try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
+        _ = f.next();
+        const h = try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
+        const t = try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
+        if (l != line) continue;
+        hit += h;
+        total += t;
     }
     return .{ .hit = hit, .total = total };
 }
@@ -249,4 +278,29 @@ test "a block that ran 256 times, over several tests, is a block that ran (the 8
     // The same five blocks and the same four hit as in the passing run of mini_test.zig: the zero arm is the one that did not run.
     try std.testing.expectEqual(@as(usize, 5), totals.total);
     try std.testing.expectEqual(@as(usize, 4), totals.hit);
+}
+
+test "a block is placed at the statement its arm runs, not at the code compiled before it: an error arm a test runs reads as run, the arms no test runs stay missed" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try coverCode(a, "PINNED_ZIG", "arms.zig", arms, arms_test, &BLOCKS);
+    if (r.code != 0) {
+        std.debug.print("exit {d}; stderr:\n{s}\n", .{ r.code, r.stderr });
+        return error.TestUnexpectedResult;
+    }
+    const blocks = r.blocks orelse return error.TestUnexpectedResult;
+    std.debug.print("blocks of arms.zig:\n{s}", .{blocks});
+    // Two arms do not run: `lookup`'s error for 9, and the error arm of `try lookup(x)` in `resolve`. Every other block ran.
+    const totals = try blockTotals(blocks);
+    try std.testing.expectEqual(@as(usize, 2), totals.total - totals.hit);
+    // The line that returns the error of `check`, which the first test runs, has no block that did not run. Placed at the address of its first
+    // instruction, the error arm of `try` on the line before read as this line's.
+    const returned = try blocksOn(blocks, try lineOf(arms, "return check(p);"));
+    try std.testing.expectEqual(returned.total, returned.hit);
+    // The two arms that do not run are on their own lines.
+    const tried = try blocksOn(blocks, try lineOf(arms, "const p = try lookup(x)"));
+    try std.testing.expectEqual(@as(usize, 1), tried.total - tried.hit);
+    const nine = try blocksOn(blocks, try lineOf(arms, "if (x == 9)"));
+    try std.testing.expectEqual(@as(usize, 1), nine.total - nine.hit);
 }
