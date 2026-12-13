@@ -146,6 +146,11 @@ jobs:
       - name: The evaluator on the ported upstream tests
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_ours
 
+      # The report of the engine on the data directories of Buck2's tests/core/configurations (engine/testdata/README.md), built by the step
+      # above when it builds them and here otherwise: one line per case and per exclusion, and `cases P/N excluded M`, printed into the log.
+      - name: The engine on Buck2's configurations test data
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_configurations
+
       # The report of the engine on the data directories of Buck2's tests/core/interpreter (engine/testdata/README.md), built by the step
       # above when it builds them and here otherwise: one line per case and per exclusion, and `cases P/N excluded M`, printed into the log.
       - name: The engine on Buck2's interpreter test data

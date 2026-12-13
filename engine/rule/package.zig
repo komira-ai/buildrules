@@ -16,7 +16,9 @@
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
 //! - every file: the universe, `attrs` (engine/attrs), `rule` (spec.zig), the natives below and those of package_file.zig, and
-//!   `native`, the namespace of the natives and `fail`;
+//!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
+//!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
+//!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
 //! - the build file: also each symbol the `globals` file of RULES.toml exports, which wins over a name of the same text (as Buck2's root
 //!   implicit import does), and which `implicit_package_symbol` reads.
 //!
@@ -136,6 +138,20 @@ pub const Options = struct {
     /// The allocations of the interpreter to make before each later one is refused as out of memory (the interpreter's
     /// `heap.Budget.fail_after`, as its own tests use it); null: none is. The tests set it to stop an evaluation at each allocation in turn.
     fail_after: ?usize = null,
+    /// What the modules after this one give every file (`Natives`); none by default.
+    natives: Natives = .{},
+};
+
+/// What a host gives the evaluation besides the natives of this module: the globals of the modules after it (engine/select's `select`,
+/// engine/config's providers), which values are providers (`attrs.dep(providers = [...])` names them), and what reads a `select()`
+/// in a target's value and in an attribute's default (engine/select's coercion). With none, a `select()` is refused as a value of the
+/// wrong type and no value is a provider.
+pub const Natives = struct {
+    /// Every file's globals besides the module's own, sorted by name; one with the name of a native of this module replaces it.
+    globals: []const eval.value.Named = &.{},
+    /// The provider `v` is, or null when it is not one.
+    provider: *const fn (v: Value) ?attrs.types.ProviderId = noProvider,
+    selector: ?*const attrs.coerce.Selector = null,
 };
 
 /// Why a package was not evaluated: the error's message, and the error as the interpreter renders it (with the file, line and source
@@ -170,7 +186,8 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         .repo_dir = repo_dir,
         .build_file = try (labels.CellPath{ .cell = o.package.cell, .path = try join(a, o.package.path, file_name) }).text(a),
         .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name },
-        .env = .{ .resolver = o.resolver, .provider = noProvider, .plugin_kind = noPluginKind },
+        .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = noPluginKind, .selector = o.natives.selector },
+        .natives = o.natives,
     };
     var tf: tree.Failure = .{};
     const text = recording.tree().read(a, try join(a, repo_dir, file_name), &tf) catch |e| switch (e) {
@@ -256,6 +273,7 @@ pub const Host = struct {
     build_file: []const u8,
     attrs_package: attrs.Package,
     env: attrs.Env,
+    natives: Natives,
     nodes: std.ArrayList(Node) = .empty,
     /// Every rule `rule()` made in this evaluation.
     made: std.ArrayList(*Rule) = .empty,
@@ -354,7 +372,7 @@ pub const Host = struct {
         try named.append(a, .{ .name = "native", .value = .{ .structure = ns } });
         try named.append(a, .{ .name = "rule", .value = try bound(a, self, &b_rule) });
         try named.appendSlice(a, members.items[1..]);
-        return layer(a, eval.builtins.universe, named.items);
+        return layer(a, try layer(a, eval.builtins.universe, named.items), h.natives.globals);
     }
 };
 
@@ -601,11 +619,12 @@ pub fn call(ev: *Eval, r: *const Rule, args: Args) Error!Value {
     }
 
     var where: attrs.Labels = .{ .resolver = h.resolver, .cell = h.package.cell, .package = &h.attrs_package };
-    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = h.a, .labels = &where };
+    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = h.a, .labels = &where, .selector = h.natives.selector };
     const given = try h.a.alloc(?NodeValue, r.spec.len);
     // The `visibility` and `within_view` of the target, as `coerceOne` reads them.
     var specs: [2]vis.Spec = .{ h.super.visibility, h.super.within_view };
     for (r.spec, slots, given) |e, s, *g| {
+        ctx.configurable = e.configurable;
         g.* = coerceOne(&ctx, h, e, s orelse .none, &specs) catch |err| return attrs.raise(&ctx, err);
     }
     const target = given[0].?.string;

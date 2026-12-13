@@ -149,6 +149,83 @@ test "a case the engine cannot run fails with the reason: another verb, no .buck
     try t.expectEqual(@as(usize, 1), s.runs);
 }
 
+/// The vendored files of the bundled cell: two `.bzl` files that are copied, and a build file, a readme, a nested `.bzl` and another
+/// directory's `.bzl` that are not.
+const bundle_files = [_][2][]const u8{
+    .{ "e2e_util/nano_prelude/prelude.bzl", "# the prelude\n" },
+    .{ "e2e_util/nano_prelude/asserts.bzl", "# asserts\n" },
+    .{ "e2e_util/nano_prelude/BUCK", "" },
+    .{ "e2e_util/nano_prelude/README.md", "" },
+    .{ "e2e_util/nano_prelude/deep/more.bzl", "" },
+    .{ "e2e_util/other/prelude.bzl", "" },
+};
+const nano_config = "[cells]\n  root = .\n  nano_prelude = nano_prelude\n[cell_aliases]\n  prelude = nano_prelude\n[external_cells]\n  nano_prelude = bundled\n";
+const nano_case = "n\td\ttargets root//:\t0\tstdout\tcontains\tx\tn.rs:1\n";
+
+const nano_root_config = "[cells]\n  root = .\n  nano_prelude = .\n[external_cells]\n  nano_prelude = bundled\n";
+
+fn nanoFiles(comptime config: []const u8) [3][2][]const u8 {
+    return .{ .{ "g/d/.buckconfig", config }, .{ "g/d/BUCK", "" }, .{ "g/d/data.txt", "x" } };
+}
+
+const nano_all = nanoFiles(nano_config) ++ bundle_files;
+const nano_root_all = nanoFiles(nano_root_config) ++ bundle_files;
+const nano_missing = nanoFiles(nano_config) ++ [_][2][]const u8{.{ "e2e_util/nano_prelude/README.md", "" }};
+const nano_taken = nano_all ++ [_][2][]const u8{.{ "g/d/nano_prelude/asserts.bzl", "" }};
+
+fn names(a: Allocator, entries: []const tree.Entry) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (entries) |e| try out.print(a, "{s};", .{e.name});
+    return out.items;
+}
+
+test "a case naming the bundled cell is given its vendored .bzl files at the cell's path, and its prelude.bzl is the globals" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try kit.vendored(a, &nano_all);
+    const tb = try kit.tablesTree(a, nano_case, "");
+    var s: kit.Scripted = .{ .a = a, .out = "x", .watch = "nano_prelude" };
+    const r = try kit.runGroup(a, v.tree(), tb.tree(), s.engine_());
+    try t.expectEqualStrings("pass n (n.rs:1)\nexcluded as daemon-only: 0\ncases 1/1 excluded 0\n", r.report);
+    try t.expectStringStartsWith(s.rules_toml, "build_file_name = \"BUCK\"\nglobals = \"nano_prelude/prelude.bzl\"\n");
+    try t.expectEqualStrings("asserts.bzl;prelude.bzl;", try names(a, s.watched));
+    try t.expectEqualStrings("# the prelude\n", s.watched_prelude);
+    // The vendored tree's other files are not the case's.
+    try t.expectEqualStrings(".buckconfig;BUCK;RULES.toml;data.txt;nano_prelude;", try names(a, s.root));
+}
+
+test "a bundled cell at the root puts its files beside the data directory's" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try kit.vendored(a, &nano_root_all);
+    const tb = try kit.tablesTree(a, nano_case, "");
+    var s: kit.Scripted = .{ .a = a, .out = "x" };
+    const r = try kit.runGroup(a, v.tree(), tb.tree(), s.engine_());
+    try t.expectEqual(@as(usize, 1), r.summary.?.passed);
+    try t.expectEqualStrings(".buckconfig;BUCK;RULES.toml;asserts.bzl;data.txt;prelude.bzl;", try names(a, s.root));
+}
+
+test "a case naming the bundled cell fails clearly when the vendored files have none, or the data directory has a file of the cell" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tb = try kit.tablesTree(a, nano_case, "");
+    var s: kit.Scripted = .{ .a = a, .out = "x" };
+    const missing = try kit.vendored(a, &nano_missing);
+    const r = try kit.runGroup(a, missing.tree(), tb.tree(), s.engine_());
+    try t.expectEqualStrings(
+        "fail n (n.rs:1): .buckconfig:7: nano_prelude = bundled, and the vendored files have no e2e_util/nano_prelude/*.bzl to copy there\n" ++
+            "excluded as daemon-only: 0\ncases 0/1 excluded 0\n",
+        r.report,
+    );
+    const taken = try kit.vendored(a, &nano_taken);
+    const r2 = try kit.runGroup(a, taken.tree(), tb.tree(), s.engine_());
+    try t.expectStringStartsWith(r2.report, "fail n (n.rs:1): nano_prelude/asserts.bzl: the bundled cell's file is in the data directory already\n");
+    try t.expectEqual(@as(usize, 0), s.runs);
+}
+
 /// The refusal of a run of `vendored_tree` with `tables_tree` (the scripted engine is never reached).
 fn refusalOf(a: Allocator, vendored_tree: tree.Tree, tables_tree: tree.Tree) ![]const u8 {
     var s: kit.Scripted = .{ .a = a };

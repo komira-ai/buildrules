@@ -61,6 +61,8 @@ pub const Options = struct {
     /// The package: its cell and path.
     cell: []const u8 = "root",
     path: []const u8 = "pkg",
+    /// What the host gives every file (package.zig, `Natives`).
+    natives: rule.package.Natives = .{},
 };
 
 /// A repository in memory: the files `files` (path and bytes), and RULES.toml.
@@ -82,12 +84,12 @@ pub const Repo = struct {
     }
 
     pub fn eval(r: *Repo, gpa: Allocator, cell: []const u8, path: []const u8, failure: *rule.package.Failure) rule.package.EvalError!rule.Package {
-        return r.evalFailing(gpa, cell, path, null, failure);
+        return r.evalFailing(gpa, cell, path, null, .{}, failure);
     }
 
-    /// `eval`, the interpreter refusing each allocation after `fail_after` of them.
-    pub fn evalFailing(r: *Repo, gpa: Allocator, cell: []const u8, path: []const u8, fail_after: ?usize, failure: *rule.package.Failure) rule.package.EvalError!rule.Package {
-        return rule.evalPackage(r.a, .{ .gpa = gpa, .resolver = r.resolver, .rules = r.rules, .repository = r.mem.tree(), .package = .{ .cell = cell, .path = path }, .fail_after = fail_after }, failure);
+    /// `eval`, the interpreter refusing each allocation after `fail_after` of them, the host giving `natives`.
+    pub fn evalFailing(r: *Repo, gpa: Allocator, cell: []const u8, path: []const u8, fail_after: ?usize, natives: rule.package.Natives, failure: *rule.package.Failure) rule.package.EvalError!rule.Package {
+        return rule.evalPackage(r.a, .{ .gpa = gpa, .resolver = r.resolver, .rules = r.rules, .repository = r.mem.tree(), .package = .{ .cell = cell, .path = path }, .fail_after = fail_after, .natives = natives }, failure);
     }
 };
 
@@ -107,7 +109,7 @@ pub fn evaluate(a: Allocator, files: []const [2][]const u8, o: Options) ![]const
 fn evaluateWith(a: Allocator, gpa: Allocator, files: []const [2][]const u8, o: Options, fail_after: ?usize) ![]const u8 {
     var repo = try Repo.init(a, files, o.rules);
     var failure: rule.package.Failure = .{};
-    var p = repo.evalFailing(gpa, o.cell, o.path, fail_after, &failure) catch |e| switch (e) {
+    var p = repo.evalFailing(gpa, o.cell, o.path, fail_after, o.natives, &failure) catch |e| switch (e) {
         error.PackageFailed => return std.fmt.allocPrint(a, "error: {s}", .{failure.message}),
         else => return e,
     };

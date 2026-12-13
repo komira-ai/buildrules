@@ -52,8 +52,8 @@ pub fn tablesTree(a: Allocator, cases: []const u8, exclusions: []const u8) !*tre
     });
 }
 
-/// An engine that answers every command with `code`, `out` and `err`, and keeps how often it ran, the last command and the RULES.toml
-/// and listing of the root of the last tree it was given.
+/// An engine that answers every command with `code`, `out` and `err`, and keeps how often it ran, the last command, the RULES.toml
+/// and listing of the root of the last tree it was given, and the listing of the directory `watch` and the bytes of its `prelude.bzl`.
 pub const Scripted = struct {
     a: Allocator,
     code: u8 = 0,
@@ -63,6 +63,9 @@ pub const Scripted = struct {
     args: []const []const u8 = &.{},
     rules_toml: []const u8 = "",
     root: []const tree.Entry = &.{},
+    watch: []const u8 = "",
+    watched: []const tree.Entry = &.{},
+    watched_prelude: []const u8 = "",
 
     pub fn engine_(s: *Scripted) engine.Engine {
         return .{ .ctx = s, .runFn = run };
@@ -75,6 +78,11 @@ pub const Scripted = struct {
         var tf: tree.Failure = .{};
         s.rules_toml = repo.read(s.a, "RULES.toml", &tf) catch "";
         s.root = repo.list(s.a, "", &tf) catch &.{};
+        if (s.watch.len > 0) {
+            s.watched = repo.list(s.a, s.watch, &tf) catch &.{};
+            const path = std.fs.path.join(s.a, &.{ s.watch, "prelude.bzl" }) catch "";
+            s.watched_prelude = repo.read(s.a, path, &tf) catch "";
+        }
         out.writeAll(s.out) catch {};
         err.writeAll(s.err) catch {};
         return s.code;

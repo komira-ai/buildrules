@@ -1,0 +1,24 @@
+# The cases of Buck2's tests/core/configurations (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion,
+# written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The group is the top-level
+# test_*.rs of that directory; its transition/ subdirectory is a group of its own and is not here.
+#
+# Columns, tab-separated:
+#   id      FILE::FUNCTION, then #LINE (the assertion's line) when one test gives more than one row
+#   dir     the data directory, under ../buck2/configurations/
+#   argv    Buck2's command line without `buck2`, words separated by one space (engine.zig translates it)
+#   exit    the exit status: a number, or `nonzero` (Buck2's `expect_failure()`)
+#   stream  stdout or stderr
+#   match   contains, lacks (`!...contains(...)`), exact (`assert_eq!`) or golden (`golden()`, the text is the golden file's path)
+#   text    the text, with \n, \t and \\ for a newline, a tab and a backslash
+#   source  the test's file and the assertion's line
+#
+# test_select_refine: Buck2 parses the JSON that `cquery -a=labels` prints and asserts it has one target (line 27) whose `labels` are
+# exactly ["good-domestic"] (line 28). The engine prints serde_json's pretty form, so line 27 is the output holding no second entry
+# (`},` then a new key), and line 28 is the `labels` list holding that one string and nothing else.
+#
+# test_oneof_concat: Buck2 asserts that stdout starts with `root//:foo ` (line 16). The table has no starts-with, so the row asks for
+# `root//:foo (`, the label and the opening of its configuration in the one line `cquery //:foo` prints for the one target.
+# id	dir	argv	exit	stream	match	text	source
+test_select_concat::test_oneof_concat	test_select_concat_data	cquery //:foo	0	stdout	contains	root//:foo (	test_select_concat.rs:16
+test_select_refine::test_select_refine#27	test_select_refine_data	cquery --target-platforms=//:p-good-domestic -a=labels //:the-test	0	stdout	lacks	},\n  "	test_select_refine.rs:27
+test_select_refine::test_select_refine#28	test_select_refine_data	cquery --target-platforms=//:p-good-domestic -a=labels //:the-test	0	stdout	contains	"labels": [\n      "good-domestic"\n    ]	test_select_refine.rs:28

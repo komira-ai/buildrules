@@ -46,6 +46,18 @@ test "exec_dep and dep differ in the node (flag kept)" {
     );
 }
 
+test "configured_dep is a pair of a dependency and the label of its platform" {
+    try kit.expectRuns(
+        \\cd = attrs.configured_dep(providers = [RunInfo], default = ("//foo:t", "//p:p"))
+        \\assert_eq(repr(cd), 'attrs.tuple(attrs.dep(), attrs.label(), default=("root//foo:t", "root//p:p"))')
+        \\assert_eq(canonical(attrs.configured_dep(), (":t", ":p")), '(dep("root//foo:t"), label("root//foo:p"))')
+        \\assert_eq(repr(attrs.list(attrs.configured_dep(), default = [])), 'attrs.list(attrs.tuple(attrs.dep(), attrs.label()), default=[])')
+    );
+    try kit.expectError(
+        \\coerced(attrs.configured_dep(), ":t")
+    , "Error coercing \":t\": Expected `tuple`, but got `string (repr: \":t\")`");
+}
+
 test "toolchain_dep records the toolchain marker" {
     try kit.expectRuns(
         \\tc = attrs.toolchain_dep(providers = [RunInfo])

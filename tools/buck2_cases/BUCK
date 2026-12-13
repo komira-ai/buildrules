@@ -41,6 +41,17 @@ zig_exe(
     visibility = ["PUBLIC"],
 )
 
+# The configurations group, tests/core/configurations (its top-level test_*.rs; transition/ is a group of its own): every case of
+# engine/testdata/configurations/cases.tsv must pass. The PR check builds it (//ci:all) and prints it
+# (`buck2 build //tools/buck2_cases:run_configurations --out -`): the report ends `cases P/N excluded M`.
+buck2_cases_run(
+    name = "run_configurations",
+    vendored = "//engine/testdata:buck2",
+    tables = "//engine/testdata:configurations",
+    group = "configurations",
+    visibility = ["//ci:"],
+)
+
 # The interpreter group, tests/core/interpreter: every case of engine/testdata/interpreter/cases.tsv must pass. The PR check builds it
 # (//ci:all) and prints it (`buck2 build //tools/buck2_cases:run_interpreter --out -`): the report ends `cases P/N excluded M`.
 buck2_cases_run(

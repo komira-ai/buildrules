@@ -3,18 +3,21 @@
 //!
 //! The translation: `targets ARGS` is the engine's `targets --json ARGS`, the only form of the command that evaluates the build files of
 //! a tree; every other argument is passed as written, and the engine refuses a flag it does not have. Buck2's `targets` without `--json`
-//! prints labels, so a case that reads that list from stdout cannot pass through this translation (its row is in exclusions.tsv). Any
-//! other command of Buck2 (`uquery`, `cquery`, `build`, `audit`, ...) has no command of the engine over a tree yet: it is refused, and the
-//! case fails with that reason.
+//! prints labels, so a case that reads that list from stdout cannot pass through this translation (its row is in exclusions.tsv).
+//! `cquery ARGS` is the engine's `cquery ARGS`, the arguments as written. Any other command of Buck2 (`uquery`, `build`, `audit`, ...) has
+//! no command of the engine over a tree yet: it is refused, and the case fails with that reason.
+//!
+//! Both commands give the build files the globals of engine/config (the configuration rules and providers, `providers.natives`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const tree = @import("tree");
 const rule = @import("rule");
+const config = @import("config");
 
 /// The commands of the engine the harness runs.
-pub const Verb = enum { targets };
+pub const Verb = enum { targets, cquery };
 
 pub const Command = struct {
     verb: Verb,
@@ -30,9 +33,10 @@ pub const Translated = union(enum) {
 
 /// `argv` (Buck2's command line without `buck2`, at least one word) as the engine's command.
 pub fn translate(a: Allocator, argv: []const []const u8) Allocator.Error!Translated {
-    if (!std.mem.eql(u8, argv[0], "targets")) {
+    const verb = std.meta.stringToEnum(Verb, argv[0]) orelse {
         return .{ .refused = try std.fmt.allocPrint(a, "the engine has no `{s}` over a tree", .{argv[0]}) };
-    }
+    };
+    if (verb == .cquery) return .{ .command = .{ .verb = .cquery, .args = argv[1..] } };
     var args: std.ArrayList([]const u8) = .empty;
     try args.ensureTotalCapacityPrecise(a, argv.len);
     args.appendAssumeCapacity("--json");
@@ -54,13 +58,23 @@ pub const Engine = struct {
 
 var no_state: u8 = 0;
 
-/// The engine itself: `targets` is engine/rule's `buildrules targets --json` over the tree.
+/// The engine itself: `targets` is engine/rule's `buildrules targets --json` and `cquery` is engine/config's `cquery`, over the tree.
 pub fn real() Engine {
     return .{ .ctx = &no_state, .runFn = runReal };
 }
 
 fn runReal(_: *anyopaque, gpa: Allocator, repo: tree.Tree, command: Command, out: *Writer, err: *Writer) u8 {
-    return switch (command.verb) {
-        .targets => rule.targets.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
-    };
+    switch (command.verb) {
+        .cquery => return config.cquery.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
+        .targets => {
+            // The globals live as long as the run.
+            var arena = std.heap.ArenaAllocator.init(gpa);
+            defer arena.deinit();
+            const natives = config.providers.natives(arena.allocator()) catch {
+                err.writeAll("out of memory\n") catch {};
+                return 1;
+            };
+            return rule.targets.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo, .natives = natives }, command.args);
+        },
+    }
 }
