@@ -366,6 +366,7 @@ zig_test(
     name = "zig_cover_exe_test",
     exec_compatible_with = LINUX_X86_64,
     env_tools = {
+        "COV_SUMMARY": ":cov_summary",
         "KCOV": ":kcov",
         "NORMALIZE": ":cov_normalize_exe",
         "PINNED_ZIG": _ZIG,
@@ -380,6 +381,10 @@ zig_test(
         "tools/fixtures/zig_cover/log_test.zig",
         "tools/fixtures/zig_cover/mini.zig",
         "tools/fixtures/zig_cover/mini_test.zig",
+        "tools/fixtures/zig_cover/split.zig",
+        "tools/fixtures/zig_cover/split_both_test.zig",
+        "tools/fixtures/zig_cover/split_one_test.zig",
+        "tools/fixtures/zig_cover/split_two_test.zig",
         "tools/fixtures/zig_cover/wrap_test.zig",
         "tools/zig_cov_runner.zig",
     ],

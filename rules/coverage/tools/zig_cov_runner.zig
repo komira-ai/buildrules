@@ -154,7 +154,7 @@ fn writeBlocks(path: []const u8) !void {
     try rows.print(gpa, "# sancov v1 {d}\n", .{counters.len});
     const info = try std.debug.getSelfDebugInfo();
     var segments: Segments = .{};
-    try std.posix.dl_iterate_phdr(&segments, error{}, Segments.add);
+    try std.posix.dl_iterate_phdr(&segments, Segments.Error, Segments.add);
     for (counters, pcs) |*hits, pc| {
         const code: [*]const u8 = @ptrFromInt(pc);
         const at = afterCounter(code[0..windowAt(segments.list[0..segments.len], pc)], pc, @intFromPtr(hits)) orelse pc;
@@ -181,7 +181,11 @@ const Segments = struct {
     list: [16]Segment = undefined,
     len: usize = 0,
 
-    fn add(info: *std.posix.dl_phdr_info, size: usize, self: *Segments) error{}!void {
+    /// `add` never fails. The set is not empty because, with libc linked, `std.posix.dl_iterate_phdr` casts the C callback's result back to it,
+    /// and zig refuses a cast to `error{}`.
+    const Error = error{Unreachable};
+
+    fn add(info: *std.posix.dl_phdr_info, size: usize, self: *Segments) Error!void {
         @disableInstrumentation();
         _ = size;
         for (info.phdr[0..info.phnum]) |ph| {
