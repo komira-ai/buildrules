@@ -11,13 +11,14 @@
 //! | `ExecutionPlatformInfo` | `label`, `configuration`, `executor_config` |
 //! | `ExecutionPlatformRegistrationInfo` | `platforms`, `fallback=None`, `exec_marker_constraint=None` |
 //! | `DefaultInfo` | `default_output`, `default_outputs`, `other_outputs`, `sub_targets`, each optional |
-//! | `CommandExecutorConfig` | `local_enabled`, `remote_enabled`, and Buck2's optional parameters |
+//! | `CommandExecutorConfig` | `local_enabled`, `remote_enabled`, and any other named argument, kept as given |
 //!
 //! and `cmd_args`, which only a rule's implementation calls: the resolver finds the name, and a call is refused, as the engine runs no
 //! analysis.
 //!
 //! A provider is a value of type `Provider` whose `repr` is its name; `attrs.dep(providers = [ConfigurationInfo])` names it
-//! (`provider`). Calling one binds its parameters as Buck2 does (a missing, extra or repeated one refused with the evaluator's words) and
+//! (`provider`). Calling one binds its parameters as Buck2 does (a missing, extra or repeated one refused with the evaluator's words;
+//! `CommandExecutorConfig` keeps an extra named argument as a field instead, see `command_executor_config`) and
 //! gives a struct of its fields, each argument as it was given and, for one not given, `None` (Buck2's other defaults are not kept)
 //! or, for `root_values`, an empty dict: the engine runs no rule's implementation yet, so nothing reads them, and the fields are not
 //! checked for their types. A configuration target's providers are computed by the engine itself
@@ -40,6 +41,8 @@ const Param = eval.args.Param;
 pub const Provider = struct {
     name: []const u8,
     params: []const Field,
+    /// A named argument that is none of `params` is kept as a field, as given, rather than refused (`CommandExecutorConfig`).
+    others: bool = false,
 
     pub const Field = struct {
         name: []const u8,
@@ -64,7 +67,7 @@ const none: ?Value = .none;
 
 /// Each provider, then `CommandExecutorConfig`; sorted by name.
 pub const all = [_]Provider{
-    .{ .name = "CommandExecutorConfig", .params = &command_executor_config },
+    .{ .name = "CommandExecutorConfig", .params = &command_executor_config, .others = true },
     .{ .name = "ConfigurationInfo", .params = &.{ .{ .name = "constraints" }, .{ .name = "values" }, .{ .name = "root_values", .empty_dict = true } } },
     .{ .name = "ConstraintSettingInfo", .params = &.{ .{ .name = "label" }, .{ .name = "default", .default = none } } },
     .{ .name = "ConstraintValueInfo", .params = &.{ .{ .name = "setting" }, .{ .name = "label" } } },
@@ -74,34 +77,12 @@ pub const all = [_]Provider{
     .{ .name = "PlatformInfo", .params = &.{ .{ .name = "label" }, .{ .name = "configuration" } } },
 };
 
-/// `CommandExecutorConfig`'s parameters: `local_enabled` and `remote_enabled` required, the others optional.
+/// `CommandExecutorConfig`'s two required parameters. Buck2's optional parameters are not listed: many are settings of the remote build
+/// protocol, whose words engine/ spells nowhere outside its farm directories (//ci:engine_names_check). The call keeps every other named
+/// argument as given (`others`); the engine reads none of them.
 const command_executor_config = [_]Provider.Field{
     .{ .name = "local_enabled" },
     .{ .name = "remote_enabled" },
-    .{ .name = "remote_cache_enabled", .default = none },
-    .{ .name = "remote_dep_file_cache_enabled", .default = none },
-    .{ .name = "remote_execution_properties", .default = none },
-    .{ .name = "remote_execution_action_key", .default = none },
-    .{ .name = "remote_execution_max_input_files_mebibytes", .default = none },
-    .{ .name = "remote_execution_queue_time_threshold_s", .default = none },
-    .{ .name = "remote_execution_use_case", .default = none },
-    .{ .name = "use_limited_hybrid", .default = none },
-    .{ .name = "allow_limited_hybrid_fallbacks", .default = none },
-    .{ .name = "allow_hybrid_fallbacks_on_failure", .default = none },
-    .{ .name = "use_windows_path_separators", .default = none },
-    .{ .name = "use_persistent_workers", .default = none },
-    .{ .name = "use_bazel_protocol_remote_persistent_workers", .default = none },
-    .{ .name = "allow_cache_uploads", .default = none },
-    .{ .name = "max_cache_upload_mebibytes", .default = none },
-    .{ .name = "experimental_low_pass_filter", .default = none },
-    .{ .name = "remote_output_paths", .default = none },
-    .{ .name = "network_access", .default = none },
-    .{ .name = "remote_execution_resource_units", .default = none },
-    .{ .name = "remote_execution_dependencies", .default = none },
-    .{ .name = "remote_execution_gang_workers", .default = none },
-    .{ .name = "remote_execution_dynamic_image", .default = none },
-    .{ .name = "meta_internal_extra_params", .default = none },
-    .{ .name = "priority", .default = none },
 };
 
 /// The type of a provider as a value: `type(PlatformInfo)` is `Provider`; it is called as its constructor.
@@ -114,24 +95,64 @@ fn writeProvider(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void 
 }
 
 /// The most parameters a provider has.
-const max_params = command_executor_config.len;
+const max_params = blk: {
+    var n: usize = 0;
+    for (all) |p| n = @max(n, p.params.len);
+    break :blk n;
+};
 
 fn callProvider(ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value {
     const p: *const Provider = @ptrCast(@alignCast(ptr));
     var params: [max_params]Param = undefined;
     for (p.params, params[0..p.params.len]) |f, *q| q.* = .{ .name = f.name, .required = f.default == null and !f.empty_dict, .named_only = true };
+    // The named arguments the parameters bind, and those a provider keeping `others` keeps as given (the evaluator has refused a name
+    // given twice already).
+    var bound = args;
+    var others: []const eval.value.Named = &.{};
+    if (p.others) {
+        var kept: usize = 0;
+        for (args.named) |n| kept += @intFromBool(!isParam(p, n.name));
+        const split = try ev.arena.alloc(eval.value.Named, args.named.len);
+        var i: usize = 0;
+        var j: usize = args.named.len - kept;
+        for (args.named) |n| {
+            if (isParam(p, n.name)) {
+                split[i] = n;
+                i += 1;
+            } else {
+                split[j] = n;
+                j += 1;
+            }
+        }
+        bound.named = split[0 .. args.named.len - kept];
+        others = split[args.named.len - kept ..];
+    }
     var out: [max_params]?Value = undefined;
-    try eval.args.bind(ev, p.name, args, params[0..p.params.len], out[0..p.params.len]);
-    // The struct, its fields and the empty dict a field may default to, made in one allocation.
-    const Made = struct { s: eval.value.Struct, names: [max_params][]const u8, values: [max_params]Value, dict: eval.value.Dict };
+    try eval.args.bind(ev, p.name, bound, params[0..p.params.len], out[0..p.params.len]);
+    // The struct and the empty dict a field may default to, then its fields: the parameters in their order, then the others as given.
+    const Made = struct { s: eval.value.Struct, dict: eval.value.Dict };
     const m = try ev.arena.create(Made);
     m.dict = .{};
-    for (p.params, out[0..p.params.len], m.names[0..p.params.len], m.values[0..p.params.len]) |f, given, *n, *v| {
+    const names = try ev.arena.alloc([]const u8, p.params.len + others.len);
+    const values = try ev.arena.alloc(Value, p.params.len + others.len);
+    for (p.params, out[0..p.params.len], names[0..p.params.len], values[0..p.params.len]) |f, given, *n, *v| {
         n.* = f.name;
         v.* = given orelse if (f.empty_dict) .{ .dict = &m.dict } else f.default.?;
     }
-    m.s = .{ .names = m.names[0..p.params.len], .values = m.values[0..p.params.len] };
+    for (others, names[p.params.len..], values[p.params.len..]) |o, *n, *v| {
+        n.* = o.name;
+        v.* = o.value;
+    }
+    m.s = .{ .names = names, .values = values };
     return .{ .structure = &m.s };
+}
+
+/// Whether `name` is one of the parameters of `p`.
+fn isParam(p: *const Provider, name: []const u8) bool {
+    for (p.params) |f| {
+        if (std.mem.eql(u8, f.name, name)) return true;
+    }
+    return false;
 }
 
 /// The provider `v` is (the id `attrs.dep(providers = [...])` keeps), or null: a provider of this file, not `CommandExecutorConfig`.
@@ -167,5 +188,4 @@ fn byName(_: void, x: eval.value.Named, y: eval.value.Named) bool {
 
 comptime {
     for (all[0 .. all.len - 1], all[1..]) |x, y| std.debug.assert(std.mem.lessThan(u8, x.name, y.name));
-    for (all) |p| std.debug.assert(p.params.len <= max_params);
 }

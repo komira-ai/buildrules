@@ -47,25 +47,25 @@ pub const group_files = [_][2][]const u8{
 /// The tables of a group: `cases` and `exclusions` are the rows after a header comment.
 pub fn tablesTree(a: Allocator, cases: []const u8, exclusions: []const u8) !*tree.MemTree {
     return memTree(a, &.{
-        .{ "cases.tsv", try std.mem.concat(a, u8, &.{ "# id\tdir\targv\texit\tstream\tmatch\ttext\tsource\n", cases }) },
-        .{ "exclusions.tsv", try std.mem.concat(a, u8, &.{ "# id\tsource\treason\n", exclusions }) },
+        .{ "cases.tsv", try std.mem.concat(a, u8, &.{ "# id\tdir\targv\tsetup\texit\tstream\tmatch\ttext\tsource\n", cases }) },
+        .{ "exclusions.tsv", try std.mem.concat(a, u8, &.{ "# id\tsource\treason\twhy\n", exclusions }) },
     });
 }
 
-/// An engine that answers every command with `code`, `out` and `err`, and keeps how often it ran, the last command, the RULES.toml
-/// and listing of the root of the last tree it was given, and the listing of the directory `watch` and the bytes of its `prelude.bzl`.
+/// An engine that answers every command with `code`, `out` and `err`, and keeps how often it ran, the last command, the RULES.toml and
+/// listing of the root of the last tree it was given, and the bytes of the file `probe` of that tree (or why it could not be read).
 pub const Scripted = struct {
     a: Allocator,
     code: u8 = 0,
     out: []const u8 = "",
     err: []const u8 = "",
+    probe: []const u8 = "RULES.toml",
     runs: usize = 0,
     args: []const []const u8 = &.{},
     rules_toml: []const u8 = "",
     root: []const tree.Entry = &.{},
-    watch: []const u8 = "",
-    watched: []const tree.Entry = &.{},
-    watched_prelude: []const u8 = "",
+    probed: []const u8 = "",
+    probed_failure: []const u8 = "",
 
     pub fn engine_(s: *Scripted) engine.Engine {
         return .{ .ctx = s, .runFn = run };
@@ -78,11 +78,10 @@ pub const Scripted = struct {
         var tf: tree.Failure = .{};
         s.rules_toml = repo.read(s.a, "RULES.toml", &tf) catch "";
         s.root = repo.list(s.a, "", &tf) catch &.{};
-        if (s.watch.len > 0) {
-            s.watched = repo.list(s.a, s.watch, &tf) catch &.{};
-            const path = std.fs.path.join(s.a, &.{ s.watch, "prelude.bzl" }) catch "";
-            s.watched_prelude = repo.read(s.a, path, &tf) catch "";
-        }
+        s.probed = repo.read(s.a, s.probe, &tf) catch blk: {
+            s.probed_failure = tf.message;
+            break :blk "";
+        };
         out.writeAll(s.out) catch {};
         err.writeAll(s.err) catch {};
         return s.code;

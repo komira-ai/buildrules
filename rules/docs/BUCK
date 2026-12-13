@@ -6,7 +6,7 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 load("@buildrules//rules/rust:refusal.bzl", "accepts", "refuses")
-load(":checks.bzl", "check_bindings", "check_dump", "check_interpreters", "check_page_actions", "check_page_targets", "check_program")
+load(":checks.bzl", "check_bindings", "check_cli", "check_dump", "check_interpreters", "check_page_actions", "check_page_targets", "check_program")
 load(":defs.bzl", "docs_page_target", "proto_descriptors")
 
 # Zig 0.15 code (std.Io, ArrayList.empty): built with the pinned zig_next, behind the check that the pin is that release.
@@ -151,6 +151,20 @@ accepts("pages_of_distinct_targets_are_accepted", check_page_targets, ["docs_sit
 
 refuses("pages_of_one_target_are_refused", check_page_targets, ["docs_site docs", {p: docs_page_target("docs", p) for p in ["docs/a-b.md", "docs/a_b.md"]}], [
     "docs_site docs: the pages docs/a-b.md and docs/a_b.md are both the target docs_blocks_docs_a_b; rename one",
+])
+
+# The refusals of a call's `cli` when its BUCK file is loaded (checks.bzl, `check_cli`): the command reference runs the program of a tool, so
+# `cli` names one of `tools`, and `cli_commands` come with a `cli`.
+accepts("cli_of_a_tool_is_accepted", check_cli, ["docs_site docs", "demo-cli", ["", "remote add"], ["demo-cli", "example-check"]])
+
+accepts("no_cli_and_no_commands_are_accepted", check_cli, ["docs_site docs", None, [], ["demo-cli"]])
+
+refuses("cli_that_is_no_tool_is_refused", check_cli, ["docs_site docs", "demo-cli", [], ["example-check"]], [
+    "docs_site docs: `cli` is `demo-cli`, which is not one of `tools` (example-check); the command reference runs the program of a tool",
+])
+
+refuses("cli_commands_without_cli_are_refused", check_cli, ["docs_site docs", None, ["remote add"], ["demo-cli"]], [
+    "docs_site docs: `cli_commands` is given without `cli`; name the tool whose command reference they are",
 ])
 
 # one_page_change_reruns_one_action, the check //ci:completeness.bxl:check holds the action graph of the docs_site fixture to

@@ -52,6 +52,27 @@ test "providers: a missing required parameter and a positional argument are refu
     try t.expect(std.mem.startsWith(u8, positional, "Error evaluating build file: `root//pkg/RULES`\n"));
 }
 
+test "providers: CommandExecutorConfig keeps a named argument it has no parameter for, still requires its two, and another provider refuses one" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The others are kept as given, in any position among the named arguments, beside the two parameters.
+    const call = "CommandExecutorConfig(use_limited_hybrid = \"yes\", local_enabled = True, priority = \"high\", remote_enabled = False)";
+    try t.expectEqualStrings("\"yes\"", try out(a, call ++ ".use_limited_hybrid"));
+    try t.expectEqualStrings("\"high\"", try out(a, call ++ ".priority"));
+    try t.expectEqualStrings("\"False\"", try out(a, "str(" ++ call ++ ".remote_enabled)"));
+    // With no other, the struct has the two.
+    try t.expectEqualStrings("\"False\"", try out(a, "str(CommandExecutorConfig(remote_enabled = False, local_enabled = True).remote_enabled)"));
+    // A kept argument does not stand in for a required one.
+    const missing = try out(a, "CommandExecutorConfig(local_enabled = True, remote = False).remote");
+    try t.expect(std.mem.startsWith(u8, missing, "Error evaluating build file: `root//pkg/RULES`\n"));
+    try t.expect(std.mem.indexOf(u8, missing, "missing argument for remote_enabled") != null);
+    // Every other provider refuses a named argument it has no parameter for.
+    const extra = try out(a, "ConstraintSettingInfo(label = \"s\", local_enabled = True).label");
+    try t.expect(std.mem.startsWith(u8, extra, "Error evaluating build file: `root//pkg/RULES`\n"));
+    try t.expect(std.mem.indexOf(u8, extra, "ConstraintSettingInfo: unexpected keyword argument \"local_enabled\"") != null);
+}
+
 test "providers: an attrs.dep names them; CommandExecutorConfig is no provider of a dependency" {
     try t.expectEqualStrings("PlatformInfo", config.providers.provider(named("PlatformInfo").toValue()).?.name);
     try t.expectEqual(@as(?@import("attrs").types.ProviderId, null), config.providers.provider(named("CommandExecutorConfig").toValue()));

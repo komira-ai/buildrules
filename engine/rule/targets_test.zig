@@ -70,7 +70,36 @@ test "targets: a recursive pattern prints the packages at and below it in its ce
     try expectTargets(&.{ "--json", "//pkg/..." }, &.{ simple("root", "pkg", "a"), simple("root", "pkg", "b"), simple("root", "pkg/sub", "s") });
     try expectTargets(&.{ "--json", "other//...", "//pkg/sub:" }, &.{ simple("other", "", "o"), simple("root", "pkg/sub", "s") });
     try expectTargets(&.{ "--json", "@o//...", "//:top", "//pkg/sub/..." }, &.{ simple("other", "", "o"), simple("root", "", "top"), simple("root", "pkg/sub", "s") });
-    try expectTargets(&.{ "--json", "//pkg/none/..." }, &.{});
+    // A directory RULES.toml ignores is a directory: its pattern names no package, and nothing below it is evaluated.
+    try expectTargets(&.{ "--json", "//ignored/..." }, &.{});
+}
+
+test "targets: a recursive pattern whose directory does not exist, or is a file, is refused with Buck2's text" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const missing = try runOver(a, &repo_files, &.{ "--json", "//pkg/sub/...", "//pkg/none/..." }, null);
+    try t.expectEqual(targets.exit_fail, missing.code);
+    try t.expectEqualStrings("buildrules: targets: Error parsing target pattern `//pkg/none/...`: Directory `root//pkg/none` does not exist\n", missing.err);
+    try t.expectEqualStrings("", missing.out);
+    const file = try runOver(a, &repo_files, &.{ "--json", "//pkg/file.txt/..." }, null);
+    try t.expectEqual(targets.exit_fail, file.code);
+    try t.expectEqualStrings("buildrules: targets: Error parsing target pattern `//pkg/file.txt/...`: Path `root//pkg/file.txt` is `file`, not a directory\n", file.err);
+}
+
+test "targets: what print() prints while the packages are evaluated goes to the error stream, the targets to the output" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const files = [_][2][]const u8{
+        .{ "RULES.toml", kit.rules_src },
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "PACKAGE", "print(\"from the package file\")\n" },
+        .{ "RULES", "load(\"//rules:defs.bzl\", \"simple\")\nprint(\"print me\", 1)\nsimple(name = \"top\")\n" },
+    };
+    const r = try runOver(arena.allocator(), &files, &.{ "--json", "//:" }, null);
+    try t.expectEqual(targets.exit_ok, r.code);
+    try t.expectEqualStrings("from the package file\nprint me 1\n", r.err);
+    try t.expectEqualStrings(comptime "[\n" ++ simple("root", "", "top") ++ "\n]\n", r.out);
 }
 
 test "targets: a target the package does not have is refused with Buck2's text" {
