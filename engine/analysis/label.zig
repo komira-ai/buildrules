@@ -79,7 +79,7 @@ fn labelOf(ptr: *const anyopaque) *const Label {
 }
 
 fn writeLabel(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    try w.writeAll(labelOf(ptr).text);
+    return w.writeAll(labelOf(ptr).text);
 }
 
 fn labelKey(ptr: *const anyopaque) []const u8 {
@@ -149,7 +149,7 @@ fn cellPathOf(ptr: *const anyopaque) *const CellPath {
 }
 
 fn writeCellPath(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    try w.writeAll(cellPathOf(ptr).text);
+    return w.writeAll(cellPathOf(ptr).text);
 }
 
 fn cellPathKey(ptr: *const anyopaque) []const u8 {

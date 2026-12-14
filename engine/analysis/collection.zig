@@ -213,7 +213,7 @@ fn dependencyOf(ptr: *const anyopaque) *const Dependency {
 }
 
 fn writeDependency(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    try w.print("<dependency {s}>", .{dependencyOf(ptr).label.text});
+    return w.print("<dependency {s}>", .{dependencyOf(ptr).label.text});
 }
 
 fn dependencyKey(ptr: *const anyopaque) []const u8 {

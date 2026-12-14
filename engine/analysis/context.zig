@@ -89,7 +89,7 @@ const Job = struct {
 };
 
 fn writeJob(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    try w.writeAll("<analysis>");
+    return w.writeAll("<analysis>");
 }
 
 const job_kind: eval.value.HostKind = .{ .name = "Analysis", .repr = writeJob, .call = callJob };
@@ -124,7 +124,7 @@ fn contextOf(ptr: *const anyopaque) *const Context {
 
 /// `<ctx label="root//pkg:t (cfg)" attrs=... actions=...>`, as Buck2 writes it.
 fn writeContext(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    try w.print("<ctx label=\"{s}\" attrs=... actions=...>", .{label.Label.fromValue(contextOf(ptr).label).?.text});
+    return w.print("<ctx label=\"{s}\" attrs=... actions=...>", .{label.Label.fromValue(contextOf(ptr).label).?.text});
 }
 
 fn contextAttr(_: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
@@ -141,14 +141,14 @@ fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
 }
 
 fn writeActions(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    try w.writeAll("<ctx.actions>");
+    return w.writeAll("<ctx.actions>");
 }
 
 const actions_kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = writeActions };
 const no_actions: u8 = 0;
 
 fn writePlugins(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    try w.writeAll("<ctx.plugins>");
+    return w.writeAll("<ctx.plugins>");
 }
 
 const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writePlugins, .index = pluginsIndex, .contains = pluginsContains };

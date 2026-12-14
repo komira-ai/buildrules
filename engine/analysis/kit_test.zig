@@ -93,6 +93,8 @@ pub const Fixture = struct {
     done: std.ArrayList(Done) = .empty,
     /// The implementations run, one count for each analysis.
     runs: usize = 0,
+    /// Each label the table was asked for, in order (kept in `a`, so a lookup can run out of memory as the store's can).
+    asked: std.ArrayList(labels.ConfiguredLabel) = .empty,
     failure: analysis.Failure = .{},
 
     const Done = struct { node: *const config.configured.Node, collection: *const analysis.Collection };
@@ -146,6 +148,7 @@ pub const Fixture = struct {
 
     fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const analysis.Collection {
         const f: *Fixture = @ptrCast(@alignCast(ctx));
+        try f.asked.append(f.a, l);
         for (f.done.items) |d| {
             if (sameConfigured(d.node.label, l)) return d.collection;
         }
@@ -184,6 +187,24 @@ pub const Fixture = struct {
         return std.mem.replaceOwned(u8, f.a, l, try f.exec.text(f.a), "{E}");
     }
 };
+
+/// Expects `v` written to a writer of every length short of its text to fail with `error.WriteFailed`, and to a writer of its
+/// text's length to give the text: each write of each writer in it fails once.
+pub fn expectWritten(v: eval.value.Value) !void {
+    var full: std.Io.Writer.Allocating = .init(t.allocator);
+    defer full.deinit();
+    try eval.value.writeRepr(&full.writer, v, 0);
+    const text = full.written();
+    const buf = try t.allocator.alloc(u8, text.len);
+    defer t.allocator.free(buf);
+    for (0..text.len) |k| {
+        var w: std.Io.Writer = .fixed(buf[0..k]);
+        try t.expectError(error.WriteFailed, eval.value.writeRepr(&w, v, 0));
+    }
+    var w: std.Io.Writer = .fixed(buf);
+    try eval.value.writeRepr(&w, v, 0);
+    try t.expectEqualStrings(text, w.buffered());
+}
 
 /// `v` as `repr` writes it.
 pub fn repr(a: Allocator, v: eval.value.Value) ![]const u8 {

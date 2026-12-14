@@ -128,13 +128,15 @@ const probe_defs =
     \\    return [DefaultInfo(), FooInfo(a = 1)]
     \\b = rule(impl = _impl, attrs = {})
     \\def probe(c):
-    \\    return [c[FooInfo], FooInfo in c, BarInfo in c, c.get(FooInfo), c.get(BarInfo), type(c), dir(c), json.encode(c)]
+    \\    return [c[FooInfo], FooInfo in c, BarInfo in c, c.get(FooInfo), c.get(BarInfo), type(c), dir(c), json.encode(c), hasattr(c, "nope")]
     \\def index(c, k):
     \\    return c[k]
     \\def get(c, k):
     \\    return c.get(k)
     \\def contains(c, k):
     \\    return k in c
+    \\def get_none(c):
+    \\    return c.get()
     \\
 ;
 
@@ -153,7 +155,7 @@ fn probeRun(_: void, a: Allocator, refused: bool) !void {
     const shown = try kit.repr(a, v);
     const shown_got = try kit.repr(a, got);
     if (!refused) try t.expectEqualStrings("Providers([" ++ default_info ++ ", FooInfo(a=1)])", shown);
-    if (!refused) try t.expectEqualStrings("[FooInfo(a=1), True, False, FooInfo(a=1), None, \"ProviderCollection\", [\"get\"], \"{\\\"DefaultInfo\\\":{\\\"default_output\\\":null,\\\"default_outputs\\\":null,\\\"other_outputs\\\":null,\\\"sub_targets\\\":null},\\\"FooInfo\\\":{\\\"a\\\":1}}\"]", shown_got);
+    if (!refused) try t.expectEqualStrings("[FooInfo(a=1), True, False, FooInfo(a=1), None, \"ProviderCollection\", [\"get\"], \"{\\\"DefaultInfo\\\":{\\\"default_output\\\":null,\\\"default_outputs\\\":null,\\\"other_outputs\\\":null,\\\"sub_targets\\\":null},\\\"FooInfo\\\":{\\\"a\\\":1}}\", False]", shown_got);
     const op = "provider collection operation {s} parameter type must be a provider type but not and instance of provider (for example, `RunInfo` or user defined provider type), got `int`";
     const cases = [_][2][]const u8{
         .{ "index", "provider collection does not have a key `BarInfo`, available keys are: [`DefaultInfo`, `FooInfo`]" },
@@ -167,6 +169,8 @@ fn probeRun(_: void, a: Allocator, refused: bool) !void {
     }
     try expectStarlark(f.call("//pkg:b", try f.symbol("//pkg:b", "index"), &.{ v, eval.value.Value.of(1) }));
     if (!refused) try t.expectEqualStrings(comptime fmt(op, .{"[]"}), f.failure.message);
+    try expectStarlark(f.call("//pkg:b", try f.symbol("//pkg:b", "get_none"), &.{v}));
+    if (!refused) try t.expectEqualStrings("get: missing argument", f.failure.message);
 }
 
 /// Expects `call` to have failed: `error.Starlark`, or the error of an allocation refused.

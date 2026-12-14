@@ -101,6 +101,8 @@ test "provider: fields named twice, of no name, or of no type, and arguments of 
     try expectShowsRefused("", "provider(fields = {1: int})", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `dict (repr: {1: <built-in function int>})`");
     try expectShowsRefused("", "provider(doc = 1, fields = [])", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
     try expectShowsRefused("", "provider()", "provider: missing argument for fields");
+    try expectShowsRefused("", "provider(fields = (\"a\", 1))", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `tuple (repr: (\"a\", 1))`");
+    try expectShowsRefused("", "provider_field()", "provider_field: missing argument for ty");
     try expectShowsRefused("", "provider(fields = {\"a\": 1})", "Field `a` type `1` is not created with `provider_field`, and cannot be evaluated as a type\n\nCaused by:\n    Type `1` is not a valid type annotation");
     try expectShowsRefused("", "provider_field(\"int\")", "String literals are not allowed in type expressions: `int`");
 }
@@ -176,6 +178,27 @@ test "provider: an instance equals one of the same provider with equal fields, a
     const expr = "[FooInfo(b = \"x\") == FooInfo(b = \"x\"), FooInfo(b = \"x\") == FooInfo(b = \"y\"), FooInfo(b = \"x\") == BarInfo(b = \"x\"), FooInfo(b = \"x\") == OtherFooInfo(b = \"x\"), FooInfo(b = \"x\") == 1, [FooInfo(b = \"x\")] == [FooInfo(b = \"x\")]]";
     const fs = comptime shows(defs, expr) ++ [_][2][]const u8{.{ "pkg/other.bzl", foo }};
     try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[True, False, False, False, False, True])])");
+}
+
+test "provider: a field's type may be any type expression, a tuple type among them" {
+    const defs =
+        \\PairInfo = provider(fields = {"t": (int, str)})
+        \\
+    ;
+    try expectShows(defs, "PairInfo(t = (1, \"x\")).t", "(1, \"x\")");
+    try expectShowsRefused(defs, "PairInfo(t = 1)", "Value for parameter `t` mismatches type `tuple[int, str]`: `1`");
+}
+
+test "provider: comparing instances whose fields hold themselves is refused, not followed forever" {
+    const defs =
+        \\ListInfo = provider(fields = ["a"])
+        \\def cyc():
+        \\    l = []
+        \\    l.append(l)
+        \\    return ListInfo(a = l)
+        \\
+    ;
+    try expectShowsRefused(defs, "cyc() == cyc()", "comparison exceeded maximum recursion depth");
 }
 
 test "provider: an instance is written to JSON as an object of its fields, and is not hashable" {
