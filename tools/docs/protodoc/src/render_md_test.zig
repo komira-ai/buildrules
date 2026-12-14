@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! render_md.zig: the real Releases.Converge page against its hand-written golden, the service and package pages of the same set, the
-//! line cap, the text of a missing comment, links to another package, the JSON name rules, and the CLI styles. The cases each rule of the
-//! type column needs are in render_cases_test.zig.
+//! render_md.zig: the real Releases.Converge page and the page of its type Convergence against their hand-written goldens, the service
+//! and package pages and the other type pages of the same set, the line cap, the text of a missing comment, links to another package,
+//! the JSON name rules, and the CLI styles. The cases each rule of the type column needs are in render_cases_test.zig.
 
 const std = @import("std");
 const render_md = @import("render_md.zig");
@@ -100,8 +100,18 @@ test "golden_releases_converge_page" {
     const a = arena.allocator();
     var diag: pool.Diagnostic = .{};
     const r = try renderSet(a, try C.bytes(a), .{}, &diag);
-    try t.expectEqualStrings("Releases.md\nReleases/Converge.md\nhostkeeper.operator.v1.md\n", try paths(a, r));
+    try t.expectEqualStrings("Releases.md\nReleases/Converge.md\nhostkeeper.operator.v1.md\nhostkeeper.operator.v1/ConvergeRequest.md\n" ++
+        "hostkeeper.operator.v1/ConvergeResponse.md\nhostkeeper.operator.v1/Convergence.md\nhostkeeper.operator.v1/ConvergenceState.md\n", try paths(a, r));
     try t.expectEqualStrings(@embedFile("testdata/releases_converge.md"), try pageOf(r, "Releases/Converge.md"));
+}
+
+test "golden_convergence_type_page" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: pool.Diagnostic = .{};
+    const r = try renderSet(a, try C.bytes(a), .{}, &diag);
+    try t.expectEqualStrings(@embedFile("testdata/hostkeeper.operator.v1.Convergence.md"), try pageOf(r, "hostkeeper.operator.v1/Convergence.md"));
 }
 
 test "golden: the service index and the package page of the Converge set" {
@@ -139,7 +149,15 @@ test "golden: the service index and the package page of the Converge set" {
         \\
         \\## Types
         \\
-        \\### ConvergeRequest
+        \\- [ConvergeRequest](hostkeeper.operator.v1/ConvergeRequest.md) · message · _No comment in the proto._
+        \\- [ConvergeResponse](hostkeeper.operator.v1/ConvergeResponse.md) · message · _No comment in the proto._
+        \\- [Convergence](hostkeeper.operator.v1/Convergence.md) · message · _No comment in the proto._
+        \\- [ConvergenceState](hostkeeper.operator.v1/ConvergenceState.md) · enum · _No comment in the proto._
+        \\
+    , try pageOf(r, "hostkeeper.operator.v1.md"));
+    // The page of each other type holds what its section on the package page held: its full name, its comment and its table.
+    try t.expectEqualStrings(
+        \\# ConvergeRequest
         \\
         \\`hostkeeper.operator.v1.ConvergeRequest` · message
         \\
@@ -150,7 +168,9 @@ test "golden: the service index and the package page of the Converge set" {
         \\| `service` | `service` | string | 1 | _No comment in the proto._ |
         \\| `host_group` | `hostGroup` | string | 2 | The host group. From a coordinator that holds host groups: empty for every group that lists the service and has a desired version of it, converged when all are. |
         \\
-        \\### ConvergeResponse
+    , try pageOf(r, "hostkeeper.operator.v1/ConvergeRequest.md"));
+    try t.expectEqualStrings(
+        \\# ConvergeResponse
         \\
         \\`hostkeeper.operator.v1.ConvergeResponse` · message
         \\
@@ -158,23 +178,11 @@ test "golden: the service index and the package page of the Converge set" {
         \\
         \\| field | JSON name | type | no. | comment |
         \\|---|---|---|---|---|
-        \\| `convergence` | `convergence` | [Convergence](#convergence) | 1 | _No comment in the proto._ |
+        \\| `convergence` | `convergence` | [Convergence](../hostkeeper.operator.v1/Convergence.md) | 1 | _No comment in the proto._ |
         \\
-        \\### Convergence
-        \\
-        \\`hostkeeper.operator.v1.Convergence` · message
-        \\
-        \\_No comment in the proto._
-        \\
-        \\| field | JSON name | type | no. | comment |
-        \\|---|---|---|---|---|
-        \\| `desired` | `desired` | optional string | 1 | The desired version; absent when none was ever set. |
-        \\| `quiet` | `quiet` | bool | 2 | The coordinator is within its quiet start after a restart, and orders nothing. |
-        \\| `state` | `state` | [ConvergenceState](#convergencestate) (JSON: the value's name as a string) | 3 | _No comment in the proto._ |
-        \\| `coordinator_commit` | `coordinatorCommit` | string | 7 | The build of the coordinator that answers: 12 hex digits, or `unknown`. |
-        \\| `installer_dropped` | `installerDropped` | repeated string | 10 | The hosts that run the service with an installer the desired version's list has no entry of, or that their daemon no longer lists (`GATE_REASON_INSTALLER_DROPPED`), by node id. |
-        \\
-        \\### ConvergenceState
+    , try pageOf(r, "hostkeeper.operator.v1/ConvergeResponse.md"));
+    try t.expectEqualStrings(
+        \\# ConvergenceState
         \\
         \\`hostkeeper.operator.v1.ConvergenceState` · enum; in JSON, the value's name as a string
         \\
@@ -186,7 +194,7 @@ test "golden: the service index and the package page of the Converge set" {
         \\| `CONVERGENCE_STATE_CONVERGED` | 1 | Every live host runs the desired version, is settled, and every role has its minimum up. |
         \\| `CONVERGENCE_STATE_BLOCKED` | 2 | A host failed the desired version. |
         \\
-    , try pageOf(r, "hostkeeper.operator.v1.md"));
+    , try pageOf(r, "hostkeeper.operator.v1/ConvergenceState.md"));
     // Each element a page shows with no comment, once, sorted.
     try t.expectEqualStrings(
         \\hostkeeper.operator.v1.CONVERGENCE_STATE_UNSPECIFIED
@@ -200,7 +208,7 @@ test "golden: the service index and the package page of the Converge set" {
     , try std.mem.join(a, "\n", r.undocumented));
 }
 
-/// A set of one method whose request has `n` fields: page Big/Call.md has 14 + n lines, page acme.v1.md 28 + n.
+/// A set of one method whose request has `n` fields: page Big/Call.md has 14 + n lines, page acme.v1/Req.md 8 + n.
 fn big(a: Allocator, n: usize) ![]u8 {
     var fields: std.ArrayList([]const u8) = .empty;
     for (0..n) |i| try fields.append(a, try field(a, try std.fmt.allocPrint(a, "f{d}", .{i}), @intCast(i + 1), opt, S.string_type, "", &.{}));
@@ -219,15 +227,43 @@ test "page_over_1200_lines_fails" {
     // 1,200 fields: the method page has 1,214 lines, over the default cap.
     try t.expectError(error.PageTooLong, renderSet(a, try big(a, 1200), .{}, &diag));
     try t.expectEqualStrings("Big/Call.md: 1214 lines, over the cap of 1200 (--max-page-lines)", diag.message);
-    // 1,186 fields: the method page has exactly 1,200 lines and passes; the package page, 1,214, does not.
-    try t.expectError(error.PageTooLong, renderSet(a, try big(a, 1186), .{}, &diag));
-    try t.expectEqualStrings("acme.v1.md: 1214 lines, over the cap of 1200 (--max-page-lines)", diag.message);
-    // At exactly the cap every page passes; the cap is a flag.
-    const r = try renderSet(a, try big(a, 1172), .{}, &diag);
-    try t.expectEqual(@as(usize, 1200), std.mem.count(u8, try pageOf(r, "acme.v1.md"), "\n"));
-    try t.expectError(error.PageTooLong, renderSet(a, try big(a, 1172), .{ .max_page_lines = 1199 }, &diag));
-    try t.expectEqualStrings("acme.v1.md: 1200 lines, over the cap of 1199 (--max-page-lines)", diag.message);
-    _ = try renderSet(a, try big(a, 1300), .{ .max_page_lines = 1328 }, &diag);
+    // 1,187 fields: the method page has 1,201 lines; 1,186, exactly the cap, and every page passes: the package page lists Req in one
+    // line, and Req's own page has 1,194.
+    try t.expectError(error.PageTooLong, renderSet(a, try big(a, 1187), .{}, &diag));
+    try t.expectEqualStrings("Big/Call.md: 1201 lines, over the cap of 1200 (--max-page-lines)", diag.message);
+    const r = try renderSet(a, try big(a, 1186), .{}, &diag);
+    try t.expectEqual(@as(usize, 1200), std.mem.count(u8, try pageOf(r, "Big/Call.md"), "\n"));
+    try t.expectEqual(@as(usize, 1194), std.mem.count(u8, try pageOf(r, "acme.v1/Req.md"), "\n"));
+    try t.expectEqual(@as(usize, 14), std.mem.count(u8, try pageOf(r, "acme.v1.md"), "\n"));
+    // The cap is a flag.
+    try t.expectError(error.PageTooLong, renderSet(a, try big(a, 1186), .{ .max_page_lines = 1199 }, &diag));
+    try t.expectEqualStrings("Big/Call.md: 1200 lines, over the cap of 1199 (--max-page-lines)", diag.message);
+    _ = try renderSet(a, try big(a, 1300), .{ .max_page_lines = 1314 }, &diag);
+}
+
+/// A set of one method whose request has one field, of the message Inner with `n` fields: page acme.v1/Inner.md has 8 + n lines, and
+/// the method page and the request's page do not grow with `n`.
+fn deep(a: Allocator, n: usize) ![]u8 {
+    var fields: std.ArrayList([]const u8) = .empty;
+    for (0..n) |i| try fields.append(a, try field(a, try std.fmt.allocPrint(a, "f{d}", .{i}), @intCast(i + 1), opt, S.string_type, "", &.{}));
+    return file(a, "acme/v1/deep.proto", "acme.v1", &.{
+        try message(a, "Req", &.{try field(a, "inner", 1, opt, S.message_type, ".acme.v1.Inner", &.{})}),
+        try message(a, "Inner", fields.items),
+        try service(a, "Deep", &.{try rpc(a, "Call", ".acme.v1.Req", ".acme.v1.Req", &.{})}),
+    });
+}
+
+test "type_page_over_1200_lines_fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: pool.Diagnostic = .{};
+    // A type no method page shows the fields of: its own page is held to the cap.
+    try t.expectError(error.PageTooLong, renderSet(a, try deep(a, 1193), .{}, &diag));
+    try t.expectEqualStrings("acme.v1/Inner.md: 1201 lines, over the cap of 1200 (--max-page-lines)", diag.message);
+    const r = try renderSet(a, try deep(a, 1192), .{}, &diag);
+    try t.expectEqual(@as(usize, 1200), std.mem.count(u8, try pageOf(r, "acme.v1/Inner.md"), "\n"));
+    try t.expectEqual(@as(usize, 17), std.mem.count(u8, try pageOf(r, "Deep/Call.md"), "\n"));
 }
 
 test "missing_comment_text" {
@@ -258,19 +294,19 @@ test "missing_comment_text" {
         \\| field | JSON name | type | no. | comment |
         \\|---|---|---|---|---|
         \\| `a` | `a` | string | 1 | _No comment in the proto._ |
-        \\| `b` | `b` | [Mood](../acme.v1.md#mood) (JSON: the value's name as a string) | 2 | Has one. |
+        \\| `b` | `b` | [Mood](../acme.v1/Mood.md) (JSON: the value's name as a string) | 2 | Has one. |
         \\
         \\## Response: Req
         \\
         \\| field | JSON name | type | no. | comment |
         \\|---|---|---|---|---|
         \\| `a` | `a` | string | 1 | _No comment in the proto._ |
-        \\| `b` | `b` | [Mood](../acme.v1.md#mood) (JSON: the value's name as a string) | 2 | Has one. |
+        \\| `b` | `b` | [Mood](../acme.v1/Mood.md) (JSON: the value's name as a string) | 2 | Has one. |
         \\
     , try pageOf(r, "Svc/Do.md"));
     try t.expect(std.mem.startsWith(u8, try pageOf(r, "Svc.md"), "# Svc\n\n`acme.v1.Svc` · package: [acme.v1](acme.v1.md)\n\n_No comment in the proto._\n\n"));
     try t.expect(std.mem.indexOf(u8, try pageOf(r, "acme.v1.md"), "## Conventions\n\n_No comment in the proto._\n\n") != null);
-    // Each one once, though Req is on two tables of the method page and on the package page.
+    // Each one once, though Req is on two tables of the method page, on its own page and on the package page.
     try t.expectEqualStrings("acme.v1.MOOD_UNSPECIFIED acme.v1.Mood acme.v1.Req acme.v1.Req.a acme.v1.Svc acme.v1.Svc.Do", try std.mem.join(a, " ", r.undocumented));
 }
 
@@ -294,17 +330,17 @@ test "cross_package_type_is_link" {
     });
     var diag: pool.Diagnostic = .{};
     const r = try renderSet(a, bytes, .{}, &diag);
-    try t.expectEqualStrings("Api.md\nApi/Get.md\nacme.v1.md\nother.v1.md\n", try paths(a, r));
+    try t.expectEqualStrings("Api.md\nApi/Get.md\nacme.v1.md\nacme.v1/GetRequest.md\nacme.v1/Near.md\nother.v1.md\nother.v1/Kind.md\nother.v1/Thing.md\n", try paths(a, r));
     const get = try pageOf(r, "Api/Get.md");
-    // A type of the service's own package is a link with its short name; one of another package, with its full name.
-    try t.expect(std.mem.indexOf(u8, get, "| `kind` | `kind` | [other.v1.Kind](../other.v1.md#kind) (JSON: the value's name as a string) | 1 |") != null);
-    try t.expect(std.mem.indexOf(u8, get, "| `near` | `near` | [Near](../acme.v1.md#near) | 2 |") != null);
+    // A type of the service's own package is a link with its short name; one of another package, with its full name; each to its page.
+    try t.expect(std.mem.indexOf(u8, get, "| `kind` | `kind` | [other.v1.Kind](../other.v1/Kind.md) (JSON: the value's name as a string) | 1 |") != null);
+    try t.expect(std.mem.indexOf(u8, get, "| `near` | `near` | [Near](../acme.v1/Near.md) | 2 |") != null);
     try t.expect(std.mem.indexOf(u8, get, "## Response: other.v1.Thing\n\n") != null);
-    // On a package page, a link to its own section is an anchor; to another package, a path from the output directory.
-    const acme = try pageOf(r, "acme.v1.md");
-    try t.expect(std.mem.indexOf(u8, acme, "| `kind` | `kind` | [other.v1.Kind](other.v1.md#kind) (JSON") != null);
-    try t.expect(std.mem.indexOf(u8, acme, "| `near` | `near` | [Near](#near) | 2 |") != null);
-    // The other package's page holds the sections the links name, and no Services section: it has no service.
+    // On a type page, the same: the names are relative to the type's package, the links to the pages from its directory.
+    const request = try pageOf(r, "acme.v1/GetRequest.md");
+    try t.expect(std.mem.indexOf(u8, request, "| `kind` | `kind` | [other.v1.Kind](../other.v1/Kind.md) (JSON") != null);
+    try t.expect(std.mem.indexOf(u8, request, "| `near` | `near` | [Near](../acme.v1/Near.md) | 2 |") != null);
+    // The other package's page lists the types the links name, and has no Services section: it has no service.
     try t.expectEqualStrings(
         \\# other.v1
         \\
@@ -314,17 +350,12 @@ test "cross_package_type_is_link" {
         \\
         \\## Types
         \\
-        \\### Thing
+        \\- [Thing](other.v1/Thing.md) · message · _No comment in the proto._
+        \\- [Kind](other.v1/Kind.md) · enum · _No comment in the proto._
         \\
-        \\`other.v1.Thing` · message
-        \\
-        \\_No comment in the proto._
-        \\
-        \\| field | JSON name | type | no. | comment |
-        \\|---|---|---|---|---|
-        \\| `id` | `id` | string | 1 | _No comment in the proto._ |
-        \\
-        \\### Kind
+    , try pageOf(r, "other.v1.md"));
+    try t.expectEqualStrings(
+        \\# Kind
         \\
         \\`other.v1.Kind` · enum; in JSON, the value's name as a string
         \\
@@ -334,7 +365,7 @@ test "cross_package_type_is_link" {
         \\|---|---|---|
         \\| `KIND_UNSPECIFIED` | 0 | _No comment in the proto._ |
         \\
-    , try pageOf(r, "other.v1.md"));
+    , try pageOf(r, "other.v1/Kind.md"));
 }
 
 test "json_name_rules_table" {
@@ -358,7 +389,7 @@ test "json_name_rules_table" {
         .{ .field = try field(a, "sf64", 7, opt, 16, "", &.{}), .row = "| `sf64` | `sf64` | sfixed64 (JSON: decimal string) | 7 |" },
         .{ .field = try field(a, "s64", 8, opt, 18, "", &.{}), .row = "| `s64` | `s64` | sint64 (JSON: decimal string) | 8 |" },
         // An enum is its value's name.
-        .{ .field = try field(a, "mood", 9, opt, S.enum_type, ".acme.v1.Mood", &.{}), .row = "| `mood` | `mood` | [Mood](../acme.v1.md#mood) (JSON: the value's name as a string) | 9 |" },
+        .{ .field = try field(a, "mood", 9, opt, S.enum_type, ".acme.v1.Mood", &.{}), .row = "| `mood` | `mood` | [Mood](../acme.v1/Mood.md) (JSON: the value's name as a string) | 9 |" },
         // Bytes are base64.
         .{ .field = try field(a, "blob", 10, opt, 12, "", &.{}), .row = "| `blob` | `blob` | bytes (JSON: base64 string) | 10 |" },
         // A 32-bit integer is a JSON number: no note.

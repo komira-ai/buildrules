@@ -25,11 +25,11 @@
 //!
 //! `withReference` adds the reference pages the build generates, which are no file of the tree: the command reference of `[api] cli`
 //! (cli_reference) at the path `reference/cli.md`, and each API page protodoc writes from the descriptor set, `<p>` of its output, at
-//! `reference/api/<p>` (`<Service>/<Method>.md`, `<Service>.md`, `<package>.md`), so the URLs are `/reference/cli/` and
-//! `/reference/api/<Service>/<Method>/`, and a link between two API pages (`../acme.v1.md#req`) resolves as it does in protodoc's
-//! output directory. The navigation's Reference section lists the command reference and each API page directly under
-//! `reference/api/` (the services and packages, which link to the methods); llms.txt's `## Reference` lists every reference page. A
-//! page of docs.toml at a reference page's path is refused, `page-url-twice`.
+//! `reference/api/<p>` (`<Service>/<Method>.md`, `<Service>.md`, `<package>/<Type>.md`, `<package>.md`), so the URLs are
+//! `/reference/cli/` and `/reference/api/<Service>/<Method>/`, and a link between two API pages (`../acme.v1/Req.md`) resolves as it
+//! does in protodoc's output directory. The navigation's Reference section lists the command reference and each API page directly under
+//! `reference/api/` (the services and packages, which link to the methods and the types); llms.txt's `## Reference` lists every
+//! reference page. A page of docs.toml at a reference page's path is refused, `page-url-twice`.
 //!
 //! The skill of `[skill]`, when docs.toml has one, is its `name` and its `use_when`: dist.zig publishes the bundle `skillbundle assemble`
 //! wrote for it under `skills/<name>/` and lists it in llms.txt by them.
