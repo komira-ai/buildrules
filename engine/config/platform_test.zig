@@ -138,25 +138,19 @@ test "platform: a platform label of another platform is held to an equal configu
 
 fn executionPlatforms(_: void, a: std.mem.Allocator) !void {
     // execution_platforms is a top-level key: it goes before the first table of RULES.toml.
-    const fixed = try std.mem.concat(a, u8, &.{ "execution_platforms = [\"linux\", \"mac\"]\n", kit.rules_src, "\n[platforms]\nlinux = \"root//cfg:linux_x86_64\"\nmac = \"root//cfg:macos_arm64\"\n" });
-    const files = [_][2][]const u8{.{ "pkg/RULES", "config_setting(name = \"opt\", values = {\"mode\": \"opt\"})\nconfig_setting(name = \"dbg\", values = {\"mode\": \"dbg\"})\n" }};
-    var repo = try kit.Repo.init(a, &files, fixed);
+    const fixed = try std.mem.concat(a, u8, &.{ "execution_platforms = [\"mac\", \"linux\"]\n", kit.rules_src, "\n[platforms]\nlinux = \"root//cfg:linux_x86_64\"\nmac = \"root//cfg:macos_arm64\"\n" });
+    var repo = try kit.Repo.init(a, &.{}, fixed);
     var g = try repo.graph(a, a);
     defer g.deinit();
     const all = try config.platform.executionPlatforms(&g);
     try t.expectEqual(@as(usize, 2), all.len);
-    try t.expectEqualStrings("linux", (try config.platform.executionFor(&g, "root//pkg:t", &.{})).name);
-    try t.expectEqualStrings("mac", (try config.platform.executionFor(&g, "root//pkg:t", &.{try kit.label(&repo, a, "//cfg:arm64")})).name);
-    try t.expectEqualStrings("linux", (try config.platform.executionFor(&g, "root//pkg:t", &.{try kit.label(&repo, a, "//cfg:is_linux")})).name);
-    // A config setting key matches by its config values too: RULES.toml's `mode` is "opt".
-    try t.expectEqualStrings("mac", (try config.platform.executionFor(&g, "root//pkg:t", &.{ try kit.label(&repo, a, "//cfg:arm64"), try kit.label(&repo, a, "//pkg:opt") })).name);
-    try expectRefused(config.platform.executionFor(&g, "root//pkg:t", &.{try kit.label(&repo, a, "//pkg:dbg")}));
-    try t.expectEqualStrings("No compatible execution platform for `root//pkg:t`.", g.message);
-    try expectRefused(config.platform.executionFor(&g, "root//pkg:t", &.{ try kit.label(&repo, a, "//cfg:linux"), try kit.label(&repo, a, "//cfg:arm64") }));
-    try t.expectEqualStrings("No compatible execution platform for `root//pkg:t`.", g.message);
+    try t.expectEqualStrings("mac", all[0].name);
+    try t.expectEqualStrings("root//cfg:macos_arm64", try all[0].target.text(a));
+    try t.expectEqualStrings("linux", all[1].name);
+    try t.expect(all[1].configuration.eql(try config.platform.configurationOf(&g, all[1].target)));
 }
 
-test "platform: a target runs on the first execution platform each of its exec_compatible_with keys matches" {
+test "platform: the execution platforms are RULES.toml's, in its order, each its platform target's configuration" {
     try kit.sweep({}, executionPlatforms);
 }
 
@@ -244,18 +238,4 @@ fn execBadLabel(_: void, a: std.mem.Allocator) !void {
 
 test "platform: an execution platform whose target is no label is refused, naming it" {
     try kit.sweep({}, execBadLabel);
-}
-
-fn execListKey(_: void, a: std.mem.Allocator) !void {
-    const fixed = "execution_platforms = [\"linux\"]\n" ++ kit.rules_src ++ "\n[platforms]\nlinux = \"root//cfg:linux_x86_64\"\n";
-    const files = [_][2][]const u8{.{ "pkg/RULES", "config_setting(name = \"fl\", values = {\"flags\": \"-g\"})\n" }};
-    var repo = try kit.Repo.init(a, &files, fixed);
-    var g = try repo.graph(a, a);
-    defer g.deinit();
-    try expectRefused(config.platform.executionFor(&g, "root//pkg:t", &.{try kit.label(&repo, a, "//pkg:fl")}));
-    try t.expectEqualStrings("config_setting `values`: the config key `flags` is a list, and a value compares one string", g.message);
-}
-
-test "platform: an exec_compatible_with key comparing a list config key is refused" {
-    try kit.sweep({}, execListKey);
 }

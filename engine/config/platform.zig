@@ -15,19 +15,15 @@
 //! checks. The label must be one Buck2 accepts for a configuration (data.zig, `check`).
 //!
 //! **The execution platforms** are those RULES.toml's `execution_platforms` names, in its order, each its `[platforms]` target's
-//! configuration. A target runs on the first whose configuration each of its `exec_compatible_with` keys (a `constraint_value` or a
-//! `config_setting`) matches, as a select key matches one: its constraints and its config values; with none, ``No compatible execution
-//! platform for `<target>`.``.
+//! configuration. Which of them a target runs on is configured.zig's.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const labels = @import("labels");
-const attrs = @import("attrs");
 const rule = @import("rule");
 const data = @import("data.zig");
 const rules = @import("rules.zig");
 const graph = @import("graph.zig");
-const resolve = @import("resolve.zig");
 const Graph = graph.Graph;
 const Error = graph.Error;
 
@@ -107,14 +103,3 @@ pub fn executionPlatforms(g: *Graph) Error![]const Execution {
     return out;
 }
 
-/// The first execution platform each key of `exec_compatible_with` matches (as a select key matches a configuration: its constraints,
-/// and the config values it requires).
-pub fn executionFor(g: *Graph, target: []const u8, exec_compatible_with: []const labels.Label) Error!Execution {
-    const keys = try g.a.alloc(rules.Setting, exec_compatible_with.len);
-    for (keys, exec_compatible_with) |*s, k| s.* = try rules.keyOf(g, k);
-    platforms: for (try executionPlatforms(g)) |e| {
-        for (keys) |s| if (!try resolve.matches(g, &e.configuration, s)) continue :platforms;
-        return e;
-    }
-    return g.refuse("No compatible execution platform for `{s}`.", &.{target});
-}

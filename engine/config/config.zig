@@ -1,6 +1,7 @@
 //! The `config` module of the build engine (engine/README.md): configuration as Buck2 has it at facebook/buck2 commit
 //! 5b3b13d3eacefe325bf971369197e33c5f4b3968 (the commit of the buck2 release of tools/buck2): its configuration rules, a target
-//! configured for a platform, and `select()` resolved by the most specific match.
+//! configured for a platform, `select()` resolved by the most specific match, and a target configured with its dependencies and its
+//! execution platform.
 //!
 //! - data.zig: a configuration (a platform's label and its constraints, or a built-in one), its hash and its name as Buck2 prints them,
 //!   and a configured target label;
@@ -11,6 +12,8 @@
 //!   `execution_platform`, `execution_platforms`), their providers computed by the engine;
 //! - platform.zig: the platform a target is configured for, and the execution platforms;
 //! - resolve.zig: a target configured: each `select()` resolved, each sum concatenated;
+//! - configured.zig: a target configured with its dependencies: its compatibility, its execution platform, each `exec_dep` and
+//!   `toolchain_dep` configured for it;
 //! - cquery.zig: `cquery` over a tree, configured targets printed as `buck2 cquery` prints them.
 
 pub const data = @import("data.zig");
@@ -19,6 +22,7 @@ pub const graph = @import("graph.zig");
 pub const rules = @import("rules.zig");
 pub const platform = @import("platform.zig");
 pub const resolve = @import("resolve.zig");
+pub const configured = @import("configured.zig");
 pub const cquery = @import("cquery.zig");
 
 pub const Configuration = data.Configuration;
