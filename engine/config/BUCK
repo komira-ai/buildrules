@@ -13,6 +13,7 @@ engine_module(
         "//starlark/eval:starlark_eval",
     ],
     srcs = [
+        "configured.zig",
         "cquery.zig",
         "data.zig",
         "graph.zig",
@@ -22,6 +23,7 @@ engine_module(
         "rules.zig",
     ],
     test_srcs = [
+        "configured_test.zig",
         "cquery_test.zig",
         "data_test.zig",
         "kit_test.zig",

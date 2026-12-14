@@ -13,9 +13,9 @@
 //! A branch taken that is `select_fail(msg)` fails, `select resolved to select_fail(): <msg>`; one that is `select_incompatible(msg)`
 //! makes the target incompatible with the configuration (`Outcome.incompatible`, holding `msg`).
 //!
-//! **Compatibility.** A configured target is incompatible with its configuration (`incompatible`, as for `select_incompatible`) when a
-//! key of its `target_compatible_with` does not match the configuration, or when its `compatible_with` has keys and none matches
-//! (Buck2's `check_compatible`); a key is matched as a select key is.
+//! **Compatibility.** A configured target is incompatible with its configuration (`Incompatible.unsatisfied`) when a key of its
+//! `target_compatible_with` does not match the configuration (the first that does not is the one named), or when its `compatible_with`
+//! has keys and none matches (its first key is named) (Buck2's `check_compatible`); a key is matched as a select key is.
 //!
 //! **A sum** (`concat`): each item resolved; the first decides. Items of an `attrs.one_of` must all be of one alternative (``Cannot
 //! concatenate values coerced/configured to different oneof variants: `<t1>` and `<t2>` ``), concatenated as that alternative. Lists
@@ -62,32 +62,38 @@ pub const Configured = struct {
     }
 };
 
-/// The target `n` configured for `cfg` (which `g`'s arena, or longer, holds), or the message of the `select_incompatible` that makes it
-/// incompatible with `cfg`.
-pub fn configure(g: *Graph, n: *const rule.Node, cfg: *const data.Configuration) Error!union(enum) { configured: Configured, incompatible: []const u8 } {
+/// Why a target is incompatible with a configuration: the message of the `select_incompatible` it took, or the key of its
+/// `target_compatible_with` or `compatible_with` that is not satisfied.
+pub const Incompatible = union(enum) {
+    select: []const u8,
+    unsatisfied: labels.Label,
+};
+
+/// The target `n` configured for `cfg` (which `g`'s arena, or longer, holds), or why it is incompatible with `cfg`.
+pub fn configure(g: *Graph, n: *const rule.Node, cfg: *const data.Configuration) Error!union(enum) { configured: Configured, incompatible: Incompatible } {
     const values = try g.a.alloc(NodeValue, n.rule.spec.len);
     for (n.rule.spec, values, 0..) |e, *v, i| {
         switch (try resolve(g, cfg, e.attr.ty, n.value(i))) {
             .value => |x| v.* = x,
-            .incompatible => |m| return .{ .incompatible = m },
+            .incompatible => |m| return .{ .incompatible = .{ .select = m } },
         }
     }
     const c: Configured = .{ .label = data.configured(n.label, cfg), .node = n, .values = values };
-    if (!try compatible(g, cfg, c)) return .{ .incompatible = "" };
+    if (try unsatisfied(g, cfg, c)) |k| return .{ .incompatible = .{ .unsatisfied = k } };
     return .{ .configured = c };
 }
 
-/// Buck2's compatibility of a configured target: each key of `target_compatible_with` matches `cfg`, and, when `compatible_with` has
-/// keys, one of them does.
-fn compatible(g: *Graph, cfg: *const data.Configuration, c: Configured) Error!bool {
+/// Buck2's compatibility of a configured target (`check_compatible`): the first key of `target_compatible_with` that does not match
+/// `cfg`; else, when `compatible_with` has keys and none matches, its first; else null.
+fn unsatisfied(g: *Graph, cfg: *const data.Configuration, c: Configured) Error!?labels.Label {
     for (c.get("target_compatible_with").?.list) |k| {
-        if (!try matches(g, cfg, try rules.keyOf(g, keyLabel(k)))) return false;
+        if (!try matches(g, cfg, try rules.keyOf(g, keyLabel(k)))) return keyLabel(k);
     }
     const any = c.get("compatible_with").?.list;
     for (any) |k| {
-        if (try matches(g, cfg, try rules.keyOf(g, keyLabel(k)))) return true;
+        if (try matches(g, cfg, try rules.keyOf(g, keyLabel(k)))) return null;
     }
-    return any.len == 0;
+    return if (any.len == 0) null else keyLabel(any[0]);
 }
 
 /// The label of an element of `target_compatible_with` or `compatible_with` (a list of `attrs.label()`).
