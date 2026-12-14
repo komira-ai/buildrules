@@ -95,14 +95,14 @@ test "provider: a provider type no global named cannot be called" {
 
 test "provider: fields named twice, of no name, or of no type, and arguments of the wrong type, are refused with Buck2's words" {
     const want = "list[str] | tuple[str, ...] | dict[str, typing.Any]";
-    try expectShowsRefused("X = provider(fields = [\"a\", \"b\", \"a\"])\n", "1", "non-unique field names: [`a`, `b`, `a`]");
-    try expectShowsRefused("X = provider(fields = [\"a\", 1])\n", "1", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `list (repr: [\"a\", 1])`");
-    try expectShowsRefused("X = provider(fields = 1)\n", "1", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `int (repr: 1)`");
-    try expectShowsRefused("X = provider(fields = {1: int})\n", "1", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `dict (repr: {1: int})`");
-    try expectShowsRefused("X = provider(doc = 1, fields = [])\n", "1", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
-    try expectShowsRefused("X = provider()\n", "1", "provider: missing argument for fields");
-    try expectShowsRefused("X = provider(fields = {\"a\": 1})\n", "1", "Field `a` type `1` is not created with `provider_field`, and cannot be evaluated as a type\n\nCaused by:\n    Type `1` is not a valid type annotation");
-    try expectShowsRefused("X = provider_field(\"int\")\n", "1", "String literals are not allowed in type expressions: `int`");
+    try expectShowsRefused("", "provider(fields = [\"a\", \"b\", \"a\"])", "non-unique field names: [`a`, `b`, `a`]");
+    try expectShowsRefused("", "provider(fields = [\"a\", 1])", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `list (repr: [\"a\", 1])`");
+    try expectShowsRefused("", "provider(fields = 1)", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `int (repr: 1)`");
+    try expectShowsRefused("", "provider(fields = {1: int})", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `dict (repr: {1: <built-in function int>})`");
+    try expectShowsRefused("", "provider(doc = 1, fields = [])", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try expectShowsRefused("", "provider()", "provider: missing argument for fields");
+    try expectShowsRefused("", "provider(fields = {\"a\": 1})", "Field `a` type `1` is not created with `provider_field`, and cannot be evaluated as a type\n\nCaused by:\n    Type `1` is not a valid type annotation");
+    try expectShowsRefused("", "provider_field(\"int\")", "String literals are not allowed in type expressions: `int`");
 }
 
 test "provider: a default must not change: frozen values, scalars and tuples, structs and instances of such, or an empty list or dict" {
@@ -128,21 +128,22 @@ test "provider: a default must not change: frozen values, scalars and tuples, st
     ;
     const fs = comptime shows(defs, "DefaultsInfo()") ++ [_][2][]const u8{.{ "pkg/lib.bzl", lib }};
     try kit.expectOutcome(&fs, "//pkg:t", "storable false: Providers([" ++ default_info ++ ", OutInfo(out=DefaultsInfo(s=struct(a=(1, \"x\"), b=[1]), l=[], d={}, f=<function frozen_fn>, i=InnerInfo(x=1), r=record[R](a=1)))])");
+    try expectShows("X = provider_field(typing.Any, default = DefaultInfo)\n", "repr(X)", "\"ProviderField(typing.Any, default = DefaultInfo)\"");
     // The empty list a field keeps is frozen: an instance cannot change what the next one gets.
     try expectShowsRefused("XInfo = provider(fields = {\"l\": provider_field(list, default = [])})\n", "XInfo().l.append(1)", "cannot append to frozen list");
 }
 
 test "provider: a default that can change, or of another type than its field, is refused" {
     const changes = "Field default value can be either frozen value or an empty list or dict";
-    try expectShowsRefused("X = provider_field(list, default = [1])\n", "1", changes);
-    try expectShowsRefused("X = provider_field(dict, default = {\"a\": 1})\n", "1", changes);
-    try expectShowsRefused("X = provider_field(typing.Any, default = ([],))\n", "1", changes);
-    try expectShowsRefused("X = provider_field(typing.Any, default = set())\n", "1", changes);
-    try expectShowsRefused("def f():\n    pass\nX = provider_field(typing.Any, default = f)\n", "1", changes);
-    try expectShowsRefused("I = provider(fields = [\"x\"])\nX = provider_field(typing.Any, default = I(x = [1]))\n", "1", changes);
-    try expectShowsRefused("X = provider_field(typing.Any, default = struct(a = [1]))\n", "1", changes);
-    try expectShowsRefused("R = record(a = typing.Any)\nX = provider_field(typing.Any, default = R(a = [1]))\n", "1", changes);
-    try expectShowsRefused("X = provider_field(int, default = \"x\")\n", "1", "Default value `\"x\"` (type `string`) does not match field type `int`");
+    try expectShowsRefused("", "provider_field(list, default = [1])", changes);
+    try expectShowsRefused("", "provider_field(dict, default = {\"a\": 1})", changes);
+    try expectShowsRefused("", "provider_field(typing.Any, default = ([],))", changes);
+    try expectShowsRefused("", "provider_field(typing.Any, default = set())", changes);
+    try expectShowsRefused("", "provider_field(typing.Any, default = lambda: 1)", changes);
+    try expectShowsRefused("I = provider(fields = [\"x\"])\n", "provider_field(typing.Any, default = I(x = [1]))", changes);
+    try expectShowsRefused("", "provider_field(typing.Any, default = struct(a = [1]))", changes);
+    try expectShowsRefused("R = record(a = typing.Any)\n", "provider_field(typing.Any, default = R(a = [1]))", changes);
+    try expectShowsRefused("", "provider_field(int, default = \"x\")", "Default value `\"x\"` (type `string`) does not match field type `int`");
 }
 
 test "provider: a default nested past the interpreter's depth is taken to change" {
@@ -152,10 +153,9 @@ test "provider: a default nested past the interpreter's depth is taken to change
         \\    for _ in range(1001):
         \\        x = (x,)
         \\    return x
-        \\X = provider_field(typing.Any, default = deep())
         \\
     ;
-    try expectShowsRefused(defs, "1", "Field default value can be either frozen value or an empty list or dict");
+    try expectShowsRefused(defs, "provider_field(typing.Any, default = deep())", "Field default value can be either frozen value or an empty list or dict");
 }
 
 test "provider: an instance cannot be changed; its fields are its attributes" {

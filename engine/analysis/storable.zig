@@ -35,7 +35,11 @@ fn at(v: Value, others: []const *const eval.value.HostKind, depth: usize) bool {
         .none, .bool, .int, .float, .string, .range, .enum_value => true,
         .tuple => |t| every(t, others, depth),
         .list => |l| every(l.items.items, others, depth),
-        .dict => |d| keys(d.map.keys(), others, depth) and every(d.map.values(), others, depth),
+        .dict => |d| {
+            // Both visited, so that each instance in the values has its flag.
+            const k = keys(d.map.keys(), others, depth);
+            return every(d.map.values(), others, depth) and k;
+        },
         .set => |s| keys(s.map.keys(), others, depth),
         .structure => |s| s.kind == .structure and every(s.values, others, depth),
         .record => |r| every(r.values, others, depth),

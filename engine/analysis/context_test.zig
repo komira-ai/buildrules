@@ -58,11 +58,12 @@ fn attrsOf(comptime expr: []const u8) [2][2][]const u8 {
         \\    "dct": attrs.dict(attrs.string(), attrs.int(), default = {"k": 1}),
         \\    "o": attrs.option(attrs.int(), default = None),
         \\    "either": attrs.one_of(attrs.int(), attrs.string(), default = "y"),
-        \\    "lb": attrs.label(default = ":b[out]"),
-        \\    "d": attrs.dep(default = ":b"),
-        \\    "x": attrs.exec_dep(default = ":x"),
-        \\    "tool": attrs.toolchain_dep(default = ":tool"),
-        \\    "keyed": attrs.dict(attrs.dep(), attrs.string(), default = {":b": "v"}),
+        \\    "lb": attrs.label(default = "//pkg:b[out]"),
+        \\    "d": attrs.dep(default = "//pkg:b"),
+        \\    "on_exec": attrs.exec_dep(default = "//pkg:b"),
+        \\    "x": attrs.exec_dep(default = "//pkg:x"),
+        \\    "tool": attrs.toolchain_dep(default = "//pkg:tool"),
+        \\    "keyed": attrs.dict(attrs.dep(), attrs.string(), default = {"//pkg:b": "v"}),
         \\})
         \\
     ,
@@ -86,7 +87,9 @@ test "ctx: ctx.attrs holds each attribute's configured value, the implicit ones 
 }
 
 test "ctx: a dependency of each kind holds the providers of its configured target; a toolchain's has the execution configuration" {
-    try expectAttrs("[repr(ctx.attrs.d), ctx.attrs.d[FooInfo].a, repr(ctx.attrs.x), ctx.attrs.x[FooInfo].a, repr(ctx.attrs.tool), ctx.attrs.tool[FooInfo].a, repr(ctx.attrs.tool.label.configured_target())]", "[\"<dependency root//pkg:b ({L})>\", \"b\", \"<dependency root//pkg:x ({L})>\", \"x\", \"<dependency root//pkg:tool ({L})>\", \"tool\", \"root//pkg:tool ({L}) ({L})\"]");
+    try expectAttrs("[repr(ctx.attrs.d), ctx.attrs.d[FooInfo].a, repr(ctx.attrs.x), ctx.attrs.x[FooInfo].a, repr(ctx.attrs.tool), ctx.attrs.tool[FooInfo].a, repr(ctx.attrs.tool.label.configured_target())]", "[\"<dependency root//pkg:b ({L})>\", \"b\", \"<dependency root//pkg:x ({E})>\", \"x\", \"<dependency root//pkg:tool ({L})>\", \"tool\", \"root//pkg:tool ({L}) ({E})\"]");
+    // One target as a dependency and as an execution dependency: two configured targets, each its own providers.
+    try expectAttrs("[repr(ctx.attrs.on_exec), ctx.attrs.on_exec == ctx.attrs.d, ctx.attrs.on_exec[FooInfo].a]", "[\"<dependency root//pkg:b ({E})>\", False, \"b\"]");
     try expectAttrs("[repr(k) for k in ctx.attrs.keyed]", "[\"<dependency root//pkg:b ({L})>\"]");
 }
 

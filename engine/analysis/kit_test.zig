@@ -13,9 +13,9 @@ const eval = @import("starlark_eval");
 const analysis = @import("analysis.zig");
 const t = std.testing;
 
-/// RULES.toml: the prelude, the cells `root` and `other`, and `//cfg:linux` the one execution platform.
+/// RULES.toml: the prelude, the cells `root` and `other`, and `//cfg:exec` the one execution platform.
 pub const rules_src =
-    \\execution_platforms = ["linux"]
+    \\execution_platforms = ["exec"]
     \\globals = "prelude/prelude.bzl"
     \\
     \\[cells]
@@ -23,6 +23,7 @@ pub const rules_src =
     \\other = "other"
     \\
     \\[platforms]
+    \\exec = "root//cfg:exec"
     \\linux = "root//cfg:linux"
     \\
 ;
@@ -43,11 +44,13 @@ pub const prelude_bzl =
     \\
 ;
 
-/// One platform, `//cfg:linux`, the configuration every test analyses for.
+/// Two platforms: `//cfg:linux`, the configuration every test analyses for, and `//cfg:exec`, the execution platform.
 pub const cfg_build =
     \\constraint_setting(name = "os")
     \\constraint_value(name = "linux_os", constraint_setting = ":os")
+    \\constraint_value(name = "exec_os", constraint_setting = ":os")
     \\platform(name = "linux", constraint_values = [":linux_os"])
+    \\platform(name = "exec", constraint_values = [":exec_os"])
     \\
 ;
 
@@ -85,6 +88,8 @@ pub const Fixture = struct {
     graph: config.Graph,
     targets: config.configured.Targets,
     cfg: *config.Configuration,
+    /// The configuration of `//cfg:exec`.
+    exec: *config.Configuration,
     done: std.ArrayList(Done) = .empty,
     /// The implementations run, one count for each analysis.
     runs: usize = 0,
@@ -93,11 +98,12 @@ pub const Fixture = struct {
     const Done = struct { node: *const config.configured.Node, collection: *const analysis.Collection };
 
     pub fn init(f: *Fixture, a: Allocator, files: []const [2][]const u8) !void {
-        f.* = .{ .a = a, .repo = try Repo.init(a, files), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration) };
+        f.* = .{ .a = a, .repo = try Repo.init(a, files), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration), .exec = try a.create(config.Configuration) };
         f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = f.repo.mem.tree(), .natives = try analysis.natives(a) });
         errdefer f.graph.deinit();
         f.targets = config.configured.Targets.init(&f.graph);
         f.cfg.* = try config.platform.configurationOf(&f.graph, try f.repo.label(a, "//cfg:linux"));
+        f.exec.* = try config.platform.configurationOf(&f.graph, try f.repo.label(a, "//cfg:exec"));
     }
 
     pub fn deinit(f: *Fixture) void {
@@ -172,9 +178,10 @@ pub const Fixture = struct {
         };
     }
 
-    /// `text` with the configuration of `//cfg:linux` written `{L}`.
+    /// `text` with the configuration of `//cfg:linux` written `{L}`, that of `//cfg:exec` `{E}`.
     pub fn plain(f: *Fixture, text: []const u8) ![]const u8 {
-        return std.mem.replaceOwned(u8, f.a, text, try f.cfg.text(f.a), "{L}");
+        const l = try std.mem.replaceOwned(u8, f.a, text, try f.cfg.text(f.a), "{L}");
+        return std.mem.replaceOwned(u8, f.a, l, try f.exec.text(f.a), "{E}");
     }
 };
 
@@ -186,7 +193,7 @@ pub fn repr(a: Allocator, v: eval.value.Value) ![]const u8 {
 }
 
 /// What analysing `target` over `files` gives, as text: `storable <true|false>: <repr of the collection>`, or `error: <message>` (the
-/// analysis's, or the graph's refusal), with the configuration written `{L}`. Everything is allocated from `a`.
+/// analysis's, or the graph's refusal), with the configurations written `{L}` and `{E}` (`plain`). Everything is allocated from `a`.
 pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8) ![]const u8 {
     var f: Fixture = undefined;
     // A refusal of the graph as it reads the platform is a package evaluation that ran out of memory (only a run with allocations

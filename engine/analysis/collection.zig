@@ -38,7 +38,7 @@ const Instance = provider.Instance;
 /// The providers of a target, in the order its implementation returned them.
 pub const Collection = struct {
     providers: []const *Instance,
-    /// Whether each provider is storable (storable.zig): set by `fromImpl`.
+    /// Whether each provider is storable: set by `storable.mark` once the analysis made the collection (context.zig).
     storable: bool = false,
 
     /// The instance of the provider type `p` (named), or null.
@@ -60,7 +60,7 @@ pub const Collection = struct {
     }
 };
 
-/// The collection of `returned`, what a rule's implementation returned, frozen (`ProviderCollection::try_from_value`), or Buck2's refusal.
+/// The collection of `returned`, what a rule's implementation returned (`ProviderCollection::try_from_value`), or Buck2's refusal.
 pub fn fromImpl(ev: *Eval, returned: Value) Error!*Collection {
     if (returned != .list) return ev.fail("expected a list of Provider objects, got {}", &.{.{ .v = returned }});
     const items = returned.list.items.items;
