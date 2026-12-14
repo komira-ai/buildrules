@@ -9,12 +9,13 @@ const analysis = @import("analysis.zig");
 const eval = @import("starlark_eval");
 const t = std.testing;
 
-/// `//pkg:b` returns `DefaultInfo()` and `FooInfo(a = 1)`; `//pkg:t` depends on it and returns `DefaultInfo()`, then `InInfo(v =
-/// <value>)` for each value of `values` (read with `ctx`, `dep` and the globals of the file).
+/// `//pkg:b` returns `DefaultInfo()` and `FooInfo(a = 1)`; `//pkg:t` depends on it and returns `DefaultInfo()` and `InInfo(v = [...])`,
+/// the list holding `ItemInfo(v = <value>)` for each value of `values` (read with `ctx`, `dep` and the globals of the file).
 fn holding(comptime values: []const u8) [2][2][]const u8 {
     return pt.files(
         \\FooInfo = provider(fields = ["a"])
         \\InInfo = provider(fields = ["v"])
+        \\ItemInfo = provider(fields = ["v"])
         \\R = record(a = int)
         \\E = enum("x", "y")
         \\def named():
@@ -28,8 +29,8 @@ fn holding(comptime values: []const u8) [2][2][]const u8 {
         \\b = rule(impl = _b, attrs = {})
         \\def _t(ctx):
         \\    dep = ctx.attrs.d
-        \\    return [DefaultInfo()] + [InInfo(v = v) for v in
-    ++ " " ++ values ++ "]\n" ++
+        \\    return [DefaultInfo(), InInfo(v = [ItemInfo(v = v) for v in
+    ++ " " ++ values ++ "])]\n" ++
         \\t = rule(impl = _t, attrs = {"d": attrs.dep()})
         \\
     ,
@@ -40,7 +41,7 @@ fn holding(comptime values: []const u8) [2][2][]const u8 {
     );
 }
 
-/// The storable flag of each `InInfo` of `//pkg:t` (`holding`), and of its collection.
+/// The storable flag of each `ItemInfo` of `//pkg:t` (`holding`), and of its collection.
 fn flags(a: Allocator, fs: []const [2][]const u8, in: anytype) !struct { each: []const bool, all: bool } {
     var f: kit.Fixture = undefined;
     f.init(a, fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
@@ -48,9 +49,11 @@ fn flags(a: Allocator, fs: []const [2][]const u8, in: anytype) !struct { each: [
     _ = f.analyse("//pkg:b") catch |e| return if (e == error.Refused or e == error.AnalysisFailed) error.OutOfMemory else e;
     const n = try f.node("//pkg:t");
     const c = analysis.run(a, .{ .node = n, .deps = f.depProviders(), .actions = in.actions, .storable_kinds = in.kinds }, &f.failure) catch |e| return if (e == error.AnalysisFailed) error.OutOfMemory else e;
-    const each = try a.alloc(bool, c.providers.len - 1);
-    for (c.providers[1..], each) |i, *e| e.* = i.storable;
+    const items = c.providers[1].values[0].list.items.items;
+    const each = try a.alloc(bool, items.len);
+    for (items, each) |i, *e| e.* = analysis.Instance.fromValue(i).?.storable;
     try t.expect(c.providers[0].storable);
+    try t.expectEqual(c.storable, c.providers[1].storable);
     return .{ .each = each, .all = c.storable };
 }
 
@@ -118,13 +121,13 @@ fn collectionsRun(_: void, a: Allocator, refused: bool) !void {
     defer f.deinit();
     const good = f.analyse("//pkg:b") catch |e| return if (e == error.Refused or e == error.AnalysisFailed) error.OutOfMemory else e;
     const bad = f.analyse("//pkg:t") catch |e| return if (e == error.Refused or e == error.AnalysisFailed) error.OutOfMemory else e;
+    const on_bad = try analysis.collection.dependency(a, (try f.node("//pkg:t")).label, bad);
     if (refused) return;
     try t.expect(good.storable);
     try t.expect(!bad.storable);
     // A collection held in a value is storable when its providers are; a dependency when its collection is.
     try t.expect(analysis.storable.storable(good.toValue(), &.{}));
     try t.expect(!analysis.storable.storable(bad.toValue(), &.{}));
-    const on_bad = try analysis.collection.dependency(a, (try f.node("//pkg:t")).label, bad);
     try t.expect(!analysis.storable.storable(on_bad, &.{}));
 }
 

@@ -117,7 +117,7 @@ fn fmt(comptime f: []const u8, args: anytype) []const u8 {
 
 test "collection: a dependency has its label and its providers, is written with its label, and equals another on the same label" {
     try expectOnDep("[repr(dep), type(dep), repr(dep.label), dep.providers, dir(dep), hasattr(dep, \"nope\")]", "[\"<dependency root//pkg:b ({L})>\", \"Dependency\", \"root//pkg:b ({L})\", [" ++ default_info ++ ", FooInfo(a=1)], [\"get\", \"label\", \"providers\"], False]");
-    try expectOnDep("[ctx.attrs.ds[0] == ctx.attrs.ds[1], ctx.attrs.ds[0] == dep, len({ctx.attrs.ds[0]: 1, ctx.attrs.ds[1]: 2})]", "[True, True, 1]");
+    try expectOnDep("[ctx.attrs.ds[0] == ctx.attrs.ds[1], ctx.attrs.ds[0] == dep, len(dict([(ctx.attrs.ds[0], 1), (ctx.attrs.ds[1], 2)]))]", "[True, True, 1]");
 }
 
 /// What `probe(c, P, Missing)` of the rule's module gives for the collection of `//pkg:b` (`onDep`).
@@ -150,9 +150,10 @@ fn probeRun(_: void, a: Allocator, refused: bool) !void {
     const c = f.analyse("//pkg:b") catch |e| return if (e == error.Refused or e == error.AnalysisFailed) error.OutOfMemory else e;
     const v = c.toValue();
     const got = f.call("//pkg:b", try f.symbol("//pkg:b", "probe"), &.{v}) catch |e| return if (e == error.Starlark or e == error.MemoryLimit) error.OutOfMemory else e;
-    if (refused) return;
-    try t.expectEqualStrings("Providers([" ++ default_info ++ ", FooInfo(a=1)])", try kit.repr(a, v));
-    try t.expectEqualStrings("[FooInfo(a=1), True, False, FooInfo(a=1), None, \"ProviderCollection\", [\"get\"], \"{\\\"DefaultInfo\\\":{\\\"default_output\\\":null,\\\"default_outputs\\\":null,\\\"other_outputs\\\":null,\\\"sub_targets\\\":null},\\\"FooInfo\\\":{\\\"a\\\":1}}\"]", try kit.repr(a, got));
+    const shown = try kit.repr(a, v);
+    const shown_got = try kit.repr(a, got);
+    if (!refused) try t.expectEqualStrings("Providers([" ++ default_info ++ ", FooInfo(a=1)])", shown);
+    if (!refused) try t.expectEqualStrings("[FooInfo(a=1), True, False, FooInfo(a=1), None, \"ProviderCollection\", [\"get\"], \"{\\\"DefaultInfo\\\":{\\\"default_output\\\":null,\\\"default_outputs\\\":null,\\\"other_outputs\\\":null,\\\"sub_targets\\\":null},\\\"FooInfo\\\":{\\\"a\\\":1}}\"]", shown_got);
     const op = "provider collection operation {s} parameter type must be a provider type but not and instance of provider (for example, `RunInfo` or user defined provider type), got `int`";
     const cases = [_][2][]const u8{
         .{ "index", "provider collection does not have a key `BarInfo`, available keys are: [`DefaultInfo`, `FooInfo`]" },
@@ -161,11 +162,16 @@ fn probeRun(_: void, a: Allocator, refused: bool) !void {
     };
     for (cases, 0..) |cs, i| {
         const key: eval.value.Value = if (i == 0) try f.symbol("//pkg:b", "BarInfo") else eval.value.Value.of(1);
-        try t.expectError(error.Starlark, f.call("//pkg:b", try f.symbol("//pkg:b", cs[0]), &.{ v, key }));
-        try t.expectEqualStrings(cs[1], f.failure.message);
+        try expectStarlark(f.call("//pkg:b", try f.symbol("//pkg:b", cs[0]), &.{ v, key }));
+        if (!refused) try t.expectEqualStrings(cs[1], f.failure.message);
     }
-    try t.expectError(error.Starlark, f.call("//pkg:b", try f.symbol("//pkg:b", "index"), &.{ v, eval.value.Value.of(1) }));
-    try t.expectEqualStrings(comptime fmt(op, .{"[]"}), f.failure.message);
+    try expectStarlark(f.call("//pkg:b", try f.symbol("//pkg:b", "index"), &.{ v, eval.value.Value.of(1) }));
+    if (!refused) try t.expectEqualStrings(comptime fmt(op, .{"[]"}), f.failure.message);
+}
+
+/// Expects `call` to have failed: `error.Starlark`, or the error of an allocation refused.
+fn expectStarlark(call: anyerror!eval.value.Value) !void {
+    if (call) |_| return error.TestUnexpectedResult else |e| if (e != error.Starlark) return e;
 }
 
 test "collection: a collection is indexed, asked and written to JSON by provider, and written as Buck2 writes it" {
@@ -184,9 +190,11 @@ fn twiceRun(_: void, a: Allocator, refused: bool) !void {
     try t.expect(first != second);
     try t.expect(first.providers[1] != second.providers[1]);
     const same = f.call("//pkg:t", .{ .builtin = &equal }, &.{ first.toValue(), second.toValue() }) catch |e| return if (e == error.Starlark or e == error.MemoryLimit) error.OutOfMemory else e;
+    const shown_first = try kit.repr(a, first.toValue());
+    const shown_second = try kit.repr(a, second.toValue());
     if (refused) return;
     try t.expectEqual(eval.value.Value.true, same);
-    try t.expectEqualStrings(try kit.repr(a, first.toValue()), try kit.repr(a, second.toValue()));
+    try t.expectEqualStrings(shown_first, shown_second);
 }
 
 /// `equal(c, d)`: whether the collections `c` and `d` hold equal providers, in the same order.
