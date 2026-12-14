@@ -6,8 +6,11 @@
 //!   run, a README program not given and a README that cannot be read;
 //! - every_language_row_has_pass_syntax_run_fixtures: the fixtures of docblocks have the three of each language of its table, and a tree
 //!   that lacks one, or holds a language the table does not have, fails;
-//! - each other fault of a fixture (no expect.json, one that is not a report or names another family's code, a bind.txt or expect.json
-//!   that cannot be read, a docblocks that exits 2, is killed, writes no report or does not start), and every allocation failing.
+//! - a manifest fixture's cli.txt is the --cli-reference of its run: the fixture with none is refused as its expect.json says, one with
+//!   cli.txt is not, and cli.txt added to the first changes its report;
+//! - each other fault of a fixture (no expect.json, one that is not a report or names another family's code, a bind.txt, cli.txt or
+//!   expect.json that cannot be read, a docblocks that exits 2, is killed, writes no report or does not start), and every allocation
+//!   failing.
 //!
 //! The programs are the environment variables DOCBLOCKS, FIXTURE_RUNNER and FAKE_TOOL of the test action (testdata/fake_tool.zig says
 //! what the fake does), and the fixtures of docblocks are `fixtures/` of its writable directory BUILDRULES_TEST_WORK (`exec_tools` and
@@ -265,6 +268,8 @@ test "each other fault of a fixture, with a docblocks that ends badly" {
     try tr.write("fam/exit2/fake.txt", "exit 2\n");
     try tr.write("fam/bind/expect.json", one);
     try tr.tmp.dir.symLink("no-such-file", "tree/fam/bind/bind.txt", .{});
+    try tr.write("fam/cli/expect.json", one);
+    try tr.tmp.dir.symLink("no-such-file", "tree/fam/cli/cli.txt", .{});
     try tr.tmp.dir.makePath("tree/fam/dangling");
     try tr.tmp.dir.symLink("no-such-file", "tree/fam/dangling/expect.json", .{});
     const families = [_]plan.Family{
@@ -275,6 +280,7 @@ test "each other fault of a fixture, with a docblocks that ends badly" {
     in.docblocks = try env(a, "FAKE_TOOL");
     const want =
         \\fam/bind/bind.txt: cannot read: FileNotFound
+        \\fam/cli/cli.txt: cannot read: FileNotFound
         \\fam/dangling/expect.json: cannot read: FileNotFound
         \\fam/exit2: docblocks exited 2: fake: exit 2, report <work>/1.json
         \\fam/noexpect: no expect.json, the report the fixture gives, written by hand
@@ -294,6 +300,27 @@ test "each other fault of a fixture, with a docblocks that ends badly" {
     const got = try tr.faults(absent);
     try t.expect(std.mem.indexOf(u8, got, "fam/exit2: docblocks did not run to its end: FileNotFound\n") != null);
     try sweep(&tr, absent, got);
+}
+
+test "a manifest fixture's cli.txt is the --cli-reference of its run" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tr = try Tree.init(a);
+    defer tr.tmp.cleanup();
+    // cli-reference-missing has no cli.txt, so it is refused with that code; mcp-instructions-long names a cli too and has a cli.txt, so
+    // its report holds its own refusal alone.
+    try tr.copy("manifest/refused/cli-reference-missing");
+    try tr.copy("manifest/refused/mcp-instructions-long");
+    const families = [_]plan.Family{family("manifest", "manifest/refused", .manifest, .code, &.{ "cli-reference-missing", "mcp-instructions-long" })};
+    try t.expectEqualStrings("", try tr.faults(try tr.input(&families)));
+    // With the cli.txt it lacks, its report has no refusal, which its expect.json does not say.
+    try tr.write("manifest/refused/cli-reference-missing/cli.txt", "demo-cli\n");
+    const expect = std.mem.trimRight(u8, try tr.read("manifest/refused/cli-reference-missing/expect.json"), "\n");
+    const got = try tr.faults(try tr.input(&families));
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "manifest/refused/cli-reference-missing: the report of docblocks differs from expect.json from " ++
+        "line 1: expect.json has `{s}`, the report `{{\"refusals\":[]}}`\n", .{expect}), got);
+    try sweep(&tr, try tr.input(&families), got);
 }
 
 test "check fails cleanly on every allocation that fails" {

@@ -1,0 +1,3 @@
+# The elements of the fixture's API with no comment yet, by full name, one a line. The list may only shrink: a name here that has a
+# comment now is refused (allowlist-stale), and so is a new element with no comment that is not here (undocumented-new).
+fixture.v1.Greeter.Wave

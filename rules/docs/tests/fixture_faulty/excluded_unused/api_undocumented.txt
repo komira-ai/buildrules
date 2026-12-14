@@ -1,0 +1,2 @@
+# The elements of this site's API with no comment yet, the same as the green fixture's: its one defect is in docs.toml.
+fixture.v1.Greeter.Wave

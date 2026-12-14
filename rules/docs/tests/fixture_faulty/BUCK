@@ -1,8 +1,9 @@
-# The docs_site fixtures with one defect each (rules/docs/README.md, "docs_site"), all written by hand: each directory is a docs.toml and its
-# pages, and each check that holds the defect is red with its code, and so is the site written behind the checks (`:<name>`). They are
-# left out of //ci:all (ci/all.bzl), and `buck2 bxl //ci:completeness.bxl:check` builds each red one, requires its code in the failure,
-# and requires its control in the green fixture (rules/docs/tests/fixture), or for wrong_flag in this repository's own site (//:docs), or for
-# the repro_* targets repro_without_fault, to build (ci/negative.bzl, FAULTY).
+# The docs_site fixtures with one defect each (rules/docs/README.md, "docs_site"), all written by hand: each directory is a docs.toml and
+# its pages (and an allow file for two of the three with an API, whose proto is greeter.proto), and each check that holds the defect is red
+# with its code, and so is the site written behind the checks (`:<name>`). They are left out of //ci:all (ci/all.bzl), and `buck2 bxl
+# //ci:completeness.bxl:check` builds each red one, requires its code in the failure, and requires its control in the green fixture
+# (rules/docs/tests/fixture), or for wrong_flag in this repository's own site (//:docs), or for the repro_* targets repro_without_fault, to
+# build (ci/negative.bzl, FAULTY).
 load("@buildrules//rules/docs:defs.bzl", "docs_repro", "docs_site")
 load("@buildrules//rules/docs/tests:flagged.bzl", "program_with_flags")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
@@ -67,6 +68,72 @@ docs_site(
     name = "missing_binding",
     manifest = "missing_binding/docs.toml",
     pages = glob(["missing_binding/**/*.md"]),
+)
+
+# The sites with an API: greeter.proto (a copy of the green fixture's, written by hand) and the descriptor set of the green fixture, whose
+# method Wave has no comment.
+_DESCRIPTORS = "//rules/docs/tests/fixture:descriptors"
+
+# undocumented_new: comments are required and no allow file lists Wave. :undocumented_new_api is red with `undocumented-new`, and so is
+# :undocumented_new, the site, which takes the API pages the check did not write.
+docs_site(
+    name = "undocumented_new",
+    manifest = "undocumented_new/docs.toml",
+    pages = glob(["undocumented_new/**/*.md"]),
+    protos = ["greeter.proto"],
+    descriptors = _DESCRIPTORS,
+)
+
+# allowlist_stale: the allow file lists Wave and Hello, and Hello has a comment. :allowlist_stale_api is red with `allowlist-stale`.
+docs_site(
+    name = "allowlist_stale",
+    manifest = "allowlist_stale/docs.toml",
+    pages = glob(["allowlist_stale/**/*.md"]),
+    protos = ["greeter.proto"],
+    descriptors = _DESCRIPTORS,
+    allow_undocumented = "allowlist_stale/api_undocumented.txt",
+)
+
+# excluded_unused: `[api.excluded]` names Greeter/Gone, which greeter.proto does not declare. :excluded_unused_manifest is red with
+# `excluded-unused`.
+docs_site(
+    name = "excluded_unused",
+    manifest = "excluded_unused/docs.toml",
+    pages = glob(["excluded_unused/**/*.md"]),
+    protos = ["greeter.proto"],
+    descriptors = _DESCRIPTORS,
+    allow_undocumented = "excluded_unused/api_undocumented.txt",
+)
+
+# mcp_without_protos_fails: docs.toml declares `[api.mcp]` and `[api]` names a `cli` and no proto. :mcp_without_protos_fails_manifest is red
+# with `mcp-needs-api`, and so is :mcp_without_protos_fails_mcp: its flags are written only behind the manifest's report.
+docs_site(
+    name = "mcp_without_protos_fails",
+    manifest = "mcp_without_protos_fails/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:greeter"},
+    pages = glob(["mcp_without_protos_fails/**/*.md"]),
+    cli = "demo-cli",
+)
+
+# instructions_over_4kib_refused: the page `[api.mcp] instructions` names is 4097 bytes. :instructions_over_4kib_refused_manifest is red with
+# `mcp-instructions-long`, and so is :instructions_over_4kib_refused_mcp.
+docs_site(
+    name = "instructions_over_4kib_refused",
+    manifest = "instructions_over_4kib_refused/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:greeter"},
+    pages = glob(["instructions_over_4kib_refused/**/*.md"]),
+    cli = "demo-cli",
+    protos = glob(["instructions_over_4kib_refused/**/*.proto"]),
+)
+
+# cli_without_reference: docs.toml names `[api] cli`, bound as a tool, and the call gives no `cli`, so the build writes no command
+# reference of it. :cli_without_reference_manifest is red with `cli-reference-missing`, and so is :cli_without_reference, the site behind
+# it.
+docs_site(
+    name = "cli_without_reference",
+    manifest = "cli_without_reference/docs.toml",
+    tools = {"demo-cli": "//rules/docs/tests:greeter"},
+    pages = glob(["cli_without_reference/**/*.md"]),
 )
 
 # The reproducibility check of docs_site (`docs_repro`, the `:<name>_repro` of every site) over repro/, a docs.toml and one page, given

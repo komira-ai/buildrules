@@ -23,6 +23,9 @@
 //! does nothing more, not that the first destroys nothing, so it never makes `destructiveHint` false. A method marked by neither option is
 //! refused as unclassified; one marked ACCESS_WRITE alone gets MCP's defaults for a tool that may destroy.
 //!
+//! The catalog may carry the text the server hands a client when a session opens, `Options.instructions`: the key `instructions`, after
+//! `server` and before `tools`, and absent when there is none.
+//!
 //! Tools are sorted by name. Nothing in the output depends on the machine or the run: no clock, no path, no hash-map order. Everything is
 //! allocated from `alloc` and never freed one by one: give it an arena.
 
@@ -46,6 +49,8 @@ pub const idempotency_field: u32 = 34;
 pub const max_name_len: usize = 100;
 /// The most characters (Unicode code points) of a description.
 pub const max_description: usize = 4096;
+/// The most bytes of `Options.instructions`.
+pub const max_instructions: usize = 4096;
 /// What the comment of an ACCESS_READ method says, and that of an ACCESS_WRITE method does not (white space compared as one space).
 pub const read_phrase = "Changes nothing";
 
@@ -67,6 +72,9 @@ pub const Options = struct {
     secret_option: ?u32 = null,
     /// Methods kept out of the catalog, each `<Service>/<Method>` (the service's own name, without its package).
     excluded: []const []const u8 = &.{},
+    /// What the server tells a client when a session opens (MCP's `InitializeResult.instructions`), or null for none. It is the catalog's
+    /// `instructions` key, right after `server`. The caller has checked it: 1 to `max_instructions` bytes of UTF-8.
+    instructions: ?[]const u8 = null,
 };
 
 pub const Catalog = struct {
@@ -161,11 +169,13 @@ pub fn build(alloc: Allocator, p: *const pool.Pool, selected: []const bool, opts
     var tools = std.json.Array.init(alloc);
     try tools.ensureTotalCapacity(b.tools.items.len);
     for (b.tools.items) |x| tools.appendAssumeCapacity(x.value);
-    const doc = try obj(alloc, &.{
-        .{ "schema", .{ .integer = format_version } },
-        .{ "server", .{ .string = opts.server } },
-        .{ "tools", .{ .array = tools } },
-    });
+    const schema_entry: Entry = .{ "schema", .{ .integer = format_version } };
+    const server_entry: Entry = .{ "server", .{ .string = opts.server } };
+    const tools_entry: Entry = .{ "tools", .{ .array = tools } };
+    const doc = if (opts.instructions) |text|
+        try obj(alloc, &.{ schema_entry, server_entry, .{ "instructions", .{ .string = text } }, tools_entry })
+    else
+        try obj(alloc, &.{ schema_entry, server_entry, tools_entry });
     const json = try std.json.Stringify.valueAlloc(alloc, doc, .{ .whitespace = .indent_2 });
     return .{ .catalog = .{ .json = try std.mem.concat(alloc, u8, &.{ json, "\n" }), .tools = b.tools.items.len } };
 }

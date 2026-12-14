@@ -16,3 +16,4 @@
 # id	dir	argv	setup	exit	stream	match	text	source
 test_print::test_print#16	test_print_data	targets root//:	-	0	stderr	contains	print me	test_print.rs:16
 test_print::test_print#17	test_print_data	targets root//:	-	0	stdout	lacks	print me	test_print.rs:17
+test_project_ignore_patterns::test_plain_ignore_name_with_a_closing_brace	test_project_ignore_patterns_data	targets //:	.buckconfig+=[project]\nignore = a}\n	0	stdout	labels	root//:t	test_project_ignore_patterns.rs:24

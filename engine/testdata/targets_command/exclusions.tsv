@@ -3,7 +3,6 @@
 # id	source	reason	why
 test_call_stacks::test_target_call_stacks_json	test_call_stacks.rs:14	later:targets	the engine's targets has no --stack (buck.target_call_stack)
 test_content_based_paths::test_targets_show_outputs_with_content_based_path	test_content_based_paths.rs:14	later:targets	the engine's targets has no --show-output
-test_recursive::test_targets_recursive	test_recursive.rs:14	later:configurations	the bundled nano_prelude, which the .buckconfig makes the prelude, names `ConfigurationInfo` (cfg_rules.bzl:12), which the engine does not have
 test_skip_targets_with_duplicate_names::test_skip_targets_with_duplicate_names_with_flag	test_skip_targets_with_duplicate_names.rs:22	later:targets	the engine's targets has no --skip-targets-with-duplicate-names
 test_target_hashing::test_target_hashing_accepts_backreferencing_relative_paths	test_target_hashing.rs:16	later:targets	the engine's targets has no --show-target-hash, and the test runs it from a subdirectory (bin)
 test_target_metadata::test_metadata	test_target_metadata.rs:14	later:targets	the engine's targets has no --keep-going

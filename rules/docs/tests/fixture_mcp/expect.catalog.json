@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "server": "demo-server",
+  "instructions": "# The demo server\n\nCall greeter_greet with a name to be greeted. It changes nothing, so call it as often as you like.\n",
+  "tools": [
+    {
+      "name": "greeter_greet",
+      "method": "demo.v1.Greeter/Greet",
+      "access": "read",
+      "argv": [
+        "greeter",
+        "greet"
+      ],
+      "description": "Greets the name it is given. Changes nothing.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "greeting": {
+            "type": "string"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  ]
+}

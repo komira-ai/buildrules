@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! catalog.zig: a catalog of the two hand-written fixtures is read whole, field by field; a catalog of another schema number is refused
 //! by that number before anything else is read; each other refusal, each with its exact line; a key the reader does not know is passed
-//! over; and the name check MCP's tool names are held to.
+//! over; the optional `instructions` (1 to 4096 bytes, counted in bytes) and its refusals; and the name check MCP's tool names are held to.
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
@@ -135,6 +135,47 @@ test "catalog: each refusal of a tool names the tool's index, and its name once 
 
 test "catalog: two tools of one name are refused, the second named" {
     try expectRefused(tool("{\"name\": \"a\", " ++ ok_tail ++ "}, {\"name\": \"b\", " ++ ok_tail ++ "}, {\"name\": \"a\", " ++ ok_tail ++ "}"), "tool a: named twice");
+}
+
+/// A catalog of no tools whose `instructions` is the JSON text `value`.
+fn withInstructions(comptime value: []const u8) []const u8 {
+    return "{\"schema\": 1, \"server\": \"s\", \"instructions\": " ++ value ++ ", \"tools\": []}";
+}
+
+fn quoted(comptime text: []const u8) []const u8 {
+    return "\"" ++ text ++ "\"";
+}
+
+test "catalog: instructions are read as written, and null when the catalog has none" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const guided = try loaded(a, K.guided);
+    try t.expectEqualStrings("Start with get_weather and pass a city name.\nset_units changes every later reply.", guided.instructions.?);
+    try t.expectEqual(@as(usize, 1), guided.tools.len);
+    try t.expect((try loaded(a, K.hostkeeper)).instructions == null);
+    try t.expect((try loaded(a, K.weather)).instructions == null);
+}
+
+test "catalog: instructions of 1 and of 4096 bytes are taken; of 0 and of 4097 bytes, or not a string, are refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one = try loaded(a, withInstructions(quoted("x")));
+    try t.expectEqualStrings("x", one.instructions.?);
+    const longest = try loaded(a, withInstructions(quoted("x" ** 4096)));
+    try t.expectEqual(@as(usize, 4096), longest.instructions.?.len);
+    // the bound is bytes, not characters: 2048 two-byte characters fit, 2049 do not
+    const wide = try loaded(a, withInstructions(quoted("é" ** 2048)));
+    try t.expectEqual(@as(usize, 4096), wide.instructions.?.len);
+    const why = "instructions: not a string of 1 to 4096 bytes";
+    try expectRefused(withInstructions(quoted("")), why);
+    try expectRefused(withInstructions(quoted("x" ** 4097)), why);
+    try expectRefused(withInstructions(quoted("é" ** 2049)), why);
+    try expectRefused(withInstructions("7"), why);
+    try expectRefused(withInstructions("null"), why);
+    try expectRefused(withInstructions("[\"x\"]"), why);
+    try expectRefused(withInstructions("{}"), why);
 }
 
 test "catalog: toolName takes 1 to 128 of the characters MCP allows" {

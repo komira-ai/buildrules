@@ -1,6 +1,18 @@
+//! The tests of the `config` module, one file each; kit_test.zig is what they share.
+
 const std = @import("std");
 const module = @import("config.zig");
 
 test "config: the module answers to the name engine/modules.bzl lists it by" {
     try std.testing.expectEqualStrings("config", module.name());
+}
+
+test {
+    _ = @import("cquery_test.zig");
+    _ = @import("data_test.zig");
+    _ = @import("matrix_test.zig");
+    _ = @import("platform_test.zig");
+    _ = @import("providers_test.zig");
+    _ = @import("resolve_test.zig");
+    _ = @import("rules_test.zig");
 }

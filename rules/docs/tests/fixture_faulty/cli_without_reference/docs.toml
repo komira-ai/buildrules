@@ -1,0 +1,22 @@
+# The docs.toml of the docs_site fixture cli_without_reference (rules/docs/tests/fixture_faulty/BUCK), written by hand with one defect:
+# `[api] cli` names `demo-cli`, which the call binds as a tool, and the call gives no `cli`, so the build writes no command reference.
+schema = 1
+name = "docs-site-cli-without-reference"
+summary = "A docs_site fixture with one defect."
+license = "Apache-2.0"
+lang = "en"
+home = "rules/docs/tests/fixture_faulty/cli_without_reference/index.md"
+
+[pages]
+roots = ["rules/docs/tests/fixture_faulty/cli_without_reference"]
+
+[[section]]
+name = "Start"
+pages = ["rules/docs/tests/fixture_faulty/cli_without_reference/index.md"]
+
+[[binding]]
+name = "demo-cli"
+kind = "command"
+
+[api]
+cli = "demo-cli"

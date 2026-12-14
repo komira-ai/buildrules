@@ -43,7 +43,13 @@ fn inputOf(a: Allocator, dir: std.fs.Dir) !manifest.Input {
         const eq = std.mem.indexOfScalar(u8, line, '=').?;
         try binds.append(a, .{ .name = line[0..eq], .kind = line[eq + 1 ..] });
     }
-    return .{ .docs = "docs.toml", .pages = pages.items, .binds = binds.items };
+    // cli.txt: the program whose command reference the build writes (`--cli-reference`), one line, when the fixture's docs.toml names one.
+    const cli = dir.readFileAlloc(a, "cli.txt", 1 << 16) catch |e| switch (e) {
+        error.FileNotFound => null,
+        else => return e,
+    };
+    const cli_reference: ?[]const u8 = if (cli) |x| std.mem.trimRight(u8, x, "\n") else null;
+    return .{ .docs = "docs.toml", .pages = pages.items, .binds = binds.items, .cli_reference = cli_reference };
 }
 
 fn checked(r: manifest.Result) !manifest.Checked {
@@ -544,7 +550,64 @@ test "an API with a cli no binding declares; an excluded method a proto declares
         .{ "demo.proto", "service Demo { rpc Run(A) returns (B); }\n" },
     });
     defer repo.deinit();
-    try t.expectEqualStrings("docs.toml binding-missing `api.cli` names `demo-cli`, which no [[binding]] declares\n", try repo.check(a, &.{}, false));
+    var input = try inputOf(a, repo.tmp.dir);
+    input.cli_reference = "demo-cli";
+    try t.expectEqualStrings("docs.toml binding-missing `api.cli` names `demo-cli`, which no [[binding]] declares\n", try repo.checkInput(a, input, false));
+}
+
+test "cli_named_without_reference_fails: docs.toml names `api.cli` and the build writes no command reference of it, or of another" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const api =
+        \\
+        \\[[binding]]
+        \\name = "demo-cli"
+        \\kind = "command"
+        \\
+        \\[api]
+        \\cli = "demo-cli"
+        \\
+    ;
+    var repo = try Repo.init(&.{ .{ "docs.toml", base_toml ++ api }, .{ "docs/index.md", index_md } });
+    defer repo.deinit();
+    const line = 1 + std.mem.count(u8, base_toml ++ api, "\n") - 1;
+    var input = try inputOf(a, repo.tmp.dir);
+    input.binds = &.{.{ .name = "demo-cli", .kind = "command" }};
+    try t.expectEqualStrings(try std.fmt.allocPrint(a, "docs.toml:{d} cli-reference-missing\n", .{line}), try repo.checkInput(a, input, true));
+    try t.expectEqualStrings("docs.toml cli-reference-missing `api.cli` names `demo-cli`, and the build writes no command reference of it " ++
+        "(`--cli-reference demo-cli`; docs_site's `cli`)\n", try repo.checkInput(a, input, false));
+    input.cli_reference = "other-cli";
+    try t.expectEqualStrings("docs.toml cli-reference-missing `api.cli` names `demo-cli`, and the build writes the command reference of `other-cli` " ++
+        "(`--cli-reference other-cli`)\n", try repo.checkInput(a, input, false));
+    input.cli_reference = "demo-cli";
+    try t.expectEqualStrings("", try repo.checkInput(a, input, false));
+}
+
+test "a command reference the build writes for a docs.toml with no `api.cli` is refused at line 1" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try Repo.init(&.{ .{ "docs.toml", base_toml }, .{ "docs/index.md", index_md } });
+    defer repo.deinit();
+    var input = try inputOf(a, repo.tmp.dir);
+    input.cli_reference = "demo-cli";
+    try t.expectEqualStrings("docs.toml cli-reference-missing the build writes the command reference of `demo-cli` (`--cli-reference demo-cli`), " ++
+        "and docs.toml has no `api.cli`\n", try repo.checkInput(a, input, false));
+    try t.expectEqualStrings("docs.toml:1 cli-reference-missing\n", try repo.checkInput(a, input, true));
+}
+
+test "the digest: the command reference's program is an input" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try Repo.init(&.{ .{ "docs.toml", base_toml }, .{ "docs/index.md", index_md } });
+    defer repo.deinit();
+    const none = try checked(try manifest.run(a, repo.tmp.dir, .{ .docs = "docs.toml", .pages = &.{"docs/index.md"}, .binds = &.{} }));
+    const some = try checked(try manifest.run(a, repo.tmp.dir, .{ .docs = "docs.toml", .pages = &.{"docs/index.md"}, .binds = &.{}, .cli_reference = "x" }));
+    const other = try checked(try manifest.run(a, repo.tmp.dir, .{ .docs = "docs.toml", .pages = &.{"docs/index.md"}, .binds = &.{}, .cli_reference = "y" }));
+    try t.expect(!std.mem.eql(u8, &none.digest, &some.digest));
+    try t.expect(!std.mem.eql(u8, &some.digest, &other.digest));
 }
 
 test "a page the run is given, or the docs.toml, that cannot be read stops the run" {
@@ -601,6 +664,7 @@ test "pages the check of the tree passes over: one not Markdown, the MCP instruc
     var input = try inputOf(a, repo.tmp.dir);
     input.pages = try std.mem.concat(a, []const u8, &.{ input.pages, &.{"docs/data.txt"} });
     input.binds = &.{.{ .name = "demo-cli", .kind = "command" }};
+    input.cli_reference = "demo-cli";
     // Only docs/extra.md: under the root `docs`, listed by no section, and neither the skill text nor the MCP instructions.
     try t.expectEqualStrings("docs/extra.md:1 page-unlisted\n", try repo.checkInput(a, input, true));
 }

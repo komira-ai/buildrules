@@ -37,7 +37,7 @@ pub const Input = struct {
     readme: []const u8,
 };
 
-/// The largest expect.json, bind.txt and report the gate reads.
+/// The largest expect.json, bind.txt, cli.txt and report the gate reads.
 const max_file = 1 << 20;
 
 /// A directory under a root of the tree, and its files (paths relative to it, sorted).
@@ -150,11 +150,16 @@ fn runFixture(g: *Gate, family: plan.Family, dir: []const u8, rel: []const u8, f
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
         while (lines.next()) |line| try binds.append(g.alloc, line);
     }
+    var cli_reference: ?[]const u8 = null;
+    if (contains(files, "cli.txt")) {
+        const text = try readFile(g, try g.path(&.{ dir, "cli.txt" }), try g.path(&.{ rel, "cli.txt" })) orelse return;
+        cli_reference = firstLine(text);
+    }
     g.runs += 1;
     const n = try std.fmt.allocPrint(g.alloc, "{d}", .{g.runs});
     const report = try g.path(&.{ g.in.work, try std.fmt.allocPrint(g.alloc, "{s}.json", .{n}) });
     const paths: plan.Paths = .{ .docblocks = g.in.docblocks, .runner = g.in.runner, .report = report, .work = try g.path(&.{ g.in.work, n }) };
-    const argv = try plan.argv(g.alloc, family.verb, .{ .files = files, .binds = binds.items }, paths);
+    const argv = try plan.argv(g.alloc, family.verb, .{ .files = files, .binds = binds.items, .cli_reference = cli_reference }, paths);
     const ran = switch (try proc.run(g.alloc, argv, dir)) {
         .ran => |r| r,
         .failed => |why| return g.fault(std.fmt.allocPrint(g.alloc, "{s}: docblocks {s}", .{ rel, why })),

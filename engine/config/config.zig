@@ -1,5 +1,30 @@
-//! The `config` module of the build engine; engine/README.md says what it owns. Its code comes with the change that builds it. Until then it
-//! holds its name only, so that its tests and its coverage measure a line and a branch from the start.
+//! The `config` module of the build engine (engine/README.md): configuration as Buck2 has it at facebook/buck2 commit
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968 (the commit of the buck2 release of tools/buck2): its configuration rules, a target
+//! configured for a platform, and `select()` resolved by the most specific match.
+//!
+//! - data.zig: a configuration (a platform's label and its constraints, or a built-in one), its hash and its name as Buck2 prints them,
+//!   and a configured target label;
+//! - providers.zig: the providers of configuration and `DefaultInfo` as globals of every file, and what a host gives a package
+//!   evaluation (`natives`: those, and engine/select's `select()`);
+//! - graph.zig: the target nodes configuration reads, each package evaluated when first asked for;
+//! - rules.zig: the configuration rules (`constraint_setting`, `constraint_value`, `config_setting`, `platform`, `configuration_alias`,
+//!   `execution_platform`, `execution_platforms`), their providers computed by the engine;
+//! - platform.zig: the platform a target is configured for, and the execution platforms;
+//! - resolve.zig: a target configured: each `select()` resolved, each sum concatenated;
+//! - cquery.zig: `cquery` over a tree, configured targets printed as `buck2 cquery` prints them.
+
+pub const data = @import("data.zig");
+pub const providers = @import("providers.zig");
+pub const graph = @import("graph.zig");
+pub const rules = @import("rules.zig");
+pub const platform = @import("platform.zig");
+pub const resolve = @import("resolve.zig");
+pub const cquery = @import("cquery.zig");
+
+pub const Configuration = data.Configuration;
+pub const Constraint = data.Constraint;
+pub const Graph = graph.Graph;
+pub const configure = resolve.configure;
 
 /// The module's name, as engine/modules.bzl and engine/README.md list it.
 pub fn name() []const u8 {
