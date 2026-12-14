@@ -13,11 +13,6 @@
 //! are blocks of the control-flow graph (the entry of every function, both arms of every branch, the join points), the nearest
 //! thing to branch coverage the compiler gives; zig_cover.zig turns the rows into the package's report.
 //!
-//! The position of a block is that of the instruction after its counter's increment (`afterCounter`), not that of the block's address. The compiler
-//! puts the increment at the start of the block, before the block's first statement, and the increment (with any register it reloads first) carries
-//! the source position of the code compiled just before it: for the error arm of `try f()` on one line, the `return g()` of the next line, which
-//! the tests may well run. The first instruction after the increment is the block's own.
-//!
 //! The runner is a root module of its own, so its own functions carry `@disableInstrumentation()`: they must not count.
 //!
 //! It also defines the callbacks instrumented code calls for a comparison, a switch and an indirect call, as functions that do nothing. Zig's
@@ -153,80 +148,15 @@ fn writeBlocks(path: []const u8) !void {
     var rows = std.ArrayList(u8).empty;
     try rows.print(gpa, "# sancov v1 {d}\n", .{counters.len});
     const info = try std.debug.getSelfDebugInfo();
-    var segments: Segments = .{};
-    try std.posix.dl_iterate_phdr(&segments, Segments.Error, Segments.add);
-    for (counters, pcs) |*hits, pc| {
-        const code: [*]const u8 = @ptrFromInt(pc);
-        const at = afterCounter(code[0..windowAt(segments.list[0..segments.len], pc)], pc, @intFromPtr(hits)) orelse pc;
-        const located = locate(gpa, info, at);
+    for (counters, pcs) |hits, pc| {
+        const located = locate(gpa, info, pc);
         if (located) |l| {
-            try rows.print(gpa, "{s}\t{d}\t{d}\t{d}\t{s}\n", .{ l.file, l.line, l.column, hits.*, l.function });
+            try rows.print(gpa, "{s}\t{d}\t{d}\t{d}\t{s}\n", .{ l.file, l.line, l.column, hits, l.function });
         } else {
-            try rows.print(gpa, "?\t0\t0\t{d}\t?\n", .{hits.*});
+            try rows.print(gpa, "?\t0\t0\t{d}\t?\n", .{hits});
         }
     }
     try std.fs.cwd().writeFile(.{ .sub_path = path, .data = rows.items });
-}
-
-/// How many bytes from a block's address the increment of its counter is looked for in. The increment follows the reload of the registers the block
-/// starts with, and in a function's entry block the prologue and the stack check; 160 bytes hold them in the code zig 0.15 writes for a Debug build.
-pub const counter_window = 160;
-
-/// An executable segment of the program, as loaded: the code a block's address points into.
-pub const Segment = struct { start: usize, end: usize };
-
-/// The executable segments of the loaded program and its libraries (`dl_iterate_phdr`); more than `list` holds are left out, and a block in one of
-/// those keeps its address.
-const Segments = struct {
-    list: [16]Segment = undefined,
-    len: usize = 0,
-
-    /// `add` never fails. The set is not empty because, with libc linked, `std.posix.dl_iterate_phdr` casts the C callback's result back to it,
-    /// and zig refuses a cast to `error{}`.
-    const Error = error{Unreachable};
-
-    fn add(info: *std.posix.dl_phdr_info, size: usize, self: *Segments) Error!void {
-        @disableInstrumentation();
-        _ = size;
-        for (info.phdr[0..info.phnum]) |ph| {
-            if (ph.p_type != std.elf.PT_LOAD or ph.p_flags & std.elf.PF_X == 0 or self.len == self.list.len) continue;
-            self.list[self.len] = .{ .start = info.addr + ph.p_vaddr, .end = info.addr + ph.p_vaddr + ph.p_memsz };
-            self.len += 1;
-        }
-    }
-};
-
-/// How many bytes of code can be read from `pc`: up to the end of the executable segment that holds it, and no more than `counter_window`; none
-/// when no segment holds it (an address of 0, or one outside the code), so nothing outside the loaded code is read.
-pub fn windowAt(segments: []const Segment, pc: usize) usize {
-    @disableInstrumentation();
-    for (segments) |sg| {
-        if (pc >= sg.start and pc < sg.end) return @min(counter_window, sg.end - pc);
-    }
-    return 0;
-}
-
-/// The address just after the instruction of `code` (the machine code at `pc`, x86_64) that writes the counter at address `counter` back: the second
-/// instruction that names it, as a Debug build loads the byte, adds one and stores it; or the only one, for an increment of the byte in place. An
-/// instruction names the counter by a 32-bit displacement that is its last field (a load, a store or an increment has no field after it): the
-/// counter's absolute address, or its address relative to the instruction's end (the only form that matches when the counters lie above 4 GiB).
-/// An instruction with a field after the displacement (`add byte [counter], 1`) is not read right; zig 0.15 writes none. Null when nothing in `code`
-/// names the counter: the caller keeps the block's address.
-pub fn afterCounter(code: []const u8, pc: usize, counter: usize) ?usize {
-    @disableInstrumentation();
-    var found: ?usize = null;
-    var j: usize = 0;
-    while (j + 4 <= code.len) : (j += 1) {
-        const v = std.mem.readInt(u32, code[j..][0..4], .little);
-        const end = pc +% j +% 4;
-        const relative = end +% @as(usize, @bitCast(@as(isize, @as(i32, @bitCast(v)))));
-        if (@as(usize, v) == counter or relative == counter) {
-            if (found != null) return end;
-            found = end;
-            j += 3;
-        }
-    }
-    return found;
 }
 
 const Located = struct { file: []const u8, line: u64, column: u64, function: []const u8 };

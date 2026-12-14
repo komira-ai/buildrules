@@ -139,7 +139,7 @@ test "isTestFunction: a test block's function, and nothing a test only calls" {
 
 const HEAD = "# sancov v1 9\n";
 
-test "blocks: counted per source position and k, not merged: an arm that never ran is not hidden by the arm that did; sorted" {
+test "blocks: counted per source position, not merged: an arm that never ran is not hidden by the arm that did; sorted" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -150,9 +150,9 @@ test "blocks: counted per source position and k, not merged: an arm that never r
         "/w/pkg/a.zig\t3\t1\t0\tf\n" ++
         "/w/pkg/a.zig\t10\t9\t255\tg\n";
     const bs = try Z.blocks(a, raw, "/w", &.{ "pkg/a.zig", "pkg/b.zig" });
-    try t.expectEqual(@as(usize, 5), bs.len);
+    try t.expectEqual(@as(usize, 4), bs.len);
     const out = try Z.render(a, bs);
-    try t.expectEqualStrings("# blocks v3\npkg/a.zig\t3\t1\t0\t0\t1\npkg/a.zig\t10\t5\t0\t0\t1\npkg/a.zig\t10\t5\t1\t1\t1\npkg/a.zig\t10\t9\t0\t1\t1\npkg/b.zig\t9\t3\t0\t0\t1\n", out);
+    try t.expectEqualStrings("# blocks v2\npkg/a.zig\t3\t1\t0\t1\npkg/a.zig\t10\t5\t1\t2\npkg/a.zig\t10\t9\t1\t1\npkg/b.zig\t9\t3\t0\t1\n", out);
 }
 
 test "blocks: a position whose first block ran and whose second did not counts one of two, whatever the order" {
@@ -170,31 +170,7 @@ test "blocks: a position whose first block ran and whose second did not counts o
         "/w/pkg/a.zig\t23\t2\t0\tf\n"; // neither
     const bs = try Z.blocks(a, raw, "/w", &.{"pkg/a.zig"});
     const out = try Z.render(a, bs);
-    try t.expectEqualStrings("# blocks v3\n" ++
-        "pkg/a.zig\t20\t2\t0\t1\t1\npkg/a.zig\t20\t2\t1\t0\t1\n" ++
-        "pkg/a.zig\t21\t2\t0\t0\t1\npkg/a.zig\t21\t2\t1\t1\t1\n" ++
-        "pkg/a.zig\t22\t2\t0\t1\t1\npkg/a.zig\t22\t2\t1\t1\t1\n" ++
-        "pkg/a.zig\t23\t2\t0\t0\t1\npkg/a.zig\t23\t2\t1\t0\t1\n", out);
-}
-
-test "blocks: k numbers the blocks of one function at one position in the order of the rows; each function and each position starts at 0, and the k-th blocks of the instantiations of a generic function are one row" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const raw = HEAD ++
-        "/w/pkg/a.zig\t30\t4\t1\tget__anon_1\n" ++ // one instantiation of a generic function: its two blocks at 30:4
-        "/w/pkg/a.zig\t31\t4\t1\tget__anon_1\n" ++ // another position of it: k starts at 0 again
-        "/w/pkg/a.zig\t30\t4\t0\tget__anon_1\n" ++
-        "/w/pkg/a.zig\t30\t4\t0\tget__anon_2\n" ++ // the other instantiation: its own k from 0
-        "/w/pkg/a.zig\t30\t4\t9\tget__anon_2\n" ++
-        "/w/pkg/b.zig\t30\t4\t0\tget__anon_1\n"; // the same position in another file
-    const bs = try Z.blocks(a, raw, "/w", &.{ "pkg/a.zig", "pkg/b.zig" });
-    const out = try Z.render(a, bs);
-    // 30:4 k 0: the first block of each instantiation, one of them ran; k 1: the second of each, the other ran.
-    try t.expectEqualStrings("# blocks v3\n" ++
-        "pkg/a.zig\t30\t4\t0\t1\t2\npkg/a.zig\t30\t4\t1\t1\t2\n" ++
-        "pkg/a.zig\t31\t4\t0\t1\t1\n" ++
-        "pkg/b.zig\t30\t4\t0\t0\t1\n", out);
+    try t.expectEqualStrings("# blocks v2\npkg/a.zig\t20\t2\t1\t2\npkg/a.zig\t21\t2\t1\t2\npkg/a.zig\t22\t2\t2\t2\npkg/a.zig\t23\t2\t0\t2\n", out);
 }
 
 test "blocks: what is not the code under test is left out" {
