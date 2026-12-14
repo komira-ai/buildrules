@@ -11,18 +11,23 @@
 //!
 //! Lines are kcov's: the executable is built `-fllvm` (the self-hosted backend writes line tables kcov finds no lines in) and run under
 //! kcov, whose Cobertura report cov_normalize maps to repository paths. Blocks are the compiler's: `-ffuzz` has LLVM count the runs of
-//! every basic block, and zig_cov_runner.zig (the test runner of this build) resolves each block's address to a source position and writes
+//! every basic block, and zig_cov_runner.zig (the test runner of this build) resolves each block to a source position (after its counter increment) and writes
 //! them. kcov records no branch for a Zig executable (its report has no `branch` attribute: the line table has no branch information), so the
 //! blocks are the branch figure; see README.md.
 //!
 //! Both come from one executable run once, in the directory it was built in: its debug information names the sources by absolute path,
 //! which the run must find again. The test's environment is the caller's (zig_launch run): the executable sees what `zig test` would give it.
 //!
-//! The blocks file is `# blocks v2`, then one row per distinct source position of an included file, sorted:
-//! `<file> TAB <line> TAB <column> TAB <blocks there that ran> TAB <blocks there>`. A position holds several blocks when it is the position of a
+//! The blocks file is `# blocks v3`, then one row per block of a source position of an included file, sorted:
+//! `<file> TAB <line> TAB <column> TAB <k> TAB <blocks that ran> TAB <blocks>`. A position holds several blocks when it is the position of a
 //! branch (the debug information gives both arms of a condition the lines around it, so two arms can share one) or of a generic function's
-//! instantiations, and each counts. Rows of the test functions themselves are left out: the `try` error exits of a test's assertions never run in
-//! a passing test and are not the code under test.
+//! instantiations, and each counts. `k` tells the blocks of one function at one position apart: the first in the runner's rows is 0, the next 1,
+//! and so on. A function compiled from the same source lists its blocks in the same order in every test executable, so `k` names the same block
+//! in the report of each test of a package, and cov_summary.zig keeps a block that one test ran and another did not as run. The row of `k` counts
+//! that block in each function that has it (each instantiation of a generic function).
+//!
+//! Rows of the test functions themselves are left out: the `try` error exits of a test's assertions never run in a passing test and are not the
+//! code under test.
 //!
 //! Exit status: the test's when it fails (kcov passes it on); 1 when zig, kcov or cov_normalize fail, kcov wrote no report, or no block of an
 //! included file was recorded; 2 for a usage error.
@@ -163,9 +168,13 @@ pub fn normalizeArgv(a: std.mem.Allocator, r: Args, raw: []const u8, out: []cons
     });
 }
 
-/// The blocks at one source position of one file: how many there are and how many ran. A position can hold several (the two arms of a branch, or one
-/// block per instantiation of a generic function): they are counted, not merged, or an arm that never ran would hide behind the arm that did.
-pub const Block = struct { file: []const u8, line: u32, column: u32, hit: u32, total: u32 };
+/// The `k`-th block of the functions at one source position of one file: how many there are (one per function that has it) and how many ran.
+/// A position can hold several (the two arms of a branch, or one block per instantiation of a generic function): they are counted, not merged,
+/// or an arm that never ran would hide behind the arm that did.
+pub const Block = struct { file: []const u8, line: u32, column: u32, k: u32, hit: u32, total: u32 };
+
+/// Where a block is: its source position and its `k` there.
+const Spot = struct { line: u32, column: u32, k: u32 };
 
 pub const BlocksError = error{ BadRow, NoBlocks, OutOfMemory };
 
@@ -190,15 +199,19 @@ fn lessBlock(_: void, x: Block, y: Block) bool {
     const f = std.mem.order(u8, x.file, y.file);
     if (f != .eq) return f == .lt;
     if (x.line != y.line) return x.line < y.line;
-    return x.column < y.column;
+    if (x.column != y.column) return x.column < y.column;
+    return x.k < y.k;
 }
 
 /// The blocks of `raw` (the runner's rows) that lie in the included files of the tree rooted at `cwd`, outside the test functions, counted
-/// per source position, sorted. A row that is not five tab-separated fields is refused; so is a run that
+/// per source position and `k` (a `Block` each, written as a six-field row by `render`), sorted. A runner row that is not five tab-separated
+/// fields is refused; so is a run that
 /// recorded no block of an included file, since a build whose instrumentation did nothing must not read as 0 of 0.
 pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: []const []const u8) BlocksError![]Block {
     var list = std.ArrayList(Block).empty;
-    var index = std.StringArrayHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(u64, usize)).empty;
+    var index = std.StringArrayHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(Spot, usize)).empty;
+    // Per function, file and position: how many of its blocks there were before (the next block's `k`).
+    var seen = std.StringHashMapUnmanaged(u32).empty;
     var rows = std.mem.splitScalar(u8, raw, '\n');
     var first = true;
     while (rows.next()) |row| {
@@ -225,7 +238,11 @@ pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: 
         for (includes) |inc| wanted = wanted or std.mem.eql(u8, inc, rel);
         if (!wanted) continue;
         if (isTestFunction(rel, function)) continue;
-        const key: u64 = (@as(u64, line) << 32) | column;
+        const which = try std.fmt.allocPrint(a, "{s}\x00{s}\x00{d}\x00{d}", .{ function, rel, line, column });
+        const before = try seen.getOrPut(a, which);
+        if (!before.found_existing) before.value_ptr.* = 0;
+        const key: Spot = .{ .line = line, .column = column, .k = before.value_ptr.* };
+        before.value_ptr.* += 1;
         const gop = try index.getOrPut(a, rel);
         if (!gop.found_existing) gop.value_ptr.* = .empty;
         const pos = try gop.value_ptr.getOrPut(a, key);
@@ -235,7 +252,7 @@ pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: 
             if (hits > 0) b.hit += 1;
         } else {
             pos.value_ptr.* = list.items.len;
-            try list.append(a, .{ .file = rel, .line = line, .column = column, .hit = @intFromBool(hits > 0), .total = 1 });
+            try list.append(a, .{ .file = rel, .line = line, .column = column, .k = key.k, .hit = @intFromBool(hits > 0), .total = 1 });
         }
     }
     if (list.items.len == 0) return error.NoBlocks;
@@ -246,8 +263,8 @@ pub fn blocks(a: std.mem.Allocator, raw: []const u8, cwd: []const u8, includes: 
 /// The text of the blocks file.
 pub fn render(a: std.mem.Allocator, bs: []const Block) ![]u8 {
     var o = std.ArrayList(u8).empty;
-    try o.appendSlice(a, "# blocks v2\n");
-    for (bs) |b| try o.print(a, "{s}\t{d}\t{d}\t{d}\t{d}\n", .{ b.file, b.line, b.column, b.hit, b.total });
+    try o.appendSlice(a, "# blocks v3\n");
+    for (bs) |b| try o.print(a, "{s}\t{d}\t{d}\t{d}\t{d}\t{d}\n", .{ b.file, b.line, b.column, b.k, b.hit, b.total });
     return o.toOwnedSlice(a);
 }
 

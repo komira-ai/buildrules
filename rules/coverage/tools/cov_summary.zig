@@ -12,9 +12,10 @@
 //! `--unmeasured` names the package's `coverage_unmeasured.txt` (cov_unmeasured.zig): the listed sources are accepted when no report names them, printed as
 //! `unmeasured: <path>: <reason>` after the totals, and left out of the line and branch totals; a stale or malformed entry fails the action.
 //!
-//! `--blocks` is a zig_cover.zig block report (Zig's branch figure: the compiler's basic blocks, `<file> TAB <line> TAB <column> TAB <hit> TAB <total>`).
-//! With any, the output continues after the line total with the same listing prefixed `branches `: the blocks at a position that ran are the most
-//! any report hit, `--expect` limits the total to the package's own sources, and a source in no block report is refused as it is in no line report.
+//! `--blocks` is a zig_cover.zig block report (Zig's branch figure: the compiler's basic blocks, `<file> TAB <line> TAB <column> TAB <k> TAB <hit>
+//! TAB <total>`, `# blocks v3`; the rows of `# blocks v2` have no `k` and are read as `k` 0). With any, the output continues after the line total
+//! with the same listing prefixed `branches `: the `k`-th blocks of a position that ran are the most any report hit, `--expect` limits the
+//! total to the package's own sources, and a source in no block report is refused as it is in no line report.
 //!
 //! `--branch-lcov` is a branch record file of one Mojo test (cov_branch_classify's output; branch_lcov.zig has the format and what is
 //! refused): lcov `BRDA` lines keyed by decision and arm. With any, the output continues after the line total with the same listing
@@ -87,23 +88,27 @@ pub fn addReport(a: std.mem.Allocator, files: *std.StringArrayHashMapUnmanaged(L
     }
 }
 
-/// The blocks at one source position: how many ran, how many there are.
+/// The `k`-th blocks at one source position: how many ran, how many there are.
 pub const BlockCount = struct { hit: u32, total: u32 };
-pub const BlockPositions = std.AutoArrayHashMapUnmanaged(u64, BlockCount);
+/// A source position and the `k` of a block there (zig_cover.zig).
+pub const BlockKey = struct { line: u32, column: u32, k: u32 };
+pub const BlockPositions = std.AutoArrayHashMapUnmanaged(BlockKey, BlockCount);
 
-/// Folds one block report (zig_cover.zig's) into `files` (path -> `line << 32 | column` -> counts). Two reports of one position (two tests of a
-/// package compile the same code) keep the larger of each count: they are the same blocks run by different tests, so the blocks of a position
-/// that ran in one report or the other are the larger count, not the sum.
+/// Folds one block report (zig_cover.zig's) into `files` (path -> position and `k` -> counts). Two reports of one position and `k` (two tests
+/// of a package compile the same code) keep the larger of each count: they are the same blocks run by different tests, so the blocks that ran in
+/// one report or the other are the larger count, not the sum. Two blocks of one position with different `k` are different blocks: one test
+/// running the first and another the second ran both.
 pub fn addBlocks(a: std.mem.Allocator, files: *std.StringArrayHashMapUnmanaged(BlockPositions), text: []const u8) !void {
     var it = std.mem.splitScalar(u8, text, '\n');
     const first = it.next() orelse return error.BadReport;
-    if (!std.mem.eql(u8, first, "# blocks v2")) return error.BadReport;
+    const with_k = if (std.mem.eql(u8, first, "# blocks v3")) true else if (std.mem.eql(u8, first, "# blocks v2")) false else return error.BadReport;
     while (it.next()) |row| {
         if (row.len == 0) continue;
         var f = std.mem.splitScalar(u8, row, '\t');
         const file = f.next() orelse return error.BadReport;
         const line = std.fmt.parseInt(u32, f.next() orelse return error.BadReport, 10) catch return error.BadReport;
         const col = std.fmt.parseInt(u32, f.next() orelse return error.BadReport, 10) catch return error.BadReport;
+        const k: u32 = if (with_k) (std.fmt.parseInt(u32, f.next() orelse return error.BadReport, 10) catch return error.BadReport) else 0;
         const hit = std.fmt.parseInt(u32, f.next() orelse return error.BadReport, 10) catch return error.BadReport;
         const total = std.fmt.parseInt(u32, f.next() orelse return error.BadReport, 10) catch return error.BadReport;
         if (f.next() != null or total == 0 or hit > total) return error.BadReport;
@@ -112,7 +117,7 @@ pub fn addBlocks(a: std.mem.Allocator, files: *std.StringArrayHashMapUnmanaged(B
             gop.key_ptr.* = try a.dupe(u8, file);
             gop.value_ptr.* = .empty;
         }
-        const pos = try gop.value_ptr.getOrPut(a, (@as(u64, line) << 32) | col);
+        const pos = try gop.value_ptr.getOrPut(a, .{ .line = line, .column = col, .k = k });
         if (pos.found_existing) {
             pos.value_ptr.hit = @max(pos.value_ptr.hit, hit);
             pos.value_ptr.total = @max(pos.value_ptr.total, total);
