@@ -13,9 +13,11 @@
 //! writes it: each configured target's label a key, and its value an object of the attributes asked for, by name, each the configured
 //! value as engine/select's json.zig writes one. The targets are sorted by their configured label's text, each once.
 //!
-//! A target incompatible with its configuration (it took a `select_incompatible`, or its `target_compatible_with` or `compatible_with`
-//! does not match: resolve.zig) is left out, and the error stream says so:
-//! `Skipped 1 incompatible targets:` and a line `  <configured label>` each, as Buck2 says it.
+//! Each target is configured with its dependencies (configured.zig): a dependency is printed as its configured label, and a toolchain
+//! target with its execution configuration too, `cell//pkg:name (cfg) (exec cfg)`. A target incompatible with its configuration by its
+//! own cause (it took a `select_incompatible`, or its `target_compatible_with` or `compatible_with` does not match) is left out, whether a
+//! pattern or its own label gave it, as `buck2 cquery` leaves it out, and the error stream says so: `Skipped 1 incompatible targets:` and
+//! a line `  <configured label>` each, as Buck2 says it. A target incompatible because of a dependency is refused (configured.zig).
 //!
 //! Exit codes: 0 printed; 1 refused (the reason on the error stream); 2 usage.
 
@@ -32,7 +34,7 @@ const data = @import("data.zig");
 const providers = @import("providers.zig");
 const graph = @import("graph.zig");
 const platform = @import("platform.zig");
-const resolve = @import("resolve.zig");
+const configured = @import("configured.zig");
 const Graph = graph.Graph;
 
 pub const exit_ok: u8 = 0;
@@ -161,7 +163,7 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
     };
 }
 
-const Found = struct { text: []const u8, configured: resolve.Configured };
+const Found = struct { text: []const u8, configured: *const configured.Node };
 
 fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Writer.Error)!u8 {
     const flag: ?labels.Label = if (args.platform) |p| (try platform.named(g, p)) orelse try parseLabel(g, p, "--target-platforms") else null;
@@ -178,20 +180,21 @@ fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Wri
             .recursive => return g.refuse("cquery: the recursive pattern `{s}` is not taken: give a target or a package", &.{p}),
         }
     }
+    var targets = configured.Targets.init(g);
     var found: std.ArrayList(Found) = .empty;
     var skipped: std.ArrayList([]const u8) = .empty;
     for (nodes.items) |n| {
         const cfg = try a.create(data.Configuration);
         cfg.* = try platform.targetConfiguration(g, n, flag);
-        switch (try resolve.configure(g, n, cfg)) {
-            .configured => |c| {
-                const t = try c.label.text(a);
-                for (found.items) |f| {
-                    if (std.mem.eql(u8, f.text, t)) break;
-                } else try found.append(a, .{ .text = t, .configured = c });
-            },
-            .incompatible => try skipped.append(a, try data.configured(n.label, cfg).text(a)),
-        }
+        // `buck2 cquery` leaves out an incompatible target it was given by name, as it does one of a pattern.
+        const c = try targets.requested(n, cfg, .pattern) orelse {
+            try skipped.append(a, try data.configured(n.label, cfg).text(a));
+            continue;
+        };
+        const t = try c.label.text(a);
+        for (found.items) |f| {
+            if (std.mem.eql(u8, f.text, t)) break;
+        } else try found.append(a, .{ .text = t, .configured = c });
     }
     std.mem.sort(Found, found.items, {}, foundLess);
     if (skipped.items.len != 0) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! comments.zig: which comment documents an element, how its text is cleaned, the package conventions text, a table cell, and an
-//! allocation that fails.
+//! comments.zig: which comment documents an element, how its text is cleaned, the package conventions text, a table cell, the first
+//! sentence of a comment, and an allocation that fails.
 
 const std = @import("std");
 const comments = @import("comments.zig");
@@ -98,11 +98,42 @@ test "comments: the package conventions text: a leading block of syntax, then of
     }
 }
 
+test "comments: the first sentence of a comment, as one line" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_][2][]const u8{
+        // Cut after the first mark that a space follows; the rest of the paragraph goes.
+        .{ "How far the hosts are. Changes nothing.", "How far the hosts are." },
+        // A sentence over two lines is one line, each line's white space at its ends dropped.
+        .{ "A host the coordinator knows. Its node id\nis its name.", "A host the coordinator knows." },
+        .{ "One sentence that runs\n  over two lines, indented.\nThe next.", "One sentence that runs over two lines, indented." },
+        .{ "Is it up? It says so.", "Is it up?" },
+        .{ "Stop!\tNow.", "Stop!\tNow." },
+        // A mark with no space after it is inside the sentence: a version, a path, a duration.
+        .{ "Waits 1.5s for v1.2 at a.b/c. Then fails.", "Waits 1.5s for v1.2 at a.b/c." },
+        // The paragraph's end ends the sentence, with or without a mark.
+        .{ "No mark here\nat all", "No mark here at all" },
+        .{ "Ends with a mark.", "Ends with a mark." },
+        // Only the first paragraph: a blank line, or one of white space only, ends it; blank lines before it are skipped.
+        .{ "First paragraph\n\nSecond. Sentence.", "First paragraph" },
+        .{ "First paragraph\n \t \nSecond.", "First paragraph" },
+        .{ "\n  \nAfter blank lines. More.", "After blank lines." },
+        // An abbreviation is a mark too.
+        .{ "Rolls, e.g. a release.", "Rolls, e.g." },
+        // Nothing but white space is empty.
+        .{ "  ", "" },
+        .{ "", "" },
+    };
+    for (cases) |c| try t.expectEqualStrings(c[1], try comments.firstSentence(a, c[0]));
+}
+
 test "comments: an allocation that fails is returned" {
     const loc: Location = .{ .path = &comments.syntax_path, .leading = " x\n", .detached = &.{" y\n"} };
     try t.expectError(error.OutOfMemory, comments.doc(t.failing_allocator, &loc));
     try t.expectError(error.OutOfMemory, comments.clean(t.failing_allocator, " x"));
     try t.expectError(error.OutOfMemory, comments.tableCell(t.failing_allocator, "x"));
+    try t.expectError(error.OutOfMemory, comments.firstSentence(t.failing_allocator, "x"));
     try t.expectError(error.OutOfMemory, comments.conventions(t.failing_allocator, &.{loc}));
     // An empty leading comment takes no allocation, so the one that fails is the detached block's.
     const detached_only: Location = .{ .path = &comments.syntax_path, .detached = &.{" y\n"} };

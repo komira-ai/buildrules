@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! render_md.zig, case by case: each rule of the type column (maps, oneofs, labels, every scalar type), the access option, streaming,
-//! a service with no method, a package with no type, a file with no package, the order of files, the refusals of two pages for one path
-//! and two headings with one anchor, the services a caller selects, and every allocation failing.
+//! the type pages and the package page's line for each type, a service with no method, a package with no type, a file with no package,
+//! the order of files, the refusals of two type pages for one path, of two other pages for one path and of two headings with one
+//! anchor, a name that is not an identifier, the services a caller selects, and every allocation failing.
 
 const std = @import("std");
 const render_md = @import("render_md.zig");
@@ -34,6 +35,8 @@ test "render: kebab case, anchors and JSON names" {
     try t.expectEqualStrings("x", try render_md.jsonName(a, "x_"));
     try t.expectEqualStrings("acme.v1.md", try render_md.packagePath(a, "acme.v1"));
     try t.expectEqualStrings("_no_package.md", try render_md.packagePath(a, ""));
+    try t.expectEqualStrings("acme.v1/Req.Grp.md", try render_md.typePath(a, "acme.v1", "Req.Grp"));
+    try t.expectEqualStrings("_no_package/M.md", try render_md.typePath(a, "", "M"));
 }
 
 fn accessOf(number: u32, value: wire.Value) []const u8 {
@@ -104,9 +107,12 @@ fn types(a: Allocator) ![]u8 {
         try R.enumOf(a, 5, "Level", &.{ "LEVEL_UNSPECIFIED", "LEVEL_HIGH" }),
         // No field names it: it is on no page.
         try R.enumOf(a, 5, "Unused", &.{"UNUSED_UNSPECIFIED"}),
-        // Comments on Req, on Mood and on a value of Level, so a package page shows a message's, an enum's and a value's comment.
+        // Comments on Req, on Mood and on a value of Level, so a type page shows a message's, an enum's and a value's comment; Req's
+        // is two sentences and the package page lists it with the first; Grp's is white space only, and the package page lists it with
+        // none.
         try E.msg(a, 9, &.{
-            try R.doc(a, &.{ 4, 0 }, " The request.\n"),
+            try R.doc(a, &.{ 4, 0 }, " The request. Of every method.\n"),
+            try R.doc(a, &.{ 4, 0, 3, 3 }, "   \n"),
             try R.doc(a, &.{ 5, 0 }, " How one feels.\n"),
             try R.doc(a, &.{ 5, 1, 2, 1 }, " Very.\n"),
         }),
@@ -127,8 +133,8 @@ test "render: the type column, case by case" {
     const rows = [_][]const u8{
         // A map is map<K, V>, the value with its JSON note or its link; a map entry with no value field is the repeated message.
         "| `counts` | `counts` | map<string, int64 (JSON: decimal string)> | 1 |",
-        "| `moods` | `moods` | map<int32, [Mood](../acme.v1.md#mood) (JSON: the value's name as a string)> | 2 |",
-        "| `bad` | `bad` | repeated [Req.BadEntry](../acme.v1.md#reqbadentry) | 3 |",
+        "| `moods` | `moods` | map<int32, [Mood](../acme.v1/Mood.md) (JSON: the value's name as a string)> | 2 |",
+        "| `bad` | `bad` | repeated [Req.BadEntry](../acme.v1/Req.BadEntry.md) | 3 |",
         // A field of a oneof names it; a oneof the message does not declare, or whose declaration does not read, is `?`.
         "| `x` | `x` | string (oneof `kind`) | 4 |",
         "| `y` | `y` | string (oneof `?`) | 5 |",
@@ -140,7 +146,7 @@ test "render: the type column, case by case" {
         "| `not_optional` | `notOptional` | string | 10 |",
         "| `odd_optional` | `oddOptional` | string | 11 |",
         "| `odd_json` | `oddJson` | string | 12 |",
-        "| `grouped` | `grouped` | [Req.Grp](../acme.v1.md#reqgrp) | 13 |",
+        "| `grouped` | `grouped` | [Req.Grp](../acme.v1/Req.Grp.md) | 13 |",
         "| `untyped` | `untyped` | unknown type | 14 |",
         "| `d` | `d` | double | 15 |",
         "| `fl` | `fl` | float | 16 |",
@@ -150,7 +156,7 @@ test "render: the type column, case by case" {
         "| `sf32` | `sf32` | sfixed32 | 20 |",
         "| `s32` | `s32` | sint32 | 21 |",
         // A repeated enum is a repeated link, not a map.
-        "| `levels` | `levels` | repeated [Level](../acme.v1.md#level) (JSON: the value's name as a string) | 22 |",
+        "| `levels` | `levels` | repeated [Level](../acme.v1/Level.md) (JSON: the value's name as a string) | 22 |",
         // An empty json_name is no json_name.
         "| `empty_json` | `emptyJson` | string | 23 |",
     };
@@ -165,18 +171,27 @@ test "render: the type column, case by case" {
     const watch = try R.pageOf(r, "Svc/Watch.md");
     try t.expect(std.mem.indexOf(u8, watch, "## Request: stream of Req\n") != null);
     try t.expect(std.mem.indexOf(u8, watch, "## Response: stream of Req\n") != null);
-    // The package page lists Req, Req.Grp and Mood, and no map entry.
+    // The package page lists each type a page reaches, in file order, messages before enums, each with the first sentence of its comment:
+    // Req, the map entry that is no map (it is shown as a message, so it has a page), Req.Grp (whose comment is white space only, so no
+    // sentence), Mood and Level. No map entry a type cell writes as a map, and not Unused.
     const pkg = try R.pageOf(r, "acme.v1.md");
-    try t.expect(std.mem.indexOf(u8, pkg, "### Req\n") != null);
-    try t.expect(std.mem.indexOf(u8, pkg, "### Req.Grp\n") != null);
-    try t.expect(std.mem.indexOf(u8, pkg, "### Mood\n") != null);
-    try t.expect(std.mem.indexOf(u8, pkg, "Entry\n") == null);
-    try t.expect(std.mem.indexOf(u8, pkg, "Unused") == null);
-    // Each enum's table holds its own values only.
-    try t.expect(std.mem.indexOf(u8, pkg, "### Mood\n\n`acme.v1.Mood` · enum; in JSON, the value's name as a string\n\nHow one feels.\n\n" ++
-        "| value | no. | comment |\n|---|---|---|\n| `MOOD_UNSPECIFIED` | 0 | _No comment in the proto._ |\n\n### Level\n") != null);
-    try t.expect(std.mem.indexOf(u8, pkg, "| `LEVEL_HIGH` | 1 | Very. |\n") != null);
-    try t.expect(std.mem.indexOf(u8, pkg, "### Req\n\n`acme.v1.Req` · message\n\nThe request.\n\n") != null);
+    try t.expect(std.mem.endsWith(u8, pkg, "\n## Types\n\n" ++
+        "- [Req](acme.v1/Req.md) · message · The request.\n" ++
+        "- [Req.BadEntry](acme.v1/Req.BadEntry.md) · message · _No comment in the proto._\n" ++
+        "- [Req.Grp](acme.v1/Req.Grp.md) · message\n" ++
+        "- [Mood](acme.v1/Mood.md) · enum · How one feels.\n" ++
+        "- [Level](acme.v1/Level.md) · enum · _No comment in the proto._\n"));
+    try t.expectEqualStrings("Svc.md\nSvc/Do.md\nSvc/Watch.md\nacme.v1.md\nacme.v1/Level.md\nacme.v1/Mood.md\nacme.v1/Req.BadEntry.md\n" ++
+        "acme.v1/Req.Grp.md\nacme.v1/Req.md\n", try R.paths(a, r));
+    // Each enum's page holds its own values only, with their comments.
+    try t.expectEqualStrings("# Mood\n\n`acme.v1.Mood` · enum; in JSON, the value's name as a string\n\nHow one feels.\n\n" ++
+        "| value | no. | comment |\n|---|---|---|\n| `MOOD_UNSPECIFIED` | 0 | _No comment in the proto._ |\n", try R.pageOf(r, "acme.v1/Mood.md"));
+    try t.expect(std.mem.indexOf(u8, try R.pageOf(r, "acme.v1/Level.md"), "| `LEVEL_HIGH` | 1 | Very. |\n") != null);
+    // A message's page holds its whole comment, its links from its package's directory, and what has no fields says so.
+    const req = try R.pageOf(r, "acme.v1/Req.md");
+    try t.expect(std.mem.startsWith(u8, req, "# Req\n\n`acme.v1.Req` · message\n\nThe request. Of every method.\n\n| field |"));
+    try t.expect(std.mem.indexOf(u8, req, "| `grouped` | `grouped` | [Req.Grp](../acme.v1/Req.Grp.md) | 13 |") != null);
+    try t.expectEqualStrings("# Req.Grp\n\n`acme.v1.Req.Grp` · message\n\n  \n\nNo fields.\n", try R.pageOf(r, "acme.v1/Req.Grp.md"));
 }
 
 test "render: a service with no method, a package with no type, a file with no package" {
@@ -206,13 +221,15 @@ test "render: a service with no method, a package with no type, a file with no p
         try R.message(a, "M", &.{try R.field(a, "next", 1, opt, S.message_type, ".M", &.{})}),
         try R.service(a, "S", &.{try R.rpc(a, "R", ".M", ".M", &.{})}),
     }), .{}, &diag);
-    try t.expectEqualStrings("S.md\nS/R.md\n_no_package.md\n", try R.paths(a, bare));
-    try t.expect(std.mem.indexOf(u8, try R.pageOf(bare, "S/R.md"), "## Request: M\n\n| field | JSON name | type | no. | comment |\n|---|---|---|---|---|\n| `next` | `next` | [M](../_no_package.md#m) | 1 |") != null);
+    try t.expectEqualStrings("S.md\nS/R.md\n_no_package.md\n_no_package/M.md\n", try R.paths(a, bare));
+    try t.expect(std.mem.indexOf(u8, try R.pageOf(bare, "S/R.md"), "## Request: M\n\n| field | JSON name | type | no. | comment |\n|---|---|---|---|---|\n| `next` | `next` | [M](../_no_package/M.md) | 1 |") != null);
     try t.expect(std.mem.startsWith(u8, try R.pageOf(bare, "S.md"), "# S\n\n`S` · package: [(no package)](_no_package.md)\n"));
     const page = try R.pageOf(bare, "_no_package.md");
     try t.expect(std.mem.startsWith(u8, page, "# (no package)\n\n"));
-    try t.expect(std.mem.indexOf(u8, page, "### M\n\n`M` · message\n") != null);
-    try t.expect(std.mem.indexOf(u8, page, "| `next` | `next` | [M](#m) | 1 |") != null);
+    try t.expect(std.mem.endsWith(u8, page, "\n## Types\n\n- [M](_no_package/M.md) · message · _No comment in the proto._\n"));
+    const m = try R.pageOf(bare, "_no_package/M.md");
+    try t.expect(std.mem.startsWith(u8, m, "# M\n\n`M` · message\n"));
+    try t.expect(std.mem.indexOf(u8, m, "| `next` | `next` | [M](../_no_package/M.md) | 1 |") != null);
 }
 
 test "render: the conventions of a package's files in file-name order, and services by file name" {
@@ -250,17 +267,38 @@ test "render: the conventions of a package's files in file-name order, and servi
     ));
 }
 
-test "render: two pages for one path, and two headings with one anchor, are refused" {
+/// A set whose file with no package and whose package `_no_package` each have a message M a method reaches: two types for the page
+/// `_no_package/M.md`.
+fn noPackageTwice(a: Allocator) ![]u8 {
+    return E.cat(a, &.{
+        try R.file(a, "x.proto", "", &.{ try R.message(a, "M", &.{}), try R.service(a, "S", &.{try R.rpc(a, "R", ".M", ".M", &.{})}) }),
+        try R.file(a, "y.proto", "_no_package", &.{ try R.message(a, "M", &.{}), try R.service(a, "T", &.{try R.rpc(a, "R", "._no_package.M", "._no_package.M", &.{})}) }),
+    });
+}
+
+test "render: two type pages for one path, two other pages for one path, and two headings with one anchor, are refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var diag: pool.Diagnostic = .{};
+    // Two types for one page, refused with their own message naming both (before the package pages of one path).
+    try t.expectError(error.DuplicatePath, R.renderSet(a, try noPackageTwice(a), .{}, &diag));
+    try t.expectEqualStrings("_no_package/M.md: two types would be written to this path: M and _no_package.M", diag.message);
     const two = try E.cat(a, &.{
         try R.file(a, "a/a.proto", "a", &.{try R.service(a, "Api", &.{})}),
         try R.file(a, "b/b.proto", "b", &.{try R.service(a, "Api", &.{})}),
     });
     try t.expectError(error.DuplicatePath, R.renderSet(a, two, .{}, &diag));
     try t.expectEqualStrings("Api.md: two pages would be written to this path (two services of one name, or a service named as a package)", diag.message);
+    // A service named as a package: the service page and the package page share a path, and so do the method page and the type page.
+    const named = try R.file(a, "s.proto", "Svc", &.{ try R.message(a, "Do", &.{}), try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".Svc.Do", ".Svc.Do", &.{})}) });
+    try t.expectError(error.DuplicatePath, R.renderSet(a, named, .{}, &diag));
+    try t.expectEqualStrings("Svc.md: two pages would be written to this path (two services of one name, or a service named as a package)", diag.message);
+    // A package named as a heading of its page.
+    const heading = try R.file(a, "p.proto", "Types", &.{ try R.message(a, "M", &.{}), try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".Types.M", ".Types.M", &.{})}) });
+    try t.expectError(error.DuplicateAnchor, R.renderSet(a, heading, .{}, &diag));
+    try t.expectEqualStrings("Types.md: two headings have the anchor #types", diag.message);
+    // A.B and AB, which shared an anchor when the package page held a section for each, are two pages now.
     const anchors = try R.file(a, "p.proto", "p", &.{
         try R.message(a, "A", &.{try R.nested(a, "B", &.{})}),
         try R.message(a, "AB", &.{}),
@@ -270,8 +308,8 @@ test "render: two pages for one path, and two headings with one anchor, are refu
         }),
         try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".p.Req", ".p.Req", &.{})}),
     });
-    try t.expectError(error.DuplicateAnchor, R.renderSet(a, anchors, .{}, &diag));
-    try t.expectEqualStrings("p.md: two headings have the anchor #ab", diag.message);
+    const r = try R.renderSet(a, anchors, .{}, &diag);
+    try t.expectEqualStrings("Svc.md\nSvc/Do.md\np.md\np/A.B.md\np/AB.md\np/Req.md\n", try R.paths(a, r));
 }
 
 test "render: only the services selected have pages, and none selected is no page" {
@@ -285,13 +323,13 @@ test "render: only the services selected have pages, and none selected is no pag
     var diag: pool.Diagnostic = .{};
     const p = try pool.build(a, try descriptor.decodeSet(a, bytes), &diag);
     const second = try render_md.render(a, &p, &.{ false, true }, .{}, &diag);
-    try t.expectEqualStrings("Second.md\nSecond/Do.md\nb.md\n", try R.paths(a, second));
+    try t.expectEqualStrings("Second.md\nSecond/Do.md\nb.md\nb/N.md\n", try R.paths(a, second));
     const none = try render_md.render(a, &p, &.{ false, false }, .{}, &diag);
     try t.expectEqual(@as(usize, 0), none.pages.len);
     try t.expectEqual(@as(usize, 0), none.undocumented.len);
 }
 
-test "render: a service, method or package name that is not an identifier is refused: it would make a path outside --out" {
+test "render: a service, method, package, message or enum name that is not an identifier is refused: it would make a path outside --out" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -317,6 +355,23 @@ test "render: a service, method or package name that is not an identifier is ref
     });
     try t.expectError(error.BadName, R.renderSet(a, typed, .{}, &diag));
     try t.expectEqualStrings("q.: package name \"q.\" is not a protobuf identifier, and a page path is made of it", diag.message);
+    // A message or enum a page reaches: its own name is one identifier, and its name in its package (with the messages it is nested in)
+    // identifiers joined by `.`.
+    const bad_types = [_]struct { parts: []const []const u8, type_name: []const u8, kind: i32, message: []const u8 }{
+        .{ .parts = &.{try R.message(a, "../x", &.{})}, .type_name = ".p.../x", .kind = S.message_type, .message = "p.../x: message name \"../x\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .parts = &.{try R.enumOf(a, 5, "a/b", &.{"V"})}, .type_name = ".p.a/b", .kind = S.enum_type, .message = "p.a/b: enum name \"a/b\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .parts = &.{try R.message(a, "A.B", &.{})}, .type_name = ".p.A.B", .kind = S.message_type, .message = "p.A.B: message name \"A.B\" is not a protobuf identifier, and a page path is made of it" },
+        .{ .parts = &.{try R.message(a, "Out-er", &.{try R.nested(a, "In", &.{})})}, .type_name = ".p.Out-er.In", .kind = S.message_type, .message = "p.Out-er.In: message name \"Out-er.In\" is not a protobuf identifier, and a page path is made of it" },
+    };
+    for (bad_types) |c| {
+        const bytes = try R.file(a, "p.proto", "p", &.{
+            try E.cat(a, c.parts),
+            try R.message(a, "M", &.{try R.field(a, "t", 1, opt, c.kind, c.type_name, &.{})}),
+            try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".p.M", ".p.M", &.{})}),
+        });
+        try t.expectError(error.BadName, R.renderSet(a, bytes, .{}, &diag));
+        try t.expectEqualStrings(c.message, diag.message);
+    }
 }
 
 fn renderAll(alloc: Allocator, bytes: []const u8) !void {
@@ -353,10 +408,14 @@ test "render: each allocation failing returns error.OutOfMemory, while rendering
         try R.message(a, "M", &.{}),
         try R.service(a, "../x", &.{try R.rpc(a, "Do", ".p.M", ".p.M", &.{})}),
     }), render_md.Options{} });
+    try E.everyAllocationFails(refuseAll, .{ try R.file(a, "p.proto", "Types", &.{
+        try R.message(a, "M", &.{}),
+        try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".Types.M", ".Types.M", &.{})}),
+    }), render_md.Options{} });
+    try E.everyAllocationFails(refuseAll, .{ try noPackageTwice(a), render_md.Options{} });
     try E.everyAllocationFails(refuseAll, .{ try R.file(a, "p.proto", "p", &.{
-        try R.message(a, "A", &.{try R.nested(a, "B", &.{})}),
-        try R.message(a, "AB", &.{}),
-        try R.message(a, "Req", &.{ try R.field(a, "one", 1, opt, S.message_type, ".p.A.B", &.{}), try R.field(a, "two", 2, opt, S.message_type, ".p.AB", &.{}) }),
-        try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".p.Req", ".p.Req", &.{})}),
+        try R.message(a, "../x", &.{}),
+        try R.message(a, "M", &.{try R.field(a, "t", 1, opt, S.message_type, ".p.../x", &.{})}),
+        try R.service(a, "Svc", &.{try R.rpc(a, "Do", ".p.M", ".p.M", &.{})}),
     }), render_md.Options{} });
 }

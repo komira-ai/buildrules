@@ -34,9 +34,10 @@ test "pages_writes_the_golden_converge_page_and_exits_0" {
     defer dir.close();
     try dir.writeFile(.{ .sub_path = "set.binpb", .data = try C.bytes(a) });
     const got = try protodoc(a, work, &.{ "pages", "--descriptors", "set.binpb", "--out", "api" });
-    try t.expectEqualStrings("protodoc: wrote 3 pages\n", got.stdout);
+    try t.expectEqualStrings("protodoc: wrote 7 pages\n", got.stdout);
     try t.expectEqual(@as(u8, 0), got.code);
     try t.expectEqualStrings(@embedFile("testdata/releases_converge.md"), try dir.readFileAlloc(a, "api/Releases/Converge.md", 1 << 20));
+    try t.expectEqualStrings(@embedFile("testdata/hostkeeper.operator.v1.Convergence.md"), try dir.readFileAlloc(a, "api/hostkeeper.operator.v1/Convergence.md", 1 << 20));
     const check = try protodoc(a, work, &.{ "check", "--descriptors", "set.binpb", "--max-page-lines", "18" });
     try t.expectEqualStrings("protodoc: Releases/Converge.md: 19 lines, over the cap of 18 (--max-page-lines)\n", check.stdout);
     try t.expectEqual(@as(u8, 1), check.code);

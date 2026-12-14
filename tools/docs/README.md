@@ -10,7 +10,7 @@ manifest); what they are to generate goes to `buck-out` and to the site or relea
 | cli_reference | Now: writes the command reference page of a program from its `--help`, each help run twice in a sandbox and refused when it is not the same bytes both times or holds what would tie the page to the machine. Ships in every release (below). | `tools/docs/cli_reference/` |
 | docblocks | Now: `manifest` holds `docs.toml` to its schema and to the pages on disk, writes the JSON refusal report of file, line and code, and exits 1 when it holds a refusal; ships in every release (below); `examples` and `digest` are what the doc_examples rules (rules/docs) run; `links` checks every link and anchor of the pages and lists the external links in its report; `run` runs the code blocks of one page in fresh directories under the runner contract, compares their output with the page byte for byte and writes a report row for each block; with `--mojo PROGRAM` it runs a ```mojo block as a program whose line n is page line n, with its `<!-- mojo-hidden -->` lines, and names a compiler error by its page line; a block of a language docs.toml binds a runner to runs as `RUNNER FILE DIR`, toml and json blocks are checked by docblocks itself, and a language of `[code] skip` is not run, with its reason in the report; with `--sh`, `--python`, `--rustc`, `--zig`, and `--node` with `--tsc`, sh, python, Rust, Zig and TypeScript blocks run with the programs given. Planned: language runners for other languages. | `tools/docs/docblocks/` |
 | docsite | Now: `render` writes the site of a `docs.toml` into a directory: each page as an HTML document with the navigation of its sections, its H1 as its title and a link to its raw twin, its body by cmark-gfm, GitHub's parser, with an id on each heading, each `diagram` block drawn as an inline SVG and each link made its URL on the site, and an example file of 80 lines or fewer shown folded under a link to it; the raw twin of each page, its Markdown with its links made absolute; `404.html`; the style sheets under the hash of their bytes; the example files the pages link to, byte for byte; the reference pages the build writes (protodoc's API pages and cli_reference's command reference, given by `--api` and `--cli`) under `/reference/`; the skill's tree and tarball, given by `--skill`, under `skills/`; `llms.txt` and `llms-full.txt`; and `robots.txt` and `sitemap.xml` (the page URLs at the site's `domain`, no date). `llms-lint` holds `llms.txt` and `llms-full.txt` to their rules, a parser of its own; `check-dist` holds the whole built site to the rules of a published site (a scanner that reads tags as a browser does, the Content-Security-Policy, links, raw twins, contrast, budgets), llms-lint's among them. `publish-script` writes the bundle that publishes a site: its files, their manifest and a held script, `publish_<name>.sh`, which the owner runs to upload the site to an S3 bucket and invalidate its CloudFront distribution, a dry run unless given `--go`. `mcp-on` exits 1, `mcp-off`, for a `docs.toml` that declares no MCP server (`[api.mcp]`). `mcp-flags` writes the flags of `protodoc catalog` for that server. The highlighter (`highlight/`) writes a code block of ten languages as HTML with a span for each token, which no verb calls yet. Planned: in a release once it is built for every release target (below); highlighting. | `tools/docs/docsite/` (not in a release yet) |
-| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
+| protodoc | Now: reads a FileDescriptorSet (decodes it, indexes every full name, resolves every type name, gives the comments of each element) and writes the reference pages of a protobuf API: a page per RPC, an index per service, a page per message and enum the RPCs reach, a conventions page per package (`pages`), or only checks them (`check`); ships in every release (below); the library also writes the JSON Schema of each message by the canonical proto3 JSON mapping; `catalog` writes the tool list of the MCP server from the same set and the method option `(buildrules.mcp.access)`. | `tools/docs/protodoc/` |
 | protomcp | Now: `serve` answers MCP over stdio from the catalog `protodoc catalog` writes, in both protocol eras (a session opened by `initialize`, and requests that each carry their protocol version): `tools/list` of the catalog's read tools (its write tools only with `--allow-writes`), and `tools/call` with the call's arguments checked against the tool's input schema and then run through the repository's own command line. Planned: in a release once it is built for every release target (below). | `tools/docs/protomcp/` (not in a release yet) |
 | skillbundle | Now: `assemble` writes a skill's bundle directory and its tarball from `docs.toml`, the skill's text page, the files it links and the reference pages it includes; `validate` holds a skill bundle, its directory and its tarball, to the Agent Skills rules and the design's. Each writes the JSON refusal report and exits 1 when it holds a refusal, and what `assemble` writes is what `validate` takes. | `tools/docs/skillbundle/` (not in a release yet) |
 
@@ -539,15 +539,16 @@ an HTML document at its URL:
 
 The reference pages are pages the build writes, no file of the tree (`src/site.zig`, `withReference`): `--api DIR` is the directory
 `protodoc pages` wrote, and each file under it, `<p>`, is the page at the path `reference/api/<p>` (`<Service>/<Method>.md` at
-`/reference/api/<Service>/<Method>/`, `<Service>.md` at `/reference/api/<Service>/`, `<package>.md` at `/reference/api/<package>/`);
+`/reference/api/<Service>/<Method>/`, `<Service>.md` at `/reference/api/<Service>/`, `<package>/<Type>.md` at
+`/reference/api/<package>/<Type>/`, `<package>.md` at `/reference/api/<package>/`);
 `--cli FILE` is the page cli_reference wrote, at the path `reference/cli.md` and the URL `/reference/cli/`. Each is rendered as any page,
-with its raw twin, and its links resolve as in protodoc's output directory (`../acme.v1.md#req` of a method page is the package page's
-section). `--api` is given exactly when `docs.toml` names `[api] protos`, and `--cli` exactly when it names `[api] cli`; either given
-otherwise, or left out, is exit 2, as is a file under `--api` that is not a `.md` page and one that cannot be read. A page of `docs.toml` at
-the path or the URL of a reference page is refused, `page-url-twice`. The navigation ends with a section `Reference` of the command
-reference and the API pages directly under `reference/api/` (the services and packages; a service page links to its methods), and
-`llms.txt` lists every reference page under `## Reference`, in that order: the command reference, then the API pages in the order of their
-paths.
+with its raw twin, and its links resolve as in protodoc's output directory (`../acme.v1/Req.md` of a method page is the type's page,
+`/reference/api/acme.v1/Req/`). Every file under `--api` is read, at any depth. `--api` is given exactly when `docs.toml` names
+`[api] protos`, and `--cli` exactly when it names `[api] cli`; either given otherwise, or left out, is exit 2, as is a file under
+`--api` that is not a `.md` page and one that cannot be read. A page of `docs.toml` at the path or the URL of a reference page is
+refused, `page-url-twice`. The navigation ends with a section `Reference` of the command reference and the API pages directly under
+`reference/api/` (the services and packages; a service page links to its methods and a package page to its types), and `llms.txt`
+lists every reference page under `## Reference`, in that order: the command reference, then the API pages in the order of their paths.
 
 Each document (`src/layout.zig`) holds:
 
@@ -918,7 +919,8 @@ which the `proto_descriptors` rule (`rules/docs/README.md`) runs and keeps; prot
 - `src/comments.zig` gives an element's documentation: its leading comment, else its trailing one, never a detached one; one space after
   `//` and the `\r` of a CRLF line taken off, the lines not rewrapped. The package conventions text is the block right above `syntax`, else
   right above `package`, else the detached block nearest `package`, then `syntax` (so a lone licence header is taken only when nothing
-  else is there). In a table cell a `|` is written `\|`.
+  else is there). In a table cell a `|` is written `\|`. A package page lists a type with the first sentence of its comment: its first
+  paragraph as one line, cut after the first `.`, `!` or `?` that a space follows.
 
 `src/render_md.zig` writes the pages, at these paths under `--out`, for the services `--service` names (every service of the set when
 none is):
@@ -927,7 +929,13 @@ none is):
 |---|---|
 | `<Service>/<Method>.md` | the method's name; one line with its full name, access, CLI path and gateway route; its comment; a table of the request's fields and one of the response's |
 | `<Service>.md` | the service's full name and package, its comment, a table of its methods with their access and comment |
-| `<package>.md` | the conventions text of each file of the package; its services; a section for each message and enum of the package a method page reaches, with its table (`_no_package.md` for a file with no package) |
+| `<package>/<Type>.md` | a message or enum a method page reaches: its name, its full name and what it is, its comment, the table of its fields or of its values. `<Type>` is its name in its package, `<Outer>.<Inner>` for a nested type, as its links and headings name it (`_no_package/<Type>.md` for a file with no package) |
+| `<package>.md` | the conventions text of each file of the package; its services; a line for each message and enum of the package a method page reaches: a link to its page, message or enum, and the first sentence of its comment (`_no_package.md` for a file with no package) |
+
+A page is as long as what it is about: a method page grows with the fields of its request and response, a type page with its own fields
+or values, a package page by one line for each type. No page holds the tables of the types it reaches, so the 1,200-line cap holds a
+type or method page to what reads in one go; a package page grows by one line a type, so it reaches the cap only past some 1,180
+types in one package.
 
 The header line of `hostkeeper.operator.v1.Releases/Converge`:
 
@@ -937,15 +945,17 @@ The access is the method option 50300 (1 read-only, 2 write, 3 hidden; anything 
 path `hk <service> <method>` in kebab case, `call` writes `js call <package>.<Service>/<Method>`, and `none` leaves the CLI out. A table of
 fields has the columns field, JSON name, type, number and comment. The JSON name is canonical proto3 JSON's (the descriptor's json_name, else
 the name in lower camel case), and the type says where the JSON value is not the type's plain reading: a 64-bit integer is a decimal string,
-bytes are base64, an enum is its value's name. A message or enum type is a link to its section on its package page; a type from another
-package is written by its full name. An element with no comment shows `_No comment in the proto._`. The JSON forms protobuf gives the
+bytes are base64, an enum is its value's name. A message or enum type is a link to its page (relative: `../acme.v1/Req.md` from a
+method or type page); a type of the page's own package is written by its name in it, one from another package by its full name. A map
+is `map<K, V>`, and its entry has no page. An element with no comment shows `_No comment in the proto._`. The JSON forms protobuf gives the
 well-known types (a `google.protobuf.Timestamp` is an RFC 3339 string, a `Duration` `"1.5s"`) and the `"NaN"` of a float are not written
 yet: such a field shows its link or type alone. Services and types are in the order of
 their files' names, then of declaration; nothing depends on the machine or the run.
 
-Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two pages for one path (two services of one name), two headings of a
-page with one anchor (`A.B` and `AB`, or a type named `Types`), a service, method or package name that is not a protobuf identifier (a page
-path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
+Refused, exit 1: a page over `--max-page-lines` lines (default 1,200), two types for one page (`_no_package/M.md: two types would be
+written to this path: M and _no_package.M`, a type of a file with no package and one of a package named `_no_package`), two other pages
+for one path (two services of one name, or a service named as a package), two headings of a page with one anchor (a package named
+`Types`), a service, method, package, message or enum name that is not a protobuf identifier (a page path is made of it), and, with `--require-comments`, each element a page shows with no comment that the `--allow-undocumented` file does
 not list (`undocumented-new`), and each name that file lists that is not such an element (`allowlist-stale`: the list only shrinks); these
 two are each a line `protodoc: <code>: <full name>: <why>`. The docs_site rule (rules/docs/README.md) runs `pages` with
 `--require-comments`. `check` writes nothing; `pages` writes nothing
@@ -953,9 +963,11 @@ when anything is refused. Exit 2: bad usage (a flag of one verb given to another
 that cannot be written ends the run with the pages before it written, and `pages` deletes nothing, so `--out` is a directory of its own,
 fresh for each run.
 
-The golden page `src/testdata/releases_converge.md` is written by hand from the reference design's example, and the page of hostkeeper's
-`Releases.Converge`, from a set written in code as a compiler describes the real `operator.proto` (`src/converge_test.zig`), must equal it
-byte for byte.
+The golden pages `src/testdata/releases_converge.md` and `src/testdata/hostkeeper.operator.v1.Convergence.md` are written by hand from
+the reference design's example, and the pages of hostkeeper's `Releases.Converge` and of its type `Convergence`, from a set written in code
+as a compiler describes the real `operator.proto` (`src/converge_test.zig`), must equal them byte for byte. `src/operator_test.zig` is a
+set in the shape of the whole of `hostkeeper.operator.v1` (six services, 36 methods, 99 types a method page reaches): `check` passes it
+with every flag at its default, and every relative link of the pages `pages` writes resolves to a page it wrote.
 
 The tests write their descriptor sets in code with a small encoder (`src/encode_test.zig`, `src/set_test.zig`); no binary fixture and no
 compiler output is checked in. The counts of the set in `src/set_test.zig` (2 files, 2 services, 5 methods, 12 fields, 3 enums) are written

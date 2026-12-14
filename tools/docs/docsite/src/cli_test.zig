@@ -42,6 +42,7 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
     defer r.close();
     try r.makePath("docs/x");
     try r.makePath("api/Greeter");
+    try r.makePath("api/acme.v1");
     try r.makePath("notmd");
     try r.makePath("link");
     try r.symLink("../docs", "link/x.md", .{ .is_directory = true });
@@ -65,6 +66,7 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
         .{ "api/acme.v1.md", api_package },
         .{ "api/Greeter.md", api_service },
         .{ "api/Greeter/Hello.md", api_method },
+        .{ "api/acme.v1/Req.md", api_type },
         .{ "cli.md", "# demo-cli command reference\n\n## demo-cli\n\n```text\nusage: demo-cli\n```\n" },
         .{ "notmd/acme.v1.md", api_package },
         .{ "notmd/descriptors.binpb", "\x0a" },
@@ -89,16 +91,17 @@ fn tree(dir: std.fs.Dir, root: []const u8) !void {
     }) |f| try r.writeFile(.{ .sub_path = f[0], .data = f[1] });
 }
 
-// The API pages of tree(), as protodoc writes them: the package page, the index of the service, and the page of its one method,
-// whose type links to its section on the package page.
+// The API pages of tree(), as protodoc writes them: the package page, the index of the service, the page of its one method, and the
+// page of the one type the method reaches, which the method page and the package page link to.
 const api_package = "# acme.v1\n\n## Conventions\n\nFrom `greeter.proto`:\n\nThe greeter API.\n\n## Services\n\n- [Greeter](Greeter.md)\n\n" ++
-    "## Types\n\n### Req\n\n`acme.v1.Req` · message\n\nA request.\n\n| field | JSON name | type | no. | comment |\n|---|---|---|---|---|\n" ++
+    "## Types\n\n- [Req](acme.v1/Req.md) · message · A request.\n";
+const api_type = "# Req\n\n`acme.v1.Req` · message\n\nA request.\n\n| field | JSON name | type | no. | comment |\n|---|---|---|---|---|\n" ++
     "| `name` | `name` | string | 1 | Who. |\n";
 const api_service = "# Greeter\n\n`acme.v1.Greeter` · package: [acme.v1](acme.v1.md)\n\nGreets.\n\n| method | access | comment |\n|---|---|---|\n" ++
     "| [Hello](Greeter/Hello.md) | unclassified | Says hello. |\n";
 const api_method = "# Greeter.Hello\n\n`acme.v1.Greeter/Hello` · access: unclassified · gateway: `POST /acme.v1.Greeter/Hello`\n\nSays hello.\n\n" ++
     "## Request: Req\n\n| field | JSON name | type | no. | comment |\n|---|---|---|---|---|\n| `name` | `name` | string | 1 | Who. |\n\n" ++
-    "## Response: Req\n\nSee [Req](../acme.v1.md#req).\n";
+    "## Response: Req\n\nSee [Req](../acme.v1/Req.md).\n";
 
 const skill_table = "[skill]\nname = \"demo\"\nuse_when = \"Use it for the demo.\"\ntext = \"docs/skill.md\"\n";
 const skill_md = "---\nname: demo\ndescription: Use it for the demo.\n---\n\n# Demo\n\n[x](examples/x.toml)\n";
@@ -499,14 +502,15 @@ test "api_pages_in_llms_reference_section" {
         "- [demo-cli command reference](https://docs.example.org/reference/cli.md)\n" ++
         "- [Greeter](https://docs.example.org/reference/api/Greeter.md)\n" ++
         "- [Greeter.Hello](https://docs.example.org/reference/api/Greeter/Hello.md)\n" ++
-        "- [acme.v1](https://docs.example.org/reference/api/acme.v1.md)\n";
+        "- [acme.v1](https://docs.example.org/reference/api/acme.v1.md)\n" ++
+        "- [Req](https://docs.example.org/reference/api/acme.v1/Req.md)\n";
     try t.expect(std.mem.endsWith(u8, index, reference));
     try t.expectEqual(@as(usize, 1), std.mem.count(u8, index, "## Reference"));
     try t.expect(std.mem.indexOf(u8, index, "\n## S\n").? < std.mem.indexOf(u8, index, "\n## Reference\n").?);
     // llms-full.txt holds each reference page's twin after its URL, in the same order; and llms-lint finds every raw page listed.
     const full = try tmp.dir.readFileAlloc(a, "out/llms-full.txt", 1 << 16);
     var at: usize = 0;
-    for ([_][]const u8{ "reference/cli.md", "reference/api/Greeter.md", "reference/api/Greeter/Hello.md", "reference/api/acme.v1.md" }) |raw| {
+    for ([_][]const u8{ "reference/cli.md", "reference/api/Greeter.md", "reference/api/Greeter/Hello.md", "reference/api/acme.v1.md", "reference/api/acme.v1/Req.md" }) |raw| {
         const marker = try std.fmt.allocPrint(a, "<!-- https://docs.example.org/{s} -->\n", .{raw});
         at = (std.mem.indexOfPos(u8, full, at, marker) orelse return error.TestUnexpectedResult) + marker.len;
         try t.expect(std.mem.startsWith(u8, full[at..], try tmp.dir.readFileAlloc(a, try std.mem.concat(a, u8, &.{ "out/", raw }), 1 << 16)));
@@ -515,16 +519,20 @@ test "api_pages_in_llms_reference_section" {
     try t.expectEqualStrings("", lint.stdout);
     try t.expectEqual(@as(u8, 0), lint.code);
     // Each reference page is at its URL with its raw twin, and in the sitemap.
-    for ([_][]const u8{ "out/reference/cli/index.html", "out/reference/api/Greeter/index.html", "out/reference/api/Greeter/Hello/index.html", "out/reference/api/acme.v1/index.html" }) |f| try tmp.dir.access(f, .{});
+    for ([_][]const u8{ "out/reference/cli/index.html", "out/reference/api/Greeter/index.html", "out/reference/api/Greeter/Hello/index.html", "out/reference/api/acme.v1/index.html", "out/reference/api/acme.v1/Req/index.html" }) |f| try tmp.dir.access(f, .{});
     const map = try tmp.dir.readFileAlloc(a, "out/sitemap.xml", 1 << 16);
     try t.expect(std.mem.indexOf(u8, map, "<loc>https://docs.example.org/reference/api/Greeter/Hello/</loc>") != null);
-    // The navigation's Reference section lists the command reference, the service and the package, and not the method: the service
-    // page links to it.
+    try t.expect(std.mem.indexOf(u8, map, "<loc>https://docs.example.org/reference/api/acme.v1/Req/</loc>") != null);
+    // The navigation's Reference section lists the command reference, the service and the package, and not the method or the type: the
+    // service page links to the one, the package page to the other.
     const home = try tmp.dir.readFileAlloc(a, "out/index.html", 1 << 16);
     for ([_][]const u8{ "Reference", "href=\"/reference/cli/\"", "href=\"/reference/api/Greeter/\"", "href=\"/reference/api/acme.v1/\"" }) |want| {
         try t.expect(std.mem.indexOf(u8, home, want) != null);
     }
     try t.expect(std.mem.indexOf(u8, home, "/reference/api/Greeter/Hello/") == null);
+    try t.expect(std.mem.indexOf(u8, home, "/reference/api/acme.v1/Req/") == null);
+    const package = try tmp.dir.readFileAlloc(a, "out/reference/api/acme.v1/index.html", 1 << 16);
+    try t.expect(std.mem.indexOf(u8, package, "<a href=\"/reference/api/acme.v1/Req/\">Req</a>") != null);
     const service = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/index.html", 1 << 16);
     try t.expect(std.mem.indexOf(u8, service, "href=\"/reference/api/Greeter/Hello/\"") != null);
 }
@@ -544,7 +552,8 @@ test "API pages without a command reference: no page at /reference/cli/, and the
     try t.expect(std.mem.endsWith(u8, llms_txt, "## Reference\n\n" ++
         "- [Greeter](https://docs.example.org/reference/api/Greeter.md)\n" ++
         "- [Greeter.Hello](https://docs.example.org/reference/api/Greeter/Hello.md)\n" ++
-        "- [acme.v1](https://docs.example.org/reference/api/acme.v1.md)\n"));
+        "- [acme.v1](https://docs.example.org/reference/api/acme.v1.md)\n" ++
+        "- [Req](https://docs.example.org/reference/api/acme.v1/Req.md)\n"));
     const home = try tmp.dir.readFileAlloc(a, "out/index.html", 1 << 16);
     try t.expect(std.mem.indexOf(u8, home, "href=\"/reference/api/Greeter/\"") != null);
     try t.expect(std.mem.indexOf(u8, home, "/reference/cli/") == null);
@@ -560,12 +569,12 @@ test "reference_links_resolve" {
     defer tmp.cleanup();
     try renderReference(&arena, &tmp);
     const a = arena.allocator();
-    // The method page's link to its type on the package page, `../acme.v1.md#req`, is the package page's URL and anchor on the site and
-    // in the raw twin; the service page's link to the package, `acme.v1.md`, the same.
+    // The method page's link to its type's page, `../acme.v1/Req.md`, is that page's URL on the site and in the raw twin; the service
+    // page's link to the package, `acme.v1.md`, the same.
     const method = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/Hello/index.html", 1 << 16);
-    try t.expect(std.mem.indexOf(u8, method, "<a href=\"/reference/api/acme.v1/#req\">Req</a>") != null);
+    try t.expect(std.mem.indexOf(u8, method, "<a href=\"/reference/api/acme.v1/Req/\">Req</a>") != null);
     const twin = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/Hello.md", 1 << 16);
-    try t.expect(std.mem.indexOf(u8, twin, "[Req](https://docs.example.org/reference/api/acme.v1.md#req)") != null);
+    try t.expect(std.mem.indexOf(u8, twin, "[Req](https://docs.example.org/reference/api/acme.v1/Req.md)") != null);
     const service = try tmp.dir.readFileAlloc(a, "out/reference/api/Greeter/index.html", 1 << 16);
     try t.expect(std.mem.indexOf(u8, service, "package: <a href=\"/reference/api/acme.v1/\">acme.v1</a>") != null);
     // check-dist holds every link and anchor of the site, and that every page is reached from the home page: nothing refused.

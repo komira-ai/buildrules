@@ -3,7 +3,8 @@
 //! at a time (`sweep`).
 //!
 //! The prelude (`prelude/prelude.bzl`, RULES.toml's `globals`) declares the configuration rules as Buck2's nano prelude does
-//! (tests/e2e_util/nano_prelude/cfg_rules.bzl), and `stub`, a rule of every kind of attribute a select is tested in.
+//! (tests/e2e_util/nano_prelude/cfg_rules.bzl); `stub`, a rule of every kind of attribute a select is tested in; and `tool_user` and
+//! `toolchain_rule` (a toolchain rule), with dependencies of each kind in each kind of container.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -66,6 +67,21 @@ pub const prelude_bzl =
     \\    "maybe": attrs.option(attrs.list(attrs.string()), default = None),
     \\    "n": attrs.int(default = 0),
     \\    "anything": attrs.any(default = None),
+    \\})
+    \\tool_user = rule(impl = _impl, attrs = {
+    \\    "deps": attrs.list(attrs.dep(), default = []),
+    \\    "dep": attrs.option(attrs.dep(), default = None),
+    \\    "exec_deps": attrs.list(attrs.exec_dep(), default = []),
+    \\    "toolchain": attrs.option(attrs.toolchain_dep(), default = None),
+    \\    "by_name": attrs.dict(attrs.string(), attrs.dep(), default = {}),
+    \\    "keyed": attrs.dict(attrs.dep(), attrs.string(), default = {}),
+    \\    "either": attrs.one_of(attrs.dep(), attrs.int(), default = 0),
+    \\    "pair": attrs.option(attrs.tuple(attrs.exec_dep(), attrs.string()), default = None),
+    \\})
+    \\toolchain_rule = rule(impl = _impl, is_toolchain_rule = True, attrs = {
+    \\    "deps": attrs.list(attrs.dep(), default = []),
+    \\    "exec_deps": attrs.list(attrs.exec_dep(), default = []),
+    \\    "toolchain": attrs.option(attrs.toolchain_dep(), default = None),
     \\})
     \\
 ;
@@ -200,7 +216,7 @@ pub fn sweepInterpreter(files: []const [2][]const u8, target: []const u8) !void 
 }
 
 /// `sweep`, with `f` also told whether an allocation was refused in its run (`refused`), for a result it checks only when none was.
-fn sweepRuns(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) anyerror!void) !void {
+pub fn sweepRuns(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) anyerror!void) !void {
     var plan = std.heap.ArenaAllocator.init(t.allocator);
     defer plan.deinit();
     var stacks: std.ArrayList(u64) = .empty;

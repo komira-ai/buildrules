@@ -52,8 +52,8 @@ const skill = "docs-site-fixture";
 
 /// The files of the fixture's site, written by hand from rules/docs/tests/fixture/docs.toml: its home page (at `/`, its raw twin
 /// `/index.md`), guide.md at the URL of its path, the example file index.md links to under `examples/`, the reference pages (the
-/// command reference of `greeter` and the API pages of the service Greeter, its two methods and its package), the skill's tarball and its
-/// tree (SKILL.md, the page and the example file its text links to, and the command reference it includes), and the files of every site.
+/// command reference of `greeter` and the API pages of the service Greeter, its two methods, its package and the two messages the methods
+/// reach), the skill's tarball and its tree (SKILL.md, the page and the example file its text links to, and the command reference it includes), and the files of every site.
 const want_dist = [_][]const u8{
     "404.html",
     "assets/HASH/site.css",
@@ -70,6 +70,10 @@ const want_dist = [_][]const u8{
     "reference/api/Greeter/Wave/index.html",
     "reference/api/Greeter/index.html",
     "reference/api/fixture.v1.md",
+    "reference/api/fixture.v1/HelloReply.md",
+    "reference/api/fixture.v1/HelloReply/index.html",
+    "reference/api/fixture.v1/HelloRequest.md",
+    "reference/api/fixture.v1/HelloRequest/index.html",
     "reference/api/fixture.v1/index.html",
     "reference/cli.md",
     "reference/cli/index.html",
@@ -116,6 +120,8 @@ test "docs_green_makes_dist: the pages, their raw twins, the llms files, the sit
         \\<url><loc>https://docs.example.org/reference/api/Greeter/Hello/</loc></url>
         \\<url><loc>https://docs.example.org/reference/api/Greeter/Wave/</loc></url>
         \\<url><loc>https://docs.example.org/reference/api/fixture.v1/</loc></url>
+        \\<url><loc>https://docs.example.org/reference/api/fixture.v1/HelloReply/</loc></url>
+        \\<url><loc>https://docs.example.org/reference/api/fixture.v1/HelloRequest/</loc></url>
         \\</urlset>
         \\
     , try dist.readFileAlloc(a, "sitemap.xml", 1 << 16));
@@ -173,6 +179,8 @@ test "reference_pages_of_the_descriptor_set: the API pages and the command refer
         "- [Greeter.Hello](https://docs.example.org/reference/api/Greeter/Hello.md)\n" ++
         "- [Greeter.Wave](https://docs.example.org/reference/api/Greeter/Wave.md)\n" ++
         "- [fixture.v1](https://docs.example.org/reference/api/fixture.v1.md)\n" ++
+        "- [HelloReply](https://docs.example.org/reference/api/fixture.v1/HelloReply.md)\n" ++
+        "- [HelloRequest](https://docs.example.org/reference/api/fixture.v1/HelloRequest.md)\n" ++
         "\n## Skills\n") != null);
     try t.expect(std.mem.indexOf(u8, llms, "\n## Run\n").? < std.mem.indexOf(u8, llms, "\n## Reference\n").?);
     // The method page protodoc wrote from the descriptor set: its full name, its comment from the proto, and its request and response
@@ -184,6 +192,11 @@ test "reference_pages_of_the_descriptor_set: the API pages and the command refer
     try t.expect(std.mem.indexOf(u8, hello, "\n## Request: HelloRequest\n") != null);
     try t.expect(std.mem.indexOf(u8, hello, "| `name` | `name` | string | 1 | The name to greet. |\n") != null);
     try t.expect(std.mem.indexOf(u8, hello, "\n## Response: HelloReply\n") != null);
+    // Each message the methods reach has its page, with its comment and its fields; the package page lists it, with the first sentence
+    // of its comment, and links it at its URL on the site (absolute in the raw twin).
+    const request = try dist.readFileAlloc(a, "reference/api/fixture.v1/HelloRequest.md", 1 << 16);
+    try t.expect(std.mem.startsWith(u8, request, "# HelloRequest\n\n`fixture.v1.HelloRequest` · message\n\nWhat to greet.\n\n"));
+    try t.expect(std.mem.indexOf(u8, request, "| `name` | `name` | string | 1 | The name to greet. |\n") != null);
     // The service page links to its package and its methods at their URLs on the site, absolute in the raw twin.
     const greeter = try dist.readFileAlloc(a, "reference/api/Greeter.md", 1 << 16);
     try t.expect(std.mem.indexOf(u8, greeter, "package: [fixture.v1](https://docs.example.org/reference/api/fixture.v1.md)") != null);
@@ -194,15 +207,20 @@ test "reference_pages_of_the_descriptor_set: the API pages and the command refer
     // The package page holds the conventions, the comment above `syntax`.
     const package = try dist.readFileAlloc(a, "reference/api/fixture.v1.md", 1 << 16);
     try t.expect(std.mem.indexOf(u8, package, "The API of the docs_site fixture: one service that greets.") != null);
+    try t.expect(std.mem.indexOf(u8, package, "\n- [HelloRequest](https://docs.example.org/reference/api/fixture.v1/HelloRequest.md) · message · What to greet.\n") != null);
+    const package_html = try dist.readFileAlloc(a, "reference/api/fixture.v1/index.html", 1 << 20);
+    try t.expect(std.mem.indexOf(u8, package_html, "href=\"/reference/api/fixture.v1/HelloReply/\"") != null);
     // The command reference: the help of the program, byte for byte, under its H1.
     const cli = try dist.readFileAlloc(a, "reference/cli.md", 1 << 16);
     try t.expect(std.mem.startsWith(u8, cli, "# greeter command reference\n"));
     try t.expect(std.mem.indexOf(u8, cli, "Greets by name: the program of the docs_site fixture.\n") != null);
-    // The navigation of every page lists the command reference, the service and the package; the service page links to its methods.
+    // The navigation of every page lists the command reference, the service and the package, and no method or type: the service page
+    // links to its methods, the package page to its types.
     const home = try dist.readFileAlloc(a, "index.html", 1 << 20);
     for ([_][]const u8{ "href=\"/reference/cli/\"", "href=\"/reference/api/Greeter/\"", "href=\"/reference/api/fixture.v1/\"" }) |want| {
         try t.expect(std.mem.indexOf(u8, home, want) != null);
     }
+    try t.expect(std.mem.indexOf(u8, home, "/reference/api/fixture.v1/HelloRequest/") == null);
     const service = try dist.readFileAlloc(a, "reference/api/Greeter/index.html", 1 << 20);
     try t.expect(std.mem.indexOf(u8, service, "href=\"/reference/api/Greeter/Wave/\"") != null);
 }

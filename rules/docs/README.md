@@ -316,7 +316,8 @@ build the targets by name.
   `excluded-unused` for an `[api.excluded]` key (`"<Service>/<Method>" = reason`) that names no method they declare.
 - `descriptors`: the target whose one default output is the `FileDescriptorSet` of `[api] protos` (a `proto_descriptors` target, below).
   `:docs_api` writes the API pages from it, and render puts them under `/reference/api/<path>/`: the page of a method at
-  `/reference/api/<Service>/<Method>/`, of a service at `/reference/api/<Service>/`, of a package at `/reference/api/<package>/`. Render
+  `/reference/api/<Service>/<Method>/`, of a service at `/reference/api/<Service>/`, of a message or enum a method reaches at
+  `/reference/api/<package>/<Type>/`, of a package at `/reference/api/<package>/`. Render
   takes the pages exactly when `docs.toml` names `[api] protos` (exit 2 otherwise), so a site whose `[api]` names protos gives
   `descriptors`. The MCP catalog is made from the same set, so the API the reference describes is the API the server serves; left out,
   `:docs_mcp` is red with `mcp-descriptors-missing` for a `docs.toml` that declares `[api.mcp]`.
@@ -344,7 +345,7 @@ build the targets by name.
 render is given the API pages exactly when docs.toml names `[api] protos`, and the command reference exactly when it names `[api] cli`
 (`docsite render` exits 2 when they disagree), so a docs.toml and a call that do not match fail the site. The navigation's Reference
 section lists the command reference and the pages directly under `/reference/api/` (the services and packages, whose pages link to the
-methods), and `## Reference` of `llms.txt` every reference page, after the sections of docs.toml.
+methods and the types), and `## Reference` of `llms.txt` every reference page, after the sections of docs.toml.
 
 Every target the call makes but `:docs_mcp` carries the label `docs_site` (`site_label.bzl`). The affected-target selector
 (rules/affected/README.md, "The mapping") reads it: a pull request that changes a page builds that page's block check, `:docs_manifest`,
@@ -453,8 +454,8 @@ The red ones are in `tests/fixture_faulty` and `tests/fixture`, left out of `//c
 `404.html`, the two style sheets under their hash, the example file a page links to and the skill's tree and tarball, and no other file;
 the sitemap and robots.txt byte for byte; the `## Skills` line of `llms.txt`), `reference_pages_of_the_descriptor_set` (`llms.txt` has
 `## Reference` of the command reference and the API pages after the sections of docs.toml and just before `## Skills`; a method page is
-protodoc's, with the comment of the proto and the fields of its request and response; the service page links to its package and its
-methods; `Wave`, which the allow file lets through, shows no comment; the command reference is the program's help; the navigation lists the
+protodoc's, with the comment of the proto and the fields of its request and response; each message a method reaches has its page,
+which the package page lists and links; the service page links to its package and its methods; `Wave`, which the allow file lets through, shows no comment; the command reference is the program's help; the navigation lists the
 reference; the green fixture's allow file lists exactly its one element with no comment, so `:docs_api` builds, as protodoc's
 `allowlist_shrinks_ok` holds in its unit tests), `dist_passes_check_dist` (the marker `:docs_check_dist` writes only when check-dist passed
 on that `dist` is there: every link and anchor of the reference pages protodoc and cli_reference wrote resolves, as docsite's

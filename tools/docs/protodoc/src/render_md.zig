@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The Markdown reference pages of a pool (pool.zig): one page for each method of the services it is given, one index for each of those
-//! services, and one conventions page for each package they or their types are in. Paths are relative to the output directory:
+//! services, one page for each message and enum a method page reaches, and one conventions page for each package those services and
+//! types are in. Paths are relative to the output directory:
 //!
 //!     <Service>/<Method>.md   the method: its header line, its comment, its request and response tables
 //!     <Service>.md            the service: its comment and a table of its methods
-//!     <package>.md            the package: the conventions text of its files, its services, and each message and enum a page reaches
-//!                             (the page of a file with no package is `_no_package.md`)
+//!     <package>/<Type>.md     the message or enum: its full name, its comment, and the table of its fields or of its values; `<Type>`
+//!                             is its name in its package, `<Outer>.<Inner>` for a nested type (the directory of a file with no
+//!                             package is `_no_package`)
+//!     <package>.md            the package: the conventions text of its files, its services, and a line for each of its types a
+//!                             method page reaches: a link to the type's page, message or enum, and the first sentence of its
+//!                             comment (the page of a file with no package is `_no_package.md`)
+//!
+//! So a page's length is bounded by what it is about: a method page by the fields of its two messages, a type page by its own fields or
+//! values, a package page by one line for each type; no page holds the tables of the types it reaches.
 //!
 //! A method page starts with its name, `Releases.Converge`, then one line:
 //!
@@ -19,9 +27,11 @@
 //! The JSON name is canonical proto3 JSON's: the descriptor's json_name, which a compiler writes for every field, else the field name in
 //! lower camel case (each `_` dropped and the letter after it upper-cased). Where the JSON value differs from the type's plain reading, the
 //! type cell says so: a 64-bit integer is a decimal string, bytes are base64, an enum is the value's name as declared (`WAIT_OUTCOME_CONVERGED`).
-//! A message or enum type is a link to its section of its package page; its text is its name in the package of the page (the service's
-//! package on a method page), or its full name when it is in another package. A map is `map<K, V>`; a repeated field `repeated T`, a
-//! proto3 optional one `optional T`, a field of a oneof `T (oneof `name`)`.
+//! A message or enum type is a link to its page, relative to the page it is on; its text is its name in the package of the page (the
+//! service's package on a method page, the type's own on a type page), or its full name when it is in another package. A map is
+//! `map<K, V>`: its entry (a nested message with `map_entry` set and two fields) has no page; an entry with another number of fields is
+//! shown as the message it is, `repeated T`, with its page. A repeated field is `repeated T`, a proto3 optional one `optional T`, a field
+//! of a oneof `T (oneof `name`)`.
 //!
 //! An element with no comment shows `_No comment in the proto._`, and its full name is in `Rendered.undocumented`.
 //!
@@ -30,12 +40,16 @@
 //!
 //! Refused, with a `Diagnostic` naming the page:
 //! - a page of more than `Options.max_page_lines` lines (`error.PageTooLong`);
-//! - two pages for one path (`error.DuplicatePath`): two services of one name in different packages, or a service named as a package;
-//! - two headings of one page with the same anchor (`error.DuplicateAnchor`): `A.B` and `AB` are both `#ab`, and a type named
-//!   `Conventions`, `Services` or `Types` has the anchor of the package page's heading of that name;
-//! - a service, method or package name that is not a protobuf identifier (letters, digits and `_`, not starting with a digit; a package
-//!   is such names joined by `.`), as a page path is made of them: `../x` would name a file outside the output directory
-//!   (`error.BadName`).
+//! - two type pages for one path (`error.DuplicatePath`, naming both types): a type of a file with no package and a type of the package
+//!   `_no_package` of the same name. Two types of one package cannot share a page: the pool refuses a full name defined twice, so a nested
+//!   `Outer.Inner` and a top-level message whose name is `Outer.Inner` never both reach here (and such a name is refused below);
+//! - two other pages for one path (`error.DuplicatePath`): two services of one name in different packages, or a service named as a
+//!   package (which a method page and a type page can then share too);
+//! - two headings of one page with the same anchor (`error.DuplicateAnchor`): a package named `Conventions`, `Services` or `Types` has
+//!   the anchor of its page's heading of that name;
+//! - a service, method, package, message or enum name that is not a protobuf identifier (letters, digits and `_`, not starting with a
+//!   digit; a package, and a type's name in its package, is such names joined by `.`), as a page path is made of them: `../x` would name a
+//!   file outside the output directory (`error.BadName`).
 //!
 //! Not covered: the JSON forms protobuf gives the well-known types (a `google.protobuf.Timestamp` is an RFC 3339 string, a `Duration`
 //! `"1.5s"`, a wrapper its bare value) and the `"NaN"` and `"Infinity"` of a float; such a field is shown as its link or type alone.
@@ -58,6 +72,8 @@ pub const access_option: u32 = 50300;
 pub const default_max_page_lines: usize = 1200;
 /// The page of the elements of a file with no package.
 pub const no_package_page = "_no_package.md";
+/// The directory of the type pages of a file with no package.
+pub const no_package_dir = "_no_package";
 
 pub const CliStyle = enum { hk, call, none };
 
@@ -151,6 +167,11 @@ pub fn anchor(alloc: Allocator, heading: []const u8) Allocator.Error![]u8 {
 pub fn packagePath(alloc: Allocator, pkg: []const u8) Allocator.Error![]const u8 {
     if (pkg.len == 0) return no_package_page;
     return std.mem.concat(alloc, u8, &.{ pkg, ".md" });
+}
+
+/// The page of a type of package `pkg` whose name in that package is `local` (`Outer.Inner` for a nested type).
+pub fn typePath(alloc: Allocator, pkg: []const u8, local: []const u8) Allocator.Error![]const u8 {
+    return std.mem.concat(alloc, u8, &.{ if (pkg.len == 0) no_package_dir else pkg, "/", local, ".md" });
 }
 
 /// What the access option of a method says.
@@ -270,12 +291,10 @@ fn isMapEntry(m: *const descriptor.Message) bool {
     return (rawInt(m.options.fields, 7) orelse 0) != 0;
 }
 
-/// Where a page is, for its links: the path from it to the output directory, the package its names are relative to, and the package
-/// whose page it is (a link into it is only an anchor).
+/// Where a page is, for its links: the path from it to the output directory, and the package its names are relative to.
 const Ctx = struct {
     up: []const u8,
     pkg: []const u8,
-    page_pkg: ?[]const u8 = null,
 };
 
 /// One page being written: its text and the anchors of its headings. A failed allocation is kept (`failed`) and returned once, by
@@ -313,6 +332,15 @@ fn lessPage(_: void, a: Page, b: Page) bool {
     return std.mem.lessThan(u8, a.path, b.path);
 }
 
+/// A type page's path and the full name of its type, for the refusal of two types at one path.
+const TypePage = struct { path: []const u8, full_name: []const u8 };
+
+fn lessTypePage(_: void, a: TypePage, b: TypePage) bool {
+    const order = std.mem.order(u8, a.path, b.path);
+    if (order != .eq) return order == .lt;
+    return std.mem.lessThan(u8, a.full_name, b.full_name);
+}
+
 const Renderer = struct {
     alloc: Allocator,
     p: *const Pool,
@@ -335,6 +363,7 @@ const Renderer = struct {
     /// Each holds its most at `init`, so adding to them never allocates.
     undocumented: std.ArrayList([]const u8),
     pages: std.ArrayList(Page),
+    type_pages: std.ArrayList(TypePage),
 
     fn init(alloc: Allocator, p: *const Pool, selected: []const bool, opts: Options, diag: *pool.Diagnostic) Allocator.Error!Renderer {
         const files = p.set.files;
@@ -353,14 +382,17 @@ const Renderer = struct {
         }
         var undocumented: std.ArrayList([]const u8) = .empty;
         try undocumented.ensureTotalCapacity(alloc, p.services.len + p.methods.len + p.messages.len + p.fields.len + p.enums.len + p.enum_values.len);
-        // A page for each service and method, and at most one for each package of a service, message or enum.
+        // A page for each service, method, message and enum, and at most one for each package of a service, message or enum.
         var pages: std.ArrayList(Page) = .empty;
-        try pages.ensureTotalCapacity(alloc, 2 * p.services.len + p.methods.len + p.messages.len + p.enums.len);
+        try pages.ensureTotalCapacity(alloc, 2 * (p.services.len + p.messages.len + p.enums.len) + p.methods.len);
+        var type_pages: std.ArrayList(TypePage) = .empty;
+        try type_pages.ensureTotalCapacity(alloc, p.messages.len + p.enums.len);
         return .{
             .alloc = alloc,
             .p = p,
             .undocumented = undocumented,
             .pages = pages,
+            .type_pages = type_pages,
             .selected = selected,
             .opts = opts,
             .diag = diag,
@@ -394,6 +426,12 @@ const Renderer = struct {
     fn fieldsOf(self: *const Renderer, i: u32) []const pool.Field {
         const start = self.field_start[i];
         return self.p.fields[start..][0..self.p.messages[i].desc.fields.len];
+    }
+
+    /// Whether message `i` is a map entry a type cell writes as `map<K, V>`: `map_entry` set, and a key and a value. Such an entry has
+    /// no page.
+    fn isMap(self: *const Renderer, i: u32) bool {
+        return isMapEntry(self.p.messages[i].desc) and self.fieldsOf(i).len == 2;
     }
 
     fn pkgOf(self: *const Renderer, file: u32) []const u8 {
@@ -437,6 +475,12 @@ const Renderer = struct {
             if (k > 0 and std.mem.eql(u8, pkg, packages.items[k - 1])) continue;
             try self.writePackagePage(pkg, services);
         }
+        std.mem.sort(TypePage, self.type_pages.items, {}, lessTypePage);
+        for (self.type_pages.items, 0..) |page, k| {
+            if (k > 0 and std.mem.eql(u8, page.path, self.type_pages.items[k - 1].path)) {
+                return self.fail(error.DuplicatePath, &.{ page.path, ": two types would be written to this path: ", self.type_pages.items[k - 1].full_name, " and ", page.full_name });
+            }
+        }
         std.mem.sort(Page, self.pages.items, {}, lessPage);
         for (self.pages.items, 0..) |page, k| {
             if (k > 0 and std.mem.eql(u8, page.path, self.pages.items[k - 1].path)) {
@@ -460,7 +504,8 @@ const Renderer = struct {
 
     const Which = enum { service, message, @"enum" };
 
-    /// The selected services, or the reached messages (map entries left out) or enums, by file name and then declaration order.
+    /// The selected services, or the reached messages (the map entries of `isMap` left out) or enums, by file name and then declaration
+    /// order.
     fn inFileOrder(self: *Renderer, which: Which) Allocator.Error![]u32 {
         const p = self.p;
         var list: std.ArrayList(u32) = .empty;
@@ -470,7 +515,7 @@ const Renderer = struct {
                 if (on) list.appendAssumeCapacity(@intCast(i));
             },
             .message => for (self.reached_messages, 0..) |on, i| {
-                if (on and !isMapEntry(p.messages[i].desc)) list.appendAssumeCapacity(@intCast(i));
+                if (on and !self.isMap(@intCast(i))) list.appendAssumeCapacity(@intCast(i));
             },
             .@"enum" => for (self.reached_enums, 0..) |on, i| {
                 if (on) list.appendAssumeCapacity(@intCast(i));
@@ -515,22 +560,20 @@ const Renderer = struct {
         return full_name[pkg.len + 1 ..];
     }
 
-    /// The name of a type relative to its own package: its heading on the package page.
+    /// The name of a type relative to its own package: the name of its page and its heading, and its link text on its package page.
     fn localName(full_name: []const u8, pkg: []const u8) []const u8 {
         if (pkg.len == 0) return full_name;
         return full_name[pkg.len + 1 ..];
     }
 
-    /// A link to the section of the message or enum `sym` on its package page.
+    /// A link to the page of the message or enum `sym`.
     fn typeLink(self: *Renderer, sym: pool.Symbol, ctx: Ctx) Allocator.Error![]const u8 {
         const is_message = sym.kind == .message;
         const full_name = if (is_message) self.p.messages[sym.index].full_name else self.p.enums[sym.index].full_name;
         const file = if (is_message) self.p.messages[sym.index].at.file else self.p.enums[sym.index].at.file;
         const pkg = self.pkgOf(file);
-        const hash = try anchor(self.alloc, localName(full_name, pkg));
-        const here = if (ctx.page_pkg) |pp| std.mem.eql(u8, pp, pkg) else false;
-        const target = if (here) "" else try std.mem.concat(self.alloc, u8, &.{ ctx.up, try packagePath(self.alloc, pkg) });
-        const link = try std.mem.concat(self.alloc, u8, &.{ "[", typeName(full_name, pkg, ctx), "](", target, "#", hash, ")" });
+        const target = try typePath(self.alloc, pkg, localName(full_name, pkg));
+        const link = try std.mem.concat(self.alloc, u8, &.{ "[", typeName(full_name, pkg, ctx), "](", ctx.up, target, ")" });
         if (is_message) return link;
         return std.mem.concat(self.alloc, u8, &.{ link, json_enum });
     }
@@ -547,12 +590,10 @@ const Renderer = struct {
         const d = f.desc;
         if (d.label == 3) {
             if (f.type_ref) |sym| {
-                if (sym.kind == .message and isMapEntry(self.p.messages[sym.index].desc)) {
+                if (sym.kind == .message and self.isMap(sym.index)) {
                     const entry = self.fieldsOf(sym.index);
-                    if (entry.len == 2) {
-                        const key = scalar(entry[0].desc.field_type).name;
-                        return std.mem.concat(self.alloc, u8, &.{ "map<", key, ", ", try self.baseType(&entry[1], ctx), ">" });
-                    }
+                    const key = scalar(entry[0].desc.field_type).name;
+                    return std.mem.concat(self.alloc, u8, &.{ "map<", key, ", ", try self.baseType(&entry[1], ctx), ">" });
                 }
             }
         }
@@ -661,7 +702,8 @@ const Renderer = struct {
         try self.finish(&w, true);
     }
 
-    /// The conventions page of package `pkg`: the conventions text of each of its files, its selected services, and its reached types.
+    /// The conventions page of package `pkg`: the conventions text of each of its files, its selected services, and a line for each of
+    /// its reached types, each of which gets its page.
     fn writePackagePage(self: *Renderer, pkg: []const u8, services: []const u32) Error!void {
         const p = self.p;
         try self.checkName(pkg, "package", pkg, true);
@@ -688,32 +730,53 @@ const Renderer = struct {
         }
         if (!first_service) w.text(&.{"\n"});
         w.heading("##", "Types");
-        const ctx: Ctx = .{ .up = "", .pkg = pkg, .page_pkg = pkg };
         const before = w.out.items.len;
         for (try self.inFileOrder(.message)) |i| {
             const msg = p.messages[i];
             if (!std.mem.eql(u8, self.pkgOf(msg.at.file), pkg)) continue;
-            w.heading("###", localName(msg.full_name, pkg));
-            w.text(&.{ "`", msg.full_name, "` · message\n\n" });
-            w.text(&.{ try self.comment(msg.full_name, msg.at, &self.seen_messages[i], false), "\n\n" });
-            try self.fieldTable(&w, i, ctx);
+            try self.typePage(&w, true, i, pkg);
         }
         for (try self.inFileOrder(.@"enum")) |i| {
-            const e = p.enums[i];
-            if (!std.mem.eql(u8, self.pkgOf(e.at.file), pkg)) continue;
-            w.heading("###", localName(e.full_name, pkg));
-            w.text(&.{ "`", e.full_name, "` · enum; in JSON, the value's name as a string\n\n" });
-            w.text(&.{ try self.comment(e.full_name, e.at, &self.seen_enums[i], false), "\n\n" });
+            if (!std.mem.eql(u8, self.pkgOf(p.enums[i].at.file), pkg)) continue;
+            try self.typePage(&w, false, i, pkg);
+        }
+        w.text(&.{if (w.out.items.len == before) "No types.\n\n" else "\n"});
+        try self.finish(&w, true);
+    }
+
+    /// The page of message `i` (`is_message`) or enum `i` of package `pkg`, and its line on the package page `list`: a link to the page,
+    /// what it is, and the first sentence of its comment.
+    fn typePage(self: *Renderer, list: *Writer, is_message: bool, i: u32, pkg: []const u8) Error!void {
+        const p = self.p;
+        const full_name = if (is_message) p.messages[i].full_name else p.enums[i].full_name;
+        const at = if (is_message) p.messages[i].at else p.enums[i].at;
+        const kind = if (is_message) "message" else "enum";
+        const local = localName(full_name, pkg);
+        try self.checkName(full_name, kind, if (is_message) p.messages[i].desc.name else p.enums[i].desc.name, false);
+        try self.checkName(full_name, kind, local, true);
+        const seen = if (is_message) &self.seen_messages[i] else &self.seen_enums[i];
+        const text = try self.comment(full_name, at, seen, false);
+        var w: Writer = .{ .alloc = self.alloc, .path = try typePath(self.alloc, pkg, local) };
+        self.type_pages.appendAssumeCapacity(.{ .path = w.path, .full_name = full_name });
+        // `no_comment` is one sentence with no mark a space follows: it is its own first sentence.
+        const sentence = try comments.firstSentence(self.alloc, text);
+        list.text(&.{ "- [", local, "](", w.path, ") · ", kind, if (sentence.len == 0) "" else " · ", sentence, "\n" });
+        w.heading("#", local);
+        const ctx: Ctx = .{ .up = "../", .pkg = pkg };
+        if (is_message) {
+            w.text(&.{ "`", full_name, "` · message\n\n", text, "\n\n" });
+            try self.fieldTable(&w, i, ctx);
+        } else {
+            w.text(&.{ "`", full_name, "` · enum; in JSON, the value's name as a string\n\n", text, "\n\n" });
             w.text(&.{ "| value | no. | comment |\n", "|---|---|---|\n" });
             for (p.enum_values, 0..) |*v, k| {
                 if (v.parent != i) continue;
                 const number = try std.fmt.allocPrint(self.alloc, "{d}", .{v.desc.number});
-                const text = try self.comment(v.full_name, v.at, &self.seen_values[k], true);
-                w.text(&.{ "| `", v.desc.name, "` | ", number, " | ", text, " |\n" });
+                const cell = try self.comment(v.full_name, v.at, &self.seen_values[k], true);
+                w.text(&.{ "| `", v.desc.name, "` | ", number, " | ", cell, " |\n" });
             }
             w.text(&.{"\n"});
         }
-        if (w.out.items.len == before) w.text(&.{"No types.\n\n"});
         try self.finish(&w, true);
     }
 };
