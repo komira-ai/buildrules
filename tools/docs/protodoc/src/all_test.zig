@@ -9,8 +9,8 @@ test {
     _ = @import("converge_test.zig");
     _ = @import("descriptor_test.zig");
     _ = @import("encode_test.zig");
-    _ = @import("operator_test.zig");
     _ = @import("fixture_test.zig");
+    _ = @import("operator_test.zig");
     _ = @import("pool_test.zig");
     _ = @import("regex_test.zig");
     _ = @import("render_cases_test.zig");

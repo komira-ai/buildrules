@@ -4,8 +4,8 @@
 # JSON mapping (src/schema.zig), the Markdown pages of the services (src/render_md.zig), the MCP tool catalog (src/catalog.zig) and the
 # program's verbs (src/cli.zig, `check`, `pages` and `catalog`). Zig, built and tested as build actions on linux x86_64; the descriptor sets
 # of the tests are written in code (src/encode_test.zig, src/set_test.zig, src/fixture_test.zig, src/converge_test.zig,
-# src/catalog_test.zig), no binary fixture; the golden page src/testdata/releases_converge.md and the golden catalog
-# src/testdata/releases_converge.catalog.json are written by hand.
+# src/catalog_test.zig, src/operator_test.zig), no binary fixture; the golden pages src/testdata/releases_converge.md and
+# src/testdata/hostkeeper.operator.v1.Convergence.md and the golden catalog src/testdata/releases_converge.catalog.json are written by hand.
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_exe_target_test", "zig_module", "zig_test")
@@ -37,9 +37,10 @@ _TEST_KIT = [
 ]
 
 # The pinned meta-schema documents (src/testdata/metaschema, read by src/validator_test.zig), the hand-written golden schemas
-# (src/testdata/schema), the hand-written golden page (src/testdata/releases_converge.md) and catalog
-# (src/testdata/releases_converge.catalog.json), embedded by the tests.
-_TEST_DATA = glob(["src/testdata/**/*.json"]) + ["src/testdata/releases_converge.md"]
+# (src/testdata/schema), the hand-written golden pages (src/testdata/releases_converge.md, a method page, and
+# src/testdata/hostkeeper.operator.v1.Convergence.md, a type page) and catalog (src/testdata/releases_converge.catalog.json), embedded by
+# the tests.
+_TEST_DATA = glob(["src/testdata/**/*.json"]) + ["src/testdata/hostkeeper.operator.v1.Convergence.md", "src/testdata/releases_converge.md"]
 
 # One test target per file: name -> test file. Each file's header says what its tests prove.
 _TESTS = {
