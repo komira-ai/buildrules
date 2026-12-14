@@ -100,6 +100,7 @@ const Encoder = struct {
             .dict => |d| try e.object(v, d.map.keys(), null, d.map.values(), depth),
             .structure => |s| try e.object(v, null, s.names, s.values, depth),
             .record => |r| try e.object(v, null, r.ty.names, r.values, depth),
+            .host => |h| if (h.kind.json) |f| try e.value_(try f(e.ev, h.ptr), depth) else return e.ev.fail("Operation `serde::serialize` not supported on type `{}`", &.{.{ .t = v }}),
             else => return e.ev.fail("Operation `serde::serialize` not supported on type `{}`", &.{.{ .t = v }}),
         }
     }

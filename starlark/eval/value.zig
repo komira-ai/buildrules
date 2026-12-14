@@ -277,6 +277,23 @@ pub const HostKind = struct {
     /// Told the name of each global the value is assigned to, at the time of the assignment (record.zig, `exportAs`; upstream's
     /// `export_as`, which Buck2's `rule()` names a rule by); null: the value takes no name.
     export_as: ?*const fn (ptr: *const anyopaque, name: []const u8) void = null,
+    /// The attribute `name` of the value (`v.name`, `getattr`, `hasattr`), or null when it has none, which `v.name` refuses with the
+    /// evaluator's words (ops.zig, `getAttr`); null: the kind has no attribute.
+    attr: ?*const fn (ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value = null,
+    /// The names of the value's attributes, in the order `dir()` lists them before sorting; null: none.
+    attr_names: ?*const fn (ev: *Eval, ptr: *const anyopaque) Error![]const []const u8 = null,
+    /// `v[index]`; null: the value is not indexed (`unhandled index operation`).
+    index: ?*const fn (ev: *Eval, ptr: *const anyopaque, index: Value) Error!Value = null,
+    /// `x in v`; null: the value has no `in` (`unknown binary op`).
+    contains: ?*const fn (ev: *Eval, ptr: *const anyopaque, x: Value) Error!bool = null,
+    /// Whether the value equals `other`, a value that is not this one (a value is always equal to itself); null: it is equal only to
+    /// itself.
+    equals: ?*const fn (ev: *Eval, ptr: *const anyopaque, other: Value) Error!bool = null,
+    /// The value as a key of a dict or a set: two values of the kind with the same key are one key (and must be equal, by `equals`, or,
+    /// with no `equals`, by their keys alone); null: the value is not hashable.
+    key: ?*const fn (ptr: *const anyopaque) []const u8 = null,
+    /// The value `json.encode` writes in the place of this one; null: the value is not written (`serde::serialize` not supported).
+    json: ?*const fn (ev: *Eval, ptr: *const anyopaque) Error!Value = null,
 };
 
 /// A record type: the fields of its records, in the order `record(...)` named them, each with its type and its default.
@@ -382,7 +399,7 @@ pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
         .enum_value => |e| std.hash.Wyhash.hash(1, e.value),
         .function, .builtin, .bound, .type, .field, .enum_type, .partial => identityHash(v),
         .range => ev.fail("unhashable: range", &.{}),
-        .host => |h| ev.fail("Value of type `{}` is not hashable", &.{.{ .s = h.kind.name }}),
+        .host => |h| if (h.kind.key) |k| std.hash.Wyhash.hash(3, k(h.ptr)) else ev.fail("Value of type `{}` is not hashable", &.{.{ .s = h.kind.name }}),
         .list, .dict, .set => ev.fail("unhashable type: {}", &.{.{ .t = v }}),
     };
 }
@@ -415,6 +432,8 @@ pub fn keyEql(a: Value, b: Value) bool {
     return switch (a) {
         .tuple => |x| b == .tuple and sliceKeyEql(x, b.tuple),
         .record => |x| b == .record and x.ty == b.record.ty and sliceKeyEql(x.values, b.record.values),
+        // A host value with an `equals` (the others scalarEql answered): only a hashable one is a key, and its key says.
+        .host => |x| hostKeyEql(x, b),
         else => {
             if (b != .structure) return false;
             const x = a.structure;
@@ -429,13 +448,20 @@ pub fn keyEql(a: Value, b: Value) bool {
     };
 }
 
+/// Whether the host value `x` and `b` are of one kind that has keys, with one key.
+fn hostKeyEql(x: Host, b: Value) bool {
+    const k = x.kind.key orelse return false;
+    return b == .host and b.host.kind == x.kind and std.mem.eql(u8, k(x.ptr), k(b.host.ptr));
+}
+
 fn sliceKeyEql(x: []const Value, y: []const Value) bool {
     return x.len == y.len and for (x, y) |p, q| {
         if (!keyEql(p, q)) break false;
     } else true;
 }
 
-/// Equality of two values that are not containers: null when `a` is a tuple, list, dict, set, struct (not a namespace) or record.
+/// Equality of two values that are not containers: null when `a` is a tuple, list, dict, set, struct (not a namespace) or record, or a
+/// host value, not `b`, whose kind has an `equals`.
 fn scalarEql(a: Value, b: Value) ?bool {
     return switch (a) {
         .none => b == .none,
@@ -456,7 +482,9 @@ fn scalarEql(a: Value, b: Value) ?bool {
         .bound => |x| b == .bound and b.bound == x,
         .range => |x| b == .range and rangeEql(x.*, b.range.*),
         .type => |x| b == .type and b.type == x,
-        .host => |x| b == .host and b.host.kind == x.kind and b.host.ptr == x.ptr,
+        // A host value is equal to itself; to another, when its kind's `equals` says so (`equalsAt`), or, with no `equals`, when the two
+        // are of one kind and have one key.
+        .host => |x| if (b == .host and b.host.kind == x.kind and b.host.ptr == x.ptr) true else if (x.kind.equals != null) null else hostKeyEql(x, b),
         .record_type => |x| b == .record_type and b.record_type == x,
         .field => |x| b == .field and b.field == x,
         .enum_type => |x| b == .enum_type and b.enum_type == x,
@@ -512,6 +540,7 @@ fn equalsAt(ev: *Eval, a: Value, b: Value, depth: usize) Error!bool {
         },
         // Equal records are of one record type object (not only of one identity: upstream's `Record::equals`).
         .record => |x| return b == .record and x.ty == b.record.ty and try sliceEql(ev, x.values, b.record.values, depth),
+        .host => |x| return x.kind.equals.?(ev, x.ptr, b),
         else => {
             // A struct: scalarEql gives null for nothing else. Its fields are compared by name, in any order.
             if (b != .structure) return false;

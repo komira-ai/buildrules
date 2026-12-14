@@ -66,6 +66,7 @@ _TESTS = [
     "frozen",
     "heap",
     "host",
+    "host_hooks",
     "json",
     "limits",
     "loader",

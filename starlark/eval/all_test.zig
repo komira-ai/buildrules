@@ -18,6 +18,7 @@ test {
     _ = @import("frozen_test.zig");
     _ = @import("heap_test.zig");
     _ = @import("host_test.zig");
+    _ = @import("host_hooks_test.zig");
     _ = @import("json_test.zig");
     _ = @import("limits_test.zig");
     _ = @import("loader_test.zig");
