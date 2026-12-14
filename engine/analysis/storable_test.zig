@@ -1,0 +1,133 @@
+//! The storable flag of each provider instance and collection (storable.zig): plain data, labels, providers, dependencies and the
+//! host kinds the caller names are storable; functions, types and other host values are not.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const kit = @import("kit_test.zig");
+const pt = @import("provider_test.zig");
+const analysis = @import("analysis.zig");
+const eval = @import("starlark_eval");
+const t = std.testing;
+
+/// `//pkg:b` returns `DefaultInfo()` and `FooInfo(a = 1)`; `//pkg:t` depends on it and returns `DefaultInfo()`, then `InInfo(v =
+/// <value>)` for each value of `values` (read with `ctx`, `dep` and the globals of the file).
+fn holding(comptime values: []const u8) [2][2][]const u8 {
+    return pt.files(
+        \\FooInfo = provider(fields = ["a"])
+        \\InInfo = provider(fields = ["v"])
+        \\R = record(a = int)
+        \\E = enum("x", "y")
+        \\def named():
+        \\    return 1
+        \\def self_holding():
+        \\    l = []
+        \\    l.append(l)
+        \\    return l
+        \\def _b(ctx):
+        \\    return [DefaultInfo(), FooInfo(a = 1)]
+        \\b = rule(impl = _b, attrs = {})
+        \\def _t(ctx):
+        \\    dep = ctx.attrs.d
+        \\    return [DefaultInfo()] + [InInfo(v = v) for v in
+    ++ " " ++ values ++ "]\n" ++
+        \\t = rule(impl = _t, attrs = {"d": attrs.dep()})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "b", "t")
+        \\b(name = "b")
+        \\t(name = "t", d = ":b")
+        \\
+    );
+}
+
+/// The storable flag of each `InInfo` of `//pkg:t` (`holding`), and of its collection.
+fn flags(a: Allocator, fs: []const [2][]const u8, in: anytype) !struct { each: []const bool, all: bool } {
+    var f: kit.Fixture = undefined;
+    f.init(a, fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    _ = f.analyse("//pkg:b") catch |e| return if (e == error.Refused or e == error.AnalysisFailed) error.OutOfMemory else e;
+    const n = try f.node("//pkg:t");
+    const c = analysis.run(a, .{ .node = n, .deps = f.depProviders(), .actions = in.actions, .storable_kinds = in.kinds }, &f.failure) catch |e| return if (e == error.AnalysisFailed) error.OutOfMemory else e;
+    const each = try a.alloc(bool, c.providers.len - 1);
+    for (c.providers[1..], each) |i, *e| e.* = i.storable;
+    try t.expect(c.providers[0].storable);
+    return .{ .each = each, .all = c.storable };
+}
+
+const Case = struct {
+    values: []const u8,
+    want: []const bool,
+    actions: ?eval.value.Value = null,
+    kinds: []const *const eval.value.HostKind = &.{},
+};
+
+fn expectFlags(comptime case: Case) !void {
+    const Run = struct {
+        fn run(_: void, a: Allocator, refused: bool) !void {
+            const fs = comptime holding(case.values);
+            const got = try flags(a, &fs, case);
+            if (refused) return;
+            try t.expectEqualSlices(bool, case.want, got.each);
+            try t.expectEqual(std.mem.indexOfScalar(bool, case.want, false) == null, got.all);
+        }
+    };
+    try kit.sweepRuns({}, Run.run);
+}
+
+test "storable: provider with a lambda field flagged not storable" {
+    try expectFlags(.{ .values = "[lambda: 1, 1]", .want = &.{ false, true } });
+}
+
+test "storable: plain data, labels, providers and dependencies are storable" {
+    try expectFlags(.{
+        .values = "[None, True, 1, 1.5, \"s\", range(3), E(\"x\"), [1, [2]], (1, \"x\"), {\"k\": [1]}, set([1, 2]), struct(a = 1), R(a = 1), ctx.label, ctx.label.path, ctx.label.raw_target(), FooInfo(a = (1,)), dep, dep[FooInfo]]",
+        .want = &([_]bool{true} ** 19),
+    });
+}
+
+test "storable: functions, types, namespaces, provider types and other host values are not, at any depth" {
+    try expectFlags(.{
+        .values = "[named, len, \"\".join, partial(named), int, R, E, field(int), json, FooInfo, ctx.actions, ctx, [named], {named: 1}, set([named]), (1, named), struct(f = named), FooInfo(a = FooInfo(a = named))]",
+        .want = &([_]bool{false} ** 18),
+    });
+}
+
+test "storable: a value that holds itself is not storable; the providers beside it keep their own flags" {
+    try expectFlags(.{ .values = "[self_holding(), 1]", .want = &.{ false, true } });
+}
+
+/// A host kind a caller names storable (as the modules after this one name an artifact's).
+const Handle = struct {
+    const kind: eval.value.HostKind = .{ .name = "Handle", .repr = write };
+    fn write(_: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
+        try w.writeAll("<handle>");
+    }
+    const one: u8 = 0;
+    const value: eval.value.Value = .{ .host = .{ .kind = &kind, .ptr = &one } };
+};
+
+test "storable: ctx.actions is the handle the caller gives, storable when the caller names its kind" {
+    try expectFlags(.{ .values = "[ctx.actions, repr(ctx.actions)]", .want = &.{ false, true }, .actions = Handle.value });
+    try expectFlags(.{ .values = "[ctx.actions]", .want = &.{true}, .actions = Handle.value, .kinds = &.{&Handle.kind} });
+}
+
+fn collectionsRun(_: void, a: Allocator, refused: bool) !void {
+    const fs = comptime holding("[named]");
+    var f: kit.Fixture = undefined;
+    f.init(a, &fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    const good = f.analyse("//pkg:b") catch |e| return if (e == error.Refused or e == error.AnalysisFailed) error.OutOfMemory else e;
+    const bad = f.analyse("//pkg:t") catch |e| return if (e == error.Refused or e == error.AnalysisFailed) error.OutOfMemory else e;
+    if (refused) return;
+    try t.expect(good.storable);
+    try t.expect(!bad.storable);
+    // A collection held in a value is storable when its providers are; a dependency when its collection is.
+    try t.expect(analysis.storable.storable(good.toValue(), &.{}));
+    try t.expect(!analysis.storable.storable(bad.toValue(), &.{}));
+    const on_bad = try analysis.collection.dependency(a, (try f.node("//pkg:t")).label, bad);
+    try t.expect(!analysis.storable.storable(on_bad, &.{}));
+}
+
+test "storable: a collection and a dependency are storable when their providers are" {
+    try kit.sweepRuns({}, collectionsRun);
+}

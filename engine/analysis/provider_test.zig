@@ -1,0 +1,217 @@
+//! `provider()`, `provider_field()`, the provider types they make and their instances (provider.zig), through the analysis of a target
+//! of a rule in `pkg/defs.bzl` (kit `expectOutcome`, each also run with allocations refused).
+
+const std = @import("std");
+const kit = @import("kit_test.zig");
+const t = std.testing;
+
+/// The repr of the `DefaultInfo()` each rule returns.
+pub const default_info = "DefaultInfo(default_output=None, default_outputs=None, other_outputs=None, sub_targets=None)";
+
+/// `pkg/defs.bzl` holding `defs`, `pkg/RULES` holding `build`.
+pub fn files(comptime defs: []const u8, comptime build: []const u8) [2][2][]const u8 {
+    return .{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build } };
+}
+
+/// A rule `r` whose implementation returns `DefaultInfo()` and `OutInfo(out = <expr>)`, `<expr>` read with `ctx` and the globals of
+/// `defs` before it; one target `//pkg:t`.
+pub fn shows(comptime defs: []const u8, comptime expr: []const u8) [2][2][]const u8 {
+    return files(defs ++
+        \\
+        \\OutInfo = provider(fields = ["out"])
+        \\def _shows(ctx):
+        \\    return [DefaultInfo(), OutInfo(out =
+    ++ " " ++ expr ++ ")]\n" ++
+        \\r = rule(impl = _shows, attrs = {})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "r")
+        \\r(name = "t")
+        \\
+    );
+}
+
+/// Expects `expr` (`shows`) to be `want` (as `OutInfo` writes it) and the collection storable.
+fn expectShows(comptime defs: []const u8, comptime expr: []const u8, comptime want: []const u8) !void {
+    const fs = shows(defs, expr);
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])");
+}
+
+/// Expects the analysis of `//pkg:t` (`shows`) to fail with `message`.
+fn expectShowsRefused(comptime defs: []const u8, comptime expr: []const u8, message: []const u8) !void {
+    const fs = shows(defs, expr);
+    try kit.expectRefused(&fs, "//pkg:t", message);
+}
+
+const foo =
+    \\FooInfo = provider(fields = {"a": provider_field(int, default = 3), "b": str})
+    \\
+;
+
+test "provider: field default and type: a field left out takes its provider_field default, a value of another type is refused" {
+    try expectShows(foo, "FooInfo(b = \"x\")", "FooInfo(a=3, b=\"x\")");
+    try expectShows(foo, "FooInfo(a = 4, b = \"x\").a", "4");
+    try expectShowsRefused(foo, "FooInfo(a = \"x\", b = \"y\")", "Value for parameter `a` mismatches type `int`: `\"x\"`");
+    try expectShowsRefused(foo, "FooInfo(a = 1, b = 2)", "Value for parameter `b` mismatches type `str`: `2`");
+}
+
+test "provider: unknown field refused; a field with no default must be given, and every argument is named" {
+    try expectShowsRefused(foo, "FooInfo(b = \"x\", c = 1)", "FooInfo: unexpected keyword argument \"c\"");
+    try expectShowsRefused(foo, "FooInfo(a = 1)", "FooInfo: missing argument for b");
+    try expectShowsRefused(foo, "FooInfo(1)", "FooInfo: got 1 arguments, want at most 0");
+}
+
+test "provider: the list and tuple forms give fields of any type defaulting to None" {
+    const defs =
+        \\ListInfo = provider(fields = ["a", "b"])
+        \\TupleInfo = provider(doc = "two fields", fields = ("a", "b"))
+        \\
+    ;
+    try expectShows(defs, "[ListInfo(), TupleInfo(b = [1])]", "[ListInfo(a=None, b=None), TupleInfo(a=None, b=[1])]");
+    try expectShows(defs, "repr(ListInfo)", "\"provider[ListInfo](fields={\\\"a\\\": provider_field(typing.Any, default=None), \\\"b\\\": provider_field(typing.Any, default=None)})\"");
+}
+
+test "provider: a provider type, an unnamed one, a provider_field and an instance are written as Buck2 writes them" {
+    try expectShows(foo, "repr(FooInfo)", "\"provider[FooInfo](fields={\\\"a\\\": provider_field(int, default=3), \\\"b\\\": provider_field(str)})\"");
+    try expectShows(foo, "repr(provider(fields = [\"x\"]))", "\"provider(fields={\\\"x\\\": provider_field(typing.Any, default=None)})\"");
+    try expectShows(foo, "[repr(provider_field(int)), repr(provider_field(str, default = \"d\"))]", "[\"ProviderField(int, required)\", \"ProviderField(str, default = \\\"d\\\")\"]");
+    try expectShows(foo, "[type(FooInfo), type(FooInfo(b = \"\")), type(provider_field(int)), type(DefaultInfo), repr(DefaultInfo)]", "[\"ProviderCallable\", \"Provider\", \"ProviderField\", \"ProviderCallable\", \"DefaultInfo\"]");
+    try expectShows(foo, "str(FooInfo(b = \"x\"))", "\"FooInfo(a=3, b=\\\"x\\\")\"");
+}
+
+test "provider: the first global a provider type is assigned to names it; a builtin keeps its name" {
+    const defs =
+        \\FirstInfo = provider(fields = [])
+        \\SecondInfo = FirstInfo
+        \\Default = DefaultInfo
+        \\
+    ;
+    try expectShows(defs, "[repr(SecondInfo()), repr(Default)]", "[\"FirstInfo()\", \"DefaultInfo\"]");
+}
+
+test "provider: a provider type no global named cannot be called" {
+    try expectShowsRefused(foo, "provider(fields = [])()", "The result of `provider()` must be assigned to a top-level variable before it can be called");
+}
+
+test "provider: fields named twice, of no name, or of no type, and arguments of the wrong type, are refused with Buck2's words" {
+    const want = "list[str] | tuple[str, ...] | dict[str, typing.Any]";
+    try expectShowsRefused("X = provider(fields = [\"a\", \"b\", \"a\"])\n", "1", "non-unique field names: [`a`, `b`, `a`]");
+    try expectShowsRefused("X = provider(fields = [\"a\", 1])\n", "1", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `list (repr: [\"a\", 1])`");
+    try expectShowsRefused("X = provider(fields = 1)\n", "1", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `int (repr: 1)`");
+    try expectShowsRefused("X = provider(fields = {1: int})\n", "1", "Type of parameter `fields` doesn't match, expected `" ++ want ++ "`, actual `dict (repr: {1: int})`");
+    try expectShowsRefused("X = provider(doc = 1, fields = [])\n", "1", "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try expectShowsRefused("X = provider()\n", "1", "provider: missing argument for fields");
+    try expectShowsRefused("X = provider(fields = {\"a\": 1})\n", "1", "Field `a` type `1` is not created with `provider_field`, and cannot be evaluated as a type\n\nCaused by:\n    Type `1` is not a valid type annotation");
+    try expectShowsRefused("X = provider_field(\"int\")\n", "1", "String literals are not allowed in type expressions: `int`");
+}
+
+test "provider: a default must not change: frozen values, scalars and tuples, structs and instances of such, or an empty list or dict" {
+    const defs =
+        \\load("//pkg:lib.bzl", "frozen_list", "frozen_fn")
+        \\R = record(a = int)
+        \\InnerInfo = provider(fields = ["x"])
+        \\DefaultsInfo = provider(fields = {
+        \\    "s": provider_field(typing.Any, default = struct(a = (1, "x"), b = frozen_list)),
+        \\    "l": provider_field(list[int], default = []),
+        \\    "d": provider_field(dict[str, int], default = {}),
+        \\    "f": provider_field(typing.Any, default = frozen_fn),
+        \\    "i": provider_field(typing.Any, default = InnerInfo(x = 1)),
+        \\    "r": provider_field(typing.Any, default = R(a = 1)),
+        \\})
+        \\
+    ;
+    const lib =
+        \\frozen_list = [1]
+        \\def frozen_fn():
+        \\    return 1
+        \\
+    ;
+    const fs = comptime shows(defs, "DefaultsInfo()") ++ [_][2][]const u8{.{ "pkg/lib.bzl", lib }};
+    try kit.expectOutcome(&fs, "//pkg:t", "storable false: Providers([" ++ default_info ++ ", OutInfo(out=DefaultsInfo(s=struct(a=(1, \"x\"), b=[1]), l=[], d={}, f=<function frozen_fn>, i=InnerInfo(x=1), r=record[R](a=1)))])");
+    // The empty list a field keeps is frozen: an instance cannot change what the next one gets.
+    try expectShowsRefused("XInfo = provider(fields = {\"l\": provider_field(list, default = [])})\n", "XInfo().l.append(1)", "cannot append to frozen list");
+}
+
+test "provider: a default that can change, or of another type than its field, is refused" {
+    const changes = "Field default value can be either frozen value or an empty list or dict";
+    try expectShowsRefused("X = provider_field(list, default = [1])\n", "1", changes);
+    try expectShowsRefused("X = provider_field(dict, default = {\"a\": 1})\n", "1", changes);
+    try expectShowsRefused("X = provider_field(typing.Any, default = ([],))\n", "1", changes);
+    try expectShowsRefused("X = provider_field(typing.Any, default = set())\n", "1", changes);
+    try expectShowsRefused("def f():\n    pass\nX = provider_field(typing.Any, default = f)\n", "1", changes);
+    try expectShowsRefused("I = provider(fields = [\"x\"])\nX = provider_field(typing.Any, default = I(x = [1]))\n", "1", changes);
+    try expectShowsRefused("X = provider_field(typing.Any, default = struct(a = [1]))\n", "1", changes);
+    try expectShowsRefused("R = record(a = typing.Any)\nX = provider_field(typing.Any, default = R(a = [1]))\n", "1", changes);
+    try expectShowsRefused("X = provider_field(int, default = \"x\")\n", "1", "Default value `\"x\"` (type `string`) does not match field type `int`");
+}
+
+test "provider: a default nested past the interpreter's depth is taken to change" {
+    const defs =
+        \\def deep():
+        \\    x = ()
+        \\    for _ in range(1001):
+        \\        x = (x,)
+        \\    return x
+        \\X = provider_field(typing.Any, default = deep())
+        \\
+    ;
+    try expectShowsRefused(defs, "1", "Field default value can be either frozen value or an empty list or dict");
+}
+
+test "provider: an instance cannot be changed; its fields are its attributes" {
+    const set_a = foo ++
+        \\def set_a(p):
+        \\    p.a = 1
+        \\
+    ;
+    try expectShowsRefused(set_a, "set_a(FooInfo(b = \"x\"))", "cannot set field a of a value of type Provider");
+    try expectShows(foo, "[dir(FooInfo(b = \"x\")), hasattr(FooInfo(b = \"x\"), \"c\"), getattr(FooInfo(b = \"x\"), \"b\")]", "[[\"a\", \"b\"], False, \"x\"]");
+}
+
+test "provider: an instance equals one of the same provider with equal fields, and no other value" {
+    const defs = "load(\"//pkg:other.bzl\", OtherFooInfo = \"FooInfo\")\n" ++ foo ++
+        \\BarInfo = provider(fields = {"a": provider_field(int, default = 3), "b": str})
+        \\
+    ;
+    const expr = "[FooInfo(b = \"x\") == FooInfo(b = \"x\"), FooInfo(b = \"x\") == FooInfo(b = \"y\"), FooInfo(b = \"x\") == BarInfo(b = \"x\"), FooInfo(b = \"x\") == OtherFooInfo(b = \"x\"), FooInfo(b = \"x\") == 1, [FooInfo(b = \"x\")] == [FooInfo(b = \"x\")]]";
+    const fs = comptime shows(defs, expr) ++ [_][2][]const u8{.{ "pkg/other.bzl", foo }};
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[True, False, False, False, False, True])])");
+}
+
+test "provider: an instance is written to JSON as an object of its fields, and is not hashable" {
+    try expectShows(foo, "json.encode(FooInfo(b = \"x\"))", "\"{\\\"a\\\":3,\\\"b\\\":\\\"x\\\"}\"");
+    try expectShowsRefused(foo, "{FooInfo(b = \"x\"): 1}", "Value of type `Provider` is not hashable");
+}
+
+test "provider: engine/config's builtin providers are provider types, with their defaults" {
+    try expectShows("", "ConfigurationInfo(constraints = {}, values = {})", "ConfigurationInfo(constraints={}, values={}, root_values={})");
+    try expectShows("", "DefaultInfo(sub_targets = {}) == DefaultInfo(sub_targets = {})", "True");
+}
+
+test "provider: a named provider type is a provider attrs.dep can require; an unnamed one is not" {
+    const named = files(foo ++
+        \\def _impl(ctx):
+        \\    return [DefaultInfo()]
+        \\r = rule(impl = _impl, attrs = {"d": attrs.option(attrs.dep(providers = [FooInfo]), default = None)})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "r")
+        \\r(name = "t")
+        \\
+    );
+    try kit.expectOutcome(&named, "//pkg:t", "storable true: Providers([" ++ default_info ++ "])");
+    const unnamed = files(
+        \\def _impl(ctx):
+        \\    return [DefaultInfo()]
+        \\r = rule(impl = _impl, attrs = {"d": attrs.option(attrs.dep(providers = [provider(fields = [])]), default = None)})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "r")
+        \\r(name = "t")
+        \\
+    );
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try kit.outcome(arena.allocator(), &unnamed, "//pkg:t");
+    try t.expect(std.mem.indexOf(u8, got, "Type of parameter `providers` doesn't match") != null);
+}
