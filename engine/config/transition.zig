@@ -13,7 +13,8 @@
 //!   not run, and are refused;
 //! - `attrs`, when the transition names attributes: a struct of the target's value for each, resolved for the configuration (`None` for
 //!   an attribute its rule does not have): `None`, a bool, an int, a string (an enum's variant, an `attrs.arg`'s text, a label's text),
-//!   a list, a tuple or a dict of them.
+//!   a list, a tuple or a dict of them. A source file is refused, ``Source path `<path>` cannot be used in attributes referenced in
+//!   transition``, Buck2's words.
 //!
 //! A label is a value of type `TargetLabel`, one per label in a graph (`labelValue`), so that two of the same label are equal and the
 //! same key of a dict; it has `cell`, `package` and `name`, and its `repr` is its text.
@@ -415,6 +416,6 @@ fn starlark(g: *Graph, ev: *Eval, v: NodeValue) EvalError!Value {
         .dep => |d| .{ .string = d.target.text },
         .transition_dep => |d| .{ .string = d.target.text },
         .label, .source_label, .plugin_dep => |l| .{ .string = l.text },
-        .source_file => |f| .{ .string = f.path },
+        .source_file => |f| ev.fail("Source path `{}` cannot be used in attributes referenced in transition", &.{.{ .s = f.path }}),
     };
 }

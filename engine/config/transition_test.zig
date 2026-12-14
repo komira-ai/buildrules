@@ -238,6 +238,11 @@ test "transition: a rule's incoming transition makes a forward node, which cquer
     try expectRun(moved_defs, moved_build, &.{ "//pkg:user", on_linux, "-a", "deps" }, "exit 0\nout:\n{\n  \"root//pkg:user ({L})\": {\n    \"deps\": [\n      \"root//pkg:m ({L})\"\n    ]\n  }\n}\nerr:\n");
 }
 
+test "transition: a dependency that reaches its target again through a transition is refused with the cycle printed" {
+    const build = "load(\":defs.bzl\", \"at\")\nat(name = \"a\", deps = [\":a\"])\n";
+    try expectRefusal(atRule(matrix_impl ++ "TR = transition(impl = _impl, refs = {\"value\": \"//cfg:macos\"})\n"), build, &.{ "//pkg:a", on_linux }, "Configured target cycle detected (`->` means \"depends on\"):\n  root//pkg:a ({LM}) ->\n  root//pkg:a ({LM})");
+}
+
 test "transition: one that returns its input is a no-op: no forward node, and the dependency in the target's own configuration" {
     const defs = rule_impl ++
         \\TR = transition(impl = lambda platform, refs: platform, refs = {})
@@ -381,7 +386,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\        len(platform.configuration.constraints) == 2 and platform.configuration.values == {} and platform.configuration.root_values == {},
         \\        attrs.n == 14 and attrs.flag == True and attrs.s == "x" and attrs.choice == "red" and attrs.cmd == "c" and attrs.q == "deps(x)",
         \\        attrs.names == ["a", "b"] and attrs.pair == ("p", 1) and attrs.env == {"k": "v"},
-        \\        attrs.dep == "root//pkg:b" and attrs.td == "root//pkg:b" and attrs.lab == "root//pkg:b" and attrs.src == "f.txt" and attrs.src_label == "root//pkg:b",
+        \\        attrs.dep == "root//pkg:b" and attrs.td == "root//pkg:b" and attrs.lab == "root//pkg:b" and attrs.src_label == "root//pkg:b",
         \\        attrs.either == 3 and attrs.opt == None and attrs.missing == None,
         \\    ]
         \\    if not all(checks):
@@ -391,7 +396,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\LOOK = transition(
         \\    impl = _look,
         \\    refs = {"os": "//cfg:os", "linux": "//cfg:linux", "both": "//cfg:is_linux_arm64", "mac": "//cfg:macos_arm64"},
-        \\    attrs = ["n", "flag", "s", "choice", "cmd", "q", "names", "pair", "env", "dep", "td", "lab", "src", "src_label", "either", "opt", "missing"],
+        \\    attrs = ["n", "flag", "s", "choice", "cmd", "q", "names", "pair", "env", "dep", "td", "lab", "src_label", "either", "opt", "missing"],
         \\)
         \\look = rule(impl = _r, cfg = LOOK, attrs = {
         \\    "n": attrs.int(), "flag": attrs.bool(), "s": attrs.string(), "choice": attrs.enum(["red", "blue"]), "cmd": attrs.arg(),
@@ -410,6 +415,21 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\
     ;
     try expectRun(defs, build, &.{ "//pkg:t", on_linux }, "exit 0\nout:\nroot//pkg:t ({L})\nerr:\n");
+}
+
+test "transition: a source file among the attributes a transition reads is refused with Buck2's words" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const defs = rule_impl ++
+        \\SRC = transition(impl = lambda platform, refs, attrs: platform, refs = {}, attrs = ["src"])
+        \\t = rule(impl = _r, attrs = {"src": attrs.source()}, cfg = SRC)
+        \\
+    ;
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", "load(\":defs.bzl\", \"t\")\nt(name = \"t\", src = \"f.txt\")\n" }, .{ "pkg/f.txt", "" } };
+    const got = try kit.cqueryRefusal(a, &files, &.{ "//pkg:t", on_linux });
+    try t.expect(std.mem.startsWith(u8, got, try fill(a, "Error computing transition `root//pkg/defs.bzl:SRC ({L})`\n")));
+    try t.expect(std.mem.indexOf(u8, got, "Source path `f.txt` cannot be used in attributes referenced in transition") != null);
 }
 
 /// A rule `t` whose incoming transition reads `refs.r[<provider>]`, `r` being `ref`.
@@ -444,13 +464,13 @@ test "transition: an attribute the transition reads that resolves otherwise in t
     const defs = rule_impl ++ matrix_impl ++
         \\def _reads(platform, refs, attrs):
         \\    return _impl(platform = platform, refs = refs)
-        \\TR = transition(impl = _reads, refs = {"value": "//cfg:macos"}, attrs = ["mode"])
+        \\TR = transition(impl = _reads, refs = {"value": "//cfg:macos"}, attrs = ["mode", "nothing"])
         \\moved = rule(impl = _r, attrs = {"mode": attrs.string()}, cfg = TR)
         \\
     ;
     const build = "load(\":defs.bzl\", \"moved\")\nmoved(name = \"m\", mode = select({\"//cfg:is_linux\": \"l\", \"DEFAULT\": \"d\"}))\n";
     try expectRefusal(defs, build, &.{ "//pkg:m", on_linux }, "Target root//pkg:m configuration transitioned\nold: {L}\nnew: {LM}\nbut attribute: mode\nresolved with old configuration to: \"l\"\nresolved with new configuration to: \"d\"");
-    // Resolved alike, it is taken.
+    // Resolved alike, it is taken; `nothing`, which the rule does not have, is None in both.
     const same = "load(\":defs.bzl\", \"moved\")\nmoved(name = \"m\", mode = select({\"//cfg:is_arm64\": \"a\", \"DEFAULT\": \"d\"}))\n";
     try expectRun(defs, same, &.{ "//pkg:m", on_linux }, "exit 0\nout:\nroot//pkg:m ({L})\nroot//pkg:m ({LM})\nerr:\n");
 }
@@ -464,9 +484,10 @@ test "transition: a split transition where one is not split is taken, and the ot
         \\
     ;
     const build = "load(\":defs.bzl\", \"many\", \"moved\", \"one\")\none(name = \"o\", dep = \":b\")\nmany(name = \"y\", dep = \":b\")\nmoved(name = \"m\")\nstub(name = \"b\")\n";
-    try expectRefusal(defs, build, &.{ "//pkg:o", on_linux }, "`root//pkg/defs.bzl:SPLIT` is a split transition, and `attrs.transition_dep` takes a transition that is not split");
-    try expectRefusal(defs, build, &.{ "//pkg:y", on_linux }, "`root//pkg/defs.bzl:TR` is not a split transition, and `attrs.split_transition_dep` takes a split transition");
-    try expectRefusal(defs, build, &.{ "//pkg:m", on_linux }, "`root//pkg/defs.bzl:SPLIT` is a split transition, and a rule's `cfg` takes a transition that is not split");
+    const split_where_single = "Transition object is declared split, but transition to one is needed in this context";
+    try expectRefusal(defs, build, &.{ "//pkg:o", on_linux }, split_where_single);
+    try expectRefusal(defs, build, &.{ "//pkg:y", on_linux }, "Transition object is declared non-split, but split transition is needed in this context");
+    try expectRefusal(defs, build, &.{ "//pkg:m", on_linux }, split_where_single);
 }
 
 test "transition: a target incompatible in the configuration a transition gives is skipped, and its dependents refused" {
@@ -557,5 +578,9 @@ test "transition: Buck2's diff of two configurations: the labels, then each sett
     const x = try config.Configuration.of(a, "p", &.{ .{ .setting = os, .value = linux }, .{ .setting = cpu, .value = arm } });
     const y = try config.Configuration.of(a, "q", &.{.{ .setting = os, .value = macos }});
     try t.expectEqualStrings("- label: p\n+ label: q\n- constraint: root//cfg:cpu -> root//cfg:arm64\n- constraint: root//cfg:os -> root//cfg:linux\n+ constraint: root//cfg:os -> root//cfg:macos\n", try config.transition.diff(a, &x, &y));
+    // A setting on one side only, after every setting of the other: each side runs out first once.
+    const c = try config.Configuration.of(a, "q", &.{.{ .setting = cpu, .value = arm }});
+    try t.expectEqualStrings("- constraint: root//cfg:cpu -> root//cfg:arm64\n+ constraint: root//cfg:os -> root//cfg:macos\n", try config.transition.diff(a, &c, &y));
+    try t.expectEqualStrings("+ constraint: root//cfg:cpu -> root//cfg:arm64\n- constraint: root//cfg:os -> root//cfg:macos\n", try config.transition.diff(a, &y, &c));
     try t.expectEqualStrings("- label: q\n+ label: p\n+ constraint: root//cfg:cpu -> root//cfg:arm64\n- constraint: root//cfg:os -> root//cfg:macos\n+ constraint: root//cfg:os -> root//cfg:linux\n", try config.transition.diff(a, &y, &x));
 }

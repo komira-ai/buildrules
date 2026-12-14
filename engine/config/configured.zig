@@ -19,8 +19,9 @@
 //! **Transitions** (transition.zig applies one). Each `attrs.transition_dep` whose attribute names a transition object is built for
 //! the configuration the transition gives for `cfg` and the attributes it reads; each `attrs.split_transition_dep`, for each
 //! configuration its split transition gives, its value a dict of each key to the dependency built for it. A split transition where one
-//! that is not split is taken (or the other way round) is refused: ``` `<id>` is a split transition, and <what> takes a transition that
-//! is not split ```. A `transition_dep` whose `cfg` is a label keeps its value: the transition is the `TransitionInfo` of that target,
+//! that is not split is taken (a rule's `cfg`, an `attrs.transition_dep`) is refused, ``Transition object is declared split, but
+//! transition to one is needed in this context``, and the other way round ``Transition object is declared non-split, but split
+//! transition is needed in this context``, Buck2's words. A `transition_dep` whose `cfg` is a label keeps its value: the transition is the `TransitionInfo` of that target,
 //! which an analysis gives, and the engine runs none.
 //!
 //! A rule's incoming transition (`rule(cfg = ...)`, Buck2's `compute_configured_forward_target_node`): the target's attributes are
@@ -229,7 +230,7 @@ pub const Targets = struct {
             .incompatible => return ts.compute(n, cfg, null),
         };
         const read = try valuesFor(a, before, tr);
-        const to = try one(g, tr, try transition.apply(g, tr, cfg, read), "a rule's `cfg`");
+        const to = try one(g, try transition.apply(g, tr, cfg, read));
         if (to.eql(cfg.*)) return ts.compute(n, cfg, null);
         // The attributes the transition read must resolve in the new configuration as they did (an incompatible target has none).
         const after: ?resolve.Configured = switch (try resolve.configure(g, n, to)) {
@@ -333,7 +334,7 @@ pub const Targets = struct {
         const tr = d.object orelse return .{ .value = .{ .transition_dep = d } };
         const applied = try transition.apply(g, tr, cfg, try valuesFor(a, owner.*, tr));
         if (!d.split) {
-            const to = try one(g, tr, applied, "`attrs.transition_dep`");
+            const to = try one(g, applied);
             return switch (try ts.depIn(d, to, deps)) {
                 .value => |x| .{ .value = x },
                 .incompatible => |r| .{ .incompatible = r },
@@ -341,7 +342,7 @@ pub const Targets = struct {
         }
         const all = switch (applied) {
             .split => |x| x,
-            .one => return g.refuse("`{s}` is not a split transition, and `attrs.split_transition_dep` takes a split transition", &.{try std.fmt.allocPrint(a, "{f}", .{tr})}),
+            .one => return g.refuse("{s}", &.{single_where_split}),
         };
         const out = try a.alloc(attrs.node_value.Entry, all.len);
         for (all, out) |s, *o| switch (try ts.depIn(d, s.cfg, deps)) {
@@ -427,11 +428,15 @@ pub const Targets = struct {
     }
 };
 
-/// The configuration a transition that is not split gave; a split one is refused where `what` takes one that is not.
-fn one(g: *Graph, tr: *const attrs.transition.Transition, applied: transition.Applied, what: []const u8) Error!*const data.Configuration {
+/// Buck2's refusals of a split transition where one that is not split is needed, and the other way round (`TransitionAppliedError`).
+const split_where_single = "Transition object is declared split, but transition to one is needed in this context";
+const single_where_split = "Transition object is declared non-split, but split transition is needed in this context";
+
+/// The configuration a transition that is not split gave; a split one is refused (`split_where_single`).
+fn one(g: *Graph, applied: transition.Applied) Error!*const data.Configuration {
     return switch (applied) {
         .one => |x| x,
-        .split => g.refuse("`{s}` is a split transition, and {s} takes a transition that is not split", &.{ try std.fmt.allocPrint(g.a, "{f}", .{tr}), what }),
+        .split => g.refuse("{s}", &.{split_where_single}),
     };
 }
 
