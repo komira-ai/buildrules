@@ -251,7 +251,8 @@ pub const Struct = struct {
 };
 
 /// A value of a type the host defines, such as the build engine's attribute types (`attrs.string()`): its kind and what it points at.
-/// As starlark-rust treats a value type that defines neither equality nor a hash, it is equal only to itself and is not hashable. It
+/// As starlark-rust treats a value type that defines neither equality nor a hash, it is equal only to itself and is not hashable, unless
+/// its kind says it is (`HostKind.hashable`: by its identity). It
 /// never changes itself; freezing it freezes the values it holds, when its kind holds any (`HostKind.freeze`).
 pub const Host = struct {
     kind: *const HostKind,
@@ -277,6 +278,19 @@ pub const HostKind = struct {
     /// Told the name of each global the value is assigned to, at the time of the assignment (record.zig, `exportAs`; upstream's
     /// `export_as`, which Buck2's `rule()` names a rule by); null: the value takes no name.
     export_as: ?*const fn (ptr: *const anyopaque, name: []const u8) void = null,
+    /// The attribute `name` of the value (`v.name`, `getattr`, `hasattr`), or null when it has none of that name; null: the value has no
+    /// attribute (ops.zig, `attr`).
+    attr: ?*const fn (ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value = null,
+    /// The names `dir(v)` lists for a value of the kind: those `attr` answers.
+    attr_names: []const []const u8 = &.{},
+    /// `v[index]` (ops.zig, `getIndex`); null: the value cannot be indexed.
+    index: ?*const fn (ev: *Eval, ptr: *const anyopaque, index: Value) Error!Value = null,
+    /// Whether a value of the kind is hashable (a key of a dict, an element of a set). It hashes by its identity, as it is equal only to
+    /// itself: a host that looks a value up again as a key gives the same value each time.
+    hashable: bool = false,
+    /// The type a value of the kind names in a type annotation (Buck2's providers: `platform: PlatformInfo`), or null when it names none
+    /// (types.zig, `fromValue`); null: no value of the kind names a type.
+    as_type: ?*const fn (ptr: *const anyopaque) ?*const types.Type = null,
 };
 
 /// A record type: the fields of its records, in the order `record(...)` named them, each with its type and its default.
@@ -382,7 +396,7 @@ pub fn hashOf(ev: *Eval, v: Value) Error!u64 {
         .enum_value => |e| std.hash.Wyhash.hash(1, e.value),
         .function, .builtin, .bound, .type, .field, .enum_type, .partial => identityHash(v),
         .range => ev.fail("unhashable: range", &.{}),
-        .host => |h| ev.fail("Value of type `{}` is not hashable", &.{.{ .s = h.kind.name }}),
+        .host => |h| if (h.kind.hashable) std.hash.int(@intFromPtr(h.ptr)) else ev.fail("Value of type `{}` is not hashable", &.{.{ .s = h.kind.name }}),
         .list, .dict, .set => ev.fail("unhashable type: {}", &.{.{ .t = v }}),
     };
 }

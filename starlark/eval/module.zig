@@ -167,6 +167,29 @@ pub const Session = struct {
         return s.enter(source) catch |e| return if (e == error.OutOfMemory) s.ev.oom() else e;
     }
 
+    /// Calls `callee` with `args` once the session's evaluations have ended, as a host calls a function a module defined (Buck2 calling a
+    /// transition's `impl`): `m` is the module the call is made from (its dialect, and the place of an error that has no other). The
+    /// values the call makes live in the session's own arena until `deinit`, counted against its budget, and its steps against its
+    /// limit; an allocation the budget refused anywhere is `error.MemoryLimit`, as in `run`. The failure of `error.Starlark` is
+    /// `failure()`, and `render` writes it.
+    pub fn call(s: *Session, m: *Module, callee: Value, args: value.Args) Error!Value {
+        return s.callIn(m, callee, args) catch |e| return if (e == error.OutOfMemory) s.ev.oom() else e;
+    }
+
+    fn callIn(s: *Session, m: *Module, callee: Value, args: value.Args) Error!Value {
+        const ev = &s.ev;
+        const own = s.own.allocator();
+        const top = try own.create(interp.Frame);
+        top.* = .{ .slots = &.{}, .parent = null, .persistent = true };
+        const saved = .{ ev.arena, ev.module, ev.frame };
+        defer ev.arena, ev.module, ev.frame = saved;
+        ev.arena = own;
+        ev.module = m;
+        ev.frame = top;
+        ev.failure = .{ .message = "" };
+        return @import("call.zig").callValue(ev, callee, args);
+    }
+
     /// Writes what `print` printed.
     pub fn print(s: *Session, text: []const u8) Error!void {
         if (s.options.out) |w| w.writeAll(text) catch return s.ev.fail("print: cannot write the output", &.{});
