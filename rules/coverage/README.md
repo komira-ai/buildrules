@@ -80,12 +80,22 @@ executable holds code of; the summary counts only `expect`.
 
 **Branches.** kcov records none for a Zig executable: its report has no `branch` attribute (a farm run of `cov_summary_test.zig` gave `grep -c 'branch="true"'`
 = 0), the line table has no branch information. The figure comes from the compiler instead: `-ffuzz` has LLVM insert a counter in every basic block (sanitizer
-coverage's inline 8-bit counters) and list the address of each; the runner resolves each address to a source position with the debug information of its own
-executable and writes `<file> <line> <column> <blocks there that ran> <blocks there>` per position. A branch figure is blocks that ran over blocks there are.
+coverage's inline 8-bit counters) and list the address of each; the runner resolves each block to a source position with the debug information of its own
+executable, and zig_cover writes `<file> <line> <column> <k> <blocks that ran> <blocks>` per position and `k` (`# blocks v3`; `k` is below). A branch
+figure is blocks that ran over blocks there are.
+A block's position is that of the first instruction after the increment of its counter, not that of the block's address: the increment opens the block, ahead
+of the block's first statement, and it (with a register reloaded before it) carries the position of the code compiled just before the block. Read at the
+address, the error arm of `try f()` that no test takes was placed on the `return g()` of the next line, which the tests do run, and an arm that ran looked
+missed. The runner finds the increment by the counter's address in the block's first 160 bytes, read no further than the end of the executable segment that holds
+the block (`afterCounter`, `windowAt`); a block whose bytes do not name it keeps its address. An arm with no statement of its own still has the position of the
+code before it: in a farm build of `if (x == 7) return null;`, the arm that skips the `return` (an increment and a jump) is placed at `return null`.
 What a block is: the entry of a function, each arm of an `if` or `switch`, the join after them, and the error return of every call made with `try` (that arm
 is a block, as the `Err` arm of a Rust `?` is a branch in llvm-cov). Several blocks can share a position (both arms of a condition, or one block per
-instantiation of a generic function); each is counted, so an arm that never ran is not hidden behind the arm that did. Blocks of the `test` blocks themselves
-are left out (a passing test never runs the error exit of its assertions). zig 0.12 has no `-ffuzz`: the packages whose tests it builds (`ci`, and
+instantiation of a generic function); each is counted, so an arm that never ran is not hidden behind the arm that did. `k` tells apart the blocks of one
+function at one position, in the order the runner lists them, which is the same in every test executable built from the same source; the package's figure
+merges the reports of its tests by position and `k`, so two blocks at one position that two tests each ran one of are both run (merged by position alone, each
+report said one of two, and the figure said one of two: in a farm build of `if (names.len < 2) return;` the arm that returns and the arm that goes on share
+the column of `return`). Blocks of the `test` blocks themselves are left out (a passing test never runs the error exit of its assertions). zig 0.12 has no `-ffuzz`: the packages whose tests it builds (`ci`, and
 `crate_patch` in `rules/rust`) have lines only, and their floor files have no `branches` line.
 
 What both figures leave out:

@@ -119,6 +119,44 @@ test "blocks: two blocks at one position are two blocks, and the same position i
     try t.expectEqual(@as(usize, 2), rows[0].total);
 }
 
+test "blocks v3: two blocks of one position, each run by one of two reports, are both run: reports are merged by position and k" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var files: std.StringArrayHashMapUnmanaged(S.BlockPositions) = .empty;
+    try S.addBlocks(a, &files, "# blocks v3\np/a.zig\t5\t5\t0\t1\t1\np/a.zig\t5\t5\t1\t0\t1\n");
+    try S.addBlocks(a, &files, "# blocks v3\np/a.zig\t5\t5\t0\t0\t1\np/a.zig\t5\t5\t1\t1\t1\n");
+    const rows = try S.summarizeBlocks(a, &files);
+    try t.expectEqual(@as(usize, 2), rows[0].hit);
+    try t.expectEqual(@as(usize, 2), rows[0].total);
+}
+
+test "blocks v3: one k in two reports keeps the larger of each count, not the sum; a block no report ran stays missed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var files: std.StringArrayHashMapUnmanaged(S.BlockPositions) = .empty;
+    // 5:5 k 0 is the first block of two instantiations: one report ran one of them, the other both. 6:1 k 0 ran in both. 7:1 k 0 in neither.
+    try S.addBlocks(a, &files, "# blocks v3\np/a.zig\t5\t5\t0\t1\t2\np/a.zig\t6\t1\t0\t1\t1\np/a.zig\t7\t1\t0\t0\t1\n");
+    try S.addBlocks(a, &files, "# blocks v3\np/a.zig\t5\t5\t0\t2\t2\np/a.zig\t6\t1\t0\t1\t1\np/a.zig\t7\t1\t0\t0\t1\n");
+    const rows = try S.summarizeBlocks(a, &files);
+    try t.expectEqual(@as(usize, 3), rows[0].hit);
+    try t.expectEqual(@as(usize, 4), rows[0].total);
+}
+
+test "blocks: a v2 report's rows are read as k 0, beside a v3 report's" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var files: std.StringArrayHashMapUnmanaged(S.BlockPositions) = .empty;
+    try S.addBlocks(a, &files, "# blocks v2\np/a.zig\t5\t5\t1\t1\n");
+    try S.addBlocks(a, &files, "# blocks v3\np/a.zig\t5\t5\t0\t0\t1\np/a.zig\t5\t5\t1\t0\t1\n");
+    const rows = try S.summarizeBlocks(a, &files);
+    // k 0 ran in the v2 report; k 1 in neither.
+    try t.expectEqual(@as(usize, 1), rows[0].hit);
+    try t.expectEqual(@as(usize, 2), rows[0].total);
+}
+
 test "blocks: a report that is not zig_cover's is refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -133,6 +171,11 @@ test "blocks: a report that is not zig_cover's is refused" {
         "# blocks v2\np/a.zig\t1\t1\t0\t0\n", // a position with no block
         "# blocks v2\np/a.zig\tx\t1\t1\t1\n",
         "# blocks v2\np/a.zig\t1\t1\t1\t1\tz\n",
+        "# blocks v3\np/a.zig\t1\t1\t1\t1\n", // a v2 row under the v3 header: no total
+        "# blocks v3\np/a.zig\t1\t1\tx\t1\t1\n", // a k that is not a number
+        "# blocks v3\np/a.zig\t1\t1\t0\t2\t1\n",
+        "# blocks v3\np/a.zig\t1\t1\t0\t1\t1\t1\n",
+        "# blocks v4\np/a.zig\t1\t1\t0\t1\t1\n",
     }) |text| {
         try t.expectError(error.BadReport, S.addBlocks(a, &files, text));
     }
