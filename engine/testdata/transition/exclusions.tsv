@@ -1,0 +1,21 @@
+# The tests of Buck2's tests/core/configurations/transition (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not
+# run, one row each, written by hand from the Rust test. The group is the transition/ subdirectory of tests/core/configurations, which
+# ../configurations/ leaves out. The columns are those of ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_attr::test_configuration_transition_attr	test_attr.rs:14	later:query	the engine's `cquery` takes no query expression such as `deps(...)`
+test_attr_split::test_configuration_transition_attr_split_cquery	test_attr_split.rs:14	later:query	the engine's `cquery` takes no query expression such as `deps(...)`
+test_attr_split::test_configuration_transition_attr_split_build	test_attr_split.rs:23	later:build	the engine has no `build` over a tree
+test_rule::test_configuration_transition_rule_cquery	test_rule.rs:19	later:query	the engine's `cquery` takes no query expression such as `deps(...)`
+test_rule::test_configuration_transition_rule_build	test_rule.rs:60	later:build	the engine has no `build` over a tree
+test_rule::test_configuration_transition_yields_multiple_configurations_created_events	test_rule.rs:67	rage/log-only	it reads the ConfigurationCreated events from the event log of a build
+test_rule_infinite_bug::test_configuration_transition_rule_infinite_bug	test_rule_infinite_bug.rs:14	later:query	the engine's `cquery` takes no query expression such as `deps(...)`
+test_constructor_validation::test_construction_validation_bad_param_types_vnew	test_constructor_validation.rs:36	later:build	the engine has no `build` over a tree
+test_constructor_validation::test_construction_validation_bad_return_type_vnew	test_constructor_validation.rs:52	later:build	`TransitionInfo`, the provider of a transition made by a configuration rule's analysis: the engine runs no rule implementation
+test_select_in_transition_attr::test_transition_success_if_attr_value_has_not_changed	test_select_in_transition_attr.rs:14	later:build	the engine has no `build` over a tree
+test_select_in_transition_attr::test_transition_dep_success_if_attr_value_has_not_changed	test_select_in_transition_attr.rs:21	later:build	the engine has no `build` over a tree
+test_select_in_transition_attr::test_transition_failed_if_attr_value_has_changed	test_select_in_transition_attr.rs:29	later:build	the engine has no `build` over a tree
+test_select_in_transition_attr::test_transition_failed_if_attr_value_cycle	test_select_in_transition_attr.rs:46	later:build	the engine has no `build` over a tree
+test_toolchain_incoming::test_toolchain_incoming_edge	test_toolchain_incoming.rs:14	later:configurations	the engine has no `ctargets` over a tree
+test_transition_info::test_transition_info_outgoing_edge	test_transition_info.rs:23	later:build	`TransitionInfo` comes from the analysis of a configuration rule's implementation, which the engine does not run
+test_transition_info::test_transition_info_incoming_edge	test_transition_info.rs:49	later:build	`TransitionInfo` comes from the analysis of a configuration rule's implementation, which the engine does not run
+test_transition_info::test_unexpected_dynamic_outgoing	test_transition_info.rs:64	later:query	the engine has no `uquery` over a tree

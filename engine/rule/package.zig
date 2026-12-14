@@ -15,7 +15,7 @@
 //!
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
-//! - every file: the universe, `attrs` (engine/attrs), `rule` (spec.zig), the natives below and those of package_file.zig, and
+//! - every file: the universe, `attrs` (engine/attrs), `rule` (spec.zig), `transition` (transition.zig), the natives below and those of package_file.zig, and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
 //!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
@@ -38,7 +38,8 @@
 //! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
 //!
 //! A rule call (`call`) checks, in Buck2's order: that the rule's file was loaded (`The output of rule() may only be called after the
-//! module is loaded`) and the rule named (``Rule defined in `x` must be assigned to a variable, e.g. `my_rule = rule(...)` ``); that it
+//! module is loaded`) and the rule named (``Rule defined in `x` must be assigned to a variable, e.g. `my_rule = rule(...)` ``; the
+//! package is refused with those words, and a transition no global names with Buck2's, once its build file has run); that it
 //! runs in the build file's context (`` `my_rule()` can only be called from a build file context; current file context is Bzl ``); its
 //! arguments, all named (starlark-rust's texts, repeated first, then missing, then extra positional, then extra named); then each
 //! attribute in the order of the rule's attributes, `name` first and checked as a target name; then that each dependency a value names is
@@ -154,6 +155,9 @@ pub const Natives = struct {
     /// The provider `v` is, or null when it is not one.
     provider: *const fn (v: Value) ?attrs.types.ProviderId = noProvider,
     selector: ?*const attrs.coerce.Selector = null,
+    /// A `PlatformInfo` the host makes, which `transition()` tries the annotations of an `impl` on (transition.zig); null: they are
+    /// not tried.
+    platform: ?*const fn (ev: *Eval) Error!Value = null,
 };
 
 /// Why a package was not evaluated: the error's message, and the error as the interpreter renders it (with the file, line and source
@@ -228,6 +232,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
             return refuse(a, failure, try std.fmt.allocPrint(a, "Rule defined in `{s}` must be assigned to a variable, e.g. `my_rule = rule(...)`", .{r.path}));
         }
     }
+    for (h.transitions.items) |tr| if (tr.name == null) return refuse(a, failure, attrs.transition.unassigned);
     return .{
         .path = o.package,
         .build_file = h.build_file,
@@ -280,6 +285,8 @@ pub const Host = struct {
     nodes: std.ArrayList(Node) = .empty,
     /// Every rule `rule()` made in this evaluation.
     made: std.ArrayList(*Rule) = .empty,
+    /// Every transition `transition()` made in this evaluation.
+    transitions: std.ArrayList(*const attrs.transition.Transition) = .empty,
     loaded: std.ArrayList([]const u8) = .empty,
     /// The module of RULES.toml's `globals` file, once evaluated.
     globals: ?*eval.module.Module = null,
@@ -374,6 +381,7 @@ pub const Host = struct {
         try named.append(a, .{ .name = "attrs", .value = attrs_ns.values[0] });
         try named.append(a, .{ .name = "native", .value = .{ .structure = ns } });
         try named.append(a, .{ .name = "rule", .value = try bound(a, self, &b_rule) });
+        try named.append(a, .{ .name = "transition", .value = try bound(a, self, &b_transition) });
         try named.appendSlice(a, members.items[1..]);
         return layer(a, try layer(a, eval.builtins.universe, named.items), h.natives.globals);
     }
@@ -437,6 +445,7 @@ fn bound(a: Allocator, self: Value, b: *const eval.value.Builtin) Allocator.Erro
 }
 
 const b_rule: eval.value.Builtin = .{ .name = "rule", .call = spec.ruleFn };
+const b_transition: eval.value.Builtin = .{ .name = "transition", .call = @import("transition.zig").transitionFn };
 
 /// The natives, sorted by name.
 const native_builtins = [_]eval.value.Builtin{

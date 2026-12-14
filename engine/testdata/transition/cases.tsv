@@ -1,0 +1,26 @@
+# The cases of Buck2's tests/core/configurations/transition (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The group is the
+# transition/ subdirectory of tests/core/configurations, which ../configurations/ leaves out. The columns are those of
+# ../interpreter/cases.tsv; the data directories are under ../buck2/transition/.
+#
+# test_configuration_transition_rule_cquery_actual_attr: Buck2 parses the JSON that `cquery --output-attribute=actual` prints as a map from
+# each configured label to its attributes, then asserts four things, one row each (the id ends in the line of the assertion). Lines 44 and
+# 45: some key, once its hash is replaced by `<HASH>`, is `root//:watchos-resource (<transitioned-to-watch>#<HASH>)`, and some key is
+# `root//:watchos-resource (root//:iphoneos-p#<HASH>)`. The rows have no regex, so they leave the hash out: each asks for the key's text up
+# to the `#` that opens the hash, in the JSON the engine prints (the text starts with the `"` that opens the key). Line 54: some node has an `actual` attribute that is neither null nor empty; the row asks for the key
+# `"actual": "root//:watchos-resource (<transitioned-to-watch>#`, the attribute holding the label of the transitioned node. Line 55: some
+# node has no attributes at all, which the row asks as the text `": {}` (a key whose object is empty).
+#
+# The `exit` rows (test_configuration_transition_access_attr and test_construction_validation_good) have no output assertion: Buck2's
+# `.await?` is the `exit` match, and its line is that of the command. An `expect_failure()` with `assert_stderr_matches` is `nonzero` and
+# a `contains` of the pattern, which has no regex character.
+# id	dir	argv	setup	exit	stream	match	text	source
+test_access_attr::test_configuration_transition_access_attr	test_access_attr_data	cquery root//:faithful	-	0	-	exit	-	test_access_attr.rs:16
+test_constructor_validation::test_construction_validation_good	test_constructor_validation_data	targets //good:	-	0	-	exit	-	test_constructor_validation.rs:15
+test_constructor_validation::test_construction_validation_bad	test_constructor_validation_data	targets //bad:	-	nonzero	stderr	contains	`impl` function signature is incorrect	test_constructor_validation.rs:24
+test_constructor_validation::test_construction_validation_bad_param_types	test_constructor_validation_data	targets //bad_param_types:	-	nonzero	stderr	contains	`impl` function signature is incorrect	test_constructor_validation.rs:32
+test_constructor_validation::test_construction_validation_bad_return_type	test_constructor_validation_data	targets //bad_return_type:	-	nonzero	stderr	contains	`impl` function signature is incorrect	test_constructor_validation.rs:48
+test_rule::test_configuration_transition_rule_cquery_actual_attr#44	test_rule_data	cquery --target-platforms=root//:iphoneos-p root//:watchos-resource --output-attribute=actual	-	0	stdout	contains	"root//:watchos-resource (<transitioned-to-watch>#	test_rule.rs:44
+test_rule::test_configuration_transition_rule_cquery_actual_attr#45	test_rule_data	cquery --target-platforms=root//:iphoneos-p root//:watchos-resource --output-attribute=actual	-	0	stdout	contains	"root//:watchos-resource (root//:iphoneos-p#	test_rule.rs:45
+test_rule::test_configuration_transition_rule_cquery_actual_attr#54	test_rule_data	cquery --target-platforms=root//:iphoneos-p root//:watchos-resource --output-attribute=actual	-	0	stdout	contains	"actual": "root//:watchos-resource (<transitioned-to-watch>#	test_rule.rs:54
+test_rule::test_configuration_transition_rule_cquery_actual_attr#55	test_rule_data	cquery --target-platforms=root//:iphoneos-p root//:watchos-resource --output-attribute=actual	-	0	stdout	contains	": {}	test_rule.rs:55

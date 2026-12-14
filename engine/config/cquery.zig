@@ -19,6 +19,10 @@
 //! pattern or its own label gave it, as `buck2 cquery` leaves it out, and the error stream says so: `Skipped 1 incompatible targets:` and
 //! a line `  <configured label>` each, as Buck2 says it. A target incompatible because of a dependency is refused (configured.zig).
 //!
+//! A target whose rule's incoming transition moves it to another configuration is a forward node in the configuration asked for
+//! (configured.zig): both it and the target in the configuration the transition gave are printed, and the forward node has the
+//! attribute `actual`, the configured label of the other, besides the other's attributes.
+//!
 //! Exit codes: 0 printed; 1 refused (the reason on the error stream); 2 usage.
 
 const std = @import("std");
@@ -191,10 +195,10 @@ fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Wri
             try skipped.append(a, try data.configured(n.label, cfg).text(a));
             continue;
         };
-        const t = try c.label.text(a);
-        for (found.items) |f| {
-            if (std.mem.eql(u8, f.text, t)) break;
-        } else try found.append(a, .{ .text = t, .configured = c });
+        try add(a, &found, c);
+        // A forward node stands for the target in the configuration its incoming transition gave: both are printed, as Buck2's cquery
+        // finds both in its universe.
+        if (c.forward) |actual| try add(a, &found, actual);
     }
     std.mem.sort(Found, found.items, {}, foundLess);
     if (skipped.items.len != 0) {
@@ -214,6 +218,15 @@ fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Wri
     return exit_ok;
 }
 
+/// Adds `c` to `found` unless it is there.
+fn add(a: Allocator, found: *std.ArrayList(Found), c: *const configured.Node) Allocator.Error!void {
+    const t = try c.label.text(a);
+    for (found.items) |f| {
+        if (std.mem.eql(u8, f.text, t)) return;
+    }
+    try found.append(a, .{ .text = t, .configured = c });
+}
+
 fn parseLabel(g: *Graph, text: []const u8, what: []const u8) graph.Error!labels.Label {
     var lf: labels.Failure = .{};
     return g.o.resolver.label(g.a, text, .relative, .{ .cell = g.o.resolver.root }, &lf) catch |e| switch (e) {
@@ -226,6 +239,12 @@ fn foundLess(_: void, x: Found, y: Found) bool {
     return std.mem.lessThan(u8, x.text, y.text);
 }
 
+/// Whether `name` holds one of `wanted`.
+fn holdsAny(name: []const u8, wanted: []const []const u8) bool {
+    for (wanted) |x| if (std.mem.indexOf(u8, name, x) != null) return true;
+    return false;
+}
+
 /// The JSON of `found` as one dict: each configured label a key, its value the dict of the attributes whose name holds one of `wanted`
 /// (engine/select's json.zig writes a dict's entries sorted by key).
 fn object(a: Allocator, found: []const Found, wanted: []const []const u8) Allocator.Error!attrs.NodeValue {
@@ -233,12 +252,12 @@ fn object(a: Allocator, found: []const Found, wanted: []const []const u8) Alloca
     for (found, targets) |f, *t| {
         var picked: std.ArrayList(attrs.node_value.Entry) = .empty;
         for (f.configured.node.rule.spec, f.configured.values) |e, v| {
-            for (wanted) |x| {
-                if (std.mem.indexOf(u8, e.name, x) == null) continue;
-                try picked.append(a, .{ .key = .{ .string = e.name }, .value = v });
-                break;
-            }
+            if (holdsAny(e.name, wanted)) try picked.append(a, .{ .key = .{ .string = e.name }, .value = v });
         }
+        // A forward node has the attribute `actual`: the configured label of the target it stands for.
+        if (f.configured.forward) |actual| if (holdsAny("actual", wanted)) {
+            try picked.append(a, .{ .key = .{ .string = "actual" }, .value = .{ .string = try actual.label.text(a) } });
+        };
         t.* = .{ .key = .{ .string = f.text }, .value = .{ .dict = picked.items } };
     }
     return .{ .dict = targets };

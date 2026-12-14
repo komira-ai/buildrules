@@ -167,27 +167,27 @@ pub const Session = struct {
         return s.enter(source) catch |e| return if (e == error.OutOfMemory) s.ev.oom() else e;
     }
 
-    /// Calls `callee` with `args` once the session's evaluations have ended, as a host calls a function a module defined (Buck2 calling a
-    /// transition's `impl`): `m` is the module the call is made from (its dialect, and the place of an error that has no other). The
-    /// values the call makes live in the session's own arena until `deinit`, counted against its budget, and its steps against its
-    /// limit; an allocation the budget refused anywhere is `error.MemoryLimit`, as in `run`. The failure of `error.Starlark` is
-    /// `failure()`, and `render` writes it.
-    pub fn call(s: *Session, m: *Module, callee: Value, args: value.Args) Error!Value {
-        return s.callIn(m, callee, args) catch |e| return if (e == error.OutOfMemory) s.ev.oom() else e;
-    }
-
-    fn callIn(s: *Session, m: *Module, callee: Value, args: value.Args) Error!Value {
+    /// The session's evaluation, readied for a host that makes values and calls functions once the session's evaluations have ended
+    /// (Buck2 calling a transition's `impl` with the values it makes): `m` is the module the host acts from (its dialect, and the place
+    /// of an error that has no other). The values made through it live in the session's own arena until `deinit`, counted against its
+    /// budget; an allocation the budget refused is `Eval.oom()`'s error.
+    pub fn host(s: *Session, m: *Module) Error!*interp.Eval {
         const ev = &s.ev;
         const own = s.own.allocator();
-        const top = try own.create(interp.Frame);
+        const top = own.create(interp.Frame) catch return ev.oom();
         top.* = .{ .slots = &.{}, .parent = null, .persistent = true };
-        const saved = .{ ev.arena, ev.module, ev.frame };
-        defer ev.arena, ev.module, ev.frame = saved;
         ev.arena = own;
         ev.module = m;
         ev.frame = top;
+        return ev;
+    }
+
+    /// Calls `callee` with `args` from the module `m`, as `host` readies the evaluation: its steps count against the session's limit,
+    /// and the failure of `error.Starlark` is `failure()`, which `render` writes.
+    pub fn call(s: *Session, m: *Module, callee: Value, args: value.Args) Error!Value {
+        const ev = try s.host(m);
         ev.failure = .{ .message = "" };
-        return @import("call.zig").callValue(ev, callee, args);
+        return @import("call.zig").callValue(ev, callee, args) catch |e| return if (e == error.OutOfMemory) ev.oom() else e;
     }
 
     /// Writes what `print` printed.

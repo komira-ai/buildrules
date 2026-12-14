@@ -14,7 +14,8 @@
 //! is `x` with its default.
 //!
 //! The types of the dependency kinds show no argument, as Buck2's do: `attrs.dep()` for `attrs.dep`, `attrs.exec_dep` and
-//! `attrs.toolchain_dep` alike (the kind is kept in the type and in each value, never shown), `attrs.transition_dep()`, `attrs.source()`,
+//! `attrs.toolchain_dep` alike (the kind is kept in the type and in each value, never shown), `attrs.transition_dep()`,
+//! `attrs.split_transition_dep()`, `attrs.source()`,
 //! `attrs.label()`, `attrs.arg()`, `attrs.query()` and `attrs.plugin_dep()`, each with `default=` when there is one.
 
 const std = @import("std");
@@ -24,6 +25,7 @@ const labels = @import("labels");
 const Value = eval.value.Value;
 const node_value = @import("node_value.zig");
 const NodeValue = node_value.NodeValue;
+const Transition = @import("transition.zig").Transition;
 
 /// A provider, as the host names it: its name and the file that defines it (`cell//path.bzl`), empty for one built into the engine. Two
 /// providers are the same provider when both are equal.
@@ -71,7 +73,8 @@ pub const AttrType = union(enum) {
     enumeration: []const []const u8,
     /// `attrs.dep`, `attrs.exec_dep` and `attrs.toolchain_dep`: a label; the providers the dependency must give are kept in the type and in each value.
     dep: Dep,
-    /// `attrs.transition_dep`: a label, built in the configuration of a transition (recorded here; the transition is applied later).
+    /// `attrs.transition_dep` and `attrs.split_transition_dep`: a label, built in the configuration (or, split, each configuration) a
+    /// transition gives (recorded here; engine/config applies the transition).
     transition_dep: TransitionDep,
     /// `attrs.source`: a file of the package (a directory too when `allow_directory`), or a label of a target that makes one.
     source: Source,
@@ -98,8 +101,17 @@ pub const AttrType = union(enum) {
 
     pub const TransitionDep = struct {
         providers: []const ProviderId = &.{},
-        /// The label of the transition `cfg` names; null when each value names its own, as `(dep, transition)`.
+        /// The label of the target whose `TransitionInfo` is the transition, when `cfg` is a string.
         cfg: ?labels.Label = null,
+        /// The transition object `cfg` is, when it is one. With neither, each value names its own transition, as `(dep, transition)`.
+        transition: ?*const Transition = null,
+        /// `attrs.split_transition_dep`: `transition` is a split transition, which gives the dependency in each configuration it returns.
+        split: bool = false,
+
+        /// Whether the attribute names its transition (`cfg`), so that a value is the dependency's label alone.
+        pub fn named(d: TransitionDep) bool {
+            return d.cfg != null or d.transition != null;
+        }
     };
 
     pub const Source = struct { allow_directory: bool };
@@ -147,7 +159,7 @@ pub const AttrType = union(enum) {
                 try writeDefaultArg(w, default);
             },
             .dep => try simple(w, "dep", default),
-            .transition_dep => try simple(w, "transition_dep", default),
+            .transition_dep => |d| try simple(w, if (d.split) "split_transition_dep" else "transition_dep", default),
             .source => try simple(w, "source", default),
             .label => try simple(w, "label", default),
             .arg => try simple(w, "arg", default),

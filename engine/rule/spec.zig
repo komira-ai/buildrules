@@ -26,8 +26,9 @@
 //! `repr` is `my_rule()`, `<unbound rule>` before it is named; its type is `Rule`. Its place is the file being evaluated when `rule()`
 //! ran, `cell//path.bzl`.
 //!
-//! `cfg` names a transition by its label (as `attrs.transition_dep`'s `cfg` does, attrs/namespace.zig): transition objects are a later
-//! part of the engine; it is recorded, with `supports_incoming_transition` and `uses_plugins`, and read by nothing yet. A rule is called
+//! `cfg` is a transition object (transition.zig) a global names, the rule's incoming transition (Buck2's `RuleIncomingTransition::Fixed`),
+//! which engine/config applies to each target of the rule; another value is refused (``cfg parameter is not a transition object: 1``)
+//! when the arguments are bound. `supports_incoming_transition` and `uses_plugins` are recorded and read by nothing yet. A rule is called
 //! by package.zig (`call`).
 
 const std = @import("std");
@@ -45,6 +46,7 @@ const AttrType = attrs.AttrType;
 const Attr = attrs.Attr;
 const NodeValue = attrs.NodeValue;
 const package = @import("package.zig");
+const Transition = attrs.transition.Transition;
 
 /// How a target's value for an implicit attribute is coerced, besides as its type says.
 pub const Special = enum {
@@ -130,8 +132,8 @@ pub const Rule = struct {
     spec: []const Entry,
     doc: []const u8,
     kind: Kind,
-    /// The label of the transition `cfg` names; null when none was given.
-    cfg: ?labels.Label,
+    /// The incoming transition `cfg` gives; null when none was given.
+    cfg: ?*const Transition,
     supports_incoming_transition: bool,
     uses_plugins: []const attrs.types.PluginKind,
     /// The evaluation of the package that made it.
@@ -204,16 +206,14 @@ pub fn ruleFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const is_configuration = (try optionalBool(ev, "is_configuration_rule", out[5])) orelse false;
     const is_toolchain = (try optionalBool(ev, "is_toolchain_rule", out[6])) orelse false;
     const plugins = try pluginKinds(ev, host, out[7]);
+    // `cfg` is checked with the types of the other arguments, before Buck2's checks below.
+    const cfg: ?*const Transition = if (out[2]) |c| try transitionOf(ev, c) else null;
     if (host.context(ev) != .bzl) return ev.fail("`rule` can only be declared in bzl files", &.{});
 
     std.mem.sort(Named, given, {}, byName);
     for (given) |g| if (std.mem.eql(u8, g.name, "name")) return ev.fail("`{}` is not a valid attribute name", &.{.{ .s = g.name }});
 
-    var cfg: ?labels.Label = null;
-    if (out[2]) |c| {
-        if (supports != null) return ev.fail("Cannot specify `cfg` and `supports_incoming_transition` at the same time", &.{});
-        cfg = try transitionLabel(ev, host, c);
-    }
+    if (cfg != null and supports != null) return ev.fail("Cannot specify `cfg` and `supports_incoming_transition` at the same time", &.{});
     if (is_configuration and is_toolchain) return ev.fail("Rule defined with both `is_configuration_rule` and `is_toolchain_rule`, these options are mutually exclusive", &.{});
     const rule_kind: Kind = if (is_configuration) .configuration else if (is_toolchain) .toolchain else .normal;
     if (cfg != null and rule_kind != .normal) {
@@ -256,7 +256,8 @@ pub fn isImplicit(name: []const u8) bool {
     return std.mem.eql(u8, name, incoming_transition.name);
 }
 
-fn callable(v: Value) bool {
+/// Whether `v` can be called (starlark-rust's `typing.Callable`).
+pub fn callable(v: Value) bool {
     return switch (v) {
         .function, .builtin, .bound, .partial, .record_type, .enum_type => true,
         .host => |h| h.kind.call != null,
@@ -301,14 +302,10 @@ fn pluginKinds(ev: *Eval, host: *package.Host, v: ?Value) Error![]const attrs.ty
     return out;
 }
 
-/// The label of the transition `cfg` names, read in the cell of the file being evaluated (Buck2's `transition_id_from_value` refuses a
-/// value that is not a transition with this text).
-fn transitionLabel(ev: *Eval, host: *package.Host, c: Value) Error!labels.Label {
-    if (c != .string) return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
-    var where: attrs.Labels = .{ .resolver = host.resolver, .cell = ev.module.at.cell };
-    var ctx: attrs.coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where };
-    const l = attrs.deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e);
-    return l.label;
+/// The transition object `cfg` is, named (Buck2's `ValueAsTransition` and `transition_id()`): another value is refused with the text
+/// `attrs.transition_dep` refuses one with.
+fn transitionOf(ev: *Eval, c: Value) Error!*const Transition {
+    return try Transition.named(ev, c) orelse ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
 }
 
 /// starlark-rust's refusal of an argument of the wrong type.

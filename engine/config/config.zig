@@ -12,8 +12,10 @@
 //!   `execution_platform`, `execution_platforms`), their providers computed by the engine;
 //! - platform.zig: the platform a target is configured for, and the execution platforms;
 //! - resolve.zig: a target configured: each `select()` resolved, each sum concatenated;
+//! - transition.zig: a transition object applied to a configuration: its `impl` called with the platform, the providers of its `refs`
+//!   and the target's attributes, what it returns read as one configuration or, split, several, each computed once per graph;
 //! - configured.zig: a target configured with its dependencies: its compatibility, its execution platform, each `exec_dep` and
-//!   `toolchain_dep` configured for it;
+//!   `toolchain_dep` configured for it, its rule's incoming transition and each `transition_dep` and `split_transition_dep`;
 //! - cquery.zig: `cquery` over a tree, configured targets printed as `buck2 cquery` prints them.
 
 pub const data = @import("data.zig");
@@ -22,6 +24,7 @@ pub const graph = @import("graph.zig");
 pub const rules = @import("rules.zig");
 pub const platform = @import("platform.zig");
 pub const resolve = @import("resolve.zig");
+pub const transition = @import("transition.zig");
 pub const configured = @import("configured.zig");
 pub const cquery = @import("cquery.zig");
 

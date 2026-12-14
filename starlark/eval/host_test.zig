@@ -443,6 +443,15 @@ test "a host value whose kind names a type is an annotation; one whose kind name
     try kit.expectErrorWith("def f(x: a):\n    pass", "Type `thing(one)` is not a valid type annotation", .{ .extra = keys });
 }
 
+/// A dict `{"k": 1}` made through `Session.host`.
+fn made(s: *eval.module.Session, m: *eval.module.Module) eval.interp.Error!Value {
+    const ev = try s.host(m);
+    const d = ev.arena.create(eval.value.Dict) catch return ev.oom();
+    d.* = .{};
+    try d.put(ev, .{ .string = "k" }, Value.of(1));
+    return .{ .dict = d };
+}
+
 test "Session.call: a host calls a module's function after the evaluation ended; what it makes is new, and its failure is the session's" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -482,6 +491,15 @@ test "Session.call: a host calls a module's function after the evaluation ended;
         const n = s.call(m, eval.builtins.universe.values[eval.builtins.universe.find("len").?], .{ .positional = &.{got} });
         if (s.budget.exhausted) continue;
         try std.testing.expectEqual(@as(i64, 3), eval.int.toI64((try n).int).?);
+        // A value the host makes through `host` is an argument as any other.
+        const d = made(&s, m) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        const keyed = s.call(m, m.symbol("pair").exported, .{ .positional = &.{d}, .named = &.{.{ .name = "y", .value = d }} });
+        if (s.budget.exhausted) continue;
+        const items = (try keyed).list.items.items;
+        try std.testing.expectEqual(@as(usize, 1), items[1].dict.map.count());
         break;
     }
 }

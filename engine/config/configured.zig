@@ -16,6 +16,20 @@
 //! 3. its execution platform (below), when it has an `exec_dep` or a `toolchain_dep`, or its rule is a toolchain rule;
 //! 4. each dependency configured: one that is incompatible makes the target incompatible, the dependency's reason its cause.
 //!
+//! **Transitions** (transition.zig applies one). Each `attrs.transition_dep` whose attribute names a transition object is built for
+//! the configuration the transition gives for `cfg` and the attributes it reads; each `attrs.split_transition_dep`, for each
+//! configuration its split transition gives, its value a dict of each key to the dependency built for it. A split transition where one
+//! that is not split is taken (or the other way round) is refused: ``` `<id>` is a split transition, and <what> takes a transition that
+//! is not split ```. A `transition_dep` whose `cfg` is a label keeps its value: the transition is the `TransitionInfo` of that target,
+//! which an analysis gives, and the engine runs none.
+//!
+//! A rule's incoming transition (`rule(cfg = ...)`, Buck2's `compute_configured_forward_target_node`): the target's attributes are
+//! resolved for `cfg`, and the transition applied to `cfg` with them. When it gives `cfg` again the target is configured as any other.
+//! Otherwise each attribute the transition reads must resolve in the new configuration as it did, else
+//! ``Target <label> configuration transitioned`` with the old and new configurations and both values, Buck2's words; and the target in
+//! `cfg` is a forward node: its values those of the target configured for the new configuration, its one dependency that target
+//! (`Node.forward`). A target incompatible in either configuration is incompatible, with the reason of the one it was found in.
+//!
 //! The configured values hold each dependency as its configured label, `cell//pkg:name (cfg)` (with its sub-target, if it names one), as
 //! `buck2 cquery -a` prints a dependency; a toolchain's is printed without its execution configuration.
 //!
@@ -72,6 +86,7 @@ const rules = @import("rules.zig");
 const graph = @import("graph.zig");
 const platform = @import("platform.zig");
 const resolve = @import("resolve.zig");
+const transition = @import("transition.zig");
 const Graph = graph.Graph;
 const Error = graph.Error;
 const NodeValue = attrs.NodeValue;
@@ -126,6 +141,9 @@ pub const Node = struct {
     execution: ?*const platform.Execution,
     /// Each dependency configured, once each, in the order first met.
     deps: []const *const Node,
+    /// A forward node (Buck2's): the target its rule's incoming transition moved to another configuration, which this node stands
+    /// for in its own (its `values` are that target's, and it depends on it alone).
+    forward: ?*const Node = null,
 
     /// The configured value of the attribute `name`, or null when the rule has none.
     pub fn get(n: *const Node, name: []const u8) ?NodeValue {
@@ -182,10 +200,10 @@ pub const Targets = struct {
         }
         try ts.stack.append(a, key);
         defer _ = ts.stack.pop();
-        // Each caller has read the node already (`requested` was given it, `Found.collect` read each dependency's): its package is
-        // held and has the target.
+        // Each caller has read the node already (`requested` was given it, `Found.collect` and `rewrite` read each dependency's):
+        // its package is held and has the target.
         const n = ts.g.node(bare) catch unreachable;
-        const o = try ts.compute(n, cfg, exec);
+        const o = if (n.rule.cfg) |tr| try ts.incoming(n, tr, cfg) else try ts.compute(n, cfg, exec);
         try ts.done.put(a, key, o);
         return o;
     }
@@ -197,6 +215,43 @@ pub const Targets = struct {
         for (ts.stack.items[from..]) |k| w.print("\n  {s} ->", .{k}) catch return error.OutOfMemory;
         w.print("\n  {s}", .{ts.stack.items[from]}) catch return error.OutOfMemory;
         return ts.g.refuse("{s}", &.{out.written()});
+    }
+
+    /// The target `n`, whose rule's incoming transition is `tr`, configured for `cfg` (the file comment): the transition applied to
+    /// `cfg`, its attributes resolved for `cfg`; the target itself when it gives `cfg` again, else a forward node to the target in the
+    /// configuration it gives, whose attributes the transition reads must resolve as they did.
+    fn incoming(ts: *Targets, n: *const rule.Node, tr: *const attrs.transition.Transition, cfg: *const data.Configuration) Error!Outcome {
+        const g = ts.g;
+        const a = g.a;
+        const own = data.configured(n.label, cfg);
+        const before = switch (try resolve.configure(g, n, cfg)) {
+            .configured => |x| x,
+            .incompatible => return ts.compute(n, cfg, null),
+        };
+        const read = try valuesFor(a, before, tr);
+        const to = try one(g, tr, try transition.apply(g, tr, cfg, read), "a rule's `cfg`");
+        if (to.eql(cfg.*)) return ts.compute(n, cfg, null);
+        // The attributes the transition read must resolve in the new configuration as they did (an incompatible target has none).
+        const after: ?resolve.Configured = switch (try resolve.configure(g, n, to)) {
+            .configured => |x| x,
+            .incompatible => null,
+        };
+        if (after) |x| for (tr.attrs orelse &.{}, read) |name, old| {
+            const new = x.get(name);
+            if (old == null or new == null or old.?.eql(new.?)) continue;
+            return g.refuse("Target {s} configuration transitioned\nold: {s}\nnew: {s}\nbut attribute: {s}\nresolved with old configuration to: {s}\nresolved with new configuration to: {s}", &.{
+                n.text, try cfg.text(a), try to.text(a), name, try display(a, old.?), try display(a, new.?),
+            });
+        };
+        const actual = switch (try ts.configure(n.label, to, null)) {
+            .node => |x| x,
+            .incompatible => |r| return .{ .incompatible = r },
+        };
+        const deps = try a.alloc(*const Node, 1);
+        deps[0] = actual;
+        const node = try a.create(Node);
+        node.* = .{ .label = own, .node = n, .values = actual.values, .execution = null, .deps = deps, .forward = actual };
+        return .{ .node = node };
     }
 
     fn compute(ts: *Targets, n: *const rule.Node, cfg: *const data.Configuration, exec: ?*const platform.Execution) Error!Outcome {
@@ -217,7 +272,7 @@ pub const Targets = struct {
         const chosen = exec orelse if (needs or toolchain) try ts.execution(c, cfg, &found, needs) else null;
         var deps: std.ArrayList(*const Node) = .empty;
         const values = try a.alloc(NodeValue, c.values.len);
-        for (c.values, values) |v, *o| switch (try ts.rewrite(v, cfg, chosen, &deps)) {
+        for (c.values, values) |v, *o| switch (try ts.rewrite(v, &c, cfg, chosen, &deps)) {
             .value => |x| o.* = x,
             .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
         };
@@ -268,11 +323,56 @@ pub const Targets = struct {
         return null;
     }
 
+    /// The value `d` of an `attrs.transition_dep` or an `attrs.split_transition_dep` of the target `owner`, configured for `cfg`: when
+    /// the attribute names a transition object, the dependency configured for the configuration the transition gives (each, split:
+    /// a dict of each key to its dependency), each added to `deps` once; else `d` as it is (a transition a target gives through
+    /// `TransitionInfo` comes from an analysis, which the engine does not run).
+    fn transitioned(ts: *Targets, d: *const attrs.node_value.TransitionDep, owner: *const resolve.Configured, cfg: *const data.Configuration, deps: *std.ArrayList(*const Node)) Error!Rewritten {
+        const g = ts.g;
+        const a = g.a;
+        const tr = d.object orelse return .{ .value = .{ .transition_dep = d } };
+        const applied = try transition.apply(g, tr, cfg, try valuesFor(a, owner.*, tr));
+        if (!d.split) {
+            const to = try one(g, tr, applied, "`attrs.transition_dep`");
+            return switch (try ts.depIn(d, to, deps)) {
+                .value => |x| .{ .value = x },
+                .incompatible => |r| .{ .incompatible = r },
+            };
+        }
+        const all = switch (applied) {
+            .split => |x| x,
+            .one => return g.refuse("`{s}` is not a split transition, and `attrs.split_transition_dep` takes a split transition", &.{try std.fmt.allocPrint(a, "{f}", .{tr})}),
+        };
+        const out = try a.alloc(attrs.node_value.Entry, all.len);
+        for (all, out) |s, *o| switch (try ts.depIn(d, s.cfg, deps)) {
+            .value => |x| o.* = .{ .key = .{ .string = s.key }, .value = x },
+            .incompatible => |r| return .{ .incompatible = r },
+        };
+        return .{ .value = .{ .dict = out } };
+    }
+
+    /// The dependency of `d` configured for `to`, as a value holding its configured label, added to `deps` once.
+    fn depIn(ts: *Targets, d: *const attrs.node_value.TransitionDep, to: *const data.Configuration, deps: *std.ArrayList(*const Node)) Error!Rewritten {
+        const a = ts.g.a;
+        _ = try ts.g.node(d.target.label);
+        const node = switch (try ts.configure(d.target.label, to, null)) {
+            .node => |x| x,
+            .incompatible => |r| return .{ .incompatible = r },
+        };
+        for (deps.items) |x| {
+            if (x == node) break;
+        } else try deps.append(a, node);
+        const held = try a.create(Dep);
+        held.* = .{ .target = .{ .label = d.target.label, .text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = node.label.cfg }).text(a) }, .kind = .dep, .providers = d.providers };
+        return .{ .value = .{ .dep = held } };
+    }
+
     /// `v` with each dependency in it configured (the file comment says for which configuration) and holding its configured label, or
     /// the reason of the first dependency that is incompatible. Each dependency configured is added to `deps`, once.
-    fn rewrite(ts: *Targets, v: NodeValue, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *std.ArrayList(*const Node)) Error!Rewritten {
+    fn rewrite(ts: *Targets, v: NodeValue, owner: *const resolve.Configured, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *std.ArrayList(*const Node)) Error!Rewritten {
         const a = ts.g.a;
         switch (v) {
+            .transition_dep => |d| return ts.transitioned(d, owner, cfg, deps),
             .dep => |d| {
                 // An exec_dep or a toolchain_dep makes the target need an execution platform: `compute` found one or refused.
                 const o = switch (d.kind) {
@@ -293,7 +393,7 @@ pub const Targets = struct {
             },
             .list, .tuple => |xs| {
                 const out = try a.alloc(NodeValue, xs.len);
-                for (xs, out) |x, *o| switch (try ts.rewrite(x, cfg, exec, deps)) {
+                for (xs, out) |x, *o| switch (try ts.rewrite(x, owner, cfg, exec, deps)) {
                     .value => |y| o.* = y,
                     .incompatible => |r| return .{ .incompatible = r },
                 };
@@ -302,11 +402,11 @@ pub const Targets = struct {
             .dict => |es| {
                 const out = try a.alloc(attrs.node_value.Entry, es.len);
                 for (es, out) |e, *o| {
-                    const k = switch (try ts.rewrite(e.key, cfg, exec, deps)) {
+                    const k = switch (try ts.rewrite(e.key, owner, cfg, exec, deps)) {
                         .value => |y| y,
                         .incompatible => |r| return .{ .incompatible = r },
                     };
-                    switch (try ts.rewrite(e.value, cfg, exec, deps)) {
+                    switch (try ts.rewrite(e.value, owner, cfg, exec, deps)) {
                         .value => |y| o.* = .{ .key = k, .value = y },
                         .incompatible => |r| return .{ .incompatible = r },
                     }
@@ -314,7 +414,7 @@ pub const Targets = struct {
                 return .{ .value = .{ .dict = out } };
             },
             .one_of => |x| {
-                const inner = switch (try ts.rewrite(x.value.*, cfg, exec, deps)) {
+                const inner = switch (try ts.rewrite(x.value.*, owner, cfg, exec, deps)) {
                     .value => |y| y,
                     .incompatible => |r| return .{ .incompatible = r },
                 };
@@ -326,6 +426,29 @@ pub const Targets = struct {
         }
     }
 };
+
+/// The configuration a transition that is not split gave; a split one is refused where `what` takes one that is not.
+fn one(g: *Graph, tr: *const attrs.transition.Transition, applied: transition.Applied, what: []const u8) Error!*const data.Configuration {
+    return switch (applied) {
+        .one => |x| x,
+        .split => g.refuse("`{s}` is a split transition, and {s} takes a transition that is not split", &.{ try std.fmt.allocPrint(g.a, "{f}", .{tr}), what }),
+    };
+}
+
+/// The value of each attribute `tr` reads of the resolved target `c` (null for one its rule does not have), in `tr`'s order.
+fn valuesFor(a: Allocator, c: resolve.Configured, tr: *const attrs.transition.Transition) Allocator.Error![]const ?NodeValue {
+    const names = tr.attrs orelse &.{};
+    const out = try a.alloc(?NodeValue, names.len);
+    for (names, out) |name, *o| o.* = c.get(name);
+    return out;
+}
+
+/// Buck2's display of a value.
+fn display(a: Allocator, v: NodeValue) Allocator.Error![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    v.writeDisplay(&out.writer) catch return error.OutOfMemory;
+    return out.written();
+}
 
 const Rewritten = union(enum) {
     value: NodeValue,

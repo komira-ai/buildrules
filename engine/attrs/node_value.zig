@@ -28,6 +28,7 @@ const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
 const labels = @import("labels");
 const types = @import("types.zig");
+const Transition = @import("transition.zig").Transition;
 
 pub const NodeValue = union(enum) {
     none,
@@ -332,12 +333,16 @@ pub const Dep = struct {
     providers: []const types.ProviderId = &.{},
 };
 
-/// A value of `attrs.transition_dep`: the label, the transition the value names (`(dep, transition)`, when the attribute names none),
-/// and the providers it requires.
+/// A value of `attrs.transition_dep` or `attrs.split_transition_dep`: the label, the transition the value names (`(dep, transition)`,
+/// when the attribute names none), and the providers it requires; and the transition object the attribute names (its `cfg`), if it
+/// names one, with whether it is split. The object is the attribute's, not part of the value: equality, hashing and the texts leave it
+/// out.
 pub const TransitionDep = struct {
     target: LabelValue,
     transition: ?LabelValue = null,
     providers: []const types.ProviderId = &.{},
+    object: ?*const Transition = null,
+    split: bool = false,
 };
 
 /// A file or a directory of a package, a value of `attrs.source`: its package (`cell//path`), its path below the package (empty for the

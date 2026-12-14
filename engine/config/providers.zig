@@ -85,8 +85,101 @@ const command_executor_config = [_]Provider.Field{
     .{ .name = "remote_enabled" },
 };
 
-/// The type of a provider as a value: `type(PlatformInfo)` is `Provider`; it is called as its constructor.
-pub const kind: eval.value.HostKind = .{ .name = "Provider", .repr = writeProvider, .call = callProvider };
+/// The type of a provider as a value: `type(PlatformInfo)` is `Provider`; it is called as its constructor, and names the type of its
+/// instances in an annotation (`platform: PlatformInfo`).
+pub const kind: eval.value.HostKind = .{ .name = "Provider", .repr = writeProvider, .call = callProvider, .as_type = providerType };
+
+/// An instance of a provider of `all` but `CommandExecutorConfig` (which gives a struct): a host value whose type is the provider's
+/// name (`type(PlatformInfo(...))` is `PlatformInfo`), its fields its attributes, its `repr` Buck2's `PlatformInfo(label="x", ...)`.
+pub const Instance = struct {
+    provider: *const Provider,
+    fields: eval.value.Struct,
+
+    pub fn toValue(i: *const Instance) Value {
+        return .{ .host = .{ .kind = &instance_kinds[index(i.provider)], .ptr = i } };
+    }
+
+    /// The fields of `v` when it is an instance of `p`, else null.
+    pub fn of(v: Value, p: *const Provider) ?*const eval.value.Struct {
+        if (v != .host or v.host.kind != &instance_kinds[index(p)]) return null;
+        const i: *const Instance = @ptrCast(@alignCast(v.host.ptr));
+        return &i.fields;
+    }
+};
+
+/// The names of the fields of an instance of `p`, in order.
+pub fn fieldNames(p: *const Provider) []const []const u8 {
+    return instance_kinds[index(p)].attr_names;
+}
+
+/// The position of `p` in `all`.
+pub fn index(p: *const Provider) usize {
+    return (@intFromPtr(p) - @intFromPtr(&all[0])) / @sizeOf(Provider);
+}
+
+/// The provider of `all` named `name`.
+pub fn named(comptime name: []const u8) *const Provider {
+    inline for (&all) |*p| if (comptime std.mem.eql(u8, p.name, name)) return p;
+    @compileError("no provider " ++ name);
+}
+
+/// The kind of the instances of each provider of `all`, in its order.
+const instance_kinds = blk: {
+    var ks: [all.len]eval.value.HostKind = undefined;
+    for (&ks, all) |*k, p| k.* = .{ .name = p.name, .repr = writeInstance, .attr = instanceAttr, .attr_names = paramNames(p), .freeze = freezeInstance };
+    break :blk ks;
+};
+
+/// The type each provider of `all` names, in its order: its instances.
+const instance_types = blk: {
+    var ts: [all.len]eval.types.Type = undefined;
+    for (&ts, &instance_customs) |*t, *c| t.* = .{ .custom = c };
+    break :blk ts;
+};
+
+const instance_customs = blk: {
+    var cs: [all.len]eval.types.Custom = undefined;
+    for (&cs, all, 0..) |*c, p, i| c.* = .{ .name = p.name, .id = i, .matches = isInstance };
+    break :blk cs;
+};
+
+fn paramNames(comptime p: Provider) []const []const u8 {
+    var ns: [p.params.len][]const u8 = undefined;
+    for (&ns, p.params) |*n, f| n.* = f.name;
+    const out = ns;
+    return &out;
+}
+
+fn isInstance(id: u64, v: Value) bool {
+    return v == .host and v.host.kind == &instance_kinds[@intCast(id)];
+}
+
+fn providerType(ptr: *const anyopaque) ?*const eval.types.Type {
+    const p: *const Provider = @ptrCast(@alignCast(ptr));
+    if (p.others) return null;
+    return &instance_types[index(p)];
+}
+
+fn writeInstance(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
+    const i: *const Instance = @ptrCast(@alignCast(ptr));
+    try w.print("{s}(", .{i.provider.name});
+    for (i.fields.names, i.fields.values, 0..) |n, v, k| {
+        if (k != 0) try w.writeAll(", ");
+        try w.print("{s}=", .{n});
+        try eval.value.writeRepr(w, v, depth + 1);
+    }
+    try w.writeByte(')');
+}
+
+fn instanceAttr(_: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
+    const i: *const Instance = @ptrCast(@alignCast(ptr));
+    return i.fields.field(name);
+}
+
+fn freezeInstance(ptr: *const anyopaque) void {
+    const i: *const Instance = @ptrCast(@alignCast(ptr));
+    for (i.fields.values) |v| eval.value.freeze(v);
+}
 
 fn writeProvider(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     // `ptr` is a `*const Provider` (`toValue`); read without an alignment check, which no pointer here could fail.
@@ -129,8 +222,8 @@ fn callProvider(ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value {
     }
     var out: [max_params]?Value = undefined;
     try eval.args.bind(ev, p.name, bound, params[0..p.params.len], out[0..p.params.len]);
-    // The struct and the empty dict a field may default to, then its fields: the parameters in their order, then the others as given.
-    const Made = struct { s: eval.value.Struct, dict: eval.value.Dict };
+    // The instance and the empty dict a field may default to, then its fields: the parameters in their order, then the others as given.
+    const Made = struct { i: Instance, dict: eval.value.Dict };
     const m = try ev.arena.create(Made);
     m.dict = .{};
     const names = try ev.arena.alloc([]const u8, p.params.len + others.len);
@@ -143,8 +236,9 @@ fn callProvider(ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value {
         n.* = o.name;
         v.* = o.value;
     }
-    m.s = .{ .names = names, .values = values };
-    return .{ .structure = &m.s };
+    m.i = .{ .provider = p, .fields = .{ .names = names, .values = values } };
+    if (p.others) return .{ .structure = &m.i.fields };
+    return m.i.toValue();
 }
 
 /// Whether `name` is one of the parameters of `p`.
@@ -171,7 +265,23 @@ pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     for (&all) |*p| named.appendAssumeCapacity(.{ .name = p.name, .value = p.toValue() });
     named.appendAssumeCapacity(.{ .name = "cmd_args", .value = .{ .builtin = &cmd_args } });
     std.mem.sort(eval.value.Named, named.items, {}, byName);
-    return .{ .globals = named.items, .provider = provider, .selector = &select.selector };
+    return .{ .globals = named.items, .provider = provider, .selector = &select.selector, .platform = platformSample };
+}
+
+/// A `PlatformInfo` with no constraint: what `transition()` tries the annotations of an `impl` on (engine/rule's transition.zig).
+fn platformSample(ev: *Eval) Error!Value {
+    var dicts: [3]Value = undefined;
+    for (&dicts) |*d| {
+        const made = try ev.arena.create(eval.value.Dict);
+        made.* = .{};
+        d.* = .{ .dict = made };
+    }
+    const configuration = try ev.arena.create(Instance);
+    configuration.* = .{ .provider = named("ConfigurationInfo"), .fields = .{ .names = fieldNames(named("ConfigurationInfo")), .values = try ev.arena.dupe(Value, &dicts) } };
+    const platform = try ev.arena.create(Instance);
+    const fields = [_]Value{ .{ .string = "<sample>" }, configuration.toValue() };
+    platform.* = .{ .provider = named("PlatformInfo"), .fields = .{ .names = fieldNames(named("PlatformInfo")), .values = try ev.arena.dupe(Value, &fields) } };
+    return platform.toValue();
 }
 
 /// Buck2's `cmd_args`, a global of every file that only an analysis calls (a rule's implementation): a name the resolver finds, which

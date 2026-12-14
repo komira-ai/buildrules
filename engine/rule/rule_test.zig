@@ -1,7 +1,7 @@
 //! The tests of the `rule` module, one file each: `rule()` and the rules it makes (spec_test.zig), a package and its nodes, files and
 //! validity set (package_test.zig), the natives (natives_test.zig), the JSON of targets (json_test.zig), the `targets` command
 //! (targets_test.zig), package files and package values (package_file_test.zig), visibility and `within_view` (visibility_test.zig),
-//! and what a host gives an evaluation (host_test.zig); kit_test.zig is what they share.
+//! `transition()` (transition_test.zig), and what a host gives an evaluation (host_test.zig); kit_test.zig is what they share.
 
 test {
     _ = @import("host_test.zig");
@@ -11,5 +11,6 @@ test {
     _ = @import("package_test.zig");
     _ = @import("spec_test.zig");
     _ = @import("targets_test.zig");
+    _ = @import("transition_test.zig");
     _ = @import("visibility_test.zig");
 }

@@ -17,6 +17,7 @@ engine_module(
         "package_file.zig",
         "spec.zig",
         "targets.zig",
+        "transition.zig",
         "visibility.zig",
     ],
     test_srcs = [
@@ -28,6 +29,7 @@ engine_module(
         "package_test.zig",
         "spec_test.zig",
         "targets_test.zig",
+        "transition_test.zig",
         "visibility_test.zig",
     ],
     visibility = ["//cli:"],
