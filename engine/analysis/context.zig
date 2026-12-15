@@ -85,21 +85,24 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collecti
 /// One analysis, as the host value `run` calls inside the session: what it reads and, once it ran, its collection. The value points at
 /// `shown`, its repr (`writeShown`).
 const Job = struct {
-    shown: []const u8 = "<analysis>",
+    shown: Shown = .{ .text = "<analysis>" },
     in: Inputs,
     result: ?*const Collection = null,
 };
 
 const job_kind: eval.value.HostKind = .{ .name = "Analysis", .repr = writeShown, .call = callJob };
 
-/// The repr of a host value that points at its text: the analysis, `ctx.actions` and `ctx.plugins` when the caller gives none.
+/// The text a host value with no other state points at, its repr.
+const Shown = struct { text: []const u8 };
+
+/// The repr of a host value that points at a `Shown`: the analysis, `ctx.actions` and `ctx.plugins` when the caller gives none.
 fn writeShown(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    const shown: *const []const u8 = @ptrCast(@alignCast(ptr));
-    return w.writeAll(shown.*);
+    const shown: *const Shown = @ptrCast(@alignCast(ptr));
+    return w.writeAll(shown.text);
 }
 
 fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
-    const shown: *[]const u8 = @ptrCast(@alignCast(@constCast(ptr)));
+    const shown: *Shown = @ptrCast(@alignCast(@constCast(ptr)));
     const job: *Job = @fieldParentPtr("shown", shown);
     const ctx = try context(ev, job.in);
     const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
@@ -146,10 +149,10 @@ fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
 }
 
 const actions_kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = writeShown };
-const no_actions: []const u8 = "<ctx.actions>";
+const no_actions: Shown = .{ .text = "<ctx.actions>" };
 
 const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writeShown, .index = pluginsIndex, .contains = pluginsContains };
-const no_plugins: []const u8 = "<ctx.plugins>";
+const no_plugins: Shown = .{ .text = "<ctx.plugins>" };
 
 fn pluginsIndex(ev: *Eval, _: *const anyopaque, index: Value) Error!Value {
     return ev.fail("The rule did not declare that it uses plugins of kind {}", &.{.{ .v = index }});
