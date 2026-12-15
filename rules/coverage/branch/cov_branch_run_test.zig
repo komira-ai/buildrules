@@ -31,9 +31,13 @@ const Fake = struct {
     show_text: []const u8 = SHOW_OK,
     /// The step whose start fails (error.ForkFailed), or none.
     fail_start: ?[]const u8 = null,
+    /// The error the failing start reports.
+    start_error: anyerror = error.ForkFailed,
     /// Paths relative to the test's working directory that the stand-in test reads while it runs (`seen` gets one `path=<contents>` line each, or
     /// `path=<missing>`), as the real test reads its files; and, for the directories TMPDIR and HOME name, whether they were there and empty.
     probe: []const []const u8 = &.{},
+    /// When set, the stand-in's own allocations come from it, whatever allocator the subcommand passes (a test that makes the subcommand's allocator fail).
+    fixed: ?std.mem.Allocator = null,
     seen: std.ArrayList(u8),
     calls: std.ArrayList(proc.Spec),
 
@@ -80,15 +84,16 @@ const Fake = struct {
         return null;
     }
 
-    fn run(ptr: *anyopaque, alloc: std.mem.Allocator, spec: proc.Spec) anyerror!proc.Outcome {
+    fn run(ptr: *anyopaque, alloc_in: std.mem.Allocator, spec: proc.Spec) anyerror!proc.Outcome {
         const self: *Fake = @ptrCast(@alignCast(ptr));
+        const alloc = self.fixed orelse alloc_in;
         var copy = spec;
         copy.argv = try alloc.dupe([]const u8, spec.argv);
         copy.env = try alloc.dupe([]const u8, spec.env);
         try self.calls.append(alloc, copy);
         const is_test = spec.argv.len == 1;
         const step: []const u8 = if (is_test) "test" else spec.argv[1];
-        if (self.fail_start) |f| if (std.mem.eql(u8, f, step)) return error.ForkFailed;
+        if (self.fail_start) |f| if (std.mem.eql(u8, f, step)) return self.start_error;
         if (is_test) {
             try self.look(alloc, spec);
             // The profile file name template, as the runtime expands %p.
@@ -719,4 +724,182 @@ test "testEnv of the default layout: TMPDIR, TEST_TMPDIR and HOME are set once e
     }
     // Two runs never share them.
     try testing.expect(!std.mem.eql(u8, tmps[0], tmps[1]));
+}
+
+const RULE = "==================================================================";
+
+/// The text `runAll` prints for a refusal of the fixed label `//pkg:test_one` with `msg`.
+fn bannerText(alloc: std.mem.Allocator, msg: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(alloc, "{s}\nBRANCH COVERAGE RUN FAILED: //pkg:test_one\n{s}\n{s}\n", .{ RULE, msg, RULE });
+}
+
+/// A runner that cannot start `step` (out of memory): status 2 and exactly "cannot run <named>: OutOfMemory".
+fn runnerOutOfMemory(step: []const u8, named: []const u8) !void {
+    var c = try Case.init();
+    defer c.deinit();
+    var fake = Fake.init();
+    const b = good();
+    fake.raw_bytes = &b;
+    fake.fail_start = step;
+    fake.start_error = error.OutOfMemory;
+    try testing.expectEqual(@as(u8, 2), try c.go(&fake));
+    const want = try std.fmt.allocPrint(c.a(), "cov_branch run: cannot run {s}: OutOfMemory\n", .{c.p(named)});
+    try testing.expectEqualStrings(want, c.err.items);
+}
+
+// Catches the runner failing to start the test (out of memory) being reported with another status or text.
+test "a runner out of memory starting the test: status 2 and 'cannot run <binary>: OutOfMemory'" {
+    try runnerOutOfMemory("test", "bin/test_one");
+}
+
+// Catches the runner failing to start llvm-profdata merge (out of memory) being reported with another status or text.
+test "a runner out of memory starting llvm-profdata merge: status 2 and 'cannot run <llvm-profdata>: OutOfMemory'" {
+    try runnerOutOfMemory("merge", "llvm/bin/llvm-profdata");
+}
+
+// Catches the runner failing to start llvm-profdata show (out of memory) being reported with another status or text.
+test "a runner out of memory starting llvm-profdata show: status 2 and 'cannot run <llvm-profdata>: OutOfMemory'" {
+    try runnerOutOfMemory("show", "llvm/bin/llvm-profdata");
+}
+
+const GOOD_RAW = raw(11, r.IR_BIT);
+
+/// An outcome the run's own code gives when an allocation fails where it swallows the failure: `readHead` and `readAll` (cov_branch_run.zig) turn an
+/// allocation failure into an empty read (`catch ""`), so the step reports a refusal of the empty text, with status 1, in place of OutOfMemory.
+const Swallow = enum {
+    /// readHead: the raw profile reads as empty, so it "does not start with the magic".
+    head,
+    /// readAll of the merge log: a failed merge reports an empty log.
+    merge_log,
+    /// readAll of show's output: a failed show reports empty output.
+    show_failed,
+    /// readAll of show's output: an empty listing "is not an IR-instrumentation profile".
+    show_empty,
+
+    fn text(self: Swallow, alloc: std.mem.Allocator) ![]const u8 {
+        return bannerText(alloc, switch (self) {
+            .head => "a.profraw does not start with the 64-bit raw profile magic (got '0000000000000000')",
+            .merge_log => "llvm-profdata merge failed on 1 raw profile(s): ",
+            .show_failed => "llvm-profdata show failed on the merged profile: ",
+            .show_empty => "the merged profile is not an IR-instrumentation profile: ",
+        });
+    }
+};
+
+const Sweep = struct {
+    name: []const u8,
+    extra: []const []const u8 = &.{},
+    expect: u8,
+    /// False when the run ends before it stages (usage error, llvm-profdata missing).
+    staged: bool = true,
+    /// The swallowed failures this scenario can reach.
+    swallows: []const Swallow = &.{},
+    test_status: proc.Status = .{ .exited = 0 },
+    raws: []const []const u8 = &.{"a.profraw"},
+    raw_bytes: []const u8 = &GOOD_RAW,
+    merge_status: proc.Status = .{ .exited = 0 },
+    show_status: proc.Status = .{ .exited = 0 },
+    show_text: []const u8 = SHOW_OK,
+    fail_start: ?[]const u8 = null,
+    drop_profdata: bool = false,
+};
+
+fn removeIfThere(dir: std.fs.Dir, path: []const u8, tree: bool) !void {
+    const gone = if (tree) dir.deleteTree(path) else dir.deleteFile(path);
+    gone catch |e| if (e != error.FileNotFound) return e;
+}
+
+// Catches an allocation failure answered with a status or text other than the step's own, in parsing, staging, running or reporting. Accepted
+// as the failure, because that is today's outcome: the empty read of `readHead` and `readAll` (Swallow), exactly, only where a scenario lists it.
+test "every allocation that fails in a run is OutOfMemory, or the step's own refusal: the scenario's status with its exact text, the stage failure, or a read that came back empty" {
+    const both = [_]Swallow{ .head, .show_empty };
+    const cases = [_]Sweep{
+        .{ .name = "success", .expect = 0, .swallows = &both },
+        .{ .name = "success with env, lib dir and data env", .expect = 0, .swallows = &both, .extra = &.{ "--env", "A=1", "--lib-dir", "libs", "--data-env", "DATA" } },
+        .{ .name = "success installed", .expect = 0, .swallows = &both, .extra = &.{"--installed"} },
+        .{ .name = "installed with a missing data dir", .expect = 1, .extra = &.{ "--installed", "--data", "nowhere" } },
+        .{ .name = "usage: raw version 12 unreadable by the pinned tool", .expect = 2, .staged = false, .extra = &.{ "--raw-version", "12" } },
+        .{ .name = "usage: TMPDIR given", .expect = 2, .staged = false, .extra = &.{ "--env", "TMPDIR=1" } },
+        .{ .name = "usage: LLVM_PROFILE_FILE given", .expect = 2, .staged = false, .extra = &.{ "--env", "LLVM_PROFILE_FILE=1" } },
+        .{ .name = "usage: data env without a name", .expect = 2, .staged = false, .extra = &.{ "--data-env", "a=b" } },
+        .{ .name = "usage: data without installed", .expect = 2, .staged = false, .extra = &.{ "--data", "d" } },
+        .{ .name = "llvm-profdata missing", .expect = 2, .staged = false, .drop_profdata = true },
+        .{ .name = "test exits 3", .expect = 3, .test_status = .{ .exited = 3 } },
+        .{ .name = "no raw profile", .expect = 1, .raws = &.{} },
+        .{ .name = "raw profile too short", .expect = 1, .swallows = &.{.head}, .raw_bytes = "xx" },
+        .{ .name = "raw profile of version 10", .expect = 1, .swallows = &.{.head}, .raw_bytes = &raw(10, r.IR_BIT) },
+        .{ .name = "raw profile without the IR bit", .expect = 1, .swallows = &.{.head}, .raw_bytes = &raw(11, 0) },
+        .{ .name = "merge fails", .expect = 1, .swallows = &.{ .head, .merge_log }, .merge_status = .{ .exited = 1 } },
+        .{ .name = "show fails", .expect = 1, .swallows = &.{ .head, .show_failed }, .show_status = .{ .exited = 1 } },
+        .{ .name = "show without the IR level", .expect = 1, .swallows = &both, .show_text = "no ir\nhere\n" },
+        .{ .name = "show with two totals", .expect = 1, .swallows = &both, .show_text = SHOW_OK ++ "Total functions: 3\n" },
+        .{ .name = "test fails to start", .expect = 2, .fail_start = "test" },
+        .{ .name = "merge fails to start", .expect = 2, .swallows = &.{.head}, .fail_start = "merge" },
+        .{ .name = "show fails to start", .expect = 2, .swallows = &.{.head}, .fail_start = "show" },
+    };
+    for (cases, 0..) |sw, scenario| {
+        var c = try Case.init();
+        defer c.deinit();
+        if (sw.drop_profdata) try c.tmp.dir.deleteFile("llvm/bin/llvm-profdata");
+        var full = std.ArrayList([]const u8).empty;
+        try full.appendSlice(c.a(), c.argv());
+        try full.appendSlice(c.a(), sw.extra);
+        const stage_text = try std.fmt.allocPrint(c.a(), "cov_branch run: cannot stage the run in {s}: OutOfMemory\n", .{c.where().k});
+        var index: usize = 0;
+        // index 0 is a run that never fails: the scenario's own status and text, which every later outcome is held against.
+        var own: []const u8 = "";
+        while (index < 5000) : (index += 1) {
+            try removeIfThere(c.tmp.dir, "scratch", true);
+            try removeIfThere(c.tmp.dir, "out/test_one.profdata", false);
+            c.err = std.ArrayList(u8).empty;
+            var fake = Fake.init();
+            fake.fixed = c.a();
+            fake.test_status = sw.test_status;
+            fake.raws = sw.raws;
+            fake.raw_bytes = sw.raw_bytes;
+            fake.merge_status = sw.merge_status;
+            fake.show_status = sw.show_status;
+            fake.show_text = sw.show_text;
+            fake.fail_start = sw.fail_start;
+            var failing = testing.FailingAllocator.init(c.a(), .{ .fail_index = if (index == 0) std.math.maxInt(usize) else index - 1 });
+            const got = r.cli(failing.allocator(), full.items, c.where(), fake.runner(), &c.err);
+            if (index == 0) {
+                testing.expect(!failing.has_induced_failure) catch unreachable;
+                const status = got catch |e| {
+                    std.debug.print("scenario '{s}' (#{d}): the run without a failure returned {s}\n", .{ sw.name, scenario, @errorName(e) });
+                    return e;
+                };
+                if (status != sw.expect) {
+                    std.debug.print("scenario '{s}' (#{d}): status {d}, expected {d}\n{s}\n", .{ sw.name, scenario, status, sw.expect, c.err.items });
+                    return error.TestUnexpectedResult;
+                }
+                own = try c.a().dupe(u8, c.err.items);
+                continue;
+            }
+            if (!failing.has_induced_failure) break;
+            if (got) |status| {
+                var ok = status == sw.expect and std.mem.eql(u8, c.err.items, own);
+                if (status == 1 and sw.staged and std.mem.eql(u8, c.err.items, stage_text)) ok = true;
+                if (status == 1) for (sw.swallows) |s| {
+                    if (std.mem.eql(u8, c.err.items, try s.text(c.a()))) ok = true;
+                };
+                if (!ok) {
+                    std.debug.print("scenario '{s}' (#{d}), allocation {d} failing: status {d} with\n{s}\n", .{ sw.name, scenario, index - 1, status, c.err.items });
+                    return error.TestUnexpectedResult;
+                }
+            } else |e| if (e != error.OutOfMemory) {
+                std.debug.print("scenario '{s}' (#{d}), allocation {d} failing: {s}\n", .{ sw.name, scenario, index - 1, @errorName(e) });
+                return e;
+            }
+        }
+        if (index >= 5000) {
+            std.debug.print("scenario '{s}' (#{d}): allocations never ran out\n", .{ sw.name, scenario });
+            return error.TestUnexpectedResult;
+        }
+        // The sweep reached allocations at all (a scenario that allocates nothing would prove nothing).
+        if (index < 2) {
+            std.debug.print("scenario '{s}' (#{d}): no allocation to fail\n", .{ sw.name, scenario });
+            return error.TestUnexpectedResult;
+        }
+    }
 }

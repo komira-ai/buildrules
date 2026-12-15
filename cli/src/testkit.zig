@@ -288,7 +288,14 @@ pub const Harness = struct {
 /// success. With `strict`, a run in which an allocation failed must not have reported success: an out-of-memory that a function swallowed
 /// would otherwise hand the caller a wrong answer as a right one. Without it, the sweep proves only that each failing allocation ends the call.
 pub fn sweepOom(ctx: anytype, strict: bool) !void {
-    return allocSweep(ctx, strict, true);
+    return allocSweep(ctx, strict, true, false);
+}
+
+/// `sweepOom(ctx, true)` that also pins the failure: a run in which an allocation failed may end only in `error.OutOfMemory` (or report no success without
+/// an error); any other error is returned to the test, so a failure answered with another refusal or a wrong message is seen. A call that accepts one
+/// such answer for a site (today's outcome there) maps it to `error.OutOfMemory` itself, after asserting it exactly, and says so in its test's comment.
+pub fn sweepOomPinned(ctx: anytype) !void {
+    return allocSweep(ctx, true, true, true);
 }
 
 /// The refusal `f(allocator, &diag, args...)` makes, with the allocator failing at each allocation (see `sweepOomRefusal`): an error or a message, and no crash.
@@ -319,10 +326,10 @@ pub fn sweepRefusalLast(comptime f: anytype, args: anytype) !void {
 
 /// `sweepOom` for a call that is meant to refuse (its answer is false, with a message) and not to succeed: the run that meets no failure may answer either.
 pub fn sweepOomRefusal(ctx: anytype) !void {
-    return allocSweep(ctx, false, false);
+    return allocSweep(ctx, false, false, false);
 }
 
-fn allocSweep(ctx: anytype, strict: bool, must_succeed: bool) !void {
+fn allocSweep(ctx: anytype, strict: bool, must_succeed: bool, pin: bool) !void {
     var fba = std.heap.FixedBufferAllocator.init(&fixed_memory);
     var backing = std.heap.ArenaAllocator.init(fba.allocator());
     var i: usize = 0;
@@ -330,7 +337,13 @@ fn allocSweep(ctx: anytype, strict: bool, must_succeed: bool) !void {
         fba.reset();
         backing = std.heap.ArenaAllocator.init(fba.allocator());
         var fa = std.testing.FailingAllocator.init(backing.allocator(), .{ .fail_index = i });
-        const reported = ctx.call(fa.allocator()) catch false;
+        const reported = ctx.call(fa.allocator()) catch |e| blk: {
+            if (pin and e != error.OutOfMemory) {
+                std.debug.print("allocation {d} failed and the call ended in {s}, not OutOfMemory\n", .{ i, @errorName(e) });
+                return e;
+            }
+            break :blk false;
+        };
         saturateCounters();
         if (!fa.has_induced_failure) {
             if (must_succeed) try t.expect(reported);
