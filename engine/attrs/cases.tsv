@@ -59,7 +59,7 @@ default_only_of_default_only	repr	attrs.default_only(attrs.default_only(attrs.in
 attr_type_name	repr	type(attrs.int())	-	"Attr"
 attrs_type_name	repr	type(attrs)	-	"namespace"
 attr_module_registered	repr	getattr(attrs, "string") != None	-	True
-attrs_names	repr	dir(attrs)	-	["any", "arg", "bool", "configured_dep", "default_only", "dep", "dict", "enum", "exec_dep", "int", "label", "list", "named_set", "one_of", "option", "plugin_dep", "query", "regex", "set", "source", "string", "toolchain_dep", "transition_dep", "tuple", "versioned"]
+attrs_names	repr	dir(attrs)	-	["any", "arg", "bool", "configured_dep", "default_only", "dep", "dict", "enum", "exec_dep", "int", "label", "list", "named_set", "one_of", "option", "plugin_dep", "query", "regex", "set", "source", "split_transition_dep", "string", "toolchain_dep", "transition_dep", "tuple", "versioned"]
 string_default_int	made	attrs.string(default=1)	-	Error coercing attribute default: Error coercing 1: Expected `str`, but got `int (repr: 1)`
 string_default_none	made	attrs.string(default=None)	-	Error coercing attribute default: Error coercing None: Expected `str`, but got `NoneType (repr: None)`
 bool_default_string	made	attrs.bool(default="x")	-	Error coercing attribute default: Error coercing "x": Expected `bool`, but got `string (repr: "x")`
