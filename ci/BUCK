@@ -1038,6 +1038,7 @@ _PACKAGES = [
     "//engine/labels:scrub_files",
     "//engine/npm_lock:scrub_files",
     "//engine/query:scrub_files",
+    "//engine/regex:scrub_files",
     "//engine/rule:scrub_files",
     "//engine/rules_toml:scrub_files",
     "//engine/sandbox:scrub_files",
@@ -1322,6 +1323,7 @@ group(name = "floors", deps = [
     "//engine/labels:coverage_floor",
     "//engine/npm_lock:coverage_floor",
     "//engine/query:coverage_floor",
+    "//engine/regex:coverage_floor",
     "//engine/rule:coverage_floor",
     "//engine/rules_toml:coverage_floor",
     "//engine/sandbox:coverage_floor",
@@ -1481,6 +1483,7 @@ group(name = "all", deps = [
     # The harness of Buck2's own test data (engine/testdata): its tests, the program and the run of each group.
     "//engine/testdata:tests",
     "//tools/buck2_cases:buck2_cases",
+    "//tools/buck2_cases:run_analysis",
     "//tools/buck2_cases:run_cells",
     "//tools/buck2_cases:run_configurations",
     "//tools/buck2_cases:run_external_cells",

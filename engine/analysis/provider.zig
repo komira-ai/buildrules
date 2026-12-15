@@ -6,7 +6,7 @@
 //! `provider(fields = ["a", "b"])` (a list or a tuple of names) gives each field any type and the default `None`; `provider(fields =
 //! {"a": provider_field(int, default = 0), "b": str})` gives each field its type, and a default only through `provider_field` (a field
 //! given a bare type is required). A provider type takes its name from the first global it is assigned to (`export_as`), and its
-//! identity is that name and the file of the `provider()` call. A call of it binds named arguments only, with the evaluator's words
+//! identity is that name and the file of the `provider()` call. A call of it binds named arguments only (a builtin's field may also be given by position: `RunInfo(args)`), with the evaluator's words
 //! (`FooInfo: missing argument for a`, `FooInfo: unexpected keyword argument "c"`), checks each argument against its field's type and
 //! gives an instance: immutable (a field cannot be assigned), equal to an instance of the same provider with equal fields, written to
 //! JSON as an object of its fields, and written as Buck2 writes it, `FooInfo(a=1, b="x")`.
@@ -33,17 +33,21 @@ const eval = @import("starlark_eval");
 const attrs = @import("attrs");
 const config = @import("config");
 const rule = @import("rule");
+const cmd_args = @import("cmd_args.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
 const Type = eval.types.Type;
 
-/// A field of a provider type: its name, its type and its default (null: a call must give it).
+/// A field of a provider type: its name, its type and its default (null: a call must give it); of a builtin, what the call makes of
+/// the value given or of the default (`coerce`), and whether the call takes it by position too.
 pub const Field = struct {
     name: []const u8,
     ty: *const Type,
     default: ?Value,
+    coerce: ?*const fn (ev: *Eval, v: Value) Error!Value = null,
+    positional: bool = false,
 };
 
 /// A provider type: what `provider()` makes, or a builtin provider.
@@ -118,19 +122,16 @@ fn callProvider(ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value {
     const p = providerOf(ptr);
     const name = p.name orelse return ev.fail(not_bound, &.{});
     const params = try ev.arena.alloc(eval.args.Param, p.fields.len);
-    for (p.fields, params) |f, *q| q.* = .{ .name = f.name, .required = f.default == null, .named_only = true };
+    for (p.fields, params) |f, *q| q.* = .{ .name = f.name, .required = f.default == null, .named_only = !f.positional };
     const given = try ev.arena.alloc(?Value, p.fields.len);
     try eval.args.bind(ev, name, args, params, given);
     const values = try ev.arena.alloc(Value, p.fields.len);
     for (p.fields, given, values) |f, g, *v| {
-        const x = g orelse {
-            v.* = f.default.?;
-            continue;
-        };
-        if (!f.ty.matches(x)) {
+        const x = g orelse f.default.?;
+        if (g != null and !f.ty.matches(x)) {
             return ev.fail("Value for parameter `{}` mismatches type `{}`: `{}`", &.{ .{ .s = f.name }, .{ .s = try typeText(ev, f.ty) }, .{ .v = x } });
         }
-        v.* = x;
+        v.* = if (f.coerce) |c| try c(ev, x) else x;
     }
     const i = try ev.arena.create(Instance);
     i.* = .{ .provider = p, .values = values };
@@ -428,19 +429,21 @@ pub fn providerId(v: Value) ?attrs.types.ProviderId {
 }
 
 /// What a host gives a package evaluation whose rules are analysed: engine/config's natives, with its builtin providers as provider
-/// types of this file (`builtins`), and `provider` and `provider_field`. Made in `a`.
+/// types of this file (`builtins`) and its `cmd_args`, which refuses to be called, replaced by cmd_args.zig's; and `provider`,
+/// `provider_field` and `RunInfo` (cmd_args.zig). Made in `a`.
 pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     const base = try config.providers.natives(a);
     const made = try builtins(a);
-    var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + 2);
+    var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + 3);
     for (base.globals) |n| {
         const v = for (made) |*p| {
             if (std.mem.eql(u8, p.name.?, n.name)) break p.toValue();
-        } else n.value;
+        } else if (std.mem.eql(u8, n.name, "cmd_args")) Value{ .builtin = &cmd_args.b_cmd_args } else n.value;
         named.appendAssumeCapacity(.{ .name = n.name, .value = v });
     }
     named.appendAssumeCapacity(.{ .name = "provider", .value = .{ .builtin = &b_provider } });
     named.appendAssumeCapacity(.{ .name = "provider_field", .value = .{ .builtin = &b_provider_field } });
+    named.appendAssumeCapacity(.{ .name = "RunInfo", .value = cmd_args.run_info.toValue() });
     std.mem.sort(eval.value.Named, named.items, {}, byName);
     return .{ .globals = named.items, .provider = providerId, .selector = base.selector };
 }

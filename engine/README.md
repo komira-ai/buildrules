@@ -20,6 +20,7 @@ The modules, in dependency order (`modules.bzl` holds the same list):
 
 ```modules
 toml
+regex
 rules_toml
 labels
 tree
@@ -46,6 +47,7 @@ client
 | module | what it owns |
 |---|---|
 | `toml` | a TOML 1.0 parser and writer that round-trips every shape `RULES.toml` uses, and the line of every key, table and array element it parsed |
+| `regex` | the regular expressions of the query language and of `cmd_args` `replace_regex`: the `regex` crate's syntax read into a program, whether it matches a text, and the leftmost-first matches, captured groups and `$`-replacement of `Regex::replace_all`, in time linear in the text |
 | `rules_toml` | reading and validating `RULES.toml`: cells, pinned external cells, aliases, platforms, toolchains and declared config keys, each malformed shape refused with a named error; the digest of an external cell's tree, and the refusal of a tree that is not the one its `sha256` pins |
 | `labels` | labels, target patterns and configured labels, parsed and printed; paths, cell aliases and load strings resolved to cells |
 | `tree` | the read-only file tree the interpreter reads through (a directory, in memory, or recording what was read), and `glob()`; of a directory, also what a capture keeps of a path: its mode bits, modification time and inode, and a link's target; the tree of an external cell, which answers no call until its tree is the pinned one; the loader, which reads the file a `load()` names from the tree of its cell |
@@ -54,7 +56,7 @@ client
 | `rule` | evaluating a package: `rule()` declarations, target nodes with their implicit attributes, the `native.*` package functions; the package files (`RULES.defaults`, and `PACKAGE`) of its directory and those above it, `package()` and the package values, read through the package's recorded tree; `visibility` and `within_view`: a target refused when a dependency it names is outside its `within_view`, and `checkEdge`, which refuses a dependency edge whose dependency is not visible to the depender, for the module that makes the edges |
 | `select` | `select()` values: building and concatenating them, and their coercion at any depth of an attribute |
 | `config` | constraints, platforms, `config_setting` and execution platforms; configuring a target for a platform, resolving `select()` by the most specific match; a target configured with its dependencies: its compatibility, its execution platform, its `exec_dep`s and `toolchain_dep`s |
-| `analysis` | the analysis of one configured target from its dependencies' providers: `provider()` and `provider_field()`, user and builtin provider types and their instances; the provider collection a rule's implementation returns, refused with Buck2's texts; a dependency subscripted by provider type; `ctx` (`attrs`, `label`, `actions`, `plugins`); artifacts (a source file, an output `ctx.actions.declare_output` declares, a projection of one, the output artifact of `as_output()`) with Buck2's attributes and refusals, each output bound to an action by the end of the analysis, and the path of each output, made from its target and name only ([analysis/docs/output-paths.md](analysis/docs/output-paths.md)); and whether each provider holds only what a store can keep. Its action records and pending dynamic steps come with `actions` and `dynamic` |
+| `analysis` | the analysis of one configured target from its dependencies' providers: `provider()` and `provider_field()`, user and builtin provider types and their instances; the provider collection a rule's implementation returns, refused with Buck2's texts; a dependency subscripted by provider type; `ctx` (`attrs`, `label`, `actions`, `plugins`); artifacts (a source file, an output `ctx.actions.declare_output` declares, a projection of one, the output artifact of `as_output()`) with Buck2's attributes and refusals, each output bound to an action by the end of the analysis, and the path of each output, made from its target and name only ([analysis/docs/output-paths.md](analysis/docs/output-paths.md)); `cmd_args` with Buck2's options, methods and refusals, and `RunInfo`, rendered when an action asks to an argument list, an environment, and the sorted inputs, outputs and hidden inputs; and whether each provider holds only what a store can keep. Its action records and pending dynamic steps come with `actions` and `dynamic` |
 | `actions` | `ctx.actions` (`run`, `write`, `copy`, `download`), which records actions |
 | `tset` | transitive sets: projections, reductions and traversal orders, stored as a deduplicated graph |
 | `dynamic` | `dynamic_output`, `dynamic_value` and `ArtifactValue`: a second analysis step once the outputs it needs exist |

@@ -110,7 +110,7 @@ pub const Fixture = struct {
     /// the repository in memory.
     pub fn initOn(f: *Fixture, a: Allocator, files: []const [2][]const u8, repository: ?tree.Tree) !void {
         f.* = .{ .a = a, .repo = try Repo.init(a, files), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration), .exec = try a.create(config.Configuration) };
-        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = repository orelse f.repo.mem.tree(), .natives = try analysis.natives(a) });
+        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = repository orelse f.repo.mem.tree(), .natives = try natives(a) });
         errdefer f.graph.deinit();
         f.targets = config.configured.Targets.init(&f.graph);
         f.cfg.* = try config.platform.configurationOf(&f.graph, try f.repo.label(a, "//cfg:linux"));
@@ -275,6 +275,110 @@ pub const Acting = struct {
         return .none;
     }
 };
+
+/// The module's natives and the globals the tests of command lines call, as Buck2's tests of `cmd_args` have them
+/// (app/buck2_build_api_tests/src/interpreter/rule_defs/cmd_args/testing.rs): `get_args(x)`, the argument list of `x` rendered
+/// through `resolver`; `render_args(x, env = {})`, all of what render.zig gives, as a struct of `argv`, `env` (a list of `(name,
+/// value)`), `inputs`, `requires` (what the command needs of each input), `outputs` and `hidden` (lists of paths); and
+/// `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; and `check_written(x)`, the repr of `x` once each writer
+/// shorter than it has refused it.
+pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
+    var n = try analysis.natives(a);
+    const all = try a.alloc(eval.value.Named, n.globals.len + 4);
+    @memcpy(all[0..n.globals.len], n.globals);
+    all[n.globals.len] = .{ .name = "get_args", .value = .{ .builtin = &b_get_args } };
+    all[n.globals.len + 1] = .{ .name = "render_args", .value = .{ .builtin = &b_render_args } };
+    all[n.globals.len + 2] = .{ .name = "make_inputs", .value = .{ .builtin = &b_make_inputs } };
+    all[n.globals.len + 3] = .{ .name = "check_written", .value = .{ .builtin = &b_check_written } };
+    std.mem.sort(eval.value.Named, all, {}, struct {
+        fn lt(_: void, x: eval.value.Named, y: eval.value.Named) bool {
+            return std.mem.lessThan(u8, x.name, y.name);
+        }
+    }.lt);
+    n.globals = all;
+    return n;
+}
+
+const b_get_args: eval.value.Builtin = .{ .name = "get_args", .call = getArgs };
+const b_render_args: eval.value.Builtin = .{ .name = "render_args", .call = renderArgs };
+const b_make_inputs: eval.value.Builtin = .{ .name = "make_inputs", .call = makeInputs };
+const b_check_written: eval.value.Builtin = .{ .name = "check_written", .call = checkWritten };
+
+fn checkWritten(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "check_written", 1, 1);
+    const v = args.positional[0];
+    const text = try eval.value.toRepr(ev, v);
+    const buf = try ev.arena.alloc(u8, text.len);
+    for (0..text.len) |k| {
+        var w: std.Io.Writer = .fixed(buf[0..k]);
+        if (eval.value.writeRepr(&w, v, 0)) |_| return ev.fail("check_written: written in {} bytes", &.{.{ .u = k }}) else |_| {}
+    }
+    return .{ .string = text };
+}
+
+/// Where the tests' artifacts are: the cell `root` at the sandbox's root and any other at a directory of its name; a source artifact
+/// below its cell's directory, an output at `out/<its target's name>/<its declared path>`.
+pub const resolver: analysis.Resolver = .{ .ctx = &no_ctx, .artifact = artifactPath, .cell = cellPath };
+var no_ctx: u8 = 0;
+
+fn cellPath(_: *anyopaque, cell: []const u8) []const u8 {
+    return if (std.mem.eql(u8, cell, "root")) "" else cell;
+}
+
+fn artifactPath(ctx: *anyopaque, a: Allocator, x: *const analysis.Artifact) Allocator.Error![]const u8 {
+    return switch (try analysis.artifact.location(a, x)) {
+        .source => |s| analysis.out_path.join(a, cellPath(ctx, s.cell), s.path),
+        .output => std.mem.concat(a, u8, &.{ "out/", x.output().?.owner.label.label.name, "/", x.full }),
+    };
+}
+
+fn stringList(ev: *eval.interp.Eval, xs: []const []const u8) eval.interp.Error!eval.value.Value {
+    const l = try eval.ops.newList(ev, xs.len);
+    for (xs) |x| l.items.appendAssumeCapacity(.{ .string = x });
+    return .{ .list = l };
+}
+
+fn getArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "get_args", 1, 1);
+    return stringList(ev, (try analysis.render.render(ev, args.positional[0], &.{}, resolver)).argv);
+}
+
+fn renderArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [2]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "render_args", args, &.{ .{ .name = "x", .required = true, .positional_only = true }, .{ .name = "env", .named_only = true } }, &given);
+    var env: std.ArrayList(analysis.render.EnvArg) = .empty;
+    if (given[1]) |d| {
+        for (d.dict.map.keys(), d.dict.map.values()) |k, v| try env.append(ev.arena, .{ .name = k.value.string, .value = v });
+    }
+    const r = try analysis.render.render(ev, given[0].?, env.items, resolver);
+    const vars = try eval.ops.newList(ev, r.env.len);
+    for (r.env) |v| vars.items.appendAssumeCapacity(.{ .tuple = try ev.arena.dupe(eval.value.Value, &.{ .{ .string = v.name }, .{ .string = v.value } }) });
+    const paths = struct {
+        fn of(e: *eval.interp.Eval, xs: anytype) eval.interp.Error!eval.value.Value {
+            const l = try eval.ops.newList(e, xs.len);
+            for (xs) |x| l.items.appendAssumeCapacity(.{ .string = x.path });
+            return .{ .list = l };
+        }
+    };
+    const needs = try eval.ops.newList(ev, r.inputs.len);
+    for (r.inputs) |x| needs.items.appendAssumeCapacity(.{ .string = @tagName(x.requires) });
+    const s = try ev.arena.create(eval.value.Struct);
+    s.* = .{
+        .names = &.{ "argv", "env", "inputs", "requires", "outputs", "hidden" },
+        .values = try ev.arena.dupe(eval.value.Value, &.{ try stringList(ev, r.argv), .{ .list = vars }, try paths.of(ev, r.inputs), .{ .list = needs }, try paths.of(ev, r.outputs), try paths.of(ev, r.hidden) }),
+    };
+    return .{ .structure = s };
+}
+
+fn makeInputs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "make_inputs", 1, 1);
+    var c: analysis.cmd_args.Collected = .{};
+    for (args.positional[0].list.items.items) |v| {
+        if (!analysis.cmd_args.isArg(v)) return analysis.cmd_args.notArg(ev, v, analysis.cmd_args.arg_text);
+        try analysis.cmd_args.walk(ev, v, &c);
+    }
+    return analysis.cmd_args.inputsValue(ev, c.inputs.items);
+}
 
 /// Expects `v` written to a writer of every length short of its text to fail with `error.WriteFailed`, and to a writer of its
 /// text's length to give the text: each write of each writer in it fails once.

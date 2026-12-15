@@ -1,10 +1,11 @@
-//! Whether a value can be kept in a store: the flag each provider instance and each collection carries, which the provider store
-//! format reads. A value is storable when it is plain data (None, a bool, a number, a string, a range, an enum value, and a list,
-//! tuple, dict, set, struct or record of storable values), a label, an artifact or an output artifact (artifact.zig), a provider
-//! instance whose fields are storable, a collection or a dependency whose providers are, or a host value of a kind the caller names
-//! (the `cmd_args` and transitive sets of the modules after this one). A function (a `def`, a `lambda`, a builtin, a bound method, a
-//! `partial`), a type, a record or enum type, a namespace (`json`, which holds builtins), a provider type and any other host value are
-//! not. A value nested past `max_nesting` (a list that holds itself) is not.
+//! Whether a value can be kept in a store: the flag each provider instance and each collection carries, which the provider store format
+//! reads. A value is storable when it is plain data (None, a bool, a number, a string, a range, an enum value, and a list, tuple, dict,
+//! set, struct or record of storable values), a label, an artifact or an output artifact (artifact.zig), a `cmd_args` whose arguments and
+//! hidden values are storable (its `relative_to` is an artifact) and the inputs of one (cmd_args.zig), a provider instance whose fields are
+//! storable, a collection or a dependency whose providers are, or a host value of a kind the caller names (the transitive sets of the
+//! modules after this one). A function (a `def`, a `lambda`, a builtin, a bound method, a `partial`), a type, a record or enum type, a
+//! namespace (`json`, which holds builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list
+//! that holds itself) is not.
 //!
 //! The flag is computed when a collection is made from what an analysis returned, after the analysis froze it: no later change can
 //! make a stored value hold a function.
@@ -15,6 +16,7 @@ const provider = @import("provider.zig");
 const collection = @import("collection.zig");
 const label = @import("label.zig");
 const artifact = @import("artifact.zig");
+const cmd_args = @import("cmd_args.zig");
 const Value = eval.value.Value;
 
 /// Sets the flag of `c` and of each provider instance it holds, at any depth; `others`: the kinds of host values that are storable
@@ -58,7 +60,8 @@ fn host(v: Value, h: eval.value.Host, others: []const *const eval.value.HostKind
     }
     if (collection.Dependency.fromValue(v)) |d| return d.collection.storable;
     if (label.Label.fromValue(v) != null or h.kind == &label.cell_path_kind) return true;
-    if (h.kind == &artifact.kind or h.kind == &artifact.output_kind) return true;
+    if (h.kind == &artifact.kind or h.kind == &artifact.output_kind or h.kind == &cmd_args.inputs_kind) return true;
+    if (cmd_args.CmdArgs.fromValue(v)) |c| return every(c.items.items, others, depth) and every(c.hidden.items, others, depth);
     for (others) |k| {
         if (h.kind == k) return true;
     }
