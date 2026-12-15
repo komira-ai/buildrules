@@ -468,6 +468,17 @@ zig_test(
     zig = _ZIG,
 )
 
+# check-dist and llms-lint on a site render wrote and a file of it then changed: an iframe (csp), no llms-full.txt (required), an llms.txt item
+# with a link never closed (llms-item), a skill with a file no link reaches (skill-tree), and every allocation failing while that skill is read.
+zig_test(
+    name = "cli_refusals_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "src/cli_refusals_test.zig",
+    imports = _SRCS + _SITE + ["src/skill_tgz_test.zig"],
+    deps = _DEPS,
+    zig = _ZIG,
+)
+
 # fences_equal_cmark_gfm_code_blocks: the fence reader of docblocks against the tree cmark-gfm parses for the site, over docblocks' corpus
 # and the pages above, and a page the two disagree on.
 zig_test(
@@ -542,6 +553,7 @@ zig_exe(
         ":check_links_unit",
         ":check_out_unit",
         ":check_skills_unit",
+        ":cli_refusals_unit",
         ":cli_unit",
         ":cmark_unit",
         ":csp_unit",
@@ -698,6 +710,7 @@ zig_coverage(
         ":check_links_unit",
         ":check_out_unit",
         ":check_skills_unit",
+        ":cli_refusals_unit",
         ":cli_unit",
         ":cmark_unit",
         ":csp_unit",
