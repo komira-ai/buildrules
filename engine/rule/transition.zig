@@ -111,7 +111,7 @@ fn validate(ev: *Eval, host: *package.Host, impl: Value, with_attrs: bool, split
     };
     const bound = try ev.arena.alloc(bool, code.named.len);
     @memset(bound, false);
-    for (given[0 .. 2 + @intFromBool(with_attrs)]) |g| {
+    for (given[0 .. @as(usize, 2) + @intFromBool(with_attrs)]) |g| {
         const i = for (code.named, 0..) |p, i| {
             if (i >= code.positional_only and !isStar(code, i) and std.mem.eql(u8, p.name.text, g.name)) break i;
         } else (code.kwargs orelse return ev.fail(context ++ ": the function takes no parameter `{}`", &.{.{ .s = g.name }}));
