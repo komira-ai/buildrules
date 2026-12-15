@@ -6,6 +6,10 @@
 //!   providers as provider types, and what a host gives a package evaluation whose rules are analysed (`natives`);
 //! - collection.zig: the collection of providers an implementation returns, and a dependency as an implementation sees it;
 //! - label.zig: the labels an implementation reads (`ctx.label`, `dep.label`, an `attrs.label` value);
+//! - artifact.zig: artifacts (a source file, a declared output, a projection of one) and the output artifact `as_output()` gives;
+//! - outputs.zig: the outputs one analysis declares (`ctx.actions.declare_output`), each path claimed once and each bound by the end;
+//! - out_path.zig: the paths of artifacts, Buck2's check of a path, and the path of an output below the project's root
+//!   (docs/output-paths.md);
 //! - storable.zig: whether a provider holds only what a store can keep;
 //! - context.zig: `ctx`, where an analysis reads its dependencies' providers (`DepProviders`), and one analysis run (`run`).
 
@@ -14,6 +18,9 @@ pub const collection = @import("collection.zig");
 pub const label = @import("label.zig");
 pub const storable = @import("storable.zig");
 pub const context = @import("context.zig");
+pub const artifact = @import("artifact.zig");
+pub const outputs = @import("outputs.zig");
+pub const out_path = @import("out_path.zig");
 
 pub const Provider = provider.Provider;
 pub const Instance = provider.Instance;
@@ -21,6 +28,9 @@ pub const Collection = collection.Collection;
 pub const DepProviders = context.DepProviders;
 pub const Inputs = context.Inputs;
 pub const Failure = context.Failure;
+pub const Artifact = artifact.Artifact;
+pub const OutputArtifact = artifact.OutputArtifact;
+pub const Outputs = outputs.Outputs;
 pub const natives = provider.natives;
 pub const run = context.run;
 
