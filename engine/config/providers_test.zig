@@ -89,6 +89,12 @@ test "providers: cmd_args is a name a rule's implementation may use, and a call 
     try t.expect(std.mem.indexOf(u8, called, "`cmd_args()` is called by a rule's analysis, which the engine does not run") != null);
 }
 
+test "providers: dir() of an instance names its fields" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings("\"True\"", try out(arena.allocator(), "str(sorted(dir(PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {}, values = {})))) == [\"configuration\", \"label\"])"));
+}
+
 test "providers: a provider's repr is its name" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -150,6 +156,10 @@ test "providers: a provider is the type of its instances, which a frozen module 
     const wrong = try outOf(a, ok ++ "OUT = ok(ConfigurationInfo(constraints = {}, values = {})).label\n");
     try t.expect(std.mem.startsWith(u8, wrong, "exit 1\n"));
     try t.expect(std.mem.indexOf(u8, wrong, "PlatformInfo") != null);
+    // A value that is no host value at all is no instance either.
+    const int_given = try outOf(a, ok ++ "OUT = ok(1).label\n");
+    try t.expect(std.mem.startsWith(u8, int_given, "exit 1\n"));
+    try t.expect(std.mem.indexOf(u8, int_given, "PlatformInfo") != null);
     const not_type = try outOf(a, "def f(x: CommandExecutorConfig):\n    return x\nOUT = \"\"\n");
     try t.expect(std.mem.indexOf(u8, not_type, "Type `CommandExecutorConfig` is not a valid type annotation") != null);
 }

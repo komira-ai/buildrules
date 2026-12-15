@@ -378,12 +378,12 @@ fn collection(g: *Graph, ev: *Eval, l: labels.Label) EvalError!Value {
 }
 
 /// The providers of a target, indexed by provider.
-const Collection = struct {
+pub const Collection = struct {
     label: []const u8,
     items: []const Value,
 };
 
-const collection_kind: eval.value.HostKind = .{ .name = "ProviderCollection", .repr = writeCollection, .index = collectionIndex };
+pub const collection_kind: eval.value.HostKind = .{ .name = "ProviderCollection", .repr = writeCollection, .index = collectionIndex };
 
 fn writeCollection(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
     const c: *const Collection = @ptrCast(@alignCast(ptr));

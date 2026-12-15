@@ -129,7 +129,7 @@ fn expectRefusal(defs: []const u8, build: []const u8, argv: []const []const u8, 
 /// in turn (kit `sweepConfigured`): what a transition makes and calls stops cleanly when memory runs out.
 fn sweepOn(defs: []const u8, build: []const u8, target: []const u8) !void {
     const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build }, .{ "pkg/f.txt", "" } };
-    try kit.sweepConfigured(&files, target, "//cfg:linux_x86_64");
+    try kit.sweepConfigured(&files, target, "//cfg:linux_x86_64", null);
 }
 
 /// The refusal `cquery` gives (its error stream, its last newline left out), for one that holds the interpreter's rendering.
@@ -298,6 +298,7 @@ test "transition: a PlatformInfo that makes no configuration is refused, naming 
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = 1, label = K)}, values = {}))", "the `setting` of a `ConstraintValueInfo` must be a `ConstraintSettingInfo`, not 1" },
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = ConstraintSettingInfo(label = \"s\"), label = K)}, values = {}))", "the `label` of a `ConstraintSettingInfo` must be a `TargetLabel`, not \"s\"" },
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = refs.s[ConstraintSettingInfo], label = \"v\")}, values = {}))", "the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not \"v\"" },
+        .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {K: ConstraintValueInfo(setting = refs.s[ConstraintSettingInfo], label = refs.s[ConstraintSettingInfo])}, values = {}))", "the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not ConstraintSettingInfo(label=root//cfg:os, default=None)" },
         .{ "PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {refs.cpu[ConstraintSettingInfo].label: refs.v[ConstraintValueInfo]}, values = {}))", "key `root//cfg:cpu` in constraints dict does not match constraint value `root//cfg:linux`" },
         .{ "PlatformInfo(label = \"a b\", configuration = platform.configuration)", "`a b`: configuration label contains a character it may not have" },
     };
@@ -443,6 +444,28 @@ test "transition: a source file among the attributes a transition reads is refus
     const got = try kit.cqueryRefusal(a, &files, &.{ "//pkg:t", on_linux });
     try t.expect(std.mem.startsWith(u8, got, try fill(a, "Error computing transition `root//pkg/defs.bzl:SRC ({L})`\n")));
     try t.expect(std.mem.indexOf(u8, got, "Source path `f.txt` cannot be used in attributes referenced in transition") != null);
+    // A source file inside a list, and as a dict's value, is refused as well.
+    const nested = [_][2][]const u8{
+        .{ "attrs.list(attrs.source())", "[\"f.txt\"]" },
+        .{ "attrs.dict(attrs.string(), attrs.source())", "{\"k\": \"f.txt\"}" },
+    };
+    inline for (nested) |n| {
+        const inner = [_][2][]const u8{
+            .{ "pkg/defs.bzl", rule_impl ++ "SRC = transition(impl = lambda platform, refs, attrs: platform, refs = {}, attrs = [\"src\"])\nt = rule(impl = _r, attrs = {\"src\": " ++ n[0] ++ "}, cfg = SRC)\n" },
+            .{ "pkg/RULES", "load(\":defs.bzl\", \"t\")\nt(name = \"t\", src = " ++ n[1] ++ ")\n" },
+            .{ "pkg/f.txt", "" },
+        };
+        const refused = try kit.cqueryRefusal(a, &inner, &.{ "//pkg:t", on_linux });
+        try t.expect(std.mem.indexOf(u8, refused, "Source path `f.txt` cannot be used in attributes referenced in transition") != null);
+    }
+}
+
+test "transition: a ref to an execution platform is refused, also with each allocation of the interpreter refused in turn" {
+    const files = [_][2][]const u8{
+        .{ "pkg/defs.bzl", reading("//pkg:ex", "PlatformInfo") },
+        .{ "pkg/RULES", t_build ++ "execution_platform(name = \"ex\", platform = \"//cfg:linux_x86_64\")\n" },
+    };
+    try kit.sweepConfigured(&files, "//pkg:t", "//cfg:linux_x86_64", "`root//pkg:ex` is an execution platform target");
 }
 
 /// A rule `t` whose incoming transition reads `refs.r[<provider>]`, `r` being `ref`.
@@ -643,6 +666,55 @@ test "transition: a label's repr written to a stream with less room than its tex
         } else {
             try got;
             try t.expectEqualStrings("root//cfg:os", w.buffered());
+        }
+    }
+}
+
+test "transition: a transition_dep whose transition reads the target's attributes builds the dependency, with allocations refused in turn" {
+    const defs = rule_impl ++ matrix_impl ++
+        \\def _reads(platform, refs, attrs):
+        \\    return _impl(platform = platform, refs = refs)
+        \\READS = transition(impl = _reads, refs = {"value": "//cfg:macos"}, attrs = ["n"])
+        \\at_n = rule(impl = _r, attrs = {"n": attrs.int(), "deps": attrs.list(attrs.transition_dep(cfg = READS), default = [])})
+        \\
+    ;
+    try expectRun(defs, "load(\":defs.bzl\", \"at_n\")\nat_n(name = \"a\", n = 1, deps = [\":b\"])\nstub(name = \"b\")\n", &.{ "//pkg:a", on_linux, "-a", "deps" }, deps("{LM}"));
+}
+
+test "transition: a transition that reads many attributes its rule does not have is given None for each, with allocations refused in turn" {
+    const defs = rule_impl ++
+        \\def _none(platform, refs, attrs):
+        \\    if attrs.m0 != None or attrs.m199 != None:
+        \\        fail("not None")
+        \\    return platform
+        \\MANY = transition(impl = _none, refs = {}, attrs = ["m" + str(i) for i in range(200)])
+        \\t = rule(impl = _r, attrs = {}, cfg = MANY)
+        \\
+    ;
+    try expectRun(defs, t_build, &.{ "//pkg:t", on_linux }, "exit 0\nout:\nroot//pkg:t ({L})\nerr:\n");
+}
+
+test "transition: the repr of a ref's providers written to a stream with less room than its text fails with error.WriteFailed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &.{}, kit.rules_src);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    const os = try config.transition.labelValue(&g, try kit.label(&repo, a, "//cfg:os"));
+    const p = config.providers.named("ConstraintSettingInfo");
+    const setting: config.providers.Instance = .{ .provider = p, .fields = .{ .names = config.providers.fieldNames(p), .values = &.{ os, .none } } };
+    const c: config.transition.Collection = .{ .label = "root//cfg:os", .items = &.{ setting.toValue(), setting.toValue() } };
+    const want = "Providers([ConstraintSettingInfo(label=root//cfg:os, default=None), ConstraintSettingInfo(label=root//cfg:os, default=None)])";
+    var room: [want.len]u8 = undefined;
+    for (0..room.len + 1) |n| {
+        var w: std.Io.Writer = .fixed(room[0..n]);
+        const got = config.transition.collection_kind.repr(&c, &w, 0);
+        if (n < want.len) {
+            try t.expectError(error.WriteFailed, got);
+        } else {
+            try got;
+            try t.expectEqualStrings(want, w.buffered());
         }
     }
 }
