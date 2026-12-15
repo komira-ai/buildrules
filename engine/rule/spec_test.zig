@@ -74,12 +74,12 @@ test "rule: cfg is a transition object a global names; a label, or a transition 
 }
 
 test "rule: the kinds of rule and their flags are accepted alone, and impl may be any callable" {
-    const bzl =
+    const bzl = tr_bzl ++
         \\def _impl(ctx):
         \\    return []
         \\a = rule(impl = _impl, attrs = {}, is_configuration_rule = True, doc = "a configuration rule")
         \\b = rule(impl = len, attrs = {}, is_toolchain_rule = True, uses_plugins = ())
-        \\c = rule(impl = a, attrs = {}, cfg = "//tr:t", uses_plugins = [], is_configuration_rule = False, is_toolchain_rule = False)
+        \\c = rule(impl = a, attrs = {}, cfg = tr, uses_plugins = [], is_configuration_rule = False, is_toolchain_rule = False)
         \\d = rule(impl = _impl, attrs = {}, supports_incoming_transition = False)
         \\e = rule(impl = _impl, attrs = {}, supports_incoming_transition = True)
         \\

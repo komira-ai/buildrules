@@ -9,8 +9,8 @@
 //! 2. that it runs while a `.bzl` file is evaluated: ``` `transition` can only be declared in .bzl files ```;
 //! 3. that `attrs` names no attribute twice: `Non-unique list of attrs`;
 //! 4. the signature of `impl` (Buck2's `validate_transition_impl`), under the context ``` `impl` function signature is incorrect ```:
-//!    a function written in Starlark must take `platform` and `refs` by name, and `attrs` when `attrs` is given, and need no other
-//!    argument; the annotation of each of those parameters must admit a `PlatformInfo` (`platform`) or a struct (`refs`, `attrs`),
+//!    a function written in Starlark (whose parameters can all be named: the dialect refuses `/`) must take `platform` and `refs`
+//!    by name, and `attrs` when `attrs` is given, and need no other argument; the annotation of each of those parameters must admit a `PlatformInfo` (`platform`) or a struct (`refs`, `attrs`),
 //!    and its return annotation a `PlatformInfo`, or, for a split transition, a dict of `str` to `PlatformInfo`. starlark-rust
 //!    compares the types; this module tries each annotation on a value of the type (a `PlatformInfo` the host makes, `Natives.platform`,
 //!    an empty struct, a dict of one key), which admits what the comparison admits for the types the annotations can name. A builtin
@@ -113,7 +113,7 @@ fn validate(ev: *Eval, host: *package.Host, impl: Value, with_attrs: bool, split
     @memset(bound, false);
     for (given[0 .. @as(usize, 2) + @intFromBool(with_attrs)]) |g| {
         const i = for (code.named, 0..) |p, i| {
-            if (i >= code.positional_only and !isStar(code, i) and std.mem.eql(u8, p.name.text, g.name)) break i;
+            if (!isStar(code, i) and std.mem.eql(u8, p.name.text, g.name)) break i;
         } else (code.kwargs orelse return ev.fail(context ++ ": the function takes no parameter `{}`", &.{.{ .s = g.name }}));
         bound[i] = true;
         const ty = f.param_types[i] orelse continue;

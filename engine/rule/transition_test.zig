@@ -36,7 +36,7 @@ test "transition: a global names it, the first one it is assigned to; its type i
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const fs = [_][2][]const u8{
-        .{ "rules/r.bzl", impl ++
+        .{ "rules/r.bzl", "def _i(platform, refs, attrs):\n    return {\"x\": platform}\n" ++
             \\t = transition(impl = _i, refs = {"os": "//c:os", "cpu": "other//c:cpu"}, attrs = ("a", "b"), split = True)
             \\u = t
             \\def _check():
@@ -105,7 +105,8 @@ test "transition: impl takes platform, refs and attrs by name, and needs no othe
     try refused("def _i(platform):\n    pass\nt = transition(impl = _i, refs = {})\n", "`impl` function signature is incorrect: the function takes no parameter `refs`");
     try refused(impl ++ "t = transition(impl = _i, refs = {}, attrs = [])\n", "`impl` function signature is incorrect: the function takes no parameter `attrs`");
     try refused("def _i(platform, refs, attrs):\n    pass\nt = transition(impl = _i, refs = {})\n", "`impl` function signature is incorrect: the parameter `attrs` is given no argument");
-    try refused("def _i(platform, /, refs):\n    pass\nt = transition(impl = _i, refs = {})\n", "`impl` function signature is incorrect: the function takes no parameter `platform`");
+    // A positional-only `platform` never reaches the check: the dialect refuses `/` first, as Buck2's does.
+    try refused("def _i(platform, /, refs):\n    pass\nt = transition(impl = _i, refs = {})\n", "/ positional-only-arguments is not allowed in this dialect");
     // Named only, a default for another, **kwargs taking any name, *args taking none: each is accepted.
     try accepted("def _i(*, platform, refs, extra = 1):\n    pass\nt = transition(impl = _i, refs = {})\n");
     try accepted("def _i(platform, *args, **kwargs):\n    pass\nt = transition(impl = _i, refs = {}, attrs = [])\n");
