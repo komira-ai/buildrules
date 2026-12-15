@@ -53,6 +53,7 @@ zig_exe(
         visibility = ["//ci:"],
     )
     for group in [
+        "analysis",
         "cells",
         "configurations",
         "external_cells",

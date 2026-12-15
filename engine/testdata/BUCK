@@ -26,6 +26,7 @@ _DEPS = [
 
 # The groups of Buck2's tests/core the harness runs: the tables of each are in the directory of its name, its data in buck2/<group>/.
 _GROUPS = [
+    "analysis",
     "cells",
     "configurations",
     "external_cells",
