@@ -1,9 +1,12 @@
 //! A command line rendered (render.zig): each option's effect on the argument list, how scopes nest, the environment, and the sorted
 //! inputs, outputs and hidden inputs. Each Starlark test runs in the analysis of `//pkg:t` of artifact_test.zig's repository, as
-//! cmd_args_test.zig's do: `src` is `pkg/a.c`, `dep.f` is at `out/b/o/out.txt` and `dep.p` at `out/b/o/out.txt/x`.
+//! cmd_args_test.zig's do: `src` is `pkg/a.c`, `dep.f` is at `out/b/o/out.txt` and `dep.p` at `out/b/o/out.txt/x`; a test that reads no
+//! artifact runs in provider_test.zig's smaller repository instead (`expectShows`), whose analysis costs less each time it is repeated
+//! with an allocation refused.
 
 const std = @import("std");
 const at = @import("artifact_test.zig");
+const pt = @import("provider_test.zig");
 const render = @import("render.zig");
 const t = std.testing;
 
@@ -73,7 +76,7 @@ test "render: replace_regex applies before format within one cmd_args, after an 
 }
 
 test "render: a replace_regex whose class follows Unicode's tables is refused on an argument that is not ASCII" {
-    try fails("    get_args(cmd_args(\"\xc3\xa9\", replace_regex = (\"\\\\w\", \"x\")))\n", "replace_regex `\\w`: the regex uses a class or flag that follows Unicode's tables, and the argument `\xc3\xa9` is not ASCII");
+    try pt.expectShowsRefused("", "get_args(cmd_args(\"\xc3\xa9\", replace_regex = (\"\\\\w\", \"x\")))", "replace_regex `\\w`: the regex uses a class or flag that follows Unicode's tables, and the argument `\xc3\xa9` is not ASCII");
 }
 
 test "render: hidden inputs appear in inputs and hidden and not in argv; one also written is not hidden" {
@@ -86,7 +89,7 @@ test "render: hidden inputs appear in inputs and hidden and not in argv; one als
 }
 
 test "render: nested cmd_args flatten in order, each one's options applying to its own arguments only" {
-    try expect("",
+    try pt.expectShows("",
         \\get_args(cmd_args("a", cmd_args("b", cmd_args("c", format = "<{}>"), "d", format = "[{}]"), RunInfo(cmd_args("e", prepend = "-p")), ["f", ["g"]], "h"))
     ,
         \\["a", "[b]", "[<c>]", "[d]", "-p", "e", "f", "g", "h"]
@@ -109,7 +112,7 @@ test "render: delimiter joins a cmd_args' arguments into one, an empty one into 
 }
 
 test "render: prepend writes an argument before each one, or before each part joined by a delimiter, through the outer scopes only" {
-    try expect("",
+    try pt.expectShows("",
         \\[get_args(x) for x in [
         \\        cmd_args("a", "b", prepend = "-I"),
         \\        cmd_args("a", "b", prepend = "-I", delimiter = ","),
@@ -125,7 +128,7 @@ test "render: prepend writes an argument before each one, or before each part jo
 }
 
 test "render: quote styles: shell quotes an argument with a byte a shell reads, before the outer scopes, and nothing else" {
-    try expect("",
+    try pt.expectShows("",
         \\[get_args(cmd_args("$HELLO", "plain", "", quote = "shell")), get_args(cmd_args(cmd_args("a b", quote = "shell"), format = "{}!")), get_args(cmd_args("a b"))]
     ,
         \\[["\"\\$HELLO\"", "plain", "\"\""], ["\"a b\"!"], ["a b"]]

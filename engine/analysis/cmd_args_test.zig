@@ -2,7 +2,8 @@
 //! refused); and, in the analysis of `//pkg:t` of artifact_test.zig's repository, the inputs and outputs it gives and its arguments
 //! rendered (render.zig): there `src` is the source `pkg/a.c` and `dep` the `FileInfo` of `//pkg:b`: `dep.f` its bound output
 //! `o/out.txt`, `dep.p` that projected to `x`, `dep.o` its output artifact. The kit's resolver puts an output of `//pkg:b` at
-//! `out/b/<declared path>`.
+//! `out/b/<declared path>`. A test that reads no artifact runs in provider_test.zig's smaller repository (`expectShows`), whose
+//! analysis costs less each time it is repeated with an allocation refused.
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
@@ -159,14 +160,14 @@ test "cmd_args: nested cmd_args, RunInfo and lists at any depth flatten in order
 
 test "cmd_args: a value that is no argument is refused at any depth, and an environment value or an input that is not one argument" {
     const want = "Expected `" ++ typing.arg_or_list_text ++ "`, but got ";
-    try fails("    cmd_args([\"a\", [None]])\n", want ++ "`NoneType (repr: None)`");
-    try fails("    cmd_args(ctx.label.configured_target())\n", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (root//pkg:t ({L}),))`");
-    try fails("    cmd_args(hidden = [True])\n", want ++ "`bool (repr: True)`");
-    try fails("    cmd_args().add(\"a\", OutInfo(out = 1))\n", want ++ "`Provider (repr: OutInfo(out=1))`");
+    try expectShowsRefused("", "cmd_args([\"a\", [None]])", want ++ "`NoneType (repr: None)`");
+    try expectShowsRefused("", "cmd_args(ctx.label.configured_target())", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (root//pkg:t ({L}),))`");
+    try expectShowsRefused("", "cmd_args(hidden = [True])", want ++ "`bool (repr: True)`");
+    try expectShowsRefused("", "cmd_args().add(\"a\", OutInfo(out = 1))", want ++ "`Provider (repr: OutInfo(out=1))`");
     const one = "Expected `" ++ typing.arg_text ++ "`, but got ";
-    try fails("    render_args(\"a\", env = {\"X\": 1})\n", one ++ "`int (repr: 1)`");
-    try fails("    render_args(\"a\", env = {\"X\": [\"l\"]})\n", one ++ "`list (repr: [\"l\"])`");
-    try fails("    make_inputs([1])\n", one ++ "`int (repr: 1)`");
+    try expectShowsRefused("", "render_args(\"a\", env = {\"X\": 1})", one ++ "`int (repr: 1)`");
+    try expectShowsRefused("", "render_args(\"a\", env = {\"X\": [\"l\"]})", one ++ "`list (repr: [\"l\"])`");
+    try expectShowsRefused("", "make_inputs([1])", one ++ "`int (repr: 1)`");
 }
 
 test "cmd_args: replace_regex takes a pair or a list of pairs, written and encoded as given, and a pattern that does not parse is refused" {
@@ -176,7 +177,7 @@ test "cmd_args: replace_regex takes a pair or a list of pairs, written and encod
     , "[repr(x) for x in xs] + [json.decode(json.encode(xs[1]))[\"options\"][\"replacements\"]]",
         \\["cmd_args(replacements=[(\"x\", \"y\")])", "cmd_args(\"a\", replacements=[(\"a\", \"b\"), (\"c+\", \"d\")])", "cmd_args()", [["a", "b"], ["c+", "d"]]]
     );
-    try fails("    cmd_args(replace_regex = (\"(\", \"x\"))\n", "regex parse error in `(`: " ++ open_group);
+    try expectShowsRefused("", "cmd_args(replace_regex = (\"(\", \"x\"))", "regex parse error in `(`: " ++ open_group);
 }
 
 test "cmd_args: inputs and outputs are made with each allocation refused in turn" {
@@ -302,20 +303,23 @@ test "cmd_args: a cmd_args and its inputs are kept in a store, with every kind o
     );
 }
 
+/// A list and a `cmd_args`, each nested 1001 deep.
+const deep_defs =
+    \\def deep_list():
+    \\    l = []
+    \\    for _ in range(1001):
+    \\        l = [l]
+    \\    return l
+    \\def deep_args():
+    \\    c = cmd_args()
+    \\    for _ in range(1001):
+    \\        c = cmd_args(c)
+    \\    return c
+    \\
+;
+
 test "cmd_args: lists and cmd_args nested past the evaluator's limit are refused, not followed" {
-    try fails(
-        \\    l = []
-        \\    for _ in range(1001):
-        \\        l = [l]
-        \\    cmd_args(l)
-        \\
-    , "cmd_args: a list nested more than 1000 deep");
-    const deep =
-        \\    c = cmd_args()
-        \\    for _ in range(1001):
-        \\        c = cmd_args(c)
-        \\
-    ;
-    try fails(deep ++ "    c.inputs\n", "cmd_args: arguments nested more than 1000 deep");
-    try fails(deep ++ "    get_args(c)\n", "cmd_args: arguments nested more than 1000 deep");
+    try expectShowsRefused(deep_defs, "cmd_args(deep_list())", "cmd_args: a list nested more than 1000 deep");
+    try expectShowsRefused(deep_defs, "deep_args().inputs", "cmd_args: arguments nested more than 1000 deep");
+    try expectShowsRefused(deep_defs, "get_args(deep_args())", "cmd_args: arguments nested more than 1000 deep");
 }
