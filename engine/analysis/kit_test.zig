@@ -110,7 +110,7 @@ pub const Fixture = struct {
     /// the repository in memory.
     pub fn initOn(f: *Fixture, a: Allocator, files: []const [2][]const u8, repository: ?tree.Tree) !void {
         f.* = .{ .a = a, .repo = try Repo.init(a, files), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration), .exec = try a.create(config.Configuration) };
-        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = repository orelse f.repo.mem.tree(), .natives = try analysis.natives(a) });
+        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = repository orelse f.repo.mem.tree(), .natives = try natives(a) });
         errdefer f.graph.deinit();
         f.targets = config.configured.Targets.init(&f.graph);
         f.cfg.* = try config.platform.configurationOf(&f.graph, try f.repo.label(a, "//cfg:linux"));
@@ -203,6 +203,34 @@ pub const Fixture = struct {
         return std.mem.replaceOwned(u8, f.a, l, try f.exec.text(f.a), "{E}");
     }
 };
+
+/// The module's natives and `test_artifact(path)`, which makes the source artifact of the file `path` of the root package, as an
+/// `attrs.source` value of it gives (artifact.zig, `source`), without the file being read.
+pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
+    var n = try analysis.natives(a);
+    const globals = try a.alloc(eval.value.Named, n.globals.len + 1);
+    @memcpy(globals[0..n.globals.len], n.globals);
+    globals[n.globals.len] = .{ .name = "test_artifact", .value = .{ .builtin = &test_artifact } };
+    std.mem.sort(eval.value.Named, globals, {}, struct {
+        fn less(_: void, x: eval.value.Named, y: eval.value.Named) bool {
+            return std.mem.lessThan(u8, x.name, y.name);
+        }
+    }.less);
+    n.globals = globals;
+    return n;
+}
+
+const test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = makeArtifact };
+
+fn makeArtifact(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_artifact", 1, 1);
+    return sourceArtifact(ev.arena, args.positional[0].string);
+}
+
+/// The source artifact of the file `path` of the root package, written `<source artifact path>`.
+pub fn sourceArtifact(a: Allocator, path: []const u8) Allocator.Error!eval.value.Value {
+    return analysis.artifact.source(a, .{ .package = .{ .cell = "root", .path = "" }, .path = path });
+}
 
 /// Writes RULES.toml, the prelude, `cfg/RULES` and `files` below `root`: the repository of `Repo` as a checkout.
 pub fn writeRepo(root: std.fs.Dir, files: []const [2][]const u8) !void {

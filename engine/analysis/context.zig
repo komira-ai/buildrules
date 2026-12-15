@@ -1,6 +1,7 @@
 //! The analysis of one configured target: its rule's implementation called with `ctx` (Buck2's AnalysisContext,
 //! app/buck2_build_api/src/interpreter/rule_defs/context.rs at the commit analysis.zig names), and the collection of providers it
-//! returned (collection.zig), frozen, with its storable flag (storable.zig).
+//! returned (collection.zig), frozen, with its storable flag (storable.zig). Once frozen, the builtin providers it holds, at any depth,
+//! are checked again as Buck2 checks them when it freezes them (builtin.zig, `checkFrozen`).
 //!
 //! `ctx` (`AnalysisContext`, written `<ctx label="cell//pkg:name (cfg)" attrs=... actions=...>`) has:
 //!
@@ -20,8 +21,9 @@
 //! returned, every one of them must be bound (outputs.zig, `Outputs.finish`), and its artifacts are then those of a finished analysis.
 //!
 //! A dependency's configured label is the one engine/config gave its node (a toolchain's has its execution configuration), with the
-//! sub-target the attribute named. A dependency `DepProviders` has no providers for is refused with Buck2's words: ``required
-//! dependency `root//pkg:dep (cfg)` was not found``.
+//! sub-target the attribute named. Its providers are those `DepProviders` gives for the target (its label with no sub-target), or, for
+//! a sub-target `[a][b]`, the collection those select (collection.zig, `subTarget`), whose refusal names the missing name. A target
+//! `DepProviders` has no providers for is refused with Buck2's words: ``required dependency `root//pkg:dep (cfg)` was not found``.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -45,7 +47,7 @@ const Collection = collection.Collection;
 /// Where an analysis reads the providers of its dependencies: the job binds it to the store, a test to a table.
 pub const DepProviders = struct {
     ctx: *anyopaque,
-    /// The collection of the dependency `l` (with its sub-target, and its execution configuration when it is a toolchain), or null when
+    /// The collection of the target `l` (with no sub-target, and its execution configuration when it is a toolchain), or null when
     /// there is none.
     get: *const fn (ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const Collection,
 };
@@ -123,6 +125,7 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
     eval.value.freeze(returned);
     const c = try collection.fromImpl(ev, returned);
+    try @import("builtin.zig").checkFrozen(ev, c.toValue());
     // Buck2 checks the outputs once the providers are a collection (`finalize`, after `ProviderCollection::try_from_value`).
     try job.outputs.finish(ev);
     storable.mark(c, job.in.storable_kinds);
@@ -229,7 +232,8 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
 }
 
 /// The `Dependency` of the dependency `d` of `in.node`: its configured label is that of the dependency engine/config configured for it
-/// (the node of `in.node.deps` whose label, with `d`'s sub-target, has `d`'s text), its providers what `in.deps` gives for it.
+/// (the node of `in.node.deps` whose label, with `d`'s sub-target, has `d`'s text), its providers what `in.deps` gives for its target,
+/// or the collection `d`'s sub-target selects in those.
 fn dependency(ev: *Eval, in: Inputs, d: *const attrs.node_value.Dep) Error!Value {
     var bare = d.target.label;
     bare.sub = &.{};
@@ -238,8 +242,8 @@ fn dependency(ev: *Eval, in: Inputs, d: *const attrs.node_value.Dep) Error!Value
         const l: labels.ConfiguredLabel = .{ .label = d.target.label, .cfg = x.label.cfg, .exec = x.label.exec };
         const text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = x.label.cfg }).text(ev.arena);
         if (!std.mem.eql(u8, text, d.target.text)) continue;
-        const c = try in.deps.get(in.deps.ctx, l) orelse return ev.fail("required dependency `{}` was not found", &.{.{ .s = text }});
-        return collection.dependency(ev.arena, l, c);
+        const c = try in.deps.get(in.deps.ctx, x.label) orelse return ev.fail("required dependency `{}` was not found", &.{.{ .s = try x.label.text(ev.arena) }});
+        return collection.dependency(ev.arena, l, try collection.subTarget(ev, c, d.target.label.sub, text));
     }
     return ev.fail("required dependency `{}` was not found", &.{.{ .s = d.target.text }});
 }

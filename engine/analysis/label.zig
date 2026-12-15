@@ -7,6 +7,7 @@
 //! | `Label` (`ctx.label`, `dep.label`, an `attrs.label` value) | `cell//pkg:name[sub] (cfg)` | `name`, `package`, `cell`, `sub_target` (None, or the list of sub-target names), `path` | `raw_target()`, `configured_target()` |
 //! | `ConfiguredTargetLabel` | `cell//pkg:name (cfg)`, and ` (exec)` for a toolchain | `name`, `package`, `cell`, `path` | `raw_target()` |
 //! | `TargetLabel` | `cell//pkg:name` | `name`, `package`, `cell`, `path` | |
+//! | `ProvidersLabel` (`ConstraintValueInfo.label`) | `cell//pkg:name[sub]` | `name`, `package`, `cell`, `sub_target`, `path` | `raw_target()` |
 //! | `CellPath` (`path`) | `cell//pkg` | | |
 //!
 //! A `Label` does not print the execution configuration of a toolchain (Buck2's `ConfiguredProvidersLabel`); its
@@ -23,11 +24,11 @@ const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
 
 /// Which of the label types a value is.
-pub const Form = enum { providers, configured_target, target };
+pub const Form = enum { providers, configured_target, target, unconfigured };
 
 /// A label as a value: its form, the configured label it was made from (whole: `raw_target()` and `configured_target()` read it) and
-/// its text, which shows the sub-target in the `providers` form only, the configuration in every form but `target` and the execution
-/// configuration in the `configured_target` form only.
+/// its text, which shows the sub-target in the `providers` and `unconfigured` forms only, the configuration in the `providers` and
+/// `configured_target` forms only and the execution configuration in the `configured_target` form only.
 pub const Label = struct {
     form: Form,
     of: labels.ConfiguredLabel,
@@ -40,7 +41,7 @@ pub const Label = struct {
     /// The label `v` is, of any form, or null.
     pub fn fromValue(v: Value) ?*const Label {
         if (v != .host) return null;
-        for ([_]Form{ .providers, .configured_target, .target }) |f| {
+        for ([_]Form{ .providers, .configured_target, .target, .unconfigured }) |f| {
             if (v.host.kind == kindOf(f)) return @ptrCast(@alignCast(v.host.ptr));
         }
         return null;
@@ -50,9 +51,9 @@ pub const Label = struct {
 /// The label `of` as a value of the form `form`, made in `a`.
 pub fn make(a: Allocator, form: Form, of: labels.ConfiguredLabel) Allocator.Error!Value {
     var shown = of;
-    if (form != .providers) shown.label.sub = &.{};
+    if (form != .providers and form != .unconfigured) shown.label.sub = &.{};
     if (form != .configured_target) shown.exec = null;
-    const text = if (form == .target) try shown.label.text(a) else try shown.text(a);
+    const text = if (form == .target or form == .unconfigured) try shown.label.text(a) else try shown.text(a);
     const l = try a.create(Label);
     l.* = .{ .form = form, .of = of, .text = text };
     return l.toValue();
@@ -63,12 +64,14 @@ fn kindOf(form: Form) *const eval.value.HostKind {
         .providers => &providers_kind,
         .configured_target => &configured_target_kind,
         .target => &target_kind,
+        .unconfigured => &unconfigured_kind,
     };
 }
 
 const providers_kind: eval.value.HostKind = common("Label");
 const configured_target_kind: eval.value.HostKind = common("ConfiguredTargetLabel");
 const target_kind: eval.value.HostKind = common("TargetLabel");
+const unconfigured_kind: eval.value.HostKind = common("ProvidersLabel");
 
 fn common(comptime name: []const u8) eval.value.HostKind {
     return .{ .name = name, .repr = writeLabel, .attr = labelAttr, .attr_names = labelAttrNames, .key = labelKey, .json = labelJson };
@@ -105,10 +108,10 @@ fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
         return .{ .host = .{ .kind = &cell_path_kind, .ptr = c } };
     }
     if (l.form != .target and std.mem.eql(u8, name, "raw_target")) return try bound(ev, ptr, l, &b_raw_target);
-    if (l.form != .providers) return null;
-    if (std.mem.eql(u8, name, "configured_target")) return try bound(ev, ptr, l, &b_configured_target);
+    if (l.form == .providers and std.mem.eql(u8, name, "configured_target")) return try bound(ev, ptr, l, &b_configured_target);
     if (!std.mem.eql(u8, name, "sub_target")) return null;
-    // A sub-target is read from a `Label` only.
+    // A sub-target is read from a `Label` or a `ProvidersLabel` only.
+    if (l.form != .providers and l.form != .unconfigured) return null;
     if (t.sub.len == 0) return .none;
     const list = try eval.ops.newList(ev, t.sub.len);
     for (t.sub) |s| list.items.appendAssumeCapacity(.{ .string = s });
@@ -126,6 +129,7 @@ fn labelAttrNames(_: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
         .providers => &.{ "cell", "configured_target", "name", "package", "path", "raw_target", "sub_target" },
         .configured_target => &.{ "cell", "name", "package", "path", "raw_target" },
         .target => &.{ "cell", "name", "package", "path" },
+        .unconfigured => &.{ "cell", "name", "package", "path", "raw_target", "sub_target" },
     };
 }
 
