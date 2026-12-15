@@ -1,7 +1,8 @@
 //! What the tests of the module share: a repository in memory (RULES.toml, a prelude of the configuration rules, the platforms of
 //! `cfg/RULES` and the files a test gives) whose packages are evaluated with the module's natives (`Fixture`), each target analysed
-//! after its dependencies, their providers kept in a table (`DepProviders`); what one analysis gives as text (`outcome`); and each run
-//! again with allocations refused, one call stack at a time (`sweep`).
+//! after its dependencies, their providers kept in a table (`DepProviders`); what one analysis gives as text (`outcome`); a `ctx.actions`
+//! whose `run` reads and binds artifacts as the module of actions will (`Acting`); and each run again with allocations refused, one
+//! call stack at a time (`sweep`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -96,12 +97,20 @@ pub const Fixture = struct {
     /// Each label the table was asked for, in order (kept in `a`, so a lookup can run out of memory as the store's can).
     asked: std.ArrayList(labels.ConfiguredLabel) = .empty,
     failure: analysis.Failure = .{},
+    /// Each analysis's `ctx.actions` is an `Acting`, which binds outputs; else the analysis's own.
+    acting: bool = false,
 
     const Done = struct { node: *const config.configured.Node, collection: *const analysis.Collection };
 
     pub fn init(f: *Fixture, a: Allocator, files: []const [2][]const u8) !void {
+        return f.initOn(a, files, null);
+    }
+
+    /// `init`, the packages read from `repository` when it is given (a checkout holding the files `writeRepo` writes) instead of from
+    /// the repository in memory.
+    pub fn initOn(f: *Fixture, a: Allocator, files: []const [2][]const u8, repository: ?tree.Tree) !void {
         f.* = .{ .a = a, .repo = try Repo.init(a, files), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration), .exec = try a.create(config.Configuration) };
-        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = f.repo.mem.tree(), .natives = try natives(a) });
+        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = repository orelse f.repo.mem.tree(), .natives = try natives(a) });
         errdefer f.graph.deinit();
         f.targets = config.configured.Targets.init(&f.graph);
         f.cfg.* = try config.platform.configurationOf(&f.graph, try f.repo.label(a, "//cfg:linux"));
@@ -136,7 +145,14 @@ pub const Fixture = struct {
             for (n.deps) |d| _ = try f.analyseNode(d, true);
         }
         f.runs += 1;
-        const c = try analysis.run(f.a, .{ .node = n, .deps = f.depProviders(), .storable_kinds = &.{&artifact_kind} }, &f.failure);
+        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders() };
+        if (f.acting) {
+            const o = try f.a.create(analysis.Outputs);
+            o.* = try analysis.Outputs.init(f.a, n.label);
+            in.outputs = o;
+            in.actions = try Acting.make(f.a, o);
+        }
+        const c = try analysis.run(f.a, in, &f.failure);
         try f.done.append(f.a, .{ .node = n, .collection = c });
         return c;
     }
@@ -188,8 +204,8 @@ pub const Fixture = struct {
     }
 };
 
-/// The module's natives and `test_artifact(path)`, which makes a value of type `Artifact` written `<source path>` (the artifacts are
-/// made by the modules after this one; the module knows one by its type).
+/// The module's natives and `test_artifact(path)`, which makes the source artifact of the file `path` of the root package, as an
+/// `attrs.source` value of it gives (artifact.zig, `source`), without the file being read.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const globals = try a.alloc(eval.value.Named, n.globals.len + 1);
@@ -206,23 +222,87 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
 
 const test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = makeArtifact };
 
-/// The kind of what `test_artifact` makes: its path, written `<source path>`.
-pub const artifact_kind: eval.value.HostKind = .{ .name = "Artifact", .repr = writeArtifact };
-
-/// What `test_artifact` makes.
-pub const Artifact = struct { path: []const u8 };
-
 fn makeArtifact(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "test_artifact", 1, 1);
-    const path = try ev.arena.create(Artifact);
-    path.* = .{ .path = args.positional[0].string };
-    return .{ .host = .{ .kind = &artifact_kind, .ptr = path } };
+    return sourceArtifact(ev.arena, args.positional[0].string);
 }
 
-fn writeArtifact(ptr: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
-    const artifact: *const Artifact = @ptrCast(@alignCast(ptr));
-    try w.print("<source {s}>", .{artifact.path});
+/// The source artifact of the file `path` of the root package, written `<source artifact path>`.
+pub fn sourceArtifact(a: Allocator, path: []const u8) Allocator.Error!eval.value.Value {
+    return analysis.artifact.source(a, .{ .package = .{ .cell = "root", .path = "" }, .path = path });
 }
+
+/// Writes RULES.toml, the prelude, `cfg/RULES` and `files` below `root`: the repository of `Repo` as a checkout.
+pub fn writeRepo(root: std.fs.Dir, files: []const [2][]const u8) !void {
+    const base = [_][2][]const u8{ .{ "RULES.toml", rules_src }, .{ "prelude/prelude.bzl", prelude_bzl }, .{ "cfg/RULES", cfg_build } };
+    for ([_][]const [2][]const u8{ &base, files }) |list| {
+        for (list) |f| {
+            if (std.fs.path.dirname(f[0])) |d| try root.makePath(d);
+            try root.writeFile(.{ .sub_path = f[0], .data = f[1] });
+        }
+    }
+}
+
+/// A `ctx.actions` that binds outputs, standing for the module of actions: `declare_output` as an analysis has it (outputs.zig), and
+/// `run(inputs = [...], outputs = [...])`, one action, which reads each input (artifact.zig, `input`) and binds each output to its
+/// number, counted from 0 in the analysis (`bindOutput`). Anything else in either list is refused as no artifact.
+pub const Acting = struct {
+    outputs: *analysis.Outputs,
+    actions: u32 = 0,
+
+    const kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = write, .attr = attr, .attr_names = attrNames };
+    const b_declare_output: eval.value.Builtin = .{ .name = "declare_output", .call = declareOutput };
+    const b_run: eval.value.Builtin = .{ .name = "run", .call = run };
+
+    pub fn make(a: Allocator, o: *analysis.Outputs) Allocator.Error!eval.value.Value {
+        const x = try a.create(Acting);
+        x.* = .{ .outputs = o };
+        return .{ .host = .{ .kind = &kind, .ptr = x } };
+    }
+
+    fn of(v: eval.value.Value) *Acting {
+        return @ptrCast(@alignCast(@constCast(v.host.ptr)));
+    }
+
+    fn write(_: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
+        return w.writeAll("<ctx.actions>");
+    }
+
+    fn attr(ev: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.interp.Error!?eval.value.Value {
+        const method = if (std.mem.eql(u8, name, "run")) &b_run else if (std.mem.eql(u8, name, "declare_output")) &b_declare_output else return null;
+        const b = try ev.arena.create(eval.value.Bound);
+        b.* = .{ .receiver = .{ .host = .{ .kind = &kind, .ptr = ptr } }, .method = method };
+        return .{ .bound = b };
+    }
+
+    fn attrNames(_: *eval.interp.Eval, _: *const anyopaque) eval.interp.Error![]const []const u8 {
+        return &.{ "declare_output", "run" };
+    }
+
+    fn declareOutput(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+        return analysis.outputs.declareOutput(ev, of(self.?).outputs, args);
+    }
+
+    fn run(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+        const x = of(self.?);
+        const params = [_]eval.args.Param{ .{ .name = "inputs", .named_only = true }, .{ .name = "outputs", .named_only = true } };
+        var given: [2]?eval.value.Value = undefined;
+        try eval.args.bind(ev, "run", args, &params, &given);
+        const number = x.actions;
+        x.actions += 1;
+        if (given[0]) |l| {
+            for (l.list.items.items) |v| {
+                _ = try analysis.artifact.input(ev, v) orelse return eval.args.wrongType(ev, "run", "inputs", v, "Artifact");
+            }
+        }
+        if (given[1]) |l| {
+            for (l.list.items.items) |v| {
+                _ = try analysis.artifact.bindOutput(ev, v, number) orelse return eval.args.wrongType(ev, "run", "outputs", v, "OutputArtifact");
+            }
+        }
+        return .none;
+    }
+};
 
 /// Expects `v` written to a writer of every length short of its text to fail with `error.WriteFailed`, and to a writer of its
 /// text's length to give the text: each write of each writer in it fails once.
@@ -251,12 +331,14 @@ pub fn repr(a: Allocator, v: eval.value.Value) ![]const u8 {
 
 /// What analysing `target` over `files` gives, as text: `storable <true|false>: <repr of the collection>`, or `error: <message>` (the
 /// analysis's, or the graph's refusal), with the configurations written `{L}` and `{E}` (`plain`). Everything is allocated from `a`.
-pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8) ![]const u8 {
+/// With `acting`, each analysis's `ctx.actions` is an `Acting`.
+pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8, acting: bool) ![]const u8 {
     var f: Fixture = undefined;
     // A refusal of the graph as it reads the platform is a package evaluation that ran out of memory (only a run with allocations
     // refused gets one).
     f.init(a, files) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
     defer f.deinit();
+    f.acting = acting;
     const c = f.analyse(target) catch |e| switch (e) {
         error.AnalysisFailed => return f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})),
         error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{f.graph.message}),
@@ -268,24 +350,35 @@ pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8) !
 /// Expects `outcome` over `files` for `target` to be `want`; and, with allocations refused (`sweepRuns`), to fail with
 /// `error.OutOfMemory` or to give an error (a package whose evaluation ran out of memory is refused) or `want`.
 pub fn expectOutcome(files: []const [2][]const u8, target: []const u8, want: []const u8) !void {
+    return expectOutcomeOf(files, target, want, false);
+}
+
+/// `expectOutcome`, each analysis's `ctx.actions` an `Acting` when `acting`.
+pub fn expectOutcomeOf(files: []const [2][]const u8, target: []const u8, want: []const u8, acting: bool) !void {
     const Run = struct {
         files: []const [2][]const u8,
         target: []const u8,
         want: []const u8,
+        acting: bool,
         fn run(r: @This(), a: Allocator, refused: bool) !void {
-            const got = try outcome(a, r.files, r.target);
+            const got = try outcome(a, r.files, r.target, r.acting);
             if (!refused) return t.expectEqualStrings(r.want, got);
             if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "error: "));
         }
     };
-    try sweepRuns(Run{ .files = files, .target = target, .want = want }, Run.run);
+    try sweepRuns(Run{ .files = files, .target = target, .want = want, .acting = acting }, Run.run);
 }
 
 /// Expects the analysis of `target` to fail with exactly `message` (`expectOutcome`).
 pub fn expectRefused(files: []const [2][]const u8, target: []const u8, message: []const u8) !void {
+    return expectRefusedOf(files, target, message, false);
+}
+
+/// `expectRefused`, each analysis's `ctx.actions` an `Acting` when `acting`.
+pub fn expectRefusedOf(files: []const [2][]const u8, target: []const u8, message: []const u8, acting: bool) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    try expectOutcome(files, target, try std.mem.concat(arena.allocator(), u8, &.{ "error: ", message }));
+    try expectOutcomeOf(files, target, try std.mem.concat(arena.allocator(), u8, &.{ "error: ", message }), acting);
 }
 
 /// Runs `f(ctx, a)` with `a` an allocator over an arena of the testing allocator: once refusing nothing, then once for each allocation

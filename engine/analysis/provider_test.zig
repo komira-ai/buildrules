@@ -235,6 +235,6 @@ test "provider: a named provider type is a provider attrs.dep can require; an un
     );
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const got = try kit.outcome(arena.allocator(), &unnamed, "//pkg:t");
+    const got = try kit.outcome(arena.allocator(), &unnamed, "//pkg:t", false);
     try t.expect(std.mem.indexOf(u8, got, "Type of parameter `providers` doesn't match") != null);
 }

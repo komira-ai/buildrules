@@ -12,8 +12,8 @@ const expectShowsRefused = pt.expectShowsRefused;
 const di = pt.default_info;
 
 test "DefaultInfo outputs are artifacts only: a string in default_outputs or default_output is refused, an artifact kept" {
-    try expectShows("", "DefaultInfo(default_output = test_artifact(\"a\"))", "DefaultInfo(sub_targets={}, default_outputs=[<source a>], other_outputs=[])");
-    try expectShows("", "DefaultInfo(default_outputs = [test_artifact(\"a\")], other_outputs = [\"s\", test_artifact(\"b\")])", "DefaultInfo(sub_targets={}, default_outputs=[<source a>], other_outputs=[\"s\", <source b>])");
+    try expectShows("", "DefaultInfo(default_output = test_artifact(\"a\"))", "DefaultInfo(sub_targets={}, default_outputs=[<source artifact a>], other_outputs=[])");
+    try expectShows("", "DefaultInfo(default_outputs = [test_artifact(\"a\")], other_outputs = [\"s\", test_artifact(\"b\")])", "DefaultInfo(sub_targets={}, default_outputs=[<source artifact a>], other_outputs=[\"s\", <source artifact b>])");
     try expectShows("", "DefaultInfo(None, None, [], {})", di);
     try expectShowsRefused("", "DefaultInfo(default_outputs = [\"x\"])", "Type of parameter `default_outputs` doesn't match, expected `None | list[Artifact]`, actual `list (repr: [\"x\"])`");
     try expectShowsRefused("", "DefaultInfo(default_output = \"x\")", "Type of parameter `default_output` doesn't match, expected `Artifact | None`, actual `string (repr: \"x\")`");
@@ -22,7 +22,7 @@ test "DefaultInfo outputs are artifacts only: a string in default_outputs or def
 }
 
 test "DefaultInfo sub_targets: each value a list of providers made a collection, an empty DefaultInfo added last when it has none" {
-    try expectShows("", "DefaultInfo(sub_targets = {\"a\": [OutInfo(out = 1)], \"b\": [DefaultInfo(default_output = test_artifact(\"x\")), OutInfo(out = 2)]})", "DefaultInfo(sub_targets={\"a\": Providers([OutInfo(out=1), " ++ di ++ "]), \"b\": Providers([DefaultInfo(sub_targets={}, default_outputs=[<source x>], other_outputs=[]), OutInfo(out=2)])}, default_outputs=[], other_outputs=[])");
+    try expectShows("", "DefaultInfo(sub_targets = {\"a\": [OutInfo(out = 1)], \"b\": [DefaultInfo(default_output = test_artifact(\"x\")), OutInfo(out = 2)]})", "DefaultInfo(sub_targets={\"a\": Providers([OutInfo(out=1), " ++ di ++ "]), \"b\": Providers([DefaultInfo(sub_targets={}, default_outputs=[<source artifact x>], other_outputs=[]), OutInfo(out=2)])}, default_outputs=[], other_outputs=[])");
     try expectShows("", "type(DefaultInfo(sub_targets = {\"a\": []}).sub_targets[\"a\"])", "\"ProviderCollection\"");
     try expectShowsRefused("", "DefaultInfo(sub_targets = {\"a\": 1})", "expected a list of Provider objects, got 1");
     try expectShowsRefused("", "DefaultInfo(sub_targets = {\"a\": [1]})", "expected a Provider object, got 1");
@@ -35,7 +35,7 @@ test "DefaultInfo sub_targets: each value a list of providers made a collection,
 test "RunInfo args accept cmd_args, strings, artifacts and lists of them, held in one new cmd_args" {
     try expectShows("", "RunInfo()", "RunInfo(args=cmd_args())");
     try expectShows("", "RunInfo(args = cmd_args(\"a\"))", "RunInfo(args=cmd_args(cmd_args(\"a\")))");
-    try expectShows("", "RunInfo([\"a\", [\"b\", test_artifact(\"x\")], cmd_args(\"c\")])", "RunInfo(args=cmd_args(\"a\", \"b\", <source x>, cmd_args(\"c\")))");
+    try expectShows("", "RunInfo([\"a\", [\"b\", test_artifact(\"x\")], cmd_args(\"c\")])", "RunInfo(args=cmd_args(\"a\", \"b\", <source artifact x>, cmd_args(\"c\")))");
     try expectShows("", "RunInfo(args = RunInfo(args = \"a\"))", "RunInfo(args=cmd_args(RunInfo(args=cmd_args(\"a\"))))");
     try expectShows("", "RunInfo(args = ctx.label)", "RunInfo(args=cmd_args(root//pkg:t ({L})))");
     try expectShowsRefused("", "RunInfo(args = 1)", "Type of parameter `args` doesn't match, expected `" ++ typing.arg_or_list_text ++ "`, actual `int (repr: 1)`");
@@ -44,7 +44,7 @@ test "RunInfo args accept cmd_args, strings, artifacts and lists of them, held i
 
 test "TemplatePlaceholderInfo keeps its dicts as given; a value that is no command-line argument is refused" {
     try expectShows("", "TemplatePlaceholderInfo()", "TemplatePlaceholderInfo(unkeyed_variables={}, keyed_variables={})");
-    try expectShows("", "TemplatePlaceholderInfo({\"a\": \"x\"}, keyed_variables = {\"k\": {\"b\": test_artifact(\"y\")}, \"c\": \"z\"})", "TemplatePlaceholderInfo(unkeyed_variables={\"a\": \"x\"}, keyed_variables={\"k\": {\"b\": <source y>}, \"c\": \"z\"})");
+    try expectShows("", "TemplatePlaceholderInfo({\"a\": \"x\"}, keyed_variables = {\"k\": {\"b\": test_artifact(\"y\")}, \"c\": \"z\"})", "TemplatePlaceholderInfo(unkeyed_variables={\"a\": \"x\"}, keyed_variables={\"k\": {\"b\": <source artifact y>}, \"c\": \"z\"})");
     try expectShowsRefused("", "TemplatePlaceholderInfo(unkeyed_variables = {\"a\": 1})", "Type of parameter `unkeyed_variables` doesn't match, expected `dict[str, " ++ typing.arg_text ++ "]`, actual `dict (repr: {\"a\": 1})`");
     try expectShowsRefused("", "TemplatePlaceholderInfo(keyed_variables = {\"k\": 1})", "Type of parameter `keyed_variables` doesn't match, expected `dict[str, " ++ typing.template_value.custom.name ++ "]`, actual `dict (repr: {\"k\": 1})`");
     try expectShowsRefused("", "TemplatePlaceholderInfo(keyed_variables = {\"k\": {\"b\": 1}})", "Type of parameter `keyed_variables` doesn't match, expected `dict[str, " ++ typing.template_value.custom.name ++ "]`, actual `dict (repr: {\"k\": {\"b\": 1}})`");
@@ -108,8 +108,8 @@ test "WorkerInfo: exe made a cmd_args, checked once frozen; WorkerRunInfo holds 
 
 test "ValidationInfo: one or more specs of distinct names, when made and when frozen; ValidationSpec checks its name and result" {
     const spec = "ValidationSpec(name = \"a\", validation_result = test_artifact(\"r\"))";
-    try expectShows("", "ValidationInfo(validations = [" ++ spec ++ ", ValidationSpec(name = \"b\", validation_result = test_artifact(\"s\"), optional = True)])", "ValidationInfo(validations=[ValidationSpec(name=\"a\", validation_result=<source r>), ValidationSpec(name=\"b\", validation_result=<source s>)])");
-    try expectShows("", "[(s.name, s.optional, s.validation_result, type(s), dir(s), getattr(s, \"nope\", 0)) for s in [" ++ spec ++ "]]", "[(\"a\", False, <source r>, \"ValidationSpec\", [\"name\", \"optional\", \"validation_result\"], 0)]");
+    try expectShows("", "ValidationInfo(validations = [" ++ spec ++ ", ValidationSpec(name = \"b\", validation_result = test_artifact(\"s\"), optional = True)])", "ValidationInfo(validations=[ValidationSpec(name=\"a\", validation_result=<source artifact r>), ValidationSpec(name=\"b\", validation_result=<source artifact s>)])");
+    try expectShows("", "[(s.name, s.optional, s.validation_result, type(s), dir(s), getattr(s, \"nope\", 0)) for s in [" ++ spec ++ "]]", "[(\"a\", False, <source artifact r>, \"ValidationSpec\", [\"name\", \"optional\", \"validation_result\"], 0)]");
     try expectShowsRefused("", "ValidationInfo(validations = [" ++ spec ++ ", " ++ spec ++ "])", "Multiple specs with same name `a` which is not allowed.");
     try expectShowsRefused("", "ValidationInfo(validations = [])", "`ValidationInfo` should contain at least one validation.");
     try expectShowsRefused("", "ValidationInfo(validations = [1])", "Type of parameter `validations` doesn't match, expected `list[ValidationSpec]`, actual `list (repr: [1])`");
@@ -123,7 +123,7 @@ test "ValidationInfo: one or more specs of distinct names, when made and when fr
 }
 
 test "InstallInfo: an installer label and a dict of artifacts" {
-    try expectShows("", "InstallInfo(ctx.label, {\"f\": test_artifact(\"x\")})", "InstallInfo(installer=root//pkg:t ({L}), files={\"f\": <source x>})");
+    try expectShows("", "InstallInfo(ctx.label, {\"f\": test_artifact(\"x\")})", "InstallInfo(installer=root//pkg:t ({L}), files={\"f\": <source artifact x>})");
     try expectShowsRefused("", "InstallInfo(installer = ctx.label, files = {\"f\": \"x\"})", "Type of parameter `files` doesn't match, expected `dict[str, Artifact]`, actual `dict (repr: {\"f\": \"x\"})`");
     try expectShowsRefused("", "InstallInfo(installer = \"x\", files = {})", "Type of parameter `installer` doesn't match, expected `Label`, actual `string (repr: \"x\")`");
 }
