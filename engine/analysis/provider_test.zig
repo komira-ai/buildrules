@@ -6,7 +6,7 @@ const kit = @import("kit_test.zig");
 const t = std.testing;
 
 /// The repr of the `DefaultInfo()` each rule returns.
-pub const default_info = "DefaultInfo(default_output=None, default_outputs=None, other_outputs=None, sub_targets=None)";
+pub const default_info = "DefaultInfo(sub_targets={}, default_outputs=[], other_outputs=[])";
 
 /// `pkg/defs.bzl` holding `defs`, `pkg/RULES` holding `build`.
 pub fn files(comptime defs: []const u8, comptime build: []const u8) [2][2][]const u8 {
@@ -32,13 +32,13 @@ pub fn shows(comptime defs: []const u8, comptime expr: []const u8) [2][2][]const
 }
 
 /// Expects `expr` (`shows`) to be `want` (as `OutInfo` writes it) and the collection storable.
-fn expectShows(comptime defs: []const u8, comptime expr: []const u8, comptime want: []const u8) !void {
+pub fn expectShows(comptime defs: []const u8, comptime expr: []const u8, comptime want: []const u8) !void {
     const fs = shows(defs, expr);
     try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])");
 }
 
 /// Expects the analysis of `//pkg:t` (`shows`) to fail with `message`.
-fn expectShowsRefused(comptime defs: []const u8, comptime expr: []const u8, message: []const u8) !void {
+pub fn expectShowsRefused(comptime defs: []const u8, comptime expr: []const u8, message: []const u8) !void {
     const fs = shows(defs, expr);
     try kit.expectRefused(&fs, "//pkg:t", message);
 }
@@ -75,7 +75,7 @@ test "provider: a provider type, an unnamed one, a provider_field and an instanc
     try expectShows(foo, "repr(FooInfo)", "\"provider[FooInfo](fields={\\\"a\\\": provider_field(int, default=3), \\\"b\\\": provider_field(str)})\"");
     try expectShows(foo, "repr(provider(fields = [\"x\"]))", "\"provider(fields={\\\"x\\\": provider_field(typing.Any, default=None)})\"");
     try expectShows(foo, "[repr(provider_field(int)), repr(provider_field(str, default = \"d\"))]", "[\"ProviderField(int, required)\", \"ProviderField(str, default = \\\"d\\\")\"]");
-    try expectShows(foo, "[type(FooInfo), type(FooInfo(b = \"\")), type(provider_field(int)), type(DefaultInfo), repr(DefaultInfo)]", "[\"ProviderCallable\", \"Provider\", \"ProviderField\", \"ProviderCallable\", \"DefaultInfo\"]");
+    try expectShows(foo, "[type(FooInfo), type(FooInfo(b = \"\")), type(provider_field(int)), type(DefaultInfo), repr(DefaultInfo)]", "[\"ProviderCallable\", \"Provider\", \"ProviderField\", \"default_info_callable\", \"DefaultInfo\"]");
     try expectShows(foo, "str(FooInfo(b = \"x\"))", "\"FooInfo(a=3, b=\\\"x\\\")\"");
 }
 
@@ -206,7 +206,7 @@ test "provider: an instance is written to JSON as an object of its fields, and i
     try expectShowsRefused(foo, "{FooInfo(b = \"x\"): 1}", "Value of type `Provider` is not hashable");
 }
 
-test "provider: engine/config's builtin providers are provider types, with their defaults" {
+test "provider: the builtin providers are provider types, with their defaults" {
     try expectShows("", "ConfigurationInfo(constraints = {}, values = {})", "ConfigurationInfo(constraints={}, values={}, root_values={})");
     try expectShows("", "DefaultInfo(sub_targets = {}) == DefaultInfo(sub_targets = {})", "True");
 }

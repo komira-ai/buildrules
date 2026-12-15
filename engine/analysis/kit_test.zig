@@ -101,7 +101,7 @@ pub const Fixture = struct {
 
     pub fn init(f: *Fixture, a: Allocator, files: []const [2][]const u8) !void {
         f.* = .{ .a = a, .repo = try Repo.init(a, files), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration), .exec = try a.create(config.Configuration) };
-        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = f.repo.mem.tree(), .natives = try analysis.natives(a) });
+        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.repo.rules, .resolver = f.repo.resolver, .repository = f.repo.mem.tree(), .natives = try natives(a) });
         errdefer f.graph.deinit();
         f.targets = config.configured.Targets.init(&f.graph);
         f.cfg.* = try config.platform.configurationOf(&f.graph, try f.repo.label(a, "//cfg:linux"));
@@ -136,7 +136,7 @@ pub const Fixture = struct {
             for (n.deps) |d| _ = try f.analyseNode(d, true);
         }
         f.runs += 1;
-        const c = try analysis.run(f.a, .{ .node = n, .deps = f.depProviders() }, &f.failure);
+        const c = try analysis.run(f.a, .{ .node = n, .deps = f.depProviders(), .storable_kinds = &.{&artifact_kind} }, &f.failure);
         try f.done.append(f.a, .{ .node = n, .collection = c });
         return c;
     }
@@ -187,6 +187,42 @@ pub const Fixture = struct {
         return std.mem.replaceOwned(u8, f.a, l, try f.exec.text(f.a), "{E}");
     }
 };
+
+/// The module's natives and `test_artifact(path)`, which makes a value of type `Artifact` written `<source path>` (the artifacts are
+/// made by the modules after this one; the module knows one by its type).
+pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
+    var n = try analysis.natives(a);
+    const globals = try a.alloc(eval.value.Named, n.globals.len + 1);
+    @memcpy(globals[0..n.globals.len], n.globals);
+    globals[n.globals.len] = .{ .name = "test_artifact", .value = .{ .builtin = &test_artifact } };
+    std.mem.sort(eval.value.Named, globals, {}, struct {
+        fn less(_: void, x: eval.value.Named, y: eval.value.Named) bool {
+            return std.mem.lessThan(u8, x.name, y.name);
+        }
+    }.less);
+    n.globals = globals;
+    return n;
+}
+
+const test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = makeArtifact };
+
+/// The kind of what `test_artifact` makes: its path, written `<source path>`.
+pub const artifact_kind: eval.value.HostKind = .{ .name = "Artifact", .repr = writeArtifact };
+
+/// What `test_artifact` makes.
+pub const Artifact = struct { path: []const u8 };
+
+fn makeArtifact(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_artifact", 1, 1);
+    const path = try ev.arena.create(Artifact);
+    path.* = .{ .path = args.positional[0].string };
+    return .{ .host = .{ .kind = &artifact_kind, .ptr = path } };
+}
+
+fn writeArtifact(ptr: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
+    const artifact: *const Artifact = @ptrCast(@alignCast(ptr));
+    try w.print("<source {s}>", .{artifact.path});
+}
 
 /// Expects `v` written to a writer of every length short of its text to fail with `error.WriteFailed`, and to a writer of its
 /// text's length to give the text: each write of each writer in it fails once.
