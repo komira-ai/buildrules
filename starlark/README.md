@@ -268,8 +268,8 @@ In a dialect whose types are enabled (`bzl`), annotations are checked when the p
 - an annotated assignment's annotation when the value is assigned.
 
 The types are `int`, `str`, `bool`, `float`, `None`, `list[T]`, `dict[K, V]`, `tuple` (also `tuple[A, B]` and `tuple[T, ...]`),
-`A | B` (so `T | None` is an optional), `typing.Any` and `typing.Callable`. A host type, such as a record or an enum, is a `Custom` type:
-a name and a test of a value. The failure names the value, its type, the annotation and the parameter, in starlark-rust's words:
+`struct`, `A | B` (so `T | None` is an optional), `typing.Any` and `typing.Callable`. A host type, such as a record, an enum or a
+value whose host kind names a type (`HostKind.as_type`), is a `Custom` type: a name and a test of a value. The failure names the value, its type, the annotation and the parameter, in starlark-rust's words:
 ``Value `1` of type `int` does not match the type annotation `str` for argument `x` ``.
 
 None of starlark-rust's static type checks is made:
@@ -355,7 +355,7 @@ table are in `tests/README.md`. One test program per scenario, each asserting ex
 | `//starlark/eval:float_unit` | floats written by `str`, `%e`, `%f` and `%g`, and read by `float(x)`, with each refused text |
 | `//starlark/eval:frozen_unit` | a loaded module's values refuse mutation; a list or dict refuses it while iterated |
 | `//starlark/eval:heap_unit` | the memory budget, the counting allocator, and the countdown that refuses one allocation |
-| `//starlark/eval:host_unit` | a value of a type the host defines: its type name and `repr` (what it holds nested a level deeper), true, equal only to itself, not hashable, no attribute or ordering, frozen and loaded as any other; its kind's `+` on either side of a `+` and on the right of a list's `+=`, and what freezing it freezes |
+| `//starlark/eval:host_unit` | a value of a type the host defines: its type name and `repr` (what it holds nested a level deeper), true, equal only to itself, not hashable, no attribute or ordering, frozen and loaded as any other; its kind's `+` on either side of a `+` and on the right of a list's `+=`, and what freezing it freezes; a kind's annotation type (`as_type`); a value the host makes after the evaluation (`Session.host`) passed to `Session.call` |
 | `//starlark/eval:host_hooks_unit` | the hooks a host kind may have: its attributes (`v.name`, `getattr`, `hasattr`, `dir`), its index, its `in`, its equality with other values, its key (hashable) and its JSON; a kind with none keeps the evaluator's refusals; `Session.call`, a function of a frozen module called by the host |
 | `//starlark/eval:int_unit` | the integer module: small and big arithmetic, division, bit operations, comparison, hashing, formatting |
 | `//starlark/eval:json_unit` | `json.encode`, `json.decode` and `json.encode_indent`: each kind of value, numbers past 2^53, insertion and sorted order, cycles, depth, and each error with its line and column |

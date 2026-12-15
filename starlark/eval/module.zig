@@ -168,6 +168,21 @@ pub const Session = struct {
         return s.enter(source) catch |e| return if (e == error.OutOfMemory) s.ev.oom() else e;
     }
 
+    /// The session's evaluation, readied for a host that makes values and calls functions once the session's evaluations have ended
+    /// (Buck2 calling a transition's `impl` with the values it makes): `m` is the module the host acts from (its dialect, and the place
+    /// of an error that has no other). The values made through it live in the session's own arena until `deinit`, counted against its
+    /// budget; an allocation the budget refused is `Eval.oom()`'s error.
+    pub fn host(s: *Session, m: *Module) Error!*interp.Eval {
+        const ev = &s.ev;
+        const own = s.own.allocator();
+        const top = own.create(interp.Frame) catch return ev.oom();
+        top.* = .{ .slots = &.{}, .parent = null, .persistent = true };
+        ev.arena = own;
+        ev.module = m;
+        ev.frame = top;
+        return ev;
+    }
+
     /// Calls `callee` (a value of the module `m`, evaluated and frozen, or of a module it loaded) with `args`, as the host calls a function
     /// a file defined after the file ran (Buck2 calls a rule's implementation so): the values the call makes are allocated from `arena`,
     /// counted against the session's budget. An allocation the budget refused is `error.MemoryLimit`.

@@ -294,6 +294,9 @@ pub const HostKind = struct {
     key: ?*const fn (ptr: *const anyopaque) []const u8 = null,
     /// The value `json.encode` writes in the place of this one; null: the value is not written (`serde::serialize` not supported).
     json: ?*const fn (ev: *Eval, ptr: *const anyopaque) Error!Value = null,
+    /// The type a value of the kind names in a type annotation (Buck2's providers: `platform: PlatformInfo`), or null when it names none
+    /// (types.zig, `fromValue`); null: no value of the kind names a type.
+    as_type: ?*const fn (ptr: *const anyopaque) ?*const types.Type = null,
 };
 
 /// A record type: the fields of its records, in the order `record(...)` named them, each with its type and its default.

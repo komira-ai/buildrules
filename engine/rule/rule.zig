@@ -1,6 +1,7 @@
 //! The `rule` module of the build engine (engine/README.md): rules and the target nodes of a package.
 //!
 //! - spec.zig: `rule()`, the rules it makes and the attributes every rule has, as Buck2 has them;
+//! - transition.zig: `transition()`, which makes the transition objects of engine/attrs, its arguments and `impl` checked as Buck2 checks them;
 //! - package.zig: `evalPackage`, one package evaluated over the repository's tree: its nodes, the files it loaded and its validity set,
 //!   with the natives a build file and a `.bzl` file see;
 //! - package_file.zig: the package files (`RULES.defaults`, `PACKAGE`) of a package's directory and the directories above it, evaluated
@@ -21,6 +22,7 @@ pub const json = @import("json.zig");
 pub const targets = @import("targets.zig");
 pub const package_file = @import("package_file.zig");
 pub const visibility = @import("visibility.zig");
+pub const transition = @import("transition.zig");
 
 pub const Rule = spec.Rule;
 pub const Node = package.Node;

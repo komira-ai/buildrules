@@ -52,30 +52,34 @@ test "rule: every parameter is named only, impl and attrs are required" {
     try refused("r = rule(impl = len)\n", load_r, "rule: missing argument for attrs");
 }
 
+/// A transition `tr` for a rule's `cfg`.
+const tr_bzl = "def _tr(platform, refs):\n    return platform\ntr = transition(impl = _tr, refs = {})\n";
+
 test "rule: Buck2's checks run in its order, a build file first" {
     // In a build file, even with an attribute named `name`.
     try refused("r = 1\n", "rule(impl = len, attrs = {\"name\": attrs.string()})\n", "`rule` can only be declared in bzl files");
-    try refused("r = rule(impl = len, attrs = {\"name\": attrs.string()}, cfg = \"//t:t\", supports_incoming_transition = True)\n", load_r, "`name` is not a valid attribute name");
-    try refused("r = rule(impl = len, attrs = {}, cfg = \"//t:t\", supports_incoming_transition = True, is_toolchain_rule = True, is_configuration_rule = True)\n", load_r, "Cannot specify `cfg` and `supports_incoming_transition` at the same time");
-    try refused("r = rule(impl = len, attrs = {}, cfg = \"//t:t\", is_toolchain_rule = True, is_configuration_rule = True)\n", load_r, "Rule defined with both `is_configuration_rule` and `is_toolchain_rule`, these options are mutually exclusive");
-    try refused("r = rule(impl = len, attrs = {}, cfg = \"//t:t\", is_configuration_rule = True)\n", load_r, "Configuration rules do not support incoming transitions");
-    try refused("r = rule(impl = len, attrs = {}, cfg = \"//t:t\", is_toolchain_rule = True)\n", load_r, "Toolchain rules do not support incoming transitions");
+    try refused(tr_bzl ++ "r = rule(impl = len, attrs = {\"name\": attrs.string()}, cfg = tr, supports_incoming_transition = True)\n", load_r, "`name` is not a valid attribute name");
+    try refused(tr_bzl ++ "r = rule(impl = len, attrs = {}, cfg = tr, supports_incoming_transition = True, is_toolchain_rule = True, is_configuration_rule = True)\n", load_r, "Cannot specify `cfg` and `supports_incoming_transition` at the same time");
+    try refused(tr_bzl ++ "r = rule(impl = len, attrs = {}, cfg = tr, is_toolchain_rule = True, is_configuration_rule = True)\n", load_r, "Rule defined with both `is_configuration_rule` and `is_toolchain_rule`, these options are mutually exclusive");
+    try refused(tr_bzl ++ "r = rule(impl = len, attrs = {}, cfg = tr, is_configuration_rule = True)\n", load_r, "Configuration rules do not support incoming transitions");
+    try refused(tr_bzl ++ "r = rule(impl = len, attrs = {}, cfg = tr, is_toolchain_rule = True)\n", load_r, "Toolchain rules do not support incoming transitions");
     // The attributes are sorted before the implicit ones are checked: `compatible_with` is named, not `visibility`.
     try refused("r = rule(impl = len, attrs = {\"visibility\": attrs.string(), \"compatible_with\": attrs.string()})\n", load_r, "User provided attribute `compatible_with` overrides internal attribute");
     try refused("r = rule(impl = len, attrs = {\"incoming_transition\": attrs.string()}, supports_incoming_transition = False)\n", load_r, "User provided attribute `incoming_transition` overrides internal attribute");
 }
 
-test "rule: the label of cfg is read as an absolute label of the rule's cell" {
-    try refusedWith("r = rule(impl = len, attrs = {}, cfg = \":t\")\n", load_r, ":t");
+test "rule: cfg is a transition object a global names; a label, or a transition no global names, is refused" {
+    try refused("r = rule(impl = len, attrs = {}, cfg = \"//tr:t\")\n", load_r, "cfg parameter is not a transition object: \"//tr:t\"");
+    try refused("def _tr(platform, refs):\n    return platform\nr = rule(impl = len, attrs = {}, cfg = transition(impl = _tr, refs = {}))\n", load_r, "Transition must be assigned to a variable, e.g. `android_cpus = transition(...)`");
 }
 
 test "rule: the kinds of rule and their flags are accepted alone, and impl may be any callable" {
-    const bzl =
+    const bzl = tr_bzl ++
         \\def _impl(ctx):
         \\    return []
         \\a = rule(impl = _impl, attrs = {}, is_configuration_rule = True, doc = "a configuration rule")
         \\b = rule(impl = len, attrs = {}, is_toolchain_rule = True, uses_plugins = ())
-        \\c = rule(impl = a, attrs = {}, cfg = "//tr:t", uses_plugins = [], is_configuration_rule = False, is_toolchain_rule = False)
+        \\c = rule(impl = a, attrs = {}, cfg = tr, uses_plugins = [], is_configuration_rule = False, is_toolchain_rule = False)
         \\d = rule(impl = _impl, attrs = {}, supports_incoming_transition = False)
         \\e = rule(impl = _impl, attrs = {}, supports_incoming_transition = True)
         \\
@@ -145,13 +149,16 @@ test "rule: the kinds of rule and their flags are accepted alone, and impl may b
     try refused(bzl, build ++ "d(name = \"x\", incoming_transition = \"//tr:x\")\n", "Found `incoming_transition` extra named parameter(s) for call to d");
 }
 
-test "rule: a rule keeps its kind, its cfg as a label of its cell, its doc, and whether it takes an incoming transition" {
+test "rule: a rule keeps its kind, its cfg transition, its doc, and whether it takes an incoming transition" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const fs = files(
         \\a = rule(impl = len, attrs = {}, is_configuration_rule = True, doc = "a configuration rule")
         \\b = rule(impl = len, attrs = {}, is_toolchain_rule = True)
-        \\c = rule(impl = len, attrs = {}, cfg = "//tr:t")
+        \\def _tr(platform, refs):
+        \\    return platform
+        \\to_t = transition(impl = _tr, refs = {})
+        \\c = rule(impl = len, attrs = {}, cfg = to_t)
         \\d = rule(impl = len, attrs = {}, supports_incoming_transition = True)
         \\
     ,
@@ -175,10 +182,9 @@ test "rule: a rule keeps its kind, its cfg as a label of its cell, its doc, and 
     try t.expectEqualStrings("", b.doc);
     const c = p.node("c").?.rule;
     try t.expectEqual(rule.spec.Kind.normal, c.kind);
-    // `//tr:t` in rules/r.bzl is read in the cell of the rule's file.
-    try t.expectEqualStrings("root", c.cfg.?.cell);
-    try t.expectEqualStrings("tr", c.cfg.?.package);
-    try t.expectEqualStrings("t", c.cfg.?.name);
+    // The transition is named by its global and its file.
+    try t.expectEqualStrings("root//rules/r.bzl", c.cfg.?.path);
+    try t.expectEqualStrings("to_t", c.cfg.?.name.?);
     try t.expect(!c.supports_incoming_transition);
     const d = p.node("d").?.rule;
     try t.expect(d.supports_incoming_transition);

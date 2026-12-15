@@ -15,6 +15,7 @@ const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const rule = @import("rule");
 const rules = @import("rules.zig");
+const transition = @import("transition.zig");
 
 pub const Error = error{ OutOfMemory, Refused };
 
@@ -43,6 +44,12 @@ pub const Graph = struct {
     computing: std.ArrayList(labels.Label) = .empty,
     /// Why the last `error.Refused` was given.
     message: []const u8 = "",
+    /// What each transition gave so far, by its key (transition.zig, `apply`).
+    transitions: std.StringHashMapUnmanaged(transition.Applied) = .empty,
+    /// The value of each label a transition was given so far, by its text (transition.zig, `labelValue`).
+    label_values: std.StringHashMapUnmanaged(@import("starlark_eval").value.Value) = .empty,
+    /// How many times a transition's `impl` was called.
+    impl_calls: usize = 0,
 
     pub const Known = struct { label: labels.Label, info: rules.Info };
 

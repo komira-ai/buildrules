@@ -13,6 +13,7 @@ engine_module(
         "deps.zig",
         "namespace.zig",
         "node_value.zig",
+        "transition.zig",
         "types.zig",
     ],
     test_srcs = [
@@ -23,6 +24,7 @@ engine_module(
         "deps_test.zig",
         "kit_test.zig",
         "node_value_test.zig",
+        "transition_test.zig",
     ],
     test_deps = [
         "//engine/rules_toml:rules_toml",

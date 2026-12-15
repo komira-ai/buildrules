@@ -89,6 +89,12 @@ test "providers: cmd_args is a name a rule's implementation may use, and a call 
     try t.expect(std.mem.indexOf(u8, called, "`cmd_args()` is called by a rule's analysis, which the engine does not run") != null);
 }
 
+test "providers: dir() of an instance names its fields" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings("\"True\"", try out(arena.allocator(), "str(sorted(dir(PlatformInfo(label = \"x\", configuration = ConfigurationInfo(constraints = {}, values = {})))) == [\"configuration\", \"label\"])"));
+}
+
 test "providers: a provider's repr is its name" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -124,4 +130,36 @@ test "providers: a provider's repr written to a stream with less room than its n
             try t.expectEqualStrings("PlatformInfo", w.buffered());
         }
     }
+}
+
+/// What `cquery //pkg:t -a out` gives with `pkg/defs.bzl` holding `defs` and `//pkg:t` a stub whose `out` is `OUT` of it.
+fn outOf(a: std.mem.Allocator, defs: []const u8) ![]const u8 {
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", "load(\":defs.bzl\", \"OUT\")\nstub(name = \"t\", out = OUT)\n" } };
+    const got = try kit.cquery(a, &files, kit.rules_src, &.{ "//pkg:t", "-a", "out" });
+    try kit.expectCquery(&files, &.{ "//pkg:t", "-a", "out" }, got);
+    return got;
+}
+
+test "providers: a provider is the type of its instances, which a frozen module holds; CommandExecutorConfig, which gives a struct, is no type" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ok =
+        \\def ok(x: PlatformInfo) -> PlatformInfo:
+        \\    return x
+        \\P = ok(PlatformInfo(label = "x", configuration = ConfigurationInfo(constraints = {}, values = {})))
+        \\
+    ;
+    // `P`, an instance, is a global of the frozen module `defs.bzl` that the package reads.
+    const held = try outOf(a, ok ++ "OUT = P.label + str(type(P))\n");
+    try t.expect(std.mem.indexOf(u8, held, "\"out\": \"xPlatformInfo\"") != null);
+    const wrong = try outOf(a, ok ++ "OUT = ok(ConfigurationInfo(constraints = {}, values = {})).label\n");
+    try t.expect(std.mem.startsWith(u8, wrong, "exit 1\n"));
+    try t.expect(std.mem.indexOf(u8, wrong, "PlatformInfo") != null);
+    // A value that is no host value at all is no instance either.
+    const int_given = try outOf(a, ok ++ "OUT = ok(1).label\n");
+    try t.expect(std.mem.startsWith(u8, int_given, "exit 1\n"));
+    try t.expect(std.mem.indexOf(u8, int_given, "PlatformInfo") != null);
+    const not_type = try outOf(a, "def f(x: CommandExecutorConfig):\n    return x\nOUT = \"\"\n");
+    try t.expect(std.mem.indexOf(u8, not_type, "Type `CommandExecutorConfig` is not a valid type annotation") != null);
 }

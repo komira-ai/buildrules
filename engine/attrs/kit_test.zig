@@ -15,6 +15,7 @@
 //! - `plugins(attr)`: the plugin kinds an `attrs.dep` attribute records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a list of
 //!   `(file, name)`;
 //! - `records()`: each call the package's tree recorded, `<op> <path>` and ` failed <class>` when it failed;
+//! - `TO`, `SPLIT` (a split transition) and `unassigned`, transition objects (transition.zig; `to_transition` and its kin);
 //! - `RunInfo`, `DefaultInfo` (built-in providers), `FooInfo` (a provider of `root//foo/defs.bzl`), and `LintPlugin` (a plugin kind of
 //!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`);
 //! - `fake`: a value the kit's own selector reads (`Ctx.selector`, and the environment's for a default), in place of engine/select's
@@ -168,6 +169,12 @@ const b_same: eval.value.Builtin = .{ .name = "same", .call = sameFn };
 const b_target: eval.value.Builtin = .{ .name = "target", .call = targetFn };
 const b_unimplemented: eval.value.Builtin = .{ .name = "unimplemented", .call = unimplementedFn };
 
+/// The transitions the kit predeclares: `TO` and `SPLIT` (split), named by globals of `root//tr.bzl`, and `unassigned`, which no global
+/// names. None is ever called: their `impl` is `None`, and their module and session are never read.
+pub const to_transition: attrs.transition.Transition = .{ .path = "root//tr.bzl", .name = "TO", .impl = .none, .refs = &.{}, .attrs = null, .split = false, .module = undefined, .session = undefined };
+pub const split_transition: attrs.transition.Transition = .{ .path = "root//tr.bzl", .name = "SPLIT", .impl = .none, .refs = &.{}, .attrs = null, .split = true, .module = undefined, .session = undefined };
+pub const unassigned_transition: attrs.transition.Transition = .{ .path = "root//tr.bzl", .impl = .none, .refs = &.{}, .attrs = null, .split = false, .module = undefined, .session = undefined };
+
 /// The names the kit predeclares besides the universe, sorted, for the fixture `f`: the builtins that read it are bound to it.
 fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
     const ns = try attrs.namespace.predeclared(a, &f.env);
@@ -179,13 +186,15 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "plugins", "records", "same", "target", "unimplemented" };
+    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "plugins", "records", "same", "target", "unassigned", "unimplemented" };
     const values = try a.dupe(Value, &[_]Value{
         .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &foo_info } },
         .{ .host = .{ .kind = &plugin_kind, .ptr = &lint_plugin } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &run_info } },
         .{ .host = .{ .kind = &plugin_kind, .ptr = &rust_proc_macro } },
+        split_transition.toValue(),
+        to_transition.toValue(),
         .{ .builtin = &b_assert_eq },
         ns.values[0],
         .{ .builtin = &b_bare },
@@ -197,6 +206,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         try bound(a, receiver, &b_records),
         try bound(a, receiver, &b_same),
         try bound(a, receiver, &b_target),
+        unassigned_transition.toValue(),
         try bound(a, receiver, &b_unimplemented),
     });
     return .{ .names = names, .values = values };

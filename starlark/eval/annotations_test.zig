@@ -100,7 +100,7 @@ test "*args and **kwargs: the annotation is the type of each extra argument" {
 test "an annotation that is not a type is refused when the def or the assignment runs, named as starlark-rust names it" {
     try kit.expectError("one = 1\ndef f(x: one):\n    pass", "Type `1` is not a valid type annotation");
     try kit.expectError("def f(x: len):\n    pass", "Type `<built-in function len>` is not a valid type annotation");
-    try kit.expectError("def f(x: struct):\n    pass", "Type `<built-in function struct>` is not a valid type annotation");
+    try kit.expectError("def f(x: dir):\n    pass", "Type `<built-in function dir>` is not a valid type annotation");
     try kit.expectError("def f(x: ...):\n    pass", "Type `...` is not a valid type annotation");
     try kit.expectError("name = 'int'\nx: name = 1", "String literals are not allowed in type expressions: `int`");
     try kit.expectError("short = [int]\ndef f(x: short):\n    pass", "`[X]` cannot be used as type, perhaps you meant `list[X]`");
@@ -164,5 +164,21 @@ test "type values print as their annotation" {
         \\assert_eq(typing.Any == typing.Callable, False)
         \\assert_eq({typing.Any: 1}[typing.Any], 1)
         \\assert_eq(bool(typing.Any), True)
+    );
+}
+
+test "struct is a type, as upstream declares it: a struct matches it, a namespace and another value do not" {
+    try kit.expectRuns(
+        \\def f(x: struct) -> struct:
+        \\    return x
+        \\s = struct(a = 1)
+        \\assert_eq(f(s), s)
+        \\assert_fails(lambda: f(1), "Value `1` of type `int` does not match the type annotation `struct` for argument `x`")
+        \\assert_eq(isinstance(typing, struct), False)
+        \\def g(x: struct | None = None):
+        \\    return x
+        \\assert_eq(g(), None)
+        \\assert_eq(isinstance(s, struct), True)
+        \\assert_eq(isinstance(1, struct), False)
     );
 }

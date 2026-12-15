@@ -1,7 +1,8 @@
 //! A value of a type the host defines (value.zig, `Host`): its type name and `repr` are its kind's, it is true, equal only to itself, not
 //! hashable (starlark-rust's `Value of type ... is not hashable`), has no attribute and no ordering, and a module holding it freezes and
 //! is loaded as any other. A kind with `add` takes part in `+` (the left value's kind first, then the right one's) and in a list's `+=`
-//! (the right value's kind first, the list left as it is); a kind with `freeze` freezes what its values hold.
+//! (the right value's kind first, the list left as it is); a kind with `freeze` freezes what its values hold. A kind with `as_type` names
+//! a type in an annotation. A host makes values after the evaluation ended (module.zig, `Session.host`) and passes them to `Session.call`.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -329,4 +330,94 @@ test "freezing a host value freezes what it holds, so a module that loads it can
         \\assert_eq(unbox(held), [1])
         \\assert_eq(plain, a)
     , .{ .extra = boxes, .modules = &.{.{ "lib.star", "held = box([1])\nplain = a" }} });
+}
+
+/// A key: a host value that names a type in an annotation (`Key`, matched by every key); `nameless`, of the same kind, names none.
+const Key = struct { name: []const u8 };
+
+fn writeKey(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    const k: *const Key = @ptrCast(@alignCast(ptr));
+    try w.print("key({s})", .{k.name});
+}
+
+fn isKey(_: u64, v: Value) bool {
+    return v == .host and v.host.kind == &key_kind;
+}
+
+const key_custom: eval.types.Custom = .{ .name = "Key", .id = 7, .matches = isKey };
+const key_type: eval.types.Type = .{ .custom = &key_custom };
+
+fn keyType(ptr: *const anyopaque) ?*const eval.types.Type {
+    return if (ptr == @as(*const anyopaque, &nameless)) null else &key_type;
+}
+
+const key_kind: eval.value.HostKind = .{ .name = "Key", .repr = writeKey, .as_type = keyType };
+const key_one: Key = .{ .name = "one" };
+const key_two: Key = .{ .name = "two" };
+const nameless: Key = .{ .name = "nameless" };
+
+/// `a` (a host value of no hook), `k` and `j` (two keys) and `nameless`.
+const keys: eval.resolve.Predeclared = .{
+    .names = &.{ "a", "j", "k", "nameless" },
+    .values = &.{
+        .{ .host = .{ .kind = &kind, .ptr = &one } },
+        .{ .host = .{ .kind = &key_kind, .ptr = &key_two } },
+        .{ .host = .{ .kind = &key_kind, .ptr = &key_one } },
+        .{ .host = .{ .kind = &key_kind, .ptr = &nameless } },
+    },
+};
+
+test "a host value whose kind names a type is an annotation; one whose kind names none, or a kind with no type, is refused" {
+    try kit.expectRunsWith(
+        \\def f(x: k) -> k:
+        \\    return x
+        \\assert_eq(f(j), j)
+        \\assert_fails(lambda: f(1), "Value `1` of type `int` does not match the type annotation `Key` for argument `x`")
+        \\def g(x: k | None = None):
+        \\    return x
+        \\assert_eq(g(), None)
+    , .{ .extra = keys });
+    try kit.expectErrorWith("def f(x: nameless):\n    pass", "Type `key(nameless)` is not a valid type annotation", .{ .extra = keys });
+    try kit.expectErrorWith("def f(x: a):\n    pass", "Type `thing(one)` is not a valid type annotation", .{ .extra = keys });
+}
+
+/// A dict `{"k": 1}` made through `Session.host`.
+fn made(s: *eval.module.Session, m: *eval.module.Module) eval.interp.Error!Value {
+    const ev = try s.host(m);
+    const d = ev.arena.create(eval.value.Dict) catch return ev.oom();
+    d.* = .{};
+    try d.put(ev, .{ .string = "k" }, Value.of(1));
+    return .{ .dict = d };
+}
+
+test "Session.host: a value the host makes after the evaluation ended is an argument of Session.call as any other" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lib =
+        \\def pair(x, y = 2):
+        \\    return [x, y]
+    ;
+    var k: usize = 0;
+    // Once with nothing refused, then with each allocation refused in turn, until a run refuses none.
+    while (true) : (k += 1) {
+        var s: eval.module.Session = undefined;
+        s.init(std.testing.allocator, .{ .kinds = kit.bzlKinds(try kit.predeclared(a, .{ .names = &.{}, .values = &.{} })) });
+        defer s.deinit();
+        const m = try s.run(.{ .path = "lib.star", .text = lib });
+        s.budget.fail_after = k;
+        const d = made(&s, m) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        const got = s.call(m, a, m.symbol("pair").exported, .{ .positional = &.{d}, .named = &.{.{ .name = "y", .value = d }} }) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        const items = got.list.items.items;
+        try std.testing.expectEqual(@as(usize, 2), items.len);
+        try std.testing.expectEqual(@as(usize, 1), items[0].dict.map.count());
+        try std.testing.expectEqual(items[0].dict, items[1].dict);
+        break;
+    }
 }
