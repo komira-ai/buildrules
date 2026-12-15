@@ -33,7 +33,7 @@ The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
 Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. The `configurations` group is the top-level
-`test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is a group of its own, not copied yet. The bundled cells of
+`test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is the group `transition` (`tests/core/configurations/transition`, copied to `buck2/transition/`). The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
 (`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`).
 

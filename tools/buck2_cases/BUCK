@@ -60,6 +60,7 @@ zig_exe(
         "interpreter",
         "target_graph",
         "targets_command",
+        "transition",
     ]
 ]
 

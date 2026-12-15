@@ -1490,6 +1490,7 @@ group(name = "all", deps = [
     "//tools/buck2_cases:run_interpreter",
     "//tools/buck2_cases:run_target_graph",
     "//tools/buck2_cases:run_targets_command",
+    "//tools/buck2_cases:run_transition",
     "//tools/buck2_cases:tests",
     "//cli:buildrules",
     "//cli:buildrules_linux_x86_64",

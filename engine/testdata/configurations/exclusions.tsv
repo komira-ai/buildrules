@@ -1,6 +1,6 @@
 # The tests of Buck2's tests/core/configurations (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
-# each, written by hand from the Rust test. The group is the top-level test_*.rs of the directory; its transition/ subdirectory is a group
-# of its own, not copied here. The columns are those of ../interpreter/exclusions.tsv.
+# each, written by hand from the Rust test. The group is the top-level test_*.rs of the directory; its transition/ subdirectory is the group
+# of ../transition/. The columns are those of ../interpreter/exclusions.tsv.
 # id	source	reason	why
 test_configuration_dep_uquery_correctness::test_default_target_platform	test_configuration_dep_uquery_correctness.rs:53	later:query	the engine has no `uquery` over a tree
 test_configuration_dep_uquery_correctness::test_configured_dep_platform	test_configuration_dep_uquery_correctness.rs:58	later:query	the engine has no `uquery` over a tree

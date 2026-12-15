@@ -137,6 +137,14 @@ pub const callable: Type = .callable;
 pub const list: Type = .{ .list = &any };
 pub const dict: Type = .{ .dict = .{ &any, &any } };
 pub const tuple: Type = .tuple;
+/// `struct`: a struct (not a namespace such as `typing`), as upstream's `struct` is declared `as_type = Struct`
+/// (starlark-rust/starlark/src/values/types/structs/structs.rs).
+pub const structure: Type = .{ .custom = &struct_custom };
+const struct_custom: Custom = .{ .name = "struct", .id = 0, .matches = isStruct };
+
+fn isStruct(_: u64, v: Value) bool {
+    return v == .structure and v.structure.kind == .structure;
+}
 
 /// Checks `v` against `t`: the error names the value, its type, the annotation and the parameter (`param`), or the return type.
 pub fn check(ev: *Eval, t: *const Type, v: Value, param: ?[]const u8) Error!void {
@@ -201,9 +209,9 @@ fn union2(ev: *Eval, a: *const Type, b: *const Type) Error!*const Type {
     return new(ev, .{ .@"union" = members.items });
 }
 
-/// The type a value names, as starlark-rust's `TypeCompiled::new` reads one: `None`; a builtin that is a type (`int`, `list`); a type
-/// value (`typing.Any`); a record type or an enum type a global names (its records, its values); a tuple of types; a list of two or
-/// more types (a union). Anything else is refused, a string, a dict and a short list with upstream's hint.
+/// The type a value names, as starlark-rust's `TypeCompiled::new` reads one: `None`; a builtin that is a type (`int`, `list`, `struct`);
+/// a type value (`typing.Any`); a record type or an enum type a global names (its records, its values); a host value whose kind names a
+/// type (value.zig, `HostKind.as_type`); a tuple of types; a list of two or more types (a union). Anything else is refused, a string, a dict and a short list with upstream's hint.
 pub fn fromValue(ev: *Eval, v: Value) Error!*const Type {
     switch (v) {
         .none => return new(ev, .none),
@@ -211,6 +219,7 @@ pub fn fromValue(ev: *Eval, v: Value) Error!*const Type {
         .builtin => |b| if (b.as_type) |t| return t,
         .record_type => |r| if (r.name) |n| return custom(ev, n, r.id, isRecordOf),
         .enum_type => |e| if (e.name) |n| return custom(ev, n, e.id, isEnumOf),
+        .host => |h| if (h.kind.as_type) |f| if (f(h.ptr)) |t| return t,
         .string => |s| return ev.fail("String literals are not allowed in type expressions: `{}`", &.{.{ .s = s }}),
         .tuple => |xs| {
             const members = try ev.arena.alloc(*const Type, xs.len);

@@ -26,6 +26,7 @@
 //! | `source` | `*, allow_directory=False, default, doc=""` | `attrs.source()`: a file of the package, or a label |
 //! | `string` | `*, default, validate, doc=""` | `attrs.string()` (`validate` is not used) |
 //! | `toolchain_dep` | `*, providers=[], default, doc=""` | `attrs.dep()`: a label, built in the toolchain's configuration |
+//! | `split_transition_dep` | `*, providers=[], cfg, default, doc=""` | `attrs.split_transition_dep()`: a label, built in each configuration the split transition `cfg` returns |
 //! | `transition_dep` | `*, providers=[], cfg, default, doc=""` | `attrs.transition_dep()`: a label, or a pair `(dep, transition)` when `cfg` is not given |
 //! | `tuple` | `*args, default, doc=""` | `attrs.tuple(args...)` |
 //! | `versioned` | `value_type, *, doc=""` | `attrs.list(attrs.tuple(attrs.dict(attrs.string(), attrs.string(), sorted=False), value_type))`, default `[]` |
@@ -41,11 +42,13 @@
 //! Every constructor is bound to the host's environment (`Env`), its receiver: a default, a dependency inside a container's default
 //! too, is read in the cell of the `.bzl` file that makes the attribute (deps.zig), and `providers`, `pulls_plugins`,
 //! `pulls_and_pushes_plugins` and `kind` name what the host says are providers and plugin kinds. A value in `providers` that is not a provider is refused with
-//! ``Type of parameter `providers` doesn't match``. `transition_dep`'s `cfg` is the label of a transition (read as a default is); its
-//! default is read in the file's cell too, but its refusal has no `Error coercing attribute default` context, as in Buck2, and a `cfg` that is not a string is refused (a transition object is a
-//! later part of the engine). `plugins.All` is not read yet: `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds.
+//! ``Type of parameter `providers` doesn't match``. `transition_dep`'s `cfg` is a transition object (transition.zig) or the label of a
+//! target giving `TransitionInfo` (read as a default is); `split_transition_dep`'s is a transition object. A transition object no global
+//! names is refused (Buck2's `transition_id()`), and a `cfg` of another type with ``cfg parameter is not a transition object: <repr>``.
+//! `transition_dep`'s default is read in the file's cell too, but its refusal has no `Error coercing attribute default` context, as in
+//! Buck2. `plugins.All` is not read yet: `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds.
 //!
-//! Buck2's `configuration_label`, `configured_dep` and `split_transition_dep` are not here.
+//! Buck2's `configuration_label` is not here.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -65,6 +68,7 @@ const attrs = @import("attrs.zig");
 const coerce = @import("coerce.zig");
 const deps = @import("deps.zig");
 const NodeValue = @import("node_value.zig").NodeValue;
+const Transition = @import("transition.zig").Transition;
 
 /// What the constructors of the dependency kinds read from the host: the cell resolver (an attribute's default is read in the cell of
 /// the `.bzl` file that makes it, as Buck2's `RequireAbsolute`), and which values are providers and plugin kinds (the values the rules of
@@ -111,6 +115,7 @@ const constructors = [_]Builtin{
     .{ .name = "regex", .call = regexFn },
     .{ .name = "set", .call = setFn },
     .{ .name = "source", .call = sourceFn },
+    .{ .name = "split_transition_dep", .call = splitTransitionDepFn },
     .{ .name = "string", .call = stringFn },
     .{ .name = "toolchain_dep", .call = toolchainDepFn },
     .{ .name = "transition_dep", .call = transitionDepFn },
@@ -366,8 +371,19 @@ fn configuredDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
 }
 
 fn transitionDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return transitionDepLike(ev, self, args, false);
+}
+
+fn splitTransitionDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return transitionDepLike(ev, self, args, true);
+}
+
+/// `attrs.transition_dep` (`cfg` a transition object, the label of a target giving `TransitionInfo`, or not given) and
+/// `attrs.split_transition_dep` (`cfg` a split transition object, required).
+fn transitionDepLike(ev: *Eval, self: ?Value, args: Args, split: bool) Error!Value {
+    const func = if (split) "attrs.split_transition_dep" else "attrs.transition_dep";
     var out: [4]?Value = undefined;
-    try eval.args.bind(ev, "attrs.transition_dep", args, &.{ providers_param, .{ .name = "cfg", .named_only = true }, default_param, doc_param }, &out);
+    try eval.args.bind(ev, func, args, &.{ providers_param, .{ .name = "cfg", .required = split, .named_only = true }, default_param, doc_param }, &out);
     const env = envOf(self);
     const providers = try sequenceOf(ev, "providers", "list | tuple", out[0]);
     const doc = try docOf(ev, out[3]);
@@ -375,11 +391,15 @@ fn transitionDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var where = bzlLabels(ev, env);
     var ctx: coerce.Ctx = .{ .ev = ev, .arena = ev.arena, .labels = &where, .selector = env.selector };
     var cfg: ?labels.Label = null;
+    var object: ?*const Transition = null;
     if (out[1]) |c| {
-        if (c != .string) return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
-        cfg = (deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e)).label;
+        if (try Transition.named(ev, c)) |tr| {
+            object = tr;
+        } else if (c == .string and !split) {
+            cfg = (deps.parse(&ctx, c.string) catch |e| return attrs.raise(&ctx, e)).label;
+        } else return ev.fail("cfg parameter is not a transition object: {}", &.{.{ .v = c }});
     }
-    const t = try new(ev, .{ .transition_dep = .{ .providers = ids, .cfg = cfg } });
+    const t = try new(ev, .{ .transition_dep = .{ .providers = ids, .cfg = cfg, .transition = object, .split = split } });
     var coerced: ?NodeValue = null;
     if (out[2]) |d| coerced = coerce.coerce(&ctx, t, d) catch |e| return attrs.raise(&ctx, e);
     const attr = try ev.arena.create(Attr);

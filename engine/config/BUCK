@@ -21,6 +21,7 @@ engine_module(
         "providers.zig",
         "resolve.zig",
         "rules.zig",
+        "transition.zig",
     ],
     test_srcs = [
         "configured_test.zig",
@@ -32,6 +33,7 @@ engine_module(
         "providers_test.zig",
         "resolve_test.zig",
         "rules_test.zig",
+        "transition_test.zig",
     ],
     data = {
         "minicfg/rules.bzl": "//rules/minicfg:rules.bzl",

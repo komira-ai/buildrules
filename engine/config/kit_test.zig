@@ -215,6 +215,48 @@ pub fn sweepInterpreter(files: []const [2][]const u8, target: []const u8) !void 
     }
 }
 
+/// Configures `target` on the platform `on` in a repository of `files` once for each allocation of the interpreter, refusing that
+/// allocation and every one after it (`fail_after`, as `sweepInterpreter`). The budget is the package's session's, which a transition
+/// of the package calls its `impl` in, so the runs reach each allocation of the values a transition makes and of its calls. Each run
+/// must end in `error.OutOfMemory` or a refusal that says the evaluation ran out of memory, until one with no allocation left to
+/// refuse configures the target, or, with `refused_with`, is refused with a message that holds it.
+pub fn sweepConfigured(files: []const [2][]const u8, target: []const u8, on: []const u8, refused_with: ?[]const u8) !void {
+    var k: usize = 0;
+    while (true) : (k += 1) {
+        betweenRuns();
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var repo = try Repo.init(a, files, rules_src);
+        var g = try repo.graph(a, a);
+        defer g.deinit();
+        g.o.fail_after = k;
+        configureOnce(&repo, &g, a, target, on) catch |e| switch (e) {
+            error.OutOfMemory => continue,
+            error.Refused => {
+                if (std.mem.indexOf(u8, g.message, "out of memory") != null) continue;
+                if (refused_with) |want| if (std.mem.indexOf(u8, g.message, want) != null) return;
+                std.debug.print("refused, and not for memory, with {d} allocations allowed: {s}\n", .{ k, g.message });
+                return e;
+            },
+            else => return e,
+        };
+        if (refused_with) |want| {
+            std.debug.print("configured, though a refusal holding `{s}` was wanted\n", .{want});
+            return error.TestUnexpectedResult;
+        }
+        return;
+    }
+}
+
+fn configureOnce(repo: *Repo, g: *config.Graph, a: Allocator, target: []const u8, on: []const u8) !void {
+    const n = try g.node(try label(repo, a, target));
+    const cfg = try a.create(config.Configuration);
+    cfg.* = try config.platform.targetConfiguration(g, n, try label(repo, a, on));
+    var targets = config.configured.Targets.init(g);
+    _ = try targets.requested(n, cfg, .pattern);
+}
+
 /// `sweep`, with `f` also told whether an allocation was refused in its run (`refused`), for a result it checks only when none was.
 pub fn sweepRuns(ctx: anytype, comptime f: fn (@TypeOf(ctx), Allocator, bool) anyerror!void) !void {
     var plan = std.heap.ArenaAllocator.init(t.allocator);
