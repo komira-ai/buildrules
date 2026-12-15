@@ -3,7 +3,9 @@
 //! Each module has an arena of its own (module.zig): the values its code makes live there and are freed together when the session ends.
 //! The evaluation allocates from a `Counting` allocator over that arena, so every value is counted against the budget when it is made,
 //! and the allocation that would pass the limit is the one refused. The frames of function calls whose variables no nested function can
-//! read come from a `Counting` allocator over the session's backing allocator, and are given back when the call returns.
+//! read come from a `Counting` allocator over the session's backing allocator, and are given back when the call returns. A host's call
+//! of a value after its module ran (`Session.call`) allocates from a `Counting` allocator over an arena the host gives, so what the call
+//! makes is counted against the same budget and lives as long as the host's arena.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

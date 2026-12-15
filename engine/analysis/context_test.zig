@@ -1,0 +1,240 @@
+//! `ctx` and one analysis run (context.zig), and the labels an implementation reads (label.zig).
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const kit = @import("kit_test.zig");
+const pt = @import("provider_test.zig");
+const analysis = @import("analysis.zig");
+const config = @import("config");
+const t = std.testing;
+
+const default_info = pt.default_info;
+
+fn expectShows(comptime expr: []const u8, comptime want: []const u8) !void {
+    const fs = comptime pt.shows("", expr);
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])");
+}
+
+fn expectShowsRefused(comptime expr: []const u8, message: []const u8) !void {
+    const fs = comptime pt.shows("", expr);
+    try kit.expectRefused(&fs, "//pkg:t", message);
+}
+
+test "ctx: its label, attrs, actions and plugins, each written as Buck2 writes it; no plugin kind is declared" {
+    try expectShows("[repr(ctx), type(ctx), dir(ctx), hasattr(ctx, \"runtime\")]", "[\"<ctx label=\\\"root//pkg:t ({L})\\\" attrs=... actions=...>\", \"AnalysisContext\", [\"actions\", \"attrs\", \"label\", \"plugins\"], False]");
+    try expectShows("[repr(ctx.actions), type(ctx.actions), dir(ctx.actions), repr(ctx.plugins), type(ctx.plugins), 1 in ctx.plugins]", "[\"<ctx.actions>\", \"AnalysisActions\", [], \"<ctx.plugins>\", \"AnalysisPlugins\", False]");
+    try expectShowsRefused("ctx.plugins[\"kind\"]", "The rule did not declare that it uses plugins of kind \"kind\"");
+}
+
+test "ctx: ctx.label is the target's label: its name, package, cell, sub-target and path, raw and configured" {
+    try expectShows("[ctx.label.name, ctx.label.package, ctx.label.cell, ctx.label.sub_target, repr(ctx.label.path), type(ctx.label.path), type(ctx.label)]", "[\"t\", \"pkg\", \"root\", None, \"root//pkg\", \"CellPath\", \"Label\"]");
+    try expectShows("[repr(ctx.label.raw_target()), type(ctx.label.raw_target()), repr(ctx.label.configured_target()), type(ctx.label.configured_target())]", "[\"root//pkg:t\", \"TargetLabel\", \"root//pkg:t ({L})\", \"ConfiguredTargetLabel\"]");
+    try expectShows("[dir(ctx.label), dir(ctx.label.configured_target()), dir(ctx.label.raw_target())]", "[[\"cell\", \"configured_target\", \"name\", \"package\", \"path\", \"raw_target\", \"sub_target\"], [\"cell\", \"name\", \"package\", \"path\", \"raw_target\"], [\"cell\", \"name\", \"package\", \"path\"]]");
+    try expectShows("[ctx.label.configured_target().raw_target() == ctx.label.raw_target(), ctx.label == ctx.label.raw_target(), hasattr(ctx.label.raw_target(), \"raw_target\"), hasattr(ctx.label.configured_target(), \"sub_target\"), hasattr(ctx.label, \"nope\")]", "[True, False, False, False, False]");
+    try expectShows("[json.encode([ctx.label, ctx.label.path]), len({ctx.label: 1, ctx.label.path: 2, ctx.label.raw_target(): 3})]", "[\"[\\\"root//pkg:t ({L})\\\",\\\"root//pkg\\\"]\", 3]");
+    try expectShowsRefused("ctx.label.raw_target(1)", "raw_target: got 1 arguments, want at most 0");
+    try expectShowsRefused("ctx.label.configured_target(1)", "configured_target: got 1 arguments, want at most 0");
+}
+
+/// A rule `r` of an attribute of each kind of value, and a dependency of each kind; `//pkg:t` returns `OutInfo(out = <expr>)`.
+fn attrsOf(comptime expr: []const u8) [2][2][]const u8 {
+    return pt.files(
+        \\FooInfo = provider(fields = ["a"])
+        \\OutInfo = provider(fields = ["out"])
+        \\def _b(ctx):
+        \\    return [DefaultInfo(), FooInfo(a = ctx.label.name)]
+        \\b = rule(impl = _b, attrs = {})
+        \\tc = rule(impl = _b, attrs = {}, is_toolchain_rule = True)
+        \\def _t(ctx):
+        \\    return [DefaultInfo(), OutInfo(out =
+    ++ " " ++ expr ++ ")]\n" ++
+        \\r = rule(impl = _t, attrs = {
+        \\    "i": attrs.int(default = 1),
+        \\    "yes": attrs.bool(default = True),
+        \\    "s": attrs.string(default = "x"),
+        \\    "e": attrs.enum(["a", "b"], default = "b"),
+        \\    "l": attrs.list(attrs.int(), default = [1, 2]),
+        \\    "tp": attrs.tuple(attrs.int(), attrs.string(), default = (1, "x")),
+        \\    "dct": attrs.dict(attrs.string(), attrs.int(), default = {"k": 1}),
+        \\    "o": attrs.option(attrs.int(), default = None),
+        \\    "either": attrs.one_of(attrs.int(), attrs.string(), default = "y"),
+        \\    "lb": attrs.label(default = "//pkg:b[out]"),
+        \\    "d": attrs.dep(default = "//pkg:b"),
+        \\    "on_exec": attrs.exec_dep(default = "//pkg:b"),
+        \\    "x": attrs.exec_dep(default = "//pkg:x"),
+        \\    "tool": attrs.toolchain_dep(default = "//pkg:tool"),
+        \\    "keyed": attrs.dict(attrs.dep(), attrs.string(), default = {"//pkg:b": "v"}),
+        \\    "by_name": attrs.dict(attrs.string(), attrs.dep(), default = {"k": "//pkg:b"}),
+        \\    "pair": attrs.tuple(attrs.dep(), attrs.string(), default = ("//pkg:b", "x")),
+        \\})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "b", "r", "tc")
+        \\b(name = "b")
+        \\b(name = "x")
+        \\tc(name = "tool")
+        \\r(name = "t")
+        \\
+    );
+}
+
+fn expectAttrs(comptime expr: []const u8, comptime want: []const u8) !void {
+    const fs = comptime attrsOf(expr);
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])");
+}
+
+test "ctx: ctx.attrs holds each attribute's configured value, the implicit ones too" {
+    try expectAttrs("[ctx.attrs.i, ctx.attrs.yes, ctx.attrs.s, ctx.attrs.e, ctx.attrs.l, ctx.attrs.tp, ctx.attrs.dct, ctx.attrs.o, ctx.attrs.either, ctx.attrs.name]", "[1, True, \"x\", \"b\", [1, 2], (1, \"x\"), {\"k\": 1}, None, \"y\", \"t\"]");
+    try expectAttrs("[type(ctx.attrs), \"name\" in dir(ctx.attrs), repr(ctx.attrs.lb), ctx.attrs.lb.sub_target, ctx.attrs.lb.configured_target() == ctx.attrs.d.label.configured_target()]", "[\"struct\", True, \"root//pkg:b[out] ({L})\", [\"out\"], True]");
+}
+
+test "ctx: a dependency of each kind holds the providers of its configured target; a toolchain's has the execution configuration" {
+    try expectAttrs("[repr(ctx.attrs.d), ctx.attrs.d[FooInfo].a, repr(ctx.attrs.x), ctx.attrs.x[FooInfo].a, repr(ctx.attrs.tool), ctx.attrs.tool[FooInfo].a, repr(ctx.attrs.tool.label.configured_target())]", "[\"<dependency root//pkg:b ({L})>\", \"b\", \"<dependency root//pkg:x ({E})>\", \"x\", \"<dependency root//pkg:tool ({L})>\", \"tool\", \"root//pkg:tool ({L}) ({E})\"]");
+    // One target as a dependency and as an execution dependency: two configured targets, each its own providers.
+    try expectAttrs("[repr(ctx.attrs.on_exec), ctx.attrs.on_exec == ctx.attrs.d, ctx.attrs.on_exec[FooInfo].a]", "[\"<dependency root//pkg:b ({E})>\", False, \"b\"]");
+    try expectAttrs("[repr(ctx.attrs.by_name[\"k\"]), repr(ctx.attrs.pair[0]), ctx.attrs.pair[1]]", "[\"<dependency root//pkg:b ({L})>\", \"<dependency root//pkg:b ({L})>\", \"x\"]");
+    try expectAttrs("[repr(k) for k in ctx.attrs.keyed]", "[\"<dependency root//pkg:b ({L})>\"]");
+}
+
+test "ctx: a dependency with no providers in the table, or naming a sub-target, is refused naming it" {
+    const sub = pt.files(
+        \\def _impl(ctx):
+        \\    return [DefaultInfo()]
+        \\r = rule(impl = _impl, attrs = {"d": attrs.option(attrs.dep(), default = None)})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "r")
+        \\r(name = "b")
+        \\r(name = "t", d = ":b[out]")
+        \\
+    );
+    try kit.expectRefused(&sub, "//pkg:t", "required dependency `root//pkg:b[out] ({L})` was not found");
+    try kit.sweepRuns({}, aloneRun);
+}
+
+/// Expects `run` to have failed: `error.AnalysisFailed`, or the error of an allocation refused.
+fn expectFailed(run: anyerror!*const analysis.Collection) !void {
+    if (run) |_| return error.TestUnexpectedResult else |e| if (e != error.AnalysisFailed) return e;
+}
+
+/// `//pkg:t` analysed before its dependency `//pkg:b`: the table has no providers for it.
+fn aloneRun(_: void, a: Allocator, refused: bool) !void {
+    const fs = pt.files(
+        \\def _impl(ctx):
+        \\    return [DefaultInfo()]
+        \\r = rule(impl = _impl, attrs = {"d": attrs.option(attrs.dep(), default = None)})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "r")
+        \\r(name = "b")
+        \\r(name = "t", d = ":b")
+        \\
+    );
+    var f: kit.Fixture = undefined;
+    f.init(a, &fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    if (f.analyseAlone("//pkg:t")) |_| return error.TestUnexpectedResult else |e| switch (e) {
+        error.AnalysisFailed => {},
+        error.Refused => return error.OutOfMemory,
+        else => return e,
+    }
+    if (refused and !std.mem.startsWith(u8, f.failure.message, "required")) return error.OutOfMemory;
+    try t.expectEqualStrings("required dependency `root//pkg:b ({L})` was not found", try f.plain(f.failure.message));
+    // A node whose configured dependencies do not hold the one its attribute names: the attribute's label is the one named.
+    const n = try f.node("//pkg:t");
+    const bare: config.configured.Node = .{ .label = n.label, .node = n.node, .values = n.values, .execution = n.execution, .deps = &.{} };
+    try expectFailed(analysis.run(a, .{ .node = &bare, .deps = f.depProviders() }, &f.failure));
+    if (refused and !std.mem.startsWith(u8, f.failure.message, "required")) return error.OutOfMemory;
+    try t.expectEqualStrings("required dependency `root//pkg:b ({L})` was not found", try f.plain(f.failure.message));
+}
+
+test "ctx: an attribute holding a value the analysis does not resolve yet is refused naming the attribute, the target and the kind" {
+    const fs = pt.files(
+        \\def _impl(ctx):
+        \\    return [DefaultInfo()]
+        \\r = rule(impl = _impl, attrs = {"c": attrs.arg(default = "")})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "r")
+        \\r(name = "t")
+        \\
+    );
+    try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `arg`, which the analysis does not resolve yet");
+}
+
+/// A rule whose implementation fails (`boom`), and one that runs a long loop (`loop`).
+const failing = pt.files(
+    \\def _boom(ctx):
+    \\    fail("boom")
+    \\boom = rule(impl = _boom, attrs = {})
+    \\def _loop(ctx):
+    \\    for _ in range(100000):
+    \\        pass
+    \\    return [DefaultInfo()]
+    \\loop = rule(impl = _loop, attrs = {})
+    \\
+,
+    \\load("//pkg:defs.bzl", "boom", "loop")
+    \\boom(name = "boom")
+    \\loop(name = "loop")
+    \\
+);
+
+fn failingRun(_: void, a: Allocator, refused: bool) !void {
+    var f: kit.Fixture = undefined;
+    f.init(a, &failing) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    const boom: ?*const analysis.Collection = f.analyse("//pkg:boom") catch |e| switch (e) {
+        error.AnalysisFailed => null,
+        error.Refused => return error.OutOfMemory,
+        else => return e,
+    };
+    try t.expect(boom == null);
+    if (refused and !std.mem.eql(u8, f.failure.message, "fail: boom")) return error.OutOfMemory;
+    try t.expectEqualStrings("fail: boom", f.failure.message);
+    try t.expect(std.mem.startsWith(u8, f.failure.rendered, "error: fail: boom\n"));
+    try t.expect(std.mem.indexOf(u8, f.failure.rendered, "pkg/defs.bzl:2:") != null);
+
+    // An analysis the interpreter's step limit stops is refused with the interpreter's words.
+    const n = try f.node("//pkg:loop");
+    const session = n.node.rule.host.session;
+    session.options.limits.max_steps = session.ev.steps + 1000;
+    session.ev.limits.max_steps = session.options.limits.max_steps;
+    try expectFailed(analysis.run(a, .{ .node = n, .deps = f.depProviders() }, &f.failure));
+    try t.expect(std.mem.startsWith(u8, f.failure.message, "error: evaluation stopped: the step limit ("));
+    try t.expectEqualStrings(f.failure.rendered, try std.mem.concat(a, u8, &.{ f.failure.message, "\n" }));
+}
+
+test "ctx: an implementation that fails, or that the step limit stops, fails the analysis with the interpreter's message and rendering" {
+    try kit.sweepRuns({}, failingRun);
+}
+
+test "ctx: every value an analysis makes is written whole, and a writer that fills up fails at any length" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const fs = pt.files(
+        \\FooInfo = provider(fields = {"a": provider_field(int, default = 1), "b": str})
+        \\OutInfo = provider(fields = ["out"])
+        \\def _b(ctx):
+        \\    return [DefaultInfo()]
+        \\b = rule(impl = _b, attrs = {})
+        \\def _t(ctx):
+        \\    return [DefaultInfo(), OutInfo(out = [
+        \\        ctx, ctx.actions, ctx.plugins, ctx.label, ctx.label.path, ctx.label.raw_target(), ctx.label.configured_target(),
+        \\        ctx.attrs.d, FooInfo, provider(fields = ["x"]), DefaultInfo, FooInfo(b = "x"),
+        \\        provider_field(int, default = 1), provider_field(str),
+        \\    ])]
+        \\t = rule(impl = _t, attrs = {"d": attrs.dep()})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "b", "t")
+        \\b(name = "b")
+        \\t(name = "t", d = ":b")
+        \\
+    );
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &fs);
+    defer f.deinit();
+    const c = try f.analyse("//pkg:t");
+    try kit.expectWritten(c.toValue());
+}

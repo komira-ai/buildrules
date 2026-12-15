@@ -371,8 +371,10 @@ fn containsOp(ev: *Eval, container: Value, x: Value, op: []const u8) Error!bool 
             const k = @divTrunc(offset, r.step);
             return k >= 0 and k < n;
         },
-        else => return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = x }, .{ .s = op }, .{ .t = container } }),
+        .host => |h| if (h.kind.contains) |f| return f(ev, h.ptr, x),
+        else => {},
     }
+    return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = x }, .{ .s = op }, .{ .t = container } });
 }
 
 /// The i64 a value is as a number: an int that fits, or a float that is a whole number that fits; null for anything else.
@@ -422,6 +424,7 @@ pub fn getIndex(ev: *Eval, object: Value, index: Value) Error!Value {
         .enum_type => |t| return t.values[try indexOf(ev, object, index, t.values.len)],
         .builtin => |b| if (b.as_type) |t| if (try types.appliedValue(ev, t, index)) |a| return .{ .type = a },
         .dict => |d| return try d.get(ev, index) orelse ev.fail("key {} not in dict", &.{.{ .v = index }}),
+        .host => |h| if (h.kind.index) |f| return f(ev, h.ptr, index),
         else => {},
     }
     return ev.fail("unhandled index operation {}[{}]", &.{ .{ .t = object }, .{ .t = index } });
@@ -540,6 +543,7 @@ pub fn attr(ev: *Eval, x: Value, name: []const u8) Error!?Value {
         .structure => |s| if (s.field(name)) |v| return v,
         .record_type, .record => if (record.attr(x, name)) |v| return v,
         .enum_type, .enum_value => if (enums.attr(x, name)) |v| return v,
+        .host => |h| if (h.kind.attr) |f| return f(ev, h.ptr, name),
         else => {},
     }
     const m = methods.find(x, name) orelse return null;
@@ -554,6 +558,7 @@ pub fn attrNames(ev: *Eval, x: Value) Error![]const []const u8 {
         .structure => |s| s.names,
         .record_type, .record => record.attrNames(x),
         .enum_type, .enum_value => try enums.attrNames(ev, x),
+        .host => |h| if (h.kind.attr_names) |f| try f(ev, h.ptr) else &.{},
         else => &.{},
     };
     const table = methods.table(x);
