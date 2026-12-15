@@ -1,5 +1,6 @@
-//! regex.zig: what each form matches, as Rust's `regex` and `fancy_regex` crates answer `is_match` for it, and each form refused with its
-//! reason.
+//! regex.zig: what each form matches, as Rust's `regex` and `fancy_regex` crates answer `is_match` for it, each form refused with its
+//! reason, and `replaceAll` as the `regex` crate's `Regex::replace_all` answers it: the spans of leftmost-first matching, the groups, the
+//! iteration over empty matches and the expansion of `$` references.
 
 const std = @import("std");
 const regex = @import("regex.zig");
@@ -271,6 +272,178 @@ test "regex: each allocation failing in turn while compiling a refused pattern g
             } else |err| if (err == error.OutOfMemory) continue;
             try t.expectEqualStrings(r.why, why);
             break;
+        }
+    }
+}
+
+const Replacement = struct { pattern: []const u8, text: []const u8, with: []const u8, want: []const u8 };
+
+const replacements = [_]Replacement{
+    // Leftmost-first: the left side of an alternation wins over a longer match; the leftmost match wins over an earlier-listed one.
+    .{ .pattern = "a|ab", .text = "ab", .with = "X", .want = "Xb" },
+    .{ .pattern = "ab|a", .text = "ab", .with = "X", .want = "X" },
+    .{ .pattern = "b|ab", .text = "ab", .with = "X", .want = "X" },
+    .{ .pattern = "z", .text = "ab", .with = "X", .want = "ab" },
+    // Greedy and lazy repetitions, and the flag `U` that swaps them.
+    .{ .pattern = "a+", .text = "baaac", .with = "X", .want = "bXc" },
+    .{ .pattern = "a+?", .text = "baaac", .with = "X", .want = "bXXXc" },
+    .{ .pattern = "(?U)a+", .text = "baaac", .with = "X", .want = "bXXXc" },
+    .{ .pattern = "(?U)a+?", .text = "baaac", .with = "X", .want = "bXc" },
+    .{ .pattern = "(?U:a+)a", .text = "aaa", .with = "X", .want = "Xa" },
+    .{ .pattern = "(?U)(?-U)a+", .text = "aaa", .with = "X", .want = "X" },
+    .{ .pattern = "a{2,3}", .text = "aaaaa", .with = "X", .want = "XX" },
+    .{ .pattern = "a{2,3}?", .text = "aaaaa", .with = "X", .want = "XXa" },
+    .{ .pattern = "<.*>", .text = "<a><b>", .with = "X", .want = "X" },
+    .{ .pattern = "<.*?>", .text = "<a><b>", .with = "X", .want = "XX" },
+    .{ .pattern = "a?", .text = "ab", .with = "X", .want = "XbX" },
+    .{ .pattern = "a??", .text = "ab", .with = "X", .want = "XaXbX" },
+    // Numbered and named groups.
+    .{ .pattern = "([a-z]+)-([a-z]+)", .text = "foo-bar", .with = "$2-$1", .want = "bar-foo" },
+    .{ .pattern = "(?P<k>[a-z]+)=(?<v>[0-9]+)", .text = "x=12", .with = "${v}:$k", .want = "12:x" },
+    .{ .pattern = "b+", .text = "abbc", .with = "[$0]", .want = "a[bb]c" },
+    .{ .pattern = "((a)(b))", .text = "ab", .with = "$3$2$1", .want = "baab" },
+    .{ .pattern = "(?:a)(b)", .text = "ab", .with = "$1", .want = "b" },
+    .{ .pattern = "(a)(?P<n>b)", .text = "ab", .with = "$2=$n", .want = "b=b" },
+    .{ .pattern = "(a|ab)(c|bcd)(d*)", .text = "abcd", .with = "[$1|$2|$3]", .want = "[a|bcd|]" },
+    .{ .pattern = "(a)|(b)", .text = "b", .with = "[$1][$2]", .want = "[][b]" },
+    // A group in a repetition holds its last iteration, and what an earlier iteration set stays when a later one does not set it.
+    .{ .pattern = "(a)+", .text = "aaa", .with = "[$1]", .want = "[a]" },
+    .{ .pattern = "(a|b)+", .text = "abab", .with = "[$1]", .want = "[b]" },
+    .{ .pattern = "(?:(a)|b)+", .text = "ab", .with = "[$1]", .want = "[a]" },
+    .{ .pattern = "(a){2}", .text = "aa", .with = "[$1]", .want = "[a]" },
+    .{ .pattern = "x(){4000000000}y", .text = "xy", .with = "[$1]", .want = "[]" },
+    // `$` in the replacement.
+    .{ .pattern = "a", .text = "a", .with = "$$1", .want = "$1" },
+    .{ .pattern = "a", .text = "a", .with = "$$$$", .want = "$$" },
+    .{ .pattern = "(a)", .text = "a", .with = "${1}x", .want = "ax" },
+    .{ .pattern = "(a)", .text = "a", .with = "$1x", .want = "" },
+    .{ .pattern = "(?P<x1>a)", .text = "a", .with = "$x1", .want = "a" },
+    .{ .pattern = "(a)", .text = "a", .with = "$1_$1-", .want = "a-" },
+    .{ .pattern = "(a)", .text = "a", .with = "${x}${1}", .want = "a" },
+    .{ .pattern = "a", .text = "a", .with = "[$2][$nope][${3}]", .want = "[][][]" },
+    .{ .pattern = "(a)", .text = "a", .with = "$99999999999999999999.", .want = "." },
+    .{ .pattern = "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", .text = "abcdefghij", .with = "$10$9$1", .want = "jia" },
+    .{ .pattern = "a", .text = "a", .with = "${1", .want = "${1" },
+    .{ .pattern = "a", .text = "a", .with = "${}", .want = "${}" },
+    .{ .pattern = "(a)", .text = "a", .with = "${1 }", .want = "${1 }" },
+    .{ .pattern = "(a)", .text = "a", .with = "${1-}", .want = "${1-}" },
+    .{ .pattern = "a", .text = "a", .with = "$", .want = "$" },
+    .{ .pattern = "a", .text = "a", .with = "$ $-", .want = "$ $-" },
+    .{ .pattern = "a", .text = "a", .with = "no references", .want = "no references" },
+    .{ .pattern = "a", .text = "a", .with = "", .want = "" },
+    // Empty matches: not where the last match ended, and then one character on.
+    .{ .pattern = "a*", .text = "baaac", .with = "-", .want = "-b-c-" },
+    .{ .pattern = "x*", .text = "", .with = "-", .want = "-" },
+    .{ .pattern = "", .text = "abc", .with = "-", .want = "-a-b-c-" },
+    .{ .pattern = "^", .text = "ab", .with = "X", .want = "Xab" },
+    .{ .pattern = "$", .text = "ab", .with = "X", .want = "abX" },
+    .{ .pattern = "a*", .text = "aa", .with = "-", .want = "-" },
+    .{ .pattern = "a*?", .text = "aa", .with = "-", .want = "-a-a-" },
+    // Characters are kept whole: UTF-8 sequences, and bytes that start none.
+    .{ .pattern = "", .text = "\u{e9}", .with = "-", .want = "-\u{e9}-" },
+    .{ .pattern = "a*", .text = "\u{e9}\u{10348}", .with = "-", .want = "-\u{e9}-\u{10348}-" },
+    .{ .pattern = ".", .text = "\u{e9}a", .with = "X", .want = "XX" },
+    .{ .pattern = "\u{e9}", .text = "caf\u{e9}", .with = "e", .want = "cafe" },
+    .{ .pattern = "f(.)", .text = "caf\u{e9}!", .with = "<$1>", .want = "ca<\u{e9}>!" },
+    .{ .pattern = ".", .text = "a\xffb", .with = "X", .want = "XXX" },
+    .{ .pattern = "", .text = "\xc3", .with = "-", .want = "-\xc3-" },
+    // Word boundaries and anchors are judged against the text before the place a search starts.
+    .{ .pattern = "\\$OUT\\b", .text = "$OUT", .with = "%OUT%", .want = "%OUT%" },
+    .{ .pattern = "\\$OUT\\b", .text = "$OUTPUT", .with = "%OUT%", .want = "$OUTPUT" },
+    .{ .pattern = "\\$OUT\\b", .text = "x $OUT y $OUT", .with = "%OUT%", .want = "x %OUT% y %OUT%" },
+    .{ .pattern = "\\b", .text = "ab cd", .with = "|", .want = "|ab| |cd|" },
+    .{ .pattern = "\\B", .text = "abc", .with = "-", .want = "a-b-c" },
+    .{ .pattern = "^a", .text = "aaa", .with = "X", .want = "Xaa" },
+    .{ .pattern = "a$", .text = "aaa", .with = "X", .want = "aaX" },
+    .{ .pattern = "(?m)^", .text = "a\nb", .with = "> ", .want = "> a\n> b" },
+    .{ .pattern = "(?m)$", .text = "a\nb", .with = ";", .want = "a;\nb;" },
+    .{ .pattern = "\\Aa|b\\z", .text = "aab", .with = "X", .want = "XaX" },
+    .{ .pattern = "a", .text = "aaa", .with = "[$0]", .want = "[a][a][a]" },
+};
+
+fn replaceOk(a: std.mem.Allocator, r: Replacement) ![]const u8 {
+    var why: []const u8 = "";
+    const re = regex.compile(a, r.pattern, &why) catch |err| {
+        std.debug.print("pattern `{s}`: {s} ({s})\n", .{ r.pattern, @errorName(err), why });
+        return err;
+    };
+    return re.replaceAll(a, r.text, r.with);
+}
+
+test "replaceAll: each pattern replaces the spans, groups and empty matches Rust's replace_all does, with the replacement expanded" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    for (replacements) |r| {
+        const got = try replaceOk(arena.allocator(), r);
+        if (!std.mem.eql(u8, r.want, got)) std.debug.print("pattern `{s}` on `{s}` with `{s}`: got `{s}`\n", .{ r.pattern, r.text, r.with, got });
+        try t.expectEqualStrings(r.want, got);
+    }
+}
+
+test "replaceAll: a pattern that uses Unicode's tables refuses a non-ASCII text, and one that does not replaces in it" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    for ([_][]const u8{ "\\w", "\\b", "(?i)a" }) |p| {
+        const re = try regex.compile(a, p, &why);
+        try t.expectError(error.UnicodeText, re.replaceAll(a, "caf\u{e9}", "-"));
+    }
+    const re = try regex.compile(a, "\\w+", &why);
+    try t.expectEqualStrings("-!", try re.replaceAll(a, "cafe!", "-"));
+}
+
+test "replaceAll: each allocation failing in turn gives error.OutOfMemory, then the same answer" {
+    for (replacements) |r| {
+        var i: usize = 0;
+        while (true) : (i += 1) {
+            var arena: std.heap.ArenaAllocator = .init(t.allocator);
+            defer arena.deinit();
+            var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
+            const got = replaceOk(failing.allocator(), r) catch |err| {
+                try t.expectEqual(error.OutOfMemory, err);
+                continue;
+            };
+            try t.expectEqualStrings(r.want, got);
+            break;
+        }
+    }
+}
+
+const growth_suffixes = [_][]const u8{
+    "(b|c|d){1,3}e*f+",
+    "(?:b|c|d){2,}?(e)f??",
+    "(?i)[a-c]b(?P<n>c|d)*",
+    "((((((((((a))))))))))(b)",
+    "(?U)a{2,4}b*",
+};
+
+test "replaceAll: an allocation failing at any growth of the program, the group names or the matcher gives error.OutOfMemory, then the same answer" {
+    var prefix: [48]u8 = @splat('x');
+    for (growth_suffixes) |suffix| {
+        for (0..prefix.len) |k| {
+            const pattern = try std.mem.concat(t.allocator, u8, &.{ prefix[0..k], suffix });
+            defer t.allocator.free(pattern);
+            const r: Replacement = .{ .pattern = pattern, .text = "xxxbcdefabcdbcc", .with = "<$1>", .want = "" };
+            var want: []const u8 = "";
+            {
+                var arena: std.heap.ArenaAllocator = .init(t.allocator);
+                defer arena.deinit();
+                want = try t.allocator.dupe(u8, try replaceOk(arena.allocator(), r));
+            }
+            defer t.allocator.free(want);
+            var i: usize = 0;
+            while (true) : (i += 1) {
+                var arena: std.heap.ArenaAllocator = .init(t.allocator);
+                defer arena.deinit();
+                var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
+                const got = replaceOk(failing.allocator(), r) catch |err| {
+                    try t.expectEqual(error.OutOfMemory, err);
+                    continue;
+                };
+                try t.expectEqualStrings(want, got);
+                break;
+            }
         }
     }
 }

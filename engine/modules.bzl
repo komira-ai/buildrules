@@ -3,6 +3,7 @@
 # engine/README.md to this one, line for line and in this order, and each name to a package of the tree.
 ENGINE_MODULES = [
     "toml",
+    "regex",
     "rules_toml",
     "labels",
     "tree",

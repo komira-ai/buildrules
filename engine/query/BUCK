@@ -7,6 +7,7 @@ engine_module(
     # each edited path is there.
     deps = [
         "//engine/labels:labels",
+        "//engine/regex:regex",
         "//engine/tree:tree",
         "//graphstore:buck2_graph",
     ],
@@ -18,7 +19,6 @@ engine_module(
         "graph.zig",
         "memory.zig",
         "output.zig",
-        "regex.zig",
         "stored_graph.zig",
         "syntax.zig",
         "traverse.zig",
@@ -30,7 +30,6 @@ engine_module(
         # The graph and helpers the other test files read.
         "fixture_test.zig",
         "output_test.zig",
-        "regex_test.zig",
         "stored_graph_test.zig",
         # The store in memory and the writer of the tables the stored graph's and the commands' tests read.
         "stored_kit_test.zig",
