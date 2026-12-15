@@ -32,6 +32,8 @@ const eval = @import("starlark_eval");
 const artifact = @import("artifact.zig");
 const label = @import("label.zig");
 const cmd_args = @import("cmd_args.zig");
+const typing = @import("typing.zig");
+const builtin = @import("builtin.zig");
 const out_path = @import("out_path.zig");
 const Value = eval.value.Value;
 const Eval = eval.interp.Eval;
@@ -78,7 +80,7 @@ pub const Rendered = struct {
 
 /// The command line `args` (an argument a `cmd_args` takes, or a list of them) with the environment `env`, rendered through `r`.
 pub fn render(ev: *Eval, args: Value, env: []const EnvArg, r: Resolver) Error!Rendered {
-    const line = try cmd_args.make(ev, args);
+    const line = (try cmd_args.make(ev, args)).toValue();
     var argv: std.ArrayList([]const u8) = .empty;
     var b: Builder = .{ .ev = ev, .r = r, .out = &argv };
     try b.add(line, 0);
@@ -86,7 +88,7 @@ pub fn render(ev: *Eval, args: Value, env: []const EnvArg, r: Resolver) Error!Re
     try cmd_args.walk(ev, line, &collected);
     const vars = try ev.arena.alloc(Var, env.len);
     for (env, vars) |e, *v| {
-        if (!cmd_args.isArg(e.value)) return cmd_args.notArg(ev, e.value, cmd_args.arg_text);
+        if (!typing.isArg(e.value)) return builtin.expected(ev, typing.arg_text, e.value);
         var one: std.ArrayList([]const u8) = .empty;
         var eb: Builder = .{ .ev = ev, .r = r, .out = &one };
         try eb.strings.append(ev.arena, .{ .delimiter = " " });
@@ -139,7 +141,9 @@ const StringScope = struct {
 
 /// The path options in force in one scope: its own merged with those of the scopes around it.
 const PathScope = struct {
-    relative_to: ?cmd_args.RelativeTo = null,
+    /// An `Artifact` or an `OutputArtifact`, and how many directories above it.
+    relative_to: ?Value = null,
+    relative_parent: u32 = 0,
     absolute_prefix: ?[]const u8 = null,
     absolute_suffix: ?[]const u8 = null,
     parent: u64 = 0,
@@ -163,7 +167,7 @@ const Builder = struct {
         if (OutputArtifact.fromValue(v)) |o| return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, o.artifact));
         if (label.Label.fromValue(v)) |l| return b.writeStr(l.text);
         if (label.CellPath.fromValue(v)) |c| return b.writePath(try out_path.join(ev.arena, b.r.cell(b.r.ctx, c.of.cell), c.of.path));
-        if (cmd_args.runInfo(v)) |i| return b.add(i.values[0], depth + 1);
+        if (cmd_args.runInfo(v)) |args| return b.add(args, depth + 1);
         const c = cmd_args.CmdArgs.fromValue(v).?;
         const scoped = if (c.options) |o| o.changesWriting() else false;
         if (scoped) try b.push(c.options.?.*);
@@ -173,10 +177,11 @@ const Builder = struct {
 
     fn push(b: *Builder, o: cmd_args.Options) Error!void {
         const a = b.ev.arena;
-        try b.strings.append(a, .{ .delimiter = o.delimiter, .format = o.format, .prepend = o.prepend, .quote = o.quote != null, .replacements = o.replacements });
+        try b.strings.append(a, .{ .delimiter = o.delimiter, .format = o.format, .prepend = o.prepend, .quote = o.quote, .replacements = o.replacements });
         const prev: PathScope = if (b.paths.items.len == 0) .{} else b.paths.items[b.paths.items.len - 1];
         try b.paths.append(a, .{
             .relative_to = o.relative_to orelse prev.relative_to,
+            .relative_parent = if (o.relative_to != null) o.relative_to_parent else prev.relative_parent,
             .absolute_prefix = o.absolute_prefix orelse prev.absolute_prefix,
             .absolute_suffix = o.absolute_suffix orelse prev.absolute_suffix,
             .parent = prev.parent + o.parent,
@@ -198,11 +203,11 @@ const Builder = struct {
         const o: PathScope = if (b.paths.items.len == 0) .{} else b.paths.items[b.paths.items.len - 1];
         var path = try up(ev, p, o.parent);
         if (o.relative_to) |rel| {
-            const base = if (Artifact.fromValue(rel.origin)) |x| blk: {
-                _ = try artifact.input(ev, rel.origin);
+            const base = if (Artifact.fromValue(rel)) |x| blk: {
+                _ = try artifact.input(ev, rel);
                 break :blk try b.r.artifact(b.r.ctx, ev.arena, x);
-            } else try b.r.artifact(b.r.ctx, ev.arena, OutputArtifact.fromValue(rel.origin).?.artifact);
-            path = try relative(ev.arena, try up(ev, base, rel.parent), path);
+            } else try b.r.artifact(b.r.ctx, ev.arena, OutputArtifact.fromValue(rel).?.artifact);
+            path = try relative(ev.arena, try up(ev, base, o.relative_parent), path);
         }
         var text = try formatPath(ev.arena, path);
         if (o.absolute_prefix) |x| text = try std.mem.concat(ev.arena, u8, &.{ x, text });

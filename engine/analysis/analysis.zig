@@ -2,20 +2,32 @@
 //! commit 5b3b13d3eacefe325bf971369197e33c5f4b3968 (the commit of the buck2 release of tools/buck2): its rule's implementation called
 //! with `ctx`, and the providers it returns.
 //!
-//! - provider.zig: `provider()`, `provider_field()`, the provider types they make and their instances, engine/config's builtin
-//!   providers as provider types, and what a host gives a package evaluation whose rules are analysed (`natives`);
-//! - collection.zig: the collection of providers an implementation returns, and a dependency as an implementation sees it;
-//! - label.zig: the labels an implementation reads (`ctx.label`, `dep.label`, an `attrs.label` value);
+//! - provider.zig: `provider()`, `provider_field()`, the provider types they make and their instances, and what a host gives a
+//!   package evaluation whose rules are analysed (`natives`);
+//! - builtin.zig: the builtin providers of Buck2 as provider types, each with Buck2's parameters, fields, types and checks; the
+//!   providers themselves are in build_info.zig (`DefaultInfo`, `RunInfo`, ...), test_info.zig (`ExternalRunnerTestInfo`) and
+//!   config_info.zig (`ConfigurationInfo`, ...);
+//! - typing.zig: the types of their parameters, written as Buck2 writes them;
+//! - cmd_args.zig: `cmd_args`, a command line: its options, methods and refusals, and what it reads and writes;
+//! - collection.zig: the collection of providers an implementation returns, its sub-targets, and a dependency as an implementation
+//!   sees it;
+//! - label.zig: the labels an implementation reads (`ctx.label`, `dep.label`, an `attrs.label` value, `ConstraintValueInfo.label`);
 //! - artifact.zig: artifacts (a source file, a declared output, a projection of one) and the output artifact `as_output()` gives;
 //! - outputs.zig: the outputs one analysis declares (`ctx.actions.declare_output`), each path claimed once and each bound by the end;
 //! - out_path.zig: the paths of artifacts, Buck2's check of a path, and the path of an output below the project's root
 //!   (docs/output-paths.md);
-//! - cmd_args.zig: `cmd_args` (its options, methods and refusals, what it reads and writes) and `RunInfo`;
-//! - render.zig: a command line made into what an action runs: its argument list, environment, and sorted inputs, outputs and hidden inputs;
+//! - render.zig: a command line made into what an action runs: its argument list, environment, and sorted inputs, outputs and
+//!   hidden inputs;
 //! - storable.zig: whether a provider holds only what a store can keep;
 //! - context.zig: `ctx`, where an analysis reads its dependencies' providers (`DepProviders`), and one analysis run (`run`).
 
+pub const build_info = @import("build_info.zig");
+pub const builtin = @import("builtin.zig");
+pub const cmd_args = @import("cmd_args.zig");
+pub const config_info = @import("config_info.zig");
 pub const provider = @import("provider.zig");
+pub const test_info = @import("test_info.zig");
+pub const typing = @import("typing.zig");
 pub const collection = @import("collection.zig");
 pub const label = @import("label.zig");
 pub const storable = @import("storable.zig");
@@ -23,7 +35,6 @@ pub const context = @import("context.zig");
 pub const artifact = @import("artifact.zig");
 pub const outputs = @import("outputs.zig");
 pub const out_path = @import("out_path.zig");
-pub const cmd_args = @import("cmd_args.zig");
 pub const render = @import("render.zig");
 
 pub const Provider = provider.Provider;

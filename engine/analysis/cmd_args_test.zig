@@ -1,13 +1,106 @@
-//! `cmd_args` and `RunInfo` (cmd_args.zig): what a `cmd_args` takes and refuses, how it is written, its methods, what freezing it stops,
-//! the inputs and outputs it gives, and `RunInfo`. Each test runs in the analysis of `//pkg:t` of artifact_test.zig's repository, where
-//! `src` is the source `pkg/a.c` and `dep` the `FileInfo` of `//pkg:b`: `dep.f` its bound output `o/out.txt`, `dep.p` that projected to
-//! `x`, `dep.o` its output artifact. The kit's resolver puts an output of `//pkg:b` at `out/b/<declared path>`.
+//! `cmd_args` (cmd_args.zig) as an implementation makes and changes it (provider_test `expectShows`, each also run with allocations
+//! refused); and, in the analysis of `//pkg:t` of artifact_test.zig's repository, the inputs and outputs it gives and its arguments
+//! rendered (render.zig): there `src` is the source `pkg/a.c` and `dep` the `FileInfo` of `//pkg:b`: `dep.f` its bound output
+//! `o/out.txt`, `dep.p` that projected to `x`, `dep.o` its output artifact. The kit's resolver puts an output of `//pkg:b` at
+//! `out/b/<declared path>`.
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
 const pt = @import("provider_test.zig");
+const typing = @import("typing.zig");
 const at = @import("artifact_test.zig");
-const t = std.testing;
+const expectShows = pt.expectShows;
+const expectShowsRefused = pt.expectShowsRefused;
+
+test "cmd_args: arguments flattened from lists, hidden ones and each option written as Buck2 writes them" {
+    try expectShows("", "cmd_args(\"foo\", hidden = [\"bar\"], format = \"x{}y\", quote = \"shell\")", "cmd_args(\"foo\", hidden=[\"bar\"], format=\"x{}y\", quote=\"shell\")");
+    try expectShows("", "cmd_args(\"a\", [\"b\", [test_artifact(\"c\")]], ctx.label, ctx.label.raw_target(), ctx.label.path, cmd_args(\"d\"), RunInfo())", "cmd_args(\"a\", \"b\", <source artifact c>, root//pkg:t ({L}), root//pkg:t, root//pkg, cmd_args(\"d\"), RunInfo(args=cmd_args()))");
+    try expectShows("", "cmd_args(\"a\", hidden = \"h\", delimiter = \",\", format = \"{}\", prepend = \"p\", quote = \"shell\", ignore_artifacts = True, experimental_salt_hidden = True, absolute_prefix = \"ap\", absolute_suffix = \"as\", parent = 2, relative_to = (test_artifact(\"d\"), 1), replace_regex = [])", "cmd_args(\"a\", hidden=[\"h\"], relative_to=<source artifact d>, relative_to_parent=1, absolute_prefix=\"ap\", absolute_suffix=\"as\", parent=2, ignore_artifacts=True, experimental_salt_hidden=True, delimiter=\",\", prepend=\"p\", quote=\"shell\")");
+    try expectShows("", "[cmd_args(relative_to = test_artifact(\"d\")), cmd_args(format = \"{}\"), cmd_args(ignore_artifacts = False, parent = 0)]", "[cmd_args(relative_to=<source artifact d>), cmd_args(), cmd_args()]");
+    try expectShows("", "[type(cmd_args()), dir(cmd_args()), hasattr(cmd_args(), \"inputs\")]", "[\"cmd_args\", [\"add\", \"copy\", \"inputs\", \"outputs\", \"relative_to\"], True]");
+}
+
+test "cmd_args: what is no command-line argument, an unknown quoting style, a parent out of range and a replace_regex of the wrong type are refused" {
+    try expectShowsRefused("", "cmd_args(1)", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (1,))`");
+    try expectShowsRefused("", "cmd_args([\"a\", None])", "Expected `" ++ typing.arg_or_list_text ++ "`, but got `NoneType (repr: None)`");
+    try expectShowsRefused("", "cmd_args(hidden = [1])", "Expected `" ++ typing.arg_or_list_text ++ "`, but got `int (repr: 1)`");
+    try expectShowsRefused("", "cmd_args(quote = \"x\")", "Unknown quoting style `x`");
+    try expectShowsRefused("", "cmd_args(parent = -1)", "Integer value is too big to fit in u32: -1");
+    try expectShowsRefused("", "cmd_args(parent = 1 << 70)", "Integer value is too big to fit in u32: 1180591620717411303424");
+    try expectShowsRefused("", "cmd_args(relative_to = (test_artifact(\"d\"), 4294967296))", "Integer value is too big to fit in u32: 4294967296");
+    try expectShowsRefused("", "cmd_args(relative_to = \"d\")", "Type of parameter `relative_to` doesn't match, expected `Artifact | CellRoot | OutputArtifact | ProjectRoot | (Artifact | CellRoot | OutputArtifact | ProjectRoot, int)`, actual `string (repr: \"d\")`");
+    try expectShowsRefused("", "cmd_args(relative_to = (test_artifact(\"d\"), \"x\"))", "Type of parameter `relative_to` doesn't match, expected `Artifact | CellRoot | OutputArtifact | ProjectRoot | (Artifact | CellRoot | OutputArtifact | ProjectRoot, int)`, actual `tuple (repr: (<source artifact d>, \"x\"))`");
+    try expectShowsRefused("", "cmd_args(replace_regex = [(1, \"b\")])", "Type of parameter `replace_regex` doesn't match, expected `list[(BuckRegex | str, str)] | (BuckRegex | str, str)`, actual `list (repr: [(1, \"b\")])`");
+    try expectShowsRefused("", "cmd_args(replace_regex = 1)", "Type of parameter `replace_regex` doesn't match, expected `list[(BuckRegex | str, str)] | (BuckRegex | str, str)`, actual `int (repr: 1)`");
+    try expectShowsRefused("", "cmd_args(delimiter = 1)", "Type of parameter `delimiter` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try expectShowsRefused("", "cmd_args(nope = 1)", "cmd_args: unexpected keyword argument \"nope\"");
+    try expectShowsRefused("", "{cmd_args(): 1}", "Value of type `cmd_args` is not hashable");
+}
+
+/// A list that holds itself.
+const looped =
+    \\def looped():
+    \\    l = ["a"]
+    \\    l.append(l)
+    \\    return cmd_args(l)
+    \\
+;
+
+test "cmd_args: a list nested past the evaluator's limit is refused" {
+    try expectShowsRefused(looped, "looped()", "cmd_args: a list nested more than 1000 deep");
+}
+
+test "cmd_args: add appends to the same cmd_args, copy makes another, relative_to sets the origin; each is equal only to itself" {
+    try expectShows("", "(lambda c: (c.add(\"b\", [\"c\"]) == c, c, cmd_args() == cmd_args()))(cmd_args(\"a\"))", "(True, cmd_args(\"a\", \"b\", \"c\"), False)");
+    try expectShows("", "(lambda c: (lambda k: (c.add(\"b\"), k, k == c))(c.copy()))(cmd_args(\"a\", hidden = \"h\", delimiter = \",\"))", "(cmd_args(\"a\", \"b\", hidden=[\"h\"], delimiter=\",\"), cmd_args(\"a\", hidden=[\"h\"], delimiter=\",\"), False)");
+    try expectShows("", "cmd_args(\"a\").copy()", "cmd_args(\"a\")");
+    try expectShows("", "[cmd_args(\"a\").relative_to(test_artifact(\"d\"), parent = 1), cmd_args(\"a\", delimiter = \",\").relative_to(test_artifact(\"e\")), cmd_args(relative_to = (test_artifact(\"d\"), 2)).relative_to(test_artifact(\"e\"))]", "[cmd_args(\"a\", relative_to=<source artifact d>, relative_to_parent=1), cmd_args(\"a\", relative_to=<source artifact e>, delimiter=\",\"), cmd_args(relative_to=<source artifact e>)]");
+    try expectShowsRefused("", "cmd_args().relative_to()", "relative_to: missing argument for directory");
+    try expectShowsRefused("", "cmd_args().relative_to(\"d\")", "Type of parameter `directory` doesn't match, expected `Artifact | CellRoot | OutputArtifact | ProjectRoot`, actual `string (repr: \"d\")`");
+    try expectShowsRefused("", "cmd_args().relative_to(test_artifact(\"d\"), parent = \"x\")", "Type of parameter `parent` doesn't match, expected `int`, actual `string (repr: \"x\")`");
+    try expectShowsRefused("", "cmd_args().relative_to(test_artifact(\"d\"), parent = -1)", "Integer value is too big to fit in u32: -1");
+    try expectShowsRefused("", "cmd_args().add(1)", "Expected `" ++ typing.arg_or_list_text ++ "`, but got `int (repr: 1)`");
+    try expectShowsRefused("", "cmd_args().add(x = 1)", "add: unexpected keyword argument \"x\"");
+    try expectShowsRefused("", "cmd_args().copy(1)", "copy: got 1 arguments, want at most 0");
+}
+
+test "cmd_args: written to JSON as its arguments, hidden arguments and options, each argument as it is written" {
+    try expectShows("", "json.encode(cmd_args(\"a\", test_artifact(\"x\")))", "\"{\\\"items\\\":[\\\"\\\\\\\"a\\\\\\\"\\\",\\\"<source artifact x>\\\"],\\\"hidden\\\":[],\\\"options\\\":null}\"");
+    try expectShows("", "json.encode(cmd_args(hidden = \"h\", relative_to = test_artifact(\"d\"), quote = \"shell\", delimiter = \",\"))", "\"{\\\"items\\\":[],\\\"hidden\\\":[\\\"\\\\\\\"h\\\\\\\"\\\"],\\\"options\\\":{\\\"relative_to\\\":[\\\"<source artifact d>\\\",0],\\\"absolute_prefix\\\":null,\\\"absolute_suffix\\\":null,\\\"parent\\\":0,\\\"ignore_artifacts\\\":false,\\\"salt_hidden\\\":false,\\\"delimiter\\\":\\\",\\\",\\\"format\\\":null,\\\"prepend\\\":null,\\\"quote\\\":\\\"Shell\\\",\\\"replacements\\\":[]}}\"");
+    try expectShows("", "json.encode(cmd_args(prepend = \"p\"))", "\"{\\\"items\\\":[],\\\"hidden\\\":[],\\\"options\\\":{\\\"relative_to\\\":null,\\\"absolute_prefix\\\":null,\\\"absolute_suffix\\\":null,\\\"parent\\\":0,\\\"ignore_artifacts\\\":false,\\\"salt_hidden\\\":false,\\\"delimiter\\\":null,\\\"format\\\":null,\\\"prepend\\\":\\\"p\\\",\\\"quote\\\":null,\\\"replacements\\\":[]}}\"");
+}
+
+/// A `cmd_args` in a dependency's provider, frozen: `add` and `relative_to` refuse to change it, `copy` makes one that changes.
+const frozen_defs =
+    \\OutInfo = provider(fields = ["out"])
+    \\def _b(ctx):
+    \\    return [DefaultInfo(), OutInfo(out = cmd_args("a"))]
+    \\b = rule(impl = _b, attrs = {})
+    \\def _t(ctx):
+    \\    c = ctx.attrs.d[OutInfo].out
+    \\    if ctx.attrs.how == "add":
+    \\        c.add("x")
+    \\    elif ctx.attrs.how == "relative":
+    \\        c.relative_to(test_artifact("d"))
+    \\    return [DefaultInfo(), OutInfo(out = c.copy().add("y"))]
+    \\t = rule(impl = _t, attrs = {"d": attrs.dep(), "how": attrs.string()})
+    \\
+;
+
+test "cmd_args: a frozen cmd_args refuses add and relative_to, and its copy is not frozen" {
+    const fs = pt.files(frozen_defs,
+        \\load("//pkg:defs.bzl", "b", "t")
+        \\b(name = "b")
+        \\t(name = "add", d = ":b", how = "add")
+        \\t(name = "relative", d = ":b", how = "relative")
+        \\t(name = "copy", d = ":b", how = "copy")
+        \\
+    );
+    const immutable = "Error unpacking value for parameter `this` of type `cmd_args\n\nCaused by:\n    Immutable";
+    try kit.expectRefused(&fs, "//pkg:add", immutable);
+    try kit.expectRefused(&fs, "//pkg:relative", immutable);
+    try kit.expectOutcome(&fs, "//pkg:copy", "storable true: Providers([" ++ pt.default_info ++ ", OutInfo(out=cmd_args(\"a\", \"y\"))])");
+}
 
 const head =
     \\    src = ctx.attrs.src
@@ -53,16 +146,6 @@ test "cmd_args: a cmd_args and its inputs are written whole or refused by a writ
     );
 }
 
-test "cmd_args: json.encode writes its arguments and hidden values as their text, and every field of its options or None, keys sorted" {
-    try expect(
-        \\    plain = json.decode(json.encode(cmd_args("a", hidden = "h")))
-        \\    o = json.decode(json.encode(cmd_args("a", format = "-{}", quote = "shell", relative_to = (src, 1), replace_regex = ("a", "b"))))["options"]
-        \\    none = json.decode(json.encode(cmd_args("a", delimiter = ",")))["options"]
-        \\
-    , "[plain, [o[k] for k in o], none[\"relative_to\"], none[\"delimiter\"], none[\"quote\"]]",
-        \\[{"hidden": ["\"h\""], "items": ["\"a\""], "options": None}, [None, None, None, "-{}", False, 0, None, "Shell", ["<source artifact pkg/a.c>", 1], [["a", "b"]], False], None, ",", None]
-    );
-}
 
 test "cmd_args: nested cmd_args, RunInfo and lists at any depth flatten in order, with every kind of argument" {
     try expect(
@@ -74,90 +157,50 @@ test "cmd_args: nested cmd_args, RunInfo and lists at any depth flatten in order
     );
 }
 
-test "cmd_args: a value that is no argument is refused, naming the kinds a cmd_args takes" {
-    const want = "Expected `Artifact | CellPath | Label | OutputArtifact | RunInfo | TargetLabel | cmd_args | str | list`, but got ";
-    try fails("    cmd_args(1)\n", want ++ "`int (repr: 1)`");
+test "cmd_args: a value that is no argument is refused at any depth, and an environment value or an input that is not one argument" {
+    const want = "Expected `" ++ typing.arg_or_list_text ++ "`, but got ";
     try fails("    cmd_args([\"a\", [None]])\n", want ++ "`NoneType (repr: None)`");
-    try fails("    cmd_args((\"a\",))\n", want ++ "`tuple (repr: (\"a\",))`");
-    try fails("    cmd_args(ctx.label.configured_target())\n", want ++ "`ConfiguredTargetLabel (repr: root//pkg:t ({L}))`");
+    try fails("    cmd_args(ctx.label.configured_target())\n", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (root//pkg:t ({L}),))`");
     try fails("    cmd_args(hidden = [True])\n", want ++ "`bool (repr: True)`");
-    try fails("    cmd_args(OutInfo(out = 1))\n", want ++ "`Provider (repr: OutInfo(out=1))`");
-    try fails("    cmd_args().add(\"a\", 1)\n", want ++ "`int (repr: 1)`");
-    try fails("    RunInfo(args = {})\n", want ++ "`dict (repr: {})`");
-    const one = "Expected `Artifact | CellPath | Label | OutputArtifact | RunInfo | TargetLabel | cmd_args | str`, but got ";
+    try fails("    cmd_args().add(\"a\", OutInfo(out = 1))\n", want ++ "`Provider (repr: OutInfo(out=1))`");
+    const one = "Expected `" ++ typing.arg_text ++ "`, but got ";
     try fails("    render_args(\"a\", env = {\"X\": 1})\n", one ++ "`int (repr: 1)`");
     try fails("    render_args(\"a\", env = {\"X\": [\"l\"]})\n", one ++ "`list (repr: [\"l\"])`");
     try fails("    make_inputs([1])\n", one ++ "`int (repr: 1)`");
 }
 
-test "cmd_args: each option of the wrong type, an unknown quote style, a count of directories that is no u32 and a bad pattern are refused" {
-    try fails("    cmd_args(quote = \"bash\")\n", "Unknown quoting style `bash`");
-    try fails("    cmd_args(parent = -12)\n", "Integer value is too big to fit in u32: -12");
-    try fails("    cmd_args(parent = 1 << 40)\n", "Integer value is too big to fit in u32: 1099511627776");
-    try fails("    cmd_args(parent = 1 << 70)\n", "Integer value is too big to fit in u32: 1180591620717411303424");
-    try fails("    cmd_args(parent = \"1\")\n", "cmd_args: for parameter parent: got string, want int");
-    try fails("    cmd_args(format = 1)\n", "cmd_args: for parameter format: got int, want str");
-    // Buck2's options without a default are `Option` parameters: left out, never `None`.
-    try fails("    cmd_args(delimiter = None)\n", "cmd_args: for parameter delimiter: got NoneType, want str");
-    try fails("    cmd_args(quote = None)\n", "cmd_args: for parameter quote: got NoneType, want str");
-    try fails("    cmd_args(\"a\", hidden = None)\n", "Expected `Artifact | CellPath | Label | OutputArtifact | RunInfo | TargetLabel | cmd_args | str | list`, but got `NoneType (repr: None)`");
-    try fails("    cmd_args(relative_to = None)\n", "cmd_args: for parameter relative_to: got NoneType, want Artifact | OutputArtifact | (Artifact | OutputArtifact, int)");
-    try fails("    cmd_args(ignore_artifacts = 1)\n", "cmd_args: for parameter ignore_artifacts: got int, want bool");
-    try fails("    cmd_args(relative_to = \"x\")\n", "cmd_args: for parameter relative_to: got string, want Artifact | OutputArtifact | (Artifact | OutputArtifact, int)");
-    try fails("    cmd_args(relative_to = (\"x\", 1))\n", "cmd_args: for parameter relative_to: got tuple, want Artifact | OutputArtifact | (Artifact | OutputArtifact, int)");
-    try fails("    cmd_args(relative_to = (src, 1, 2))\n", "cmd_args: for parameter relative_to: got tuple, want Artifact | OutputArtifact | (Artifact | OutputArtifact, int)");
-    try fails("    cmd_args(relative_to = (src, -1))\n", "Integer value is too big to fit in u32: -1");
-    try fails("    cmd_args(replace_regex = \"x\")\n", "cmd_args: for parameter replace_regex: got string, want (str, str) | list[(str, str)]");
-    try fails("    cmd_args(replace_regex = [(\"a\",)])\n", "cmd_args: for parameter replace_regex: got list, want (str, str) | list[(str, str)]");
-    try fails("    cmd_args(replace_regex = [(\"a\", 1)])\n", "cmd_args: for parameter replace_regex: got list, want (str, str) | list[(str, str)]");
-    try fails("    cmd_args(replace_regex = [(1, \"a\")])\n", "cmd_args: for parameter replace_regex: got list, want (str, str) | list[(str, str)]");
-    try fails("    cmd_args(replace_regex = [\"a\"])\n", "cmd_args: for parameter replace_regex: got list, want (str, str) | list[(str, str)]");
+test "cmd_args: replace_regex takes a pair or a list of pairs, written and encoded as given, and a pattern that does not parse is refused" {
+    try expect(
+        \\    xs = [cmd_args(replace_regex = ("x", "y")), cmd_args("a", replace_regex = [("a", "b"), ("c+", "d")]), cmd_args(replace_regex = [])]
+        \\
+    , "[repr(x) for x in xs] + [json.decode(json.encode(xs[1]))[\"options\"][\"replacements\"]]",
+        \\["cmd_args(replacements=[(\"x\", \"y\")])", "cmd_args(\"a\", replacements=[(\"a\", \"b\"), (\"c+\", \"d\")])", "cmd_args()", [["a", "b"], ["c+", "d"]]]
+    );
     try fails("    cmd_args(replace_regex = (\"(\", \"x\"))\n", "regex parse error in `(`: " ++ open_group);
-    try fails("    cmd_args(nope = 1)\n", "cmd_args: unexpected keyword argument \"nope\"");
+}
+
+test "cmd_args: inputs and outputs are made with each allocation refused in turn" {
+    try expectShows("", "len(cmd_args(\"a\", test_artifact(\"d\")).inputs)", "1");
+    try expectShows("", "cmd_args(\"a\", test_artifact(\"d\")).outputs", "[]");
 }
 
 /// What the regex module says of the pattern `(`.
 const open_group = "unclosed group";
 
-test "cmd_args: add() appends and gives the same cmd_args, copy() a new one, relative_to() sets the option; each refuses bad arguments" {
+test "cmd_args: what add() appends and what relative_to() sets is what renders" {
     try expect(
         \\    c = cmd_args("a", format = "-{}")
-        \\    d = c.add("b", ["c"])
-        \\    e = c.copy()
-        \\    e.add("x")
-        \\    f = cmd_args(hidden = ["z"]).copy()
-        \\    f.add("y")
+        \\    c.add("b", ["c"])
         \\    g = cmd_args(src)
         \\    g.relative_to(src)
-        \\    h = g.relative_to(dep.f, parent = 1)
+        \\    g.relative_to(dep.f, parent = 1)
         \\
-    , "[repr(c), repr(d), repr(e), repr(f), repr(h), get_args(c), get_args(h), dir(c), hasattr(c, \"nope\")]",
-        \\["cmd_args(\"a\", \"b\", \"c\", format=\"-{}\")", "cmd_args(\"a\", \"b\", \"c\", format=\"-{}\")", "cmd_args(\"a\", \"b\", \"c\", \"x\", format=\"-{}\")", "cmd_args(\"y\", hidden=[\"z\"])", "cmd_args(<source artifact pkg/a.c>, relative_to=<build artifact o/out.txt bound to root//pkg:b ({L})>, relative_to_parent=1)", ["-a", "-b", "-c"], ["../../../pkg/a.c"], ["add", "copy", "inputs", "outputs", "relative_to"], False]
+    , "[get_args(c), get_args(g)]",
+        \\[["-a", "-b", "-c"], ["../../../pkg/a.c"]]
     );
-    try fails("    cmd_args().add(x = 1)\n", "add: unexpected keyword argument \"x\"");
-    try fails("    cmd_args().copy(1)\n", "copy: got 1 arguments, want at most 0");
-    try fails("    cmd_args().relative_to(\"x\")\n", "relative_to: for parameter directory: got string, want Artifact | OutputArtifact");
-    try fails("    cmd_args().relative_to(src, parent = -1)\n", "Integer value is too big to fit in u32: -1");
-    try fails("    cmd_args().relative_to(src, parent = \"1\")\n", "relative_to: for parameter parent: got string, want int");
-    try fails("    cmd_args().relative_to()\n", "relative_to: missing argument for directory");
 }
 
-test "cmd_args: once frozen, add() and relative_to() are refused and copy() gives one that can change" {
-    // The values a dependency returned are frozen: `//pkg:b`'s `FileInfo` here holds no cmd_args, so a RunInfo made at the module's
-    // top level stands for one; its `args` freeze with the module.
-    try expectFrozen("    FROZEN.args.add(\"x\")\n", "error: Immutable");
-    try expectFrozen("    FROZEN.args.relative_to(ctx.attrs.src)\n", "error: Immutable");
-    try expectFrozen("    c = FROZEN.args.copy()\n    c.add(\"x\")\n    return [DefaultInfo(), OutInfo(out = repr(c))]\n", "storable true: Providers([" ++ pt.default_info ++ ", OutInfo(out=\"cmd_args(cmd_args(\\\"f\\\", hidden=[\\\"h\\\"]), cmd_args(\\\"f\\\", hidden=[\\\"h\\\"]), \\\"x\\\")\")])");
-}
 
-/// Expects the analysis of `//pkg:t`, its `defs.bzl` starting with a frozen `FROZEN = RunInfo([C, C])` (one cmd_args twice, frozen
-/// once) and its implementation running
-/// `body`, to give `want`.
-fn expectFrozen(comptime body: []const u8, comptime want: []const u8) !void {
-    var files = comptime at.repo(body, "None");
-    files[0][1] = "C = cmd_args(\"f\", hidden = [\"h\"])\nFROZEN = RunInfo([C, C])\n" ++ comptime at.defs(body, "None");
-    try kit.expectOutcomeOf(&files, "//pkg:t", want, true);
-}
 
 test "cmd_args: inputs holds each input once, the hidden ones too, has a length and equals another of the same inputs in any order" {
     try expect(
@@ -241,15 +284,13 @@ test "cmd_args: experimental_salt_hidden makes the hidden values inputs for thei
     );
 }
 
-test "cmd_args: RunInfo takes its args by position or by name, always as a new cmd_args, an empty one by default" {
+test "cmd_args: a RunInfo renders as its args, and gives their inputs" {
     try expect(
         \\    c = cmd_args("a", format = "-{}")
-        \\    xs = [RunInfo(args = c), RunInfo(c), RunInfo(), RunInfo(args = "s"), RunInfo(args = RunInfo(["x"]))]
         \\
-    , "[repr(x) for x in xs] + [type(xs[0].args), xs[0].args == c, get_args(xs[0]), get_args(xs[4]), len(xs[2].args.inputs), RunInfo(cmd_args(src)).args.inputs == make_inputs([src])]",
-        \\["RunInfo(args=cmd_args(cmd_args(\"a\", format=\"-{}\")))", "RunInfo(args=cmd_args(cmd_args(\"a\", format=\"-{}\")))", "RunInfo(args=cmd_args())", "RunInfo(args=cmd_args(\"s\"))", "RunInfo(args=cmd_args(RunInfo(args=cmd_args(\"x\"))))", "cmd_args", False, ["-a"], ["x"], 0, True]
+    , "[get_args(RunInfo(args = c)), get_args(RunInfo(args = RunInfo([\"x\"]))), len(RunInfo().args.inputs), RunInfo(cmd_args(src)).args.inputs == make_inputs([src])]",
+        \\[["-a"], ["x"], 0, True]
     );
-    try fails("    RunInfo(\"a\", \"b\")\n", "RunInfo: got 2 arguments, want at most 1");
 }
 
 test "cmd_args: a cmd_args and its inputs are kept in a store, with every kind of option" {

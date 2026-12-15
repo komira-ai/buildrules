@@ -1,92 +1,55 @@
-//! `cmd_args` as Buck2 has it (app/buck2_build_api/src/interpreter/rule_defs/cmd_args: typ.rs, options.rs, traits.rs and value_as.rs,
-//! and provider/builtin/run_info.rs, at the commit analysis.zig names): a mutable list of the arguments of a command, and the options
-//! that say how they are written; and `RunInfo`, the provider whose `args` is one.
+//! `cmd_args`, Buck2's command line as a value (app/buck2_build_api/src/interpreter/rule_defs/cmd_args: typ.rs and options.rs, at the
+//! commit analysis.zig names): the arguments, the hidden arguments, and the options of how they are written.
 //!
-//! `cmd_args(*args, hidden, delimiter, format, prepend, quote, ignore_artifacts=False, experimental_salt_hidden=False, absolute_prefix,
-//! absolute_suffix, parent=0, relative_to, replace_regex=[])` makes one; an option without a default is left out, never `None`, as Buck2's
-//! `Option` parameters take it (`None` is refused as a value of the wrong type).
-//! Each argument (and each value of `hidden`) is a string, an artifact, an output artifact, a `Label`, a `TargetLabel`, a `CellPath`, a
-//! `RunInfo`, another `cmd_args`, or a list of these at any depth, which is added item by item in order. The options:
+//! `cmd_args(*args, hidden, delimiter, format, prepend, quote, ignore_artifacts, experimental_salt_hidden, absolute_prefix,
+//! absolute_suffix, parent, relative_to, replace_regex)`: each positional argument a command-line argument (typing.zig, `isArg`) or a
+//! list of such, at any depth, flattened; every other parameter named. A value that is neither is refused as Buck2 refuses it: a
+//! positional argument by the type of `args` (``Type of parameter `args` doesn't match, expected `tuple[..., ...]`, actual `tuple
+//! (repr: (1,))` ``), an element of a list with ``Expected `...`, but got `int (repr: 1)` ``. `format = "{}"` is no format; `quote`
+//! is `"shell"` or refused (``Unknown quoting style `x` ``); `parent` and the parent of `relative_to = (origin, n)` fit in 32 bits
+//! (``Integer value is too big to fit in u32: -1``). `replace_regex` is a `(pattern, replacement)` pair or a list of them, each
+//! pattern a string read by engine/regex when the `cmd_args` is made (``regex parse error in `<pattern>`: <why>``); Buck2's `regex()`
+//! values are not made by the engine.
 //!
-//! | option | what it does to the arguments written inside it |
-//! |---|---|
-//! | `format` | each argument is the format with every `{}` replaced by it; a format of `{}` alone is dropped |
-//! | `delimiter` | the arguments are joined into one, the delimiter between them |
-//! | `prepend` | a separate argument before each one; with a delimiter, written before each part of the joined argument |
-//! | `quote = "shell"` | each argument quoted for a Unix shell (render.zig, `shellQuote`); any other style is refused |
-//! | `replace_regex` | a `(pattern, replacement)` pair or a list of them, applied to each argument in order, before `format` |
-//! | `absolute_prefix`, `absolute_suffix` | written before and after the path of each artifact |
-//! | `parent` | each artifact's path is that of its `parent`th directory |
-//! | `relative_to` | an artifact or output artifact, or `(artifact, parent)`: each artifact's path is written relative to it (or to its `parent`th directory) |
-//! | `ignore_artifacts` | the artifacts are written but are no input of the command, except an output whose path is made from its content, which is needed for its path only |
-//! | `hidden` | inputs of the command that are not written |
-//! | `experimental_salt_hidden` | the `hidden` values are inputs whose digest only the command needs |
+//! A `cmd_args` is written `cmd_args("a", "b", hidden=["h"], format="x{}y", quote="shell")`: its arguments, its hidden ones when it
+//! has some, then each option set, in Buck2's order. Its type is `cmd_args`. It is equal only to itself and is not hashable, as in
+//! Buck2. Its methods: `add(*args)`, which adds arguments as the constructor does and gives the same `cmd_args`; `relative_to(origin,
+//! parent = 0)`; and `copy()`, a new `cmd_args` with the same arguments and options. A frozen one refuses `add` and `relative_to`
+//! (``Error unpacking value for parameter `this` of type `cmd_args``, caused by ``Immutable``).
 //!
-//! The methods: `add(*args)` adds arguments and gives the same `cmd_args`; `relative_to(directory, *, parent=0)` sets that option;
-//! `copy()` gives a new `cmd_args` with the same arguments, hidden values and options (the values themselves are shared); the
-//! attributes `inputs` (a `CommandLineInputs`: every input, the hidden ones too, with `len()`, and equal to another of the same inputs
-//! in any order) and `outputs` (the list of the output artifacts it holds). Once frozen (its module's or its analysis's end), `add`
-//! and `relative_to` are refused (``Immutable``). It is written as Buck2 writes it: `cmd_args("a", hidden=["b"], format="-{}")`.
+//! Its attributes `inputs` and `outputs` say what a command made of it reads and writes (`walk`): `inputs` a `CommandLineInputs`, every
+//! input once, the hidden ones too, with a length, equal to another of the same inputs in any order, written
+//! `command_line_inputs(<artifact>, ...)`; `outputs` the list of its output artifacts, each once. An artifact is an input once it is
+//! bound: an output read before an action binds it is refused with Buck2's words (artifact.zig, `input`). Under `ignore_artifacts`
+//! only an output whose path is made from its content stays an input, needed for its path only, and its outputs are none; a hidden one
+//! of those is refused (``Artifact(s) {"<repr>", ...} are content-based and `hidden` under `ignore_artifacts`: nothing renders them,
+//! so nothing would carry their content to the action``). Under `experimental_salt_hidden` the hidden values are inputs needed for
+//! their digest only. Lists and `cmd_args` nested past the evaluator's limit (`max_nesting`) are refused, not followed.
 //!
-//! What a command reads and writes (`walk`): each artifact is an input once it is bound (an output read before an action binds it is
-//! refused with Buck2's words, artifact.zig `input`), each output artifact an output. Rendering the arguments is render.zig.
-//!
-//! The refusals, in Buck2's words:
-//!
-//! | case | message |
-//! |---|---|
-//! | a value that is no argument | ``Expected `<the kinds above>`, but got `<type> (repr: <repr>)` `` |
-//! | an unknown quote style | ``Unknown quoting style `<style>` `` |
-//! | a negative `parent` | ``Integer value is too big to fit in u32: <n>`` |
-//! | `add` or `relative_to` of a frozen `cmd_args` | ``Immutable`` |
-//! | a hidden output whose path is made from its content, under `ignore_artifacts` | ``Artifact(s) {"<repr>", ...} are content-based and `hidden` under `ignore_artifacts`: nothing renders them, so nothing would carry their content to the action`` |
-//!
-//! Buck2's other kinds of arguments (`CellRoot`, `ProjectRoot`, a macro of `attrs.arg()`, a tagged command line, a transitive set's
-//! projection, a `write_json` argument) and its `regex()` values are not here: the engine makes none of them yet. The refusal of a
-//! value names only the kinds this module takes, and a pattern of `replace_regex` is a string read by the engine's regex module, whose
-//! refusal is its own (``regex parse error in `<pattern>`: <why>``).
+//! Rendering a command line (its argument list, environment, inputs and outputs) is render.zig.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
-const attrs = @import("attrs");
 const regex = @import("regex");
 const artifact = @import("artifact.zig");
-const label = @import("label.zig");
 const provider = @import("provider.zig");
+const typing = @import("typing.zig");
+const builtin = @import("builtin.zig");
+const collection = @import("collection.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
+const Param = eval.args.Param;
 const Artifact = artifact.Artifact;
 const OutputArtifact = artifact.OutputArtifact;
 
-/// The kinds of one argument, as the refusal of another value names them (Buck2's `ValueAsCommandLineLike`, less the kinds the engine
-/// does not make): what an action's `env` takes as a value.
-pub const arg_text = "Artifact | CellPath | Label | OutputArtifact | RunInfo | TargetLabel | cmd_args | str";
-
-/// The kinds a `cmd_args` takes: one argument or a list (Buck2's `StarlarkCommandLineValueUnpack`).
-pub const kinds_text = arg_text ++ " | list";
-
-pub const QuoteStyle = enum { shell };
-
-/// A pair of `replace_regex`: the pattern as written, compiled, and the replacement.
-pub const Replacement = struct {
-    pattern: []const u8,
-    regex: regex.Regex,
-    replacement: []const u8,
-};
-
-/// `relative_to`: an `Artifact` or an `OutputArtifact`, and how many directories above it.
-pub const RelativeTo = struct {
-    origin: Value,
-    parent: u32,
-};
-
-/// The options of a `cmd_args` (Buck2's `CommandLineOptions`).
+/// How a command line is written. Each is set by its parameter of `cmd_args`; null or zero: not set.
 pub const Options = struct {
-    relative_to: ?RelativeTo = null,
+    relative_to: ?Value = null,
+    relative_to_parent: u32 = 0,
     absolute_prefix: ?[]const u8 = null,
     absolute_suffix: ?[]const u8 = null,
     parent: u32 = 0,
@@ -95,19 +58,27 @@ pub const Options = struct {
     delimiter: ?[]const u8 = null,
     format: ?[]const u8 = null,
     prepend: ?[]const u8 = null,
-    quote: ?QuoteStyle = null,
+    /// `quote = "shell"`.
+    quote: bool = false,
+    /// `replace_regex`, in order.
     replacements: []const Replacement = &.{},
 
     /// Whether writing the arguments inside these options differs from writing them alone (Buck2's `changes_builder`): every option but
     /// `ignore_artifacts` and `experimental_salt_hidden`.
     pub fn changesWriting(o: Options) bool {
         return o.relative_to != null or o.absolute_prefix != null or o.absolute_suffix != null or o.parent != 0 or o.delimiter != null or
-            o.format != null or o.prepend != null or o.quote != null or o.replacements.len != 0;
+            o.format != null or o.prepend != null or o.quote or o.replacements.len != 0;
     }
 };
 
-/// A `cmd_args`: its arguments, its hidden values (each a value `isArg` takes, never a list), its options (null: none set) and whether
-/// it is frozen.
+/// A pair of `replace_regex`: the pattern as written, compiled, and the replacement.
+pub const Replacement = struct {
+    pattern: []const u8,
+    regex: regex.Regex,
+    replacement: []const u8,
+};
+
+/// A command line: its arguments and hidden arguments, each a command-line argument, and its options (null: none set).
 pub const CmdArgs = struct {
     items: std.ArrayList(Value) = .empty,
     hidden: std.ArrayList(Value) = .empty,
@@ -118,54 +89,52 @@ pub const CmdArgs = struct {
         return .{ .host = .{ .kind = &kind, .ptr = c } };
     }
 
-    /// The `cmd_args` `v` is, or null.
+    /// The command line `v`, a host value, is, or null.
     pub fn fromValue(v: Value) ?*CmdArgs {
-        if (v != .host or v.host.kind != &kind) return null;
+        if (v.host.kind != &kind) return null;
         return @ptrCast(@alignCast(@constCast(v.host.ptr)));
     }
 };
 
-// ---------------------------------------------------------------------------------------------------------------------------------
-// The arguments.
+pub const kind: eval.value.HostKind = .{
+    .name = "cmd_args",
+    .repr = writeCmdArgs,
+    .freeze = freezeCmdArgs,
+    .attr = cmdArgsAttr,
+    .attr_names = cmdArgsAttrNames,
+    .json = cmdArgsJson,
+};
 
-/// The `RunInfo` instance `v` is, or null.
-pub fn runInfo(v: Value) ?*const provider.Instance {
-    const i = provider.Instance.fromValue(v) orelse return null;
-    return if (i.provider == &run_info) i else null;
+fn of(ptr: *const anyopaque) *CmdArgs {
+    return @ptrCast(@alignCast(@constCast(ptr)));
 }
 
-/// Whether `v` is one argument of a `cmd_args` (a list is not: it is the arguments it holds).
-pub fn isArg(v: Value) bool {
-    if (v == .string) return true;
-    if (v != .host) return false;
-    const k = v.host.kind;
-    if (k == &kind or k == &artifact.kind or k == &artifact.output_kind or k == &label.cell_path_kind) return true;
-    if (label.Label.fromValue(v)) |l| return l.form != .configured_target;
-    return runInfo(v) != null;
+/// A new `cmd_args` holding what `v` is made of (Buck2's `StarlarkCmdArgs::try_from_value`): `v` itself when it is a command-line
+/// argument, each of its elements when it is a list; else the refusal.
+pub fn make(ev: *Eval, v: Value) Error!*CmdArgs {
+    const c = try ev.arena.create(CmdArgs);
+    c.* = .{};
+    try add(ev, &c.items, v, 0);
+    return c;
 }
 
-/// starlark-rust's refusal of a value that is not one of `want` (`unpack_value_err`): `kinds_text` or `arg_text`.
-pub fn notArg(ev: *Eval, v: Value, want: []const u8) Error {
-    return ev.fail("Expected `{}`, but got `{}`", &.{ .{ .s = want }, .{ .s = try attrs.coerce.typeError(ev, ev.arena, v) } });
-}
-
-/// Appends `v` to `to`: an argument as it is, a list item by item, at any depth; anything else refused.
-fn addValue(ev: *Eval, to: *std.ArrayList(Value), v: Value, depth: usize) Error!void {
+/// Adds `v` to `to`: a list's elements one by one, at any depth; a command-line argument as one; anything else refused.
+fn add(ev: *Eval, to: *std.ArrayList(Value), v: Value, depth: usize) Error!void {
+    if (depth == eval.value.max_nesting) return ev.fail("cmd_args: a list nested more than {} deep", &.{.{ .u = eval.value.max_nesting }});
     if (v == .list) {
-        if (depth == eval.value.max_nesting) return ev.fail("cmd_args: a list nested more than {} deep", &.{.{ .u = eval.value.max_nesting }});
-        for (v.list.items.items) |x| try addValue(ev, to, x, depth + 1);
+        for (v.list.items.items) |x| try add(ev, to, x, depth + 1);
         return;
     }
-    if (!isArg(v)) return notArg(ev, v, kinds_text);
+    if (!typing.isArg(v)) return builtin.expected(ev, typing.arg_or_list_text, v);
     try to.append(ev.arena, v);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// cmd_args().
+// The constructor.
 
-pub const b_cmd_args: eval.value.Builtin = .{ .name = "cmd_args", .call = cmdArgsFn };
+pub const constructor: eval.value.Builtin = .{ .name = "cmd_args", .call = construct };
 
-const params = [_]eval.args.Param{
+const params = [_]Param{
     .{ .name = "hidden", .named_only = true },
     .{ .name = "delimiter", .named_only = true },
     .{ .name = "format", .named_only = true },
@@ -180,106 +149,80 @@ const params = [_]eval.args.Param{
     .{ .name = "replace_regex", .named_only = true },
 };
 
-const P = enum { hidden, delimiter, format, prepend, quote, ignore_artifacts, salt_hidden, absolute_prefix, absolute_suffix, parent, relative_to, replace_regex };
+/// The type of each of `params`, in their order.
+const param_types = [params.len]*const eval.types.Type{
+    &typing.arg_or_list,
+    &typing.str,
+    &typing.str,
+    &typing.str,
+    &typing.str,
+    &typing.bool,
+    &typing.bool,
+    &typing.str,
+    &typing.str,
+    &typing.int,
+    &typing.relative_to,
+    &typing.replace_regex,
+};
 
-fn cmdArgsFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
-    var given: [params.len]?Value = undefined;
-    try eval.args.bind(ev, "cmd_args", .{ .positional = &.{}, .named = args.named }, &params, &given);
-    const g = struct {
-        fn at(x: *const [params.len]?Value, p: P) ?Value {
-            return x[@intFromEnum(p)];
-        }
-    }.at;
-    // The options that are strings or None, and the flags, each checked by one loop.
-    const strings = [_]P{ .delimiter, .format, .prepend, .absolute_prefix, .absolute_suffix, .quote };
-    var text: [strings.len]?[]const u8 = undefined;
-    for (strings, &text) |p, *x| x.* = try optString(ev, params[@intFromEnum(p)].name, g(&given, p));
-    const flags = [_]P{ .ignore_artifacts, .salt_hidden };
-    var set: [flags.len]bool = undefined;
-    for (flags, &set) |p, *x| x.* = try flag(ev, params[@intFromEnum(p)].name, g(&given, p));
-    var o: Options = .{
-        .delimiter = text[0],
-        // Buck2 drops the format that writes an argument as it is.
-        .format = if (text[1]) |f| (if (std.mem.eql(u8, f, "{}")) null else f) else null,
-        .prepend = text[2],
-        .absolute_prefix = text[3],
-        .absolute_suffix = text[4],
-        .ignore_artifacts = set[0],
-        .salt_hidden = set[1],
-        .parent = if (g(&given, .parent)) |p| try parentCount(ev, "cmd_args", "parent", p) else 0,
-    };
-    if (text[5]) |q| o.quote = try quoteStyle(ev, q);
-    if (g(&given, .relative_to)) |r| o.relative_to = try relativeTo(ev, r);
-    if (g(&given, .replace_regex)) |r| o.replacements = try replacements(ev, r);
+const args_type = "tuple[" ++ typing.arg_or_list_text ++ ", ...]";
+
+fn construct(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    var out: [params.len]?Value = undefined;
+    try eval.args.bind(ev, "cmd_args", .{ .positional = &.{}, .named = args.named }, &params, &out);
+    for (args.positional) |v| {
+        if (!typing.arg_or_list.matches(v)) return @import("rule").spec.paramType(ev, "args", args_type, .{ .tuple = args.positional });
+    }
+    for (params, param_types, out) |p, t, o| {
+        if (o) |v| try builtin.checkParam(ev, p.name, t, v);
+    }
     const c = try ev.arena.create(CmdArgs);
     c.* = .{};
-    if (o.delimiter != null or o.format != null or o.prepend != null or o.quote != null or o.ignore_artifacts or o.salt_hidden or
-        o.absolute_prefix != null or o.absolute_suffix != null or o.parent != 0 or o.relative_to != null or o.replacements.len != 0)
-    {
+    var o: Options = .{
+        .delimiter = str(out[1]),
+        .format = str(out[2]),
+        .prepend = str(out[3]),
+        .ignore_artifacts = flag(out[5]),
+        .salt_hidden = flag(out[6]),
+        .absolute_prefix = str(out[7]),
+        .absolute_suffix = str(out[8]),
+    };
+    if (o.format) |f| if (std.mem.eql(u8, f, "{}")) {
+        o.format = null;
+    };
+    if (out[4]) |q| {
+        if (!std.mem.eql(u8, q.string, "shell")) return ev.fail("Unknown quoting style `{}`", &.{.{ .s = q.string }});
+        o.quote = true;
+    }
+    if (out[9]) |p| o.parent = try toU32(ev, p);
+    if (out[10]) |r| {
+        if (r == .tuple) {
+            o.relative_to = r.tuple[0];
+            o.relative_to_parent = try toU32(ev, r.tuple[1]);
+        } else o.relative_to = r;
+    }
+    if (out[11]) |r| o.replacements = try replacements(ev, r);
+    if (anySet(o)) {
         const kept = try ev.arena.create(Options);
         kept.* = o;
         c.options = kept;
     }
-    for (args.positional) |v| try addValue(ev, &c.items, v, 0);
-    if (g(&given, .hidden)) |h| try addValue(ev, &c.hidden, h, 0);
+    for (args.positional) |v| try add(ev, &c.items, v, 0);
+    if (out[0]) |h| try add(ev, &c.hidden, h, 0);
     return c.toValue();
 }
 
-/// The string of the option `name`, or null when it is not given or None.
-fn optString(ev: *Eval, name: []const u8, v: ?Value) Error!?[]const u8 {
-    const x = v orelse return null;
-    if (x != .string) return eval.args.wrongType(ev, "cmd_args", name, x, "str");
-    return x.string;
+/// Whether an option of `o` is set: Buck2 makes the options only then.
+fn anySet(o: Options) bool {
+    return o.relative_to != null or o.absolute_prefix != null or o.absolute_suffix != null or o.parent != 0 or o.ignore_artifacts or
+        o.salt_hidden or o.delimiter != null or o.format != null or o.prepend != null or o.quote or o.replacements.len != 0;
 }
 
-fn flag(ev: *Eval, name: []const u8, v: ?Value) Error!bool {
-    const x = v orelse return false;
-    if (x != .bool) return eval.args.wrongType(ev, "cmd_args", name, x, "bool");
-    return x.bool;
-}
-
-/// A count of directories, a `u32` in Buck2: a negative int, or one past 32 bits, is refused with starlark-rust's words.
-fn parentCount(ev: *Eval, func: []const u8, name: []const u8, v: Value) Error!u32 {
-    if (v != .int) return eval.args.wrongType(ev, func, name, v, "int");
-    const n = eval.int.toI64(v.int) orelse -1;
-    return std.math.cast(u32, n) orelse ev.fail("Integer value is too big to fit in u32: {}", &.{.{ .v = v }});
-}
-
-fn quoteStyle(ev: *Eval, s: []const u8) Error!QuoteStyle {
-    if (std.mem.eql(u8, s, "shell")) return .shell;
-    return ev.fail("Unknown quoting style `{}`", &.{.{ .s = s }});
-}
-
-/// The type of an origin of `relative_to`, as a refusal names it.
-const origin_text = "Artifact | OutputArtifact";
-
-/// `relative_to`: an origin, or a tuple of an origin and a count of directories.
-fn relativeTo(ev: *Eval, v: Value) Error!RelativeTo {
-    if (isOrigin(v)) return .{ .origin = v, .parent = 0 };
-    if (v == .tuple and v.tuple.len == 2 and isOrigin(v.tuple[0])) {
-        return .{ .origin = v.tuple[0], .parent = try parentCount(ev, "cmd_args", "relative_to", v.tuple[1]) };
-    }
-    return eval.args.wrongType(ev, "cmd_args", "relative_to", v, origin_text ++ " | (" ++ origin_text ++ ", int)");
-}
-
-fn isOrigin(v: Value) bool {
-    return Artifact.fromValue(v) != null or OutputArtifact.fromValue(v) != null;
-}
-
-const regex_text = "(str, str) | list[(str, str)]";
-
-/// `replace_regex`: one `(pattern, replacement)` tuple or a list of them, each pattern compiled.
+/// `replace_regex`, a pair or a list of pairs (its type checked), each pattern compiled.
 fn replacements(ev: *Eval, v: Value) Error![]const Replacement {
-    const pairs: []const Value = switch (v) {
-        .tuple => &.{v},
-        .list => |l| l.items.items,
-        else => return eval.args.wrongType(ev, "cmd_args", "replace_regex", v, regex_text),
-    };
+    const pairs: []const Value = if (v == .tuple) &.{v} else v.list.items.items;
     const out = try ev.arena.alloc(Replacement, pairs.len);
     for (pairs, out) |p, *r| {
-        if (p != .tuple or p.tuple.len != 2 or p.tuple[0] != .string or p.tuple[1] != .string) {
-            return eval.args.wrongType(ev, "cmd_args", "replace_regex", v, regex_text);
-        }
         const pattern = p.tuple[0].string;
         var why: []const u8 = "";
         const re = regex.compile(ev.arena, pattern, &why) catch |e| switch (e) {
@@ -291,33 +234,35 @@ fn replacements(ev: *Eval, v: Value) Error![]const Replacement {
     return out;
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------------
-// The value.
-
-pub const kind: eval.value.HostKind = .{
-    .name = "cmd_args",
-    .repr = write,
-    .freeze = freeze,
-    .attr = attr,
-    .attr_names = attrNames,
-    .json = json,
-};
-
-fn of(ptr: *const anyopaque) *CmdArgs {
-    return @ptrCast(@alignCast(@constCast(ptr)));
+fn str(v: ?Value) ?[]const u8 {
+    return if (v) |x| x.string else null;
 }
 
-/// `cmd_args(<items>, hidden=[<values>], <option>=<value>, ...)`, as Buck2's `Display` writes it.
-fn write(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
+fn flag(v: ?Value) bool {
+    return if (v) |x| x.bool else false;
+}
+
+/// `v`, an int, as a `u32`, or Buck2's refusal.
+fn toU32(ev: *Eval, v: Value) Error!u32 {
+    const n = eval.int.toI64(v.int) orelse -1;
+    if (n < 0 or n > std.math.maxInt(u32)) return ev.fail("Integer value is too big to fit in u32: {}", &.{.{ .v = v }});
+    return @intCast(n);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// As a value.
+
+/// `cmd_args("a", hidden=["h"], delimiter=",")`: each argument, the hidden ones, then each option set (Buck2's `iter_fields_display`).
+fn writeCmdArgs(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
     const c = of(ptr);
+    var sep: Sep = .{ .w = w };
     try w.writeAll("cmd_args(");
-    var first = true;
     for (c.items.items) |v| {
-        try separate(w, &first);
+        try sep.next();
         try eval.value.writeRepr(w, v, depth + 1);
     }
     if (c.hidden.items.len != 0) {
-        try separate(w, &first);
+        try sep.next();
         try w.writeAll("hidden=[");
         for (c.hidden.items, 0..) |v, i| {
             if (i != 0) try w.writeAll(", ");
@@ -325,185 +270,185 @@ fn write(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
         }
         try w.writeAll("]");
     }
-    if (c.options) |o| try writeOptions(w, o, &first, depth);
+    if (c.options) |o| {
+        if (o.relative_to) |r| {
+            try sep.next();
+            try w.writeAll("relative_to=");
+            try eval.value.writeRepr(w, r, depth + 1);
+            if (o.relative_to_parent != 0) try sep.int("relative_to_parent", o.relative_to_parent);
+        }
+        try sep.string("absolute_prefix", o.absolute_prefix);
+        try sep.string("absolute_suffix", o.absolute_suffix);
+        if (o.parent != 0) try sep.int("parent", o.parent);
+        if (o.ignore_artifacts) try sep.word("ignore_artifacts=True");
+        if (o.salt_hidden) try sep.word("experimental_salt_hidden=True");
+        try sep.string("delimiter", o.delimiter);
+        try sep.string("format", o.format);
+        try sep.string("prepend", o.prepend);
+        if (o.quote) try sep.word("quote=\"shell\"");
+        if (o.replacements.len != 0) {
+            try sep.next();
+            try w.writeAll("replacements=[");
+            for (o.replacements, 0..) |r, i| {
+                if (i != 0) try w.writeAll(", ");
+                try w.writeAll("(");
+                try eval.value.writeQuoted(w, r.pattern);
+                try w.writeAll(", ");
+                try eval.value.writeQuoted(w, r.replacement);
+                try w.writeAll(")");
+            }
+            try w.writeAll("]");
+        }
+    }
     try w.writeAll(")");
 }
 
-fn separate(w: *Writer, first: *bool) Writer.Error!void {
-    if (!first.*) try w.writeAll(", ");
-    first.* = false;
-}
+/// Writes the parts of a `cmd_args`, `", "` between them.
+const Sep = struct {
+    w: *Writer,
+    first: bool = true,
 
-/// The options that are set, in Buck2's order (`iter_fields_display`).
-fn writeOptions(w: *Writer, o: *const Options, first: *bool, depth: usize) Writer.Error!void {
-    if (o.relative_to) |r| {
-        try separate(w, first);
-        try w.writeAll("relative_to=");
-        try eval.value.writeRepr(w, r.origin, depth + 1);
-        if (r.parent != 0) try w.print(", relative_to_parent={d}", .{r.parent});
+    fn next(s: *Sep) Writer.Error!void {
+        if (!s.first) try s.w.writeAll(", ");
+        s.first = false;
     }
-    try stringOption(w, first, "absolute_prefix", o.absolute_prefix);
-    try stringOption(w, first, "absolute_suffix", o.absolute_suffix);
-    if (o.parent != 0) {
-        try separate(w, first);
-        try w.print("parent={d}", .{o.parent});
-    }
-    if (o.ignore_artifacts) {
-        try separate(w, first);
-        try w.writeAll("ignore_artifacts=True");
-    }
-    if (o.salt_hidden) {
-        try separate(w, first);
-        try w.writeAll("experimental_salt_hidden=True");
-    }
-    try stringOption(w, first, "delimiter", o.delimiter);
-    try stringOption(w, first, "format", o.format);
-    try stringOption(w, first, "prepend", o.prepend);
-    if (o.quote != null) {
-        try separate(w, first);
-        try w.writeAll("quote=\"shell\"");
-    }
-    if (o.replacements.len == 0) return;
-    try separate(w, first);
-    try w.writeAll("replacements=[");
-    for (o.replacements, 0..) |r, i| {
-        if (i != 0) try w.writeAll(", ");
-        try w.writeAll("(");
-        try eval.value.writeQuoted(w, r.pattern);
-        try w.writeAll(", ");
-        try eval.value.writeQuoted(w, r.replacement);
-        try w.writeAll(")");
-    }
-    try w.writeAll("]");
-}
 
-fn stringOption(w: *Writer, first: *bool, name: []const u8, v: ?[]const u8) Writer.Error!void {
-    const s = v orelse return;
-    try separate(w, first);
-    try w.print("{s}=", .{name});
-    try eval.value.writeQuoted(w, s);
-}
+    fn word(s: *Sep, text: []const u8) Writer.Error!void {
+        try s.next();
+        try s.w.writeAll(text);
+    }
 
-fn freeze(ptr: *const anyopaque) void {
+    fn int(s: *Sep, name: []const u8, n: u32) Writer.Error!void {
+        try s.next();
+        try s.w.print("{s}={d}", .{ name, n });
+    }
+
+    fn string(s: *Sep, name: []const u8, v: ?[]const u8) Writer.Error!void {
+        const text = v orelse return;
+        try s.next();
+        try s.w.print("{s}=", .{name});
+        try eval.value.writeQuoted(s.w, text);
+    }
+};
+
+fn freezeCmdArgs(ptr: *const anyopaque) void {
     const c = of(ptr);
-    if (c.frozen) return;
     c.frozen = true;
     for (c.items.items) |v| eval.value.freeze(v);
     for (c.hidden.items) |v| eval.value.freeze(v);
+    if (c.options) |o| if (o.relative_to) |r| eval.value.freeze(r);
 }
 
-/// What `json.encode` writes for a `cmd_args` (Buck2's `Serialize`): its items and hidden values as their text, and its options, every
-/// field of them, or None.
-fn json(ev: *Eval, ptr: *const anyopaque) Error!Value {
-    const c = of(ptr);
-    const options: Value = if (c.options) |o| try optionsJson(ev, o) else .none;
-    return structOf(ev, &.{ "items", "hidden", "options" }, &.{ try reprList(ev, c.items.items), try reprList(ev, c.hidden.items), options });
-}
-
-fn reprList(ev: *Eval, xs: []const Value) Error!Value {
-    const l = try eval.ops.newList(ev, xs.len);
-    for (xs) |x| l.items.appendAssumeCapacity(.{ .string = try eval.value.toRepr(ev, x) });
-    return .{ .list = l };
-}
-
-fn structOf(ev: *Eval, names: []const []const u8, values: []const Value) Error!Value {
-    const s = try ev.arena.create(eval.value.Struct);
-    s.* = .{ .names = names, .values = try ev.arena.dupe(Value, values) };
-    return .{ .structure = s };
-}
-
-fn orNone(s: ?[]const u8) Value {
-    return if (s) |x| .{ .string = x } else .none;
-}
-
-fn optionsJson(ev: *Eval, o: *const Options) Error!Value {
-    const relative: Value = if (o.relative_to) |r| .{ .tuple = try ev.arena.dupe(Value, &.{ .{ .string = try eval.value.toRepr(ev, r.origin) }, Value.of(r.parent) }) } else .none;
-    const pairs = try eval.ops.newList(ev, o.replacements.len);
-    for (o.replacements) |r| pairs.items.appendAssumeCapacity(.{ .tuple = try ev.arena.dupe(Value, &.{ .{ .string = r.pattern }, .{ .string = r.replacement } }) });
-    return structOf(ev, &.{ "relative_to", "absolute_prefix", "absolute_suffix", "parent", "ignore_artifacts", "salt_hidden", "delimiter", "format", "prepend", "quote", "replacements" }, &.{
-        relative,
-        orNone(o.absolute_prefix),
-        orNone(o.absolute_suffix),
-        Value.of(o.parent),
-        .{ .bool = o.ignore_artifacts },
-        .{ .bool = o.salt_hidden },
-        orNone(o.delimiter),
-        orNone(o.format),
-        orNone(o.prepend),
-        if (o.quote != null) .{ .string = "Shell" } else .none,
-        .{ .list = pairs },
-    });
-}
-
-const b_add: eval.value.Builtin = .{ .name = "add", .call = add };
+const b_add: eval.value.Builtin = .{ .name = "add", .call = addMethod };
+const b_copy: eval.value.Builtin = .{ .name = "copy", .call = copyMethod };
 const b_relative_to: eval.value.Builtin = .{ .name = "relative_to", .call = relativeToMethod };
-const b_copy: eval.value.Builtin = .{ .name = "copy", .call = copy };
 
-fn attr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
-    const c = of(ptr);
-    if (std.mem.eql(u8, name, "add")) return try bound(ev, c, &b_add);
-    if (std.mem.eql(u8, name, "relative_to")) return try bound(ev, c, &b_relative_to);
-    if (std.mem.eql(u8, name, "copy")) return try bound(ev, c, &b_copy);
-    if (std.mem.eql(u8, name, "inputs")) return try inputsOf(ev, c.toValue());
-    if (std.mem.eql(u8, name, "outputs")) return try outputsOf(ev, c.toValue());
+fn cmdArgsAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
+    const c = of(ptr).toValue();
+    inline for (.{ &b_add, &b_copy, &b_relative_to }) |m| {
+        if (std.mem.eql(u8, name, m.name)) return try collection.bound(ev, c, m);
+    }
+    if (std.mem.eql(u8, name, "inputs")) return try inputsOf(ev, of(ptr));
+    if (std.mem.eql(u8, name, "outputs")) return try outputsOf(ev, of(ptr));
     return null;
 }
 
-fn attrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
+fn cmdArgsAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
     return &.{ "add", "copy", "inputs", "outputs", "relative_to" };
 }
 
-fn bound(ev: *Eval, c: *const CmdArgs, method: *const eval.value.Builtin) Error!Value {
-    const b = try ev.arena.create(eval.value.Bound);
-    b.* = .{ .receiver = c.toValue(), .method = method };
-    return .{ .bound = b };
-}
-
-/// The `cmd_args` a method is called on, refused once frozen.
+/// The receiver of a method that changes it, or the refusal of a frozen one.
 fn mutable(ev: *Eval, self: ?Value) Error!*CmdArgs {
     const c = CmdArgs.fromValue(self.?).?;
-    if (c.frozen) return ev.fail("Immutable", &.{});
+    if (c.frozen) return ev.fail("Error unpacking value for parameter `this` of type `cmd_args\n\nCaused by:\n    Immutable", &.{});
     return c;
 }
 
-fn add(ev: *Eval, self: ?Value, args: Args) Error!Value {
-    const c = try mutable(ev, self);
+fn addMethod(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try args.noNamed(ev, "add");
-    for (args.positional) |v| try addValue(ev, &c.items, v, 0);
-    return c.toValue();
-}
-
-fn relativeToMethod(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const c = try mutable(ev, self);
-    const ps = [_]eval.args.Param{ .{ .name = "directory", .required = true, .positional_only = true }, .{ .name = "parent", .named_only = true } };
-    var given: [ps.len]?Value = undefined;
-    try eval.args.bind(ev, "relative_to", args, &ps, &given);
-    const d = given[0].?;
-    if (!isOrigin(d)) return eval.args.wrongType(ev, "relative_to", "directory", d, origin_text);
-    const parent = if (given[1]) |p| try parentCount(ev, "relative_to", "parent", p) else 0;
-    const o = c.options orelse made: {
-        const n = try ev.arena.create(Options);
-        n.* = .{};
-        c.options = n;
-        break :made n;
-    };
-    o.relative_to = .{ .origin = d, .parent = parent };
-    return c.toValue();
+    for (args.positional) |v| try add(ev, &c.items, v, 0);
+    return self.?;
 }
 
-fn copy(ev: *Eval, self: ?Value, args: Args) Error!Value {
+fn copyMethod(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try args.count(ev, "copy", 0, 0);
     const c = CmdArgs.fromValue(self.?).?;
     const n = try ev.arena.create(CmdArgs);
-    n.* = .{};
-    try n.items.appendSlice(ev.arena, c.items.items);
-    try n.hidden.appendSlice(ev.arena, c.hidden.items);
+    n.* = .{ .items = try c.items.clone(ev.arena), .hidden = try c.hidden.clone(ev.arena) };
     if (c.options) |o| {
-        const kept = try ev.arena.create(Options);
-        kept.* = o.*;
-        n.options = kept;
+        n.options = try ev.arena.create(Options);
+        n.options.?.* = o.*;
     }
     return n.toValue();
+}
+
+fn relativeToMethod(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [2]?Value = undefined;
+    try eval.args.bind(ev, "relative_to", args, &.{ .{ .name = "directory", .required = true, .positional_only = true }, .{ .name = "parent", .named_only = true } }, &out);
+    try builtin.checkParam(ev, "directory", &typing.relative_origin, out[0].?);
+    if (out[1]) |p| try builtin.checkParam(ev, "parent", &typing.int, p);
+    const c = try mutable(ev, self);
+    const parent = if (out[1]) |p| try toU32(ev, p) else 0;
+    if (c.options == null) {
+        c.options = try ev.arena.create(Options);
+        c.options.?.* = .{};
+    }
+    c.options.?.relative_to = out[0].?;
+    c.options.?.relative_to_parent = parent;
+    return self.?;
+}
+
+/// Buck2's serialization: `{"items": [...], "hidden": [...], "options": ...}`, each argument as it is written, the options null when
+/// none is set.
+fn cmdArgsJson(ev: *Eval, ptr: *const anyopaque) Error!Value {
+    const c = of(ptr);
+    const s = try ev.arena.create(eval.value.Struct);
+    s.* = .{ .names = &.{ "items", "hidden", "options" }, .values = try ev.arena.dupe(Value, &.{
+        try reprs(ev, c.items.items),
+        try reprs(ev, c.hidden.items),
+        if (c.options) |o| try optionsJson(ev, o) else .none,
+    }) };
+    return .{ .structure = s };
+}
+
+fn reprs(ev: *Eval, vs: []const Value) Error!Value {
+    const l = try eval.ops.newList(ev, vs.len);
+    for (vs) |v| l.items.appendAssumeCapacity(.{ .string = try eval.value.toRepr(ev, v) });
+    return .{ .list = l };
+}
+
+fn optionsJson(ev: *Eval, o: *const Options) Error!Value {
+    const s = try ev.arena.create(eval.value.Struct);
+    const relative: Value = if (o.relative_to) |r| .{ .tuple = try ev.arena.dupe(Value, &.{ .{ .string = try eval.value.toRepr(ev, r) }, Value.of(o.relative_to_parent) }) } else .none;
+    s.* = .{
+        .names = &.{ "relative_to", "absolute_prefix", "absolute_suffix", "parent", "ignore_artifacts", "salt_hidden", "delimiter", "format", "prepend", "quote", "replacements" },
+        .values = try ev.arena.dupe(Value, &.{
+            relative,
+            opt(o.absolute_prefix),
+            opt(o.absolute_suffix),
+            Value.of(o.parent),
+            .{ .bool = o.ignore_artifacts },
+            .{ .bool = o.salt_hidden },
+            opt(o.delimiter),
+            opt(o.format),
+            opt(o.prepend),
+            if (o.quote) .{ .string = "Shell" } else .none,
+            try replacementsJson(ev, o.replacements),
+        }),
+    };
+    return .{ .structure = s };
+}
+
+/// The pairs of `replace_regex`, each `(pattern, replacement)`.
+fn replacementsJson(ev: *Eval, rs: []const Replacement) Error!Value {
+    const l = try eval.ops.newList(ev, rs.len);
+    for (rs) |r| l.items.appendAssumeCapacity(.{ .tuple = try ev.arena.dupe(Value, &.{ .{ .string = r.pattern }, .{ .string = r.replacement } }) });
+    return .{ .list = l };
+}
+
+fn opt(v: ?[]const u8) Value {
+    return if (v) |s| .{ .string = s } else .none;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -572,7 +517,8 @@ fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usi
         while (s) |x| : (s = x.up) if (x.kind == .path_only) return;
         return into.output(ev.arena, o);
     }
-    if (runInfo(v)) |i| return visit(ev, i.values[0], scope, into, depth + 1);
+    if (runInfo(v)) |r| return visit(ev, r, scope, into, depth + 1);
+    if (v != .host) return;
     const c = CmdArgs.fromValue(v) orelse return;
     const o: Options = if (c.options) |x| x.* else .{};
     if (!o.ignore_artifacts) {
@@ -673,9 +619,9 @@ pub const Inputs = struct {
 
 pub const inputs_kind: eval.value.HostKind = .{ .name = "CommandLineInputs", .repr = writeInputs, .len = inputsLen, .equals = inputsEquals };
 
-fn inputsOf(ev: *Eval, v: Value) Error!Value {
+fn inputsOf(ev: *Eval, x: *const CmdArgs) Error!Value {
     var c: Collected = .{};
-    try walk(ev, v, &c);
+    try walk(ev, x.toValue(), &c);
     return inputsValue(ev, c.inputs.items);
 }
 
@@ -719,33 +665,16 @@ fn inputsEquals(_: *Eval, ptr: *const anyopaque, other: Value) Error!bool {
     return true;
 }
 
-fn outputsOf(ev: *Eval, v: Value) Error!Value {
+fn outputsOf(ev: *Eval, x: *const CmdArgs) Error!Value {
     var c: Collected = .{};
-    try walk(ev, v, &c);
+    try walk(ev, x.toValue(), &c);
     const l = try eval.ops.newList(ev, c.outputs.items.len);
     for (c.outputs.items) |o| l.items.appendAssumeCapacity(o.toValue());
     return .{ .list = l };
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------------
-// RunInfo.
-
-/// The default of `RunInfo.args`: an empty list, which the call makes a new `cmd_args` of.
-var no_args: eval.value.List = .{ .frozen = true };
-
-/// `RunInfo(args = [])`: a builtin provider whose `args`, given by position or by name, is always a new `cmd_args` of what was given
-/// (Buck2's `StarlarkCmdArgs::try_from_value`).
-pub const run_info: provider.Provider = .{
-    .name = "RunInfo",
-    .file = "",
-    .builtin = true,
-    .fields = &.{.{ .name = "args", .ty = &eval.types.any, .default = .{ .list = &no_args }, .coerce = make, .positional = true }},
-};
-
-/// A new `cmd_args` of the arguments `v` (an argument or a list of them), refused as `cmd_args()` refuses another value.
-pub fn make(ev: *Eval, v: Value) Error!Value {
-    const c = try ev.arena.create(CmdArgs);
-    c.* = .{};
-    try addValue(ev, &c.items, v, 0);
-    return c.toValue();
+/// The `args` of a `RunInfo` instance `v` (a `cmd_args`), or null when `v` is none.
+pub fn runInfo(v: Value) ?Value {
+    if (!typing.isHost(v, "RunInfo")) return null;
+    return provider.Instance.fromValue(v).?.values[0];
 }

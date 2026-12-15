@@ -9,12 +9,17 @@ test "analysis: the module answers to the name engine/modules.bzl lists it by" {
 
 test {
     _ = @import("artifact_test.zig");
+    _ = @import("build_info_test.zig");
     _ = @import("cmd_args_test.zig");
     _ = @import("collection_test.zig");
+    _ = @import("config_info_test.zig");
     _ = @import("context_test.zig");
     _ = @import("out_path_test.zig");
     _ = @import("outputs_test.zig");
     _ = @import("provider_test.zig");
     _ = @import("render_test.zig");
     _ = @import("storable_test.zig");
+    _ = @import("subtarget_test.zig");
+    _ = @import("test_info_test.zig");
+    _ = @import("writers_test.zig");
 }

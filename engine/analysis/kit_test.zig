@@ -204,6 +204,46 @@ pub const Fixture = struct {
     }
 };
 
+/// The module's natives and `test_artifact(path)`, which makes the source artifact of the file `path` of the root package, as an
+/// `attrs.source` value of it gives (artifact.zig, `source`), without the file being read; and the globals the tests of command lines
+/// call, as Buck2's tests of `cmd_args` have them (app/buck2_build_api_tests/src/interpreter/rule_defs/cmd_args/testing.rs):
+/// `get_args(x)`, the argument list of `x` rendered through `resolver`; `render_args(x, env = {})`, all of what render.zig gives, as a
+/// struct of `argv`, `env` (a list of `(name, value)`), `inputs`, `requires` (what the command needs of each input), `outputs` and
+/// `hidden` (lists of paths); `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; and `check_written(x)`, the
+/// repr of `x` once each writer shorter than it has refused it.
+pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
+    var n = try analysis.natives(a);
+    const added = [_]eval.value.Named{
+        .{ .name = "test_artifact", .value = .{ .builtin = &test_artifact } },
+        .{ .name = "get_args", .value = .{ .builtin = &b_get_args } },
+        .{ .name = "render_args", .value = .{ .builtin = &b_render_args } },
+        .{ .name = "make_inputs", .value = .{ .builtin = &b_make_inputs } },
+        .{ .name = "check_written", .value = .{ .builtin = &b_check_written } },
+    };
+    const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
+    @memcpy(globals[0..n.globals.len], n.globals);
+    @memcpy(globals[n.globals.len..], &added);
+    std.mem.sort(eval.value.Named, globals, {}, struct {
+        fn less(_: void, x: eval.value.Named, y: eval.value.Named) bool {
+            return std.mem.lessThan(u8, x.name, y.name);
+        }
+    }.less);
+    n.globals = globals;
+    return n;
+}
+
+const test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = makeArtifact };
+
+fn makeArtifact(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_artifact", 1, 1);
+    return sourceArtifact(ev.arena, args.positional[0].string);
+}
+
+/// The source artifact of the file `path` of the root package, written `<source artifact path>`.
+pub fn sourceArtifact(a: Allocator, path: []const u8) Allocator.Error!eval.value.Value {
+    return analysis.artifact.source(a, .{ .package = .{ .cell = "root", .path = "" }, .path = path });
+}
+
 /// Writes RULES.toml, the prelude, `cfg/RULES` and `files` below `root`: the repository of `Repo` as a checkout.
 pub fn writeRepo(root: std.fs.Dir, files: []const [2][]const u8) !void {
     const base = [_][2][]const u8{ .{ "RULES.toml", rules_src }, .{ "prelude/prelude.bzl", prelude_bzl }, .{ "cfg/RULES", cfg_build } };
@@ -275,29 +315,6 @@ pub const Acting = struct {
         return .none;
     }
 };
-
-/// The module's natives and the globals the tests of command lines call, as Buck2's tests of `cmd_args` have them
-/// (app/buck2_build_api_tests/src/interpreter/rule_defs/cmd_args/testing.rs): `get_args(x)`, the argument list of `x` rendered
-/// through `resolver`; `render_args(x, env = {})`, all of what render.zig gives, as a struct of `argv`, `env` (a list of `(name,
-/// value)`), `inputs`, `requires` (what the command needs of each input), `outputs` and `hidden` (lists of paths); and
-/// `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; and `check_written(x)`, the repr of `x` once each writer
-/// shorter than it has refused it.
-pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
-    var n = try analysis.natives(a);
-    const all = try a.alloc(eval.value.Named, n.globals.len + 4);
-    @memcpy(all[0..n.globals.len], n.globals);
-    all[n.globals.len] = .{ .name = "get_args", .value = .{ .builtin = &b_get_args } };
-    all[n.globals.len + 1] = .{ .name = "render_args", .value = .{ .builtin = &b_render_args } };
-    all[n.globals.len + 2] = .{ .name = "make_inputs", .value = .{ .builtin = &b_make_inputs } };
-    all[n.globals.len + 3] = .{ .name = "check_written", .value = .{ .builtin = &b_check_written } };
-    std.mem.sort(eval.value.Named, all, {}, struct {
-        fn lt(_: void, x: eval.value.Named, y: eval.value.Named) bool {
-            return std.mem.lessThan(u8, x.name, y.name);
-        }
-    }.lt);
-    n.globals = all;
-    return n;
-}
 
 const b_get_args: eval.value.Builtin = .{ .name = "get_args", .call = getArgs };
 const b_render_args: eval.value.Builtin = .{ .name = "render_args", .call = renderArgs };
@@ -374,7 +391,7 @@ fn makeInputs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args
     try args.count(ev, "make_inputs", 1, 1);
     var c: analysis.cmd_args.Collected = .{};
     for (args.positional[0].list.items.items) |v| {
-        if (!analysis.cmd_args.isArg(v)) return analysis.cmd_args.notArg(ev, v, analysis.cmd_args.arg_text);
+        if (!analysis.typing.isArg(v)) return analysis.builtin.expected(ev, analysis.typing.arg_text, v);
         try analysis.cmd_args.walk(ev, v, &c);
     }
     return analysis.cmd_args.inputsValue(ev, c.inputs.items);

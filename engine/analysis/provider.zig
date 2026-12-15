@@ -1,12 +1,12 @@
 //! Providers as Buck2 has them (app/buck2_build_api/src/interpreter/rule_defs/provider: callable.rs and user.rs, at the commit
 //! analysis.zig names): `provider(doc="", fields=...)`, `provider_field(ty, default=...)`, the provider types they make and the
-//! instances a call of one makes; and the builtin providers of engine/config (`DefaultInfo`, `ConfigurationInfo`, ...) as provider types
-//! of the same kind, each field of any type.
+//! instances a call of one makes; and the builtin providers (`DefaultInfo`, `RunInfo`, ...: builtin.zig) as provider types of the same
+//! kind, each with its own kinds of values (`Builtin`).
 //!
 //! `provider(fields = ["a", "b"])` (a list or a tuple of names) gives each field any type and the default `None`; `provider(fields =
 //! {"a": provider_field(int, default = 0), "b": str})` gives each field its type, and a default only through `provider_field` (a field
 //! given a bare type is required). A provider type takes its name from the first global it is assigned to (`export_as`), and its
-//! identity is that name and the file of the `provider()` call. A call of it binds named arguments only (a builtin's field may also be given by position: `RunInfo(args)`), with the evaluator's words
+//! identity is that name and the file of the `provider()` call. A call of it binds named arguments only, with the evaluator's words
 //! (`FooInfo: missing argument for a`, `FooInfo: unexpected keyword argument "c"`), checks each argument against its field's type and
 //! gives an instance: immutable (a field cannot be assigned), equal to an instance of the same provider with equal fields, written to
 //! JSON as an object of its fields, and written as Buck2 writes it, `FooInfo(a=1, b="x")`.
@@ -33,21 +33,25 @@ const eval = @import("starlark_eval");
 const attrs = @import("attrs");
 const config = @import("config");
 const rule = @import("rule");
-const cmd_args = @import("cmd_args.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
 const Type = eval.types.Type;
 
-/// A field of a provider type: its name, its type and its default (null: a call must give it); of a builtin, what the call makes of
-/// the value given or of the default (`coerce`), and whether the call takes it by position too.
+/// A field of a provider type: its name, its type and its default (null: a call must give it).
 pub const Field = struct {
     name: []const u8,
     ty: *const Type,
     default: ?Value,
-    coerce: ?*const fn (ev: *Eval, v: Value) Error!Value = null,
-    positional: bool = false,
+};
+
+/// What a builtin provider has that a user's has not: its spec (builtin.zig), and the kinds of it and of its instances, whose names are
+/// Buck2's (`run_info_callable`, `RunInfo`).
+pub const Builtin = struct {
+    spec: *const @import("builtin.zig").Spec,
+    callable: eval.value.HostKind,
+    instance: eval.value.HostKind,
 };
 
 /// A provider type: what `provider()` makes, or a builtin provider.
@@ -57,7 +61,8 @@ pub const Provider = struct {
     /// The file of the `provider()` call (`cell//path`); empty for a builtin.
     file: []const u8,
     fields: []const Field,
-    builtin: bool = false,
+    /// Null for a provider `provider()` made.
+    builtin: ?Builtin = null,
 
     /// Its identity, as `attrs.dep(providers = [...])` keeps it; null until a global names it.
     pub fn id(p: *const Provider) ?attrs.types.ProviderId {
@@ -70,12 +75,12 @@ pub const Provider = struct {
     }
 
     pub fn toValue(p: *const Provider) Value {
-        return .{ .host = .{ .kind = &kind, .ptr = p } };
+        return .{ .host = .{ .kind = if (p.builtin) |*b| &b.callable else &kind, .ptr = p } };
     }
 
-    /// The provider type `v` is, or null.
+    /// The provider type `v` is, or null: a value of `kind` or of a builtin's callable kind (which share `writeProvider`).
     pub fn fromValue(v: Value) ?*const Provider {
-        if (v != .host or v.host.kind != &kind) return null;
+        if (v != .host or v.host.kind.repr != &writeProvider) return null;
         return @ptrCast(@alignCast(v.host.ptr));
     }
 };
@@ -87,6 +92,18 @@ pub const not_bound = "The result of `provider()` must be assigned to a top-leve
 /// A provider type as a value: `type(FooInfo)` is `ProviderCallable`; called, it makes an instance.
 pub const kind: eval.value.HostKind = .{ .name = "ProviderCallable", .repr = writeProvider, .call = callProvider, .export_as = exportProvider };
 
+/// The kind of a builtin provider, named `name` (Buck2's callable type, `run_info_callable`).
+pub fn callableKind(comptime name: []const u8) eval.value.HostKind {
+    return .{ .name = name, .repr = writeProvider, .call = callProvider };
+}
+
+/// The kind of an instance of a builtin provider: `type(RunInfo())` is `RunInfo`.
+pub fn instanceKind(comptime name: []const u8) eval.value.HostKind {
+    var k = instance_kind;
+    k.name = name;
+    return k;
+}
+
 fn providerOf(ptr: *const anyopaque) *const Provider {
     return @ptrCast(@alignCast(ptr));
 }
@@ -95,7 +112,7 @@ fn providerOf(ptr: *const anyopaque) *const Provider {
 /// is named); a builtin is written as its name.
 fn writeProvider(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
     const p = providerOf(ptr);
-    if (p.builtin) return w.writeAll(p.name.?);
+    if (p.builtin != null) return w.writeAll(p.name.?);
     try w.writeAll("provider");
     if (p.name) |n| try w.print("[{s}]", .{n});
     try w.writeAll("(fields={");
@@ -120,18 +137,22 @@ fn exportProvider(ptr: *const anyopaque, name: []const u8) void {
 
 fn callProvider(ev: *Eval, ptr: *const anyopaque, args: Args) Error!Value {
     const p = providerOf(ptr);
+    if (p.builtin != null) return @import("builtin.zig").call(ev, p, args);
     const name = p.name orelse return ev.fail(not_bound, &.{});
     const params = try ev.arena.alloc(eval.args.Param, p.fields.len);
-    for (p.fields, params) |f, *q| q.* = .{ .name = f.name, .required = f.default == null, .named_only = !f.positional };
+    for (p.fields, params) |f, *q| q.* = .{ .name = f.name, .required = f.default == null, .named_only = true };
     const given = try ev.arena.alloc(?Value, p.fields.len);
     try eval.args.bind(ev, name, args, params, given);
     const values = try ev.arena.alloc(Value, p.fields.len);
     for (p.fields, given, values) |f, g, *v| {
-        const x = g orelse f.default.?;
-        if (g != null and !f.ty.matches(x)) {
+        const x = g orelse {
+            v.* = f.default.?;
+            continue;
+        };
+        if (!f.ty.matches(x)) {
             return ev.fail("Value for parameter `{}` mismatches type `{}`: `{}`", &.{ .{ .s = f.name }, .{ .s = try typeText(ev, f.ty) }, .{ .v = x } });
         }
-        v.* = if (f.coerce) |c| try c(ev, x) else x;
+        v.* = x;
     }
     const i = try ev.arena.create(Instance);
     i.* = .{ .provider = p, .values = values };
@@ -165,17 +186,22 @@ pub const Instance = struct {
     }
 
     pub fn toValue(i: *const Instance) Value {
-        return .{ .host = .{ .kind = &instance_kind, .ptr = i } };
+        return .{ .host = .{ .kind = if (i.provider.builtin) |*b| &b.instance else &instance_kind, .ptr = i } };
     }
 
-    /// The instance `v` is, or null.
+    /// The instance `v` is, or null: a value of `instance_kind` or of a builtin's instance kind (which share `writeInstance`).
     pub fn fromValue(v: Value) ?*Instance {
-        if (v != .host or v.host.kind != &instance_kind) return null;
+        if (v != .host or v.host.kind.repr != &writeInstance) return null;
         return @ptrCast(@alignCast(@constCast(v.host.ptr)));
+    }
+
+    /// Whether this is an instance of the builtin provider `name`.
+    pub fn isBuiltin(i: *const Instance, name: []const u8) bool {
+        return i.provider.builtin != null and std.mem.eql(u8, i.provider.name.?, name);
     }
 };
 
-/// An instance as a value: `type(FooInfo(...))` is `Provider`, as in Buck2.
+/// An instance of a user's provider as a value: `type(FooInfo(...))` is `Provider`, as in Buck2.
 pub const instance_kind: eval.value.HostKind = .{
     .name = "Provider",
     .repr = writeInstance,
@@ -206,12 +232,22 @@ fn freezeInstance(ptr: *const anyopaque) void {
     for (instanceOf(ptr).values) |v| eval.value.freeze(v);
 }
 
-fn instanceAttr(_: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
-    return instanceOf(ptr).get(name);
+/// A field, or an attribute of a builtin's spec (`ConfigurationInfo.get`).
+fn instanceAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
+    const i = instanceOf(ptr);
+    if (i.get(name)) |v| return v;
+    const b = i.provider.builtin orelse return null;
+    const attr = b.spec.attr orelse return null;
+    return attr(ev, i, name);
 }
 
 fn instanceAttrNames(ev: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
-    return fieldNames(ev.arena, instanceOf(ptr).provider);
+    const p = instanceOf(ptr).provider;
+    const extra: []const []const u8 = if (p.builtin) |b| b.spec.attr_names else &.{};
+    const names = try ev.arena.alloc([]const u8, p.fields.len + extra.len);
+    for (p.fields, names[0..p.fields.len]) |f, *n| n.* = f.name;
+    @memcpy(names[p.fields.len..], extra);
+    return names;
 }
 
 fn fieldNames(a: Allocator, p: *const Provider) Allocator.Error![]const []const u8 {
@@ -401,49 +437,27 @@ fn dictFields(ev: *Eval, given: Value, d: *const eval.value.Dict) Error![]const 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The globals.
 
-/// The builtin providers of engine/config (every one but `CommandExecutorConfig`, which is no provider) as provider types: each
-/// field of any type, with its default (`None`, or a frozen empty dict for `ConfigurationInfo.root_values`) or required. Made in `a`.
-pub fn builtins(a: Allocator) Allocator.Error![]const Provider {
-    var out: std.ArrayList(Provider) = try .initCapacity(a, config.providers.all.len);
-    for (&config.providers.all) |*p| {
-        if (config.providers.provider(p.toValue()) == null) continue;
-        const fields = try a.alloc(Field, p.params.len);
-        for (p.params, fields) |q, *f| {
-            var default = q.default;
-            if (q.empty_dict) {
-                const e = try a.create(eval.value.Dict);
-                e.* = .{ .frozen = true };
-                default = .{ .dict = e };
-            }
-            f.* = .{ .name = q.name, .ty = &eval.types.any, .default = default };
-        }
-        out.appendAssumeCapacity(.{ .name = p.name, .file = "", .fields = fields, .builtin = true });
-    }
-    return out.items;
-}
-
-/// The provider `v` is: a provider type of this file once named, or one of engine/config's; null for any other value.
+/// The provider `v` is: a provider type once named (a builtin, or one of this file); null for any other value.
 pub fn providerId(v: Value) ?attrs.types.ProviderId {
-    if (Provider.fromValue(v)) |p| return p.id();
-    return config.providers.provider(v);
+    const p = Provider.fromValue(v) orelse return null;
+    return p.id();
 }
 
-/// What a host gives a package evaluation whose rules are analysed: engine/config's natives, with its builtin providers as provider
-/// types of this file (`builtins`) and its `cmd_args`, which refuses to be called, replaced by cmd_args.zig's; and `provider`,
-/// `provider_field` and `RunInfo` (cmd_args.zig). Made in `a`.
+/// What a host gives a package evaluation whose rules are analysed: engine/config's natives (engine/select's globals), with the builtin
+/// providers (builtin.zig) in place of engine/config's, the functions an implementation calls (`cmd_args`, ...: `builtin.functions`),
+/// and `provider` and `provider_field`. Made in `a`.
 pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
+    const builtin = @import("builtin.zig");
     const base = try config.providers.natives(a);
-    const made = try builtins(a);
-    var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + 3);
+    var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + builtin.all.len + builtin.functions.len + 2);
     for (base.globals) |n| {
-        const v = for (made) |*p| {
-            if (std.mem.eql(u8, p.name.?, n.name)) break p.toValue();
-        } else if (std.mem.eql(u8, n.name, "cmd_args")) Value{ .builtin = &cmd_args.b_cmd_args } else n.value;
-        named.appendAssumeCapacity(.{ .name = n.name, .value = v });
+        if (config.providers.Provider.fromValue(n.value) != null or std.mem.eql(u8, n.name, "cmd_args")) continue;
+        named.appendAssumeCapacity(n);
     }
+    for (&builtin.all) |*p| named.appendAssumeCapacity(.{ .name = p.name.?, .value = p.toValue() });
+    named.appendSliceAssumeCapacity(&builtin.functions);
     named.appendAssumeCapacity(.{ .name = "provider", .value = .{ .builtin = &b_provider } });
     named.appendAssumeCapacity(.{ .name = "provider_field", .value = .{ .builtin = &b_provider_field } });
-    named.appendAssumeCapacity(.{ .name = "RunInfo", .value = cmd_args.run_info.toValue() });
     std.mem.sort(eval.value.Named, named.items, {}, byName);
     return .{ .globals = named.items, .provider = providerId, .selector = base.selector };
 }

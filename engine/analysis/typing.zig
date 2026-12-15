@@ -1,0 +1,213 @@
+//! The types the builtin providers and `cmd_args` give their parameters, each written as Buck2 writes it in a type error (Buck2's
+//! `starlark_type_repr` of each parameter, at the commit analysis.zig names), and the test of a value against it.
+//!
+//! A value of a type the engine's modules define (an artifact, a label, a provider instance, `cmd_args`) is known by the name `type()`
+//! gives it, as Buck2 knows it by its type: an artifact is a host value of type `Artifact`, whichever module made it. The names a
+//! command-line argument may have (`arg`) are Buck2's: a string, or a value of one of `arg_names`.
+//!
+//! A union is written in Buck2's order: starlark-rust sorts its members, a type of a value by the raw name of the type (`NoneType`
+//! among the capitals, `string` among the lower-case names), then `list`, `tuple` and `dict`, then a provider instance (a custom type),
+//! last. So `RunInfo` ends every union of command-line arguments.
+
+const std = @import("std");
+const eval = @import("starlark_eval");
+const Value = eval.value.Value;
+const Type = eval.types.Type;
+
+/// The types of the host values a command-line argument may be, besides a string (Buck2's `command_line_arg_like_impl!`
+/// registrations): an artifact, an output artifact, a label, a target label, a cell path, a cell root, the project root, a string with
+/// macros, a tagged command line, a transitive set's arguments projection, the arguments of `write_json`, `cmd_args` and `RunInfo`.
+pub const arg_names = [_][]const u8{
+    "Artifact",
+    "CellPath",
+    "CellRoot",
+    "Label",
+    "OutputArtifact",
+    "ProjectRoot",
+    "ResolvedStringWithMacros",
+    "RunInfo",
+    "TaggedCommandLine",
+    "TargetLabel",
+    "TransitiveSetArgsProjection",
+    "WriteJsonCliArgs",
+    "cmd_args",
+};
+
+/// Whether `v` is a host value of the type `name`.
+pub fn isHost(v: Value, name: []const u8) bool {
+    return v == .host and std.mem.eql(u8, v.host.kind.name, name);
+}
+
+/// Whether `v` can be a command-line argument: a string, or a value of a type of `arg_names`.
+pub fn isArg(v: Value) bool {
+    if (v == .string) return true;
+    for (arg_names) |n| {
+        if (isHost(v, n)) return true;
+    }
+    return false;
+}
+
+/// The text of a command-line argument's type.
+pub const arg_text = "Artifact | CellPath | CellRoot | Label | OutputArtifact | ProjectRoot | ResolvedStringWithMacros | TaggedCommandLine | TargetLabel | TransitiveSetArgsProjection | WriteJsonCliArgs | cmd_args | str | RunInfo";
+
+/// The text of what a `cmd_args` is made from: a command-line argument, or a list (of such, at any depth).
+pub const arg_or_list_text = "Artifact | CellPath | CellRoot | Label | OutputArtifact | ProjectRoot | ResolvedStringWithMacros | TaggedCommandLine | TargetLabel | TransitiveSetArgsProjection | WriteJsonCliArgs | cmd_args | str | list | RunInfo";
+
+/// The custom types, by their index: what `Custom.id` holds, so that one test (`matches`) serves them all.
+const Tag = enum(u64) {
+    artifact,
+    label,
+    target_label,
+    providers_label,
+    cmd_args,
+    executor_config,
+    exec_group,
+    worker_info,
+    validation_spec,
+    required_local_resource,
+    constraint_setting,
+    constraint_value,
+    configuration,
+    execution_platform,
+    rollout,
+    arg,
+    arg_or_list,
+    template_value,
+    relative_origin,
+    relative_to,
+    replace_regex,
+};
+
+/// The type of a value of the type named `name`, tagged `tag`.
+fn named(comptime tag: Tag, comptime name: []const u8) Type {
+    return .{ .custom = &.{ .name = name, .id = @intFromEnum(tag), .matches = matches } };
+}
+
+fn matches(id: u64, v: Value) bool {
+    const tag: Tag = @enumFromInt(id);
+    return switch (tag) {
+        .arg => isArg(v),
+        .arg_or_list => v == .list or isArg(v),
+        // A command-line argument, or a dict of such by name.
+        .template_value => isArg(v) or (v == .dict and dict_str_arg.matches(v)),
+        .relative_origin => isOrigin(v),
+        // An origin, or an origin and the number of directories above it.
+        .relative_to => isOrigin(v) or (v == .tuple and v.tuple.len == 2 and isOrigin(v.tuple[0]) and v.tuple[1] == .int),
+        // A pattern and its replacement, or a list of such.
+        .replace_regex => isReplacement(v) or (v == .list and for (v.list.items.items) |x| {
+            if (!isReplacement(x)) break false;
+        } else true),
+        else => isHost(v, names[@intFromEnum(tag)]),
+    };
+}
+
+/// The type name each tag of a single type tests for.
+const names = blk: {
+    var out: [@typeInfo(Tag).@"enum".fields.len][]const u8 = undefined;
+    for (&out) |*n| n.* = "";
+    out[@intFromEnum(Tag.artifact)] = "Artifact";
+    out[@intFromEnum(Tag.label)] = "Label";
+    out[@intFromEnum(Tag.target_label)] = "TargetLabel";
+    out[@intFromEnum(Tag.providers_label)] = "ProvidersLabel";
+    out[@intFromEnum(Tag.cmd_args)] = "cmd_args";
+    out[@intFromEnum(Tag.executor_config)] = "CommandExecutorConfig";
+    out[@intFromEnum(Tag.exec_group)] = "ExecGroup";
+    out[@intFromEnum(Tag.worker_info)] = "WorkerInfo";
+    out[@intFromEnum(Tag.validation_spec)] = "ValidationSpec";
+    out[@intFromEnum(Tag.required_local_resource)] = "RequiredTestLocalResource";
+    out[@intFromEnum(Tag.constraint_setting)] = "ConstraintSettingInfo";
+    out[@intFromEnum(Tag.constraint_value)] = "ConstraintValueInfo";
+    out[@intFromEnum(Tag.configuration)] = "ConfigurationInfo";
+    out[@intFromEnum(Tag.execution_platform)] = "ExecutionPlatformInfo";
+    out[@intFromEnum(Tag.rollout)] = "DepOnlyIncompatibleRollout";
+    break :blk out;
+};
+
+/// Whether `v` is where a `cmd_args` may be made relative to: an artifact, an output artifact, a cell root or the project root.
+fn isOrigin(v: Value) bool {
+    return isHost(v, "Artifact") or isHost(v, "OutputArtifact") or isHost(v, "CellRoot") or isHost(v, "ProjectRoot");
+}
+
+/// Whether `v` is a pattern (a string or a regular expression) and its replacement (a string).
+fn isReplacement(v: Value) bool {
+    return v == .tuple and v.tuple.len == 2 and (v.tuple[0] == .string or isHost(v.tuple[0], "BuckRegex")) and v.tuple[1] == .string;
+}
+
+// The types.
+
+pub const any: Type = .any;
+pub const none: Type = .none;
+pub const @"bool": Type = .bool;
+pub const int: Type = .int;
+pub const float: Type = .float;
+pub const str: Type = .str;
+pub const artifact = named(.artifact, "Artifact");
+pub const label = named(.label, "Label");
+pub const target_label = named(.target_label, "TargetLabel");
+pub const providers_label = named(.providers_label, "ProvidersLabel");
+pub const cmd_args = named(.cmd_args, "cmd_args");
+pub const executor_config = named(.executor_config, "CommandExecutorConfig");
+pub const exec_group = named(.exec_group, "ExecGroup");
+pub const worker_info = named(.worker_info, "WorkerInfo");
+pub const validation_spec = named(.validation_spec, "ValidationSpec");
+pub const required_local_resource = named(.required_local_resource, "RequiredTestLocalResource");
+pub const constraint_setting = named(.constraint_setting, "ConstraintSettingInfo");
+pub const constraint_value = named(.constraint_value, "ConstraintValueInfo");
+pub const configuration = named(.configuration, "ConfigurationInfo");
+pub const execution_platform = named(.execution_platform, "ExecutionPlatformInfo");
+pub const rollout = named(.rollout, "DepOnlyIncompatibleRollout");
+/// A command-line argument.
+pub const arg = named(.arg, arg_text);
+/// What a `cmd_args` is made from (Buck2's `StarlarkCommandLineValueUnpack`).
+pub const arg_or_list = named(.arg_or_list, arg_or_list_text);
+/// A value of `TemplatePlaceholderInfo.keyed_variables`: a command-line argument, or a dict of such by name.
+pub const template_value = named(.template_value, "Artifact | CellPath | CellRoot | Label | OutputArtifact | ProjectRoot | ResolvedStringWithMacros | TaggedCommandLine | TargetLabel | TransitiveSetArgsProjection | WriteJsonCliArgs | cmd_args | str | dict[str, " ++ arg_text ++ "] | RunInfo");
+/// What `cmd_args(...).relative_to(...)` takes.
+pub const relative_origin = named(.relative_origin, "Artifact | CellRoot | OutputArtifact | ProjectRoot");
+/// What `cmd_args(relative_to = ...)` takes: an origin, or an origin and a number of parents.
+pub const relative_to = named(.relative_to, "Artifact | CellRoot | OutputArtifact | ProjectRoot | (Artifact | CellRoot | OutputArtifact | ProjectRoot, int)");
+
+/// What `cmd_args(replace_regex = ...)` takes.
+pub const replace_regex = named(.replace_regex, "list[(BuckRegex | str, str)] | (BuckRegex | str, str)");
+
+pub fn listOf(comptime t: *const Type) Type {
+    return .{ .list = t };
+}
+
+pub fn dictOf(comptime k: *const Type, comptime v: *const Type) Type {
+    return .{ .dict = .{ k, v } };
+}
+
+pub fn tupleOf(comptime t: *const Type) Type {
+    return .{ .tuple_variadic = t };
+}
+
+/// `a | b`, in the order given (which must be Buck2's).
+pub fn either(comptime a: *const Type, comptime b: *const Type) Type {
+    return .{ .@"union" = &.{ a, b } };
+}
+
+/// `None | t` (or `t | None` for a `t` whose name sorts before `NoneType`: `noneAfter`).
+pub fn noneOr(comptime t: *const Type) Type {
+    return either(&none, t);
+}
+
+/// `t | None`: for a type whose name sorts before `NoneType` (`Artifact`, `CommandExecutorConfig`, `ExecGroup`, `Label`).
+pub fn orNone(comptime t: *const Type) Type {
+    return either(t, &none);
+}
+
+/// `None | list[t] | tuple[t, ...]`.
+pub fn noneOrListOrTuple(comptime t: *const Type) Type {
+    return .{ .@"union" = &.{ &none, &listOf(t), &tupleOf(t) } };
+}
+
+pub const dict_str_arg = dictOf(&str, &arg);
+pub const dict_str_str = dictOf(&str, &str);
+
+/// The text of `t`, as an error writes it, made in `a`.
+pub fn text(a: std.mem.Allocator, t: *const Type) std.mem.Allocator.Error![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(a);
+    t.format(&out.writer) catch return error.OutOfMemory;
+    return out.written();
+}
