@@ -125,6 +125,13 @@ fn expectRefusal(defs: []const u8, build: []const u8, argv: []const []const u8, 
     try expectRun(defs, build, argv, try std.mem.concat(arena.allocator(), u8, &.{ "exit 1\nout:\nerr:\n", why, "\n" }));
 }
 
+/// Configures `target` on `{L}` over `pkg/defs.bzl` (`defs`) and `pkg/RULES` (`build`) with each allocation of the interpreter refused
+/// in turn (kit `sweepConfigured`): what a transition makes and calls stops cleanly when memory runs out.
+fn sweepOn(defs: []const u8, build: []const u8, target: []const u8) !void {
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build }, .{ "pkg/f.txt", "" } };
+    try kit.sweepConfigured(&files, target, "//cfg:linux_x86_64");
+}
+
 /// The refusal `cquery` gives (its error stream, its last newline left out), for one that holds the interpreter's rendering.
 fn refusal(a: Allocator, defs: []const u8, build: []const u8, argv: []const []const u8) ![]const u8 {
     const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build } };
@@ -137,6 +144,7 @@ fn deps(comptime dep: []const u8) []const u8 {
 
 test "transition fixture: rules/matrix.bzl's _impl builds a transition_dep with one constraint value replaced, its label tagged once" {
     try expectRun(atRule(matrix_impl ++ "TR = transition(impl = _impl, refs = {\"value\": \"//cfg:macos\"})\n"), at_build, &.{ "//pkg:a", on_linux, "-a", "deps" }, deps("{LM}"));
+    try sweepOn(atRule(matrix_impl ++ "TR = transition(impl = _impl, refs = {\"value\": \"//cfg:macos\"})\n"), at_build, "//pkg:a");
 }
 
 test "transition fixture: ci/build_setting.bzl's _with builds a transition_dep with one constraint value replaced, its label tagged once" {
@@ -159,8 +167,10 @@ const split_defs = rule_impl ++
     \\
 ;
 
+const split_build = "load(\":defs.bzl\", \"sp\")\nsp(name = \"s\", dep = \":b\", deps = [\":b\", \":c\"])\nstub(name = \"b\")\nstub(name = \"c\")\n";
+
 test "transition: a split transition yields one configured dependency per key, a dict of each key to it" {
-    try expectRun(split_defs, "load(\":defs.bzl\", \"sp\")\nsp(name = \"s\", dep = \":b\", deps = [\":b\", \":c\"])\nstub(name = \"b\")\nstub(name = \"c\")\n", &.{ "//pkg:s", on_arm, "-a", "dep" },
+    try expectRun(split_defs, split_build, &.{ "//pkg:s", on_arm, "-a", "dep" },
         \\exit 0
         \\out:
         \\{
@@ -184,6 +194,7 @@ test "transition: a split transition yields one configured dependency per key, a
         \\err:
         \\
     );
+    try sweepOn(split_defs, split_build, "//pkg:s");
 }
 
 const moved_defs = rule_impl ++ matrix_impl ++
@@ -236,6 +247,7 @@ test "transition: a rule's incoming transition makes a forward node, which cquer
     );
     // A target that depends on it names the forward node.
     try expectRun(moved_defs, moved_build, &.{ "//pkg:user", on_linux, "-a", "deps" }, "exit 0\nout:\n{\n  \"root//pkg:user ({L})\": {\n    \"deps\": [\n      \"root//pkg:m ({L})\"\n    ]\n  }\n}\nerr:\n");
+    try sweepOn(moved_defs, moved_build, "//pkg:user");
 }
 
 test "transition: a dependency that reaches its target again through a transition is refused with the cycle printed" {
@@ -415,6 +427,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\
     ;
     try expectRun(defs, build, &.{ "//pkg:t", on_linux }, "exit 0\nout:\nroot//pkg:t ({L})\nerr:\n");
+    try sweepOn(defs, build, "//pkg:t");
 }
 
 test "transition: a source file among the attributes a transition reads is refused with Buck2's words" {
@@ -597,6 +610,7 @@ test "transition: a ref to a config_setting gives its ConfigurationInfo, with th
         \\
     ;
     try expectRun(defs, t_build ++ "config_setting(name = \"cs\", values = {\"mode\": \"opt\"})\n", &.{ "//pkg:t", on_linux }, "exit 0\nout:\nroot//pkg:t ({L})\nerr:\n");
+    try sweepOn(defs, t_build ++ "config_setting(name = \"cs\", values = {\"mode\": \"opt\"})\n", "//pkg:t");
 }
 
 test "transition: a transition_dep in a package not yet loaded loads it, and each allocation of that refused in turn stops cleanly" {
