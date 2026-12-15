@@ -8,8 +8,11 @@ test "analysis: the module answers to the name engine/modules.bzl lists it by" {
 }
 
 test {
+    _ = @import("artifact_test.zig");
     _ = @import("collection_test.zig");
     _ = @import("context_test.zig");
+    _ = @import("out_path_test.zig");
+    _ = @import("outputs_test.zig");
     _ = @import("provider_test.zig");
     _ = @import("storable_test.zig");
 }
