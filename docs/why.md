@@ -576,5 +576,6 @@ channels are planned (section 9).
 For a team that already runs a remote cache and wants Rust, Node, native code and Mojo in one graph
 without giving up `cargo` and `npm`, the cost is a `sync` step and a stricter toolchain policy. For
 a single-language project that builds well with its native tool, buildrules adds a layer that does
-not pay for itself. That judgment is the reader's; this document makes no claim about build
-times, and none is measured here.
+not pay for itself. That judgment is the reader's. This document makes no claim about build
+times; what the rules cost and save on a build farm (cold, no-op, one-file and lockfile builds) is measured in
+[What the rules cost on a build farm](measurements/2026-12-15-rules-build-cost.md), with each run and what its numbers do not show.

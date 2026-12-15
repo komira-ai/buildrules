@@ -33,6 +33,11 @@ pages = ["docs/contract.md", "docs/rules-toml.md", "docs/pins.md", "docs/prelude
 name = "Known defects"
 pages = ["docs/cxx_defects.md"]
 
+# What the rules cost on a farm, measured: each page names its runs, its commands and what the numbers do not show.
+[[section]]
+name = "Measurements"
+pages = ["docs/measurements/2026-12-15-rules-build-cost.md"]
+
 [[binding]]
 name = "buildrules"
 kind = "command"
