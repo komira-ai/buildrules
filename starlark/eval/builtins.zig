@@ -468,6 +468,7 @@ fn lenFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
         .set => |s| s.map.count(),
         .range => |r| r.len(),
         .enum_type => |t| t.values.len,
+        .host => |h| if (h.kind.len) |f| try f(ev, h.ptr) else return ev.fail("len: value of type {} has no len", &.{.{ .t = x }}),
         else => return ev.fail("len: value of type {} has no len", &.{.{ .t = x }}),
     };
     // Only a range holds more than the largest i64 (`range(-2**63, 2**63 - 1)`).
