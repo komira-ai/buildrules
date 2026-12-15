@@ -7,13 +7,17 @@
 //! - `ctx.attrs`: a struct of every attribute of the rule, the implicit ones first (Buck2's `node_to_attrs_struct`), each the target's
 //!   configured value: None, a bool, an int, a string (an `attrs.enum` value too), a list, a tuple, a dict; a dependency of any kind
 //!   (`dep`, `exec_dep`, `toolchain_dep`) a `Dependency` holding the providers `DepProviders` gives for its configured label; an
-//!   `attrs.label` value a `Label` of the target's configuration. A value of a kind the analysis does not resolve yet (a source, an
-//!   `attrs.arg`, a `transition_dep`, a query, a plugin dependency) is refused naming the attribute, the target and the kind.
+//!   `attrs.label` value a `Label` of the target's configuration; an `attrs.source` file or directory of the package a source
+//!   `Artifact` (artifact.zig). A value of a kind the analysis does not resolve yet (a source naming a target, an `attrs.arg`, a
+//!   `transition_dep`, a query, a plugin dependency) is refused naming the attribute, the target and the kind.
 //! - `ctx.label`: the target's `Label`.
 //! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
-//!   with no attribute.
+//!   whose one attribute is `declare_output` (outputs.zig).
 //! - `ctx.plugins`: `AnalysisPlugins`, empty: the engine has no plugin kind yet, so indexing it is refused (``The rule did not
 //!   declare that it uses plugins of kind <index>``) and `in` is false.
+//!
+//! The outputs the implementation declares are those of `Inputs.outputs`, or of a registry `run` makes; once the implementation
+//! returned, every one of them must be bound (outputs.zig, `Outputs.finish`), and its artifacts are then those of a finished analysis.
 //!
 //! A dependency's configured label is the one engine/config gave its node (a toolchain's has its execution configuration), with the
 //! sub-target the attribute named. A dependency `DepProviders` has no providers for is refused with Buck2's words: ``required
@@ -29,6 +33,8 @@ const labels = @import("labels");
 const collection = @import("collection.zig");
 const label = @import("label.zig");
 const storable = @import("storable.zig");
+const artifact = @import("artifact.zig");
+const outputs = @import("outputs.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -49,8 +55,11 @@ pub const Inputs = struct {
     /// The target, configured with its dependencies; its rule's implementation runs in the session that evaluated its package.
     node: *const config.configured.Node,
     deps: DepProviders,
-    /// `ctx.actions`; null: an `AnalysisActions` with no attribute.
+    /// `ctx.actions`; null: an `AnalysisActions` that declares outputs into `outputs`.
     actions: ?Value = null,
+    /// The outputs the analysis declares (outputs.zig), which a caller that gives `actions` gives its handle too; null: `run` makes
+    /// them for `node`.
+    outputs: ?*outputs.Outputs = null,
     /// The kinds of host values that are storable besides those of this module (storable.zig).
     storable_kinds: []const *const eval.value.HostKind = &.{},
 };
@@ -69,7 +78,12 @@ pub const RunError = error{ OutOfMemory, AnalysisFailed };
 pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collection {
     const r = in.node.node.rule;
     const session = r.host.session;
-    var job: Job = .{ .in = in };
+    const outs = in.outputs orelse made: {
+        const o = try a.create(outputs.Outputs);
+        o.* = try outputs.Outputs.init(a, in.node.label);
+        break :made o;
+    };
+    var job: Job = .{ .in = in, .outputs = outs };
     _ = session.call(@constCast(r.module), a, .{ .host = .{ .kind = &job_kind, .ptr = &job.shown } }, .{ .positional = &.{} }) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
         var out: Writer.Allocating = .init(a);
@@ -87,6 +101,7 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collecti
 const Job = struct {
     shown: Shown = .{ .text = "<analysis>" },
     in: Inputs,
+    outputs: *outputs.Outputs,
     result: ?*const Collection = null,
 };
 
@@ -95,7 +110,7 @@ const job_kind: eval.value.HostKind = .{ .name = "Analysis", .repr = writeShown,
 /// The text a host value with no other state points at, its repr.
 const Shown = struct { text: []const u8 };
 
-/// The repr of a host value that points at a `Shown`: the analysis, `ctx.actions` and `ctx.plugins` when the caller gives none.
+/// The repr of a host value that points at a `Shown`: the analysis and `ctx.plugins`.
 fn writeShown(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const shown: *const Shown = @ptrCast(@alignCast(ptr));
     return w.writeAll(shown.text);
@@ -104,10 +119,12 @@ fn writeShown(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
 fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     const shown: *Shown = @ptrCast(@alignCast(@constCast(ptr)));
     const job: *Job = @fieldParentPtr("shown", shown);
-    const ctx = try context(ev, job.in);
+    const ctx = try context(ev, job.in, job.outputs);
     const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
     eval.value.freeze(returned);
     const c = try collection.fromImpl(ev, returned);
+    // Buck2 checks the outputs once the providers are a collection (`finalize`, after `ProviderCollection::try_from_value`).
+    try job.outputs.finish(ev);
     storable.mark(c, job.in.storable_kinds);
     job.result = c;
     return .none;
@@ -148,9 +165,6 @@ fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
     return &.{ "actions", "attrs", "label", "plugins" };
 }
 
-const actions_kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = writeShown };
-const no_actions: Shown = .{ .text = "<ctx.actions>" };
-
 const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writeShown, .index = pluginsIndex, .contains = pluginsContains };
 const no_plugins: Shown = .{ .text = "<ctx.plugins>" };
 
@@ -162,8 +176,8 @@ fn pluginsContains(_: *Eval, _: *const anyopaque, _: Value) Error!bool {
     return false;
 }
 
-/// The `ctx` of the analysis of `in.node`.
-fn context(ev: *Eval, in: Inputs) Error!Value {
+/// The `ctx` of the analysis of `in.node`, which declares its outputs into `outs`.
+fn context(ev: *Eval, in: Inputs, outs: *outputs.Outputs) Error!Value {
     const n = in.node;
     const spec = n.node.rule.spec;
     const names = try ev.arena.alloc([]const u8, spec.len);
@@ -178,7 +192,7 @@ fn context(ev: *Eval, in: Inputs) Error!Value {
     c.* = .{
         .label = try label.make(ev.arena, .providers, n.label),
         .attrs = .{ .structure = s },
-        .actions = in.actions orelse .{ .host = .{ .kind = &actions_kind, .ptr = &no_actions } },
+        .actions = in.actions orelse try outputs.handle(ev.arena, outs),
         .plugins = .{ .host = .{ .kind = &plugins_kind, .ptr = &no_plugins } },
     };
     return .{ .host = .{ .kind = &context_kind, .ptr = c } };
@@ -209,6 +223,7 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
         .one_of => |o| return resolve(ev, in, name, o.value.*),
         .dep => |d| return dependency(ev, in, d),
         .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
+        .source_file => |s| return artifact.source(ev.arena, s.*),
         else => return ev.fail("attribute `{}` of `{}` holds a value of kind `{}`, which the analysis does not resolve yet", &.{ .{ .s = name }, .{ .s = try in.node.label.text(ev.arena) }, .{ .s = @tagName(v) } }),
     }
 }
