@@ -260,12 +260,12 @@ pub fn provider(v: Value) ?attrs.types.ProviderId {
 /// the providers; and engine/select's coercion of a `select()`. Made in `a`.
 pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     const sel = try select.predeclared(a);
-    var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, sel.names.len + all.len + 1);
-    for (sel.names, sel.values) |n, v| named.appendAssumeCapacity(.{ .name = n, .value = v });
-    for (&all) |*p| named.appendAssumeCapacity(.{ .name = p.name, .value = p.toValue() });
-    named.appendAssumeCapacity(.{ .name = "cmd_args", .value = .{ .builtin = &cmd_args } });
-    std.mem.sort(eval.value.Named, named.items, {}, byName);
-    return .{ .globals = named.items, .provider = provider, .selector = &select.selector, .platform = platformSample };
+    var globals: std.ArrayList(eval.value.Named) = try .initCapacity(a, sel.names.len + all.len + 1);
+    for (sel.names, sel.values) |n, v| globals.appendAssumeCapacity(.{ .name = n, .value = v });
+    for (&all) |*p| globals.appendAssumeCapacity(.{ .name = p.name, .value = p.toValue() });
+    globals.appendAssumeCapacity(.{ .name = "cmd_args", .value = .{ .builtin = &cmd_args } });
+    std.mem.sort(eval.value.Named, globals.items, {}, byName);
+    return .{ .globals = globals.items, .provider = provider, .selector = &select.selector, .platform = platformSample };
 }
 
 /// A `PlatformInfo` with no constraint: what `transition()` tries the annotations of an `impl` on (engine/rule's transition.zig).

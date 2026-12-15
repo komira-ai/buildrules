@@ -584,3 +584,51 @@ test "transition: Buck2's diff of two configurations: the labels, then each sett
     try t.expectEqualStrings("+ constraint: root//cfg:cpu -> root//cfg:arm64\n- constraint: root//cfg:os -> root//cfg:macos\n", try config.transition.diff(a, &y, &c));
     try t.expectEqualStrings("- label: q\n+ label: p\n+ constraint: root//cfg:cpu -> root//cfg:arm64\n- constraint: root//cfg:os -> root//cfg:macos\n+ constraint: root//cfg:os -> root//cfg:linux\n", try config.transition.diff(a, &y, &x));
 }
+
+test "transition: a ref to a config_setting gives its ConfigurationInfo, with the values it was written with and no constraint" {
+    const defs = rule_impl ++
+        \\def _vals(platform, refs):
+        \\    c = refs.cs[ConfigurationInfo]
+        \\    if c.values != {"mode": "opt"} or c.constraints != {}:
+        \\        fail("values {}, constraints {}".format(c.values, c.constraints))
+        \\    return platform
+        \\VALS = transition(impl = _vals, refs = {"cs": "//pkg:cs"})
+        \\t = rule(impl = _r, attrs = {}, cfg = VALS)
+        \\
+    ;
+    try expectRun(defs, t_build ++ "config_setting(name = \"cs\", values = {\"mode\": \"opt\"})\n", &.{ "//pkg:t", on_linux }, "exit 0\nout:\nroot//pkg:t ({L})\nerr:\n");
+}
+
+test "transition: a transition_dep in a package not yet loaded loads it, and each allocation of that refused in turn stops cleanly" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const defs = atRule(with_impl ++ "TR = transition(impl = _with, refs = {\"value\": \"//cfg:arm64\"})\n");
+    const files = [_][2][]const u8{
+        .{ "pkg/defs.bzl", defs },
+        .{ "pkg/RULES", "load(\":defs.bzl\", \"at\")\nat(name = \"a\", deps = [\"//other:b\"])\n" },
+        .{ "other/RULES", "stub(name = \"b\")\n" },
+    };
+    const want = "exit 0\nout:\n{\n  \"root//pkg:a ({L})\": {\n    \"deps\": [\n      \"root//other:b ({LA})\"\n    ]\n  }\n}\nerr:\n";
+    try kit.expectCquery(&files, &.{ "//pkg:a", on_linux, "-a", "deps" }, try fill(arena.allocator(), want));
+}
+
+test "transition: a label's repr written to a stream with less room than its text fails with error.WriteFailed" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &.{}, kit.rules_src);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    const v = try config.transition.labelValue(&g, try kit.label(&repo, a, "//cfg:os"));
+    var room: [16]u8 = undefined;
+    for (0..room.len) |n| {
+        var w: std.Io.Writer = .fixed(room[0..n]);
+        const got = config.transition.label_kind.repr(v.host.ptr, &w, 0);
+        if (n < "root//cfg:os".len) {
+            try t.expectError(error.WriteFailed, got);
+        } else {
+            try got;
+            try t.expectEqualStrings("root//cfg:os", w.buffered());
+        }
+    }
+}

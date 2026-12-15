@@ -377,12 +377,14 @@ pub const Host = struct {
         const ns = try a.create(eval.value.Struct);
         ns.* = .{ .names = ns_set.names, .values = ns_set.values, .kind = .namespace };
         const attrs_ns = try attrs.namespace.predeclared(a, &h.env);
-        var named: std.ArrayList(eval.value.Named) = .empty;
-        try named.append(a, .{ .name = "attrs", .value = attrs_ns.values[0] });
-        try named.append(a, .{ .name = "native", .value = .{ .structure = ns } });
-        try named.append(a, .{ .name = "rule", .value = try bound(a, self, &b_rule) });
-        try named.append(a, .{ .name = "transition", .value = try bound(a, self, &b_transition) });
-        try named.appendSlice(a, members.items[1..]);
+        const rule_v = try bound(a, self, &b_rule);
+        const transition_v = try bound(a, self, &b_transition);
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 4 + members.items.len - 1);
+        named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
+        named.appendAssumeCapacity(.{ .name = "native", .value = .{ .structure = ns } });
+        named.appendAssumeCapacity(.{ .name = "rule", .value = rule_v });
+        named.appendAssumeCapacity(.{ .name = "transition", .value = transition_v });
+        named.appendSliceAssumeCapacity(members.items[1..]);
         return layer(a, try layer(a, eval.builtins.universe, named.items), h.natives.globals);
     }
 };

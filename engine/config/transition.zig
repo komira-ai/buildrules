@@ -7,7 +7,7 @@
 //!   `ConfigurationInfo` whose `constraints` map each setting's label to its `ConstraintValueInfo(setting = ConstraintSettingInfo(label),
 //!   label)`, `values` and `root_values` empty. A built-in configuration has no data: ``Attempted to access the configuration data for
 //!   the <unspecified> platform. ...``, Buck2's words;
-//! - `refs`: a struct of the providers of each target `refs` names (`refs.os[ConstraintSettingInfo]`): a `constraint_setting`'s
+//! - `refs`: a struct of the providers of each target `refs` names (`refs.cpu[ConstraintSettingInfo]`): a `constraint_setting`'s
 //!   `ConstraintSettingInfo`, a `constraint_value`'s `ConstraintValueInfo` and `ConfigurationInfo`, a `config_setting`'s
 //!   `ConfigurationInfo`, a `platform`'s `PlatformInfo`; the providers of another target come from an analysis, which the engine does
 //!   not run, and are refused;
@@ -342,7 +342,7 @@ fn platformValue(g: *Graph, ev: *Eval, cfg: *const data.Configuration) EvalError
     return instance(ev, "PlatformInfo", &.{ .{ .string = b.label }, try configurationValue(g, ev, b.constraints, &.{}) });
 }
 
-/// The providers of the configuration target `l`, as a value indexed by provider (`refs.os[ConstraintSettingInfo]`).
+/// The providers of the configuration target `l`, as a value indexed by provider (`refs.cpu[ConstraintSettingInfo]`).
 fn collection(g: *Graph, ev: *Eval, l: labels.Label) EvalError!Value {
     const info = rules.info(g, l) catch |e| return switch (e) {
         error.OutOfMemory => ev.oom(),

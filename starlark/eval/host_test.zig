@@ -420,7 +420,7 @@ test "a hashable host value is a key of a dict and an element of a set, found ag
         \\assert_eq(k in d, True)
         \\assert_eq(nameless in d, False)
         \\assert_eq(len(set([k, j, k])), 2)
-        \\assert_eq(hash(k) == hash(k), True)
+        \\assert_fails(lambda: hash(k), "hash: for parameter a: got Key, want string")
         \\assert_eq({(k, 1): "pair"}[(k, 1)], "pair")
         \\d[nameless] = 3
         \\assert_eq(sorted(d.values()), [1, 2, 3])

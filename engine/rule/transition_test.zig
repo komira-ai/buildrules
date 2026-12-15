@@ -12,9 +12,10 @@ fn files(bzl: []const u8, build: []const u8) [2][2][]const u8 {
     return .{ .{ "rules/r.bzl", bzl }, .{ "pkg/RULES", build } };
 }
 
-/// The host's `PlatformInfo` in these tests: a string, so that an annotation `str` admits it and `int` does not.
-fn platform(_: *eval.interp.Eval) eval.interp.Error!eval.value.Value {
-    return .{ .string = "a platform" };
+/// The host's `PlatformInfo` in these tests: a string, so that an annotation `str` admits it and `int` does not. It is made in the
+/// evaluation's memory, as a host's is, so the sweeps of `kit` refuse its allocation too.
+fn platform(ev: *eval.interp.Eval) eval.interp.Error!eval.value.Value {
+    return .{ .string = try ev.arena.dupe(u8, "a platform") };
 }
 
 const with_platform: kit.Options = .{ .natives = .{ .platform = platform } };
@@ -69,6 +70,10 @@ test "transition: a global names it, the first one it is assigned to; its type i
         try t.expectEqualStrings("other", tr.refs[1].label.cell);
         try t.expectEqualStrings("cpu", tr.refs[1].label.name);
     }
+}
+
+test "transition: refs of labels in two cells are accepted, and each allocation refused in turn stops the evaluation cleanly" {
+    try accepted(impl ++ "t = transition(impl = _i, refs = {\"os\": \"//c:os\", \"cpu\": \"other//c:cpu\"})\n");
 }
 
 test "transition: attrs may be a list or None, and split False" {
