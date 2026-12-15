@@ -70,7 +70,7 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collecti
     const r = in.node.node.rule;
     const session = r.host.session;
     var job: Job = .{ .in = in };
-    _ = session.call(@constCast(r.module), a, .{ .host = .{ .kind = &job_kind, .ptr = &job } }, .{ .positional = &.{} }) catch |e| {
+    _ = session.call(@constCast(r.module), a, .{ .host = .{ .kind = &job_kind, .ptr = &job.shown } }, .{ .positional = &.{} }) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
         var out: Writer.Allocating = .init(a);
         session.render(&out.writer, e) catch return error.OutOfMemory;
@@ -82,20 +82,25 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collecti
     return job.result.?;
 }
 
-/// One analysis, as the host value `run` calls inside the session: what it reads and, once it ran, its collection.
+/// One analysis, as the host value `run` calls inside the session: what it reads and, once it ran, its collection. The value points at
+/// `shown`, its repr (`writeShown`).
 const Job = struct {
+    shown: []const u8 = "<analysis>",
     in: Inputs,
     result: ?*const Collection = null,
 };
 
-fn writeJob(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    return w.writeAll("<analysis>");
+const job_kind: eval.value.HostKind = .{ .name = "Analysis", .repr = writeShown, .call = callJob };
+
+/// The repr of a host value that points at its text: the analysis, `ctx.actions` and `ctx.plugins` when the caller gives none.
+fn writeShown(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    const shown: *const []const u8 = @ptrCast(@alignCast(ptr));
+    return w.writeAll(shown.*);
 }
 
-const job_kind: eval.value.HostKind = .{ .name = "Analysis", .repr = writeJob, .call = callJob };
-
 fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
-    const job: *Job = @ptrCast(@alignCast(@constCast(ptr)));
+    const shown: *[]const u8 = @ptrCast(@alignCast(@constCast(ptr)));
+    const job: *Job = @fieldParentPtr("shown", shown);
     const ctx = try context(ev, job.in);
     const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
     eval.value.freeze(returned);
@@ -140,19 +145,11 @@ fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
     return &.{ "actions", "attrs", "label", "plugins" };
 }
 
-fn writeActions(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    return w.writeAll("<ctx.actions>");
-}
+const actions_kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = writeShown };
+const no_actions: []const u8 = "<ctx.actions>";
 
-const actions_kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = writeActions };
-const no_actions: u8 = 0;
-
-fn writePlugins(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
-    return w.writeAll("<ctx.plugins>");
-}
-
-const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writePlugins, .index = pluginsIndex, .contains = pluginsContains };
-const no_plugins: u8 = 0;
+const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writeShown, .index = pluginsIndex, .contains = pluginsContains };
+const no_plugins: []const u8 = "<ctx.plugins>";
 
 fn pluginsIndex(ev: *Eval, _: *const anyopaque, index: Value) Error!Value {
     return ev.fail("The rule did not declare that it uses plugins of kind {}", &.{.{ .v = index }});
