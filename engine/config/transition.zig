@@ -151,7 +151,8 @@ const Call = struct {
             n = 3;
         }
         c.g.impl_calls += 1;
-        return c.session.call(@constCast(c.tr.module), c.tr.impl, .{ .positional = &.{}, .named = named[0..n] }) catch |e| c.liftWith(e, context);
+        // What the call makes lives in the session's arena, as what `host` made does, until the session ends.
+        return c.session.call(@constCast(c.tr.module), c.session.arena.allocator(), c.tr.impl, .{ .positional = &.{}, .named = named[0..n] }) catch |e| c.liftWith(e, context);
     }
 
     /// The struct of the providers of each target of the transition's `refs`.
@@ -263,9 +264,19 @@ pub const label_kind: eval.value.HostKind = .{
     .name = "TargetLabel",
     .repr = writeLabel,
     .attr = labelAttr,
-    .attr_names = &.{ "cell", "name", "package" },
-    .hashable = true,
+    .attr_names = labelAttrNames,
+    .key = labelKey,
 };
+
+fn labelAttrNames(_: *Eval, _: *const anyopaque) EvalError![]const []const u8 {
+    return &.{ "cell", "name", "package" };
+}
+
+/// A label's text: one value per label in a graph, so two values of one key are the same value.
+fn labelKey(ptr: *const anyopaque) []const u8 {
+    const l: *const LabelValue = @ptrCast(@alignCast(ptr));
+    return l.text;
+}
 
 fn writeLabel(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const l: *const LabelValue = @ptrCast(@alignCast(ptr));

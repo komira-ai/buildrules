@@ -1,0 +1,230 @@
+//! The analysis of one configured target: its rule's implementation called with `ctx` (Buck2's AnalysisContext,
+//! app/buck2_build_api/src/interpreter/rule_defs/context.rs at the commit analysis.zig names), and the collection of providers it
+//! returned (collection.zig), frozen, with its storable flag (storable.zig).
+//!
+//! `ctx` (`AnalysisContext`, written `<ctx label="cell//pkg:name (cfg)" attrs=... actions=...>`) has:
+//!
+//! - `ctx.attrs`: a struct of every attribute of the rule, the implicit ones first (Buck2's `node_to_attrs_struct`), each the target's
+//!   configured value: None, a bool, an int, a string (an `attrs.enum` value too), a list, a tuple, a dict; a dependency of any kind
+//!   (`dep`, `exec_dep`, `toolchain_dep`) a `Dependency` holding the providers `DepProviders` gives for its configured label; an
+//!   `attrs.label` value a `Label` of the target's configuration. A value of a kind the analysis does not resolve yet (a source, an
+//!   `attrs.arg`, a `transition_dep`, a query, a plugin dependency) is refused naming the attribute, the target and the kind.
+//! - `ctx.label`: the target's `Label`.
+//! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
+//!   with no attribute.
+//! - `ctx.plugins`: `AnalysisPlugins`, empty: the engine has no plugin kind yet, so indexing it is refused (``The rule did not
+//!   declare that it uses plugins of kind <index>``) and `in` is false.
+//!
+//! A dependency's configured label is the one engine/config gave its node (a toolchain's has its execution configuration), with the
+//! sub-target the attribute named. A dependency `DepProviders` has no providers for is refused with Buck2's words: ``required
+//! dependency `root//pkg:dep (cfg)` was not found``.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const eval = @import("starlark_eval");
+const attrs = @import("attrs");
+const config = @import("config");
+const labels = @import("labels");
+const collection = @import("collection.zig");
+const label = @import("label.zig");
+const storable = @import("storable.zig");
+const Value = eval.value.Value;
+const Args = eval.value.Args;
+const Eval = eval.interp.Eval;
+const Error = eval.interp.Error;
+const NodeValue = attrs.NodeValue;
+const Collection = collection.Collection;
+
+/// Where an analysis reads the providers of its dependencies: the job binds it to the store, a test to a table.
+pub const DepProviders = struct {
+    ctx: *anyopaque,
+    /// The collection of the dependency `l` (with its sub-target, and its execution configuration when it is a toolchain), or null when
+    /// there is none.
+    get: *const fn (ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const Collection,
+};
+
+/// What one analysis reads.
+pub const Inputs = struct {
+    /// The target, configured with its dependencies; its rule's implementation runs in the session that evaluated its package.
+    node: *const config.configured.Node,
+    deps: DepProviders,
+    /// `ctx.actions`; null: an `AnalysisActions` with no attribute.
+    actions: ?Value = null,
+    /// The kinds of host values that are storable besides those of this module (storable.zig).
+    storable_kinds: []const *const eval.value.HostKind = &.{},
+};
+
+/// Why an analysis failed: the message, and the error as the interpreter renders it (with the file, line and source line when it has
+/// a location).
+pub const Failure = struct {
+    message: []const u8 = "",
+    rendered: []const u8 = "",
+};
+
+pub const RunError = error{ OutOfMemory, AnalysisFailed };
+
+/// Calls the implementation of `in.node`'s rule with its `ctx` and gives the collection it returned, frozen, or fails, with `failure`
+/// set. Every value the analysis makes, the collection too, is allocated from `a`, counted against the budget of the package's session.
+pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collection {
+    const r = in.node.node.rule;
+    const session = r.host.session;
+    var job: Job = .{ .in = in };
+    _ = session.call(@constCast(r.module), a, .{ .host = .{ .kind = &job_kind, .ptr = &job.shown } }, .{ .positional = &.{} }) catch |e| {
+        if (e == error.OutOfMemory) return error.OutOfMemory;
+        var out: Writer.Allocating = .init(a);
+        session.render(&out.writer, e) catch return error.OutOfMemory;
+        // A failure of the program has its message; the interpreter's limits have only the rendering's line.
+        const message = if (e == error.Starlark) session.failure().message else std.mem.trimEnd(u8, out.written(), "\n");
+        failure.* = .{ .message = message, .rendered = out.written() };
+        return error.AnalysisFailed;
+    };
+    return job.result.?;
+}
+
+/// One analysis, as the host value `run` calls inside the session: what it reads and, once it ran, its collection. The value points at
+/// `shown`, its repr (`writeShown`).
+const Job = struct {
+    shown: Shown = .{ .text = "<analysis>" },
+    in: Inputs,
+    result: ?*const Collection = null,
+};
+
+const job_kind: eval.value.HostKind = .{ .name = "Analysis", .repr = writeShown, .call = callJob };
+
+/// The text a host value with no other state points at, its repr.
+const Shown = struct { text: []const u8 };
+
+/// The repr of a host value that points at a `Shown`: the analysis, `ctx.actions` and `ctx.plugins` when the caller gives none.
+fn writeShown(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    const shown: *const Shown = @ptrCast(@alignCast(ptr));
+    return w.writeAll(shown.text);
+}
+
+fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
+    const shown: *Shown = @ptrCast(@alignCast(@constCast(ptr)));
+    const job: *Job = @fieldParentPtr("shown", shown);
+    const ctx = try context(ev, job.in);
+    const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
+    eval.value.freeze(returned);
+    const c = try collection.fromImpl(ev, returned);
+    storable.mark(c, job.in.storable_kinds);
+    job.result = c;
+    return .none;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// ctx.
+
+/// `ctx`: the target's label, attributes, actions and plugins.
+pub const Context = struct {
+    label: Value,
+    attrs: Value,
+    actions: Value,
+    plugins: Value,
+};
+
+const context_kind: eval.value.HostKind = .{ .name = "AnalysisContext", .repr = writeContext, .attr = contextAttr, .attr_names = contextAttrNames };
+
+fn contextOf(ptr: *const anyopaque) *const Context {
+    return @ptrCast(@alignCast(ptr));
+}
+
+/// `<ctx label="root//pkg:t (cfg)" attrs=... actions=...>`, as Buck2 writes it.
+fn writeContext(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.print("<ctx label=\"{s}\" attrs=... actions=...>", .{label.Label.fromValue(contextOf(ptr).label).?.text});
+}
+
+fn contextAttr(_: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
+    const c = contextOf(ptr);
+    if (std.mem.eql(u8, name, "attrs")) return c.attrs;
+    if (std.mem.eql(u8, name, "label")) return c.label;
+    if (std.mem.eql(u8, name, "actions")) return c.actions;
+    if (std.mem.eql(u8, name, "plugins")) return c.plugins;
+    return null;
+}
+
+fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
+    return &.{ "actions", "attrs", "label", "plugins" };
+}
+
+const actions_kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = writeShown };
+const no_actions: Shown = .{ .text = "<ctx.actions>" };
+
+const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writeShown, .index = pluginsIndex, .contains = pluginsContains };
+const no_plugins: Shown = .{ .text = "<ctx.plugins>" };
+
+fn pluginsIndex(ev: *Eval, _: *const anyopaque, index: Value) Error!Value {
+    return ev.fail("The rule did not declare that it uses plugins of kind {}", &.{.{ .v = index }});
+}
+
+fn pluginsContains(_: *Eval, _: *const anyopaque, _: Value) Error!bool {
+    return false;
+}
+
+/// The `ctx` of the analysis of `in.node`.
+fn context(ev: *Eval, in: Inputs) Error!Value {
+    const n = in.node;
+    const spec = n.node.rule.spec;
+    const names = try ev.arena.alloc([]const u8, spec.len);
+    const values = try ev.arena.alloc(Value, spec.len);
+    for (spec, n.values, names, values) |e, v, *name, *value| {
+        name.* = e.name;
+        value.* = try resolve(ev, in, e.name, v);
+    }
+    const s = try ev.arena.create(eval.value.Struct);
+    s.* = .{ .names = names, .values = values };
+    const c = try ev.arena.create(Context);
+    c.* = .{
+        .label = try label.make(ev.arena, .providers, n.label),
+        .attrs = .{ .structure = s },
+        .actions = in.actions orelse .{ .host = .{ .kind = &actions_kind, .ptr = &no_actions } },
+        .plugins = .{ .host = .{ .kind = &plugins_kind, .ptr = &no_plugins } },
+    };
+    return .{ .host = .{ .kind = &context_kind, .ptr = c } };
+}
+
+/// The value the attribute `name` of `in.node` holding `v` has in `ctx.attrs`.
+fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
+    switch (v) {
+        .none => return .none,
+        .bool => |b| return .{ .bool = b },
+        .int => |i| return Value.of(i),
+        .string, .enum_variant => |s| return .{ .string = s },
+        .list => |xs| {
+            const l = try eval.ops.newList(ev, xs.len);
+            for (xs) |x| l.items.appendAssumeCapacity(try resolve(ev, in, name, x));
+            return .{ .list = l };
+        },
+        .tuple => |xs| {
+            const out = try ev.arena.alloc(Value, xs.len);
+            for (xs, out) |x, *o| o.* = try resolve(ev, in, name, x);
+            return .{ .tuple = out };
+        },
+        .dict => |es| {
+            const d = try eval.ops.newDict(ev);
+            for (es) |e| try d.put(ev, try resolve(ev, in, name, e.key), try resolve(ev, in, name, e.value));
+            return .{ .dict = d };
+        },
+        .one_of => |o| return resolve(ev, in, name, o.value.*),
+        .dep => |d| return dependency(ev, in, d),
+        .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
+        else => return ev.fail("attribute `{}` of `{}` holds a value of kind `{}`, which the analysis does not resolve yet", &.{ .{ .s = name }, .{ .s = try in.node.label.text(ev.arena) }, .{ .s = @tagName(v) } }),
+    }
+}
+
+/// The `Dependency` of the dependency `d` of `in.node`: its configured label is that of the dependency engine/config configured for it
+/// (the node of `in.node.deps` whose label, with `d`'s sub-target, has `d`'s text), its providers what `in.deps` gives for it.
+fn dependency(ev: *Eval, in: Inputs, d: *const attrs.node_value.Dep) Error!Value {
+    var bare = d.target.label;
+    bare.sub = &.{};
+    for (in.node.deps) |x| {
+        if (!x.label.label.eql(bare) or (x.label.exec != null) != (d.kind == .toolchain_dep)) continue;
+        const l: labels.ConfiguredLabel = .{ .label = d.target.label, .cfg = x.label.cfg, .exec = x.label.exec };
+        const text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = x.label.cfg }).text(ev.arena);
+        if (!std.mem.eql(u8, text, d.target.text)) continue;
+        const c = try in.deps.get(in.deps.ctx, l) orelse return ev.fail("required dependency `{}` was not found", &.{.{ .s = text }});
+        return collection.dependency(ev.arena, l, c);
+    }
+    return ev.fail("required dependency `{}` was not found", &.{.{ .s = d.target.text }});
+}

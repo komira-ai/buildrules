@@ -15,6 +15,12 @@ const fail_test = @embedFile("fixtures/zig_cover/fail_test.zig");
 const leak_test = @embedFile("fixtures/zig_cover/leak_test.zig");
 const log_test = @embedFile("fixtures/zig_cover/log_test.zig");
 const wrap_test = @embedFile("fixtures/zig_cover/wrap_test.zig");
+const arms = @embedFile("fixtures/zig_cover/arms.zig");
+const arms_test = @embedFile("fixtures/zig_cover/arms_test.zig");
+const split = @embedFile("fixtures/zig_cover/split.zig");
+const split_one_test = @embedFile("fixtures/zig_cover/split_one_test.zig");
+const split_two_test = @embedFile("fixtures/zig_cover/split_two_test.zig");
+const split_both_test = @embedFile("fixtures/zig_cover/split_both_test.zig");
 const runner = @embedFile("zig_cov_runner.zig");
 
 fn tool(a: std.mem.Allocator, name: []const u8) ![]const u8 {
@@ -41,13 +47,21 @@ const Run = struct { code: u8, stderr: []const u8, lines: ?[]const u8, blocks: ?
 var shared_cache = [2]?[]const u8{ null, null };
 
 /// A fresh directory with the fixtures (`fx/mini.zig`, the test file as `fx/t_test.zig` and the runner), zig_cover run in it over
-/// `fx/t_test.zig` including `fx/mini.zig` and `extra_include`, and what it wrote.
+/// `fx/t_test.zig` including `fx/mini.zig` and `extra`, and what it wrote.
 fn cover(a: std.mem.Allocator, zig: []const u8, test_source: []const u8, extra: []const []const u8) !Run {
+    return coverCode(a, zig, "mini.zig", mini, test_source, extra);
+}
+
+/// `cover` with another code under test: `code_source` written as `fx/<code_name>`, which the test file imports, and the one file included.
+fn coverCode(a: std.mem.Allocator, zig: []const u8, code_name: []const u8, code_source: []const u8, test_source: []const u8, extra: []const []const u8) !Run {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.makePath("fx");
-    try tmp.dir.writeFile(.{ .sub_path = "fx/mini.zig", .data = mini });
+    const code_path = try std.fmt.allocPrint(a, "fx/{s}", .{code_name});
+    try tmp.dir.writeFile(.{ .sub_path = code_path, .data = code_source });
     try tmp.dir.writeFile(.{ .sub_path = "fx/t_test.zig", .data = test_source });
+    // The root as a zig argument file that links libc, for a run given `--root @fx/libc.args`.
+    try tmp.dir.writeFile(.{ .sub_path = "fx/libc.args", .data = "-lc\nfx/t_test.zig\n" });
     try tmp.dir.writeFile(.{ .sub_path = "zig_cov_runner.zig", .data = runner });
     const root = try tmp.dir.realpathAlloc(a, ".");
     const which: usize = if (std.mem.eql(u8, zig, "PINNED_ZIG")) 0 else 1;
@@ -71,9 +85,9 @@ fn cover(a: std.mem.Allocator, zig: []const u8, test_source: []const u8, extra: 
         "--out-lines",
         "out/lines.xml",
         "--must-contain",
-        "fx/mini.zig",
+        code_path,
         "--include",
-        "fx/mini.zig",
+        code_path,
     });
     try argv.appendSlice(a, extra);
     var env = std.process.EnvMap.init(a);
@@ -117,20 +131,49 @@ fn lineHits(xml: []const u8, line: usize) ?[]const u8 {
     return rest[0..std.mem.indexOfScalar(u8, rest, '"').?];
 }
 
-/// The blocks that ran and the blocks there are, over the rows of the blocks file (the second and last columns after the position).
-fn blockTotals(blocks: []const u8) !struct { hit: usize, total: usize } {
-    var hit: usize = 0;
-    var total: usize = 0;
+/// A row of a blocks file: `# blocks v3` rows have a `k`, `# blocks v2` rows are read as `k` 0.
+const Row = struct { line: usize, column: usize, k: usize, hit: usize, total: usize };
+
+fn rowsOf(a: std.mem.Allocator, blocks: []const u8) ![]Row {
+    var out = std.ArrayList(Row).empty;
     var it = std.mem.splitScalar(u8, blocks, '\n');
-    _ = it.next();
+    const with_k = std.mem.eql(u8, it.next() orelse return error.TestUnexpectedResult, "# blocks v3");
     while (it.next()) |row| {
         if (row.len == 0) continue;
         var f = std.mem.splitScalar(u8, row, '\t');
         _ = f.next();
-        _ = f.next();
-        _ = f.next();
-        hit += try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
-        total += try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
+        var fields: [5]usize = .{ 0, 0, 0, 0, 0 };
+        for (&fields, 0..) |*v, i| {
+            if (i == 2 and !with_k) continue;
+            v.* = try std.fmt.parseInt(usize, f.next() orelse return error.TestUnexpectedResult, 10);
+        }
+        try out.append(a, .{ .line = fields[0], .column = fields[1], .k = fields[2], .hit = fields[3], .total = fields[4] });
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// Blocks that ran, and blocks.
+const Count = struct { hit: usize, total: usize };
+
+/// The blocks that ran and the blocks there are, over the rows of the blocks file.
+fn blockTotals(blocks: []const u8) !Count {
+    return blocksWhere(blocks, null);
+}
+
+/// The blocks on `line` that ran and the blocks there are, over all its rows.
+fn blocksOn(blocks: []const u8, line: usize) !Count {
+    return blocksWhere(blocks, line);
+}
+
+fn blocksWhere(blocks: []const u8, line: ?usize) !Count {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    var hit: usize = 0;
+    var total: usize = 0;
+    for (try rowsOf(arena.allocator(), blocks)) |r| {
+        if (line != null and r.line != line.?) continue;
+        hit += r.hit;
+        total += r.total;
     }
     return .{ .hit = hit, .total = total };
 }
@@ -172,7 +215,7 @@ test "a passing run: the arms the tests reach are hit, the arm they do not is no
 
     // Blocks: the compiler's, counted per position. classify has five: the entry, and the two arms of each of its two conditions; the one the
     // tests do not reach is the arm of `n == 0` that returns "zero".
-    try std.testing.expect(std.mem.startsWith(u8, blocks, "# blocks v2\n"));
+    try std.testing.expect(std.mem.startsWith(u8, blocks, "# blocks v3\n"));
     var it = std.mem.splitScalar(u8, blocks, '\n');
     _ = it.next();
     while (it.next()) |row| {
@@ -249,4 +292,107 @@ test "a block that ran 256 times, over several tests, is a block that ran (the 8
     // The same five blocks and the same four hit as in the passing run of mini_test.zig: the zero arm is the one that did not run.
     try std.testing.expectEqual(@as(usize, 5), totals.total);
     try std.testing.expectEqual(@as(usize, 4), totals.hit);
+}
+
+test "a block is placed at the statement its arm runs, not at the code compiled before it: an error arm a test runs reads as run, the arms no test runs stay missed" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try expectArms(try coverCode(a, "PINNED_ZIG", "arms.zig", arms, arms_test, &BLOCKS));
+}
+
+test "with libc linked (a root argument file with -lc, as a package with C libraries has): the runner builds and places the blocks the same way" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try expectArms(try coverCode(a, "PINNED_ZIG", "arms.zig", arms, arms_test, &(BLOCKS ++ [_][]const u8{ "--root", "@fx/libc.args" })));
+}
+
+/// The blocks of a run of `arms_test.zig`: the two arms no test runs are missed, each on its own line, and nothing else is.
+fn expectArms(r: Run) !void {
+    if (r.code != 0) {
+        std.debug.print("exit {d}; stderr:\n{s}\n", .{ r.code, r.stderr });
+        return error.TestUnexpectedResult;
+    }
+    const blocks = r.blocks orelse return error.TestUnexpectedResult;
+    std.debug.print("blocks of arms.zig:\n{s}", .{blocks});
+    // Two arms do not run: `lookup`'s error for 9, and the error arm of `try lookup(x)` in `resolve`. Every other block ran.
+    const totals = try blockTotals(blocks);
+    try std.testing.expectEqual(@as(usize, 2), totals.total - totals.hit);
+    // The line that returns the error of `check`, which the first test runs, has no block that did not run. Placed at the address of its first
+    // instruction, the error arm of `try` on the line before read as this line's.
+    const returned = try blocksOn(blocks, try lineOf(arms, "return check(p);"));
+    try std.testing.expectEqual(returned.total, returned.hit);
+    // The two arms that do not run are on their own lines.
+    const tried = try blocksOn(blocks, try lineOf(arms, "const p = try lookup(x)"));
+    try std.testing.expectEqual(@as(usize, 1), tried.total - tried.hit);
+    const nine = try blocksOn(blocks, try lineOf(arms, "if (x == 9)"));
+    try std.testing.expectEqual(@as(usize, 1), nine.total - nine.hit);
+}
+
+/// cov_summary over the line and block reports of `runs`, in a directory of its own: its `branches total` line.
+fn branchTotal(a: std.mem.Allocator, runs: []const Run) ![]const u8 {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var argv = std.ArrayList([]const u8).empty;
+    try argv.appendSlice(a, &.{ try tool(a, "COV_SUMMARY"), "--out", "coverage.txt", "--expect", "fx/split.zig" });
+    var reports = std.ArrayList([]const u8).empty;
+    for (runs, 0..) |r, i| {
+        const lines_name = try std.fmt.allocPrint(a, "lines{d}.xml", .{i});
+        const blocks_name = try std.fmt.allocPrint(a, "blocks{d}", .{i});
+        try tmp.dir.writeFile(.{ .sub_path = lines_name, .data = r.lines orelse return error.TestUnexpectedResult });
+        try tmp.dir.writeFile(.{ .sub_path = blocks_name, .data = r.blocks orelse return error.TestUnexpectedResult });
+        try argv.appendSlice(a, &.{ "--blocks", blocks_name });
+        try reports.append(a, lines_name);
+    }
+    try argv.appendSlice(a, reports.items);
+    const r = try std.process.Child.run(.{ .allocator = a, .argv = argv.items, .cwd_dir = tmp.dir });
+    if (r.term != .Exited or r.term.Exited != 0) {
+        std.debug.print("cov_summary: {any}; stderr:\n{s}\n", .{ r.term, r.stderr });
+        return error.TestUnexpectedResult;
+    }
+    const text = try tmp.dir.readFileAlloc(a, "coverage.txt", 1 << 20);
+    const at = std.mem.indexOf(u8, text, "branches total ") orelse return error.TestUnexpectedResult;
+    const rest = text[at..];
+    return rest[0 .. std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len];
+}
+
+test "the reports of two tests, each running one of two blocks at one source position, count both: the package's figure is that of one executable running both" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var runs: [3]Run = undefined;
+    for (&runs, [_][]const u8{ split_one_test, split_two_test, split_both_test }) |*r, source| {
+        r.* = try coverCode(a, "PINNED_ZIG", "split.zig", split, source, &BLOCKS);
+        if (r.code != 0) {
+            std.debug.print("exit {d}; stderr:\n{s}\n", .{ r.code, r.stderr });
+            return error.TestUnexpectedResult;
+        }
+    }
+    for (runs, [_][]const u8{ "one name", "two names", "both" }) |r, name| std.debug.print("blocks of split.zig, {s}:\n{s}", .{ name, r.blocks.? });
+    // The case is the one it is meant to be: at one position, each of the two tests ran a block the other did not, and a test of both ran both.
+    const one = try rowsOf(a, runs[0].blocks.?);
+    const two = try rowsOf(a, runs[1].blocks.?);
+    const both = try rowsOf(a, runs[2].blocks.?);
+    var shared = false;
+    for (both) |b| {
+        const there = countAt(both, b.line, b.column);
+        const hit_one = countAt(one, b.line, b.column).hit;
+        const hit_two = countAt(two, b.line, b.column).hit;
+        shared = shared or (there.total >= 2 and hit_one > 0 and hit_two > 0 and hit_one < there.hit and hit_two < there.hit);
+    }
+    try std.testing.expect(shared);
+    try std.testing.expectEqualStrings(try branchTotal(a, runs[2..3]), try branchTotal(a, runs[0..2]));
+}
+
+/// The blocks at `line`:`column` that ran and the blocks there, over the rows there (every `k`).
+fn countAt(rows: []const Row, line: usize, column: usize) Count {
+    var hit: usize = 0;
+    var total: usize = 0;
+    for (rows) |r| {
+        if (r.line != line or r.column != column) continue;
+        hit += r.hit;
+        total += r.total;
+    }
+    return .{ .hit = hit, .total = total };
 }

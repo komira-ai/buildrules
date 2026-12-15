@@ -1,0 +1,161 @@
+//! The labels an analysis gives a rule's implementation (Buck2's app/buck2_interpreter/src/types/configured_providers_label.rs and
+//! target_label.rs, at the commit analysis.zig names), each written as Buck2 displays it, equal to and hashable as another of its type
+//! with the same text, and written to JSON as that text:
+//!
+//! | type | text | attributes | methods |
+//! |---|---|---|---|
+//! | `Label` (`ctx.label`, `dep.label`, an `attrs.label` value) | `cell//pkg:name[sub] (cfg)` | `name`, `package`, `cell`, `sub_target` (None, or the list of sub-target names), `path` | `raw_target()`, `configured_target()` |
+//! | `ConfiguredTargetLabel` | `cell//pkg:name (cfg)`, and ` (exec)` for a toolchain | `name`, `package`, `cell`, `path` | `raw_target()` |
+//! | `TargetLabel` | `cell//pkg:name` | `name`, `package`, `cell`, `path` | |
+//! | `CellPath` (`path`) | `cell//pkg` | | |
+//!
+//! A `Label` does not print the execution configuration of a toolchain (Buck2's `ConfiguredProvidersLabel`); its
+//! `configured_target()` does.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const eval = @import("starlark_eval");
+const labels = @import("labels");
+const Value = eval.value.Value;
+const Args = eval.value.Args;
+const Eval = eval.interp.Eval;
+const Error = eval.interp.Error;
+
+/// Which of the label types a value is.
+pub const Form = enum { providers, configured_target, target };
+
+/// A label as a value: its form, the configured label it was made from (whole: `raw_target()` and `configured_target()` read it) and
+/// its text, which shows the sub-target in the `providers` form only, the configuration in every form but `target` and the execution
+/// configuration in the `configured_target` form only.
+pub const Label = struct {
+    form: Form,
+    of: labels.ConfiguredLabel,
+    text: []const u8,
+
+    pub fn toValue(l: *const Label) Value {
+        return .{ .host = .{ .kind = kindOf(l.form), .ptr = l } };
+    }
+
+    /// The label `v` is, of any form, or null.
+    pub fn fromValue(v: Value) ?*const Label {
+        if (v != .host) return null;
+        for ([_]Form{ .providers, .configured_target, .target }) |f| {
+            if (v.host.kind == kindOf(f)) return @ptrCast(@alignCast(v.host.ptr));
+        }
+        return null;
+    }
+};
+
+/// The label `of` as a value of the form `form`, made in `a`.
+pub fn make(a: Allocator, form: Form, of: labels.ConfiguredLabel) Allocator.Error!Value {
+    var shown = of;
+    if (form != .providers) shown.label.sub = &.{};
+    if (form != .configured_target) shown.exec = null;
+    const text = if (form == .target) try shown.label.text(a) else try shown.text(a);
+    const l = try a.create(Label);
+    l.* = .{ .form = form, .of = of, .text = text };
+    return l.toValue();
+}
+
+fn kindOf(form: Form) *const eval.value.HostKind {
+    return switch (form) {
+        .providers => &providers_kind,
+        .configured_target => &configured_target_kind,
+        .target => &target_kind,
+    };
+}
+
+const providers_kind: eval.value.HostKind = common("Label");
+const configured_target_kind: eval.value.HostKind = common("ConfiguredTargetLabel");
+const target_kind: eval.value.HostKind = common("TargetLabel");
+
+fn common(comptime name: []const u8) eval.value.HostKind {
+    return .{ .name = name, .repr = writeLabel, .attr = labelAttr, .attr_names = labelAttrNames, .key = labelKey, .json = labelJson };
+}
+
+fn labelOf(ptr: *const anyopaque) *const Label {
+    return @ptrCast(@alignCast(ptr));
+}
+
+fn writeLabel(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll(labelOf(ptr).text);
+}
+
+fn labelKey(ptr: *const anyopaque) []const u8 {
+    return labelOf(ptr).text;
+}
+
+fn labelJson(_: *Eval, ptr: *const anyopaque) Error!Value {
+    return .{ .string = labelOf(ptr).text };
+}
+
+const b_raw_target: eval.value.Builtin = .{ .name = "raw_target", .call = rawTarget };
+const b_configured_target: eval.value.Builtin = .{ .name = "configured_target", .call = configuredTarget };
+
+fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
+    const l = labelOf(ptr);
+    const t = l.of.label;
+    if (std.mem.eql(u8, name, "name")) return .{ .string = t.name };
+    if (std.mem.eql(u8, name, "package")) return .{ .string = t.package };
+    if (std.mem.eql(u8, name, "cell")) return .{ .string = t.cell };
+    if (std.mem.eql(u8, name, "path")) {
+        const c = try ev.arena.create(CellPath);
+        c.* = .{ .text = try t.packagePath().text(ev.arena) };
+        return .{ .host = .{ .kind = &cell_path_kind, .ptr = c } };
+    }
+    if (l.form != .target and std.mem.eql(u8, name, "raw_target")) return try bound(ev, ptr, l, &b_raw_target);
+    if (l.form != .providers) return null;
+    if (std.mem.eql(u8, name, "configured_target")) return try bound(ev, ptr, l, &b_configured_target);
+    if (!std.mem.eql(u8, name, "sub_target")) return null;
+    // A sub-target is read from a `Label` only.
+    if (t.sub.len == 0) return .none;
+    const list = try eval.ops.newList(ev, t.sub.len);
+    for (t.sub) |s| list.items.appendAssumeCapacity(.{ .string = s });
+    return .{ .list = list };
+}
+
+fn bound(ev: *Eval, ptr: *const anyopaque, l: *const Label, method: *const eval.value.Builtin) Error!Value {
+    const b = try ev.arena.create(eval.value.Bound);
+    b.* = .{ .receiver = .{ .host = .{ .kind = kindOf(l.form), .ptr = ptr } }, .method = method };
+    return .{ .bound = b };
+}
+
+fn labelAttrNames(_: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
+    return switch (labelOf(ptr).form) {
+        .providers => &.{ "cell", "configured_target", "name", "package", "path", "raw_target", "sub_target" },
+        .configured_target => &.{ "cell", "name", "package", "path", "raw_target" },
+        .target => &.{ "cell", "name", "package", "path" },
+    };
+}
+
+fn rawTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    try args.count(ev, "raw_target", 0, 0);
+    return make(ev.arena, .target, Label.fromValue(self.?).?.of);
+}
+
+fn configuredTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    try args.count(ev, "configured_target", 0, 0);
+    return make(ev.arena, .configured_target, Label.fromValue(self.?).?.of);
+}
+
+/// A label's package as a value: `cell//pkg`.
+const CellPath = struct { text: []const u8 };
+
+pub const cell_path_kind: eval.value.HostKind = .{ .name = "CellPath", .repr = writeCellPath, .key = cellPathKey, .json = cellPathJson };
+
+fn cellPathOf(ptr: *const anyopaque) *const CellPath {
+    return @ptrCast(@alignCast(ptr));
+}
+
+fn writeCellPath(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll(cellPathOf(ptr).text);
+}
+
+fn cellPathKey(ptr: *const anyopaque) []const u8 {
+    return cellPathOf(ptr).text;
+}
+
+fn cellPathJson(_: *Eval, ptr: *const anyopaque) Error!Value {
+    return .{ .string = cellPathOf(ptr).text };
+}

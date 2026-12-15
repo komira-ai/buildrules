@@ -1,0 +1,82 @@
+//! Whether a value can be kept in a store: the flag each provider instance and each collection carries, which the provider store
+//! format reads. A value is storable when it is plain data (None, a bool, a number, a string, a range, an enum value, and a list,
+//! tuple, dict, set, struct or record of storable values), a label, a provider instance whose fields are storable, a collection or a
+//! dependency whose providers are, or a host value of a kind the caller names (the artifacts, `cmd_args` and transitive sets of the
+//! modules after this one). A function (a `def`, a `lambda`, a builtin, a bound method, a `partial`), a type, a record or enum type,
+//! a namespace (`json`, which holds builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a
+//! list that holds itself) is not.
+//!
+//! The flag is computed when a collection is made from what an analysis returned, after the analysis froze it: no later change can
+//! make a stored value hold a function.
+
+const std = @import("std");
+const eval = @import("starlark_eval");
+const provider = @import("provider.zig");
+const collection = @import("collection.zig");
+const label = @import("label.zig");
+const Value = eval.value.Value;
+
+/// Sets the flag of `c` and of each provider instance it holds, at any depth; `others`: the kinds of host values that are storable
+/// besides labels, instances, collections and dependencies.
+pub fn mark(c: *collection.Collection, others: []const *const eval.value.HostKind) void {
+    var all = true;
+    for (c.providers) |i| all = instance(i, others, 0) and all;
+    c.storable = all;
+}
+
+/// Whether `v` is storable; sets the flag of each provider instance in it.
+pub fn storable(v: Value, others: []const *const eval.value.HostKind) bool {
+    return at(v, others, 0);
+}
+
+fn at(v: Value, others: []const *const eval.value.HostKind, depth: usize) bool {
+    if (depth == eval.value.max_nesting) return false;
+    return switch (v) {
+        .none, .bool, .int, .float, .string, .range, .enum_value => true,
+        .tuple => |t| every(t, others, depth),
+        .list => |l| every(l.items.items, others, depth),
+        .dict => |d| {
+            // Both visited, so that each instance in the values has its flag.
+            const k = keys(d.map.keys(), others, depth);
+            return every(d.map.values(), others, depth) and k;
+        },
+        .set => |s| keys(s.map.keys(), others, depth),
+        .structure => |s| s.kind == .structure and every(s.values, others, depth),
+        .record => |r| every(r.values, others, depth),
+        .host => |h| host(v, h, others, depth),
+        .function, .builtin, .bound, .partial, .type, .record_type, .field, .enum_type => false,
+    };
+}
+
+fn host(v: Value, h: eval.value.Host, others: []const *const eval.value.HostKind, depth: usize) bool {
+    if (provider.Instance.fromValue(v)) |i| return instance(i, others, depth);
+    if (collection.Collection.fromValue(v)) |c| {
+        var all = true;
+        for (c.providers) |i| all = instance(i, others, depth + 1) and all;
+        return all;
+    }
+    if (collection.Dependency.fromValue(v)) |d| return d.collection.storable;
+    if (label.Label.fromValue(v) != null or h.kind == &label.cell_path_kind) return true;
+    for (others) |k| {
+        if (h.kind == k) return true;
+    }
+    return false;
+}
+
+fn instance(i: *provider.Instance, others: []const *const eval.value.HostKind, depth: usize) bool {
+    i.storable = every(i.values, others, depth);
+    return i.storable;
+}
+
+fn every(xs: []const Value, others: []const *const eval.value.HostKind, depth: usize) bool {
+    var all = true;
+    // Every value is visited, so that each instance in it has its flag.
+    for (xs) |x| all = at(x, others, depth + 1) and all;
+    return all;
+}
+
+fn keys(ks: []const eval.value.Key, others: []const *const eval.value.HostKind, depth: usize) bool {
+    var all = true;
+    for (ks) |k| all = at(k.value, others, depth + 1) and all;
+    return all;
+}

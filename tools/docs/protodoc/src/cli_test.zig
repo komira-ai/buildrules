@@ -278,15 +278,16 @@ test "cli: check renders every page and writes nothing; pages writes them" {
     var s = try Scratch.init();
     defer s.deinit();
     const a = s.arena.allocator();
-    try s.expect(&.{ "check", "--descriptors", "set.binpb", "--out", "out" }, 0, "protodoc: 3 pages, nothing refused\n");
+    try s.expect(&.{ "check", "--descriptors", "set.binpb", "--out", "out" }, 0, "protodoc: 7 pages, nothing refused\n");
     try t.expectError(error.FileNotFound, s.tmp.dir.access("out", .{}));
-    try s.expect(&.{ "pages", "--descriptors", "set.binpb", "--out", "out/api", "--max-page-lines", "1200", "--cli-style", "hk" }, 0, "protodoc: wrote 3 pages\n");
+    try s.expect(&.{ "pages", "--descriptors", "set.binpb", "--out", "out/api", "--max-page-lines", "1200", "--cli-style", "hk" }, 0, "protodoc: wrote 7 pages\n");
     try t.expectEqualStrings(@embedFile("testdata/releases_converge.md"), try s.tmp.dir.readFileAlloc(a, "out/api/Releases/Converge.md", 1 << 20));
     try s.tmp.dir.access("out/api/Releases.md", .{});
     try s.tmp.dir.access("out/api/hostkeeper.operator.v1.md", .{});
+    try t.expectEqualStrings(@embedFile("testdata/hostkeeper.operator.v1.Convergence.md"), try s.tmp.dir.readFileAlloc(a, "out/api/hostkeeper.operator.v1/Convergence.md", 1 << 20));
     // --service names the services to write; given twice it is one service.
     const svc = "--service=hostkeeper.operator.v1.Releases";
-    try s.expect(&.{ "check", "--descriptors", "set.binpb", svc, svc }, 0, "protodoc: 3 pages, nothing refused\n");
+    try s.expect(&.{ "check", "--descriptors", "set.binpb", svc, svc }, 0, "protodoc: 7 pages, nothing refused\n");
 }
 
 /// Every file under `dir`, by path, with its bytes: `path\n<bytes>\n` each, by path.
@@ -311,8 +312,8 @@ test "two_run_equality" {
     defer s.deinit();
     const a = s.arena.allocator();
     // Two runs of pages over the same set, into two directories, write the same files with the same bytes.
-    try s.expect(&.{ "pages", "--descriptors", "set.binpb", "--out", "one" }, 0, "protodoc: wrote 3 pages\n");
-    try s.expect(&.{ "pages", "--descriptors", "set.binpb", "--out", "two" }, 0, "protodoc: wrote 3 pages\n");
+    try s.expect(&.{ "pages", "--descriptors", "set.binpb", "--out", "one" }, 0, "protodoc: wrote 7 pages\n");
+    try s.expect(&.{ "pages", "--descriptors", "set.binpb", "--out", "two" }, 0, "protodoc: wrote 7 pages\n");
     var one = try s.tmp.dir.openDir("one", .{ .iterate = true });
     defer one.close();
     var two = try s.tmp.dir.openDir("two", .{ .iterate = true });
@@ -358,7 +359,7 @@ test "cli: --require-comments refuses each element shown with no comment, unless
         "hostkeeper.operator.v1.ConvergeResponse.convergence\nhostkeeper.operator.v1.Convergence\n" ++
         "hostkeeper.operator.v1.Convergence.state\n  hostkeeper.operator.v1.ConvergenceState  \n";
     try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = all });
-    try s.expect(&.{ "pages", d, "--out", "out", "--require-comments", "--allow-undocumented", "allow.txt" }, 0, "protodoc: wrote 3 pages\n");
+    try s.expect(&.{ "pages", d, "--out", "out", "--require-comments", "--allow-undocumented", "allow.txt" }, 0, "protodoc: wrote 7 pages\n");
     // A listed name that has a comment, or that names nothing, is refused: the list only shrinks.
     try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = all ++ "hostkeeper.operator.v1.ConvergeRequest.host_group\nacme.Gone\n" });
     try s.expect(&.{ "check", d, "--require-comments", "--allow-undocumented", "allow.txt" }, 1, "protodoc: allowlist-stale: acme.Gone: listed in allow.txt but names nothing in the descriptor set\n" ++
@@ -401,7 +402,7 @@ test "undocumented_new_method_fails" {
     try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out", "--require-comments", "--allow-undocumented=allow.txt" }, 1, wave_missing);
     try t.expectError(error.FileNotFound, s.tmp.dir.access("out", .{}));
     // Without --require-comments the same set is written, the method shown with no comment.
-    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out" }, 0, "protodoc: wrote 4 pages\n");
+    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out" }, 0, "protodoc: wrote 6 pages\n");
 }
 
 test "allowlist_entry_with_comment_fails" {
@@ -422,11 +423,11 @@ test "allowlist_shrinks_ok" {
     // Wave has no comment and the allow file lists it: nothing is refused.
     try s.tmp.dir.writeFile(.{ .sub_path = "greeter.binpb", .data = try greeterSet(a, false) });
     try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = "acme.v1.Greeter.Wave\n" });
-    try s.expect(&.{ "check", "--descriptors=greeter.binpb", "--require-comments", "--allow-undocumented=allow.txt" }, 0, "protodoc: 4 pages, nothing refused\n");
+    try s.expect(&.{ "check", "--descriptors=greeter.binpb", "--require-comments", "--allow-undocumented=allow.txt" }, 0, "protodoc: 6 pages, nothing refused\n");
     // Wave gets its comment and its line leaves the file: the shorter list passes, and the pages are written.
     try s.tmp.dir.writeFile(.{ .sub_path = "greeter.binpb", .data = try greeterSet(a, true) });
     try s.tmp.dir.writeFile(.{ .sub_path = "allow.txt", .data = "# Nothing is left undocumented.\n" });
-    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out", "--require-comments", "--allow-undocumented=allow.txt" }, 0, "protodoc: wrote 4 pages\n");
+    try s.expect(&.{ "pages", "--descriptors=greeter.binpb", "--out=out", "--require-comments", "--allow-undocumented=allow.txt" }, 0, "protodoc: wrote 6 pages\n");
     try s.tmp.dir.access("out/Greeter/Wave.md", .{});
 }
 

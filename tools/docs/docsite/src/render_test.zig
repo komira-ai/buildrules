@@ -180,6 +180,45 @@ test "a diagram that cannot be drawn refuses the page, named" {
     try t.expectEqualStrings("diagram: docs/a.md: no alt line", why[0]);
 }
 
+// Catches an allocation that fails while a refusal of a diagram is written being swallowed, or turned into the refusal, or into another error.
+test "every allocation that fails while a diagram's refusal is written is returned as OutOfMemory, for each refusal" {
+    const good = "alt: A.\nnode c 0 1 \"C\" \"c\"\nnode t 1 1 \"T\" \"t\"\nedge c t \"read\"\n";
+    const rows = [_][2][]const u8{
+        .{ "alt: x\nalt: y\n", "two alt lines" },
+        .{ "alt: x\nnode c 0 1 \"C\"\n", "a node is: node id column row \"label\" \"second line\" [kind], not \"node c 0 1 \"C\"\"" },
+        .{ "alt: x\nnode c 3 1 \"C\" \"c\"\n", "node c is in column 3, not 0 to 2" },
+        .{ "alt: x\nnode c 0 x \"C\" \"c\"\n", "node c is in row x, not a number of halves from 0" },
+        .{ "alt: x\nnode c 0 101 \"C\" \"c\"\n", "node c is in row 101, past the last row, 100" },
+        .{ "alt: x\nnode C 0 1 \"C\" \"c\"\n", "node name C is not a lower-case word or is used twice" },
+        .{ "alt: x\nnode c 0 1 \"C\" \"c\" huge\n", "node c is of kind huge, not one of plain, main, hot, remote, ghost" },
+        .{ "alt: x\nnode c 0 1 \"" ++ "a" ** 12 ++ "\" \"c\"\n", "node c has words too long for its box (11 and 15 characters)" },
+        .{ good ++ "node u 1 1 \"U\" \"u\"\n", "node u is on the place of another" },
+        .{ good ++ "edge c t\n", "an edge is: edge from to \"label\" [both] [dashed], not \"edge c t\"" },
+        .{ good ++ "edge t c \"read\" dotted\n", "an edge flag is both or dashed, not dotted" },
+        .{ good ++ "edge c t \"" ++ "x" ** 11 ++ "\"\n", "the label \"" ++ "x" ** 11 ++ "\" is longer than 10 characters" },
+        .{ good ++ "box x\n", "cannot read \"box x\"" },
+        .{ "node c 0 1 \"C\" \"c\"\n", "no alt line" },
+        .{ "alt: x\n", "no nodes" },
+        .{ good ++ "edge t nothing \"read\"\n", "an edge names nothing, which is no node" },
+        .{ good ++ "edge t t \"read\"\n", "an edge from t to itself" },
+    };
+    inline for (rows) |row| {
+        const page = "```diagram\n" ++ row[0] ++ "```\n";
+        var n: usize = 0;
+        while (true) : (n += 1) {
+            var arena = std.heap.ArenaAllocator.init(t.allocator);
+            defer arena.deinit();
+            var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = n });
+            if (render.html(failing.allocator(), "docs/a.md", page, null, &.{})) |got| {
+                try t.expect(!failing.has_induced_failure);
+                try t.expectEqual(@as(usize, 1), got.refused.len);
+                try t.expectEqualStrings("diagram: docs/a.md: " ++ row[1], got.refused[0]);
+                break;
+            } else |err| try t.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}
+
 /// A site of three pages and an example root, for the pages below.
 const site: links.Site = .{
     .pages = &.{

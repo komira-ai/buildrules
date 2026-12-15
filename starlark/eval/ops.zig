@@ -371,8 +371,10 @@ fn containsOp(ev: *Eval, container: Value, x: Value, op: []const u8) Error!bool 
             const k = @divTrunc(offset, r.step);
             return k >= 0 and k < n;
         },
-        else => return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = x }, .{ .s = op }, .{ .t = container } }),
+        .host => |h| if (h.kind.contains) |f| return f(ev, h.ptr, x),
+        else => {},
     }
+    return ev.fail("unknown binary op: {} {} {}", &.{ .{ .t = x }, .{ .s = op }, .{ .t = container } });
 }
 
 /// The i64 a value is as a number: an int that fits, or a float that is a whole number that fits; null for anything else.
@@ -408,7 +410,7 @@ fn outOfRange(ev: *Eval, object: Value, i: Value, len: usize) Error {
     return ev.fail("{} index {} out of range [-{}:{}]", &.{ .{ .t = object }, .{ .v = i }, .{ .u = len }, .{ .u = len - 1 } });
 }
 
-/// `object[index]`; a host value's kind answers it when it has `index` (value.zig, `HostKind.index`).
+/// `object[index]`.
 pub fn getIndex(ev: *Eval, object: Value, index: Value) Error!Value {
     switch (object) {
         .tuple => |t| return t[try indexOf(ev, object, index, t.len)],
@@ -535,13 +537,13 @@ fn fitsI64(ev: *Eval, n: i128) Error!i64 {
 }
 
 /// The attribute `name` of `x`, if it has one: a field of a struct or a record, an attribute of a record type, an enum type or an enum
-/// value (record.zig, enums.zig), an attribute its host kind answers (value.zig, `HostKind.attr`), or a method of its type, bound to it.
+/// value (record.zig, enums.zig), or a method of its type, bound to it.
 pub fn attr(ev: *Eval, x: Value, name: []const u8) Error!?Value {
     switch (x) {
         .structure => |s| if (s.field(name)) |v| return v,
         .record_type, .record => if (record.attr(x, name)) |v| return v,
         .enum_type, .enum_value => if (enums.attr(x, name)) |v| return v,
-        .host => |h| if (h.kind.attr) |f| if (try f(ev, h.ptr, name)) |v| return v,
+        .host => |h| if (h.kind.attr) |f| return f(ev, h.ptr, name),
         else => {},
     }
     const m = methods.find(x, name) orelse return null;
@@ -556,7 +558,7 @@ pub fn attrNames(ev: *Eval, x: Value) Error![]const []const u8 {
         .structure => |s| s.names,
         .record_type, .record => record.attrNames(x),
         .enum_type, .enum_value => try enums.attrNames(ev, x),
-        .host => |h| h.kind.attr_names,
+        .host => |h| if (h.kind.attr_names) |f| try f(ev, h.ptr) else &.{},
         else => &.{},
     };
     const table = methods.table(x);

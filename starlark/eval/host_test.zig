@@ -1,9 +1,8 @@
 //! A value of a type the host defines (value.zig, `Host`): its type name and `repr` are its kind's, it is true, equal only to itself, not
 //! hashable (starlark-rust's `Value of type ... is not hashable`), has no attribute and no ordering, and a module holding it freezes and
 //! is loaded as any other. A kind with `add` takes part in `+` (the left value's kind first, then the right one's) and in a list's `+=`
-//! (the right value's kind first, the list left as it is); a kind with `freeze` freezes what its values hold. A kind with `attr`, `index`,
-//! `hashable` or `as_type` has attributes, is indexed, is a key by its identity, or names a type in an annotation. A host calls a module's
-//! function once the session's evaluation ended (module.zig, `Session.call`).
+//! (the right value's kind first, the list left as it is); a kind with `freeze` freezes what its values hold. A kind with `as_type` names
+//! a type in an annotation. A host makes values after the evaluation ended (module.zig, `Session.host`) and passes them to `Session.call`.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -333,28 +332,12 @@ test "freezing a host value freezes what it holds, so a module that loads it can
     , .{ .extra = boxes, .modules = &.{.{ "lib.star", "held = box([1])\nplain = a" }} });
 }
 
-/// A key: a host value that has an attribute (`name`), is indexed (`k[i]` is `(name, i)`), is hashable by its identity, and names a type
-/// in an annotation (`Key`, matched by every key); `nameless`, of the same kind, names none.
+/// A key: a host value that names a type in an annotation (`Key`, matched by every key); `nameless`, of the same kind, names none.
 const Key = struct { name: []const u8 };
 
 fn writeKey(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
     const k: *const Key = @ptrCast(@alignCast(ptr));
     try w.print("key({s})", .{k.name});
-}
-
-fn keyAttr(_: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.interp.Error!?Value {
-    const k: *const Key = @ptrCast(@alignCast(ptr));
-    if (!std.mem.eql(u8, name, "name")) return null;
-    return .{ .string = k.name };
-}
-
-fn keyIndex(ev: *eval.interp.Eval, ptr: *const anyopaque, index: Value) eval.interp.Error!Value {
-    const k: *const Key = @ptrCast(@alignCast(ptr));
-    if (index != .int) return ev.fail("a key is indexed by an int", &.{});
-    const pair = try ev.arena.alloc(Value, 2);
-    pair[0] = .{ .string = k.name };
-    pair[1] = index;
-    return .{ .tuple = pair };
 }
 
 fn isKey(_: u64, v: Value) bool {
@@ -368,15 +351,7 @@ fn keyType(ptr: *const anyopaque) ?*const eval.types.Type {
     return if (ptr == @as(*const anyopaque, &nameless)) null else &key_type;
 }
 
-const key_kind: eval.value.HostKind = .{
-    .name = "Key",
-    .repr = writeKey,
-    .attr = keyAttr,
-    .attr_names = &.{"name"},
-    .index = keyIndex,
-    .hashable = true,
-    .as_type = keyType,
-};
+const key_kind: eval.value.HostKind = .{ .name = "Key", .repr = writeKey, .as_type = keyType };
 const key_one: Key = .{ .name = "one" };
 const key_two: Key = .{ .name = "two" };
 const nameless: Key = .{ .name = "nameless" };
@@ -391,43 +366,6 @@ const keys: eval.resolve.Predeclared = .{
         .{ .host = .{ .kind = &key_kind, .ptr = &nameless } },
     },
 };
-
-test "a host kind with attr answers attribute reads, getattr, hasattr and dir, and an attribute it lacks is no attribute" {
-    try kit.expectRunsWith(
-        \\assert_eq(k.name, "one")
-        \\assert_eq(getattr(j, "name"), "two")
-        \\assert_eq(hasattr(k, "name"), True)
-        \\assert_eq(hasattr(k, "label"), False)
-        \\assert_eq(getattr(k, "label", 3), 3)
-        \\assert_eq(dir(k), ["name"])
-    , .{ .extra = keys });
-}
-
-test "a host kind with index answers v[i], its refusal its own; a kind without index is refused as the evaluator refuses" {
-    try kit.expectRunsWith(
-        \\assert_eq(k[2], ("one", 2))
-        \\assert_eq(j[-1], ("two", -1))
-    , .{ .extra = keys });
-    try kit.expectErrorWith("k[\"x\"]", "a key is indexed by an int", .{ .extra = keys });
-    try kit.expectErrorWith("a[0]", "unhandled index operation Thing[int]", .{ .extra = keys });
-}
-
-test "a hashable host value is a key of a dict and an element of a set, found again by its identity" {
-    try kit.expectRunsWith(
-        \\d = {k: 1, j: 2}
-        \\assert_eq(d[k], 1)
-        \\assert_eq(d[j], 2)
-        \\assert_eq(k in d, True)
-        \\assert_eq(nameless in d, False)
-        \\assert_eq(len(set([k, j, k])), 2)
-        \\assert_fails(lambda: hash(k), "hash: for parameter a: got Key, want string")
-        \\assert_eq({(k, 1): "pair"}[(k, 1)], "pair")
-        \\d[nameless] = 3
-        \\assert_eq(sorted(d.values()), [1, 2, 3])
-    , .{ .extra = keys });
-    // A kind that is not hashable still is not.
-    try kit.expectErrorWith("{a: 1}", "Value of type `Thing` is not hashable", .{ .extra = keys });
-}
 
 test "a host value whose kind names a type is an annotation; one whose kind names none, or a kind with no type, is refused" {
     try kit.expectRunsWith(
@@ -452,54 +390,34 @@ fn made(s: *eval.module.Session, m: *eval.module.Module) eval.interp.Error!Value
     return .{ .dict = d };
 }
 
-test "Session.call: a host calls a module's function after the evaluation ended; what it makes is new, and its failure is the session's" {
+test "Session.host: a value the host makes after the evaluation ended is an argument of Session.call as any other" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const lib =
-        \\held = [1]
         \\def pair(x, y = 2):
-        \\    return [x, y, held]
-        \\def boom(why):
-        \\    fail(why)
+        \\    return [x, y]
     ;
     var k: usize = 0;
-    // Once with nothing refused, then with each allocation of the calls refused in turn, until a run refuses none.
+    // Once with nothing refused, then with each allocation refused in turn, until a run refuses none.
     while (true) : (k += 1) {
         var s: eval.module.Session = undefined;
         s.init(std.testing.allocator, .{ .kinds = kit.bzlKinds(try kit.predeclared(a, .{ .names = &.{}, .values = &.{} })) });
         defer s.deinit();
         const m = try s.run(.{ .path = "lib.star", .text = lib });
         s.budget.fail_after = k;
-        const got = s.call(m, m.symbol("pair").exported, .{ .positional = &.{Value.of(1)} }) catch |e| {
-            try std.testing.expectEqual(error.OutOfMemory, e);
-            continue;
-        };
-        // The list the call made is new and can change; what it holds of the frozen module cannot.
-        try std.testing.expect(!got.list.frozen);
-        try std.testing.expectEqual(@as(usize, 3), got.list.items.items.len);
-        try std.testing.expect(got.list.items.items[2].list.frozen);
-        if (s.budget.exhausted) continue;
-        const failed = s.call(m, m.symbol("boom").exported, .{ .positional = &.{.{ .string = "no" }} });
-        if (s.budget.exhausted) continue;
-        try std.testing.expectError(error.Starlark, failed);
-        try std.testing.expectEqualStrings("fail: no", s.failure().message);
-        var out: std.Io.Writer.Allocating = .init(a);
-        try s.render(&out.writer, error.Starlark);
-        try std.testing.expect(std.mem.indexOf(u8, out.written(), "lib.star:5") != null);
-        // A builtin is called too, from the module named.
-        const n = s.call(m, eval.builtins.universe.values[eval.builtins.universe.find("len").?], .{ .positional = &.{got} });
-        if (s.budget.exhausted) continue;
-        try std.testing.expectEqual(@as(i64, 3), eval.int.toI64((try n).int).?);
-        // A value the host makes through `host` is an argument as any other.
         const d = made(&s, m) catch |e| {
             try std.testing.expectEqual(error.OutOfMemory, e);
             continue;
         };
-        const keyed = s.call(m, m.symbol("pair").exported, .{ .positional = &.{d}, .named = &.{.{ .name = "y", .value = d }} });
-        if (s.budget.exhausted) continue;
-        const items = (try keyed).list.items.items;
-        try std.testing.expectEqual(@as(usize, 1), items[1].dict.map.count());
+        const got = s.call(m, a, m.symbol("pair").exported, .{ .positional = &.{d}, .named = &.{.{ .name = "y", .value = d }} }) catch |e| {
+            try std.testing.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        const items = got.list.items.items;
+        try std.testing.expectEqual(@as(usize, 2), items.len);
+        try std.testing.expectEqual(@as(usize, 1), items[0].dict.map.count());
+        try std.testing.expectEqual(items[0].dict, items[1].dict);
         break;
     }
 }

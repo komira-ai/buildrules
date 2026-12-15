@@ -445,6 +445,18 @@ test "a page with no H1, a diagram that cannot be drawn, and a page the policy b
     });
 }
 
+// Catches a comment or a processing instruction left open at the end of a page, which runs to the end of the document, being refused, or the scan
+// of it failing, instead of the page being written as it is.
+test "a page whose comment or processing instruction is never closed is written, and the policy finds nothing blocked in it" {
+    for ([_][]const u8{ "<!-- left open\n", "<?left open\n" }) |open| {
+        var r = try Run.init();
+        defer r.deinit();
+        try r.tree.writeFile(.{ .sub_path = "docs/faq.md", .data = try std.mem.concat(r.arena.allocator(), u8, &.{ "# FAQ\n\n", open }) });
+        try t.expectEqual(dist.Outcome.written, try r.render());
+        try expectContains(try r.read("docs/faq/index.html"), open);
+    }
+}
+
 test "the refusals of several pages are listed together, in the order of the pages, and nothing is written" {
     var r = try Run.init();
     defer r.deinit();

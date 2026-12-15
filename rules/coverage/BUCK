@@ -328,6 +328,15 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
+# The pure part of the runner: where a block's counter increment ends, over machine code a coverage build wrote.
+zig_test(
+    name = "zig_cov_runner_unit",
+    exec_compatible_with = LINUX_X86_64,
+    imports = ["tools/zig_cov_runner.zig"],
+    src = "tools/zig_cov_runner_test.zig",
+    zig = _ZIG,
+)
+
 zig_test(
     name = "zig_cover_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -347,7 +356,7 @@ zig_exe(
     imports = ["tools/cov_run.zig"],
     deps = ["buildrules//rules/check:install_root"],
     src = "tools/zig_cover.zig",
-    unit_tests = [":zig_cover_unit", _ZIG_VERSION],
+    unit_tests = [":zig_cov_runner_unit", ":zig_cover_unit", _ZIG_VERSION],
     busybox = _BB,
     zig = _ZIG,
 )
@@ -357,6 +366,7 @@ zig_test(
     name = "zig_cover_exe_test",
     exec_compatible_with = LINUX_X86_64,
     env_tools = {
+        "COV_SUMMARY": ":cov_summary",
         "KCOV": ":kcov",
         "NORMALIZE": ":cov_normalize_exe",
         "PINNED_ZIG": _ZIG,
@@ -364,11 +374,17 @@ zig_test(
         "ZIG_COVER": ":zig_cover_exe",
     },
     imports = [
+        "tools/fixtures/zig_cover/arms.zig",
+        "tools/fixtures/zig_cover/arms_test.zig",
         "tools/fixtures/zig_cover/fail_test.zig",
         "tools/fixtures/zig_cover/leak_test.zig",
         "tools/fixtures/zig_cover/log_test.zig",
         "tools/fixtures/zig_cover/mini.zig",
         "tools/fixtures/zig_cover/mini_test.zig",
+        "tools/fixtures/zig_cover/split.zig",
+        "tools/fixtures/zig_cover/split_both_test.zig",
+        "tools/fixtures/zig_cover/split_one_test.zig",
+        "tools/fixtures/zig_cover/split_two_test.zig",
         "tools/fixtures/zig_cover/wrap_test.zig",
         "tools/zig_cov_runner.zig",
     ],

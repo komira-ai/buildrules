@@ -13,6 +13,7 @@
 //! statement each time. So a licence header at the top of the file is taken only when the file has no other block there.
 //!
 //! In a Markdown table cell (`tableCell`) a `|` is written `\|` and a line break is written as a space: a cell is one line.
+//! A package page lists each type with the first sentence of its comment (`firstSentence`), one line.
 //!
 //! A cleaned text may be shorter than the buffer it was allocated in: give `alloc` an arena, as for the rest of protodoc.
 
@@ -88,6 +89,34 @@ pub fn clean(alloc: Allocator, raw: []const u8) Allocator.Error![]u8 {
         if (line.len != 0) kept = n;
     }
     return out[0..kept];
+}
+
+/// The first sentence of `text` (a cleaned comment) as one line: its first paragraph (its lines up to the first blank one, the blank
+/// lines before it skipped), each line's spaces and tabs at either end dropped and the lines joined by one space, cut after the first
+/// `.`, `!` or `?` that ends the paragraph or has a space after it. A paragraph with no such mark is whole, and a text of blank lines is
+/// empty. An abbreviation is a mark too: `For example, e.g. this` is cut after `e.g.`.
+pub fn firstSentence(alloc: Allocator, text: []const u8) Allocator.Error![]u8 {
+    // A space between two lines stands for the `\n` that ended the first, so the sentence fits in the text's length.
+    const out = try alloc.alloc(u8, text.len);
+    var n: usize = 0;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t");
+        if (line.len == 0) {
+            if (n == 0) continue;
+            break;
+        }
+        if (n != 0) {
+            out[n] = ' ';
+            n += 1;
+        }
+        @memcpy(out[n..][0..line.len], line);
+        n += line.len;
+    }
+    for (out[0..n], 0..) |c, i| {
+        if ((c == '.' or c == '!' or c == '?') and (i + 1 == n or out[i + 1] == ' ')) return out[0 .. i + 1];
+    }
+    return out[0..n];
 }
 
 /// `text` for a Markdown table cell: `|` as `\|`, each `\n` as a space.

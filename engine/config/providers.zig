@@ -109,7 +109,7 @@ pub const Instance = struct {
 
 /// The names of the fields of an instance of `p`, in order.
 pub fn fieldNames(p: *const Provider) []const []const u8 {
-    return instance_kinds[index(p)].attr_names;
+    return instance_names[index(p)];
 }
 
 /// The position of `p` in `all`.
@@ -126,9 +126,21 @@ pub fn named(comptime name: []const u8) *const Provider {
 /// The kind of the instances of each provider of `all`, in its order.
 const instance_kinds = blk: {
     var ks: [all.len]eval.value.HostKind = undefined;
-    for (&ks, all) |*k, p| k.* = .{ .name = p.name, .repr = writeInstance, .attr = instanceAttr, .attr_names = paramNames(p), .freeze = freezeInstance };
+    for (&ks, all) |*k, p| k.* = .{ .name = p.name, .repr = writeInstance, .attr = instanceAttr, .attr_names = instanceAttrNames, .freeze = freezeInstance };
     break :blk ks;
 };
+
+/// The names of the fields of the instances of each provider of `all`, in its order.
+const instance_names = blk: {
+    var ns: [all.len][]const []const u8 = undefined;
+    for (&ns, all) |*n, p| n.* = paramNames(p);
+    break :blk ns;
+};
+
+fn instanceAttrNames(_: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
+    const i: *const Instance = @ptrCast(@alignCast(ptr));
+    return fieldNames(i.provider);
+}
 
 /// The type each provider of `all` names, in its order: its instances.
 const instance_types = blk: {

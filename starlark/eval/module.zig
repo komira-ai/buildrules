@@ -31,6 +31,7 @@ const resolve = @import("resolve.zig");
 const interp = @import("interp.zig");
 const heap = @import("heap.zig");
 const loader_ = @import("loader.zig");
+const call_ = @import("call.zig");
 const Eval = interp.Eval;
 const Error = interp.Error;
 
@@ -182,12 +183,21 @@ pub const Session = struct {
         return ev;
     }
 
-    /// Calls `callee` with `args` from the module `m`, as `host` readies the evaluation: its steps count against the session's limit,
-    /// and the failure of `error.Starlark` is `failure()`, which `render` writes.
-    pub fn call(s: *Session, m: *Module, callee: Value, args: value.Args) Error!Value {
-        const ev = try s.host(m);
-        ev.failure = .{ .message = "" };
-        return @import("call.zig").callValue(ev, callee, args) catch |e| return if (e == error.OutOfMemory) ev.oom() else e;
+    /// Calls `callee` (a value of the module `m`, evaluated and frozen, or of a module it loaded) with `args`, as the host calls a function
+    /// a file defined after the file ran (Buck2 calls a rule's implementation so): the values the call makes are allocated from `arena`,
+    /// counted against the session's budget. An allocation the budget refused is `error.MemoryLimit`.
+    pub fn call(s: *Session, m: *Module, arena: Allocator, callee: Value, args: value.Args) Error!Value {
+        var counting: heap.Counting = .{ .backing = arena, .budget = &s.budget };
+        const ev = &s.ev;
+        const saved = .{ ev.arena, ev.module, ev.frame };
+        defer ev.arena, ev.module, ev.frame = saved;
+        // The frame of the call's own code: the callee's call makes its own, so nothing reads or keeps this one.
+        var no_slots: [0]?Value = .{};
+        var top: interp.Frame = .{ .slots = &no_slots, .parent = null, .persistent = false };
+        ev.arena = counting.allocator();
+        ev.module = m;
+        ev.frame = &top;
+        return call_.callValue(ev, callee, args) catch |e| return if (e == error.OutOfMemory) ev.oom() else e;
     }
 
     /// Writes what `print` printed.
