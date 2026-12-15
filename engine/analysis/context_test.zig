@@ -96,7 +96,7 @@ test "ctx: a dependency of each kind holds the providers of its configured targe
     try expectAttrs("[repr(k) for k in ctx.attrs.keyed]", "[\"<dependency root//pkg:b ({L})>\"]");
 }
 
-test "ctx: a dependency with no providers in the table, or naming a sub-target, is refused naming it" {
+test "ctx: a dependency with no providers in the table, or naming a sub-target its target has not, is refused naming it" {
     const sub = pt.files(
         \\def _impl(ctx):
         \\    return [DefaultInfo()]
@@ -108,7 +108,7 @@ test "ctx: a dependency with no providers in the table, or naming a sub-target, 
         \\r(name = "t", d = ":b[out]")
         \\
     );
-    try kit.expectRefused(&sub, "//pkg:t", "required dependency `root//pkg:b[out] ({L})` was not found");
+    try kit.expectRefused(&sub, "//pkg:t", "requested sub target named `out` of target `root//pkg:b[out] ({L})` is not available. Available subtargets are: `[]`");
     try kit.sweepRuns({}, aloneRun);
 }
 

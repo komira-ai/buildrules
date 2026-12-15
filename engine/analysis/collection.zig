@@ -11,6 +11,12 @@
 //! | one provider twice | ``provider of type `FooInfo` specified twice (<first> and <second>)`` |
 //! | no `DefaultInfo` | ``collection <repr of the list> did not receive a `DefaultInfo` provider`` |
 //!
+//! A value of `DefaultInfo(sub_targets = {...})` is a list of providers made a collection the same way, but for `DefaultInfo`: one missing
+//! is added last, empty (Buck2's `try_from_value_subtarget`). A label's sub-targets (`//p:t[a][b]`) select a collection of a target's:
+//! `a` in its `DefaultInfo.sub_targets`, then `b` in that collection's (`subTarget`); a name missing at one depth is refused listing the
+//! names there, in their order: ``requested sub target named `b` of target `root//p:t[a][b] (cfg)` is not available. Available
+//! subtargets are: `["c"]` ``.
+//!
 //! A collection as a value (`ProviderCollection`, written `Providers([...])`) is indexed by a provider type: `c[FooInfo]` is the
 //! instance, or ``provider collection does not have a key `FooInfo`, available keys are: [`DefaultInfo`]``; `FooInfo in c` and
 //! `c.get(FooInfo)` (None when absent) ask without failing. An index that is no provider type is refused: ``provider collection
@@ -62,30 +68,137 @@ pub const Collection = struct {
 
 /// The collection of `returned`, what a rule's implementation returned (`ProviderCollection::try_from_value`), or Buck2's refusal.
 pub fn fromImpl(ev: *Eval, returned: Value) Error!*Collection {
-    if (returned != .list) return ev.fail("expected a list of Provider objects, got {}", &.{.{ .v = returned }});
-    const items = returned.list.items.items;
-    const out = try ev.arena.alloc(*Instance, items.len);
-    var default_info = false;
-    for (items, out, 0..) |v, *o, k| {
-        const i = Instance.fromValue(v) orelse return ev.fail("expected a Provider object, got {}", &.{.{ .v = v }});
-        for (out[0..k]) |earlier| {
-            if (earlier.provider.same(i.provider)) {
-                return ev.fail("provider of type `{}` specified twice ({} and {})", &.{ .{ .s = i.provider.name.? }, .{ .v = earlier.toValue() }, .{ .v = v } });
-            }
-        }
-        default_info = default_info or (i.provider.builtin and std.mem.eql(u8, i.provider.name.?, "DefaultInfo"));
-        o.* = i;
-    }
-    if (!default_info) return ev.fail("collection {} did not receive a `DefaultInfo` provider", &.{.{ .v = returned }});
+    const out = try providers(ev, returned, 0);
+    if (defaultInfo(out) == null) return ev.fail("collection {} did not receive a `DefaultInfo` provider", &.{.{ .v = returned }});
     const c = try ev.arena.create(Collection);
     c.* = .{ .providers = out };
     return c;
+}
+
+/// The collection of a value of `DefaultInfo.sub_targets` (`ProviderCollection::try_from_value_subtarget`): `fromImpl`'s, with an
+/// empty `DefaultInfo` (`empty`, a value of `DefaultInfo()`) added last when the list has none.
+pub fn fromSubTarget(ev: *Eval, v: Value, empty: *Instance) Error!*Collection {
+    const out = try providers(ev, v, 1);
+    var all = out[0 .. out.len - 1];
+    if (defaultInfo(all) == null) {
+        out[out.len - 1] = empty;
+        all = out;
+    }
+    const c = try ev.arena.create(Collection);
+    c.* = .{ .providers = all };
+    return c;
+}
+
+/// `s` as Rust's `Debug` writes a string, written at `out[from..]` when `out` is given: in double quotes, with `"` and `\` escaped by a
+/// backslash, a line feed, a carriage return and a tab as `\n`, `\r` and `\t`, a zero byte as `\0`, and every other control character
+/// as `\u{<hex>}`. Gives the length of the text.
+fn debug(out: ?[]u8, from: usize, s: []const u8) usize {
+    var n: usize = 0;
+    put(out, from, &n, "\"");
+    for (s) |c| {
+        var buf: [6]u8 = undefined;
+        const text: []const u8 = switch (c) {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            0 => "\\0",
+            1...8, 11, 12, 14...31, 127 => hexEscape(&buf, c),
+            else => blk: {
+                buf[0] = c;
+                break :blk buf[0..1];
+            },
+        };
+        put(out, from, &n, text);
+    }
+    put(out, from, &n, "\"");
+    return n;
+}
+
+/// `\u{<hex>}` of `c` in `buf`, in lower-case hexadecimal with no leading zero.
+fn hexEscape(buf: *[6]u8, c: u8) []const u8 {
+    const digits = "0123456789abcdef";
+    buf[0..3].* = "\\u{".*;
+    var k: usize = 3;
+    if (c >= 16) {
+        buf[k] = digits[c >> 4];
+        k += 1;
+    }
+    buf[k] = digits[c & 15];
+    buf[k + 1] = '}';
+    return buf[0 .. k + 2];
+}
+
+/// Writes `text` at `out[from + n.*..]` when `out` is given, and adds its length to `n`.
+fn put(out: ?[]u8, from: usize, n: *usize, text: []const u8) void {
+    if (out) |o| @memcpy(o[from + n.* ..][0..text.len], text);
+    n.* += text.len;
+}
+
+/// The instances of the list `v`, each provider once, with `room` more slots after them; or Buck2's refusal.
+fn providers(ev: *Eval, v: Value, room: usize) Error![]*Instance {
+    if (v != .list) return ev.fail("expected a list of Provider objects, got {}", &.{.{ .v = v }});
+    const items = v.list.items.items;
+    const out = try ev.arena.alloc(*Instance, items.len + room);
+    for (items, out[0..items.len], 0..) |x, *o, k| {
+        const i = Instance.fromValue(x) orelse return ev.fail("expected a Provider object, got {}", &.{.{ .v = x }});
+        for (out[0..k]) |earlier| {
+            if (earlier.provider.same(i.provider)) {
+                return ev.fail("provider of type `{}` specified twice ({} and {})", &.{ .{ .s = i.provider.name.? }, .{ .v = earlier.toValue() }, .{ .v = x } });
+            }
+        }
+        o.* = i;
+    }
+    return out;
+}
+
+/// The `DefaultInfo` of `is`, or null.
+fn defaultInfo(is: []const *Instance) ?*Instance {
+    for (is) |i| {
+        if (i.isBuiltin("DefaultInfo")) return i;
+    }
+    return null;
+}
+
+/// The value of the key `name` in `d`, a dict of strings (`DefaultInfo.sub_targets`, which its check keeps so), or null.
+fn find(d: *const eval.value.Dict, name: []const u8) ?Value {
+    for (d.map.keys(), d.map.values()) |k, v| {
+        if (std.mem.eql(u8, k.value.string, name)) return v;
+    }
+    return null;
+}
+
+/// The collection `names` selects in `c` (`//p:t[a][b]`: `a` in `c`'s `DefaultInfo.sub_targets`, then `b` in that one's), or
+/// Buck2's refusal naming the missing name, the label (`label`, its text with the sub-targets) and the names at that depth.
+pub fn subTarget(ev: *Eval, c: *const Collection, names: []const []const u8, label_text: []const u8) Error!*const Collection {
+    var at_c = c;
+    for (names) |name| {
+        const targets = defaultInfo(at_c.providers).?.get("sub_targets").?.dict;
+        if (find(targets, name)) |f| {
+            at_c = Collection.fromValue(f).?;
+            continue;
+        }
+        // The names, as Rust's `Debug` writes a list of strings: measured, then written.
+        const keys = targets.map.keys();
+        var len: usize = 0;
+        for (keys) |k| len += debug(null, 0, k.value.string) + 2;
+        const list = try ev.arena.alloc(u8, len -| 2);
+        var written: usize = 0;
+        for (keys) |k| {
+            if (written != 0) put(list, 0, &written, ", ");
+            written += debug(list, written, k.value.string);
+        }
+        return ev.fail("requested sub target named `{}` of target `{}` is not available. Available subtargets are: `[{}]`", &.{ .{ .s = name }, .{ .s = label_text }, .{ .s = list } });
+    }
+    return at_c;
 }
 
 /// A collection as a value: `type(c)` is `ProviderCollection`.
 pub const collection_kind: eval.value.HostKind = .{
     .name = "ProviderCollection",
     .repr = writeCollection,
+    .freeze = freezeCollection,
     .attr = collectionAttr,
     .attr_names = getOnly,
     .index = collectionIndex,
@@ -95,6 +208,10 @@ pub const collection_kind: eval.value.HostKind = .{
 
 fn collectionOf(ptr: *const anyopaque) *const Collection {
     return @ptrCast(@alignCast(ptr));
+}
+
+fn freezeCollection(ptr: *const anyopaque) void {
+    for (collectionOf(ptr).providers) |i| eval.value.freeze(i.toValue());
 }
 
 /// `Providers([DefaultInfo(...), FooInfo(...)])`.
@@ -164,7 +281,8 @@ fn collectionJson(ev: *Eval, ptr: *const anyopaque) Error!Value {
     return .{ .structure = s };
 }
 
-fn bound(ev: *Eval, receiver: Value, method: *const eval.value.Builtin) Error!Value {
+/// `method` bound to `receiver`: an attribute that is a method.
+pub fn bound(ev: *Eval, receiver: Value, method: *const eval.value.Builtin) Error!Value {
     const b = try ev.arena.create(eval.value.Bound);
     b.* = .{ .receiver = receiver, .method = method };
     return .{ .bound = b };
