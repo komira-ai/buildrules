@@ -1,0 +1,6 @@
+# The cases of Buck2's tests/core/transitive_sets (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion,
+# written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those of
+# ../interpreter/cases.tsv; the data directories are under ../buck2/transitive_sets/. Every test of the group builds with actions run, so
+# none is a case yet; engine/tset's tests hold what each asserts of the analysis (engine/tset/order_test.zig, set_test.zig and
+# projection_test.zig).
+# id	dir	argv	setup	exit	stream	match	text	source
