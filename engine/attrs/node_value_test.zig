@@ -29,6 +29,24 @@ const transition_a_b: node_value.TransitionDep = .{ .target = lv_a, .transition 
 const arg_quote: macros.Arg = .{ .parts = &.{.{ .literal = "a\"b" }}, .text = "a\"b" };
 const arg_exe: macros.Arg = .{ .parts = &.{ .{ .macro = .{ .what = .{ .exe = .{ .target = lv_a, .kind = .exec_dep } } } }, .{ .literal = " -c" } }, .text = "$(exe root//foo:a) -c" };
 const arg_x: macros.Arg = .{ .parts = &.{.{ .literal = "x" }}, .text = "x" };
+/// One macro of each kind, in the forms each writes differently.
+const every_macro = [_]macros.Part{
+    .{ .macro = .{ .what = .{ .location = .{ .target = lv_a, .kind = .dep } } } },
+    .{ .literal = " " },
+    .{ .macro = .{ .what = .{ .location = .{ .target = lv_a, .kind = .exec_dep } } } },
+    .{ .macro = .{ .what = .{ .location = .{ .target = lv_a, .kind = .toolchain_dep } } } },
+    .{ .macro = .{ .what = .{ .exe = .{ .target = lv_a, .kind = .exec_dep } } } },
+    .{ .macro = .{ .what = .{ .exe = .{ .target = lv_a, .kind = .dep } } } },
+    .{ .macro = .{ .write_to_file = true, .what = .{ .source = &source_a } } },
+    .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "q" } } } },
+    .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets_and_outputs, .separator = ",", .query = "q" } } } },
+    .{ .macro = .{ .what = .{ .unkeyed = "cc" } } },
+    .{ .macro = .{ .what = .{ .keyed = .{ .name = "f", .target = lv_a } } } },
+    .{ .macro = .{ .what = .{ .keyed = .{ .name = "f", .target = lv_a, .arg = "x" } } } },
+};
+const every_macro_text = "$(location root//foo:a) $(location_exec root//foo:a)$(location_toolchain root//foo:a)$(exe root//foo:a)" ++
+    "$(exe_target root//foo:a)$(@src a.c)$(query_targets q)$(query_targets_and_outputs ',' q)$(cc)$(f root//foo:a)$(f root//foo:a x)";
+const arg_every: macros.Arg = .{ .parts = &every_macro, .text = every_macro_text };
 const source_a: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "foo" }, .path = "a.c" };
 const source_dir_d: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "" }, .path = "d", .files = &.{ "d/x", "d/y" } };
 const source_dir_e: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "foo" }, .path = "e", .files = &.{} };
@@ -86,8 +104,39 @@ const samples = [_]struct { v: NodeValue, display: []const u8, canonical: []cons
     .{ .v = .{ .source_file = &source_dir_e }, .display = "\"root//foo/e\"", .canonical = "source_dir(\"root\", \"foo\", \"e\", [])" },
     .{ .v = .{ .arg = &arg_quote }, .display = "\"a\"b\"", .canonical = "arg(\"a\\\"b\")" },
     .{ .v = .{ .arg = &arg_exe }, .display = "\"$(exe root//foo:a) -c\"", .canonical = "arg(exe(exec_dep, \"root//foo:a\"), \" -c\")" },
+    .{ .v = .{ .arg = &arg_every }, .display = "\"" ++ every_macro_text ++ "\"", .canonical = "arg(location(dep, \"root//foo:a\"), \" \", " ++
+        "location(exec_dep, \"root//foo:a\"), location(toolchain_dep, \"root//foo:a\"), exe(exec_dep, \"root//foo:a\"), exe(dep, \"root//foo:a\"), " ++
+        "write_to_file(source(\"root\", \"foo\", \"a.c\")), query(query_targets, None, \"q\"), query(query_targets_and_outputs, \",\", \"q\"), " ++
+        "unkeyed(\"cc\"), keyed(\"f\", \"root//foo:a\", None), keyed(\"f\", \"root//foo:a\", \"x\"))" },
     .{ .v = .{ .query = "q" }, .display = "\"q\"", .canonical = "query(\"q\")" },
 };
+
+fn displayParts(parts: []const macros.Part, w: *Writer) Writer.Error!void {
+    for (parts) |p| try p.writeDisplay(w);
+}
+
+test "the parts of an arg written as Buck2's text, and into each shorter writer" {
+    try expectEachLength(every_macro_text, @as([]const macros.Part, &every_macro), displayParts);
+}
+
+test "an arg's text is Buck2's text of each part, made whole or refused as out of memory at each allocation" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var k: usize = 0;
+    while (true) : (k += 1) {
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = k });
+        const head: macros.Arg = .{ .parts = every_macro[0..6], .text = "" };
+        const tail: macros.Arg = .{ .parts = every_macro[6..], .text = "" };
+        const got = macros.Arg.concat(failing.allocator(), &.{ &head, &tail }) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            try t.expect(failing.has_induced_failure);
+            continue;
+        };
+        try t.expectEqualStrings(every_macro_text, got.text);
+        try t.expect(got.eql(&arg_every));
+        break;
+    }
+}
 
 /// Writes with `write` into an unlimited writer, then into a writer of each shorter length: the first gives `want`, each other fails.
 fn expectEachLength(want: []const u8, ctx: anytype, comptime write: fn (@TypeOf(ctx), *Writer) Writer.Error!void) !void {

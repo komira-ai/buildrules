@@ -140,7 +140,7 @@ pub const Reason = union(enum) {
             .daemon => 0,
             .console => 1,
             .log => 2,
-            .later => |l| 3 + @intFromEnum(l),
+            .later => |l| 3 + @as(usize, @intFromEnum(l)),
         };
     }
 

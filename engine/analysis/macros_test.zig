@@ -173,6 +173,18 @@ test "macros: a macro written to a file is refused where it is rendered, and wri
     try expectFails("a = \"$(@location :two)\"", "get_args(a)", "Command line args in this position do not support write-to-file macros");
 }
 
+test "macros: a value of every kind of part is written whole as its repr, or fails with a writer too short for it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const fs = files("a = \"x $(@location :two)$(location :none)$(source a.c)$(cc)$(cflags)$(paths :vars inc)\", deps = [\":vars\"]", "a");
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &fs);
+    defer f.deinit();
+    f.acting = true;
+    const c = try f.analyse("//pkg:t");
+    try kit.expectWritten(c.toValue());
+}
+
 test "macros: the value is a ResolvedStringWithMacros, equal to the string of its one literal, with startswith" {
     try expectOut("a = \"-O2\"", "[type(a), a == \"-O2\", \"-O2\" == a, a == \"-O3\", \"-O2\" in [a], a in [\"-O2\"], dir(a), a.startswith(\"-O\"), a.startswith(\"O\")]",
         \\["ResolvedStringWithMacros", True, False, False, True, False, ["startswith"], True, False]

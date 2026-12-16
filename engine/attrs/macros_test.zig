@@ -136,6 +136,36 @@ test "macros: Unicode whitespace ends a macro type, only ASCII whitespace separa
     try expectParsed("$(m 'a\\'b' c\\ d \"\\\u{e9}\")", &.{mac("m", &.{ "a'b", "c d", "\u{e9}" })});
     try expectParsed("$(m\ta\nb\r)", &.{mac("m", &.{ "a", "b" })});
     try expectFault("$(m a\\)", "E:Unfinished non-quoted arg\n    V:$(m a\\)\n    M:    ^^^\n");
+    // A control byte below the tab, a byte that starts a character the input ends inside, and one followed by no continuation byte: none
+    // is whitespace, so each is in the type and refused there.
+    try expectFault("$(a\x01)", "E:Invalid character in macro type, expected [a-zA-Z0-9_]\n    V:$(a\x01)\n    M:   ^^\n");
+    try expectFault("$(a\xc3", "E:Unfinished macro type, expected a ' ' or ')'\n    V:$(a\xc3\n    M:  ^^\n");
+    try expectFault("$(a\xc3x)", "E:Invalid character in macro type, expected [a-zA-Z0-9_]\n    V:$(a\xc3x)\n    M:   ^^^\n");
+}
+
+test "macros: parsing a string refuses each allocation as out of memory, and with all of them gives the items or the fault's text" {
+    const inputs = [_][]const u8{ "a \\$(b) $(@m 'q\\'' u\\ v (w)) c", "$(abc", "x\\$(y" };
+    for (inputs) |input| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var why: []const u8 = "";
+        const full = macros.parse(arena.allocator(), input, &why);
+        var k: usize = 0;
+        while (true) : (k += 1) {
+            var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = k });
+            var got_why: []const u8 = "";
+            const got = macros.parse(failing.allocator(), input, &got_why);
+            if (failing.has_induced_failure) {
+                try t.expectError(error.OutOfMemory, got);
+                continue;
+            }
+            if (full) |items| try t.expectEqual(items.len, (try got).len) else |e| {
+                try t.expectError(e, got);
+                try t.expectEqualStrings(why, got_why);
+            }
+            break;
+        }
+    }
 }
 
 test "macros: a `$` starts a macro after an even number of `$` before it, and `$$` stays as written" {
@@ -144,6 +174,8 @@ test "macros: a `$` starts a macro after an even number of `$` before it, and `$
     try expectParsed("echo $$HOME $", &.{lit("echo $$HOME $")});
     try expectParsed("a\\$(b(c)d)e$(f)", &.{ lit("a$(b(c)d)e"), mac("f", &.{}) });
     try expectParsed("\\$(a)\\$(b)", &.{lit("$(a)$(b)")});
+    // A `\` after an escaped `$` escapes again: only the `\` before the `$(` that starts the section is dropped.
+    try expectParsed("\\$\\$(x)", &.{lit("\\$$(x)")});
 }
 
 test "macros: each macro is read into its kind, its target a dependency of the kind Buck2 gives it" {
@@ -228,6 +260,17 @@ test "macros: a macro given the wrong number of arguments, a label or a path tha
         \\assert_eq(each_refused(a, "$(flags nope//a:b x)"), refused("$(flags nope//a:b x)", "Error parsing target pattern `nope//a:b`: unknown cell alias: `nope`. In cell `root`, known aliases are: `nested, o, other, root`"))
         \\assert_eq(each_refused(a, "$(source missing.c)"), refused("$(source missing.c)", "Source file `missing.c` does not exist as a member of package `root//foo`."))
         \\assert_eq(each_refused(a, "$(abc"), refused("$(abc", "E:Unfinished macro type, expected a ' ' or ')'\n    V:$(abc\n    M:  ^^^\n"))
+    );
+}
+
+test "macros: a value of every kind of macro, escaped sections and quoted and escaped arguments coerces whole or is refused as out of memory at each allocation" {
+    try kit.expectRuns(
+        \\a = attrs.arg()
+        \\value = ("x \\$(echo (y)) $(location :a) $(location_exec :a)$(location_toolchain :a)$(exe :a)$(exe_target :a)$(@source a.c)" +
+        \\    "$(query_targets 'deps(:a)')$(query_targets_and_outputs \"\\,\" d\\ e(:a))$(cc)$(f :a)$(f :a x)")
+        \\assert_eq(each_refused(a, value), ('"x $(echo (y)) $(location root//foo:a) $(location_exec root//foo:a)$(location_toolchain root//foo:a)' +
+        \\    "$(exe root//foo:a)$(exe_target root//foo:a)$(@src a.c)$(query_targets deps(:a))$(query_targets_and_outputs ',' d e(:a))" +
+        \\    '$(cc)$(f root//foo:a)$(f root//foo:a x)"'))
     );
 }
 

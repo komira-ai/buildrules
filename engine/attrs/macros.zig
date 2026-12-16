@@ -424,13 +424,13 @@ fn faultText(a: Allocator, input: []const u8, f: Failed) Allocator.Error![]const
     const end = floorChar(input, @min(input.len, start + 60));
     const pointer = f.at - start;
     const carets = (end - start) -| pointer;
-    var out: Writer.Allocating = .init(a);
-    const w = &out.writer;
-    w.print("E:{s}\n    V:{s}\n    M:", .{ f.fault.text(), input[start..end] }) catch return error.OutOfMemory;
-    w.splatByteAll(' ', pointer) catch return error.OutOfMemory;
-    w.splatByteAll('^', carets) catch return error.OutOfMemory;
-    w.writeByte('\n') catch return error.OutOfMemory;
-    return out.written();
+    const head = try std.fmt.allocPrint(a, "E:{s}\n    V:{s}\n    M:", .{ f.fault.text(), input[start..end] });
+    const out = try a.alloc(u8, head.len + pointer + carets + 1);
+    @memcpy(out[0..head.len], head);
+    @memset(out[head.len..][0..pointer], ' ');
+    @memset(out[head.len + pointer ..][0..carets], '^');
+    out[out.len - 1] = '\n';
+    return out;
 }
 
 /// The greatest offset at most `i` that starts a UTF-8 character of `s` (or is its end): Rust's `floor_char_boundary`.
