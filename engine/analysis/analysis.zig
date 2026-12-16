@@ -8,7 +8,7 @@
 //!   providers themselves are in build_info.zig (`DefaultInfo`, `RunInfo`, ...), test_info.zig (`ExternalRunnerTestInfo`) and
 //!   config_info.zig (`ConfigurationInfo`, ...);
 //! - typing.zig: the types of their parameters, written as Buck2 writes them;
-//! - cmd_args.zig: `cmd_args`, a command line;
+//! - cmd_args.zig: `cmd_args`, a command line: its options, methods and refusals, and what it reads and writes;
 //! - collection.zig: the collection of providers an implementation returns, its sub-targets, and a dependency as an implementation
 //!   sees it;
 //! - label.zig: the labels an implementation reads (`ctx.label`, `dep.label`, an `attrs.label` value, `ConstraintValueInfo.label`);
@@ -16,6 +16,8 @@
 //! - outputs.zig: the outputs one analysis declares (`ctx.actions.declare_output`), each path claimed once and each bound by the end;
 //! - out_path.zig: the paths of artifacts, Buck2's check of a path, and the path of an output below the project's root
 //!   (docs/output-paths.md);
+//! - render.zig: a command line made into what an action runs: its argument list, environment, and sorted inputs, outputs and
+//!   hidden inputs;
 //! - storable.zig: whether a provider holds only what a store can keep;
 //! - context.zig: `ctx`, where an analysis reads its dependencies' providers (`DepProviders`), and one analysis run (`run`).
 
@@ -33,6 +35,7 @@ pub const context = @import("context.zig");
 pub const artifact = @import("artifact.zig");
 pub const outputs = @import("outputs.zig");
 pub const out_path = @import("out_path.zig");
+pub const render = @import("render.zig");
 
 pub const Provider = provider.Provider;
 pub const Instance = provider.Instance;
@@ -43,6 +46,9 @@ pub const Failure = context.Failure;
 pub const Artifact = artifact.Artifact;
 pub const OutputArtifact = artifact.OutputArtifact;
 pub const Outputs = outputs.Outputs;
+pub const CmdArgs = cmd_args.CmdArgs;
+pub const Rendered = render.Rendered;
+pub const Resolver = render.Resolver;
 pub const natives = provider.natives;
 pub const run = context.run;
 

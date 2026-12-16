@@ -10,7 +10,7 @@
 //! - syntax.zig: the grammar, read into an `Expr` with the span of every expression.
 //! - eval.zig: values, sets, literals, operators, the check before evaluation and the error chain.
 //! - functions.zig: the functions. traverse.zig: the traversals of `deps`, `rdeps`, `allpaths` and `somepath`.
-//! - regex.zig: the regular expressions of `kind`, `filter`, `attrregexfilter` and the attribute options, Rust's syntax.
+//! - the `regex` module (engine/regex), re-exported here as `regex`: the regular expressions of `kind`, `filter`, `attrregexfilter` and the attribute options, Rust's syntax.
 //! - output.zig: the formats `lines`, `json`, `dot` and `dot_compact`, with attributes.
 //!
 //! Upstream: the grammar, the functions, the orders and every message quoted as Buck2's are those of facebook/buck2 at commit
@@ -34,7 +34,7 @@ pub const syntax = @import("syntax.zig");
 pub const eval = @import("eval.zig");
 pub const functions = @import("functions.zig");
 pub const traverse = @import("traverse.zig");
-pub const regex = @import("regex.zig");
+pub const regex = @import("regex");
 pub const output = @import("output.zig");
 
 pub const Node = graph.Node;

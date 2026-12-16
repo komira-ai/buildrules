@@ -104,7 +104,7 @@ fn labelAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
     if (std.mem.eql(u8, name, "cell")) return .{ .string = t.cell };
     if (std.mem.eql(u8, name, "path")) {
         const c = try ev.arena.create(CellPath);
-        c.* = .{ .text = try t.packagePath().text(ev.arena) };
+        c.* = .{ .of = t.packagePath(), .text = try t.packagePath().text(ev.arena) };
         return .{ .host = .{ .kind = &cell_path_kind, .ptr = c } };
     }
     if (l.form != .target and std.mem.eql(u8, name, "raw_target")) return try bound(ev, ptr, l, &b_raw_target);
@@ -143,8 +143,17 @@ fn configuredTarget(ev: *Eval, self: ?Value, args: Args) Error!Value {
     return make(ev.arena, .configured_target, Label.fromValue(self.?).?.of);
 }
 
-/// A label's package as a value: `cell//pkg`.
-const CellPath = struct { text: []const u8 };
+/// A label's package as a value: `cell//pkg`, its cell and path below it (`of`) and its text.
+pub const CellPath = struct {
+    of: labels.CellPath,
+    text: []const u8,
+
+    /// The cell path `v` is, or null.
+    pub fn fromValue(v: Value) ?*const CellPath {
+        if (v != .host or v.host.kind != &cell_path_kind) return null;
+        return @ptrCast(@alignCast(v.host.ptr));
+    }
+};
 
 pub const cell_path_kind: eval.value.HostKind = .{ .name = "CellPath", .repr = writeCellPath, .key = cellPathKey, .json = cellPathJson };
 

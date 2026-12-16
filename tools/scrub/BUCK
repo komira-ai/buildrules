@@ -78,6 +78,7 @@ scrub_test(
     "//engine/labels:scrub_files",
     "//engine/npm_lock:scrub_files",
     "//engine/query:scrub_files",
+    "//engine/regex:scrub_files",
     "//engine/rule:scrub_files",
     "//engine/rules_toml:scrub_files",
     "//engine/sandbox:scrub_files",

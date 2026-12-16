@@ -1,5 +1,5 @@
 //! The hooks a host kind may have past its name and `repr` (value.zig, `HostKind`): its attributes (`v.name`, `getattr`, `hasattr`,
-//! `dir`), its index (`v[i]`), its `in`, its equality with other values, its key (a dict's or a set's) and what `json.encode` writes for it; and a kind with none of
+//! `dir`), its index (`v[i]`), its length (`len(v)`), its `in`, its equality with other values, its key (a dict's or a set's) and what `json.encode` writes for it; and a kind with none of
 //! them, which keeps the evaluator's refusals. Then `Session.call`: the host calls a function of a module after the module ran and froze.
 
 const std = @import("std");
@@ -42,6 +42,10 @@ fn pointIndex(ev: *Eval, ptr: *const anyopaque, index: Value) Error!Value {
     return ev.fail("a point has 0 and 1, not {}", &.{.{ .v = index }});
 }
 
+fn pointLen(_: *Eval, _: *const anyopaque) Error!u64 {
+    return 2;
+}
+
 fn pointContains(ev: *Eval, ptr: *const anyopaque, x: Value) Error!bool {
     const p = pointOf(ptr);
     return try eval.value.equals(ev, x, Value.of(p.x)) or try eval.value.equals(ev, x, Value.of(p.y));
@@ -71,6 +75,7 @@ const point_kind: eval.value.HostKind = .{
     .attr = pointAttr,
     .attr_names = pointAttrNames,
     .index = pointIndex,
+    .len = pointLen,
     .contains = pointContains,
     .equals = pointEquals,
     .key = pointKey,
@@ -156,6 +161,13 @@ test "a host kind's index is read by v[i], and its refusal is its own" {
     try refused("point(3, 4)[2]", "a point has 0 and 1, not 2");
 }
 
+test "a host kind's len is what len(v) gives" {
+    try runs(
+        \\assert_eq(len(point(3, 4)), 2)
+        \\assert_eq([len(x) for x in [point(0, 0), "abc"]], [2, 3])
+    );
+}
+
 test "a host kind's in answers x in v and x not in v" {
     try runs(
         \\p = point(3, 4)
@@ -205,6 +217,7 @@ test "json.encode writes the value a host kind gives in the place of its value" 
 test "a host kind with none of the hooks keeps the evaluator's refusals, and is equal only to itself" {
     try refused("bare.x", "Object of type `Bare` has no attribute `x`");
     try refused("bare[0]", "unhandled index operation Bare[int]");
+    try refused("len(bare)", "len: value of type Bare has no len");
     try refused("1 in bare", "unknown binary op: int in Bare");
     try refused("1 not in bare", "unknown binary op: int not in Bare");
     try refused("json.encode(bare)", "Operation `serde::serialize` not supported on type `Bare`");
