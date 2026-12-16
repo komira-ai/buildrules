@@ -158,7 +158,7 @@ The format, field by field:
   (by each condition's bytes), the members of a group, and `never_together` (each pair, then the list). `args` keeps its order. So two
   definitions that mean the same give the same bytes and the same digest.
 - `schema` is 1. The format changes additively only (rule B8): a new optional field whose absence keeps the old meaning. A reader ignores
-  a field it does not know. A new guard, something that must stop an action, is added only as a new condition in `when`, and a reader
+  a field it does not know, but refuses a plan with an output type it does not know (section 3.5). A new guard, something that must stop an action, is added only as a new condition in `when`, and a reader
   treats a condition it does not know as false: it skips the action and records why. So an older runner never runs an action that a
   newer definition meant to hold back. The runner's own policy (its credential table, its approval policy) stays the authority on what an
   action may do.
@@ -631,6 +631,7 @@ The plan build refuses a definition, before any runner sees it, for each of the 
 | C13 | a bad trigger or record | a cron of five fields in UTC; `after_record` and `records` name targets with `ReleaseMachineInfo` (the provider of a `release_machine`: its label and its plan) |
 | C14 | a bad input | a type of section 1.1; a default of its type; `from_file` names a file inside the machine's package (a path from the cell root); `required` only on a machine with `manual()` |
 | C15 | a platform outside the release platforms | `linux-x86_64`, `linux-arm64`, `macos-arm64` only (rule B11) |
+| C16 | an action that must wait for a person, without one | an action whose effect rule declares `needs_approval = True` has `approval = "person"` |
 
 What the plan build cannot check is the runner's: whether a credential name is in the table, whether it is configured, which machine may
 hold it, and whether a person approved. It also cannot see a credential's value pasted into `args` or `env`; review and the repository's
@@ -650,7 +651,7 @@ publish(
     args = ["publish"],                           # fixed arguments; the action adds the rest
     credentials = ["github-release"],             # names only; the runner gives the files
     network = ["github"],                         # names only; the runner maps each to its hosts
-    outputs = {"effects": "tree"},                # name -> "value" | "tree" | "secret"
+    outputs = {"effects": "tree"},                # name -> "value" | "tree" | "secret" | "review"
     env = [],                                     # names the program reads from its environment, if a platform makes it
     idempotent = True,                            # only with the test of section 8 that shows it
     image = None,                                 # or "<repository>@sha256:<64 hex>"
@@ -659,20 +660,27 @@ publish(
 ```
 
 Each returns `DefaultInfo` (the program), `RunInfo` (the program with its fixed arguments, so `buck2 run` runs it, section 3.4.1) and a new
-provider, `EffectInfo`, with the fields `kind`, `credentials`, `network`, `outputs`, `env`, `idempotent`, `image` and, for `deploy`,
-`rollback_flag` (default `--allow-older`). The analysis of an effect rule registers no action that runs the program.
+provider, `EffectInfo`, with the fields `kind`, `credentials`, `network`, `outputs`, `env`, `idempotent`, `image`, `needs_approval` (default
+`False`; when `True`, check C16) and, for `deploy`, `rollback_flag` (default `--allow-older`; `None` for a phase that takes no older
+version). The analysis of an effect rule registers no action that runs the program.
 
 | kind | what the program does | credentials | network | its own refusals |
 |---|---|---|---|---|
 | `publish` | sends bytes to a store under a version: a registry, a bucket, a GitHub release, a tag, a pull request to a repository the runner does not serve | yes | yes | the same version with the same bytes sends nothing and passes; the same version with other bytes fails with `version_taken` |
-| `deploy` | sets the desired version of a running service and waits until the service reports it | yes | yes | a version older than the desired one is refused unless the rollback flag names that version (check C12 ties the flag to a manual run) |
+| `deploy` | sets the desired version of a running service and waits until the service reports it; or one phase of a deploy in two phases (below) | yes | yes | a version older than the desired one is refused unless the rollback flag names that version (check C12 ties the flag to a manual run) |
 | `propose` | writes a patch, as the output `patch` (a tree); the runner opens the change in a repository it serves | none | the reads it needs | writes nothing outside its outputs |
-| `live_check` | reads a live service (a registry, a CDN, a host, GitHub, the build farm) and fails when it does not see what it must; may write outputs that later actions read | those its reads need (the runner's table decides) | yes | writes nothing outside its outputs |
+| `live_check` | reads a live service (a registry, a CDN, a host, GitHub, the build farm) and fails when it does not see what it must; may write outputs that later actions read. It may start a check in the service that stores only the check's own result (a drift check of infrastructure), as a `sign` may write a transparency log | those its reads need (the runner's table decides) | yes | writes nothing outside its outputs and that check's result |
 | `sign` | signs files with a key, or makes a keyless signature bundle; writes the signatures as outputs | the key, or the identity of a keyless signer | none, except a keyless signer's identity service and its transparency log | writes nothing outside its outputs and that log |
 
 `idempotent` is an argument of `publish`, `deploy` and `sign`. A `live_check` changes nothing, and a `propose` changes nothing itself (the
 runner replaces an open proposal of the same action with the newer one), so their rules set it to `True`. A key-signing `sign` is
 idempotent; a keyless one writes a new log entry each time, and `attest` in section 2.1 leaves it `False`.
+
+A deploy in two phases is two `deploy` targets with their own credentials, as the `open` and `commit` of `publish_two_phase` (section
+2.2) are two actions. The first, the plan, writes a saved plan in the service (a change set of a cloud stack) and changes nothing that
+runs; it is a `deploy` and not a `live_check`, because a saved plan is a write. The second, the apply, applies only the saved plan it is
+given, and declares `needs_approval = True`. Neither phase is idempotent, so neither takes `retry`. `docs/design/infra.md` (section 3.13)
+gives the targets of infrastructure.
 
 Why five and not one: the kind says what a reviewer must look at, what the runner may allow (a `propose` holds no credential at all), and
 which refusals the program must have. Why `sign` is its own kind: a signing key must never meet a cloud role (check C7), so signing is its
@@ -731,7 +739,7 @@ same way:
 | flag | given by | meaning |
 |---|---|---|
 | `--credentials DIR` | the runner, for every action that names a credential; or a person on purpose | the directory of credential files (section 3.4.1) |
-| `--outputs DIR` | the runner, or the person | the program writes each declared output there: a file for a `value` (at most 4 KiB, one line), a directory for a `tree` or a `secret`. An undeclared name, or a declared one not written, fails the action |
+| `--outputs DIR` | the runner, or the person | the program writes each declared output there: a file for a `value` (at most 4 KiB, one line), a directory for a `tree`, a `secret` or a `review` (which holds `review.txt`). An undeclared name, or a declared one not written, fails the action |
 | `--run ID` | the runner, only | the id of the attempt (machine, run, action, attempt). It marks a start by the runner (section 3.4.1, point 5). The program puts it in what it creates where the store allows (a release note, a session name), and uses it to find what an earlier attempt of the same action left |
 
 Exit codes: 0 done (nothing to do counts as done), 1 failed, 2 refused before acting (a usage error, a missing credential, a refusal of
@@ -746,6 +754,11 @@ per change, `sent <what>`, `present <what>` or `refused <reason> <what>`. The ru
 - A run action's outputs are what its effect rule declares, written to `--outputs DIR`. The runner stores each by its digest and keeps the
   digests in the record of the attempt. A later action names one `@id.name`; the runner mounts a tree read-only, or puts a value into
   the argument. A later action reads the outputs of the newest attempt of the action it names.
+- A `review` output is a tree that holds `review.txt`, the text a person reads before an approval (the saved plan of a deploy in two
+  phases, in words). Before the runner asks a person to approve an action, it shows the `review.txt` of each `review` output that the
+  action references, directly or through the outputs it references. A reader of the plan that does not know an output type refuses the
+  plan, so a runner never asks for an approval without showing the text. This is a refusal, unlike an unknown condition (section 1.2),
+  because an approval with nothing shown is worse than no run.
 - A `secret` output (mopm's `state.json`, which can hold upload ids) never goes into the content store or the action cache. The runner
   keeps it in its own store with access control, and mounts it only into an action that holds the same credentials (check C8). The runner
   also scans every declared output for the values of its credential table before it keeps it, and fails the attempt when it finds one.
@@ -803,7 +816,10 @@ the action.
   whose run actions all are (check C11).
 - `lock`: a name. The runner holds lock state across all machines of all repositories it serves, so two machines that write one channel
   never write it at once. A reference in a lock name (`tag:@plan.tag`) is resolved before the lock is taken.
-- `approval = "person"`: the runner submits the action only after a person approves it for this run. Never on a build or a test.
+- `approval = "person"`: the runner submits the action only after a person approves it for this run. Never on a build or a test. When
+  a person approves, the runner records the digest of each output that the action's arguments reference, and submits the action only
+  while each is unchanged. An "again" of an earlier action after the approval, which writes new outputs, needs a new approval. This is
+  runner policy and needs no field in the plan; for an action whose referenced outputs do not change, it is what approval meant before.
 - `matrix`: values listed in the definition. A platform matrix is `platform = [...]`; the other names reach `args` as `@matrix.<name>`.
 
 ### 3.8 When a run starts, and how a failure is fixed
@@ -886,7 +902,7 @@ digest (section 3.5); until then the Buck2 path of that section applies.
 | `blackbox.yml` cron, `lintian.yml`, `advisories.yml` | machine `//ci:daily` | schedule |
 | `apt-rotation.yml` cron | a test in a weekly machine | schedule |
 | `ci.yml`, `mopm-pin.yml`, `farm-macos.yml`, `publish-unpack.yml` | unchanged by this design: the first two are pull request checks, the third stays as the macOS check after the merge, as the owner decided (section 10), the fourth is a held publish a person starts | |
-| `ci/release_check.zig`, `ci/stages_check.zig` and the `*_check` targets of the workflows' text | the checks C1 to C15 and the rule tests of section 8 | |
+| `ci/release_check.zig`, `ci/stages_check.zig` and the `*_check` targets of the workflows' text | the checks C1 to C16 and the rule tests of section 8 | |
 | **repository A** `release` job: guard, stamp, release set | `has_release`, `stamp`, `release_set` builds; the runner's record of a manual start | land, manual |
 | `mopm-stage` (beta-version rewrite, `mopm stage`, expect, README, dry run) | `live_check` `mopm_stage` (new wrapper), test `staged_matches_plan`, build of the README tests with `bind` | land |
 | `beta-*` and `prod-*` (stage, test, commit, abort, served) | two `group`s of the part `publish_two_phase` | land |
@@ -964,6 +980,7 @@ accepted form so that a check that refuses everything is red too.
 | `cron_six_fields_refused`, `after_record_not_machine_refused` | C13 |
 | `from_file_missing_refused`, `required_without_manual_refused` | C14 |
 | `platform_unknown_refused` | C15 |
+| `needs_approval_without_person_refused`, `needs_approval_with_person_accepted` | C16 |
 | `plan_golden` | the plan of a machine that uses every field equals a committed `plan.json`, byte for byte; a change to the format moves the golden in the same change (rule T19) |
 | `plan_stable` | the same definition written in another order gives the same bytes |
 | `implied_on_success` | a `when` of `output_is` alone gets `on_success` in the plan; one with `on_failure` does not, also when its group's `when` has conditions |
@@ -997,7 +1014,7 @@ Each step is one change in this repository unless it says otherwise, and lands o
 
 1. `EffectInfo`, the five effect macros, `rules/release/effectkit.zig` (the flags of section 3.4.2), and the rule tests of section 8 for
    them. The contract goes into `docs/contract.md`.
-2. `release_machine`, `ReleaseMachineInfo`, `action`, `group`, the triggers, inputs and conditions, the checks C1 to C15, `plan.json`
+2. `release_machine`, `ReleaseMachineInfo`, `action`, `group`, the triggers, inputs and conditions, the checks C1 to C16, `plan.json`
    with its golden tests, and the two Linux platform transitions.
 3. `keyed_input`, with the Buck2 path of section 3.5.
 4. This repository's programs as effect targets: `tools/release` (`plan`, `tag`, `publish`, `bump` as a `propose`, `verify`, the attest
@@ -1023,9 +1040,10 @@ Decided by the owner of the project:
   and `farm-macos.yml` in this repository until its machine replaces it). The merge gate does not build macOS. A pull request of
   repository A already builds the macOS part of the targets it changes; that stays as it is.
 - Cloud infrastructure is defined as buildrules targets, in an engine-neutral rule family whose first engine is the AWS CDK, to be
-  replaced later by an engine of the project's own. Its design is a separate page, `docs/design/infra.md`. A deploy of infrastructure
-  takes the shape this design leaves for it, and that page fills it in: a `live_check` that makes a saved plan and writes it as a tree,
-  then an action with `approval = "person"`, then a `deploy` that applies exactly that saved plan.
+  replaced later by an engine of the project's own. Its design is a separate page, `docs/design/infra.md`. Infrastructure is
+  deployed by two `deploy` targets in two phases: a plan, which writes a saved plan in the service and changes nothing that runs; then,
+  after a person's approval bound to the digests of the plan's outputs (section 3.7), an apply, which applies exactly that saved plan.
+  `docs/design/infra.md` has the details.
 
 Taken in this design:
 
