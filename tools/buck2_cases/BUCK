@@ -53,9 +53,11 @@ zig_exe(
         visibility = ["//ci:"],
     )
     for group in [
+        "audit",
         "cells",
         "cfg_constructor",
         "configurations",
+        "ctargets_command",
         "external_cells",
         "interpreter",
         "target_graph",

@@ -1,5 +1,5 @@
 //! What the tests of the module share: a repository in memory (RULES.toml, a prelude of the configuration rules and the files a test
-//! gives), a graph over it (`Fixture`), and `cquery` run over it (`cquery`), each also run with allocations refused, one call stack
+//! gives), a graph over it (`Fixture`), and `cquery` and `ctargets` run over it (`cquery`, `ctargets`), each also run with allocations refused, one call stack
 //! at a time (`sweep`).
 //!
 //! The prelude (`prelude/prelude.bzl`, RULES.toml's `globals`) declares the configuration rules as Buck2's nano prelude does
@@ -139,10 +139,23 @@ pub fn label(r: *Repo, a: Allocator, text: []const u8) !labels.Label {
 /// the repository and the command's allocations included, is allocated from `a` (the command run by `runIn`, so each of its
 /// allocations is one of `a`'s): `error.OutOfMemory` (or `error.WriteFailed`) when `a` refuses one.
 pub fn cquery(a: Allocator, files: []const [2][]const u8, rules_text: []const u8, argv: []const []const u8) ![]const u8 {
+    return command(a, .cquery, files, rules_text, argv);
+}
+
+/// `ctargets` over `files`, joined as `cquery` joins its run.
+pub fn ctargets(a: Allocator, files: []const [2][]const u8, argv: []const []const u8) ![]const u8 {
+    return command(a, .ctargets, files, rules_src, argv);
+}
+
+fn command(a: Allocator, which: config.cquery.Command, files: []const [2][]const u8, rules_text: []const u8, argv: []const []const u8) ![]const u8 {
     var repo = try Repo.init(a, files, rules_text);
     var out: std.Io.Writer.Allocating = .init(a);
     var err: std.Io.Writer.Allocating = .init(a);
-    const code = try config.cquery.runIn(a, .{ .gpa = a, .out = &out.writer, .err = &err.writer, .tree = repo.mem.tree() }, argv);
+    const io: config.cquery.Io = .{ .gpa = a, .out = &out.writer, .err = &err.writer, .tree = repo.mem.tree() };
+    const code = try switch (which) {
+        .cquery => config.cquery.runIn(a, io, argv),
+        .ctargets => config.cquery.runCtargetsIn(a, io, argv),
+    };
     return std.fmt.allocPrint(a, "exit {d}\nout:\n{s}err:\n{s}", .{ code, out.written(), err.written() });
 }
 
@@ -153,18 +166,28 @@ pub fn expectCquery(files: []const [2][]const u8, argv: []const []const u8, want
 }
 
 pub fn expectCqueryWith(files: []const [2][]const u8, rules_text: []const u8, argv: []const []const u8, want: []const u8) !void {
+    try expectCommand(.cquery, files, rules_text, argv, want);
+}
+
+/// `expectCquery` for `ctargets`.
+pub fn expectCtargets(files: []const [2][]const u8, argv: []const []const u8, want: []const u8) !void {
+    try expectCommand(.ctargets, files, rules_src, argv, want);
+}
+
+fn expectCommand(which: config.cquery.Command, files: []const [2][]const u8, rules_text: []const u8, argv: []const []const u8, want: []const u8) !void {
     const Run = struct {
+        which: config.cquery.Command,
         files: []const [2][]const u8,
         rules_text: []const u8,
         argv: []const []const u8,
         want: []const u8,
         fn run(r: @This(), a: Allocator, refused: bool) !void {
-            const got = try cquery(a, r.files, r.rules_text, r.argv);
+            const got = try command(a, r.which, r.files, r.rules_text, r.argv);
             if (!refused) return t.expectEqualStrings(r.want, got);
             if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "exit 1\n"));
         }
     };
-    try sweepRuns(Run{ .files = files, .rules_text = rules_text, .argv = argv, .want = want }, Run.run);
+    try sweepRuns(Run{ .which = which, .files = files, .rules_text = rules_text, .argv = argv, .want = want }, Run.run);
 }
 
 /// The refusal `cquery` gives for `argv` over `files` (its error stream, the last newline left out), expecting exit 1; also run with

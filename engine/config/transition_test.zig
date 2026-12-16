@@ -250,6 +250,16 @@ test "transition: a rule's incoming transition makes a forward node, which cquer
     try sweepOn(moved_defs, moved_build, "//pkg:user");
 }
 
+test "transition: ctargets prints the target a forward node stands for, not the node (Buck2's unwrap_forward)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", moved_defs }, .{ "pkg/RULES", moved_build }, .{ "pkg/f.txt", "" } };
+    try kit.expectCtargets(&files, &.{ "//pkg:m", on_linux }, try fill(a, "exit 0\nout:\nroot//pkg:m ({LM})\nerr:\n"));
+    // A target without a transition is printed as itself, in the order of the patterns.
+    try kit.expectCtargets(&files, &.{ "//pkg:user", "//pkg:m", on_linux }, try fill(a, "exit 0\nout:\nroot//pkg:user ({L})\nroot//pkg:m ({LM})\nerr:\n"));
+}
+
 test "transition: a dependency that reaches its target again through a transition is refused with the cycle printed" {
     const build = "load(\":defs.bzl\", \"at\")\nat(name = \"a\", deps = [\":a\"])\n";
     try expectRefusal(atRule(matrix_impl ++ "TR = transition(impl = _impl, refs = {\"value\": \"//cfg:macos\"})\n"), build, &.{ "//pkg:a", on_linux }, "Configured target cycle detected (`->` means \"depends on\"):\n  root//pkg:a ({LM}) ->\n  root//pkg:a ({LM})");

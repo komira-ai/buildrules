@@ -1,0 +1,11 @@
+# The tests of Buck2's tests/core/audit about configurations, that the harness does not run (facebook/buck2 at the commit of
+# ../buck2/PINS.tsv), one row each, written by hand from the Rust test: test_audit_configurations and
+# test_audit_execution_platform_resolution, whose data directories are copied to ../buck2/audit/. The other tests of tests/core/audit
+# (cells, config, providers, visibility, ...) are not copied. The columns are those of
+# ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_audit_configurations::test_audit_configurations_all	test_audit_configurations.rs:23	daemon-only	`audit configurations` lists the configurations the daemon has seen since it started (the test runs a `cquery` first so that it has one); the engine has no daemon
+test_audit_configurations::test_audit_configurations_specific	test_audit_configurations.rs:37	daemon-only	`audit configurations` lists the configurations the daemon has seen since it started (the test runs a `cquery` first so that it has one); the engine has no daemon
+test_audit_execution_platform_resolution::test_audit_execition_platform_resolution	test_audit_execution_platform_resolution.rs:15	later:query	the engine has no `audit` over a tree (`audit execution-platform-resolution`)
+test_audit_execution_platform_resolution::test_audit_execution_platform_resolution_no_compatible_platform	test_audit_execution_platform_resolution.rs:24	later:query	the engine has no `audit` over a tree (`audit execution-platform-resolution`)
+test_audit_execution_platform_resolution::test_audit_execution_platform_resolution_error_fallback	test_audit_execution_platform_resolution.rs:35	later:query	the engine has no `audit` over a tree (`audit execution-platform-resolution`)

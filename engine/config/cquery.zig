@@ -27,6 +27,13 @@
 //! (configured.zig): both it and the target in the configuration the transition gave are printed, and the forward node has the
 //! attribute `actual`, the configured label of the other, besides the other's attributes.
 //!
+//! `ctargets PATTERN... [--target-platforms PLATFORM]` (`runCtargets`) is `buck2 ctargets` in its text form: the targets of the patterns
+//! configured as `cquery` configures them, each one line, its configured label. It differs from `cquery` where Buck2's differs: a forward
+//! node is not printed, only the target in the configuration its incoming transition gave (Buck2's `unwrap_forward`), and the lines are in
+//! the order of the targets before they are configured, as Buck2 loads them: by cell, then package path, then name, each compared byte
+//! for byte (not by the configured label's text), each configured target once. It takes no `-a`: Buck2's `ctargets --output-attribute`
+//! prints a JSON list, a form this command does not have.
+//!
 //! Exit codes: 0 printed; 1 refused (the reason on the error stream); 2 usage.
 
 const std = @import("std");
@@ -55,6 +62,24 @@ pub const usage_text =
     \\
 ;
 
+pub const ctargets_usage_text =
+    \\usage: ctargets PATTERN... [--target-platforms PLATFORM]
+    \\
+;
+
+/// The two commands of this file: they read the same arguments (but `-a`) and configure the targets alike.
+pub const Command = enum {
+    cquery,
+    ctargets,
+
+    fn usageText(c: Command) []const u8 {
+        return switch (c) {
+            .cquery => usage_text,
+            .ctargets => ctargets_usage_text,
+        };
+    }
+};
+
 pub const Io = struct {
     gpa: Allocator,
     out: *Writer,
@@ -63,11 +88,20 @@ pub const Io = struct {
     tree: tree.Tree,
 };
 
-/// Runs the command with `argv`, the arguments after `cquery`.
+/// Runs `cquery` with `argv`, the arguments after `cquery`.
 pub fn run(io: Io, argv: []const []const u8) u8 {
+    return runCommand(io, .cquery, argv);
+}
+
+/// Runs `ctargets` with `argv`, the arguments after `ctargets`.
+pub fn runCtargets(io: Io, argv: []const []const u8) u8 {
+    return runCommand(io, .ctargets, argv);
+}
+
+fn runCommand(io: Io, command: Command, argv: []const []const u8) u8 {
     var arena = std.heap.ArenaAllocator.init(io.gpa);
     defer arena.deinit();
-    return runIn(arena.allocator(), io, argv) catch |e| {
+    return runCommandIn(arena.allocator(), io, command, argv) catch |e| {
         say(io, &.{ "cannot configure the targets: ", @errorName(e) });
         return exit_fail;
     };
@@ -78,9 +112,9 @@ fn say(io: Io, parts: []const []const u8) void {
     io.err.writeAll("\n") catch return;
 }
 
-fn usage(io: Io, parts: []const []const u8) u8 {
+fn usage(io: Io, command: Command, parts: []const []const u8) u8 {
     say(io, parts);
-    io.err.writeAll(usage_text) catch {};
+    io.err.writeAll(command.usageText()) catch {};
     return exit_usage;
 }
 
@@ -93,14 +127,15 @@ const Args = struct {
 };
 
 /// The arguments, or the usage error's text.
-fn parseArgs(a: Allocator, argv: []const []const u8) Allocator.Error!union(enum) { args: Args, usage: []const u8 } {
+fn parseArgs(a: Allocator, command: Command, argv: []const []const u8) Allocator.Error!union(enum) { args: Args, usage: []const u8 } {
     var patterns: std.ArrayList([]const u8) = .empty;
     var attributes: std.ArrayList([]const u8) = .empty;
     var plat: ?[]const u8 = null;
     var i: usize = 0;
     while (i < argv.len) : (i += 1) {
         const arg = argv[i];
-        const flag: enum { platform, attribute, none } = if (isFlag(arg, "--target-platforms")) .platform else if (isFlag(arg, "-a") or isFlag(arg, "--output-attribute")) .attribute else .none;
+        const attribute = command == .cquery and (isFlag(arg, "-a") or isFlag(arg, "--output-attribute"));
+        const flag: enum { platform, attribute, none } = if (isFlag(arg, "--target-platforms")) .platform else if (attribute) .attribute else .none;
         if (flag == .none) {
             if (std.mem.startsWith(u8, arg, "-")) return .{ .usage = try std.fmt.allocPrint(a, "unknown flag {s}", .{arg}) };
             try patterns.append(a, arg);
@@ -130,9 +165,18 @@ fn isFlag(arg: []const u8, name: []const u8) bool {
 
 /// `run`, everything allocated from `a` (an arena the caller frees), the sessions of the packages from `io.gpa`.
 pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
-    const args = switch (try parseArgs(a, argv)) {
+    return runCommandIn(a, io, .cquery, argv);
+}
+
+/// `runCtargets`, allocated as `runIn` allocates.
+pub fn runCtargetsIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
+    return runCommandIn(a, io, .ctargets, argv);
+}
+
+fn runCommandIn(a: Allocator, io: Io, command: Command, argv: []const []const u8) RunError!u8 {
+    const args = switch (try parseArgs(a, command, argv)) {
         .args => |x| x,
-        .usage => |why| return usage(io, &.{why}),
+        .usage => |why| return usage(io, command, &.{why}),
     };
     var tf: tree.Failure = .{};
     const text = io.tree.read(a, "RULES.toml", &tf) catch |e| switch (e) {
@@ -162,7 +206,7 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
     };
     var g = Graph.init(a, .{ .gpa = io.gpa, .rules = rules, .resolver = resolver, .repository = io.tree, .natives = try providers.natives(a) });
     defer g.deinit();
-    return configureAll(a, io, &g, args) catch |e| switch (e) {
+    return configureAll(a, io, &g, command, args) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.WriteFailed => return error.WriteFailed,
         error.Refused => {
@@ -174,7 +218,7 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
 
 const Found = struct { text: []const u8, configured: *const configured.Node };
 
-fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Writer.Error)!u8 {
+fn configureAll(a: Allocator, io: Io, g: *Graph, command: Command, args: Args) (graph.Error || Writer.Error)!u8 {
     const flag: ?labels.Label = if (args.platform) |p| (try platform.named(g, p)) orelse try parseLabel(g, p, "--target-platforms") else null;
     var nodes: std.ArrayList(*const rule.Node) = .empty;
     for (args.patterns) |p| {
@@ -186,9 +230,11 @@ fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Wri
         switch (pattern) {
             .target => |l| try nodes.append(a, try g.node(l)),
             .package => |cp| for ((try g.package(cp)).nodes) |*n| try nodes.append(a, n),
-            .recursive => return g.refuse("cquery: the recursive pattern `{s}` is not taken: give a target or a package", &.{p}),
+            .recursive => return g.refuse("{s}: the recursive pattern `{s}` is not taken: give a target or a package", &.{ @tagName(command), p }),
         }
     }
+    // Buck2's ctargets configures the targets in the order it loaded them: a map by package, each package's a map by name.
+    if (command == .ctargets) std.mem.sort(*const rule.Node, nodes.items, {}, loadedLess);
     var targets = configured.Targets.init(g);
     var found: std.ArrayList(Found) = .empty;
     var skipped: std.ArrayList([]const u8) = .empty;
@@ -201,12 +247,19 @@ fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Wri
             try skipped.append(a, try data.configured(n.label, constructed).text(a));
             continue;
         };
-        try add(a, &found, c);
-        // A forward node stands for the target in the configuration its incoming transition gave: both are printed, as Buck2's cquery
-        // finds both in its universe.
-        if (c.forward) |actual| try add(a, &found, actual);
+        switch (command) {
+            .cquery => {
+                try add(a, &found, c);
+                // A forward node stands for the target in the configuration its incoming transition gave: both are printed, as Buck2's
+                // cquery finds both in its universe.
+                if (c.forward) |actual| try add(a, &found, actual);
+            },
+            // Buck2's ctargets prints the target a forward node stands for, not the node.
+            .ctargets => try add(a, &found, c.forward orelse c),
+        }
     }
-    std.mem.sort(Found, found.items, {}, foundLess);
+    // Buck2's ctargets keeps the order it configured them in.
+    if (command == .cquery) std.mem.sort(Found, found.items, {}, foundLess);
     for (g.soft_errors.items) |s| try io.err.print("Warning: soft error {s}: {s}\n", .{ modifier.unresolvable, s });
     if (skipped.items.len != 0) {
         try io.err.print("Skipped {d} incompatible targets:\n", .{skipped.items.len});
@@ -240,6 +293,18 @@ fn parseLabel(g: *Graph, text: []const u8, what: []const u8) graph.Error!labels.
         error.OutOfMemory => error.OutOfMemory,
         error.InvalidLabel => g.refuse("{s} `{s}`: {s}", &.{ what, text, lf.message }),
     };
+}
+
+/// The order Buck2 loads the targets of patterns in: by cell, package path and name, each byte for byte.
+fn loadedLess(_: void, x: *const rule.Node, y: *const rule.Node) bool {
+    for ([_][2][]const u8{ .{ x.label.cell, y.label.cell }, .{ x.label.package, y.label.package }, .{ x.label.name, y.label.name } }) |p| {
+        switch (std.mem.order(u8, p[0], p[1])) {
+            .lt => return true,
+            .gt => return false,
+            .eq => {},
+        }
+    }
+    return false;
 }
 
 fn foundLess(_: void, x: Found, y: Found) bool {

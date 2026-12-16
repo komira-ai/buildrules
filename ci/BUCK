@@ -1481,9 +1481,11 @@ group(name = "all", deps = [
     # The harness of Buck2's own test data (engine/testdata): its tests, the program and the run of each group.
     "//engine/testdata:tests",
     "//tools/buck2_cases:buck2_cases",
+    "//tools/buck2_cases:run_audit",
     "//tools/buck2_cases:run_cells",
     "//tools/buck2_cases:run_cfg_constructor",
     "//tools/buck2_cases:run_configurations",
+    "//tools/buck2_cases:run_ctargets_command",
     "//tools/buck2_cases:run_external_cells",
     "//tools/buck2_cases:run_interpreter",
     "//tools/buck2_cases:run_target_graph",

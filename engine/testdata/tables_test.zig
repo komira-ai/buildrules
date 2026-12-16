@@ -138,7 +138,7 @@ test "cases.tsv refuses each malformed row with its line" {
         .{ "a\td\tbuild\t-\t256\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the exit `256` is not 0 to 255 or `nonzero`" },
         .{ "a\td\tbuild\t-\t0\tstdin\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `stdin` is not stdout or stderr" },
         .{ "a\td\tbuild\t-\t0\t-\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `-` is not stdout or stderr" },
-        .{ "a\td\tbuild\t-\t0\tstdout\tmatches\tx\tf.rs:1\n", "cases.tsv:1: the match `matches` is not contains, lacks, exact, golden, json, labels or exit" },
+        .{ "a\td\tbuild\t-\t0\tstdout\tmatches\tx\tf.rs:1\n", "cases.tsv:1: the match `matches` is not contains, lacks, exact, hashed, golden, json, labels or exit" },
         .{ "a\td\tbuild\t-\t0\tstdout\texit\t-\tf.rs:1\n", "cases.tsv:1: the match exit reads no stream, and the stream is `stdout`, not -" },
         .{ "a\td\tbuild\t-\t0\t-\texit\tx\tf.rs:1\n", "cases.tsv:1: the match exit reads no text, and the text is `x`, not -" },
         .{ "a\td\tbuild\t-\t0\tstdout\tcontains\tx\\q\tf.rs:1\n", "cases.tsv:1: `x\\q` holds a backslash that is not \\n, \\t or \\\\" },

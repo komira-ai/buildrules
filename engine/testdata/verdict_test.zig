@@ -77,6 +77,39 @@ test "a golden matches the output with Buck2's header, line ends and CI labels a
     try t.expectEqualStrings("stdout differs from the golden golden/out.json", (try judged(a, golden, .{ .exit = 0, .stdout = "y\n", .stderr = "" }, h ++ "x\n")).?);
 }
 
+test "hashed compares the stream, each configuration hash <HASH>, exactly with the text, and names the byte where they differ" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got: verdict.Outcome = .{ .exit = 0, .stdout = "root//:gum (root//:p#80a6d043e3330ec7)\n", .stderr = "" };
+    try t.expectEqual(null, try judged(a, case(.{ .code = 0 }, .stdout, .hashed, "root//:gum (root//:p#<HASH>)\n"), got, ""));
+    // A second line, or the hash itself as the text, is another text.
+    try t.expectEqualStrings("stdout, each hash <HASH>, differs from the expected text at byte 29", (try judged(a, case(.{ .code = 0 }, .stdout, .hashed, "root//:gum (root//:p#<HASH>)\nroot//:x\n"), got, "")).?);
+    try t.expectEqualStrings("stdout, each hash <HASH>, differs from the expected text at byte 21", (try judged(a, case(.{ .code = 0 }, .stdout, .hashed, "root//:gum (root//:p#80a6d043e3330ec7)\n"), got, "")).?);
+}
+
+test "replaceHash replaces sixteen lowercase hex digits between word boundaries, and nothing else" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_][2][]const u8{
+        .{ "", "" },
+        .{ "0123456789abcdef", "<HASH>" },
+        .{ "#0123456789abcdef)", "#<HASH>)" },
+        .{ "0123456789abcdef 0123456789abcdef", "<HASH> <HASH>" },
+        // Fifteen and seventeen digits, an upper-case digit: no hash.
+        .{ "#0123456789abcde)", "#0123456789abcde)" },
+        .{ "#0123456789abcdef0)", "#0123456789abcdef0)" },
+        .{ "#0123456789abcdeF)", "#0123456789abcdeF)" },
+        // A word character on either side: a letter, a digit, `_`, a byte of a character beyond ASCII.
+        .{ "x0123456789abcdef", "x0123456789abcdef" },
+        .{ "0123456789abcdef_", "0123456789abcdef_" },
+        .{ "\xc3\xa90123456789abcdef", "\xc3\xa90123456789abcdef" },
+        .{ "0123456789abcdefg", "0123456789abcdefg" },
+    };
+    for (cases) |c| try t.expectEqualStrings(c[1], try verdict.replaceHash(a, c[0]));
+}
+
 test "exit reads no stream: the exit status alone passes or fails the case" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -168,6 +201,7 @@ test "a judgement answers OutOfMemory, never a wrong verdict, when an allocation
         .{ .c = case(.{ .code = 0 }, .stdout, .contains, "y"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
         .{ .c = case(.{ .code = 0 }, .stdout, .lacks, "x"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
         .{ .c = case(.{ .code = 0 }, .stdout, .exact, "y"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = "" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .hashed, "y"), .got = .{ .exit = 0, .stdout = "x 0123456789abcdef", .stderr = "" }, .golden = "" },
         .{ .c = case(.{ .code = 0 }, .stdout, .golden, "golden/g"), .got = .{ .exit = 0, .stdout = "x\n\"ci:a\"\n", .stderr = "" }, .golden = h ++ "y\n" },
         .{ .c = case(.{ .code = 0 }, .stdout, .golden, "golden/g"), .got = .{ .exit = 0, .stdout = "x", .stderr = "" }, .golden = h ++ "y" },
         .{ .c = case(.{ .code = 0 }, .stdout, .json, "[1]"), .got = .{ .exit = 0, .stdout = "[2]", .stderr = "" }, .golden = "" },
@@ -189,6 +223,7 @@ test "a judgement answers OutOfMemory, never a wrong verdict, when an allocation
     // And a passing judgement of each match that allocates answers OutOfMemory, then null.
     const passing = [_]struct { c: tables.Case, out: []const u8 }{
         .{ .c = case(.{ .code = 0 }, .stdout, .json, "{\"a\": [1]}"), .out = "{\"a\":[1]}" },
+        .{ .c = case(.{ .code = 0 }, .stdout, .hashed, "p#<HASH>"), .out = "p#0123456789abcdef" },
         .{ .c = case(.{ .code = 0 }, .stdout, .labels, "r//b:b r//a:a"), .out = "{\"buck.package\":\"r//a\",\"name\":\"a\"}\n{\"buck.package\":\"r//b\",\"name\":\"b\"}\n" },
         .{ .c = case(.{ .code = 0 }, .stdout, .labels, "r//a:a"), .out = "[{\"buck.package\":\"r//a\",\"name\":\"a\"}]" },
     };

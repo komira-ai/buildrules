@@ -192,3 +192,68 @@ test "cquery: an output stream that cannot take all of the output fails the comm
         }
     }
 }
+
+test "ctargets: the targets in the order Buck2 loads them, by cell, package and name, each once; cquery sorts by the configured text" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `pkg` comes before `pkg-x` as a package path; as text, `root//pkg-x:` comes before `root//pkg:` (`-` is below `:`).
+    const two = [_][2][]const u8{ .{ "pkg/RULES", "stub(name = \"z\")\nstub(name = \"b\")\n" }, .{ "pkg-x/RULES", "stub(name = \"a\")\n" } };
+    const argv = [_][]const u8{ "//pkg-x:a", "//pkg:z", "//pkg:", "//pkg-x:a" };
+    try kit.expectCtargets(&two, &argv, "exit 0\nout:\nroot//pkg:b (<unspecified>)\nroot//pkg:z (<unspecified>)\nroot//pkg-x:a (<unspecified>)\nerr:\n");
+    try kit.expectCquery(&two, &argv, "exit 0\nout:\nroot//pkg-x:a (<unspecified>)\nroot//pkg:b (<unspecified>)\nroot//pkg:z (<unspecified>)\nerr:\n");
+    // The cell is compared first: `other` before `root`, whatever order the patterns give.
+    const cells = [_][2][]const u8{ .{ "pkg/RULES", "stub(name = \"a\")\n" }, .{ "other/pkg/RULES", "stub(name = \"a\")\n" } };
+    try kit.expectCtargets(&cells, &.{ "root//pkg:a", "other//pkg:a" }, "exit 0\nout:\nother//pkg:a (<unspecified>)\nroot//pkg:a (<unspecified>)\nerr:\n");
+    // A platform for all, and one of a target's own (`b`'s default_target_platform).
+    const b = try configuredText(a, "//pkg:b", "//cfg:linux_arm64");
+    try kit.expectCtargets(&files, &.{ "//pkg:", "--target-platforms=//cfg:linux_arm64" }, try std.fmt.allocPrint(a, "exit 0\nout:\n{s}\n{s}\nerr:\n", .{ try configuredText(a, "//pkg:a", "//cfg:linux_arm64"), b }));
+    try kit.expectCtargets(&files, &.{"//pkg:"}, try std.fmt.allocPrint(a, "exit 0\nout:\nroot//pkg:a (<unspecified>)\n{s}\nerr:\n", .{b}));
+}
+
+test "ctargets: an incompatible target is left out and named on the error stream, as cquery does" {
+    const inc = [_][2][]const u8{.{ "pkg/RULES", "stub(name = \"i\", out = select({\"DEFAULT\": select_incompatible(\"never\")}))\nstub(name = \"a\")\n" }};
+    try kit.expectCtargets(&inc, &.{ "//pkg:i", "//pkg:a" }, "exit 0\nout:\nroot//pkg:a (<unspecified>)\nerr:\nSkipped 1 incompatible targets:\n  root//pkg:i (<unspecified>)\n");
+    try kit.expectCtargets(&inc, &.{"//pkg:i"}, "exit 0\nout:\nerr:\nSkipped 1 incompatible targets:\n  root//pkg:i (<unspecified>)\n");
+}
+
+test "ctargets: usage errors, -a among them, with the usage of ctargets" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { argv: []const []const u8, why: []const u8 }{
+        .{ .argv = &.{}, .why = "give at least one PATTERN" },
+        .{ .argv = &.{ "//pkg:a", "-a", "labels" }, .why = "unknown flag -a" },
+        .{ .argv = &.{ "//pkg:a", "--output-attribute=labels" }, .why = "unknown flag --output-attribute=labels" },
+        .{ .argv = &.{ "//pkg:a", "--json" }, .why = "unknown flag --json" },
+        .{ .argv = &.{ "//pkg:a", "--target-platforms" }, .why = "no value for --target-platforms" },
+    };
+    for (cases) |c| {
+        try kit.expectCtargets(&files, c.argv, try std.fmt.allocPrint(a, "exit 2\nout:\nerr:\n{s}\n{s}", .{ c.why, config.cquery.ctargets_usage_text }));
+    }
+}
+
+test "ctargets: refusals name the command; a missing target is Buck2's message" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("exit 1\nout:\nerr:\nctargets: the recursive pattern `//...` is not taken: give a target or a package\n", try kit.ctargets(a, &files, &.{"//..."}));
+    try kit.expectCtargets(&files, &.{ "//pkg:a", "//pkg:c" }, "exit 1\nout:\nerr:\nUnknown target `c` from package `root//pkg`.\n");
+}
+
+test "ctargets: runCtargets over a tree with no RULES.toml refuses, and an output stream that refuses a write fails it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var mem = try @import("tree").MemTree.init(a);
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 1), config.cquery.runCtargets(.{ .gpa = t.allocator, .out = &out.writer, .err = &err.writer, .tree = mem.tree() }, &.{"//pkg:a"}));
+    try t.expect(std.mem.startsWith(u8, err.written(), "cannot read RULES.toml: "));
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    var none: [0]u8 = undefined;
+    var full: std.Io.Writer = .fixed(&none);
+    err.clearRetainingCapacity();
+    try t.expectEqual(@as(u8, 1), config.cquery.runCtargets(.{ .gpa = t.allocator, .out = &full, .err = &err.writer, .tree = repo.mem.tree() }, &.{"//pkg:a"}));
+    try t.expectEqualStrings("cannot configure the targets: WriteFailed\n", err.written());
+}
