@@ -71,22 +71,22 @@ test "definition: projections of both kinds share one list, in the order given; 
 }
 
 test "definition: a parameter that is no dict of names to functions is refused with its type" {
-    try kit.expectFails("X = transitive_set(args_projections = 1)\n", "",
+    try kit.expectFails("", "    transitive_set(args_projections = 1)\n",
         "Type of parameter `args_projections` doesn't match, expected `None | dict[str, typing.Callable[[typing.Any], typing.Any]]`, actual `int (repr: 1)`");
-    try kit.expectFails("X = transitive_set(json_projections = {\"a\": 1})\n", "",
+    try kit.expectFails("", "    transitive_set(json_projections = {\"a\": 1})\n",
         "Type of parameter `json_projections` doesn't match, expected `None | dict[str, typing.Callable[[typing.Any], typing.Any]]`, actual `dict (repr: {\"a\": 1})`");
-    try kit.expectFails("X = transitive_set(reductions = {1: len})\n", "",
-        "Type of parameter `reductions` doesn't match, expected `None | dict[str, typing.Callable[[list[typing.Any], typing.Any], typing.Any]]`, actual `dict (repr: {1: len})`");
-    try kit.expectFails("X = transitive_set(1)\n", "", "transitive_set: got 1 arguments, want at most 0");
+    try kit.expectFails("", "    transitive_set(reductions = {1: len})\n",
+        "Type of parameter `reductions` doesn't match, expected `None | dict[str, typing.Callable[[list[typing.Any], typing.Any], typing.Any]]`, actual `dict (repr: {1: <built-in function len>})`");
+    try kit.expectFails("", "    transitive_set(1)\n", "transitive_set: got 1 arguments, want at most 0");
 }
 
 test "definition: a function that cannot take the values it is given is refused, named by its parameter and entry" {
     const one = "Callable of type `function` does not match the expected signature `typing.Callable[[typing.Any], typing.Any]`";
     const two = "Callable of type `function` does not match the expected signature `typing.Callable[[list[typing.Any], typing.Any], typing.Any]`";
-    try kit.expectFails("def bad(_value, _extra):\n    pass\nX = transitive_set(args_projections = {\"foo\": bad})\n", "", "Invalid `args_projections` entry `foo`\n\nCaused by:\n    " ++ one);
-    try kit.expectFails("def bad():\n    pass\nX = transitive_set(json_projections = {\"foo\": bad})\n", "", "Invalid `json_projections` entry `foo`\n\nCaused by:\n    " ++ one);
-    try kit.expectFails("def bad(_children):\n    pass\nX = transitive_set(reductions = {\"foo\": bad})\n", "", "Invalid `reductions` entry `foo`\n\nCaused by:\n    " ++ two);
-    try kit.expectFails("def bad(*, v):\n    pass\nX = transitive_set(args_projections = {\"foo\": bad})\n", "", "Invalid `args_projections` entry `foo`\n\nCaused by:\n    " ++ one);
+    try kit.expectFails("def bad(_value, _extra):\n    pass\n", "    transitive_set(args_projections = {\"foo\": bad})\n", "Invalid `args_projections` entry `foo`\n\nCaused by:\n    " ++ one);
+    try kit.expectFails("def bad():\n    pass\n", "    transitive_set(json_projections = {\"foo\": bad})\n", "Invalid `json_projections` entry `foo`\n\nCaused by:\n    " ++ one);
+    try kit.expectFails("def bad(_children):\n    pass\n", "    transitive_set(reductions = {\"foo\": bad})\n", "Invalid `reductions` entry `foo`\n\nCaused by:\n    " ++ two);
+    try kit.expectFails("def bad(*, v):\n    pass\n", "    transitive_set(args_projections = {\"foo\": bad})\n", "Invalid `args_projections` entry `foo`\n\nCaused by:\n    " ++ one);
 }
 
 test "definition: a function with room for the values, by defaults, *args or a builtin, is taken" {
@@ -111,5 +111,5 @@ test "definition: transitive_set() outside a .bzl file is refused" {
     const fs = [_][2][]const u8{
         .{ "pkg/RULES", "X = transitive_set()\n" },
     };
-    try kit.expectOutcome(&fs, "//pkg:t", "error: `transitive_set()` can only be used in `bzl` files");
+    try kit.expectOutcome(&fs, "//pkg:t", "error: Error evaluating build file: `root//pkg/RULES`\nerror: `transitive_set()` can only be used in `bzl` files\n --> root//pkg/RULES:1:5\n  |\n1 | X = transitive_set()\n  |     ^^^^^^^^^^^^^^^^");
 }

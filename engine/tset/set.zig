@@ -159,13 +159,19 @@ fn finish(s: *Set) void {
     s.storable = all;
 }
 
-/// The kinds of this module a store can keep (storable.zig of engine/analysis), each when the set it holds can be kept: what the job
-/// gives an analysis as `storable_kinds`.
+/// The kinds of this module a store can keep (storable.zig of engine/analysis): a named definition, and a set or a projection when the
+/// set can be kept. What the job gives an analysis as `storable_kinds`.
 pub const storable_kinds = [_]analysis.storable.Kind{
+    .{ .kind = &definition.kind, .storable = definitionStorable },
     .{ .kind = &kind, .storable = setStorable },
     .{ .kind = &projection.args_kind, .storable = projection.storable },
     .{ .kind = &projection.json_kind, .storable = projection.storable },
 };
+
+/// A named definition is kept by its identity, the file and name a store reads it back by; an unnamed one has none.
+fn definitionStorable(v: Value) bool {
+    return Definition.fromValue(v).?.name != null;
+}
 
 fn setStorable(v: Value) bool {
     return Set.fromValue(v).?.storable;

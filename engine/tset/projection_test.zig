@@ -63,7 +63,7 @@ test "projection: in a command line's inputs an arguments projection is one inpu
         \\    words = ctx.actions.tset(FooSet, value = ["x"])
         \\
     , "[len(cmd_args().add(f2.project_as_args(\"project\")).inputs), len(cmd_args().add(p1).inputs), len(cmd_args(p1, p1, f1.project_as_args(\"project\")).inputs), len(cmd_args(words.project_as_args(\"project\")).inputs), get_args(p1)]",
-        \\[1, 1, 1, 0, ["a1.h", "a2.h", "a3.h"]]
+        \\[1, 1, 1, 0, ["./a1.h", "./a2.h", "./a3.h"]]
     );
 }
 
@@ -113,7 +113,7 @@ test "projection: written with its name and set; its attributes; a traversal is 
 }
 
 test "projection: a provider holding a projection is storable when its set is" {
-    const fs = kit.files("FooSet = transitive_set(args_projections = {\"a\": lambda v: \"x\"})\n",
+    const fs = kit.pkgFiles("FooSet = transitive_set(args_projections = {\"a\": lambda v: \"x\"})\n",
         \\    s = ctx.actions.tset(FooSet, value = ctx.actions)
         \\
     , "[s.project_as_args(\"a\")]");
@@ -134,8 +134,8 @@ test "projection: an arguments projection that gives no command-line argument is
 
 test "projection: a json projection that gives a value write_json cannot write, at any depth, is refused" {
     const expected = "Expected a value `write_json` writes, but got ";
-    try kit.expectFails("FooSet = transitive_set(json_projections = {\"p\": lambda v: [{\"a\": (1, len)}]})\n", "    ctx.actions.tset(FooSet, value = 1)\n", expected ++ "`function (repr: len)`");
-    try kit.expectFails("FooSet = transitive_set(json_projections = {\"p\": lambda v: {len: 1}})\n", "    ctx.actions.tset(FooSet, value = 1)\n", expected ++ "`function (repr: len)`");
+    try kit.expectFails("FooSet = transitive_set(json_projections = {\"p\": lambda v: [{\"a\": (1, len)}]})\n", "    ctx.actions.tset(FooSet, value = 1)\n", expected ++ "`function (repr: <built-in function len>)`");
+    try kit.expectFails("FooSet = transitive_set(json_projections = {\"p\": lambda v: {len: 1}})\n", "    ctx.actions.tset(FooSet, value = 1)\n", expected ++ "`function (repr: <built-in function len>)`");
     try kit.expectFails("FooSet = transitive_set(json_projections = {\"p\": lambda v: v})\n", "    ctx.actions.tset(FooSet, value = ctx.actions)\n", expected ++ "`AnalysisActions (repr: <ctx.actions>)`");
     try kit.expectFails("FooSet = transitive_set(json_projections = {\"p\": lambda v: v})\n",
         \\    l = []

@@ -91,7 +91,10 @@ test "set: a reduction runs once per node, when the node is made, however often 
     try kit.expectOut(
         \\def count(children, value):
         \\    value.append(1)
-        \\    return sum(children) + 1
+        \\    n = 1
+        \\    for c in children:
+        \\        n += c
+        \\    return n
         \\FooSet = transitive_set(reductions = {"count": count})
         \\
     ,
@@ -162,7 +165,7 @@ test "set: a provider holding a set is storable when what the set holds is" {
         \\    s = ctx.actions.tset(FooSet, value = struct(a = [1, "x"]), children = [ctx.actions.tset(FooSet, value = test_artifact("a.c"))])
         \\
     , "s", "FooSet(value=struct(a=[1, \"x\"]), 1 children)");
-    const fs = kit.files(foo,
+    const fs = kit.pkgFiles(foo,
         \\    s = ctx.actions.tset(FooSet, value = ctx.actions, children = [ctx.actions.tset(FooSet, value = 1)])
         \\    t = ctx.actions.tset(FooSet, children = [s])
         \\

@@ -51,8 +51,13 @@ pub const Projected = struct {
     }
 };
 
-pub const args_kind: eval.value.HostKind = .{ .name = "TransitiveSetArgsProjection", .repr = write, .attr = attr, .attr_names = attrNames };
-pub const json_kind: eval.value.HostKind = .{ .name = "TransitiveSetJsonProjection", .repr = write, .attr = attr, .attr_names = attrNames, .json = json };
+pub const args_kind: eval.value.HostKind = .{ .name = "TransitiveSetArgsProjection", .repr = write, .freeze = freeze, .attr = attr, .attr_names = attrNames };
+pub const json_kind: eval.value.HostKind = .{ .name = "TransitiveSetJsonProjection", .repr = write, .freeze = freeze, .attr = attr, .attr_names = attrNames, .json = json };
+
+/// Freezing a projection freezes its set.
+fn freeze(ptr: *const anyopaque) void {
+    eval.value.freeze(Projected.ofPtr(ptr).set.toValue());
+}
 
 /// The projection `index` of `s` in the order `o`, of the kind of that projection.
 pub fn make(ev: *Eval, s: *const Set, index: usize, o: order.Ordering) Error!Value {

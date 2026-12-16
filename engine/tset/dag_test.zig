@@ -24,7 +24,7 @@ test "dag: a diamond is four entries, its bottom once, each after its children" 
 
 test "dag: a set held in a node's value, its projections or its reductions is an entry before the node" {
     try kit.expectOut(
-        \\FooSet = transitive_set(json_projections = {"j": lambda v: v})
+        \\FooSet = transitive_set(args_projections = {"a": lambda v: v["p"]}, reductions = {"r": lambda c, v: v["l"]})
         \\BarSet = transitive_set(args_projections = {"a": lambda v: "x"})
         \\
     ,
@@ -53,7 +53,7 @@ test "dag: the digest of a node changes with its value, its children, its defini
 }
 
 test "dag: values of every shape digest, and the digests of one analysis are the same each time it runs" {
-    const fs = kit.files(defs ++ "PlainSet = transitive_set()\nR = record(x = int)\nE = enum(\"p\")\n",
+    const fs = kit.pkgFiles(defs ++ "PlainSet = transitive_set()\nR = record(x = int)\nE = enum(\"p\")\n",
         \\    leaf = ctx.actions.tset(PlainSet, value = test_artifact("a.c"))
         \\    v = {"l": [1, 2.5, None, True], "t": (1, "x"), "s": struct(a = 1), "r": R(x = 1), "e": E("p"), "set": set([1]), "c": cmd_args("a", hidden = ["h"]), "p": ctx.actions.tset(FooSet, value = 1).project_as_args("a"), "f": len}
         \\    top = ctx.actions.tset(PlainSet, value = v, children = [leaf])

@@ -267,7 +267,7 @@ pub fn expectOutcome(files: []const [2][]const u8, target: []const u8, want: []c
 /// `pkg/defs.bzl` holding `defs` and the rule `t`, whose implementation runs `body` (lines indented by four spaces) and returns
 /// `DefaultInfo()` and `OutInfo(out = <out>)`; `pkg/RULES` holding the target `//pkg:t`; and `pkg/sets.bzl`, which `defs` may load:
 /// `FooSet = transitive_set()` and `by_set = {FooSet: 1}`.
-pub fn files(comptime defs: []const u8, comptime body: []const u8, comptime out: []const u8) [3][2][]const u8 {
+pub fn pkgFiles(comptime defs: []const u8, comptime body: []const u8, comptime out: []const u8) [3][2][]const u8 {
     return .{
         .{ "pkg/sets.bzl", "FooSet = transitive_set()\nby_set = {FooSet: 1}\n" },
         .{ "pkg/defs.bzl", defs ++ "\nOutInfo = provider(fields = [\"out\"])\ndef _t(ctx):\n" ++ body ++ "    return [DefaultInfo(), OutInfo(out = " ++ out ++ ")]\nt = rule(impl = _t, attrs = {})\n" },
@@ -275,15 +275,15 @@ pub fn files(comptime defs: []const u8, comptime body: []const u8, comptime out:
     };
 }
 
-/// Expects the analysis of `//pkg:t` of `files(defs, body, out)` to be storable and to return `OutInfo(out = <want>)`.
+/// Expects the analysis of `//pkg:t` of `pkgFiles(defs, body, out)` to be storable and to return `OutInfo(out = <want>)`.
 pub fn expectOut(comptime defs: []const u8, comptime body: []const u8, comptime out: []const u8, comptime want: []const u8) !void {
-    const fs = files(defs, body, out);
+    const fs = pkgFiles(defs, body, out);
     try expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])");
 }
 
-/// Expects the analysis of `//pkg:t` of `files(defs, body, "None")` to fail with `message`.
+/// Expects the analysis of `//pkg:t` of `pkgFiles(defs, body, "None")` to fail with `message`.
 pub fn expectFails(comptime defs: []const u8, comptime body: []const u8, comptime message: []const u8) !void {
-    const fs = files(defs, body, "None");
+    const fs = pkgFiles(defs, body, "None");
     try expectOutcome(&fs, "//pkg:t", "error: " ++ message);
 }
 

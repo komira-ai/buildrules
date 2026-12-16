@@ -49,7 +49,7 @@ test "users: a binary's command line holds each package below it once, include d
     const fs = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build } };
     try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ kit.default_info ++ ", PkgInfo(pkgs=[" ++
         "[True, True], " ++
-        "[\"compile\", \"-Ib\", \"-Ia\", \"-Ic\", \"--pkg=b/b.pkg\", \"--pkg=a/a.pkg\", \"--pkg=c/c.pkg\"], " ++
+        "[\"compile\", \"-I./b\", \"-I./a\", \"-I./c\", \"--pkg=b/b.pkg\", \"--pkg=a/a.pkg\", \"--pkg=c/c.pkg\"], " ++
         "2, " ++
         "[\"b/b.pkg\", \"a/a.pkg\", \"c/c.pkg\"], " ++
         "\"b.pkg\", " ++
