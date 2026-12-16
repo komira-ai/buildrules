@@ -16,6 +16,8 @@
 //! - outputs.zig: the outputs one analysis declares (`ctx.actions.declare_output`), each path claimed once and each bound by the end;
 //! - out_path.zig: the paths of artifacts, Buck2's check of a path, and the path of an output below the project's root
 //!   (docs/output-paths.md);
+//! - macros.zig: an `attrs.arg` value resolved, each of its macros from the providers of the target it names: a
+//!   `ResolvedStringWithMacros`;
 //! - render.zig: a command line made into what an action runs: its argument list, environment, and sorted inputs, outputs and
 //!   hidden inputs;
 //! - storable.zig: whether a provider holds only what a store can keep;
@@ -36,6 +38,7 @@ pub const artifact = @import("artifact.zig");
 pub const outputs = @import("outputs.zig");
 pub const out_path = @import("out_path.zig");
 pub const render = @import("render.zig");
+pub const macros = @import("macros.zig");
 
 pub const Provider = provider.Provider;
 pub const Instance = provider.Instance;

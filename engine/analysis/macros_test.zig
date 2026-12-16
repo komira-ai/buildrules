@@ -1,0 +1,201 @@
+//! An `attrs.arg` value in an analysis (macros.zig): each macro resolved from the providers of the target it names, the value a
+//! `ResolvedStringWithMacros` that a `cmd_args` takes and renders as one argument, Buck2's refusals, and the cases of Buck2's
+//! tests/core/analysis test_resolved_string_with_macros run over its own data.
+//!
+//! The repository: `pkg/defs.bzl` declares `tool` (its default output `tool.sh` and `RunInfo(args = cmd_args(tool.sh, "--fast"))`),
+//! `two` (default outputs `a.o` and `b.o`, other output `h.d`, a sub-target `one` of `a.o` alone), `none` (`DefaultInfo()` alone),
+//! `vars` and `vars2` (`TemplatePlaceholderInfo`s) and `r`, whose attribute `a` is an `attrs.arg()` and `deps` a list of dependencies; the
+//! implementation of `r` returns `OutInfo(out = <the test's expression>)`, `a` its value. An output is at `out/<target>/<path>`.
+
+const std = @import("std");
+const kit = @import("kit_test.zig");
+const pt = @import("provider_test.zig");
+const t = std.testing;
+
+const defs =
+    \\OutInfo = provider(fields = ["out"])
+    \\def _tool(ctx):
+    \\    out = ctx.actions.declare_output("tool.sh")
+    \\    ctx.actions.run(outputs = [out.as_output()])
+    \\    return [DefaultInfo(default_outputs = [out]), RunInfo(args = cmd_args(out, "--fast"))]
+    \\tool = rule(impl = _tool, attrs = {})
+    \\def _two(ctx):
+    \\    a = ctx.actions.declare_output("a.o")
+    \\    b = ctx.actions.declare_output("b.o")
+    \\    h = ctx.actions.declare_output("h.d")
+    \\    ctx.actions.run(outputs = [a.as_output(), b.as_output(), h.as_output()])
+    \\    return [DefaultInfo(default_outputs = [a, b], other_outputs = [h], sub_targets = {"one": [DefaultInfo(default_output = a)]})]
+    \\two = rule(impl = _two, attrs = {})
+    \\def _none(ctx):
+    \\    return [DefaultInfo()]
+    \\none = rule(impl = _none, attrs = {})
+    \\def _vars(ctx):
+    \\    return [DefaultInfo(), TemplatePlaceholderInfo(
+    \\        unkeyed_variables = {"cc": "clang", "cflags": cmd_args("-O2", "-g")},
+    \\        keyed_variables = {"flags": "-x", "paths": {"DEFAULT": "d", "inc": "i"}, "only": {"inc": "i"}},
+    \\    )]
+    \\vars = rule(impl = _vars, attrs = {})
+    \\def _vars2(ctx):
+    \\    return [DefaultInfo(), TemplatePlaceholderInfo(unkeyed_variables = {"cc": "gcc", "ldflags": "-lm"})]
+    \\vars2 = rule(impl = _vars2, attrs = {})
+    \\def _r(ctx):
+    \\    a = ctx.attrs.a
+    \\    return [DefaultInfo(), OutInfo(out =
+;
+
+const defs_tail =
+    \\)]
+    \\r = rule(impl = _r, attrs = {"a": attrs.arg(), "deps": attrs.list(attrs.dep(), default = [])})
+    \\
+;
+
+const targets =
+    \\load("//pkg:defs.bzl", "none", "r", "tool", "two", "vars", "vars2")
+    \\tool(name = "tool")
+    \\two(name = "two")
+    \\none(name = "none")
+    \\vars(name = "vars")
+    \\vars2(name = "vars2")
+    \\
+;
+
+/// The repository with `r(name = "t", <given>)`, its implementation returning `OutInfo(out = <out>)`.
+fn files(comptime given: []const u8, comptime out: []const u8) [3][2][]const u8 {
+    return .{ .{ "pkg/defs.bzl", defs ++ " " ++ out ++ defs_tail }, .{ "pkg/RULES", targets ++ "r(name = \"t\", " ++ given ++ ")\n" }, .{ "pkg/a.c", "int a;\n" } };
+}
+
+/// Expects the analysis of `//pkg:t` to give `OutInfo(out = <want>)`.
+fn expectOut(comptime given: []const u8, comptime out: []const u8, comptime want: []const u8) !void {
+    const fs = files(given, out);
+    try kit.expectOutcomeOf(&fs, "//pkg:t", "storable true: Providers([" ++ pt.default_info ++ ", OutInfo(out=" ++ want ++ ")])", true);
+}
+
+/// Expects the analysis of `//pkg:t` to fail with `message`.
+fn expectFails(comptime given: []const u8, comptime out: []const u8, comptime message: []const u8) !void {
+    const fs = files(given, out);
+    try kit.expectRefusedOf(&fs, "//pkg:t", message, true);
+}
+
+test "macros: location of a target with several outputs gives each default output, in order, joined by a space in one argument" {
+    // Buck2 at the commit analysis.zig names joins them (`add_outputs_to_arg`); it does not refuse them.
+    try expectOut("a = \"-o $(location :two) -c\"", "[get_args(a), get_args(cmd_args(a, \"z\")), repr(a)]",
+        \\[["-o out/two/a.o out/two/b.o -c"], ["-o out/two/a.o out/two/b.o -c", "z"], "\"-o $(location <build artifact a.o bound to root//pkg:two ({L})>) -c\""]
+    );
+    // The sub-target's outputs alone; a target with none gives nothing, and is written `$(location ...)`.
+    try expectOut("a = \"$(location :two[one])\"", "get_args(a)", "[\"out/two/a.o\"]");
+    try expectOut("a = \"x$(location :none)y\"", "[get_args(a), repr(a)]", "[[\"xy\"], \"\\\"x$(location ...)y\\\"\"]");
+    // What it reads: the default outputs and the other outputs.
+    try expectOut("a = \"$(location :two)\"", "render_args(cmd_args(a)).inputs", "[\"out/two/a.o\", \"out/two/b.o\", \"out/two/h.d\"]");
+}
+
+test "macros: exe uses RunInfo: its arguments, joined by a space, and the target built for the execution platform" {
+    try expectOut("a = \"$(exe :tool) --x\"", "get_args(a)", "[\"out/tool/tool.sh --fast --x\"]");
+    try expectOut("a = \"$(exe_target :tool)\"", "get_args(a)", "[\"out/tool/tool.sh --fast\"]");
+    try expectFails("a = \"$(exe :none)\"", "None",
+        \\Error resolving `$(exe root//pkg:none ({E}))`.
+        \\
+        \\Caused by:
+        \\    Expected a RunInfo provider from target `root//pkg:none ({E})`.
+    );
+}
+
+test "macros: escaped `$$` stays as written, and a `\\$(` section is a literal without its `\\`" {
+    try expectOut("a = \"echo $$HOME $$(pwd) \\\\$(date)\"", "[get_args(a), a == \"echo $$HOME $$(pwd) $(date)\", repr(a)]",
+        \\[["echo $$HOME $$(pwd) $(date)"], True, "\"echo $$HOME $$(pwd) $(date)\""]
+    );
+}
+
+test "macros: a macro inside a format string is one argument, the format applied to it whole" {
+    try expectOut("a = \"$(exe :tool)\"", "get_args(cmd_args(a, format = \"--tool={}\"))", "[\"--tool=out/tool/tool.sh --fast\"]");
+    try expectOut("a = \"-I$(location :two)\"", "get_args(cmd_args(a, format = \"[{}]\", prepend = \"-p\"))", "[\"-p\", \"[-Iout/two/a.o out/two/b.o]\"]");
+    try expectOut("a = \"$(location :two)\"", "get_args(cmd_args(a, cmd_args(a, delimiter = \",\")))", "[\"out/two/a.o out/two/b.o\", \"out/two/a.o out/two/b.o\"]");
+}
+
+test "macros: a placeholder without a target is the first dependency's that has it, in the order of the dependencies" {
+    try expectOut("a = \"$(cc) $(cflags) $(ldflags)\", deps = [\":vars\", \":vars2\"]", "get_args(a)", "[\"clang -O2 -g -lm\"]");
+    try expectOut("a = \"$(cc)\", deps = [\":vars2\", \":vars\"]", "[get_args(a), repr(a)]", "[[\"gcc\"], \"\\\"gcc\\\"\"]");
+    try expectFails("a = \"$(cxx)\", deps = [\":vars\", \":none\"]", "None",
+        \\Error resolving `$(cxx)`.
+        \\
+        \\Caused by:
+        \\    There was no mapping for cxx.
+    );
+}
+
+test "macros: a placeholder with a target is the value the target's TemplatePlaceholderInfo gives, a dict's by its arg or DEFAULT" {
+    try expectOut("a = \"$(flags :vars) $(paths :vars) $(paths :vars inc)\"", "get_args(a)", "[\"-x d i\"]");
+    try expectFails("a = \"$(flags :none)\"", "None",
+        \\Error resolving `$(flags root//pkg:none ({L}))`.
+        \\
+        \\Caused by:
+        \\    Macro `flags` it not builtin, target `root//pkg:none ({L})` must provide `TemplatePlaceholderInfo` to resolve it
+    );
+    try expectFails("a = \"$(nope :vars)\"", "None",
+        \\Error resolving `$(nope root//pkg:vars ({L}))`.
+        \\
+        \\Caused by:
+        \\    There was no mapping for nope in the TemplatePlaceholderInfo for root//pkg:vars ({L}).
+    );
+    try expectFails("a = \"$(flags :vars inc)\"", "None",
+        \\Error resolving `$(flags root//pkg:vars ({L}) inc)`.
+        \\
+        \\Caused by:
+        \\    The mapping for flags in the TemplatePlaceholderInfo for root//pkg:vars ({L}) was not a dictionary (required because requested arg `inc`).
+    );
+    try expectFails("a = \"$(paths :vars lib)\"", "None",
+        \\Error resolving `$(paths root//pkg:vars ({L}) lib)`.
+        \\
+        \\Caused by:
+        \\    The mapping for paths in the TemplatePlaceholderInfo for root//pkg:vars ({L}) had no mapping for arg `lib`.
+    );
+    try expectFails("a = \"$(only :vars)\"", "None",
+        \\Error resolving `$(only root//pkg:vars ({L}))`.
+        \\
+        \\Caused by:
+        \\    The mapping for only in the TemplatePlaceholderInfo for root//pkg:vars ({L}) had no mapping for arg `DEFAULT`.
+    );
+}
+
+test "macros: a source is its artifact, read by the command; a query is refused until the analysis has queries" {
+    try expectOut("a = \"-c $(source a.c)\"", "[get_args(a), repr(a), render_args(cmd_args(a)).inputs]",
+        \\[["-c pkg/a.c"], "\"-c $(source root//pkg/a.c)\"", ["pkg/a.c"]]
+    );
+    try expectFails("a = \"$(query_targets deps(:two))\"", "None",
+        \\Error resolving `$(query_targets deps(:two))`.
+        \\
+        \\Caused by:
+        \\    The query of `$(query_targets deps(:two))` is not evaluated: the analysis has no query yet
+    );
+}
+
+test "macros: a macro written to a file is refused where it is rendered, and written with its `@`" {
+    try expectOut("a = \"@$(@location :none)\"", "repr(a)", "\"\\\"@@$(location ...)\\\"\"");
+    try expectFails("a = \"$(@location :two)\"", "get_args(a)", "Command line args in this position do not support write-to-file macros");
+}
+
+test "macros: the value is a ResolvedStringWithMacros, equal to the string of its one literal, with startswith" {
+    try expectOut("a = \"-O2\"", "[type(a), a == \"-O2\", \"-O2\" == a, a == \"-O3\", \"-O2\" in [a], a in [\"-O2\"], dir(a), a.startswith(\"-O\"), a.startswith(\"O\")]",
+        \\["ResolvedStringWithMacros", True, False, False, True, False, ["startswith"], True, False]
+    );
+    try expectOut("a = \"-I$(location :two)\"", "[a == \"-I\", a == a, a.startswith(\"-I\"), a.startswith(\"-I$\")]", "[False, True, True, False]");
+    try expectOut("a = \"$(location :two)x\"", "[a.startswith(\"\"), a == ctx.attrs.a]", "[False, True]");
+    try expectFails("a = \"-O2\"", "a.startswith(1)", "Type of parameter `prefix` doesn't match, expected `str`, actual `int (repr: 1)`");
+}
+
+test "macros: Buck2's test_resolved_string_with_macros: startswith and in over a list of args, a macro among them" {
+    // Its data (engine/testdata/buck2/analysis/test_resolved_string_with_macros_data) as Buck2 has it: each implementation fails unless
+    // the checks hold, and writes `result.txt`.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
+    const dir = try std.fs.path.join(a, &.{ work, "resolved_string_with_macros" });
+    const read = struct {
+        fn file(al: std.mem.Allocator, d: []const u8, name: []const u8) ![]const u8 {
+            return std.fs.cwd().readFileAlloc(al, try std.fs.path.join(al, &.{ d, name }), 1 << 20);
+        }
+    };
+    const fs = [_][2][]const u8{ .{ "defs.bzl", try read.file(a, dir, "defs.bzl") }, .{ "RULES", try read.file(a, dir, "TARGETS.fixture") } };
+    try kit.expectOutcomeOf(&fs, "//:test_equality", "storable true: Providers([DefaultInfo(sub_targets={}, default_outputs=[<build artifact result.txt bound to root//:test_equality ({L})>], other_outputs=[])])", true);
+    try kit.expectOutcomeOf(&fs, "//:test_startswith", "storable true: Providers([DefaultInfo(sub_targets={}, default_outputs=[<build artifact result.txt bound to root//:test_startswith ({L})>], other_outputs=[])])", true);
+}

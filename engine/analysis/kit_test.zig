@@ -255,9 +255,10 @@ pub fn writeRepo(root: std.fs.Dir, files: []const [2][]const u8) !void {
     }
 }
 
-/// A `ctx.actions` that binds outputs, standing for the module of actions: `declare_output` as an analysis has it (outputs.zig), and
+/// A `ctx.actions` that binds outputs, standing for the module of actions: `declare_output` as an analysis has it (outputs.zig),
 /// `run(inputs = [...], outputs = [...])`, one action, which reads each input (artifact.zig, `input`) and binds each output to its
-/// number, counted from 0 in the analysis (`bindOutput`). Anything else in either list is refused as no artifact.
+/// number, counted from 0 in the analysis (`bindOutput`), anything else in either list refused as no artifact; and `write(path,
+/// content, has_content_based_path = ...)`, one action, which declares the output `path` and binds it (its content is not read).
 pub const Acting = struct {
     outputs: *analysis.Outputs,
     actions: u32 = 0,
@@ -265,6 +266,7 @@ pub const Acting = struct {
     const kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = write, .attr = attr, .attr_names = attrNames };
     const b_declare_output: eval.value.Builtin = .{ .name = "declare_output", .call = declareOutput };
     const b_run: eval.value.Builtin = .{ .name = "run", .call = run };
+    const b_write: eval.value.Builtin = .{ .name = "write", .call = writeAction };
 
     pub fn make(a: Allocator, o: *analysis.Outputs) Allocator.Error!eval.value.Value {
         const x = try a.create(Acting);
@@ -281,18 +283,30 @@ pub const Acting = struct {
     }
 
     fn attr(ev: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.interp.Error!?eval.value.Value {
-        const method = if (std.mem.eql(u8, name, "run")) &b_run else if (std.mem.eql(u8, name, "declare_output")) &b_declare_output else return null;
+        const method = if (std.mem.eql(u8, name, "run")) &b_run else if (std.mem.eql(u8, name, "declare_output")) &b_declare_output else if (std.mem.eql(u8, name, "write")) &b_write else return null;
         const b = try ev.arena.create(eval.value.Bound);
         b.* = .{ .receiver = .{ .host = .{ .kind = &kind, .ptr = ptr } }, .method = method };
         return .{ .bound = b };
     }
 
     fn attrNames(_: *eval.interp.Eval, _: *const anyopaque) eval.interp.Error![]const []const u8 {
-        return &.{ "declare_output", "run" };
+        return &.{ "declare_output", "run", "write" };
     }
 
     fn declareOutput(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
         return analysis.outputs.declareOutput(ev, of(self.?).outputs, args);
+    }
+
+    fn writeAction(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+        const x = of(self.?);
+        const params = [_]eval.args.Param{ .{ .name = "output", .required = true, .positional_only = true }, .{ .name = "content", .required = true, .positional_only = true }, .{ .name = "has_content_based_path", .named_only = true } };
+        var given: [3]?eval.value.Value = undefined;
+        try eval.args.bind(ev, "write", args, &params, &given);
+        const content_based = if (given[2]) |v| v == .bool and v.bool else true;
+        const out = try x.outputs.declare(ev, null, given[0].?.string, false, content_based);
+        _ = try analysis.artifact.bindOutput(ev, out, x.actions);
+        x.actions += 1;
+        return out;
     }
 
     fn run(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {

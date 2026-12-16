@@ -9,8 +9,9 @@
 //!   configured value: None, a bool, an int, a string (an `attrs.enum` value too), a list, a tuple, a dict; a dependency of any kind
 //!   (`dep`, `exec_dep`, `toolchain_dep`) a `Dependency` holding the providers `DepProviders` gives for its configured label; an
 //!   `attrs.label` value a `Label` of the target's configuration; an `attrs.source` file or directory of the package a source
-//!   `Artifact` (artifact.zig). A value of a kind the analysis does not resolve yet (a source naming a target, an `attrs.arg`, a
-//!   `transition_dep`, a query, a plugin dependency) is refused naming the attribute, the target and the kind.
+//!   `Artifact` (artifact.zig); an `attrs.arg` a `ResolvedStringWithMacros`, each of its macros resolved from the providers of the
+//!   target it names (macros.zig). A value of a kind the analysis does not resolve yet (a source naming a target, a `transition_dep`, a
+//!   query, a plugin dependency) is refused naming the attribute, the target and the kind.
 //! - `ctx.label`: the target's `Label`.
 //! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
 //!   whose one attribute is `declare_output` (outputs.zig).
@@ -37,6 +38,7 @@ const label = @import("label.zig");
 const storable = @import("storable.zig");
 const artifact = @import("artifact.zig");
 const outputs = @import("outputs.zig");
+const macros = @import("macros.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -227,23 +229,50 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
         .dep => |d| return dependency(ev, in, d),
         .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
         .source_file => |s| return artifact.source(ev.arena, s.*),
+        .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps }),
         else => return ev.fail("attribute `{}` of `{}` holds a value of kind `{}`, which the analysis does not resolve yet", &.{ .{ .s = name }, .{ .s = try in.node.label.text(ev.arena) }, .{ .s = @tagName(v) } }),
     }
 }
 
-/// The `Dependency` of the dependency `d` of `in.node`: its configured label is that of the dependency engine/config configured for it
-/// (the node of `in.node.deps` whose label, with `d`'s sub-target, has `d`'s text), its providers what `in.deps` gives for its target,
-/// or the collection `d`'s sub-target selects in those.
+/// The `Dependency` of the dependency `d` of `in.node` (`found`).
 fn dependency(ev: *Eval, in: Inputs, d: *const attrs.node_value.Dep) Error!Value {
-    var bare = d.target.label;
+    const f = try found(ev, in, d.target, d.kind);
+    return collection.dependency(ev.arena, f.label, f.collection);
+}
+
+const Found = struct { label: labels.ConfiguredLabel, collection: *const Collection };
+
+/// The dependency `target` (configured: its text is its configured label's) of the kind `kind` of `in.node`: its configured label is
+/// that of the dependency engine/config configured for it (the node of `in.node.deps` whose label, with the target's sub-target, has its
+/// text), its providers what `in.deps` gives for its target, or the collection its sub-target selects in those.
+fn found(ev: *Eval, in: Inputs, target: attrs.node_value.LabelValue, kind: attrs.types.DepKind) Error!Found {
+    var bare = target.label;
     bare.sub = &.{};
     for (in.node.deps) |x| {
-        if (!x.label.label.eql(bare) or (x.label.exec != null) != (d.kind == .toolchain_dep)) continue;
-        const l: labels.ConfiguredLabel = .{ .label = d.target.label, .cfg = x.label.cfg, .exec = x.label.exec };
-        const text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = x.label.cfg }).text(ev.arena);
-        if (!std.mem.eql(u8, text, d.target.text)) continue;
-        const c = try in.deps.get(in.deps.ctx, x.label) orelse return ev.fail("required dependency `{}` was not found", &.{.{ .s = try x.label.text(ev.arena) }});
-        return collection.dependency(ev.arena, l, try collection.subTarget(ev, c, d.target.label.sub, text));
+        if (!x.label.label.eql(bare) or (x.label.exec != null) != (kind == .toolchain_dep)) continue;
+        const l: labels.ConfiguredLabel = .{ .label = target.label, .cfg = x.label.cfg, .exec = x.label.exec };
+        const text = try (labels.ConfiguredLabel{ .label = target.label, .cfg = x.label.cfg }).text(ev.arena);
+        if (!std.mem.eql(u8, text, target.text)) continue;
+        const c = try in.deps.get(in.deps.ctx, x.label) orelse return missing(ev, x.label);
+        return .{ .label = l, .collection = try collection.subTarget(ev, c, target.label.sub, text) };
     }
-    return ev.fail("required dependency `{}` was not found", &.{.{ .s = d.target.text }});
+    return ev.fail("required dependency `{}` was not found", &.{.{ .s = target.text }});
+}
+
+fn missing(ev: *Eval, l: labels.ConfiguredLabel) Error {
+    return ev.fail("required dependency `{}` was not found", &.{.{ .s = try l.text(ev.arena) }});
+}
+
+/// The providers of the target a macro names (macros.zig, `Deps.get`).
+fn macroTarget(ctx: *const anyopaque, ev: *Eval, t: attrs.macros.Target) Error!*const Collection {
+    const in: *const Inputs = @ptrCast(@alignCast(ctx));
+    return (try found(ev, in.*, t.target, t.kind)).collection;
+}
+
+/// The providers of each dependency of the target, in the order of its dependencies (macros.zig, `Deps.all`).
+fn allDeps(ctx: *const anyopaque, ev: *Eval) Error![]const *const Collection {
+    const in: *const Inputs = @ptrCast(@alignCast(ctx));
+    const out = try ev.arena.alloc(*const Collection, in.node.deps.len);
+    for (in.node.deps, out) |x, *o| o.* = try in.deps.get(in.deps.ctx, x.label) orelse return missing(ev, x.label);
+    return out;
 }

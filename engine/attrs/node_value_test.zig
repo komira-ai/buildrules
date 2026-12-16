@@ -7,6 +7,7 @@ const std = @import("std");
 const t = std.testing;
 const Writer = std.Io.Writer;
 const node_value = @import("node_value.zig");
+const macros = @import("macros.zig");
 const NodeValue = node_value.NodeValue;
 const types = @import("types.zig");
 const AttrType = types.AttrType;
@@ -25,6 +26,9 @@ const exec_dep_a: node_value.Dep = .{ .target = lv_a, .kind = .exec_dep };
 const dep_a_providers: node_value.Dep = .{ .target = lv_a, .kind = .dep, .providers = &.{ run_info, foo_info } };
 const transition_a: node_value.TransitionDep = .{ .target = lv_a };
 const transition_a_b: node_value.TransitionDep = .{ .target = lv_a, .transition = lv_b, .providers = &.{run_info} };
+const arg_quote: macros.Arg = .{ .parts = &.{.{ .literal = "a\"b" }}, .text = "a\"b" };
+const arg_exe: macros.Arg = .{ .parts = &.{ .{ .macro = .{ .what = .{ .exe = .{ .target = lv_a, .kind = .exec_dep } } } }, .{ .literal = " -c" } }, .text = "$(exe root//foo:a) -c" };
+const arg_x: macros.Arg = .{ .parts = &.{.{ .literal = "x" }}, .text = "x" };
 const source_a: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "foo" }, .path = "a.c" };
 const source_dir_d: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "" }, .path = "d", .files = &.{ "d/x", "d/y" } };
 const source_dir_e: node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "foo" }, .path = "e", .files = &.{} };
@@ -80,7 +84,8 @@ const samples = [_]struct { v: NodeValue, display: []const u8, canonical: []cons
     .{ .v = .{ .source_file = &source_a }, .display = "\"root//foo/a.c\"", .canonical = "source(\"root\", \"foo\", \"a.c\")" },
     .{ .v = .{ .source_file = &source_dir_d }, .display = "\"root///d\"", .canonical = "source_dir(\"root\", \"\", \"d\", [\"d/x\", \"d/y\"])" },
     .{ .v = .{ .source_file = &source_dir_e }, .display = "\"root//foo/e\"", .canonical = "source_dir(\"root\", \"foo\", \"e\", [])" },
-    .{ .v = .{ .arg = "a\"b" }, .display = "\"a\"b\"", .canonical = "arg(\"a\\\"b\")" },
+    .{ .v = .{ .arg = &arg_quote }, .display = "\"a\"b\"", .canonical = "arg(\"a\\\"b\")" },
+    .{ .v = .{ .arg = &arg_exe }, .display = "\"$(exe root//foo:a) -c\"", .canonical = "arg(exe(exec_dep, \"root//foo:a\"), \" -c\")" },
     .{ .v = .{ .query = "q" }, .display = "\"q\"", .canonical = "query(\"q\")" },
 };
 
@@ -230,7 +235,7 @@ const types_samples = [_]struct { ty: AttrType, default: ?NodeValue, text: []con
     .{ .ty = .{ .transition_dep = .{ .cfg = lv_b.label } }, .default = .{ .transition_dep = &transition_a }, .text = "attrs.transition_dep(default=root//foo:a)" },
     .{ .ty = .{ .source = .{ .allow_directory = true } }, .default = null, .text = "attrs.source()" },
     .{ .ty = .label, .default = .{ .label = &lv_a }, .text = "attrs.label(default=\"root//foo:a\")" },
-    .{ .ty = .arg, .default = .{ .arg = "x" }, .text = "attrs.arg(default=\"x\")" },
+    .{ .ty = .arg, .default = .{ .arg = &arg_x }, .text = "attrs.arg(default=\"x\")" },
     .{ .ty = .query, .default = null, .text = "attrs.query()" },
     .{ .ty = .{ .plugin_dep = .{ .name = "K" } }, .default = null, .text = "attrs.plugin_dep()" },
 };

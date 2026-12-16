@@ -74,7 +74,7 @@ source_branch_refused	error	attrs.source()	select({"DEFAULT": "missing.c"})	Erro
 source_concat_refused	error	attrs.source()	"a" + select({"DEFAULT": ".c"})	addition not supported for this attribute type `attrs.source()`, got `"a" + select({"DEFAULT": ".c"})`.
 label_select	ok	attrs.label()	select({"DEFAULT": "//cfg:l"})	select({"DEFAULT": "root//cfg:l"})
 label_concat_refused	error	attrs.label()	":a" + select({"DEFAULT": ":b"})	addition not supported for this attribute type `attrs.label()`, got `":a" + select({"DEFAULT": ":b"})`.
-arg_concat	canonical	attrs.arg()	"$(location :a) " + select({"DEFAULT": "-x"})	concat(arg("$(location :a) "), select({DEFAULT: arg("-x")}))
+arg_concat	canonical	attrs.arg()	"$(location :a) " + select({"DEFAULT": "-x"})	concat(arg(location(dep, "root//foo:a"), " "), select({DEFAULT: arg("-x")}))
 query_select	ok	attrs.query()	select({"DEFAULT": "deps(:a)"})	select({"DEFAULT": "deps(:a)"})
 query_concat_refused	error	attrs.query()	"deps(" + select({"DEFAULT": ":a)"})	addition not supported for this attribute type `attrs.query()`, got `"deps(" + select({"DEFAULT": ":a)"})`.
 plugin_dep_select	ok	attrs.plugin_dep(kind = LintPlugin)	select({"DEFAULT": ":p"})	select({"DEFAULT": "root//foo:p"})

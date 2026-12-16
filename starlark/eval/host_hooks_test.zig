@@ -11,8 +11,9 @@ const Error = eval.interp.Error;
 const Writer = std.Io.Writer;
 const t = std.testing;
 
-/// A point: attributes `x` and `y`, indexed by 0 and 1, holding the ints it is made of, equal to a point of the same two ints, written
-/// to JSON as an object of its two attributes.
+/// A point: attributes `x` and `y`, indexed by 0 and 1, holding the ints it is made of, equal to a point of the same two ints and to
+/// the string of its key (`"1,2"`, as a `ResolvedStringWithMacros` is to its one literal), written to JSON as an object of its two
+/// attributes.
 const Point = struct { x: i64, y: i64, key: []const u8 };
 
 fn pointOf(ptr: *const anyopaque) *const Point {
@@ -52,8 +53,9 @@ fn pointContains(ev: *Eval, ptr: *const anyopaque, x: Value) Error!bool {
 }
 
 fn pointEquals(_: *Eval, ptr: *const anyopaque, other: Value) Error!bool {
-    if (other != .host or other.host.kind != &point_kind) return false;
     const p = pointOf(ptr);
+    if (other == .string) return std.mem.eql(u8, other.string, p.key);
+    if (other != .host or other.host.kind != &point_kind) return false;
     const q = pointOf(other.host.ptr);
     return p.x == q.x and p.y == q.y;
 }
@@ -189,6 +191,18 @@ test "a host kind's equality makes two values equal, alone and in containers, an
         \\assert_eq(point(1, 2) in [point(0, 0), point(1, 2)], True)
         \\p = point(5, 6)
         \\assert_eq(p == p, True)
+    );
+}
+
+test "x in a list or a tuple asks each element whether it equals x, as starlark-rust's is_in does" {
+    // A point equals the string of its key; a string equals only a string. Asked the other way round, `in` would be False.
+    try runs(
+        \\assert_eq(point(1, 2) == "1,2", True)
+        \\assert_eq("1,2" == point(1, 2), False)
+        \\assert_eq("1,2" in [point(0, 0), point(1, 2)], True)
+        \\assert_eq("1,2" in (point(1, 2),), True)
+        \\assert_eq("2,1" in [point(1, 2)], False)
+        \\assert_eq("1,2" not in [point(1, 2)], False)
     );
 }
 

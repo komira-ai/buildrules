@@ -38,6 +38,7 @@ const provider = @import("provider.zig");
 const typing = @import("typing.zig");
 const builtin = @import("builtin.zig");
 const collection = @import("collection.zig");
+const macros = @import("macros.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -519,6 +520,19 @@ fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usi
     }
     if (runInfo(v)) |r| return visit(ev, r, scope, into, depth + 1);
     if (v != .host) return;
+    if (macros.Resolved.fromValue(v)) |r| {
+        // A location reads its target's default and other outputs; a source its artifact; any other macro what its value reads.
+        for (r.parts) |p| switch (p) {
+            .literal => {},
+            .macro => |m| switch (m.value) {
+                .location => |i| for ([_][]const u8{ "default_outputs", "other_outputs" }) |f| {
+                    for (i.get(f).?.list.items.items) |x| try visit(ev, x, scope, into, depth + 1);
+                },
+                .source, .arg => |x| try visit(ev, x, scope, into, depth + 1),
+            },
+        };
+        return;
+    }
     const c = CmdArgs.fromValue(v) orelse return;
     const o: Options = if (c.options) |x| x.* else .{};
     if (!o.ignore_artifacts) {

@@ -16,12 +16,13 @@
 //! fills them. `mayReturnNone` is Buck2's `may_return_none`: whether the value is `None`, or a `select()` one of whose values may be.
 //!
 //! The kinds of the dependency attributes (deps.zig makes them) display as Buck2 does: a label in double quotes (`"root//foo:bar[sub]"`),
-//! a source file as its package and path (`"root//foo/a.c"`, and `"root///a.c"` in the root package, as Buck2 writes it), an arg or a
-//! query as its text in double quotes, and a transition dependency as its label with no quotes. The canonical text names the kind, so a
-//! dependency is never equal to a label of the same text: `dep("root//foo:bar")`, `exec_dep(...)` and `toolchain_dep(...)` with
-//! `providers = [...]` when it requires any, `transition_dep(<label>, <transition label or None>, providers = [...])`, `label(...)`,
-//! `source_label(...)`, `source(<package>, <path>)`, `source_dir(<package>, <path>, [<file>, ...])`, `arg(...)`, `query(...)` and
-//! `plugin_dep(...)`. `unimplemented` names the kinds a later part of the engine reads that it cannot read yet.
+//! a source file as its package and path (`"root//foo/a.c"`, and `"root///a.c"` in the root package, as Buck2 writes it), an arg as
+//! Buck2's text of it in double quotes (its macros with their labels in full: macros.zig), a query as its text in double quotes, and a
+//! transition dependency as its label with no quotes. The canonical text names the kind, so a dependency is never equal to a label of the
+//! same text: `dep("root//foo:bar")`, `exec_dep(...)` and `toolchain_dep(...)` with `providers = [...]` when it requires any,
+//! `transition_dep(<label>, <transition label or None>, providers = [...])`, `label(...)`, `source_label(...)`, `source(<package>,
+//! <path>)`, `source_dir(<package>, <path>, [<file>, ...])`, `arg(<part>, ...)` (macros.zig), `query(...)` and `plugin_dep(...)`.
+//! `unimplemented` names the kinds a later part of the engine reads that it cannot read yet.
 
 const std = @import("std");
 const Writer = std.Io.Writer;
@@ -29,6 +30,7 @@ const eval = @import("starlark_eval");
 const labels = @import("labels");
 const types = @import("types.zig");
 const Transition = @import("transition.zig").Transition;
+const macros = @import("macros.zig");
 
 pub const NodeValue = union(enum) {
     none,
@@ -60,8 +62,8 @@ pub const NodeValue = union(enum) {
     source_label: *const LabelValue,
     /// A value of `attrs.source` that is a file or a directory of the package.
     source_file: *const SourceFile,
-    /// A value of `attrs.arg`, as written.
-    arg: []const u8,
+    /// A value of `attrs.arg`: its literals and macros (macros.zig).
+    arg: *const macros.Arg,
     /// A value of `attrs.query`, as written.
     query: []const u8,
     /// A value of `attrs.plugin_dep`: the label of a target, with no sub-target.
@@ -124,7 +126,7 @@ pub const NodeValue = union(enum) {
             .source_label => |x| x.eql(b.source_label.*),
             .plugin_dep => |x| x.eql(b.plugin_dep.*),
             .source_file => |x| x.eql(b.source_file.*),
-            .arg => |x| std.mem.eql(u8, x, b.arg),
+            .arg => |x| x.eql(b.arg),
             .query => |x| std.mem.eql(u8, x, b.query),
         };
     }
@@ -142,7 +144,9 @@ pub const NodeValue = union(enum) {
             .none => {},
             .bool => |x| h.update(&.{@intFromBool(x)}),
             .int => |x| h.update(std.mem.asBytes(&x)),
-            .string, .enum_variant, .select_fail, .select_incompatible, .arg, .query => |s| feedBytes(h, s),
+            .string, .enum_variant, .select_fail, .select_incompatible, .query => |s| feedBytes(h, s),
+            // Equal args have one text.
+            .arg => |x| feedBytes(h, x.text),
             .dep => |d| {
                 h.update(&.{@intFromEnum(d.kind)});
                 feedBytes(h, d.target.text);
@@ -301,11 +305,7 @@ pub const NodeValue = union(enum) {
                 }
                 try w.writeByte(')');
             } else try w.print("\"{s}//{s}/{s}\"", .{ s.package.cell, s.package.path, s.path }),
-            .arg => |s| if (form == .canonical) {
-                try w.writeAll("arg(");
-                try writeString(w, s, form);
-                try w.writeByte(')');
-            } else try writeString(w, s, form),
+            .arg => |x| if (form == .canonical) try x.writeCanonical(w) else try writeString(w, x.text, form),
             .query => |s| if (form == .canonical) {
                 try w.writeAll("query(");
                 try writeString(w, s, form);

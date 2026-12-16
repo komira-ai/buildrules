@@ -11,7 +11,7 @@
 # A test moves to cases.tsv when the engine can run it. A test is never made to pass by editing its data or its expectation: it is listed
 # here instead.
 # id	source	reason	why
-test_arg_attr_parse_errors::test_malformed_macro_after_multibyte_char_is_an_error	test_arg_attr_parse_errors.rs:16	later:macros	the error of a malformed `attrs.arg()` macro, quoted around a multibyte character (the second half checks the daemon was not restarted)
+test_arg_attr_parse_errors::test_malformed_macro_after_multibyte_char_is_an_error#22	test_arg_attr_parse_errors.rs:22	daemon-only	the second command checks that the daemon was not restarted after the first failed
 test_attr_default_coercion::test_default_not_a_label	test_attr_default_coercion.rs:14	later:query	the engine has no `uquery` over a tree
 test_attr_select::test_select_fail	test_attr_select.rs:46	later:query	its transcript also runs `uquery --output-format=starlark` and `uquery --output-format=json`, which the engine has no command for, into one golden
 test_attr_select::test_select_incompatible	test_attr_select.rs:99	later:build	after three `cquery` runs, its transcript runs `build` (then `uquery`), which the engine has no command for, into one golden

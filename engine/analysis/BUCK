@@ -20,6 +20,7 @@ engine_module(
         "config_info.zig",
         "context.zig",
         "label.zig",
+        "macros.zig",
         "out_path.zig",
         "outputs.zig",
         "provider.zig",
@@ -36,6 +37,7 @@ engine_module(
         "config_info_test.zig",
         "context_test.zig",
         "kit_test.zig",
+        "macros_test.zig",
         "out_path_test.zig",
         "outputs_test.zig",
         "provider_test.zig",
@@ -45,6 +47,9 @@ engine_module(
         "test_info_test.zig",
         "writers_test.zig",
     ],
+    data = {
+        "resolved_string_with_macros": "//engine/testdata:resolved_string_with_macros_data",
+    },
     test_deps = [
         "//engine/rules_toml:rules_toml",
         "//engine/tree:tree",

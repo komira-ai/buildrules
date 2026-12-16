@@ -80,7 +80,7 @@ pub const AttrType = union(enum) {
     source: Source,
     /// `attrs.label`: a label, which is not a dependency.
     label,
-    /// `attrs.arg`: a string kept as written, its `$(...)` macros unexpanded.
+    /// `attrs.arg`: a string read into its literals and `$(...)` macros (macros.zig).
     arg,
     /// `attrs.query`: a query kept as written.
     query,

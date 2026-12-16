@@ -15,7 +15,8 @@
 //! order, `format` (each `{}` replaced by the text), `quote`, then `prepend` and `delimiter`: with a delimiter, the text (after the
 //! prepend) is joined to the scope's argument and the outer scopes wait for the joined argument, written when the scope ends (an empty
 //! scope writes an empty argument); without one, the prepend is written as an argument of its own, through the scopes outside this one,
-//! before the text. The `env` of an action is each value written as one argument, its parts joined by a space, sorted by name.
+//! before the text. A `ResolvedStringWithMacros` is a scope with the delimiter `""` around its parts, and each macro of it a scope with
+//! the delimiter `" "` (macros.zig); a macro written to a file is refused. The `env` of an action is each value written as one argument, its parts joined by a space, sorted by name.
 //!
 //! The refusals:
 //!
@@ -24,6 +25,7 @@
 //! | `parent` past the path's first part | ``Path `<path>` does not have <n> parent(s)`` (Buck2's) |
 //! | an output read before it is bound | artifact.zig's (`input`) |
 //! | a value of `env` that is not one argument (a list is not: Buck2's `ValueAsCommandLineLike`) | ``Expected `<the kinds of one argument>`, but got `<type> (repr: <repr>)` `` |
+//! | a `$(@...)` macro of a `ResolvedStringWithMacros` | ``Command line args in this position do not support write-to-file macros`` (Buck2's) |
 //! | a `replace_regex` whose pattern uses Unicode's tables, on text that is not ASCII | ``replace_regex `<pattern>`: the regex uses a class or flag that follows Unicode's tables, and the argument `<text>` is not ASCII`` |
 
 const std = @import("std");
@@ -35,6 +37,7 @@ const cmd_args = @import("cmd_args.zig");
 const typing = @import("typing.zig");
 const builtin = @import("builtin.zig");
 const out_path = @import("out_path.zig");
+const macros = @import("macros.zig");
 const Value = eval.value.Value;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
@@ -168,11 +171,38 @@ const Builder = struct {
         if (label.Label.fromValue(v)) |l| return b.writeStr(l.text);
         if (label.CellPath.fromValue(v)) |c| return b.writePath(try out_path.join(ev.arena, b.r.cell(b.r.ctx, c.of.cell), c.of.path));
         if (cmd_args.runInfo(v)) |args| return b.add(args, depth + 1);
+        if (macros.Resolved.fromValue(v)) |r| return b.resolved(r, depth);
         const c = cmd_args.CmdArgs.fromValue(v).?;
         const scoped = if (c.options) |o| o.changesWriting() else false;
         if (scoped) try b.push(c.options.?.*);
         for (c.items.items) |x| try b.add(x, depth + 1);
         if (scoped) try b.pop();
+    }
+
+    /// A `ResolvedStringWithMacros`: one argument, its parts joined with nothing between them; a location's default outputs, and the
+    /// arguments of any other macro's value, joined by a space (macros.zig).
+    fn resolved(b: *Builder, r: *const macros.Resolved, depth: usize) Error!void {
+        try b.push(.{ .delimiter = "" });
+        for (r.parts) |p| switch (p) {
+            .literal => |s| try b.writeStr(s),
+            .macro => |m| {
+                if (m.macro.write_to_file) return b.ev.fail("Command line args in this position do not support write-to-file macros", &.{});
+                switch (m.value) {
+                    .location => |i| {
+                        try b.push(.{ .delimiter = " " });
+                        for (i.get("default_outputs").?.list.items.items) |x| try b.add(x, depth + 1);
+                        try b.pop();
+                    },
+                    .source => |x| try b.add(x, depth + 1),
+                    .arg => |x| {
+                        try b.push(.{ .delimiter = " " });
+                        try b.add(x, depth + 1);
+                        try b.pop();
+                    },
+                }
+            },
+        };
+        return b.pop();
     }
 
     fn push(b: *Builder, o: cmd_args.Options) Error!void {
