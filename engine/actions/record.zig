@@ -115,7 +115,7 @@ pub const WriteMacros = struct {
 
 pub const Copy = struct {
     mode: Mode,
-    /// Sets (true) or clears (false) the copy's executable bit; null keeps the source's. Always null for a symlink.
+    /// Sets (true) or clears (false) the copy's executable bit; null keeps the source's. `symlink_file` gives null.
     executable: ?bool = null,
 };
 

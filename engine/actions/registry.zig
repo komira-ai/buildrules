@@ -165,10 +165,10 @@ pub fn flag(v: ?Value) bool {
     return if (v) |x| x.bool else false;
 }
 
-/// Refuses a parameter the engine has no use for yet, given a value other than its default `none_or_false`.
+/// Refuses a parameter the engine has no use for yet, given a value other than its default (None or False; for `exec_group`, None).
 pub fn unsupported(ev: *Eval, method: []const u8, name: []const u8, v: ?Value) Error!void {
     const x = v orelse return;
-    if (x == .none or (x == .bool and !x.bool)) return;
+    if (x == .none or (x == .bool and !x.bool and !std.mem.eql(u8, name, "exec_group"))) return;
     return ev.fail("ctx.actions.{}: `{}` is not supported by the engine yet", &.{ .{ .s = method }, .{ .s = name } });
 }
 

@@ -27,7 +27,8 @@
 //!
 //! The content is written once its analysis is done (actions.zig), every output then bound; a refusal is Buck2's, under its context:
 //! ``Error converting to JSON for `write_json` `` then ``\n\nCaused by:\n    `` and the refusal. A value nested more than `max_nesting`
-//! deep (a list that holds itself) is refused (``write_json: the content is nested more than <n> deep``).
+//! deep (a list made to hold itself after `write_json` took it; the walk at the call refuses one that already does) is refused
+//! (``write_json: the content is nested more than <n> deep``).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

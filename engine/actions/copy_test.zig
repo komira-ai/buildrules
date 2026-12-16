@@ -62,6 +62,11 @@ test "copy: a path that is not a forward relative path, or a source not bound ye
         \\    o = ctx.actions.declare_output("o")
         \\    ctx.actions.copied_dir("c", {"/a": o})
     , srcs ++ "Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?\n  Artifact: (root//:t ({L}))/o");
+    // Each entry in turn: the first entry's path is refused before the second entry's source is looked at.
+    try kit.expectBodyRefused(
+        \\    o = ctx.actions.declare_output("o")
+        \\    ctx.actions.copied_dir("c", {"/x": test_artifact("a"), "ok": o})
+    , key ++ "expected a relative path but got an absolute path instead: `/x`");
 }
 
 test "copy: a source not bound yet is refused before the output is looked at" {

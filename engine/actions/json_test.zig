@@ -81,9 +81,9 @@ test "write_json: absolute = True writes each path below the project's root, in 
     );
 }
 
-test "write_json: a cmd_args as the list of its arguments, joined into one string when it has a delimiter, and as a key (fixture 8)" {
-    try expectJson("", "{cmd_args(\"k\", \"v\", delimiter = \"=\"): [cmd_args(\"a\", \"b c\"), cmd_args(\"a\", \"b\", delimiter = \",\"), cmd_args()]}",
-        \\{"k=v":[["a","b c"],"a,b",[]]}
+test "write_json: a cmd_args as the list of its arguments, joined into one string when it has a delimiter, in a dict (fixture 8)" {
+    try expectJson("", "{\"k\": [cmd_args(\"a\", \"b c\"), cmd_args(\"a\", \"b\", delimiter = \",\"), cmd_args(), cmd_args(\"k\", \"v\", delimiter = \"=\")]}",
+        \\{"k":[["a","b c"],"a,b",[],"k=v"]}
     );
 }
 
@@ -131,10 +131,15 @@ test "write_json: the content as it is when the analysis is done is written, and
     , "Error converting to JSON for `write_json`\n\nCaused by:\n    Expected `" ++ analysis.typing.json_text ++ "`, but got `ConfiguredTargetLabel (repr: root//:t ({L}))`");
 }
 
-test "write_json: a list that holds itself is refused, not followed for ever" {
+test "write_json: a list that holds itself is refused, not followed for ever, when given and when it is made so later" {
     try kit.expectBodyRefused(
         \\    c = []
         \\    c.append(c)
         \\    ctx.actions.write_json("j", c)
     , "cmd_args: arguments nested more than 1000 deep");
+    try kit.expectBodyRefused(
+        \\    c = []
+        \\    ctx.actions.write_json("j", c)
+        \\    c.append(c)
+    , "Error converting to JSON for `write_json`\n\nCaused by:\n    write_json: the content is nested more than 1000 deep");
 }

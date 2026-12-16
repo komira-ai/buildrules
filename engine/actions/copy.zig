@@ -13,9 +13,9 @@
 //! sources carry (artifacts an action reads with them).
 //!
 //! The checks, in Buck2's order: the parameters' types (``Type of parameter `src` doesn't match, expected `Artifact`, actual `...` ``;
-//! `srcs` is a `dict[str, Artifact]`); then the sources, each bound (artifact.zig, `input`); for a directory, each path a forward
-//! relative path (``Type of parameter `srcs` doesn't match`` over ``dict key must be a forward relative path`` over the reason); then
-//! the output (registry.zig, `output`). A source is read whole: a directory output as a source is read with its tree (record.zig).
+//! `srcs` is a `dict[str, Artifact]`); then the source, bound (artifact.zig, `input`), or for a directory each entry in turn: its
+//! source bound, then its path a forward relative path, either refusal under ``Type of parameter `srcs` doesn't match`` (the path's
+//! over ``dict key must be a forward relative path``, as Buck2's `unpack_args` does); then the output (registry.zig, `output`). A source is read whole: a directory output as a source is read with its tree (record.zig).
 //!
 //! `copied_dir` keeps the order of `srcs` (a later source is copied over an earlier one at one path). `symlinked_dir` sorts its paths,
 //! part by part, and refuses two of which one is at or below the other (``Paths to copied_dir/symlinked_dir/assembled_dir must be

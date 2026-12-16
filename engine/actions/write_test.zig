@@ -49,7 +49,7 @@ test "write: an output declared before, by its artifact or its output artifact, 
         \\    ctx.actions.write(o, "1")
         \\    ctx.actions.write(f.as_output(), "2", has_content_based_path = False)
         \\    out = [o, f]
-    , "[<build artifact o bound to root//:t ({L})>, <build artifact f bound to root//:t ({L})>]" ++
+    , "[<build artifact p/o bound to root//:t ({L})>, <build artifact f bound to root//:t ({L})>]" ++
         "\nwrite p/o [] -> [{t}/p/o file_or_directory]: \"1\"" ++
         "\nwrite f [] -> [{t}/f file_or_directory fixed]: \"2\"");
 }
@@ -119,9 +119,9 @@ test "write: with_inputs = True gives an artifact that carries what the content 
     try kit.expectBody(
         \\    a = test_artifact("a.c")
         \\    w = ctx.actions.write("w", "x")
-        \\    with = ctx.actions.write("with", cmd_args(a, hidden = [w, a]), with_inputs = True)
-        \\    without = ctx.actions.write("without", [a])
-        \\    out = [test_associated(with), test_associated(without), test_associated(with.project("p"))]
+        \\    yes = ctx.actions.write("with", cmd_args(a, hidden = [w, a]), with_inputs = True)
+        \\    no = ctx.actions.write("without", [a])
+        \\    out = [test_associated(yes), test_associated(no), test_associated(yes.project("p"))]
     , "[[<source artifact a.c>, <build artifact w bound to root//:t ({L})>], [], [<source artifact a.c>, <build artifact w bound to root//:t ({L})>]]" ++
         "\nwrite w [] -> [{t}/w file]: \"x\"\nwrite with [] -> [{t}/with file]: \"./a.c\"\nwrite without [] -> [{t}/without file]: \"./a.c\"");
 }
@@ -138,7 +138,7 @@ test "write: allow_args = True gives the artifact and the files its macros write
     // Without allow_args, the macro files are written but neither given nor named by the write.
     try kit.expectBody(
         \\    out = test_write_macros(ctx.actions, ctx.actions.declare_output("p", "w"), "x", 1)
-    , "<build artifact w bound to root//:t ({L})>" ++
+    , "<build artifact p/w bound to root//:t ({L})>" ++
         "\nwrite_macros_to_file w [] -> [{t}/__macros/f1f8c603cd033ed50f2fd117da93555a872a8e5a/0.macro file]: 1 macros" ++
         "\nwrite p/w [] -> [{t}/p/w file_or_directory]: \"x\"");
 }
@@ -154,6 +154,7 @@ test "write: each parameter's type is checked with Buck2's words, and a paramete
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", dep_files_fingerprint_using_canonical_paths = True)\n", "ctx.actions.write: `dep_files_fingerprint_using_canonical_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", use_dep_files_placeholder_for_content_based_paths = True)\n", "ctx.actions.write: `use_dep_files_placeholder_for_content_based_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = \"g\")\n", "ctx.actions.write: `exec_group` is not supported by the engine yet");
+    try kit.expectBodyRefused("    ctx.actions.write(\"w\", \"x\", exec_group = False)\n", "ctx.actions.write: `exec_group` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write_json(1, [])\n", "Type of parameter `output` doesn't match, expected `Artifact | OutputArtifact | str`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], pretty = 1)\n", "Type of parameter `pretty` doesn't match, expected `bool`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], has_content_based_path = \"x\")\n", "Type of parameter `has_content_based_path` doesn't match, expected `None | bool`, actual `string (repr: \"x\")`");
