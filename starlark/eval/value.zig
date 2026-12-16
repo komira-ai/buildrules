@@ -284,6 +284,8 @@ pub const HostKind = struct {
     attr_names: ?*const fn (ev: *Eval, ptr: *const anyopaque) Error![]const []const u8 = null,
     /// `v[index]`; null: the value is not indexed (`unhandled index operation`).
     index: ?*const fn (ev: *Eval, ptr: *const anyopaque, index: Value) Error!Value = null,
+    /// `len(v)`; null: the value has no length (`len: value of type T has no len`).
+    len: ?*const fn (ev: *Eval, ptr: *const anyopaque) Error!u64 = null,
     /// `x in v`; null: the value has no `in` (`unknown binary op`).
     contains: ?*const fn (ev: *Eval, ptr: *const anyopaque, x: Value) Error!bool = null,
     /// Whether the value equals `other`, a value that is not this one (a value is always equal to itself); null: it is equal only to

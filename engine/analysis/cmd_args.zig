@@ -7,7 +7,9 @@
 //! positional argument by the type of `args` (``Type of parameter `args` doesn't match, expected `tuple[..., ...]`, actual `tuple
 //! (repr: (1,))` ``), an element of a list with ``Expected `...`, but got `int (repr: 1)` ``. `format = "{}"` is no format; `quote`
 //! is `"shell"` or refused (``Unknown quoting style `x` ``); `parent` and the parent of `relative_to = (origin, n)` fit in 32 bits
-//! (``Integer value is too big to fit in u32: -1``). `replace_regex` other than empty is refused: the engine has no regular expressions yet.
+//! (``Integer value is too big to fit in u32: -1``). `replace_regex` is a `(pattern, replacement)` pair or a list of them, each
+//! pattern a string read by engine/regex when the `cmd_args` is made (``regex parse error in `<pattern>`: <why>``); Buck2's `regex()`
+//! values are not made by the engine.
 //!
 //! A `cmd_args` is written `cmd_args("a", "b", hidden=["h"], format="x{}y", quote="shell")`: its arguments, its hidden ones when it
 //! has some, then each option set, in Buck2's order. Its type is `cmd_args`. It is equal only to itself and is not hashable, as in
@@ -15,11 +17,24 @@
 //! parent = 0)`; and `copy()`, a new `cmd_args` with the same arguments and options. A frozen one refuses `add` and `relative_to`
 //! (``Error unpacking value for parameter `this` of type `cmd_args``, caused by ``Immutable``).
 //!
-//! Not here yet: the attributes `inputs` and `outputs`, which read the artifacts of the modules after this one.
+//! Its attributes `inputs` and `outputs` say what a command made of it reads and writes (`walk`): `inputs` a `CommandLineInputs`, every
+//! input once, the hidden ones too, with a length, equal to another of the same inputs in any order, written
+//! `command_line_inputs(<artifact>, ...)`; `outputs` the list of its output artifacts, each once. An artifact is an input once it is
+//! bound: an output read before an action binds it is refused with Buck2's words (artifact.zig, `input`). Under `ignore_artifacts`
+//! only an output whose path is made from its content stays an input, needed for its path only, and its outputs are none; a hidden one
+//! of those is refused (``Artifact(s) {"<repr>", ...} are content-based and `hidden` under `ignore_artifacts`: nothing renders them,
+//! so nothing would carry their content to the action``). Under `experimental_salt_hidden` the hidden values are inputs needed for
+//! their digest only. Lists and `cmd_args` nested past the evaluator's limit (`max_nesting`) are refused, not followed.
+//!
+//! Rendering a command line (its argument list, environment, inputs and outputs) is render.zig.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const eval = @import("starlark_eval");
+const regex = @import("regex");
+const artifact = @import("artifact.zig");
+const provider = @import("provider.zig");
 const typing = @import("typing.zig");
 const builtin = @import("builtin.zig");
 const collection = @import("collection.zig");
@@ -28,6 +43,8 @@ const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
 const Param = eval.args.Param;
+const Artifact = artifact.Artifact;
+const OutputArtifact = artifact.OutputArtifact;
 
 /// How a command line is written. Each is set by its parameter of `cmd_args`; null or zero: not set.
 pub const Options = struct {
@@ -43,6 +60,22 @@ pub const Options = struct {
     prepend: ?[]const u8 = null,
     /// `quote = "shell"`.
     quote: bool = false,
+    /// `replace_regex`, in order.
+    replacements: []const Replacement = &.{},
+
+    /// Whether writing the arguments inside these options differs from writing them alone (Buck2's `changes_builder`): every option but
+    /// `ignore_artifacts` and `experimental_salt_hidden`.
+    pub fn changesWriting(o: Options) bool {
+        return o.relative_to != null or o.absolute_prefix != null or o.absolute_suffix != null or o.parent != 0 or o.delimiter != null or
+            o.format != null or o.prepend != null or o.quote or o.replacements.len != 0;
+    }
+};
+
+/// A pair of `replace_regex`: the pattern as written, compiled, and the replacement.
+pub const Replacement = struct {
+    pattern: []const u8,
+    regex: regex.Regex,
+    replacement: []const u8,
 };
 
 /// A command line: its arguments and hidden arguments, each a command-line argument, and its options (null: none set).
@@ -168,12 +201,11 @@ fn construct(ev: *Eval, _: ?Value, args: Args) Error!Value {
             o.relative_to_parent = try toU32(ev, r.tuple[1]);
         } else o.relative_to = r;
     }
+    if (out[11]) |r| o.replacements = try replacements(ev, r);
     if (anySet(o)) {
-        c.options = try ev.arena.create(Options);
-        c.options.?.* = o;
-    }
-    if (out[11]) |r| {
-        if (r != .list or r.list.items.items.len != 0) return ev.fail("cmd_args: `replace_regex` is not supported yet: the engine has no regular expressions", &.{});
+        const kept = try ev.arena.create(Options);
+        kept.* = o;
+        c.options = kept;
     }
     for (args.positional) |v| try add(ev, &c.items, v, 0);
     if (out[0]) |h| try add(ev, &c.hidden, h, 0);
@@ -183,7 +215,23 @@ fn construct(ev: *Eval, _: ?Value, args: Args) Error!Value {
 /// Whether an option of `o` is set: Buck2 makes the options only then.
 fn anySet(o: Options) bool {
     return o.relative_to != null or o.absolute_prefix != null or o.absolute_suffix != null or o.parent != 0 or o.ignore_artifacts or
-        o.salt_hidden or o.delimiter != null or o.format != null or o.prepend != null or o.quote;
+        o.salt_hidden or o.delimiter != null or o.format != null or o.prepend != null or o.quote or o.replacements.len != 0;
+}
+
+/// `replace_regex`, a pair or a list of pairs (its type checked), each pattern compiled.
+fn replacements(ev: *Eval, v: Value) Error![]const Replacement {
+    const pairs: []const Value = if (v == .tuple) &.{v} else v.list.items.items;
+    const out = try ev.arena.alloc(Replacement, pairs.len);
+    for (pairs, out) |p, *r| {
+        const pattern = p.tuple[0].string;
+        var why: []const u8 = "";
+        const re = regex.compile(ev.arena, pattern, &why) catch |e| switch (e) {
+            error.OutOfMemory => return ev.oom(),
+            error.InvalidRegex => return ev.fail("regex parse error in `{}`: {}", &.{ .{ .s = pattern }, .{ .s = why } }),
+        };
+        r.* = .{ .pattern = pattern, .regex = re, .replacement = p.tuple[1].string };
+    }
+    return out;
 }
 
 fn str(v: ?Value) ?[]const u8 {
@@ -238,6 +286,19 @@ fn writeCmdArgs(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!vo
         try sep.string("format", o.format);
         try sep.string("prepend", o.prepend);
         if (o.quote) try sep.word("quote=\"shell\"");
+        if (o.replacements.len != 0) {
+            try sep.next();
+            try w.writeAll("replacements=[");
+            for (o.replacements, 0..) |r, i| {
+                if (i != 0) try w.writeAll(", ");
+                try w.writeAll("(");
+                try eval.value.writeQuoted(w, r.pattern);
+                try w.writeAll(", ");
+                try eval.value.writeQuoted(w, r.replacement);
+                try w.writeAll(")");
+            }
+            try w.writeAll("]");
+        }
     }
     try w.writeAll(")");
 }
@@ -287,11 +348,13 @@ fn cmdArgsAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value 
     inline for (.{ &b_add, &b_copy, &b_relative_to }) |m| {
         if (std.mem.eql(u8, name, m.name)) return try collection.bound(ev, c, m);
     }
+    if (std.mem.eql(u8, name, "inputs")) return try inputsOf(ev, of(ptr));
+    if (std.mem.eql(u8, name, "outputs")) return try outputsOf(ev, of(ptr));
     return null;
 }
 
 fn cmdArgsAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
-    return &.{ "add", "copy", "relative_to" };
+    return &.{ "add", "copy", "inputs", "outputs", "relative_to" };
 }
 
 /// The receiver of a method that changes it, or the refusal of a frozen one.
@@ -371,12 +434,247 @@ fn optionsJson(ev: *Eval, o: *const Options) Error!Value {
             opt(o.format),
             opt(o.prepend),
             if (o.quote) .{ .string = "Shell" } else .none,
-            .{ .tuple = &.{} },
+            try replacementsJson(ev, o.replacements),
         }),
     };
     return .{ .structure = s };
 }
 
+/// The pairs of `replace_regex`, each `(pattern, replacement)`.
+fn replacementsJson(ev: *Eval, rs: []const Replacement) Error!Value {
+    const l = try eval.ops.newList(ev, rs.len);
+    for (rs) |r| l.items.appendAssumeCapacity(.{ .tuple = try ev.arena.dupe(Value, &.{ .{ .string = r.pattern }, .{ .string = r.replacement } }) });
+    return .{ .list = l };
+}
+
 fn opt(v: ?[]const u8) Value {
     return if (v) |s| .{ .string = s } else .none;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// What a command reads and writes.
+
+/// What a command needs of an input (Buck2's `Requires`), the strongest first.
+pub const Requires = enum {
+    /// Its contents: built and present where the command runs.
+    contents,
+    /// Its digest only: built, never present (a hidden value under `experimental_salt_hidden`).
+    digest,
+    /// Its path only: built, since its path is made from its content, never present (under `ignore_artifacts`).
+    path,
+};
+
+/// One input as a walk meets it: the artifact, what the command needs of it, and whether it was met in a `hidden` list.
+pub const Met = struct {
+    artifact: *const Artifact,
+    requires: Requires,
+    hidden: bool,
+};
+
+/// What a walk collects (`walk`): the inputs and the output artifacts in the order it met them, each once (one artifact met twice is
+/// one input: the stronger need, and hidden only when both were).
+pub const Collected = struct {
+    inputs: std.ArrayList(Met) = .empty,
+    outputs: std.ArrayList(*const OutputArtifact) = .empty,
+
+    fn input(c: *Collected, a: Allocator, m: Met) Allocator.Error!void {
+        for (c.inputs.items) |*x| {
+            if (!std.mem.eql(u8, x.artifact.key, m.artifact.key)) continue;
+            if (@intFromEnum(m.requires) < @intFromEnum(x.requires)) x.requires = m.requires;
+            x.hidden = x.hidden and m.hidden;
+            return;
+        }
+        try c.inputs.append(a, m);
+    }
+
+    fn output(c: *Collected, a: Allocator, o: *const OutputArtifact) Allocator.Error!void {
+        for (c.outputs.items) |x| {
+            if (std.mem.eql(u8, x.key, o.key)) return;
+        }
+        try c.outputs.append(a, o);
+    }
+};
+
+/// A scope the walk is in, innermost first: a `hidden` list (whose inputs are needed for their digest only when it is salted), or the
+/// arguments of an `ignore_artifacts` scope, which keeps only the inputs whose path is made from their content (Buck2's
+/// `MapProperties` and `PathOnlyVisitor`).
+const Scope = struct {
+    kind: union(enum) { hidden: bool, path_only: *std.ArrayList([]const u8) },
+    up: ?*const Scope,
+};
+
+/// Collects into `into` what the argument `v` (any value `isArg` takes) reads and writes. An output read before an action binds it is
+/// refused (artifact.zig, `input`); so is a value nested more than `max_nesting` deep.
+pub fn walk(ev: *Eval, v: Value, into: *Collected) Error!void {
+    return visit(ev, v, null, into, 0);
+}
+
+fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usize) Error!void {
+    if (depth == eval.value.max_nesting) return ev.fail("cmd_args: arguments nested more than {} deep", &.{.{ .u = eval.value.max_nesting }});
+    if (Artifact.fromValue(v)) |x| return visitInput(ev, x, scope, into);
+    if (OutputArtifact.fromValue(v)) |o| {
+        var s = scope;
+        while (s) |x| : (s = x.up) if (x.kind == .path_only) return;
+        return into.output(ev.arena, o);
+    }
+    if (runInfo(v)) |r| return visit(ev, r, scope, into, depth + 1);
+    if (v != .host) return;
+    const c = CmdArgs.fromValue(v) orelse return;
+    const o: Options = if (c.options) |x| x.* else .{};
+    if (!o.ignore_artifacts) {
+        for (c.items.items) |x| try visit(ev, x, scope, into, depth + 1);
+        const hidden: Scope = .{ .kind = .{ .hidden = o.salt_hidden }, .up = scope };
+        for (c.hidden.items) |x| try visit(ev, x, &hidden, into, depth + 1);
+        return;
+    }
+    var rejected: std.ArrayList([]const u8) = .empty;
+    const path_only: Scope = .{ .kind = .{ .path_only = &rejected }, .up = scope };
+    for (c.items.items) |x| try visit(ev, x, &path_only, into, depth + 1);
+    if (!o.salt_hidden) {
+        const hidden: Scope = .{ .kind = .{ .hidden = false }, .up = &path_only };
+        for (c.hidden.items) |x| try visit(ev, x, &hidden, into, depth + 1);
+    }
+    if (rejected.items.len != 0) {
+        return ev.fail("Artifact(s) {} are content-based and `hidden` under `ignore_artifacts`: nothing renders them, so nothing would carry their content to the action", &.{.{ .s = try setText(ev.arena, rejected.items) }});
+    }
+    if (o.salt_hidden) {
+        const hidden: Scope = .{ .kind = .{ .hidden = true }, .up = scope };
+        for (c.hidden.items) |x| try visit(ev, x, &hidden, into, depth + 1);
+    }
+}
+
+/// The input `x` met in `scope`: what each scope from the innermost out makes of it, then, unless a scope dropped it, the check that it
+/// is bound and its record.
+fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collected) Error!void {
+    var m: Met = .{ .artifact = x, .requires = .contents, .hidden = false };
+    var s = scope;
+    while (s) |sc| : (s = sc.up) switch (sc.kind) {
+        .hidden => |salted| {
+            m.hidden = true;
+            if (salted) m.requires = .digest;
+        },
+        .path_only => |rejected| {
+            // Only an output whose path is made from its content is needed for its path.
+            const o = x.output() orelse return;
+            if (!o.content_based) return;
+            if (m.hidden) {
+                const text = try eval.value.toRepr(ev, x.toValue());
+                for (rejected.items) |r| {
+                    if (std.mem.eql(u8, r, text)) return;
+                }
+                return rejected.append(ev.arena, text);
+            }
+            m.requires = .path;
+        },
+    };
+    _ = try artifact.input(ev, x.toValue());
+    // A path the command only needs from a hidden list is needed by nothing (Buck2's `SimpleCommandLineArtifactVisitor`).
+    if (m.requires == .path and m.hidden) return;
+    try into.input(ev.arena, m);
+}
+
+/// The strings `xs` (at least one) as Rust's `Debug` writes a set of them: `{"a", "b"}`, a `"` or `\\` in one escaped with a `\\`.
+fn setText(a: Allocator, xs: []const []const u8) Allocator.Error![]const u8 {
+    var n: usize = 2 + 2 * (xs.len - 1);
+    for (xs) |x| n += x.len + 2 + escapes(x);
+    const out = try a.alloc(u8, n);
+    var k: usize = 0;
+    for (xs, 0..) |x, i| {
+        const lead = if (i == 0) "{\"" else ", \"";
+        @memcpy(out[k..][0..lead.len], lead);
+        k += lead.len;
+        for (x) |ch| {
+            const escaped = escapes(&.{ch});
+            out[k] = '\\';
+            k += escaped;
+            out[k] = ch;
+            k += 1;
+        }
+        out[k] = '"';
+        k += 1;
+    }
+    out[k] = '}';
+    return out;
+}
+
+/// How many bytes of `x` Rust's `Debug` escapes with a `\\`.
+fn escapes(x: []const u8) usize {
+    var n: usize = 0;
+    for (x) |ch| n += @intFromBool(ch == '"') + @intFromBool(ch == '\\');
+    return n;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// inputs and outputs.
+
+/// What `inputs` gives: the inputs of a `cmd_args`, the hidden ones too.
+pub const Inputs = struct {
+    artifacts: []const *const Artifact,
+
+    pub fn fromValue(v: Value) ?*const Inputs {
+        if (v != .host or v.host.kind != &inputs_kind) return null;
+        return @ptrCast(@alignCast(v.host.ptr));
+    }
+};
+
+pub const inputs_kind: eval.value.HostKind = .{ .name = "CommandLineInputs", .repr = writeInputs, .len = inputsLen, .equals = inputsEquals };
+
+fn inputsOf(ev: *Eval, x: *const CmdArgs) Error!Value {
+    var c: Collected = .{};
+    try walk(ev, x.toValue(), &c);
+    return inputsValue(ev, c.inputs.items);
+}
+
+/// A `CommandLineInputs` of the inputs `met`.
+pub fn inputsValue(ev: *Eval, met: []const Met) Error!Value {
+    const xs = try ev.arena.alloc(*const Artifact, met.len);
+    for (met, xs) |m, *x| x.* = m.artifact;
+    const i = try ev.arena.create(Inputs);
+    i.* = .{ .artifacts = xs };
+    return .{ .host = .{ .kind = &inputs_kind, .ptr = i } };
+}
+
+fn inputsOfPtr(ptr: *const anyopaque) *const Inputs {
+    return @ptrCast(@alignCast(ptr));
+}
+
+/// `command_line_inputs(<artifact>, ...)`, in the order they were met.
+fn writeInputs(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
+    try w.writeAll("command_line_inputs(");
+    for (inputsOfPtr(ptr).artifacts, 0..) |x, i| {
+        if (i != 0) try w.writeAll(", ");
+        try eval.value.writeRepr(w, x.toValue(), depth + 1);
+    }
+    try w.writeAll(")");
+}
+
+fn inputsLen(_: *Eval, ptr: *const anyopaque) Error!u64 {
+    return inputsOfPtr(ptr).artifacts.len;
+}
+
+/// Equal to another `CommandLineInputs` of the same artifacts, in any order (each holds an artifact once).
+fn inputsEquals(_: *Eval, ptr: *const anyopaque, other: Value) Error!bool {
+    const x = inputsOfPtr(ptr).artifacts;
+    const y = (Inputs.fromValue(other) orelse return false).artifacts;
+    if (x.len != y.len) return false;
+    for (x) |a| {
+        for (y) |b| {
+            if (std.mem.eql(u8, a.key, b.key)) break;
+        } else return false;
+    }
+    return true;
+}
+
+fn outputsOf(ev: *Eval, x: *const CmdArgs) Error!Value {
+    var c: Collected = .{};
+    try walk(ev, x.toValue(), &c);
+    const l = try eval.ops.newList(ev, c.outputs.items.len);
+    for (c.outputs.items) |o| l.items.appendAssumeCapacity(o.toValue());
+    return .{ .list = l };
+}
+
+/// The `args` of a `RunInfo` instance `v` (a `cmd_args`), or null when `v` is none.
+pub fn runInfo(v: Value) ?Value {
+    if (!typing.isHost(v, "RunInfo")) return null;
+    return provider.Instance.fromValue(v).?.values[0];
 }

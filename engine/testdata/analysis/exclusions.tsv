@@ -1,0 +1,15 @@
+# The tests of Buck2's tests/core/analysis (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row each,
+# written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_analysis_action_ids_unique::test_analysis_action_ids_unique_identifier_within_category	test_analysis_action_ids_unique.rs:14	later:query	it runs `audit providers` and reads the analysis error from stderr: the engine has no `audit` over a tree
+test_analysis_action_ids_unique::test_analysis_action_ids_unique_singleton_category	test_analysis_action_ids_unique.rs:22	later:query	it runs `audit providers` and reads the analysis error from stderr: the engine has no `audit` over a tree
+test_analysis_queries::test_analysis_query_invalidation_deps	test_analysis_queries.rs:32	later:build	it builds :root twice with `-c`, which runs the rule's actions and prints the output with `--out=-`: the engine has no `build` over a tree
+test_analysis_queries::test_analysis_query_invalidation_classpath	test_analysis_queries.rs:38	later:build	it builds :root twice with `-c`, which runs the rule's actions and prints the output with `--out=-`: the engine has no `build` over a tree
+test_analysis_queries::test_analysis_query_deps	test_analysis_queries.rs:43	later:build	it builds :deps and prints its output with `--out=-`: the engine has no `build` over a tree
+test_analysis_queries::test_duplicate_analysis_query_expansions	test_analysis_queries.rs:54	later:build	it builds :duplicate_queries and prints its output with `--out=-`: the engine has no `build` over a tree
+test_analysis_queries::test_analysis_query_deps_with_depth	test_analysis_queries.rs:68	later:build	it builds :deps1 and prints its output with `--out=-`: the engine has no `build` over a tree
+test_analysis_queries::test_analysis_query_target_deps	test_analysis_queries.rs:79	later:build	it builds :target_deps and prints its output with `--out=-`: the engine has no `build` over a tree
+test_cmd_args::test_output_artifact_in_relative_to	test_cmd_args.rs:14	later:build	it builds the target, which runs a `ctx.actions.run` action (a Python command) whose command line holds a `cmd_args` with `relative_to` an output artifact: the engine has no `build` over a tree
+test_resolved_string_with_macros::test_startswith	test_resolved_string_with_macros.rs:14	later:build	it builds //:test_startswith, which runs the rule's actions: the engine has no `build` over a tree
+test_resolved_string_with_macros::test_equality	test_resolved_string_with_macros.rs:20	later:build	it builds //:test_equality, which runs the rule's actions: the engine has no `build` over a tree
+test_template_placeholder::test_template_placeholder	test_template_placeholder.rs:14	later:build	it builds `root//...`, which runs the actions of every target: the engine has no `build` over a tree

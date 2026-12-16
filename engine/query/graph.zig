@@ -145,7 +145,7 @@ pub const Class = enum {
     unsupported,
     /// A target pattern or a file literal that does not parse.
     literal,
-    /// A regular expression that does not parse, uses a form regex.zig does not match, or meets text it cannot match the way Rust does.
+    /// A regular expression that does not parse, uses a form engine/regex does not match, or meets text it cannot match the way Rust does.
     regex,
     /// The graph refused: what an implementation of `GraphView` fails on.
     graph,
