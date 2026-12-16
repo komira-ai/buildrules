@@ -42,7 +42,8 @@ pub fn of(a: Allocator, roots: []const *const Set) Allocator.Error![]const Entry
         if (index.contains(m.set)) continue;
         const refs = try refsOf(a, m.set);
         if (!m.ready) {
-            try stack.append(a, .{ .set = m.set, .ready = true });
+            // In the place `m` was popped from.
+            stack.appendAssumeCapacity(.{ .set = m.set, .ready = true });
             var i = refs.len;
             while (i > 0) {
                 i -= 1;

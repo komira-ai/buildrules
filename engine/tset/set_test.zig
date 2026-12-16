@@ -216,3 +216,22 @@ test "set: ctx.actions keeps every attribute of the analysis's and adds tset" {
         \\[["declare_output", "tset"], "<ctx.actions>", True, False]
     );
 }
+
+test "set: a provider holding sets with reductions keeps them frozen; any child or value that cannot be stored makes the set unstorable" {
+    try kit.expectOut("FooSet = transitive_set(reductions = {\"n\": lambda c, v: len(c), \"v\": lambda c, v: v})\n",
+        \\    a = ctx.actions.tset(FooSet, value = 1)
+        \\    b = ctx.actions.tset(FooSet, value = 2, children = [a])
+        \\
+    , "[b, b.reduce(\"n\")]", "[FooSet(value=2, 1 children), 1]");
+    const reduced = kit.pkgFiles("FooSet = transitive_set(reductions = {\"n\": lambda c, v: len(c), \"r\": lambda c, v: [v, c]})\n",
+        \\    x = ctx.actions.tset(FooSet, value = ctx.actions)
+        \\    y = ctx.actions.tset(FooSet, value = ctx.actions)
+        \\    z = ctx.actions.tset(FooSet, value = ctx.actions, children = [x, y])
+        \\
+    , "z");
+    try kit.expectOutcome(&reduced, "//pkg:t", "storable false: Providers([" ++ kit.default_info ++ ", OutInfo(out=FooSet(value=<ctx.actions>, 2 children))])");
+}
+
+test "set: reduce without a reduction is refused" {
+    try kit.expectFails("FooSet = transitive_set(reductions = {\"a\": lambda c, v: 1})\n", "    ctx.actions.tset(FooSet).reduce()\n", "reduce: missing argument for reduction");
+}

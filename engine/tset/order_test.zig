@@ -89,3 +89,14 @@ test "order: a long chain is traversed and frozen without recursion, each order 
         \\[2000, 2000, 2000, 2000, 2000, 0, FooSet(value=1999, 1 children)]
     );
 }
+
+test "order: a node with many children, some shared, in every order" {
+    try kit.expectOut(defs,
+        \\    shared = ctx.actions.tset(FooSet, value = "s")
+        \\    kids = [ctx.actions.tset(FooSet, value = i, children = [shared]) for i in range(20)]
+        \\    root = ctx.actions.tset(FooSet, value = "r", children = kids + [shared])
+        \\
+    , "[list(root.traverse(ordering = o)) for o in [\"preorder\", \"postorder\", \"topological\", \"bfs\", \"dfs\"]]",
+        \\[["r", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, "s"], ["s", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, "r"], ["r", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, "s"], ["r", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, "s"], ["r", 0, "s", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]
+    );
+}

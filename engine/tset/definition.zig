@@ -186,8 +186,11 @@ fn call(ev: *Eval, _: ?Value, args: Args) Error!Value {
     }, &out);
     const params = [3][]const u8{ "args_projections", "json_projections", "reductions" };
     const types = [3][]const u8{ projection_type, projection_type, reduction_type };
-    for (out, params, types) |o, p, t| {
-        if (o) |v| if (!isFunctions(v)) return rule.spec.paramType(ev, p, t, v);
+    for (&out, params, types) |*o, p, t| {
+        const v = o.* orelse continue;
+        if (!isFunctions(v)) return rule.spec.paramType(ev, p, t, v);
+        // None is no entries, as an absent parameter.
+        if (v == .none) o.* = null;
     }
     if (!std.mem.endsWith(u8, ev.module.at.path, ".bzl")) return ev.fail("`transitive_set()` can only be used in `bzl` files", &.{});
     var projections: std.ArrayList(Projection) = .empty;

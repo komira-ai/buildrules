@@ -184,3 +184,28 @@ test "projection: an unknown ordering is refused, by name and by type" {
     try kit.expectFails(defs, "    ctx.actions.tset(FooSet).traverse(\"preorder\")\n", "traverse: got 1 arguments, want at most 0");
     try kit.expectFails(defs, "    ctx.actions.tset(FooSet).project_as_args(\"a\").traverse(1)\n", "traverse: got 1 arguments, want at most 0");
 }
+
+test "projection: a set, its projections and its traversals are written whole or refused by a writer too short for them" {
+    try kit.expectOut("FooSet = transitive_set(args_projections = {\"a\": str}, json_projections = {\"j\": str})\n",
+        \\    s = ctx.actions.tset(FooSet, value = 1, children = [ctx.actions.tset(FooSet)])
+        \\
+    , "[check_written(x) for x in [s, s.project_as_args(\"a\"), s.project_as_json(\"j\"), s.traverse(), s.project_as_json(\"j\").traverse(), FooSet, transitive_set()]]",
+        \\["FooSet(value=1, 1 children)", "TransitiveSetProjection(a, TransitiveSet=FooSet(value=1, 1 children))", "TransitiveSetProjection(j, TransitiveSet=FooSet(value=1, 1 children))", "Traversal(FooSet(value=1, 1 children))", "Traversal(FooSet(value=1, 1 children)[\"1\"])", "FooSet", "unnamed transitive set"]
+    );
+}
+
+test "projection: project_as_args and project_as_json without a projection are refused" {
+    const defs = "FooSet = transitive_set(args_projections = {\"a\": str})\n";
+    try kit.expectFails(defs, "    ctx.actions.tset(FooSet).project_as_args()\n", "project_as_args: missing argument for projection");
+    try kit.expectFails(defs, "    ctx.actions.tset(FooSet).project_as_json()\n", "project_as_json: missing argument for projection");
+}
+
+test "projection: a json projection's value is checked inside records and structs, and command-line arguments are taken" {
+    const defs = "R = record(a = typing.Any)\nFooSet = transitive_set(json_projections = {\"p\": lambda v: v})\n";
+    const expected = "Expected a value `write_json` writes, but got `function (repr: <built-in function len>)`";
+    try kit.expectFails(defs, "    ctx.actions.tset(FooSet, value = R(a = len))\n", expected);
+    try kit.expectFails(defs, "    ctx.actions.tset(FooSet, value = struct(a = [len]))\n", expected);
+    try kit.expectOut(defs, "", "ctx.actions.tset(FooSet, value = [test_artifact(\"a.c\"), cmd_args(\"x\")]).value",
+        \\[<source artifact a.c>, cmd_args("x")]
+    );
+}

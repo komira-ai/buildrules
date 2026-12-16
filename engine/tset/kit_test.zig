@@ -147,10 +147,12 @@ pub const Fixture = struct {
 ///   the target `t` at `out/t/<its declared path>`;
 /// - `store_dag(sets)`, the graph a store keeps of the sets of the list `sets` (dag.zig): a list of `(value, [index of each child])`,
 ///   one per node, each after the nodes it refers to;
-/// - `store_digests(sets)`, the digest of each node of that graph, in hex.
+/// - `store_digests(sets)`, the digest of each node of that graph, in hex;
+/// - `check_written(x)`, the repr of `x` once each writer shorter than it has refused it.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try tset.natives(a);
     const added = [_]eval.value.Named{
+        .{ .name = "check_written", .value = .{ .builtin = &b_check_written } },
         .{ .name = "get_args", .value = .{ .builtin = &b_get_args } },
         .{ .name = "store_dag", .value = .{ .builtin = &b_store_dag } },
         .{ .name = "store_digests", .value = .{ .builtin = &b_store_digests } },
@@ -168,7 +170,20 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     return n;
 }
 
+const b_check_written: eval.value.Builtin = .{ .name = "check_written", .call = checkWritten };
 const b_test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = testArtifact };
+
+fn checkWritten(ev: *Eval, _: ?Value, args: eval.value.Args) Error!Value {
+    try args.count(ev, "check_written", 1, 1);
+    const v = args.positional[0];
+    const text = try eval.value.toRepr(ev, v);
+    const buf = try ev.arena.alloc(u8, text.len);
+    for (0..text.len) |k| {
+        var w: std.Io.Writer = .fixed(buf[0..k]);
+        if (eval.value.writeRepr(&w, v, 0)) |_| return ev.fail("check_written: written in {} bytes", &.{.{ .u = k }}) else |_| {}
+    }
+    return .{ .string = text };
+}
 const b_get_args: eval.value.Builtin = .{ .name = "get_args", .call = getArgs };
 const b_store_dag: eval.value.Builtin = .{ .name = "store_dag", .call = storeDag };
 const b_store_digests: eval.value.Builtin = .{ .name = "store_digests", .call = storeDigests };

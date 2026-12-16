@@ -76,7 +76,8 @@ fn postorder(a: Allocator, root: *const Set, out: *std.ArrayList(*const Set)) Al
             continue;
         }
         if ((try seen.getOrPut(a, m.set)).found_existing) continue;
-        try stack.append(a, .{ .set = m.set, .ready = true });
+        // In the place `m` was popped from.
+        stack.appendAssumeCapacity(.{ .set = m.set, .ready = true });
         try pushPending(a, &stack, m.set);
     }
 }
@@ -105,14 +106,15 @@ fn topological(a: Allocator, root: *const Set, out: *std.ArrayList(*const Set)) 
             try stack.append(a, c);
         }
     }
-    try stack.append(a, root);
-    while (stack.pop()) |next| {
+    var ready: std.ArrayList(*const Set) = .empty;
+    try ready.append(a, root);
+    while (ready.pop()) |next| {
         try out.append(a, next);
         var i = next.children.len;
         while (i > 0) {
             i -= 1;
             const count = counts.getPtr(next.children[i]).?;
-            if (count.* == 1) try stack.append(a, next.children[i]);
+            if (count.* == 1) try ready.append(a, next.children[i]);
             count.* -= 1;
         }
     }

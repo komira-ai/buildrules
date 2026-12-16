@@ -113,3 +113,23 @@ test "definition: transitive_set() outside a .bzl file is refused" {
     };
     try kit.expectOutcome(&fs, "//pkg:t", "error: Error evaluating build file: `root//pkg/RULES`\nerror: `transitive_set()` can only be used in `bzl` files\n --> root//pkg/RULES:1:5\n  |\n1 | X = transitive_set()\n  |     ^^^^^^^^^^^^^^^^");
 }
+
+test "definition: made inside an implementation, with projections and reductions; None for a parameter is none given" {
+    try kit.expectOut("load(\"//pkg:sets.bzl\", \"FooSet\")\n",
+        \\    d = transitive_set(args_projections = {"a": str, "b": str}, json_projections = None, reductions = {"r": lambda c, v: 1, "s": lambda c, v: 2})
+        \\
+    , "[repr(d), d.type, d == d, transitive_set() == d, d == FooSet, hasattr(d, \"nope\")]",
+        \\["unnamed transitive set", "TransitiveSetDefinition", True, False, False, False]
+    );
+}
+
+test "definition: one name in two files is two definitions; an unnamed definition is no type" {
+    try kit.expectOut(
+        \\load("//pkg:sets.bzl", Other = "FooSet")
+        \\FooSet = transitive_set()
+        \\
+    , "", "[Other == FooSet, FooSet == Other, str(Other) == str(FooSet)]",
+        \\[False, False, True]
+    );
+    try kit.expectFails("", "    isinstance(1, transitive_set())\n", "Type `unnamed transitive set` is not a valid type annotation");
+}

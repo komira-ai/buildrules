@@ -235,13 +235,10 @@ fn project(ev: *Eval, self: Value, args: Args, k: definition.Kind) Error!Value {
     const name = try str(ev, "projection", out[0].?);
     const d = s.definition;
     const index = d.projection(name) orelse {
-        var valid: std.ArrayList(u8) = .empty;
-        for (d.projections) |p| {
-            if (p.kind != k) continue;
-            if (valid.items.len != 0) try valid.appendSlice(ev.arena, ", ");
-            try valid.appendSlice(ev.arena, p.name);
-        }
-        return ev.fail("The requested projection `{}` does not exist. Valid projections: {}", &.{ .{ .s = name }, .{ .s = valid.items } });
+        var valid: std.ArrayList([]const u8) = .empty;
+        for (d.projections) |p| if (p.kind == k) try valid.append(ev.arena, p.name);
+        const text = try std.mem.join(ev.arena, ", ", valid.items);
+        return ev.fail("The requested projection `{}` does not exist. Valid projections: {}", &.{ .{ .s = name }, .{ .s = text } });
     };
     const p = d.projections[index];
     if (p.kind != k) {
@@ -258,12 +255,10 @@ fn reduce(ev: *Eval, self: ?Value, args: Args) Error!Value {
     for (s.definition.reductions, s.reductions) |r, v| {
         if (std.mem.eql(u8, r.name, name)) return v;
     }
-    var valid: std.ArrayList(u8) = .empty;
-    for (s.definition.reductions, 0..) |r, i| {
-        if (i != 0) try valid.appendSlice(ev.arena, ", ");
-        try valid.appendSlice(ev.arena, r.name);
-    }
-    return ev.fail("The requested reduction `{}` does not exist. Valid reduction: {}", &.{ .{ .s = name }, .{ .s = valid.items } });
+    const names = try ev.arena.alloc([]const u8, s.definition.reductions.len);
+    for (s.definition.reductions, names) |r, *n| n.* = r.name;
+    const text = try std.mem.join(ev.arena, ", ", names);
+    return ev.fail("The requested reduction `{}` does not exist. Valid reduction: {}", &.{ .{ .s = name }, .{ .s = text } });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

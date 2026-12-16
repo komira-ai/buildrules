@@ -70,3 +70,18 @@ test "dag: values of every shape digest, and the digests of one analysis are the
     try std.testing.expectEqualStrings(first, try kit.outcome(a, &fs, "//pkg:t"));
     try kit.expectOutcome(&fs, "//pkg:t", first);
 }
+
+test "dag: many sets held in a node's value, its projections and its reductions are each an entry once" {
+    try kit.expectOut(
+        \\BarSet = transitive_set(args_projections = {"b": lambda v: "x"})
+        \\FooSet = transitive_set(args_projections = {"a": lambda v: [x.project_as_args("b") for x in v]}, reductions = {"r": lambda c, v: v + v})
+        \\
+    ,
+        \\    xs = [ctx.actions.tset(BarSet, value = i) for i in range(20)]
+        \\    top = ctx.actions.tset(FooSet, value = xs)
+        \\    lone = ctx.actions.tset(FooSet, value = [xs[0]])
+        \\
+    , "[len(store_dag([top])), store_dag([top])[20][0] == xs, len(store_dag([lone, top]))]",
+        \\[21, True, 22]
+    );
+}
