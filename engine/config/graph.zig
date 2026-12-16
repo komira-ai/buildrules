@@ -14,6 +14,7 @@ const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const rule = @import("rule");
+const data = @import("data.zig");
 const rules = @import("rules.zig");
 const transition = @import("transition.zig");
 
@@ -50,6 +51,12 @@ pub const Graph = struct {
     label_values: std.StringHashMapUnmanaged(@import("starlark_eval").value.Value) = .empty,
     /// How many times a transition's `impl` was called.
     impl_calls: usize = 0,
+    /// The package files of the root cell's root directory, evaluated once for the configuration constructor (modifier.zig).
+    root_files: ?*rule.Package = null,
+    /// The configuration the constructor gave, by what it was given (modifier.zig).
+    constructed: std.StringHashMapUnmanaged(*const data.Configuration) = .empty,
+    /// The soft errors so far, in their order: each a message of the category `cfg_modifier_unresolvable` (modifier.zig).
+    soft_errors: std.ArrayList([]const u8) = .empty,
 
     pub const Known = struct { label: labels.Label, info: rules.Info };
 
@@ -59,6 +66,7 @@ pub const Graph = struct {
 
     pub fn deinit(g: *Graph) void {
         for (g.packages.items) |p| p.deinit();
+        if (g.root_files) |p| p.deinit();
     }
 
     /// Fails with `message`: `fmt` with each `{s}` in it replaced by the next of `args` (one per `{s}`), made in the graph's arena.

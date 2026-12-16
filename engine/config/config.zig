@@ -14,6 +14,8 @@
 //! - resolve.zig: a target configured: each `select()` resolved, each sum concatenated;
 //! - transition.zig: a transition object applied to a configuration: its `impl` called with the platform, the providers of its `refs`
 //!   and the target's attributes, what it returns read as one configuration or, split, several, each computed once per graph;
+//! - modifier.zig: configuration modifiers: the configuration constructor of the root package file called for a target a command asks
+//!   for and for an exec dep, the modifiers of its package and its own read by Buck2's grammar, and the prelude's modifier natives;
 //! - configured.zig: a target configured with its dependencies: its compatibility, its execution platform, each `exec_dep` and
 //!   `toolchain_dep` configured for it, its rule's incoming transition and each `transition_dep` and `split_transition_dep`;
 //! - cquery.zig: `cquery` over a tree, configured targets printed as `buck2 cquery` prints them.
@@ -25,6 +27,7 @@ pub const rules = @import("rules.zig");
 pub const platform = @import("platform.zig");
 pub const resolve = @import("resolve.zig");
 pub const transition = @import("transition.zig");
+pub const modifier = @import("modifier.zig");
 pub const configured = @import("configured.zig");
 pub const cquery = @import("cquery.zig");
 

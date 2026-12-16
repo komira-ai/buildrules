@@ -20,14 +20,17 @@
 //! | `write_package_value(key, value, /, *, overwrite=False)` | sets a package value of the directory and the directories below it; package file only. `key` holds exactly one dot; set twice in one file, or set by a parent without `overwrite = True`, is refused; `value` must encode as JSON, when written and once its file is frozen |
 //! | `read_parent_package_value(key, /)` | the parent's value of `key`, or `None`; package file only |
 //! | `read_package_value(key, /)` | the super package's value of `key`, or `None`; build file only (in a package file Buck2 adds ``In a Package context, consider using `read_parent_package_value` ``) |
+//! | `set_modifiers(value, /)` | sets the configuration modifiers of the directory and the directories below it, the package value `buck.cfg_modifiers`, a parent's replaced; package file only, refused as `write_package_value` refuses (with its own name) |
+//! | `get_parent_modifiers()` | the parent's configuration modifiers, or `None`; package file only |
+//! | `set_cfg_constructor(*, stage0, stage1, key, aliases=None, extra_data=None)` | sets the configuration constructor of the repository: only in the root package file of the root cell (``` `set_cfg_constructor()` can only be called from the repository root `PACKAGE` file ```), once (``` `set_cfg_constructor()` can only be called at most once ```). Its functions and values are frozen with the file, and engine/config calls them to configure each target (modifier.zig) |
 //!
 //! A value read is the frozen value its package file wrote: changing it is refused (`cannot append to frozen list`), as a change of
 //! Buck2's frozen copy is.
 //!
 //! A build file may call `package()` too, before it declares any target (``` `package()` must be called before the build file declares a
 //! target ```): what it gives applies to the targets of that package only, after the super package as a package file's does. Buck2 has
-//! no such call; it is the form a `PACKAGE` file of one directory takes in a `RULES` file. Buck2's `target_name_glob` values,
-//! `enforce_visibility_intersection()` and the configuration modifiers of a package file are not read.
+//! no such call; it is the form a `PACKAGE` file of one directory takes in a `RULES` file. Buck2's `target_name_glob` values and
+//! `enforce_visibility_intersection()` are not read.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -60,12 +63,31 @@ pub const Super = struct {
     within_view: Spec = .public,
     /// In the order they were first written, from the top directory down.
     values: []const Entry = &.{},
+    /// The configuration constructor the repository's root package file set (`set_cfg_constructor`), or null.
+    cfg_constructor: ?*const CfgConstructor = null,
 
     /// The value of `key`, or null.
     pub fn get(s: *const Super, key: []const u8) ?Value {
         for (s.values) |e| if (std.mem.eql(u8, e.key, key)) return e.value;
         return null;
     }
+};
+
+/// The key of the package value that holds a package's configuration modifiers (Buck2's `MODIFIER_METADATA_KEY`): `set_modifiers`
+/// writes it and `get_parent_modifiers` reads it.
+pub const modifiers_key = "buck.cfg_modifiers";
+
+/// What `set_cfg_constructor` gave (Buck2's `StarlarkCfgConstructor`): the two functions of the constructor, the key of its modifiers,
+/// and its `aliases` and `extra_data`, frozen with the package file; and the module and session they are called in (engine/config's
+/// modifier.zig calls them).
+pub const CfgConstructor = struct {
+    stage0: Value,
+    stage1: Value,
+    key: []const u8,
+    aliases: ?Value,
+    extra_data: ?Value,
+    module: *eval.module.Module,
+    session: *eval.module.Session,
 };
 
 /// What one `package()` call gave.
@@ -81,6 +103,7 @@ pub const File = struct {
     parent: Super,
     fields: ?Fields = null,
     values: std.ArrayList(Entry) = .empty,
+    cfg_constructor: ?*CfgConstructor = null,
 };
 
 /// The super package `parent` makes with what a file gave, `fields` and `values` (Buck2's `build_super_package`): with no `package()`
@@ -157,7 +180,13 @@ fn evalDir(h: *Host, root: []const u8, dir: []const u8, parent: Super, failure: 
         eval.value.freeze(e.value);
         frozenJson(h, m, e.value) catch |err| return h.failed(failure, err);
     }
-    return derive(a, parent, file.fields, file.values.items);
+    var out = try derive(a, parent, file.fields, file.values.items);
+    if (file.cfg_constructor) |c| {
+        c.module = m;
+        for ([_]?Value{ c.stage0, c.stage1, c.aliases, c.extra_data }) |v| if (v) |x| eval.value.freeze(x);
+        out.cfg_constructor = c;
+    }
+    return out;
 }
 
 /// Fails unless the value `v` of the frozen module `m` encodes as JSON (a value written and then changed in its file is checked again
@@ -259,17 +288,79 @@ pub fn writePackageValueFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     }, &out);
     const key = try keyArg(ev, out[0].?);
     const overwrite = try boolArg(ev, "overwrite", out[2]);
-    const file = try requirePackageFile(ev, h, "write_package_value");
+    return writeValue(ev, h, "write_package_value", key, out[1].?, overwrite);
+}
+
+/// Buck2's `write_package_value_impl`: `value` set as the package value `key` of the package file being evaluated, by `func`.
+fn writeValue(ev: *Eval, h: *Host, func: []const u8, key: []const u8, value: Value, overwrite: bool) Error!Value {
+    const file = try requirePackageFile(ev, h, func);
     for (file.values.items) |e| {
         if (std.mem.eql(u8, e.key, key)) return ev.fail("key already set in this file: `{}`", &.{.{ .s = key }});
     }
     if (!overwrite and file.parent.get(key) != null) return ev.fail("key set in parent `PACKAGE` file, and overwrite flag is not set: `{}`", &.{.{ .s = key }});
-    json(ev, out[1].?) catch |e| {
+    json(ev, value) catch |e| {
         if (e != error.Starlark) return e;
         return ev.fail("Value must be serializable to JSON to be stored as package value: {}", &.{.{ .s = ev.failure.message }});
     };
-    try file.values.append(h.a, .{ .key = key, .value = out[1].? });
+    try file.values.append(h.a, .{ .key = key, .value = value });
     return .none;
+}
+
+/// `set_modifiers(value, /)`: `value` set as the package's configuration modifiers, a parent's replaced (Buck2's
+/// `write_package_value_impl(MODIFIER_METADATA_KEY, value, true, ...)`).
+pub fn setModifiersFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "set_modifiers", args, &.{.{ .name = "value", .required = true, .positional_only = true }}, &out);
+    return writeValue(ev, h, "set_modifiers", modifiers_key, out[0].?, true);
+}
+
+/// `get_parent_modifiers()`: the configuration modifiers of the parent package file, or `None`.
+pub fn getParentModifiersFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    try args.count(ev, "get_parent_modifiers", 0, 0);
+    const file = try requirePackageFile(ev, h, "get_parent_modifiers");
+    return file.parent.get(modifiers_key) orelse .none;
+}
+
+/// `set_cfg_constructor(*, stage0, stage1, key, aliases=None, extra_data=None)`: the repository's configuration constructor, set by the
+/// root package file of the root cell, once (Buck2's `register_set_cfg_constructor`).
+pub fn setCfgConstructorFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    var out: [5]?Value = undefined;
+    try eval.args.bind(ev, "set_cfg_constructor", args, &.{
+        .{ .name = "stage0", .required = true, .named_only = true },
+        .{ .name = "stage1", .required = true, .named_only = true },
+        .{ .name = "key", .required = true, .named_only = true },
+        .{ .name = "aliases", .named_only = true },
+        .{ .name = "extra_data", .named_only = true },
+    }, &out);
+    const key = out[2].?;
+    if (key != .string) return spec.paramType(ev, "key", "str", key);
+    const not_root = "`set_cfg_constructor()` can only be called from the repository root `PACKAGE` file";
+    if (h.context(ev) != .package) return ev.fail(not_root, &.{});
+    const file = h.package_file.?;
+    if (file.dir.len != 0 or !std.mem.eql(u8, h.package.cell, h.resolver.root)) return ev.fail(not_root, &.{});
+    if (file.cfg_constructor != null) return ev.fail("`set_cfg_constructor()` can only be called at most once", &.{});
+    _ = try keyArg(ev, key);
+    const c = try h.a.create(CfgConstructor);
+    c.* = .{
+        .stage0 = out[0].?,
+        .stage1 = out[1].?,
+        .key = key.string,
+        .aliases = noneIsNull(out[3]),
+        .extra_data = noneIsNull(out[4]),
+        .module = undefined,
+        .session = h.session,
+    };
+    file.cfg_constructor = c;
+    return .none;
+}
+
+/// The argument `v`, or null when it is not given or `None`.
+fn noneIsNull(v: ?Value) ?Value {
+    const x = v orelse return null;
+    return if (x == .none) null else x;
 }
 
 /// The key of `read_package_value` and `read_parent_package_value`.
