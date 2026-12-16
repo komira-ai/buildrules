@@ -55,6 +55,7 @@ _TESTS = [
     "args",
     "bigint",
     "builtins",
+    "call_stack",
     "calls",
     "collections",
     "comprehension",

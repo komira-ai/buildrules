@@ -212,7 +212,8 @@ change. So does a list or dict while a `for` loop or a comprehension iterates ov
 `Limits` has three bounds. `max_steps` counts each statement, each loop or comprehension iteration, and each call. `max_bytes` counts the
 bytes each allocation from a module's arena, the session's own arena (its modules and its table of loaded ones) or a frame asks for; a free gives the bytes back. Past either one, the evaluation stops with
 `evaluation stopped: the step limit (N) was exceeded` or `... the memory limit (N bytes) was exceeded`. `catch` and the other Starlark
-code cannot intercept these. `max_depth` (500) bounds nested calls.
+code cannot intercept these. `max_depth` (500) bounds nested calls. The calls being run are a stack a host reads (`Eval.calls`), innermost
+first: what each call called and the module whose code made it (Buck2's `call_stack_frame` is made from it, engine/config).
 
 ### Modules and load
 
@@ -345,6 +346,7 @@ table are in `tests/README.md`. One test program per scenario, each asserting ex
 | `//starlark/eval:args_unit` | arguments bound by position and by name, positional-only and named-only parameters, and each binding error |
 | `//starlark/eval:bigint_unit` | integers past 2^64 in programs: arithmetic, bit operations, comparison with floats, formatting |
 | `//starlark/eval:builtins_unit` | each builtin of the universe, what it accepts and what it refuses |
+| `//starlark/eval:call_stack_unit` | the call stack a host reads (`Eval.calls`): each call being run, innermost first, named by what was called, at the module whose code made it; none left once a call returns |
 | `//starlark/eval:calls_unit` | arguments bound to each kind of parameter, `*args` and `**kwargs` spread, and each call error |
 | `//starlark/eval:collections_unit` | the methods of lists, dicts and sets, the operators of dicts and sets, and each refused on a frozen value or during iteration |
 | `//starlark/eval:comprehension_unit` | comprehension scoping: no leak, no clobbering, the first iterable read outside |

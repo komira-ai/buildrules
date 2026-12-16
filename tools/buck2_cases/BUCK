@@ -54,6 +54,7 @@ zig_exe(
     )
     for group in [
         "cells",
+        "cfg_constructor",
         "configurations",
         "external_cells",
         "interpreter",

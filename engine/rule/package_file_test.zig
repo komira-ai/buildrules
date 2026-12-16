@@ -392,3 +392,77 @@ test "package file: a super package is derived from its parent and what a file g
     try t.expectEqualStrings("a.c", d.values[2].key);
     try t.expect(d.get("a.z") == null);
 }
+
+test "package file: set_modifiers sets the modifiers of the directories below it, a parent's replaced, get_parent_modifiers reads the parent's" {
+    const fs = [_][2][]const u8{
+        .{ "RULES.defaults", "set_modifiers([\"root//os:linux\"])\nwrite_package_value(\"dir.top\", str(get_parent_modifiers()))\n" },
+        .{ "a/PACKAGE", "set_modifiers(get_parent_modifiers() + [\"root//cpu:arm\"])\n" },
+        .{ "a/b/RULES", load_simple ++ "simple(name = \"x\", out = \" \".join(read_package_value(\"buck.cfg_modifiers\")) + \" \" + read_package_value(\"dir.top\"))\n" },
+    };
+    try expectOut("root//os:linux root//cpu:arm None", &fs, "a/b");
+}
+
+test "package file: set_modifiers and get_parent_modifiers are refused outside a package file, set_modifiers twice in one file" {
+    const child = .{ "a/RULES", "" };
+    try refused(&.{.{ "a/RULES", "set_modifiers([])\n" }}, "a", "`set_modifiers()` can only be called from a package file context; current file context is Build");
+    try refused(&.{.{ "a/RULES", "get_parent_modifiers()\n" }}, "a", "`get_parent_modifiers()` can only be called from a package file context; current file context is Build");
+    try refused(&.{ .{ "a/PACKAGE", "set_modifiers([])\nset_modifiers([])\n" }, child }, "a", "key already set in this file: `buck.cfg_modifiers`");
+    try refused(&.{ .{ "a/PACKAGE", "write_package_value(\"buck.cfg_modifiers\", [])\nset_modifiers([])\n" }, child }, "a", "key already set in this file: `buck.cfg_modifiers`");
+    try refused(&.{ .{ "a/PACKAGE", "get_parent_modifiers(1)\n" }, child }, "a", "get_parent_modifiers: got 1 arguments, want at most 0");
+    try refused(&.{ .{ "a/PACKAGE", "set_modifiers(value = [])\n" }, child }, "a", "set_modifiers: unexpected keyword argument \"value\"");
+}
+
+test "package file: set_cfg_constructor is taken once, in the root package file of the root cell, and frozen with it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = try withDefs(a, &.{
+        .{ "rules/cfg.bzl", "def s0(**kwargs):\n    return ([], None)\ndef s1(refs, params):\n    return params\n" },
+        .{ "RULES.defaults", "load(\"//rules:cfg.bzl\", \"s0\", \"s1\")\nset_cfg_constructor(stage0 = s0, stage1 = s1, key = \"buck.cfg_modifiers\", aliases = struct(a = \"root//os:linux\"), extra_data = None)\n" },
+        .{ "a/RULES", "" },
+    });
+    var repo = try kit.Repo.init(a, fs, kit.rules_src);
+    // The package files only: the root directory has no build file.
+    var failure: rule.package.Failure = .{};
+    var p = try rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = repo.mem.tree(), .package = .{ .cell = "root", .path = "" }, .package_files_only = true }, &failure);
+    defer p.deinit();
+    try t.expectEqual(@as(usize, 0), p.nodes.len);
+    const c = p.super.cfg_constructor.?;
+    try t.expectEqualStrings("buck.cfg_modifiers", c.key);
+    try t.expectEqualStrings("s0", c.stage0.function.name);
+    try t.expect(c.extra_data == null);
+    try t.expect(c.aliases.? == .structure);
+    try t.expectEqualStrings("root//RULES.defaults", c.module.path);
+    // A package below the root takes it with its super package.
+    var q = try repo.eval(t.allocator, "root", "a", &failure);
+    defer q.deinit();
+    try t.expectEqualStrings("buck.cfg_modifiers", q.super.cfg_constructor.?.key);
+    try t.expect(q.super.cfg_constructor.?.aliases != null);
+}
+
+test "package file: set_cfg_constructor anywhere but the root package file of the root cell, twice, or with a bad key is refused" {
+    // A build file and a package file have no `def`: any callable will do.
+    const def = "f = len\n";
+    const call = "set_cfg_constructor(stage0 = f, stage1 = f, key = \"buck.cfg_modifiers\")\n";
+    const not_root = "`set_cfg_constructor()` can only be called from the repository root `PACKAGE` file";
+    try refused(&.{ .{ "a/PACKAGE", def ++ call }, .{ "a/RULES", "" } }, "a", not_root);
+    try refused(&.{.{ "a/RULES", def ++ call }}, "a", not_root);
+    try refused(&.{ .{ "RULES.defaults", def ++ call ++ call }, .{ "a/RULES", "" } }, "a", "`set_cfg_constructor()` can only be called at most once");
+    try refused(&.{ .{ "RULES.defaults", def ++ "set_cfg_constructor(stage0 = f, stage1 = f, key = 1)\n" }, .{ "a/RULES", "" } }, "a", "Type of parameter `key` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try refused(&.{ .{ "RULES.defaults", def ++ "set_cfg_constructor(stage0 = f, stage1 = f, key = \"nodot\")\n" }, .{ "a/RULES", "" } }, "a", "key must contain exactly one dot: `nodot`");
+    try refused(&.{ .{ "RULES.defaults", def ++ "set_cfg_constructor(stage0 = f, key = \"a.b\")\n" }, .{ "a/RULES", "" } }, "a", "set_cfg_constructor: missing argument for stage1");
+    // The root package file of a cell that is not the root cell.
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try kit.expectRefused(try withDefs(arena.allocator(), &.{ .{ "other/RULES.defaults", def ++ call }, .{ "other/p/RULES", "" } }), .{ .cell = "other", .path = "p" }, not_root);
+}
+
+test "package file: get_base_path is package_name, get_cell_name the cell, in a package file and a build file" {
+    const fs = [_][2][]const u8{
+        .{ "a/PACKAGE", "write_package_value(\"dir.base\", get_base_path() + \"@\" + get_cell_name())\n" },
+        .{ "a/b/RULES", load_simple ++ "simple(name = \"x\", out = read_package_value(\"dir.base\") + \" \" + get_base_path() + \"@\" + native.get_cell_name())\n" },
+    };
+    try expectOut("a@root a/b@root", &fs, "a/b");
+    try refused(&.{ .{ "rules/b.bzl", "get_base_path()\nb = 1\n" }, .{ "a/RULES", "load(\"//rules:b.bzl\", \"b\")\n" } }, "a", "Base path is only defined for build file or PACKAGE file; current file context is Bzl");
+    try refused(&.{.{ "a/RULES", "get_cell_name(1)\n" }}, "a", "get_cell_name: got 1 arguments, want at most 0");
+}

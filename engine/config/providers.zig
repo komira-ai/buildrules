@@ -31,6 +31,7 @@ const eval = @import("starlark_eval");
 const attrs = @import("attrs");
 const select = @import("select");
 const rule = @import("rule");
+const modifier = @import("modifier.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -272,10 +273,11 @@ pub fn provider(v: Value) ?attrs.types.ProviderId {
 /// the providers; and engine/select's coercion of a `select()`. Made in `a`.
 pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     const sel = try select.predeclared(a);
-    var globals: std.ArrayList(eval.value.Named) = try .initCapacity(a, sel.names.len + all.len + 1);
+    var globals: std.ArrayList(eval.value.Named) = try .initCapacity(a, sel.names.len + all.len + 1 + modifier.globals.len);
     for (sel.names, sel.values) |n, v| globals.appendAssumeCapacity(.{ .name = n, .value = v });
     for (&all) |*p| globals.appendAssumeCapacity(.{ .name = p.name, .value = p.toValue() });
     globals.appendAssumeCapacity(.{ .name = "cmd_args", .value = .{ .builtin = &cmd_args } });
+    globals.appendSliceAssumeCapacity(&modifier.globals);
     std.mem.sort(eval.value.Named, globals.items, {}, byName);
     return .{ .globals = globals.items, .provider = provider, .selector = &select.selector, .platform = platformSample };
 }

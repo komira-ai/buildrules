@@ -32,6 +32,8 @@
 //! | `glob(include, *, exclude=[])` | the files of the package that match (engine/tree's `glob`); build file only |
 //! | `package_name()` | the package's path in its cell, and in a package file its directory's; not in a `.bzl` file being loaded (`Base path is only defined for build file or PACKAGE file; current file context is Bzl`) |
 //! | `repository_name()` | `@` and the package's cell |
+//! | `get_base_path()` | `package_name()`, by Buck2's other name for it |
+//! | `get_cell_name()` | the package's cell |
 //! | `rule_exists(name)` | whether the package has a target of that name so far; build file only |
 //! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none) |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds |
@@ -143,6 +145,9 @@ pub const Options = struct {
     fail_after: ?usize = null,
     /// What the modules after this one give every file (`Natives`); none by default.
     natives: Natives = .{},
+    /// Whether to evaluate the package files of the package's directory and those above it only, and not its build file (engine/config
+    /// reads the configuration constructor of the root package file so): the package has no target, and needs no build file.
+    package_files_only: bool = false,
 };
 
 /// What a host gives the evaluation besides the natives of this module: the globals of the modules after it (engine/select's `select`,
@@ -196,7 +201,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         .natives = o.natives,
     };
     var tf: tree.Failure = .{};
-    const text = recording.tree().read(a, try join(a, repo_dir, file_name), &tf) catch |e| switch (e) {
+    const text = if (o.package_files_only) "" else recording.tree().read(a, try join(a, repo_dir, file_name), &tf) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.TreeFailed => return refuse(a, failure, try std.fmt.allocPrint(a, "cannot read the build file `{s}`: {s}", .{ h.build_file, tf.message })),
     };
@@ -214,6 +219,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
     errdefer session.deinit();
     session.budget.fail_after = o.fail_after;
     h.super = try package_file.chain(h, failure);
+    if (o.package_files_only) return result(h);
     var predeclared = base;
     if (o.rules.globals) |g| {
         const cp = o.resolver.locate(g);
@@ -233,15 +239,20 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         }
     }
     for (h.transitions.items) |tr| if (tr.name == null) return refuse(a, failure, attrs.transition.unassigned);
+    return result(h);
+}
+
+/// The package `h` evaluated.
+fn result(h: *const Host) Package {
     return .{
-        .path = o.package,
+        .path = h.package,
         .build_file = h.build_file,
         .nodes = h.nodes.items,
         .loaded_files = h.loaded.items,
         .package_files = h.package_files.items,
         .super = h.super,
-        .validity = recording.records.items,
-        .session = session,
+        .validity = h.recording.records.items,
+        .session = h.session,
     };
 }
 
@@ -451,6 +462,9 @@ const b_transition: eval.value.Builtin = .{ .name = "transition", .call = @impor
 
 /// The natives, sorted by name.
 const native_builtins = [_]eval.value.Builtin{
+    .{ .name = "get_base_path", .call = getBasePathFn },
+    .{ .name = "get_cell_name", .call = getCellNameFn },
+    .{ .name = "get_parent_modifiers", .call = package_file.getParentModifiersFn },
     .{ .name = "glob", .call = globFn },
     .{ .name = "implicit_package_symbol", .call = implicitPackageSymbolFn },
     .{ .name = "load_symbols", .call = loadSymbolsFn },
@@ -461,6 +475,8 @@ const native_builtins = [_]eval.value.Builtin{
     .{ .name = "read_parent_package_value", .call = package_file.readParentPackageValueFn },
     .{ .name = "repository_name", .call = repositoryNameFn },
     .{ .name = "rule_exists", .call = ruleExistsFn },
+    .{ .name = "set_cfg_constructor", .call = package_file.setCfgConstructorFn },
+    .{ .name = "set_modifiers", .call = package_file.setModifiersFn },
     .{ .name = "write_package_value", .call = package_file.writePackageValueFn },
 };
 
@@ -513,13 +529,29 @@ fn list(ev: *Eval, xs: []const []const u8) Error!Value {
 }
 
 fn packageNameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return basePath(ev, self, args, "package_name");
+}
+
+/// `get_base_path()`: Buck2's other name of `package_name()`.
+fn getBasePathFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    return basePath(ev, self, args, "get_base_path");
+}
+
+fn basePath(ev: *Eval, self: ?Value, args: Args, func: []const u8) Error!Value {
     const h = Host.of(self);
-    try args.count(ev, "package_name", 0, 0);
+    try args.count(ev, func, 0, 0);
     return switch (h.context(ev)) {
         .build => .{ .string = h.package.path },
         .package => .{ .string = h.package_file.?.dir },
         .bzl => ev.fail("Base path is only defined for build file or PACKAGE file; current file context is Bzl", &.{}),
     };
+}
+
+/// `get_cell_name()`: the package's cell, without `repository_name()`'s `@`.
+fn getCellNameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = Host.of(self);
+    try args.count(ev, "get_cell_name", 0, 0);
+    return .{ .string = h.package.cell };
 }
 
 fn repositoryNameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {

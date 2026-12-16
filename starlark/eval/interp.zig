@@ -94,6 +94,25 @@ pub const Code = struct {
     named: []const ast.Parameter.Named,
 };
 
+/// A call being run (one frame of the call stack): what was called, the module whose code made the call, and the call that was being
+/// run when it was made. It lives in `callValue`'s frame for as long as the call runs.
+pub const Call = struct {
+    callee: Value,
+    /// The module being evaluated when the call was made: the file of the call's site.
+    site: *const Module,
+    parent: ?*const Call,
+
+    /// What was called, by name: a function's or a builtin's name (a method's, for a bound method), else the type of the value.
+    pub fn name(c: *const Call) []const u8 {
+        return switch (c.callee) {
+            .function => |f| f.name,
+            .builtin => |b| b.name,
+            .bound => |b| b.method.name,
+            else => c.callee.typeName(),
+        };
+    }
+};
+
 pub const Eval = struct {
     /// Values: the arena of the module being evaluated, counted against the budget (heap.zig).
     arena: Allocator,
@@ -106,6 +125,8 @@ pub const Eval = struct {
     limits: Limits,
     steps: u64 = 0,
     depth: u32 = 0,
+    /// The calls being run, innermost first (call.zig, `callValue`): the call stack a host reads (Buck2's `call_stack_frame`).
+    calls: ?*const Call = null,
     failure: Failure = .{ .message = "" },
     /// The value of the `return` being run.
     returned: Value = .none,

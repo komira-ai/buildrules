@@ -32,7 +32,7 @@ The PR check builds each and prints it into its log. The second command builds t
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
-Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. The `configurations` group is the top-level
+Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. The one exception is `cfg_constructor`: it is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. The `configurations` group is the top-level
 `test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is the group `transition` (`tests/core/configurations/transition`, copied to `buck2/transition/`). The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
 (`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`).
@@ -132,7 +132,7 @@ first thing in it that the engine cannot do. When the engine can do it, the test
 
 ## Copying a group, re-pinning
 
-To copy another group (`tests/core/<group>`), take the GitHub archive of the commit and copy every file of the group's `test_*_data`
+To copy another group (`tests/core/<group>`; for `cfg_constructor`, `tests/e2e/configurations/cfg_constructor`), take the GitHub archive of the commit and copy every file of the group's `test_*_data`
 directories to `buck2/<group>/`, byte for byte. Add one row to `PINS.tsv` for each file, in path order. Then write `<group>/cases.tsv` and
 `<group>/exclusions.tsv` from the group's `test_*.rs`, one row for each check or test. Then add the group to `_GROUPS` in `BUCK` (`groups_test.zig`
 reads the staged groups and holds them to the directories of `buck2/`), to the groups of `tools/buck2_cases/BUCK`, and its run to
