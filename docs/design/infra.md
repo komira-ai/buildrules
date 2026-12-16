@@ -920,7 +920,8 @@ approval (Q2).
 
 Each step is one change and lands only with its tests. Steps 2 to 6 run on the build farm only and need no account.
 
-1. The owner's go to build infrastructure rules now, on CDK (Q1). The kept and lost rules of section 5 are the evidence for that choice.
+1. Done: the owner decided to build the infrastructure rules now, on CDK (section 8). The kept and lost rules of section 5 are the
+   evidence for that choice.
 2. `infra_env`, `infra_app` and the bundle tool, with the tests of the synth and the bundle; `synth_lookup_refused` first. One CDK version
    set across the repositories (today `infra/site` has `aws-cdk` 2.1145.0 and `aws-cdk-lib` 2.273.0, and another repository has the next
    pair).
@@ -948,6 +949,8 @@ Each step is one change and lands only with its tests. Steps 2 to 6 run on the b
 
 ## 8. Decisions taken in this design
 
+- The owner decided: the infrastructure rules are built now, on CDK. No cloud action of any kind is taken without the owner's go
+  for that action (Q2).
 - The infra programs are targets of the release machine design's effect kinds: `_plan` and `_apply` are two `deploy` targets in two
   phases (section 3.13, item 1), `_verify`, `_drift`, `_context` and `infra_delegation` are `live_check`s, `_assets` is a `publish`.
   Bootstrap, recovery and import are held programs, never actions.
@@ -979,8 +982,8 @@ Each step is one change and lands only with its tests. Steps 2 to 6 run on the b
 
 Each has a recommended default; the default applies until the question is answered.
 
-- Q1. Build the infrastructure rules now, on CDK? Default: yes for steps 2 to 6 of section 7, which need no account; no cloud action of
-  any kind without the owner's go for that action.
+Q1 (build the rules now, on CDK) is answered, and is a decision in section 8. The other questions keep their numbers.
+
 - Q2. The first real cloud run: which account, and the go for each action (plan, apply, delete) of a throwaway proof stack. Default: a
   sandbox account, one stack with a single free resource, the legacy synthesizer so no CDK bootstrap, each action only on the owner's
   go, and the stack deleted at the end by a held step.
