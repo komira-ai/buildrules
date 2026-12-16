@@ -24,7 +24,7 @@
 //!
 //! It is written as Buck2 writes it: `"` and its parts and `"`: a literal as it is, `@` before a macro written to a file, a location
 //! `$(location <repr of its first default output>)` (`$(location ...)` with none), a source `$(source <cell>//<package>/<path>)`, any
-//! other macro the `str` of its value. It is equal to another of equal parts (a location or another macro of the same value, a source
+//! other macro the repr of its value (a string in quotes). It is equal to another of equal parts (a location or another macro of the same value, a source
 //! of the same file), and to a string when it is that one literal (Buck2's `downcast_str`): `"-O2" in flags` holds for an arg `"-O2"`
 //! (the evaluator asks the element of a list, starlark-rust's `is_in`). Its one method, `startswith(prefix)`, is true when its first
 //! part is a literal that starts with `prefix`. It is not hashable and not written to JSON, as in Buck2; a store cannot keep it yet
@@ -137,10 +137,9 @@ fn write(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
                 },
                 .source => {
                     const s = m.macro.what.source;
-                    const sep: []const u8 = if (s.package.path.len == 0) "" else "/";
-                    try w.print("$(source {s}//{s}{s}{s})", .{ s.package.cell, s.package.path, sep, s.path });
+                    try w.print("$(source {s}//{s}/{s})", .{ s.package.cell, s.package.path, s.path });
                 },
-                .arg => |v| if (v == .string) try w.writeAll(v.string) else try eval.value.writeRepr(w, v, depth + 1),
+                .arg => |v| try eval.value.writeRepr(w, v, depth + 1),
             }
         },
     };
@@ -266,7 +265,7 @@ fn keyed(ev: *Eval, k: attrs.macros.Keyed, deps: Deps) Error!Value {
     }
     const arg = k.arg orelse "DEFAULT";
     return lookup(v, arg) orelse
-        ev.fail("The mapping for {} in the TemplatePlaceholderInfo for {} had no mapping for arg `{}`.", &.{ .{ .s = k.name }, .{ .s = t }, .{ .s = arg } });
+        return ev.fail("The mapping for {} in the TemplatePlaceholderInfo for {} had no mapping for arg `{}`.", &.{ .{ .s = k.name }, .{ .s = t }, .{ .s = arg } });
 }
 
 /// The value of the string key `key` of the dict `d` (a field of a `TemplatePlaceholderInfo`: its keys are strings), or null.

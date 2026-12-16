@@ -3,7 +3,7 @@
 //! the commit of the buck2 release of tools/buck2): the string read into its parts, each a literal or a macro, with Buck2's texts.
 //!
 //! **The parser** (`parse`, Buck2's `parse_macros`). A macro starts at a `$(` preceded by an even number of `$`, counting back to the
-//! last byte that is not one (so `$$(x)` is the text `$$(x)` and `$$$(x)` a `$` and a macro), and not by a `\`: `\$(` starts an escaped
+//! last byte that is not one (so `$$(x)` is the text `$$(x)` and `$$$(x)` the text `$$` and a macro), and not by a `\`: `\$(` starts an escaped
 //! section, whose `\` is dropped and which runs to its matching `)`, the parentheses in it counted. In a macro, an `@` before the type
 //! writes the macro's value to a file (`write_to_file`); the type is one or more of `[a-zA-Z0-9_-]`, ended by whitespace (Unicode's) or
 //! `)`; then its arguments, separated by ASCII whitespace, until the `)`. An argument in `'...'` or `"..."` runs to the first matching

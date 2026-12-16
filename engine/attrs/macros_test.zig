@@ -140,7 +140,7 @@ test "macros: Unicode whitespace ends a macro type, only ASCII whitespace separa
 
 test "macros: a `$` starts a macro after an even number of `$` before it, and `$$` stays as written" {
     try expectParsed("$$(x)", &.{lit("$$(x)")});
-    try expectParsed("$$$(x)", &.{ lit("$"), mac("x", &.{}) });
+    try expectParsed("$$$(x)", &.{ lit("$$"), mac("x", &.{}) });
     try expectParsed("echo $$HOME $", &.{lit("echo $$HOME $")});
     try expectParsed("a\\$(b(c)d)e$(f)", &.{ lit("a$(b(c)d)e"), mac("f", &.{}) });
     try expectParsed("\\$(a)\\$(b)", &.{lit("$(a)$(b)")});

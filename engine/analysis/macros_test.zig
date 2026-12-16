@@ -113,7 +113,7 @@ test "macros: a macro inside a format string is one argument, the format applied
 
 test "macros: a placeholder without a target is the first dependency's that has it, in the order of the dependencies" {
     try expectOut("a = \"$(cc) $(cflags) $(ldflags)\", deps = [\":vars\", \":vars2\"]", "get_args(a)", "[\"clang -O2 -g -lm\"]");
-    try expectOut("a = \"$(cc)\", deps = [\":vars2\", \":vars\"]", "[get_args(a), repr(a)]", "[[\"gcc\"], \"\\\"gcc\\\"\"]");
+    try expectOut("a = \"$(cc)\", deps = [\":vars2\", \":vars\"]", "[get_args(a), repr(a)]", "[[\"gcc\"], \"\\\"\\\"gcc\\\"\\\"\"]");
     try expectFails("a = \"$(cxx)\", deps = [\":vars\", \":none\"]", "None",
         \\Error resolving `$(cxx)`.
         \\

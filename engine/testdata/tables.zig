@@ -91,8 +91,6 @@ pub const Later = enum {
     configurations,
     /// `load()` of a `.json` or `.toml` file, bound as its value.
     @"load-data",
-    /// The macros of `attrs.arg()` (`$(location ...)`, `$(exe ...)`, ...), read and checked.
-    macros,
     /// The arguments of `package()` beyond `visibility` and `within_view`: `visibility_exempt_targets` and its checks.
     @"package-visibility",
     /// `buck2 uquery`, `aquery` and `audit`, and what the engine's `cquery` does not take: a query expression, a flag it does not have, the
