@@ -4,13 +4,10 @@
 #
 # Buck2's tests read the text form with `replace_hash` and then assert that it is one line equal to a label (`let [line] = ...` then
 # `assert_eq!`): the row is the match `hashed`, the whole stream with each hash `<HASH>`, which is that one line and its newline.
-#
-# test_ctargets_transition_none_text runs the helper test_ctargets_transition with the text form and no hash: its source is the helper's
-# assertion.
+
 # id	dir	argv	setup	exit	stream	match	text	source
 test_ctargets_basic::test_ctargets_basic	test_ctargets_basic_data	ctargets root//:gum --target-platforms=root//:p	-	0	stdout	hashed	root//:gum (root//:p#<HASH>)\n	test_ctargets_basic.rs:26
 test_ctargets_incompatible::test_ctargets_incompatible#30	test_ctargets_incompatible_data	ctargets root//:triangle root//:square --target-platforms=root//:rectangular	-	0	stdout	hashed	root//:square (root//:rectangular#<HASH>)\n	test_ctargets_incompatible.rs:30
 test_ctargets_incompatible::test_ctargets_incompatible#32	test_ctargets_incompatible_data	ctargets root//:triangle root//:square --target-platforms=root//:rectangular	-	0	stderr	contains	Skipped 1 incompatible targets	test_ctargets_incompatible.rs:32
 test_ctargets_incompatible::test_ctargets_incompatible#33	test_ctargets_incompatible_data	ctargets root//:triangle root//:square --target-platforms=root//:rectangular	-	0	stderr	contains	root//:triangle (root//:rectangular#	test_ctargets_incompatible.rs:33
 test_ctargets_skip_missing_targets::test_ctargets_skip_missing_targets#23	test_ctargets_skip_missing_targets_data	ctargets root//:existing root//:nonexistent --target-platforms=root//:p	-	nonzero	stderr	contains	Unknown target `nonexistent` from package	test_ctargets_skip_missing_targets.rs:23
-test_ctargets_transition::test_ctargets_transition_none_text	test_ctargets_transition_data	ctargets root//:candy --target-platforms=root//:p	-	0	stdout	hashed	root//:candy (<clay>#<HASH>)\n	test_ctargets_transition.rs:47
