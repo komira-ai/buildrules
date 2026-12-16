@@ -1,7 +1,7 @@
 # Release machines: a graph of actions, defined in buildrules
 
-Status: design. Nothing on this page is built. Section 9 gives the order of work, section 10 the decisions this design takes, and
-section 11 the questions that the owner of the project must answer; this design does not answer them.
+Status: design. Nothing on this page is built. Section 9 gives the order of work, section 10 the decisions (this design's, and two that the
+owner of the project took), and section 11 the questions that the owner must still answer; this design does not answer them.
 
 A release machine is the graph of actions that a repository runs after a change lands: build the release, test it, publish it, deploy it,
 open the follow-up changes. Today each repository writes this graph as GitHub workflow files. This design moves the definition of the graph
@@ -412,7 +412,8 @@ The duties of today's workflow, and where each goes:
   action runs where the runner places it.
 
 The macOS release set (`release-macos`) is not folded into `trees`: it builds the whole darwin set and the Python harness tests, and nothing
-waits for it. Until Q4 is answered it is a second machine with the same trigger and no publish, so a red run is an alert and blocks nothing:
+waits for it. The owner decided that macOS stays after the merge (section 10): it is a second machine with the same trigger and no
+publish, so a red run is an alert and blocks nothing, and the merge gate does not build macOS:
 
 ```python
 release_machine(
@@ -884,13 +885,13 @@ digest (section 3.5); until then the Buck2 path of that section applies.
 | nine apt jobs | `group` of `live_check`, `sign`, `publish` with `retry` | land |
 | `blackbox.yml` cron, `lintian.yml`, `advisories.yml` | machine `//ci:daily` | schedule |
 | `apt-rotation.yml` cron | a test in a weekly machine | schedule |
-| `ci.yml`, `mopm-pin.yml`, `farm-macos.yml`, `publish-unpack.yml` | unchanged by this design: the first two are pull request checks, the third waits on the macOS question (Q4), the fourth is a held publish a person starts | |
+| `ci.yml`, `mopm-pin.yml`, `farm-macos.yml`, `publish-unpack.yml` | unchanged by this design: the first two are pull request checks, the third stays as the macOS check after the merge, as the owner decided (section 10), the fourth is a held publish a person starts | |
 | `ci/release_check.zig`, `ci/stages_check.zig` and the `*_check` targets of the workflows' text | the checks C1 to C15 and the rule tests of section 8 | |
 | **repository A** `release` job: guard, stamp, release set | `has_release`, `stamp`, `release_set` builds; the runner's record of a manual start | land, manual |
 | `mopm-stage` (beta-version rewrite, `mopm stage`, expect, README, dry run) | `live_check` `mopm_stage` (new wrapper), test `staged_matches_plan`, build of the README tests with `bind` | land |
 | `beta-*` and `prod-*` (stage, test, commit, abort, served) | two `group`s of the part `publish_two_phase` | land |
 | `prod-smoke`, `prod-add` | `live_check` targets with `retry` | land |
-| `release-macos` | its own machine of builds, nothing needs it (until Q4) | land |
+| `release-macos` | its own machine of builds, nothing needs it | land |
 | `npm` (gate file, publish, smoke, staged tests, promote) | a machine with the input `publish` from `release/npm_publish.txt` | land |
 | `pypi` push half; daily promotion | two machines; the second reads the first's newest passing record | land; schedule |
 | `kpin-update` | machine `pins_weekly`, a `propose` | schedule, manual |
@@ -1014,7 +1015,19 @@ Each step is one change in this repository unless it says otherwise, and lands o
 Separate from this design and needed by it for tests that need the network: the `network` and `secrets` attributes of `blackbox_test`
 (section 3.2).
 
-## 10. Decisions taken in this design
+## 10. Decisions
+
+Decided by the owner of the project:
+
+- macOS stays after the merge. It is built and tested by a machine of its own that nothing waits for (`release_macos` in section 2.2,
+  and `farm-macos.yml` in this repository until its machine replaces it). The merge gate does not build macOS. A pull request of
+  repository A already builds the macOS part of the targets it changes; that stays as it is.
+- Cloud infrastructure is defined as buildrules targets, in an engine-neutral rule family whose first engine is the AWS CDK, to be
+  replaced later by an engine of the project's own. Its design is a separate page, `docs/design/infra.md`. A deploy of infrastructure
+  takes the shape this design leaves for it, and that page fills it in: a `live_check` that makes a saved plan and writes it as a tree,
+  then an action with `approval = "person"`, then a `deploy` that applies exactly that saved plan.
+
+Taken in this design:
 
 - The class of an action comes from its target's providers (`EffectInfo`, `ExternalRunnerTestInfo`, else build), so the definition has
   no field for it.
@@ -1043,9 +1056,6 @@ Separate from this design and needed by it for tests that need the network: the 
 
 ## 11. Open questions for the owner
 
-- Q1. Deploys of cloud infrastructure. Deferred. When they come, the shape this design leaves room for is two actions: a `live_check` that
-  makes a saved plan as a tree, an `approval = "person"`, and a `deploy` that applies exactly that saved plan. Which engine applies it is
-  not chosen.
 - Q2. Identity without GitHub. Today registries, PyPI and npm trust a GitHub workflow's identity (trusted publishing, bound to the
   workflow file and environment), and the keyless signatures of `attest` use the same identity. A runner that is not GitHub needs either
   stores that trust an identity it issues plus API tokens where they do not, or a GitHub workflow kept as the last step of each publish.
@@ -1053,7 +1063,3 @@ Separate from this design and needed by it for tests that need the network: the 
   the docs site stays a held script, and the mopm `prod` publish, the daily PyPI promotion and the host manager's desired version start
   with no person. A publish or deploy action that has no counterpart in today's workflows gets `approval = "person"` until the owner names
   it. `approval` is one argument on an action.
-- Q4. macOS. Whether macOS builds move into the merge gate, or stay after the merge as a machine of their own that nothing waits for (as
-  `release_macos` in section 2.2 and `farm-macos.yml` here do until this is answered). A pull request of repository A already builds the
-  macOS part of the targets it changes, and `blackbox_test` refuses `linux-arm64` today (`docs/contract.md`, the black-box section), so a
-  three-platform gate cannot hold black-box tests yet.
