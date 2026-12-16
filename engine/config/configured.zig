@@ -88,6 +88,7 @@ const graph = @import("graph.zig");
 const platform = @import("platform.zig");
 const resolve = @import("resolve.zig");
 const transition = @import("transition.zig");
+const modifier = @import("modifier.zig");
 const Graph = graph.Graph;
 const Error = graph.Error;
 const NodeValue = attrs.NodeValue;
@@ -317,7 +318,7 @@ pub const Targets = struct {
                 .incompatible => |r| return try r.text(a),
             }
         }
-        for (found.exec_deps.items) |d| switch (try ts.configure(d.dep.target.label, &p.configuration, null)) {
+        for (found.exec_deps.items) |d| switch (try ts.configure(d.dep.target.label, try modifier.execDepConfiguration(g, d.dep.target.label, &p.configuration), null)) {
             .node => {},
             .incompatible => |r| return try r.text(a),
         };
@@ -378,7 +379,7 @@ pub const Targets = struct {
                 // An exec_dep or a toolchain_dep makes the target need an execution platform: `compute` found one or refused.
                 const o = switch (d.kind) {
                     .dep => try ts.configure(d.target.label, cfg, null),
-                    .exec_dep => try ts.configure(d.target.label, &exec.?.configuration, null),
+                    .exec_dep => try ts.configure(d.target.label, try modifier.execDepConfiguration(ts.g, d.target.label, &exec.?.configuration), null),
                     .toolchain_dep => try ts.configure(d.target.label, cfg, exec.?),
                 };
                 const node = switch (o) {

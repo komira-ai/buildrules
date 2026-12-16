@@ -153,6 +153,8 @@ jobs:
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_analysis
       - name: The engine on Buck2's cells test data
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cells
+      - name: The engine on Buck2's cfg_constructor test data
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cfg_constructor
       - name: The engine on Buck2's configurations test data
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_configurations
       - name: The engine on Buck2's external_cells test data

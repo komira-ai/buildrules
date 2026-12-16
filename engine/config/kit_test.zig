@@ -340,7 +340,7 @@ fn stackHash() u64 {
 
 /// The coverage runner's step between the runs of a sweep (rules/coverage/tools/zig_cov_runner.zig, `saturateCounters`: a block's counter
 /// is one byte, which a sweep could bring round to zero); nothing under zig's own test runner.
-fn betweenRuns() void {
+pub fn betweenRuns() void {
     const root = @import("root");
     if (@hasDecl(root, "saturateCounters")) root.saturateCounters();
 }

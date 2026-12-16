@@ -13,6 +13,10 @@
 //! writes it: each configured target's label a key, and its value an object of the attributes asked for, by name, each the configured
 //! value as engine/select's json.zig writes one. The targets are sorted by their configured label's text, each once.
 //!
+//! When the root package file sets a configuration constructor, each target's configuration is the one it gives (modifier.zig); each
+//! soft error of a modifier that does not fit the grammar is a line of the error stream, ``Warning: soft error
+//! cfg_modifier_unresolvable: <message>``, and leaves the exit code as it is.
+//!
 //! Each target is configured with its dependencies (configured.zig): a dependency is printed as its configured label, and a toolchain
 //! target with its execution configuration too, `cell//pkg:name (cfg) (exec cfg)`. A target incompatible with its configuration by its
 //! own cause (it took a `select_incompatible`, or its `target_compatible_with` or `compatible_with` does not match) is left out, whether a
@@ -37,6 +41,7 @@ const attrs = @import("attrs");
 const data = @import("data.zig");
 const providers = @import("providers.zig");
 const graph = @import("graph.zig");
+const modifier = @import("modifier.zig");
 const platform = @import("platform.zig");
 const configured = @import("configured.zig");
 const Graph = graph.Graph;
@@ -190,9 +195,10 @@ fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Wri
     for (nodes.items) |n| {
         const cfg = try a.create(data.Configuration);
         cfg.* = try platform.targetConfiguration(g, n, flag);
+        const constructed = try modifier.targetConfiguration(g, n, cfg);
         // `buck2 cquery` leaves out an incompatible target it was given by name, as it does one of a pattern.
-        const c = try targets.requested(n, cfg, .pattern) orelse {
-            try skipped.append(a, try data.configured(n.label, cfg).text(a));
+        const c = try targets.requested(n, constructed, .pattern) orelse {
+            try skipped.append(a, try data.configured(n.label, constructed).text(a));
             continue;
         };
         try add(a, &found, c);
@@ -201,6 +207,7 @@ fn configureAll(a: Allocator, io: Io, g: *Graph, args: Args) (graph.Error || Wri
         if (c.forward) |actual| try add(a, &found, actual);
     }
     std.mem.sort(Found, found.items, {}, foundLess);
+    for (g.soft_errors.items) |s| try io.err.print("Warning: soft error {s}: {s}\n", .{ modifier.unresolvable, s });
     if (skipped.items.len != 0) {
         try io.err.print("Skipped {d} incompatible targets:\n", .{skipped.items.len});
         for (skipped.items) |s| try io.err.print("  {s}\n", .{s});

@@ -28,6 +28,7 @@ _DEPS = [
 _GROUPS = [
     "analysis",
     "cells",
+    "cfg_constructor",
     "configurations",
     "external_cells",
     "interpreter",

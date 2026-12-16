@@ -7,6 +7,7 @@ test {
     _ = @import("args_test.zig");
     _ = @import("bigint_test.zig");
     _ = @import("builtins_test.zig");
+    _ = @import("call_stack_test.zig");
     _ = @import("calls_test.zig");
     _ = @import("collections_test.zig");
     _ = @import("comprehension_test.zig");

@@ -116,10 +116,10 @@ export_file(
     visibility = ["//ci:"],
 )
 
-# The documentation site of the repository (rules/docs/README.md, "docs_site"): README.md and docs/*.md, the pages docs/docs.toml lists, and
-# the checks of each. docs/ has no BUCK file of its own, so that the root README.md and the pages under docs/ are files of one package, the
-# package of the call. The docs tools are this commit's: every action runs the docblocks and docsite built from tools/docs here, not a
-# release. The tool `buildrules` is the command line of this commit, on the PATH of every block; README.md runs it.
+# The documentation site of the repository (rules/docs/README.md, "docs_site"): README.md, docs/*.md and docs/measurements/*.md, the pages
+# docs/docs.toml lists, and the checks of each. docs/ has no BUCK file of its own, so that the root README.md and the pages under docs/ are
+# files of one package, the package of the call. The docs tools are this commit's: every action runs the docblocks and docsite built from
+# tools/docs here, not a release. The tool `buildrules` is the command line of this commit, on the PATH of every block; README.md runs it.
 #
 # The skill (docs/docs.toml `[skill]`): its text, skills/buildrules/skill.md, is a page of the call like the others (its blocks run, its links
 # resolve), and `:docs_skill` assembles it with the example files it links and the command reference into the bundle the site serves under
@@ -130,7 +130,7 @@ docs_site(
     manifest = "docs/docs.toml",
     tools = {"buildrules": "//cli:buildrules"},
     interpreters = {"sh": "buildrules//rules/pins:busybox"},
-    pages = ["README.md", "skills/buildrules/skill.md"] + glob(["docs/*.md"]),
+    pages = ["README.md", "skills/buildrules/skill.md"] + glob(["docs/*.md", "docs/measurements/*.md"]),
     examples = [":skill_example"],
     example_roots = ["skills/buildrules/examples"],
     skill = True,

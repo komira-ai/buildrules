@@ -12,6 +12,7 @@ test {
     _ = @import("cquery_test.zig");
     _ = @import("data_test.zig");
     _ = @import("matrix_test.zig");
+    _ = @import("modifier_test.zig");
     _ = @import("platform_test.zig");
     _ = @import("providers_test.zig");
     _ = @import("resolve_test.zig");

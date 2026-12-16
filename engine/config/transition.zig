@@ -99,7 +99,7 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
         for (d.map.keys(), d.map.values(), out) |k, v, *o| {
             if (k.value != .string or providers.Instance.of(v, providers.named("PlatformInfo")) == null) return g.refuse("{s}\n{s}", &.{ header, "transition function marked `split` must return a dict of `str` to `PlatformInfo`" });
             const held = try a.create(data.Configuration);
-            held.* = try c.configurationOf(v);
+            held.* = try platformConfiguration(g, header, v);
             o.* = .{ .key = try a.dupe(u8, k.value.string), .cfg = held };
         }
         std.mem.sort(Split, out, {}, splitLess);
@@ -107,10 +107,10 @@ fn compute(g: *Graph, tr: *const Transition, cfg: *const data.Configuration, val
     }
     if (providers.Instance.of(first, providers.named("PlatformInfo")) == null) return g.refuse("{s}\n{s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
     const new = try a.create(data.Configuration);
-    new.* = try c.configurationOf(first);
+    new.* = try platformConfiguration(g, header, first);
     const again = try c.call(new, refs, attrs_value, "applying transition again on transition output: ");
     if (providers.Instance.of(again, providers.named("PlatformInfo")) == null) return g.refuse("{s}\napplying transition again on transition output: {s}", &.{ header, "transition function not marked as `split` must return a `PlatformInfo`" });
-    const second = try c.configurationOf(again);
+    const second = try platformConfiguration(g, header, again);
     if (!new.eql(second)) {
         return g.refuse("{s}\ntransition applied again to transition output did not produce identical `PlatformInfo`, the diff:\n{s}", &.{ header, try diff(a, new, &second) });
     }
@@ -134,10 +134,7 @@ const Call = struct {
     }
 
     fn liftWith(c: *Call, e: EvalError, context: []const u8) Error {
-        if (e == error.OutOfMemory) return error.OutOfMemory;
-        var out: std.Io.Writer.Allocating = .init(c.g.a);
-        c.session.render(&out.writer, e) catch return error.OutOfMemory;
-        return c.g.refuse("{s}\n{s}{s}", &.{ c.header, context, std.mem.trimEnd(u8, out.written(), "\n") });
+        return liftError(c.g, c.session, c.header, e, context);
     }
 
     /// Calls the `impl` with `cfg` as its `platform`; what it returns.
@@ -173,38 +170,51 @@ const Call = struct {
         for (values, out) |v, *o| o.* = if (v) |x| try starlark(c.g, ev, x) else .none;
         return structOf(ev, names, out);
     }
+};
 
-    /// The configuration the `PlatformInfo` `v` makes (the file comment).
-    fn configurationOf(c: *Call, v: Value) Error!data.Configuration {
-        const g = c.g;
-        const a = g.a;
-        const fields = providers.Instance.of(v, providers.named("PlatformInfo")).?;
-        const label_value = fields.field("label").?;
-        if (label_value != .string) return c.refuseValue("the `label` of a `PlatformInfo` must be a string, not {s}", label_value);
-        const label = label_value.string;
-        const conf = providers.Instance.of(fields.field("configuration").?, providers.named("ConfigurationInfo")) orelse
-            return c.refuseValue("the `configuration` of a `PlatformInfo` must be a `ConfigurationInfo`, not {s}", fields.field("configuration").?);
-        const constraints = conf.field("constraints").?;
-        if (constraints != .dict) return c.refuseValue("the `constraints` of a `ConfigurationInfo` must be a dict, not {s}", constraints);
-        for ([_][]const u8{ "values", "root_values" }) |name| {
-            const x = conf.field(name).?;
-            if (x != .dict or x.dict.map.count() != 0) return g.refuse("{s}\n{s}", &.{ c.header, "`ConfigurationInfo` cannot have buckconfigs or root buckconfigs when it is used to create a platform" });
-        }
-        const out = try a.alloc(data.Constraint, constraints.dict.map.count());
-        for (constraints.dict.map.keys(), constraints.dict.map.values(), out) |k, x, *o| {
-            const key = labelOf(k.value) orelse return c.refuseValue("a key of the `constraints` of a `ConfigurationInfo` must be a `TargetLabel`, not {s}", k.value);
-            const value = providers.Instance.of(x, providers.named("ConstraintValueInfo")) orelse return c.refuseValue("a value of the `constraints` of a `ConfigurationInfo` must be a `ConstraintValueInfo`, not {s}", x);
-            const setting = providers.Instance.of(value.field("setting").?, providers.named("ConstraintSettingInfo")) orelse return c.refuseValue("the `setting` of a `ConstraintValueInfo` must be a `ConstraintSettingInfo`, not {s}", value.field("setting").?);
-            const setting_label = labelOf(setting.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintSettingInfo` must be a `TargetLabel`, not {s}", setting.field("label").?);
-            const value_label = labelOf(value.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not {s}", value.field("label").?);
-            if (!key.label.eql(setting_label.label)) return g.refuse("{s}\nkey `{s}` in constraints dict does not match constraint value `{s}`", &.{ c.header, key.text, value_label.text });
-            o.* = .{ .setting = key.label, .value = value_label.label };
-        }
-        if (data.check(label)) |why| return g.refuse("{s}\n`{s}`: {s}", &.{ c.header, label, why });
-        return data.Configuration.of(a, label, out);
+/// The refusal of an error `e` of the interpreter in `session`: `header`, then `context` and the error as the interpreter renders it.
+pub fn liftError(g: *Graph, session: *Session, header: []const u8, e: EvalError, context: []const u8) Error {
+    if (e == error.OutOfMemory) return error.OutOfMemory;
+    var out: std.Io.Writer.Allocating = .init(g.a);
+    session.render(&out.writer, e) catch return error.OutOfMemory;
+    return g.refuse("{s}\n{s}{s}", &.{ header, context, std.mem.trimEnd(u8, out.written(), "\n") });
+}
+
+/// The configuration the `PlatformInfo` `v` makes (the file comment); a refusal starts with `header`.
+pub fn platformConfiguration(g: *Graph, header: []const u8, v: Value) Error!data.Configuration {
+    const c: Refusing = .{ .g = g, .header = header };
+    const a = g.a;
+    const fields = providers.Instance.of(v, providers.named("PlatformInfo")).?;
+    const label_value = fields.field("label").?;
+    if (label_value != .string) return c.refuseValue("the `label` of a `PlatformInfo` must be a string, not {s}", label_value);
+    const label = label_value.string;
+    const conf = providers.Instance.of(fields.field("configuration").?, providers.named("ConfigurationInfo")) orelse
+        return c.refuseValue("the `configuration` of a `PlatformInfo` must be a `ConfigurationInfo`, not {s}", fields.field("configuration").?);
+    const constraints = conf.field("constraints").?;
+    if (constraints != .dict) return c.refuseValue("the `constraints` of a `ConfigurationInfo` must be a dict, not {s}", constraints);
+    for ([_][]const u8{ "values", "root_values" }) |name| {
+        const x = conf.field(name).?;
+        if (x != .dict or x.dict.map.count() != 0) return g.refuse("{s}\n{s}", &.{ c.header, "`ConfigurationInfo` cannot have buckconfigs or root buckconfigs when it is used to create a platform" });
     }
+    const out = try a.alloc(data.Constraint, constraints.dict.map.count());
+    for (constraints.dict.map.keys(), constraints.dict.map.values(), out) |k, x, *o| {
+        const key = labelOf(k.value) orelse return c.refuseValue("a key of the `constraints` of a `ConfigurationInfo` must be a `TargetLabel`, not {s}", k.value);
+        const value = providers.Instance.of(x, providers.named("ConstraintValueInfo")) orelse return c.refuseValue("a value of the `constraints` of a `ConfigurationInfo` must be a `ConstraintValueInfo`, not {s}", x);
+        const setting = providers.Instance.of(value.field("setting").?, providers.named("ConstraintSettingInfo")) orelse return c.refuseValue("the `setting` of a `ConstraintValueInfo` must be a `ConstraintSettingInfo`, not {s}", value.field("setting").?);
+        const setting_label = labelOf(setting.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintSettingInfo` must be a `TargetLabel`, not {s}", setting.field("label").?);
+        const value_label = labelOf(value.field("label").?) orelse return c.refuseValue("the `label` of a `ConstraintValueInfo` must be a `TargetLabel`, not {s}", value.field("label").?);
+        if (!key.label.eql(setting_label.label)) return g.refuse("{s}\nkey `{s}` in constraints dict does not match constraint value `{s}`", &.{ c.header, key.text, value_label.text });
+        o.* = .{ .setting = key.label, .value = value_label.label };
+    }
+    if (data.check(label)) |why| return g.refuse("{s}\n`{s}`: {s}", &.{ c.header, label, why });
+    return data.Configuration.of(a, label, out);
+}
 
-    fn refuseValue(c: *Call, comptime fmt: []const u8, v: Value) Error {
+const Refusing = struct {
+    g: *Graph,
+    header: []const u8,
+
+    fn refuseValue(c: Refusing, comptime fmt: []const u8, v: Value) Error {
         var out: std.Io.Writer.Allocating = .init(c.g.a);
         eval.value.writeRepr(&out.writer, v, 0) catch return error.OutOfMemory;
         const why = try std.fmt.allocPrint(c.g.a, fmt, .{out.written()});
@@ -309,37 +319,37 @@ pub fn labelValue(g: *Graph, l: labels.Label) Allocator.Error!Value {
 }
 
 /// An instance of the provider `name` with `values` for its fields, in their order.
-fn instance(ev: *Eval, comptime name: []const u8, values: []const Value) EvalError!Value {
+pub fn instance(ev: *Eval, comptime name: []const u8, values: []const Value) EvalError!Value {
     const p = providers.named(name);
     const i = try ev.arena.create(providers.Instance);
     i.* = .{ .provider = p, .fields = .{ .names = providers.fieldNames(p), .values = try ev.arena.dupe(Value, values) } };
     return i.toValue();
 }
 
-fn structOf(ev: *Eval, names: []const []const u8, values: []const Value) EvalError!Value {
+pub fn structOf(ev: *Eval, names: []const []const u8, values: []const Value) EvalError!Value {
     const s = try ev.arena.create(eval.value.Struct);
     s.* = .{ .names = names, .values = values };
     return .{ .structure = s };
 }
 
-fn emptyDict(ev: *Eval) EvalError!Value {
+pub fn emptyDict(ev: *Eval) EvalError!Value {
     const d = try ev.arena.create(eval.value.Dict);
     d.* = .{};
     return .{ .dict = d };
 }
 
 /// `ConstraintSettingInfo(label)`.
-fn settingValue(g: *Graph, ev: *Eval, setting: labels.Label) EvalError!Value {
+pub fn settingValue(g: *Graph, ev: *Eval, setting: labels.Label) EvalError!Value {
     return instance(ev, "ConstraintSettingInfo", &.{ try labelValue(g, setting), .none });
 }
 
 /// `ConstraintValueInfo(setting, label)`.
-fn constraintValue(g: *Graph, ev: *Eval, c: data.Constraint) EvalError!Value {
+pub fn constraintValue(g: *Graph, ev: *Eval, c: data.Constraint) EvalError!Value {
     return instance(ev, "ConstraintValueInfo", &.{ try settingValue(g, ev, c.setting), try labelValue(g, c.value) });
 }
 
 /// `ConfigurationInfo` of `constraints`, and of `values` (a config key and the value it must have).
-fn configurationValue(g: *Graph, ev: *Eval, constraints: []const data.Constraint, values: []const rules.KeyValue) EvalError!Value {
+pub fn configurationValue(g: *Graph, ev: *Eval, constraints: []const data.Constraint, values: []const rules.KeyValue) EvalError!Value {
     const cs = try emptyDict(ev);
     for (constraints) |c| try cs.dict.put(ev, try labelValue(g, c.setting), try constraintValue(g, ev, c));
     const vs = try emptyDict(ev);
@@ -348,13 +358,13 @@ fn configurationValue(g: *Graph, ev: *Eval, constraints: []const data.Constraint
 }
 
 /// The configuration `cfg` (bound) as a `PlatformInfo`.
-fn platformValue(g: *Graph, ev: *Eval, cfg: *const data.Configuration) EvalError!Value {
+pub fn platformValue(g: *Graph, ev: *Eval, cfg: *const data.Configuration) EvalError!Value {
     const b = cfg.bound;
     return instance(ev, "PlatformInfo", &.{ .{ .string = b.label }, try configurationValue(g, ev, b.constraints, &.{}) });
 }
 
 /// The providers of the configuration target `l`, as a value indexed by provider (`refs.cpu[ConstraintSettingInfo]`).
-fn collection(g: *Graph, ev: *Eval, l: labels.Label) EvalError!Value {
+pub fn collection(g: *Graph, ev: *Eval, l: labels.Label) EvalError!Value {
     const info = rules.info(g, l) catch |e| return switch (e) {
         error.OutOfMemory => ev.oom(),
         error.Refused => ev.fail("{}", &.{.{ .s = g.message }}),
@@ -403,7 +413,7 @@ fn collectionIndex(ev: *Eval, ptr: *const anyopaque, index: Value) EvalError!Val
 }
 
 /// The resolved value `v` as a value of the interpreter (the file comment).
-fn starlark(g: *Graph, ev: *Eval, v: NodeValue) EvalError!Value {
+pub fn starlark(g: *Graph, ev: *Eval, v: NodeValue) EvalError!Value {
     return switch (v) {
         // A resolved value holds no `select()`: resolve.zig took a branch of each, and refused a `select_fail`.
         .none, .select, .concat, .select_fail, .select_incompatible => .none,

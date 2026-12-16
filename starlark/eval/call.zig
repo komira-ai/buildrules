@@ -107,6 +107,9 @@ pub fn callValue(ev: *Eval, callee: Value, args: value.Args) Error!Value {
     if (ev.depth == ev.limits.max_depth) return ev.fail("Starlark call stack overflow", &.{});
     ev.depth += 1;
     defer ev.depth -= 1;
+    const frame: interp.Call = .{ .callee = callee, .site = ev.module, .parent = ev.calls };
+    ev.calls = &frame;
+    defer ev.calls = frame.parent;
     return switch (callee) {
         .function => |f| callFunction(ev, f, args),
         .builtin => |b| b.call(ev, null, args),
