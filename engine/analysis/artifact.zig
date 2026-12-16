@@ -44,8 +44,12 @@
 //! | one output bound to two actions | ``Attempted to bind an artifact which was already bound`` then ``\n  Artifact: `(<owner>)/<path>`, action: (target: `<owner>`, id: `<n>`)`` |
 //! | a path with no last part (`basename`, `extension`) | ``Artifact has no file name: `<short path>` `` |
 //!
-//! Buck2's associated artifacts (`with_associated_artifacts`, `without_associated_artifacts`) and promise artifacts are not here: no
-//! module of the engine makes them yet.
+//! An artifact may carry associated artifacts (Buck2's `AssociatedArtifacts`): the artifacts the action that produces it was given,
+//! which the module of actions attaches (`withAssociated`) to what `ctx.actions.write(..., with_inputs = True)`, `copy_file` and
+//! `copied_dir` return. A command line that reads the artifact reads them too (cmd_args.zig, `walk`), and a projection keeps them. They
+//! are no part of its identity: two artifacts that differ only in them are equal. Buck2's methods that change them
+//! (`with_associated_artifacts`, `without_associated_artifacts`) and promise artifacts are not here: no module of the engine makes
+//! them yet.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -88,8 +92,11 @@ pub const Output = struct {
     path: []const u8,
     /// The parts of `path` its `short_path` leaves out: its prefix.
     hidden: usize,
-    /// Declared with `dir = True`.
+    /// Declared with `dir = True`, or by an action that makes a directory.
     dir: bool,
+    /// Declared by an action that writes a file (`ctx.actions.write("name", ...)`): Buck2's `OutputType::File`. Neither this nor `dir`:
+    /// a file or a directory (`declare_output`, `copy_file`).
+    file: bool = false,
     /// What `has_content_based_path` said (Buck2's default, True, when not given); the path does not depend on it.
     content_based: bool,
     /// Where `declare_output` was called (out_path.zig, `callSite`).
@@ -119,6 +126,8 @@ pub const Artifact = struct {
     full: []const u8,
     /// Its identity as a dict key: two artifacts with one key are equal.
     key: []const u8,
+    /// What a command line that reads it reads too, each once.
+    associated: []const *const Artifact = &.{},
 
     pub fn toValue(x: *const Artifact) Value {
         return .{ .host = .{ .kind = &kind, .ptr = x } };
@@ -165,6 +174,14 @@ pub fn source(a: Allocator, s: attrs.node_value.SourceFile) Allocator.Error!Valu
 /// The artifact of the declared output `o`, not projected.
 pub fn declared(a: Allocator, o: *Output) Allocator.Error!Value {
     return (try make(a, .{ .output = o }, "", o.hidden)).toValue();
+}
+
+/// The artifact `x` carrying `associated` (each once) in place of its own associated artifacts.
+pub fn withAssociated(a: Allocator, x: *const Artifact, associated: []const *const Artifact) Allocator.Error!*const Artifact {
+    const y = try a.create(Artifact);
+    y.* = x.*;
+    y.associated = associated;
+    return y;
 }
 
 /// The artifact at `projected` below `base`, with `hidden` parts hidden.
@@ -345,7 +362,7 @@ fn asOutput(ev: *Eval, self: ?Value, args: Args) Error!Value {
 
 /// Refuses `x` as the output of an action: a source artifact, or an output of an analysis that is done (a dependency's: the analysis
 /// that runs is the only one not done).
-fn outputCheck(ev: *Eval, x: *const Artifact) Error!void {
+pub fn outputCheck(ev: *Eval, x: *const Artifact) Error!void {
     const o = x.output() orelse return ev.fail("attempted to use source artifact {} as the output of an action. Source artifacts may not be outputs.", &.{.{ .v = x.toValue() }});
     if (o.owner.done) {
         return ev.fail("attempted to use artifact {} as the output of an action, but it was already used by another action in {}", &.{ .{ .v = x.toValue() }, .{ .s = o.owner.text } });
@@ -368,7 +385,8 @@ fn project(ev: *Eval, self: ?Value, args: Args) Error!Value {
     if (p.string.len == 0) return x.toValue();
     // Buck2's `project`: with `hide_prefix`, the parts of the artifact's short path are hidden too.
     const hidden = x.hidden + if (hide.bool) out_path.parts(x.short) else 0;
-    return (try make(ev.arena, x.base, try out_path.join(ev.arena, x.projected, p.string), hidden)).toValue();
+    const y = try make(ev.arena, x.base, try out_path.join(ev.arena, x.projected, p.string), hidden);
+    return (try withAssociated(ev.arena, y, x.associated)).toValue();
 }
 
 fn asInput(ev: *Eval, self: ?Value, args: Args) Error!Value {

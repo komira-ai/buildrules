@@ -1,0 +1,290 @@
+//! `ctx.actions` (Buck2's `AnalysisActions`, written `<ctx.actions>`) and the actions one analysis registers through it (Buck2's
+//! `AnalysisRegistry` and `ActionsRegistry`: app/buck2_build_api/src/analysis/registry.rs and actions/registry.rs, at the commit
+//! analysis.zig names).
+//!
+//! A caller makes one `Actions` for an analysis, over the outputs the analysis declares (analysis/outputs.zig), and gives the analysis
+//! its value (`value`, as `Inputs.actions`), its outputs (`Inputs.outputs`) and its hook (`finishHook`, as `Inputs.finish`). Its methods
+//! are `declare_output` (outputs.zig) and the actions of write.zig and copy.zig.
+//!
+//! **An action's output** (`output`, Buck2's `get_or_declare_output`) is given as a string, which declares a new output of that name
+//! (with the type the action makes, and `has_content_based_path` as given, true when not), or as the `Artifact` or the `OutputArtifact`
+//! of an output the analysis declared. The refusals of one, in Buck2's words and order:
+//!
+//! | case | message |
+//! |---|---|
+//! | a source artifact, or an output of another analysis | artifact.zig's (`outputCheck`) |
+//! | a file where the action makes a directory, or the reverse | ``Expected <File \| Directory>, but `<short path>` is already declared as <Directory \| File>`` |
+//! | `has_content_based_path` given and not the output's | ``Artifact `<short path>` was declared with `has_content_based_path = <bool>`, but is now being used with `has_content_based_path = <bool>` `` |
+//!
+//! **Registering** an action binds each of its outputs to it (artifact.zig, `bindOutput`), numbered from 0 in the order the actions were
+//! registered: an output bound to an earlier action is refused there with Buck2's words. That is how two actions that produce one output
+//! are refused.
+//!
+//! **Once the analysis is done** (the hook, after every declared output was bound), each action in turn becomes its record
+//! (record.zig): its inputs and outputs by their paths, a write's content rendered (the content as it is then, so an argument added to a
+//! `cmd_args` after the call is in it, as in Buck2, which renders it when the action runs), and the record's name checked against those
+//! before it (record.zig, `Names`). The first refusal fails the analysis. `records` then holds every record, in order.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const eval = @import("starlark_eval");
+const analysis = @import("analysis");
+const record = @import("record.zig");
+const json = @import("json.zig");
+const write = @import("write.zig");
+const copy = @import("copy.zig");
+const Value = eval.value.Value;
+const Args = eval.value.Args;
+const Eval = eval.interp.Eval;
+const Error = eval.interp.Error;
+const Artifact = analysis.Artifact;
+const OutputArtifact = analysis.OutputArtifact;
+const out_path = analysis.out_path;
+
+/// What the actions of an analysis need to know of where they run.
+pub const Options = struct {
+    /// Where artifacts and cells are, relative to the project's root: the paths a write's content and a JSON file hold.
+    resolver: analysis.Resolver,
+    /// The absolute path of the project's root, below which `absolute = True` writes each path.
+    project_root: []const u8,
+};
+
+/// The `ctx.actions` of one analysis and the actions registered through it.
+pub const Actions = struct {
+    shown: []const u8 = "<ctx.actions>",
+    outputs: *analysis.Outputs,
+    options: Options,
+    pending: std.ArrayList(Pending) = .empty,
+    /// One record for each action, in the order they were registered: set once the analysis is done (`finishHook`).
+    records: []const record.Record = &.{},
+
+    /// The actions of the analysis that declares into `outputs`, made in `a`.
+    pub fn make(a: Allocator, outputs: *analysis.Outputs, options: Options) Allocator.Error!*Actions {
+        const x = try a.create(Actions);
+        x.* = .{ .outputs = outputs, .options = options };
+        return x;
+    }
+
+    /// `ctx.actions`.
+    pub fn value(x: *Actions) Value {
+        return .{ .host = .{ .kind = &kind, .ptr = x } };
+    }
+
+    /// What the analysis calls once it is done (`Inputs.finish`).
+    pub fn finishHook(x: *Actions) analysis.Finish {
+        return .{ .ctx = x, .call = finish };
+    }
+
+    fn of(v: Value) *Actions {
+        return @ptrCast(@alignCast(@constCast(v.host.ptr)));
+    }
+};
+
+/// One action as it was registered: what its record is made from once the analysis is done.
+pub const Pending = struct {
+    category: []const u8,
+    identifier: ?[]const u8,
+    /// The artifacts it reads, each once.
+    inputs: []const *const Artifact = &.{},
+    outputs: []const Produced,
+    work: Work,
+};
+
+/// An output of an action, and its type as Buck2's `BuildArtifact` has it: the type of its declaration.
+pub const Produced = struct {
+    artifact: *const Artifact,
+    type: record.OutputType,
+};
+
+/// What an action does, before its content is rendered.
+pub const Work = union(enum) {
+    write: struct { content: Value, is_executable: bool, absolute: bool, macro_files: ?[]const *const Artifact },
+    write_json: struct { content: Value, pretty: bool, absolute: bool },
+    write_macros_to_file: []const []const u8,
+    copy: record.Copy,
+    symlinked_dir: record.Dir,
+};
+
+/// Registers the action `p`: binds each of its outputs to it (refused when one is bound to another action).
+pub fn register(ev: *Eval, x: *Actions, p: Pending) Error!void {
+    const number: u32 = @intCast(x.pending.items.len);
+    for (p.outputs) |o| _ = try analysis.artifact.bindOutput(ev, o.artifact.toValue(), number);
+    try x.pending.append(ev.arena, p);
+}
+
+/// The output `v` of an action that makes a `ty` (Buck2's `get_or_declare_output`; see the file comment): a string declared, or the
+/// output an artifact or an output artifact is, checked. `content_based` is the action's `has_content_based_path`, null when not given.
+pub fn output(ev: *Eval, x: *Actions, v: Value, ty: record.OutputType, content_based: ?bool) Error!*const Artifact {
+    if (v == .string) {
+        const declared = Artifact.fromValue(try x.outputs.declare(ev, null, v.string, ty == .directory, content_based orelse true)).?;
+        declared.output().?.file = ty == .file;
+        return declared;
+    }
+    const a = if (OutputArtifact.fromValue(v)) |o| o.artifact else Artifact.fromValue(v).?;
+    try analysis.artifact.outputCheck(ev, a);
+    const o = a.output().?;
+    const was = typeOf(o);
+    if ((ty == .file and was == .directory) or (ty == .directory and was == .file)) {
+        return ev.fail("Expected {}, but `{}` is already declared as {}", &.{ .{ .s = typeName(ty) }, .{ .s = a.short }, .{ .s = typeName(was) } });
+    }
+    if (content_based) |c| if (c != o.content_based) {
+        return ev.fail("Artifact `{}` was declared with `has_content_based_path = {}`, but is now being used with `has_content_based_path = {}`", &.{ .{ .s = a.short }, .{ .s = boolText(o.content_based) }, .{ .s = boolText(c) } });
+    };
+    return a;
+}
+
+/// The type an output was declared with.
+pub fn typeOf(o: *const analysis.artifact.Output) record.OutputType {
+    if (o.dir) return .directory;
+    if (o.file) return .file;
+    return .file_or_directory;
+}
+
+/// Buck2's name of an output type (its `Debug`).
+fn typeName(t: record.OutputType) []const u8 {
+    return switch (t) {
+        .file_or_directory => "FileOrDirectory",
+        .file => "File",
+        .directory => "Directory",
+    };
+}
+
+fn boolText(b: bool) []const u8 {
+    return if (b) "true" else "false";
+}
+
+/// The value of `has_content_based_path` or `executable_bit_override` (its type checked): null for None or not given.
+pub fn optBool(v: ?Value) ?bool {
+    const x = v orelse return null;
+    return if (x == .bool) x.bool else null;
+}
+
+/// The value of a `bool` parameter (its type checked): false when not given.
+pub fn flag(v: ?Value) bool {
+    return if (v) |x| x.bool else false;
+}
+
+/// Refuses a parameter the engine has no use for yet, given a value other than its default `none_or_false`.
+pub fn unsupported(ev: *Eval, method: []const u8, name: []const u8, v: ?Value) Error!void {
+    const x = v orelse return;
+    if (x == .none or (x == .bool and !x.bool)) return;
+    return ev.fail("ctx.actions.{}: `{}` is not supported by the engine yet", &.{ .{ .s = method }, .{ .s = name } });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Once the analysis is done.
+
+fn finish(ctx: *anyopaque, ev: *Eval) Error!void {
+    const x: *Actions = @ptrCast(@alignCast(ctx));
+    const records = try ev.arena.alloc(record.Record, x.pending.items.len);
+    var names: record.Names = .{};
+    for (x.pending.items, records) |p, *r| {
+        r.* = try recordOf(ev, x, p);
+        if (try names.add(ev.arena, r.*)) |message| return ev.fail("{}", &.{.{ .s = message }});
+    }
+    x.records = records;
+}
+
+/// The record of the action `p`, its content rendered.
+fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
+    const a = ev.arena;
+    const inputs = try a.alloc(record.Input, p.inputs.len);
+    for (p.inputs, inputs) |in, *r| r.* = try inputOf(a, in);
+    const outputs = try a.alloc(record.Output, p.outputs.len);
+    for (p.outputs, outputs) |o, *r| {
+        const out = o.artifact.output().?;
+        r.* = .{ .path = try out_path.output(a, out.owner.label, out.path), .type = o.type, .content_based = out.content_based };
+    }
+    const opt = x.options;
+    const payload: record.Payload = switch (p.work) {
+        .write => |w| .{ .write = .{
+            .content = try std.mem.join(a, "\n", try analysis.render.argv(ev, w.content, opt.resolver, if (w.absolute) opt.project_root else null)),
+            .is_executable = w.is_executable,
+            .absolute = w.absolute,
+            .macro_files = if (w.macro_files) |files| try paths(a, files) else null,
+        } },
+        .write_json => |w| .{ .write_json = .{
+            .content = try json.write(ev, w.content, opt.resolver, .{ .pretty = w.pretty, .root = if (w.absolute) opt.project_root else null }),
+            .pretty = w.pretty,
+            .absolute = w.absolute,
+        } },
+        .write_macros_to_file => |contents| .{ .write_macros_to_file = .{ .contents = contents } },
+        .copy => |c| .{ .copy = c },
+        .symlinked_dir => |d| .{ .symlinked_dir = d },
+    };
+    return .{ .category = p.category, .identifier = p.identifier, .inputs = inputs, .outputs = outputs, .payload = payload };
+}
+
+/// The input of the artifact `in`: a source by its cell and path, an output by its owner, its action and its path; with the edge to
+/// the directory output it is, or is below.
+fn inputOf(a: Allocator, in: *const Artifact) Allocator.Error!record.Input {
+    switch (try analysis.artifact.location(a, in)) {
+        .source => |s| return .{ .base = .{ .source = .{ .cell = s.cell, .path = s.path } } },
+        .output => |p| {
+            const o = in.output().?;
+            const tree = if (o.dir) try out_path.output(a, o.owner.label, o.path) else null;
+            return .{ .base = .{ .output = .{ .owner = o.owner.text, .action = o.action.?, .path = p } }, .tree = tree };
+        },
+    }
+}
+
+/// The paths below the project's root of the outputs `files`.
+fn paths(a: Allocator, files: []const *const Artifact) Allocator.Error![]const []const u8 {
+    const out = try a.alloc([]const u8, files.len);
+    for (files, out) |f, *p| {
+        const o = f.output().?;
+        p.* = try out_path.output(a, o.owner.label, o.path);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The value.
+
+const kind: eval.value.HostKind = .{ .name = "AnalysisActions", .repr = writeActions, .attr = attr, .attr_names = attrNames };
+
+fn writeActions(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    const x: *const Actions = @ptrCast(@alignCast(ptr));
+    return w.writeAll(x.shown);
+}
+
+const methods = [_]eval.value.Builtin{
+    .{ .name = "copied_dir", .call = copy.copiedDir },
+    .{ .name = "copy_dir", .call = copy.copyDir },
+    .{ .name = "copy_file", .call = copy.copyFile },
+    .{ .name = "declare_output", .call = declareOutput },
+    .{ .name = "symlink_file", .call = copy.symlinkFile },
+    .{ .name = "symlinked_dir", .call = copy.symlinkedDir },
+    .{ .name = "write", .call = write.write },
+    .{ .name = "write_json", .call = write.writeJson },
+};
+
+const method_names = blk: {
+    var names: [methods.len][]const u8 = undefined;
+    for (methods, &names) |m, *n| n.* = m.name;
+    break :blk names;
+};
+
+fn attr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
+    for (&methods) |*m| {
+        if (!std.mem.eql(u8, m.name, name)) continue;
+        const b = try ev.arena.create(eval.value.Bound);
+        b.* = .{ .receiver = .{ .host = .{ .kind = &kind, .ptr = ptr } }, .method = m };
+        return .{ .bound = b };
+    }
+    return null;
+}
+
+fn attrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
+    return &method_names;
+}
+
+/// The `Actions` a method was called on.
+pub fn self(v: ?Value) *Actions {
+    return Actions.of(v.?);
+}
+
+fn declareOutput(ev: *Eval, this: ?Value, args: Args) Error!Value {
+    return analysis.outputs.declareOutput(ev, self(this).outputs, args);
+}
