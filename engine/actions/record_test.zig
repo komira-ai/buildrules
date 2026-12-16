@@ -78,8 +78,11 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     try expectDecodeError(error.UnknownValue, "TACT\x01\x06");
     try expectDecodeError(error.UnknownValue, "TACT\x01\x00");
     try expectDecodeError(error.TrailingBytes, good ++ "\x00");
-    // Each strict prefix ends inside a field.
-    for (0..good.len) |n| try expectDecodeError(error.Truncated, good[0..n]);
+    // Each strict prefix of each record's bytes ends inside a field.
+    for (records) |r| {
+        const bytes = try record.encode(arena.allocator(), r);
+        for (0..bytes.len) |n| try expectDecodeError(error.Truncated, bytes[0..n]);
+    }
     // The category's length written in two bytes.
     try expectDecodeError(error.NonMinimalVarint, "TACT\x01\x01\x85\x00write");
     // A varint of eleven bytes, and one of ten whose last byte sets a bit past 64.

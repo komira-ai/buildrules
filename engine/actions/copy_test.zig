@@ -8,7 +8,7 @@ const t = std.testing;
 test "copy: copy_file, symlink_file and copy_dir of a source and of an output, each one input and one output" {
     try kit.expectBody(
         \\    w = ctx.actions.write("w", "x")
-        \\    a = ctx.actions.copy_file("a", test_artifact("s/a.c"))
+        \\    a = ctx.actions.copy_file("a", test_artifact("s/a.c"), has_content_based_path = None, executable_bit_override = None)
         \\    b = ctx.actions.copy_file(ctx.actions.declare_output("b").as_output(), w, executable_bit_override = True)
         \\    c = ctx.actions.symlink_file("c", w, has_content_based_path = False)
         \\    d = ctx.actions.copy_dir("d", test_artifact("tree"), executable_bit_override = False)

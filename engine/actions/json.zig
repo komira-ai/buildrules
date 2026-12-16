@@ -49,23 +49,29 @@ pub const Layout = struct {
 
 /// The bytes of `v` as JSON, made in `ev.arena`, its paths through `r`; a refusal under Buck2's context (see the file comment).
 pub fn write(ev: *Eval, v: Value, r: analysis.Resolver, layout: Layout) Error![]const u8 {
-    var j: Json = .{ .ev = ev, .r = r, .layout = layout };
-    j.value(v, 0) catch |e| {
+    // Measured, then written into a buffer of that length: the same walk twice, over values that do not change in between.
+    var measure: Json = .{ .ev = ev, .r = r, .layout = layout };
+    measure.value(v, 0) catch |e| {
         if (e != error.Starlark) return e;
         return ev.fail("Error converting to JSON for `write_json`\n\nCaused by:\n    {}", &.{.{ .s = ev.failure.message }});
     };
-    if (layout.pretty) try j.put("\n");
-    return j.out.items;
+    var j: Json = .{ .ev = ev, .r = r, .layout = layout, .out = try ev.arena.alloc(u8, measure.len + @intFromBool(layout.pretty)) };
+    try j.value(v, 0);
+    if (layout.pretty) j.put("\n");
+    return j.out;
 }
 
 const Json = struct {
     ev: *Eval,
     r: analysis.Resolver,
     layout: Layout,
-    out: std.ArrayList(u8) = .empty,
+    /// Where the bytes go; empty while measuring.
+    out: []u8 = &.{},
+    len: usize = 0,
 
-    fn put(j: *Json, s: []const u8) Error!void {
-        return j.out.appendSlice(j.ev.arena, s);
+    fn put(j: *Json, s: []const u8) void {
+        if (j.out.len != 0) @memcpy(j.out[j.len..][0..s.len], s);
+        j.len += s.len;
     }
 
     fn value(j: *Json, v: Value, depth: usize) Error!void {
@@ -80,11 +86,11 @@ const Json = struct {
             .list => |l| return j.array(l.items.items, depth),
             .tuple => |xs| return j.array(xs, depth),
             .dict => |d| {
-                try j.open("{");
+                j.open("{");
                 for (d.map.keys(), d.map.values(), 0..) |k, x, i| {
-                    try j.member(i, depth);
+                    j.member(i, depth);
                     try j.key(k.value);
-                    try j.colon();
+                    j.colon();
                     try j.value(x, depth + 1);
                 }
                 return j.close("}", d.map.count(), depth);
@@ -112,11 +118,9 @@ const Json = struct {
         // `isJson` takes a `Label` and a `TargetLabel` of the label types.
         if (analysis.label.Label.fromValue(v)) |l| return l.text;
         if (analysis.label.CellPath.fromValue(v)) |c| return c.text;
-        if (Artifact.fromValue(v)) |x| {
-            _ = try analysis.artifact.input(ev, v);
-            return try analysis.render.pathText(ev.arena, try j.r.artifact(j.r.ctx, ev.arena, x), j.layout.root);
-        }
-        if (OutputArtifact.fromValue(v)) |o| return try analysis.render.pathText(ev.arena, try j.r.artifact(j.r.ctx, ev.arena, o.artifact), j.layout.root);
+        // An artifact or an output artifact: every output is bound by the time the content is written.
+        const artifact = if (OutputArtifact.fromValue(v)) |o| o.artifact else Artifact.fromValue(v);
+        if (artifact) |x| return try analysis.render.pathText(ev.arena, try j.r.artifact(j.r.ctx, ev.arena, x), j.layout.root);
         const c = analysis.CmdArgs.fromValue(v) orelse return null;
         const o = c.options orelse return null;
         if (o.delimiter == null) return null;
@@ -149,65 +153,65 @@ const Json = struct {
     }
 
     fn array(j: *Json, xs: []const Value, depth: usize) Error!void {
-        try j.open("[");
+        j.open("[");
         for (xs, 0..) |x, i| {
-            try j.member(i, depth);
+            j.member(i, depth);
             try j.value(x, depth + 1);
         }
         return j.close("]", xs.len, depth);
     }
 
     fn object(j: *Json, names: []const []const u8, values: []const Value, depth: usize) Error!void {
-        try j.open("{");
+        j.open("{");
         for (names, values, 0..) |n, x, i| {
-            try j.member(i, depth);
-            try j.string(n);
-            try j.colon();
+            j.member(i, depth);
+            j.string(n);
+            j.colon();
             try j.value(x, depth + 1);
         }
         return j.close("}", names.len, depth);
     }
 
-    fn open(j: *Json, bracket: []const u8) Error!void {
+    fn open(j: *Json, bracket: []const u8) void {
         return j.put(bracket);
     }
 
     /// What comes before the member `i` of a container at `depth`: a comma after the first; pretty, a newline and the indent.
-    fn member(j: *Json, i: usize, depth: usize) Error!void {
-        if (i != 0) try j.put(",");
-        if (j.layout.pretty) try j.newline(depth + 1);
+    fn member(j: *Json, i: usize, depth: usize) void {
+        if (i != 0) j.put(",");
+        if (j.layout.pretty) j.newline(depth + 1);
     }
 
-    fn colon(j: *Json) Error!void {
+    fn colon(j: *Json) void {
         return j.put(if (j.layout.pretty) ": " else ":");
     }
 
     /// The end of a container at `depth` that had `n` members: pretty, a non-empty one ends on a line of its own.
-    fn close(j: *Json, bracket: []const u8, n: usize, depth: usize) Error!void {
-        if (j.layout.pretty and n != 0) try j.newline(depth);
+    fn close(j: *Json, bracket: []const u8, n: usize, depth: usize) void {
+        if (j.layout.pretty and n != 0) j.newline(depth);
         return j.put(bracket);
     }
 
-    fn newline(j: *Json, depth: usize) Error!void {
-        try j.put("\n");
-        for (0..depth) |_| try j.put("  ");
+    fn newline(j: *Json, depth: usize) void {
+        j.put("\n");
+        for (0..depth) |_| j.put("  ");
     }
 
     /// A string as serde_json writes one.
-    fn string(j: *Json, s: []const u8) Error!void {
-        try j.put("\"");
+    fn string(j: *Json, s: []const u8) void {
+        j.put("\"");
         for (s, 0..) |c, i| switch (c) {
-            '"' => try j.put("\\\""),
-            '\\' => try j.put("\\\\"),
-            0x08 => try j.put("\\b"),
-            0x0c => try j.put("\\f"),
-            '\n' => try j.put("\\n"),
-            '\r' => try j.put("\\r"),
-            '\t' => try j.put("\\t"),
-            0...7, 0x0b, 0x0e...0x1f => try j.put(&.{ '\\', 'u', '0', '0', '0' + (c >> 4), "0123456789abcdef"[c & 15] }),
-            else => try j.put(s[i .. i + 1]),
+            '"' => j.put("\\\""),
+            '\\' => j.put("\\\\"),
+            0x08 => j.put("\\b"),
+            0x0c => j.put("\\f"),
+            '\n' => j.put("\\n"),
+            '\r' => j.put("\\r"),
+            '\t' => j.put("\\t"),
+            0...7, 0x0b, 0x0e...0x1f => j.put(&.{ '\\', 'u', '0', '0', '0' + (c >> 4), "0123456789abcdef"[c & 15] }),
+            else => j.put(s[i .. i + 1]),
         };
-        try j.put("\"");
+        j.put("\"");
     }
 };
 

@@ -47,7 +47,7 @@ test "write: an output declared before, by its artifact or its output artifact, 
         \\    o = ctx.actions.declare_output("p", "o")
         \\    f = ctx.actions.declare_output("f", has_content_based_path = False)
         \\    ctx.actions.write(o, "1")
-        \\    ctx.actions.write(f.as_output(), "2", has_content_based_path = False)
+        \\    ctx.actions.write(f.as_output(), "2", has_content_based_path = False, dep_files_fingerprint_using_canonical_paths = False, exec_group = None)
         \\    out = [o, f]
     , "[<build artifact p/o bound to root//:t ({L})>, <build artifact f bound to root//:t ({L})>]" ++
         "\nwrite p/o [] -> [{t}/p/o file_or_directory]: \"1\"" ++
@@ -144,6 +144,9 @@ test "write: allow_args = True gives the artifact and the files its macros write
 }
 
 test "write: each parameter's type is checked with Buck2's words, and a parameter the engine does not implement is refused by name" {
+    try kit.expectBodyRefused("    ctx.actions.write(\"w\")\n", "write: missing argument for content");
+    try kit.expectBodyRefused("    ctx.actions.write_json(\"j\")\n", "write_json: missing argument for content");
+    try kit.expectBodyRefused("    ctx.actions.write_json(\"j\", [], use_dep_files_placeholder_for_content_based_paths = True)\n", "ctx.actions.write_json: `use_dep_files_placeholder_for_content_based_paths` is not supported by the engine yet");
     try kit.expectBodyRefused("    ctx.actions.write(1, \"x\")\n", "Type of parameter `output` doesn't match, expected `Artifact | OutputArtifact | str`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", 1)\n", "Type of parameter `content` doesn't match, expected `" ++ analysis.typing.arg_or_list_text ++ "`, actual `int (repr: 1)`");
     try kit.expectBodyRefused("    ctx.actions.write(\"w\", (\"a\",))\n", "Type of parameter `content` doesn't match, expected `" ++ analysis.typing.arg_or_list_text ++ "`, actual `tuple (repr: (\"a\",))`");
@@ -176,7 +179,7 @@ test "write_json: with_inputs = True gives a WriteJsonCliArgs that writes the fi
 }
 
 test "actions: ctx.actions is written <ctx.actions> and lists its methods" {
-    try kit.expectBody("    out = [repr(ctx.actions), dir(ctx.actions)]\n",
-        \\["<ctx.actions>", ["copied_dir", "copy_dir", "copy_file", "declare_output", "symlink_file", "symlinked_dir", "write", "write_json"]]
+    try kit.expectBody("    out = [repr(ctx.actions), dir(ctx.actions), hasattr(ctx.actions, \"run_later\")]\n",
+        \\["<ctx.actions>", ["copied_dir", "copy_dir", "copy_file", "declare_output", "symlink_file", "symlinked_dir", "write", "write_json"], False]
     );
 }

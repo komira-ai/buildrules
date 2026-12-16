@@ -194,66 +194,71 @@ pub const EncodeError = Allocator.Error || error{Inconsistent};
 /// The canonical bytes of `r`, made in `a`.
 pub fn encode(a: Allocator, r: Record) EncodeError![]u8 {
     if (!consistent(r)) return error.Inconsistent;
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(a);
-    var w: Out = .{ .a = a, .out = &out };
-    try w.bytes(magic);
-    try w.byte(version);
-    try w.byte(@intFromEnum(r.kind()));
-    try w.str(r.category);
-    try w.optStr(r.identifier);
-    try w.uvarint(r.inputs.len);
+    // Measured, then written into a buffer of that length.
+    var measure: Out = .{};
+    emit(&measure, r);
+    var w: Out = .{ .buf = try a.alloc(u8, measure.len) };
+    emit(&w, r);
+    return w.buf;
+}
+
+fn emit(w: *Out, r: Record) void {
+    w.bytes(magic);
+    w.byte(version);
+    w.byte(@intFromEnum(r.kind()));
+    w.str(r.category);
+    w.optStr(r.identifier);
+    w.uvarint(r.inputs.len);
     for (r.inputs) |in| {
         switch (in.base) {
             .source => |s| {
-                try w.byte(1);
-                try w.str(s.cell);
-                try w.str(s.path);
+                w.byte(1);
+                w.str(s.cell);
+                w.str(s.path);
             },
             .output => |o| {
-                try w.byte(2);
-                try w.str(o.owner);
-                try w.uvarint(o.action);
-                try w.str(o.path);
+                w.byte(2);
+                w.str(o.owner);
+                w.uvarint(o.action);
+                w.str(o.path);
             },
         }
-        try w.optStr(in.tree);
+        w.optStr(in.tree);
     }
-    try w.uvarint(r.outputs.len);
+    w.uvarint(r.outputs.len);
     for (r.outputs) |o| {
-        try w.str(o.path);
-        try w.byte(@intFromEnum(o.type));
-        try w.boolean(o.content_based);
+        w.str(o.path);
+        w.byte(@intFromEnum(o.type));
+        w.boolean(o.content_based);
     }
     switch (r.payload) {
         .write => |x| {
-            try w.str(x.content);
-            try w.boolean(x.is_executable);
-            try w.boolean(x.absolute);
-            try w.boolean(x.macro_files != null);
-            if (x.macro_files) |files| try w.strs(files);
+            w.str(x.content);
+            w.boolean(x.is_executable);
+            w.boolean(x.absolute);
+            w.boolean(x.macro_files != null);
+            if (x.macro_files) |files| w.strs(files);
         },
         .write_json => |x| {
-            try w.str(x.content);
-            try w.boolean(x.pretty);
-            try w.boolean(x.absolute);
+            w.str(x.content);
+            w.boolean(x.pretty);
+            w.boolean(x.absolute);
         },
-        .write_macros_to_file => |x| try w.strs(x.contents),
+        .write_macros_to_file => |x| w.strs(x.contents),
         .copy => |x| {
-            try w.byte(@intFromEnum(x.mode));
-            try w.optBool(x.executable);
+            w.byte(@intFromEnum(x.mode));
+            w.optBool(x.executable);
         },
         .symlinked_dir => |x| {
-            try w.byte(@intFromEnum(x.mode));
-            try w.optBool(x.executable);
-            try w.uvarint(x.entries.len);
+            w.byte(@intFromEnum(x.mode));
+            w.optBool(x.executable);
+            w.uvarint(x.entries.len);
             for (x.entries) |e| {
-                try w.str(e.path);
-                try w.uvarint(e.input);
+                w.str(e.path);
+                w.uvarint(e.input);
             }
         },
     }
-    return out.toOwnedSlice(a);
 }
 
 /// Whether the counts of `r` agree with its kind (see the file comment).
@@ -272,46 +277,48 @@ fn consistent(r: Record) bool {
     };
 }
 
+/// Where `emit` writes: `buf`, or, while it is empty, nowhere (the length is measured).
 const Out = struct {
-    a: Allocator,
-    out: *std.ArrayList(u8),
+    buf: []u8 = &.{},
+    len: usize = 0,
 
-    fn byte(w: Out, b: u8) Allocator.Error!void {
-        return w.out.append(w.a, b);
+    fn byte(w: *Out, b: u8) void {
+        w.bytes(&.{b});
     }
 
-    fn bytes(w: Out, s: []const u8) Allocator.Error!void {
-        return w.out.appendSlice(w.a, s);
+    fn bytes(w: *Out, s: []const u8) void {
+        if (w.buf.len != 0) @memcpy(w.buf[w.len..][0..s.len], s);
+        w.len += s.len;
     }
 
-    fn boolean(w: Out, b: bool) Allocator.Error!void {
-        return w.byte(@intFromBool(b));
+    fn boolean(w: *Out, b: bool) void {
+        w.byte(@intFromBool(b));
     }
 
-    fn uvarint(w: Out, n: u64) Allocator.Error!void {
+    fn uvarint(w: *Out, n: u64) void {
         var x = n;
-        while (x >= 0x80) : (x >>= 7) try w.byte(@as(u8, @truncate(x)) | 0x80);
-        return w.byte(@truncate(x));
+        while (x >= 0x80) : (x >>= 7) w.byte(@as(u8, @truncate(x)) | 0x80);
+        w.byte(@truncate(x));
     }
 
-    fn str(w: Out, s: []const u8) Allocator.Error!void {
-        try w.uvarint(s.len);
-        return w.bytes(s);
+    fn str(w: *Out, s: []const u8) void {
+        w.uvarint(s.len);
+        w.bytes(s);
     }
 
-    fn strs(w: Out, xs: []const []const u8) Allocator.Error!void {
-        try w.uvarint(xs.len);
-        for (xs) |x| try w.str(x);
+    fn strs(w: *Out, xs: []const []const u8) void {
+        w.uvarint(xs.len);
+        for (xs) |x| w.str(x);
     }
 
-    fn optStr(w: Out, s: ?[]const u8) Allocator.Error!void {
-        try w.boolean(s != null);
-        if (s) |x| try w.str(x);
+    fn optStr(w: *Out, s: ?[]const u8) void {
+        w.boolean(s != null);
+        if (s) |x| w.str(x);
     }
 
-    fn optBool(w: Out, b: ?bool) Allocator.Error!void {
-        try w.boolean(b != null);
-        if (b) |x| try w.boolean(x);
+    fn optBool(w: *Out, b: ?bool) void {
+        w.boolean(b != null);
+        if (b) |x| w.boolean(x);
     }
 };
 

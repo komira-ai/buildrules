@@ -87,9 +87,9 @@ test "write_json: a cmd_args as the list of its arguments, joined into one strin
     );
 }
 
-test "write_json: a label with its configuration, a target label without, a provider instance as its fields in declared order (fixture 9)" {
-    try expectJson("", "[ctx.label, ctx.label.raw_target(), P(a = 1, b = [ctx.label.raw_target()])]",
-        \\["root//:t ({L})","root//:t",{"b":["root//:t"],"a":1}]
+test "write_json: a label with its configuration, a target label without, a cell path, a provider instance as its fields in declared order (fixture 9)" {
+    try expectJson("", "[ctx.label, ctx.label.raw_target(), ctx.label.path, P(a = 1, b = [ctx.label.raw_target()])]",
+        \\["root//:t ({L})","root//:t","root//",{"b":["root//:t"],"a":1}]
     );
 }
 
