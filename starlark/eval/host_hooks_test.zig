@@ -1,5 +1,5 @@
 //! The hooks a host kind may have past its name and `repr` (value.zig, `HostKind`): its attributes (`v.name`, `getattr`, `hasattr`,
-//! `dir`), its index (`v[i]`), its length (`len(v)`), its `in`, its equality with other values, its key (a dict's or a set's) and what `json.encode` writes for it; and a kind with none of
+//! `dir`), its index (`v[i]`), its length (`len(v)`), the values iterating over it gives, its `in`, its equality with other values, its key (a dict's or a set's) and what `json.encode` writes for it; and a kind with none of
 //! them, which keeps the evaluator's refusals. Then `Session.call`: the host calls a function of a module after the module ran and froze.
 
 const std = @import("std");
@@ -11,9 +11,9 @@ const Error = eval.interp.Error;
 const Writer = std.Io.Writer;
 const t = std.testing;
 
-/// A point: attributes `x` and `y`, indexed by 0 and 1, holding the ints it is made of, equal to a point of the same two ints, written
-/// to JSON as an object of its two attributes.
-const Point = struct { x: i64, y: i64, key: []const u8 };
+/// A point: attributes `x` and `y`, indexed by 0 and 1, holding the ints it is made of, iterated as those two, equal to a point of the
+/// same two ints, written to JSON as an object of its two attributes.
+const Point = struct { x: i64, y: i64, key: []const u8, coords: [2]Value };
 
 fn pointOf(ptr: *const anyopaque) *const Point {
     return @ptrCast(@alignCast(ptr));
@@ -46,6 +46,10 @@ fn pointLen(_: *Eval, _: *const anyopaque) Error!u64 {
     return 2;
 }
 
+fn pointItems(ptr: *const anyopaque) []const Value {
+    return &pointOf(ptr).coords;
+}
+
 fn pointContains(ev: *Eval, ptr: *const anyopaque, x: Value) Error!bool {
     const p = pointOf(ptr);
     return try eval.value.equals(ev, x, Value.of(p.x)) or try eval.value.equals(ev, x, Value.of(p.y));
@@ -76,6 +80,7 @@ const point_kind: eval.value.HostKind = .{
     .attr_names = pointAttrNames,
     .index = pointIndex,
     .len = pointLen,
+    .items = pointItems,
     .contains = pointContains,
     .equals = pointEquals,
     .key = pointKey,
@@ -87,7 +92,7 @@ fn pointFn(ev: *Eval, _: ?Value, args: eval.value.Args) Error!Value {
     const p = try ev.arena.create(Point);
     const x = eval.int.toI64(args.positional[0].int).?;
     const y = eval.int.toI64(args.positional[1].int).?;
-    p.* = .{ .x = x, .y = y, .key = try std.fmt.allocPrint(ev.arena, "{d},{d}", .{ x, y }) };
+    p.* = .{ .x = x, .y = y, .key = try std.fmt.allocPrint(ev.arena, "{d},{d}", .{ x, y }), .coords = .{ args.positional[0], args.positional[1] } };
     return .{ .host = .{ .kind = &point_kind, .ptr = p } };
 }
 
@@ -168,6 +173,21 @@ test "a host kind's len is what len(v) gives" {
     );
 }
 
+test "a host kind's items are what a for loop, a comprehension and the builtins that take an iterable go over, in order" {
+    try runs(
+        \\p = point(3, 4)
+        \\seen = []
+        \\for v in p:
+        \\    seen.append(v)
+        \\assert_eq(seen, [3, 4])
+        \\assert_eq([v * 2 for v in p], [6, 8])
+        \\assert_eq(list(p), [3, 4])
+        \\assert_eq(tuple(p), (3, 4))
+        \\assert_eq(sorted(point(5, 1)), [1, 5])
+        \\assert_eq(list(enumerate(p)), [(0, 3), (1, 4)])
+    );
+}
+
 test "a host kind's in answers x in v and x not in v" {
     try runs(
         \\p = point(3, 4)
@@ -218,6 +238,8 @@ test "a host kind with none of the hooks keeps the evaluator's refusals, and is 
     try refused("bare.x", "Object of type `Bare` has no attribute `x`");
     try refused("bare[0]", "unhandled index operation Bare[int]");
     try refused("len(bare)", "len: value of type Bare has no len");
+    try refused("[x for x in bare]", "Bare value is not iterable");
+    try refused("list(bare)", "list: got Bare, want iterable");
     try refused("1 in bare", "unknown binary op: int in Bare");
     try refused("1 not in bare", "unknown binary op: int not in Bare");
     try refused("json.encode(bare)", "Operation `serde::serialize` not supported on type `Bare`");

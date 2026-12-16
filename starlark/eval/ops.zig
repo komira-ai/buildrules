@@ -102,6 +102,7 @@ pub fn iterator(v: Value) ?Iter {
         },
         .range => |r| return .{ .over = .{ .range = r.* } },
         .enum_type => |t| return .{ .over = .{ .slice = t.values } },
+        .host => |h| return .{ .over = .{ .slice = (h.kind.items orelse return null)(h.ptr) } },
         else => return null,
     }
 }
