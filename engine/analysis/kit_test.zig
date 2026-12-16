@@ -210,7 +210,9 @@ pub const Fixture = struct {
 /// `get_args(x)`, the argument list of `x` rendered through `resolver`; `render_args(x, env = {})`, all of what render.zig gives, as a
 /// struct of `argv`, `env` (a list of `(name, value)`), `inputs`, `requires` (what the command needs of each input), `outputs` and
 /// `hidden` (lists of paths); `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; and `check_written(x)`, the
-/// repr of `x` once each writer shorter than it has refused it.
+/// repr of `x` once each writer shorter than it has refused it; and `test_projection(values, index = 0, like = None)`, a transitive set's
+/// arguments projection standing for `values` (cmd_args.zig, `Projection`), of the set of the projection `like` when one is given, else
+/// of a set of its own.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -219,6 +221,7 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "render_args", .value = .{ .builtin = &b_render_args } },
         .{ .name = "make_inputs", .value = .{ .builtin = &b_make_inputs } },
         .{ .name = "check_written", .value = .{ .builtin = &b_check_written } },
+        .{ .name = "test_projection", .value = .{ .builtin = &b_test_projection } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -316,6 +319,43 @@ pub const Acting = struct {
     }
 };
 
+/// What `test_projection` makes: the projection whose host value points at `p`, standing for `held`.
+const TestProjection = struct {
+    p: analysis.cmd_args.Projection,
+    held: []const eval.value.Value,
+
+    const kind: eval.value.HostKind = .{ .name = "TransitiveSetArgsProjection", .repr = write };
+
+    fn values(p: *const analysis.cmd_args.Projection, _: *eval.interp.Eval) eval.interp.Error![]const eval.value.Value {
+        const x: *const TestProjection = @fieldParentPtr("p", p);
+        return x.held;
+    }
+
+    /// `test_projection(<the list it stands for>)`.
+    fn write(ptr: *const anyopaque, w: *std.Io.Writer, depth: usize) std.Io.Writer.Error!void {
+        const p: *const analysis.cmd_args.Projection = @ptrCast(@alignCast(ptr));
+        const x: *const TestProjection = @fieldParentPtr("p", p);
+        try w.writeAll("test_projection([");
+        for (x.held, 0..) |v, i| {
+            if (i != 0) try w.writeAll(", ");
+            try eval.value.writeRepr(w, v, depth + 1);
+        }
+        try w.writeAll("])");
+    }
+};
+
+const b_test_projection: eval.value.Builtin = .{ .name = "test_projection", .call = testProjection };
+
+fn testProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [3]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_projection", args, &.{ .{ .name = "values", .required = true, .positional_only = true }, .{ .name = "index", .named_only = true }, .{ .name = "like", .named_only = true } }, &given);
+    const x = try ev.arena.create(TestProjection);
+    const set: *const anyopaque = if (given[2]) |l| analysis.cmd_args.Projection.fromValue(l).?.set else x;
+    const index: usize = if (given[1]) |i| @intCast(eval.int.toI64(i.int).?) else 0;
+    x.* = .{ .p = .{ .set = set, .index = index, .values = TestProjection.values }, .held = given[0].?.list.items.items };
+    return .{ .host = .{ .kind = &TestProjection.kind, .ptr = &x.p } };
+}
+
 const b_get_args: eval.value.Builtin = .{ .name = "get_args", .call = getArgs };
 const b_render_args: eval.value.Builtin = .{ .name = "render_args", .call = renderArgs };
 const b_make_inputs: eval.value.Builtin = .{ .name = "make_inputs", .call = makeInputs };
@@ -389,12 +429,13 @@ fn renderArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args
 
 fn makeInputs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "make_inputs", 1, 1);
-    var c: analysis.cmd_args.Collected = .{};
+    var groups: std.ArrayList(eval.value.Value) = .empty;
+    var c: analysis.cmd_args.Collected = .{ .groups = &groups };
     for (args.positional[0].list.items.items) |v| {
         if (!analysis.typing.isArg(v)) return analysis.builtin.expected(ev, analysis.typing.arg_text, v);
         try analysis.cmd_args.walk(ev, v, &c);
     }
-    return analysis.cmd_args.inputsValue(ev, c.inputs.items);
+    return analysis.cmd_args.inputsValue(ev, c.inputs.items, groups.items);
 }
 
 /// Expects `v` written to a writer of every length short of its text to fail with `error.WriteFailed`, and to a writer of its

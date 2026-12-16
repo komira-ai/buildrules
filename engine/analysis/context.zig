@@ -63,7 +63,7 @@ pub const Inputs = struct {
     /// them for `node`.
     outputs: ?*outputs.Outputs = null,
     /// The kinds of host values that are storable besides those of this module (storable.zig).
-    storable_kinds: []const *const eval.value.HostKind = &.{},
+    storable_kinds: []const storable.Kind = &.{},
 };
 
 /// Why an analysis failed: the message, and the error as the interpreter renders it (with the file, line and source line when it has

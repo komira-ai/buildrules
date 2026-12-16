@@ -26,6 +26,12 @@
 //! so nothing would carry their content to the action``). Under `experimental_salt_hidden` the hidden values are inputs needed for
 //! their digest only. Lists and `cmd_args` nested past the evaluator's limit (`max_nesting`) are refused, not followed.
 //!
+//! A transitive set's arguments projection (`TransitiveSetArgsProjection`, engine/tset) is an argument too (`Projection`): it stands for
+//! the projected value of each node its traversal visits, in that order, each a command-line argument or a list of them. A command made
+//! of it reads what each of those reads; it writes none of their outputs (Buck2 visits a projection as one group of inputs). In
+//! `inputs` it is that one group, written as the projection is and counted once, as Buck2 counts it, whatever the set holds; under
+//! `ignore_artifacts` the group is kept only when one of its inputs would be.
+//!
 //! Rendering a command line (its argument list, environment, inputs and outputs) is render.zig.
 
 const std = @import("std");
@@ -76,6 +82,32 @@ pub const Replacement = struct {
     pattern: []const u8,
     regex: regex.Regex,
     replacement: []const u8,
+};
+
+/// A transitive set's arguments projection, as a command line reads it: the host value of the type `TransitiveSetArgsProjection` that
+/// engine/tset makes points at one of these.
+pub const Projection = struct {
+    /// The set and the index of its projection: two projections of one set and index are one group of inputs.
+    set: *const anyopaque,
+    index: usize,
+    /// The projected value of each node the projection's traversal visits, in its order: each a command-line argument or a list of
+    /// them, as engine/tset checked when it made the node.
+    values: *const fn (p: *const Projection, ev: *Eval) Error![]const Value,
+
+    /// The projection `v` is, or null.
+    pub fn fromValue(v: Value) ?*const Projection {
+        if (!typing.isHost(v, "TransitiveSetArgsProjection")) return null;
+        return @ptrCast(@alignCast(v.host.ptr));
+    }
+
+    /// The command-line arguments the projection stands for, in order: each projected value, a list's elements one by one.
+    pub fn args(p: *const Projection, ev: *Eval) Error![]const Value {
+        var out: std.ArrayList(Value) = .empty;
+        for (try p.values(p, ev)) |v| {
+            if (v == .list) try out.appendSlice(ev.arena, v.list.items.items) else try out.append(ev.arena, v);
+        }
+        return out.items;
+    }
 };
 
 /// A command line: its arguments and hidden arguments, each a command-line argument, and its options (null: none set).
@@ -472,10 +504,12 @@ pub const Met = struct {
 };
 
 /// What a walk collects (`walk`): the inputs and the output artifacts in the order it met them, each once (one artifact met twice is
-/// one input: the stronger need, and hidden only when both were).
+/// one input: the stronger need, and hidden only when both were). A transitive set's projection is walked through, each of its inputs
+/// collected, or, when `groups` is set, kept as one group there, once (`inputs`).
 pub const Collected = struct {
     inputs: std.ArrayList(Met) = .empty,
     outputs: std.ArrayList(*const OutputArtifact) = .empty,
+    groups: ?*std.ArrayList(Value) = null,
 
     fn input(c: *Collected, a: Allocator, m: Met) Allocator.Error!void {
         for (c.inputs.items) |*x| {
@@ -487,6 +521,15 @@ pub const Collected = struct {
         try c.inputs.append(a, m);
     }
 
+    fn group(c: *Collected, a: Allocator, v: Value) Allocator.Error!void {
+        const p = Projection.fromValue(v).?;
+        for (c.groups.?.items) |x| {
+            const q = Projection.fromValue(x).?;
+            if (q.set == p.set and q.index == p.index) return;
+        }
+        try c.groups.?.append(a, v);
+    }
+
     fn output(c: *Collected, a: Allocator, o: *const OutputArtifact) Allocator.Error!void {
         for (c.outputs.items) |x| {
             if (std.mem.eql(u8, x.key, o.key)) return;
@@ -495,11 +538,11 @@ pub const Collected = struct {
     }
 };
 
-/// A scope the walk is in, innermost first: a `hidden` list (whose inputs are needed for their digest only when it is salted), or the
+/// A scope the walk is in, innermost first: a `hidden` list (whose inputs are needed for their digest only when it is salted), the
 /// arguments of an `ignore_artifacts` scope, which keeps only the inputs whose path is made from their content (Buck2's
-/// `MapProperties` and `PathOnlyVisitor`).
+/// `MapProperties` and `PathOnlyVisitor`), or a transitive set's projection, whose outputs are not the command's.
 const Scope = struct {
-    kind: union(enum) { hidden: bool, path_only: *std.ArrayList([]const u8) },
+    kind: union(enum) { hidden: bool, path_only: *std.ArrayList([]const u8), projection },
     up: ?*const Scope,
 };
 
@@ -514,11 +557,12 @@ fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usi
     if (Artifact.fromValue(v)) |x| return visitInput(ev, x, scope, into);
     if (OutputArtifact.fromValue(v)) |o| {
         var s = scope;
-        while (s) |x| : (s = x.up) if (x.kind == .path_only) return;
+        while (s) |x| : (s = x.up) if (x.kind != .hidden) return;
         return into.output(ev.arena, o);
     }
     if (runInfo(v)) |r| return visit(ev, r, scope, into, depth + 1);
     if (v != .host) return;
+    if (Projection.fromValue(v)) |p| return visitProjection(ev, v, p, scope, into, depth);
     const c = CmdArgs.fromValue(v) orelse return;
     const o: Options = if (c.options) |x| x.* else .{};
     if (!o.ignore_artifacts) {
@@ -553,6 +597,7 @@ fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collec
             m.hidden = true;
             if (salted) m.requires = .digest;
         },
+        .projection => {},
         .path_only => |rejected| {
             // Only an output whose path is made from its content is needed for its path.
             const o = x.output() orelse return;
@@ -571,6 +616,16 @@ fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collec
     // A path the command only needs from a hidden list is needed by nothing (Buck2's `SimpleCommandLineArtifactVisitor`).
     if (m.requires == .path and m.hidden) return;
     try into.input(ev.arena, m);
+}
+
+/// The projection `p` (the value `v`) met in `scope`: each argument it stands for walked, or, when `into` keeps groups, the projection
+/// kept as one group if one of those arguments would give `into` an input.
+fn visitProjection(ev: *Eval, v: Value, p: *const Projection, scope: ?*const Scope, into: *Collected, depth: usize) Error!void {
+    const inner: Scope = .{ .kind = .projection, .up = scope };
+    var probe: Collected = .{};
+    const to = if (into.groups == null) into else &probe;
+    for (try p.args(ev)) |x| try visit(ev, x, &inner, to, depth + 1);
+    if (to == &probe and probe.inputs.items.len != 0) try into.group(ev.arena, v);
 }
 
 /// The strings `xs` (at least one) as Rust's `Debug` writes a set of them: `{"a", "b"}`, a `"` or `\\` in one escaped with a `\\`.
@@ -607,9 +662,10 @@ fn escapes(x: []const u8) usize {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // inputs and outputs.
 
-/// What `inputs` gives: the inputs of a `cmd_args`, the hidden ones too.
+/// What `inputs` gives: the inputs of a `cmd_args`, the hidden ones too, and each transitive set projection in it as one group.
 pub const Inputs = struct {
     artifacts: []const *const Artifact,
+    groups: []const Value = &.{},
 
     pub fn fromValue(v: Value) ?*const Inputs {
         if (v != .host or v.host.kind != &inputs_kind) return null;
@@ -620,17 +676,18 @@ pub const Inputs = struct {
 pub const inputs_kind: eval.value.HostKind = .{ .name = "CommandLineInputs", .repr = writeInputs, .len = inputsLen, .equals = inputsEquals };
 
 fn inputsOf(ev: *Eval, x: *const CmdArgs) Error!Value {
-    var c: Collected = .{};
+    var groups: std.ArrayList(Value) = .empty;
+    var c: Collected = .{ .groups = &groups };
     try walk(ev, x.toValue(), &c);
-    return inputsValue(ev, c.inputs.items);
+    return inputsValue(ev, c.inputs.items, groups.items);
 }
 
-/// A `CommandLineInputs` of the inputs `met`.
-pub fn inputsValue(ev: *Eval, met: []const Met) Error!Value {
+/// A `CommandLineInputs` of the inputs `met` and the projections `groups`.
+pub fn inputsValue(ev: *Eval, met: []const Met, groups: []const Value) Error!Value {
     const xs = try ev.arena.alloc(*const Artifact, met.len);
     for (met, xs) |m, *x| x.* = m.artifact;
     const i = try ev.arena.create(Inputs);
-    i.* = .{ .artifacts = xs };
+    i.* = .{ .artifacts = xs, .groups = groups };
     return .{ .host = .{ .kind = &inputs_kind, .ptr = i } };
 }
 
@@ -638,28 +695,42 @@ fn inputsOfPtr(ptr: *const anyopaque) *const Inputs {
     return @ptrCast(@alignCast(ptr));
 }
 
-/// `command_line_inputs(<artifact>, ...)`, in the order they were met.
+/// `command_line_inputs(<artifact>, ..., <projection>, ...)`: the artifacts in the order they were met, then the projections.
 fn writeInputs(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
+    const in = inputsOfPtr(ptr);
     try w.writeAll("command_line_inputs(");
-    for (inputsOfPtr(ptr).artifacts, 0..) |x, i| {
+    for (in.artifacts, 0..) |x, i| {
         if (i != 0) try w.writeAll(", ");
         try eval.value.writeRepr(w, x.toValue(), depth + 1);
+    }
+    for (in.groups, 0..) |g, i| {
+        if (i + in.artifacts.len != 0) try w.writeAll(", ");
+        try eval.value.writeRepr(w, g, depth + 1);
     }
     try w.writeAll(")");
 }
 
 fn inputsLen(_: *Eval, ptr: *const anyopaque) Error!u64 {
-    return inputsOfPtr(ptr).artifacts.len;
+    const in = inputsOfPtr(ptr);
+    return in.artifacts.len + in.groups.len;
 }
 
-/// Equal to another `CommandLineInputs` of the same artifacts, in any order (each holds an artifact once).
+/// Equal to another `CommandLineInputs` of the same artifacts and the same groups, in any order (each holds an artifact and a group
+/// once).
 fn inputsEquals(_: *Eval, ptr: *const anyopaque, other: Value) Error!bool {
-    const x = inputsOfPtr(ptr).artifacts;
-    const y = (Inputs.fromValue(other) orelse return false).artifacts;
-    if (x.len != y.len) return false;
-    for (x) |a| {
-        for (y) |b| {
+    const x = inputsOfPtr(ptr);
+    const y = Inputs.fromValue(other) orelse return false;
+    if (x.artifacts.len != y.artifacts.len or x.groups.len != y.groups.len) return false;
+    for (x.artifacts) |a| {
+        for (y.artifacts) |b| {
             if (std.mem.eql(u8, a.key, b.key)) break;
+        } else return false;
+    }
+    for (x.groups) |g| {
+        const p = Projection.fromValue(g).?;
+        for (y.groups) |h| {
+            const q = Projection.fromValue(h).?;
+            if (p.set == q.set and p.index == q.index) break;
         } else return false;
     }
     return true;

@@ -3,7 +3,8 @@
 //! tuple, dict, set, struct or record of storable values), a label, an artifact or an output artifact (artifact.zig), a provider
 //! instance whose fields are storable, a collection or a dependency whose providers are, a `cmd_args` whose arguments and options are,
 //! the inputs of one (cmd_args.zig), a `ValidationSpec` whose result is, a `CommandExecutorConfig` whose fields are, a
-//! `RequiredTestLocalResource`, or a host value of a kind the caller names (the transitive sets of the modules after this one). A
+//! `RequiredTestLocalResource`, or a host value of a kind the caller names (`Kind`: the transitive sets of the modules after this one),
+//! when that kind's own test says so. A
 //! function (a `def`, a `lambda`, a builtin, a bound method, a `partial`), a type, a record or enum type, a namespace (`json`, which
 //! holds builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list that holds itself) is
 //! not.
@@ -23,20 +24,26 @@ const test_info = @import("test_info.zig");
 const config_info = @import("config_info.zig");
 const Value = eval.value.Value;
 
+/// A kind of host value a module after this one makes that a store can keep, and whether one value of it is (null: every one is).
+pub const Kind = struct {
+    kind: *const eval.value.HostKind,
+    storable: ?*const fn (v: Value) bool = null,
+};
+
 /// Sets the flag of `c` and of each provider instance it holds, at any depth; `others`: the kinds of host values that are storable
 /// besides labels, artifacts, instances, collections and dependencies.
-pub fn mark(c: *collection.Collection, others: []const *const eval.value.HostKind) void {
+pub fn mark(c: *collection.Collection, others: []const Kind) void {
     var all = true;
     for (c.providers) |i| all = instance(i, others, 0) and all;
     c.storable = all;
 }
 
 /// Whether `v` is storable; sets the flag of each provider instance in it.
-pub fn storable(v: Value, others: []const *const eval.value.HostKind) bool {
+pub fn storable(v: Value, others: []const Kind) bool {
     return at(v, others, 0);
 }
 
-fn at(v: Value, others: []const *const eval.value.HostKind, depth: usize) bool {
+fn at(v: Value, others: []const Kind, depth: usize) bool {
     if (depth == eval.value.max_nesting) return false;
     return switch (v) {
         .none, .bool, .int, .float, .string, .range, .enum_value => true,
@@ -55,7 +62,7 @@ fn at(v: Value, others: []const *const eval.value.HostKind, depth: usize) bool {
     };
 }
 
-fn host(v: Value, h: eval.value.Host, others: []const *const eval.value.HostKind, depth: usize) bool {
+fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
     if (provider.Instance.fromValue(v)) |i| return instance(i, others, depth);
     if (collection.Collection.fromValue(v)) |c| {
         var all = true;
@@ -64,7 +71,8 @@ fn host(v: Value, h: eval.value.Host, others: []const *const eval.value.HostKind
     }
     if (collection.Dependency.fromValue(v)) |d| return d.collection.storable;
     if (label.Label.fromValue(v) != null or h.kind == &label.cell_path_kind or h.kind == &test_info.resource_kind) return true;
-    if (h.kind == &artifact.kind or h.kind == &artifact.output_kind or h.kind == &cmd_args.inputs_kind) return true;
+    if (h.kind == &artifact.kind or h.kind == &artifact.output_kind) return true;
+    if (h.kind == &cmd_args.inputs_kind) return every(cmd_args.Inputs.fromValue(v).?.groups, others, depth);
     if (cmd_args.CmdArgs.fromValue(v)) |c| {
         const relative = if (c.options) |o| if (o.relative_to) |r| at(r, others, depth + 1) else true else true;
         const items = every(c.items.items, others, depth);
@@ -74,24 +82,24 @@ fn host(v: Value, h: eval.value.Host, others: []const *const eval.value.HostKind
     if (h.kind == &build_info.validation_spec_kind) return at(build_info.ValidationSpec.of(v).result, others, depth + 1);
     if (h.kind == &config_info.executor_kind) return every(@as(*const eval.value.Struct, @ptrCast(@alignCast(h.ptr))).values, others, depth);
     for (others) |k| {
-        if (h.kind == k) return true;
+        if (h.kind == k.kind) return if (k.storable) |f| f(v) else true;
     }
     return false;
 }
 
-fn instance(i: *provider.Instance, others: []const *const eval.value.HostKind, depth: usize) bool {
+fn instance(i: *provider.Instance, others: []const Kind, depth: usize) bool {
     i.storable = every(i.values, others, depth);
     return i.storable;
 }
 
-fn every(xs: []const Value, others: []const *const eval.value.HostKind, depth: usize) bool {
+fn every(xs: []const Value, others: []const Kind, depth: usize) bool {
     var all = true;
     // Every value is visited, so that each instance in it has its flag.
     for (xs) |x| all = at(x, others, depth + 1) and all;
     return all;
 }
 
-fn keys(ks: []const eval.value.Key, others: []const *const eval.value.HostKind, depth: usize) bool {
+fn keys(ks: []const eval.value.Key, others: []const Kind, depth: usize) bool {
     var all = true;
     for (ks) |k| all = at(k.value, others, depth + 1) and all;
     return all;

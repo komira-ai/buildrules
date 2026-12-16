@@ -7,6 +7,9 @@
 //! Where an artifact is comes from a `Resolver`: its path in the action's sandbox, relative to the sandbox's root, and the path of each
 //! cell's root. A path is written as Buck2 writes one: `.` for the empty path, `./name` for a path of one part, else as it is.
 //!
+//! A transitive set's arguments projection is written as the arguments it stands for, in its order (cmd_args.zig, `Projection`), each
+//! through the scopes around the projection.
+//!
 //! Each `cmd_args` with options that change the writing (cmd_args.zig, `Options.changesWriting`) is a scope around its arguments.
 //! An artifact's path takes the scopes' path options together, the innermost first: its `parent`s are added up, and the innermost
 //! `relative_to`, `absolute_prefix` and `absolute_suffix` win; its path is cut by the parents, made relative to the `relative_to` origin
@@ -168,6 +171,10 @@ const Builder = struct {
         if (label.Label.fromValue(v)) |l| return b.writeStr(l.text);
         if (label.CellPath.fromValue(v)) |c| return b.writePath(try out_path.join(ev.arena, b.r.cell(b.r.ctx, c.of.cell), c.of.path));
         if (cmd_args.runInfo(v)) |args| return b.add(args, depth + 1);
+        if (cmd_args.Projection.fromValue(v)) |p| {
+            for (try p.args(ev)) |x| try b.add(x, depth + 1);
+            return;
+        }
         const c = cmd_args.CmdArgs.fromValue(v).?;
         const scoped = if (c.options) |o| o.changesWriting() else false;
         if (scoped) try b.push(c.options.?.*);
