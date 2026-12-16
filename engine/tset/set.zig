@@ -26,7 +26,7 @@
 //! | case | message |
 //! |---|---|
 //! | a definition that is no definition | ``Type of parameter `definition` doesn't match, expected `TransitiveSetDefinition`, actual `int (repr: 1)` `` |
-//! | children that are not iterable | ``Type of parameter `children` doesn't match, expected `None \| typing.Iterable`, actual `int (repr: 1)` `` |
+//! | children that are not iterable (None too, as Buck2 has it) | ``Type of parameter `children` doesn't match, expected `typing.Iterable`, actual `int (repr: 1)` `` |
 //! | a definition its module has not finished making | ``Transitive set definition used before the module defining it finished loading`` |
 //! | a definition no global has named | ``Transitive set was used before being assigned to a top-level variable, e.g. `MySet = transitive_set()` `` |
 //! | a child that is no set | ``Transitive set transitive values must be transitive sets, got `1` `` |
@@ -66,6 +66,11 @@ pub const Set = struct {
     children: []const *const Set,
     frozen: bool = false,
     storable: bool = false,
+    /// The walk that freezes a graph without recursion (`freeze`): the set it came down from, the next child it looks at, and whether
+    /// it is on the walk's path.
+    up: ?*Set = null,
+    cursor: usize = 0,
+    walking: bool = false,
 
     pub fn toValue(s: *const Set) Value {
         return .{ .host = .{ .kind = &kind, .ptr = s } };
@@ -116,16 +121,35 @@ pub fn write(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void 
     try w.print("{d} children)", .{s.children.len});
 }
 
-/// Freezes what the node holds, its children first, and sets whether a store can keep it.
+/// Freezes the graph below the node, each set after its children, without recursion: a chain of sets is as deep as the targets that
+/// made it. The walk goes down to an unfrozen child and back up through `up` once a set's children are all frozen (a set on the
+/// walk's path is never a child of a set below it: a set's children are made before it).
 fn freeze(ptr: *const anyopaque) void {
-    const s = of(ptr);
+    var s = of(ptr);
     if (s.frozen) return;
+    s.up = null;
+    s.walking = true;
+    while (true) {
+        if (s.cursor < s.children.len) {
+            const c: *Set = @constCast(s.children[s.cursor]);
+            s.cursor += 1;
+            if (c.frozen or c.walking) continue;
+            c.up = s;
+            c.walking = true;
+            s = c;
+            continue;
+        }
+        s.walking = false;
+        finish(s);
+        s = s.up orelse return;
+    }
+}
+
+/// Freezes what `s` holds, its children frozen already, and sets whether a store can keep it.
+fn finish(s: *Set) void {
     s.frozen = true;
     var all = true;
-    for (s.children) |c| {
-        eval.value.freeze(c.toValue());
-        all = all and c.storable;
-    }
+    for (s.children) |c| all = all and c.storable;
     if (s.value) |v| eval.value.freeze(v);
     for (s.projections) |v| eval.value.freeze(v);
     for (s.reductions) |v| eval.value.freeze(v);
@@ -254,14 +278,13 @@ pub fn make(ev: *Eval, m: *Maker, args: Args) Error!Value {
         .{ .name = "children", .named_only = true },
     }, &out);
     const d = Definition.fromValue(out[0].?) orelse return rule.spec.paramType(ev, "definition", "TransitiveSetDefinition", out[0].?);
-    const given: Value = out[2] orelse .none;
-    if (given != .none) {
-        var it = eval.ops.iterator(given) orelse return rule.spec.paramType(ev, "children", "None | typing.Iterable", given);
+    if (out[2]) |given| {
+        var it = eval.ops.iterator(given) orelse return rule.spec.paramType(ev, "children", "typing.Iterable", given);
         it.end();
     }
     if (!d.frozen) return ev.fail("Transitive set definition used before the module defining it finished loading", &.{});
     if (d.name == null) return ev.fail("Transitive set was used before being assigned to a top-level variable, e.g. `MySet = transitive_set()`", &.{});
-    const items: []const Value = if (given == .none) &.{} else try eval.ops.items(ev, given, null);
+    const items: []const Value = if (out[2]) |given| try eval.ops.items(ev, given, null) else &.{};
     const children = try ev.arena.alloc(*const Set, items.len);
     for (items, children) |v, *c| c.* = try child(ev, d, v);
     const s = try ev.arena.create(Set);

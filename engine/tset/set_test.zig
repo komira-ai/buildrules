@@ -34,13 +34,13 @@ test "set: its definition, its value or None, and a new list of its children in 
     );
 }
 
-test "set: children may be any iterable, None or absent" {
+test "set: children may be any iterable or absent; a value given as None is a value" {
     try kit.expectOut(foo,
         \\    f1 = ctx.actions.tset(FooSet, value = 1)
         \\    f2 = ctx.actions.tset(FooSet, value = 2)
         \\
-    , "[list(ctx.actions.tset(FooSet, value = 0, children = c).traverse()) for c in [(f1, f2), {"a": f1}.values(), None, []]] + [ctx.actions.tset(FooSet, children = (f2,)).children]",
-        \\[[0, 1, 2], [0, 1], [0], [0], [FooSet(value=2, 0 children)]]
+    , "[list(ctx.actions.tset(FooSet, value = 0, children = c).traverse()) for c in [(f1, f2), {\"a\": f1}.values(), []]] + [ctx.actions.tset(FooSet, children = (f2,)).children, list(ctx.actions.tset(FooSet, value = None, children = [f1]).traverse()), repr(ctx.actions.tset(FooSet, value = None))]",
+        \\[[0, 1, 2], [0, 1], [0], [FooSet(value=2, 0 children)], [None, 1], "FooSet(value=None, 0 children)"]
     );
 }
 
@@ -172,7 +172,8 @@ test "set: a provider holding a set is storable when what the set holds is" {
 
 test "set: the definition and children of the wrong type are refused with the parameter's type" {
     try kit.expectFails(foo, "    ctx.actions.tset(1)\n", "Type of parameter `definition` doesn't match, expected `TransitiveSetDefinition`, actual `int (repr: 1)`");
-    try kit.expectFails(foo, "    ctx.actions.tset(FooSet, children = 1)\n", "Type of parameter `children` doesn't match, expected `None | typing.Iterable`, actual `int (repr: 1)`");
+    try kit.expectFails(foo, "    ctx.actions.tset(FooSet, children = 1)\n", "Type of parameter `children` doesn't match, expected `typing.Iterable`, actual `int (repr: 1)`");
+    try kit.expectFails(foo, "    ctx.actions.tset(FooSet, children = None)\n", "Type of parameter `children` doesn't match, expected `typing.Iterable`, actual `NoneType (repr: None)`");
     try kit.expectFails(foo, "    ctx.actions.tset()\n", "tset: missing argument for definition");
     try kit.expectFails(foo, "    ctx.actions.tset(FooSet, 1)\n", "tset: got 2 arguments, want at most 1");
 }

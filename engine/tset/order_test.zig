@@ -79,13 +79,13 @@ test "order: the graph of Buck2's tests/core/transitive_sets test_transitive_set
     );
 }
 
-test "order: a long chain is traversed without recursion, each order giving every node once" {
+test "order: a long chain is traversed and frozen without recursion, each order giving every node once" {
     try kit.expectOut(defs,
         \\    s = ctx.actions.tset(FooSet, value = 0)
         \\    for i in range(1, 2000):
         \\        s = ctx.actions.tset(FooSet, value = i, children = [s])
         \\
-    , "[len(list(s.traverse(ordering = o))) for o in [\"preorder\", \"postorder\", \"topological\", \"bfs\", \"dfs\"]] + [list(s.traverse(ordering = \"postorder\"))[0]]",
-        \\[2000, 2000, 2000, 2000, 2000, 0]
+    , "[len(list(s.traverse(ordering = o))) for o in [\"preorder\", \"postorder\", \"topological\", \"bfs\", \"dfs\"]] + [list(s.traverse(ordering = \"postorder\"))[0], s]",
+        \\[2000, 2000, 2000, 2000, 2000, 0, FooSet(value=1999, 1 children)]
     );
 }

@@ -4,10 +4,9 @@
 //! instance whose fields are storable, a collection or a dependency whose providers are, a `cmd_args` whose arguments and options are,
 //! the inputs of one (cmd_args.zig), a `ValidationSpec` whose result is, a `CommandExecutorConfig` whose fields are, a
 //! `RequiredTestLocalResource`, or a host value of a kind the caller names (`Kind`: the transitive sets of the modules after this one),
-//! when that kind's own test says so. A
-//! function (a `def`, a `lambda`, a builtin, a bound method, a `partial`), a type, a record or enum type, a namespace (`json`, which
-//! holds builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list that holds itself) is
-//! not.
+//! when that kind's own test says so. A function (a `def`, a `lambda`, a builtin, a bound method, a `partial`), a type, a record or enum
+//! type, a namespace (`json`, which holds builtins), a provider type and any other host value are not. A value nested past
+//! `max_nesting` (a list that holds itself) is not.
 //!
 //! The flag is computed when a collection is made from what an analysis returned, after the analysis froze it: no later change can
 //! make a stored value hold a function.
