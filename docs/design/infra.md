@@ -19,8 +19,8 @@ deploy anything yet. When it can do the work of section 4, a stack changes its `
 changes for the person who writes the stack or for the release machine that runs it.
 
 The release machine and the runner are not designed here. This design uses the release machine design's `release_machine` rule, its
-effect rule kinds and its program contract. It adds no second effect mechanism, but it does not fit that design's kinds exactly: section
-3.13 lists what it asks of that design, each addition additive.
+effect rule kinds and its program contract. It adds no second effect mechanism. That design adopts the five additions this one needed;
+section 3.13 lists them.
 
 ## 1. The end state
 
@@ -121,7 +121,7 @@ a shell script, an `npx` call, a credential or an environment variable.
 | `:<stack>_plan` | `deploy`, prepare phase (section 3.13) | no | outputs `plan` (tree), `review` (type `review`), `plan_hash`, `changes`, `effects` | `<prefix>-plan` |
 | `:<stack>_apply` | `deploy`, execute phase (section 3.13) | no | outputs `apply` (tree), `effects` | `<prefix>-execute` |
 | `:<stack>_verify` | `live_check` | yes | outputs `verify` (tree), `stack_outputs` (`secret`), one value per key of `public_outputs`, `effects` | `<prefix>-read` |
-| `:<stack>_drift` | `live_check`, with the addition of section 3.13 | yes | outputs `drift` (tree), `effects` | `<prefix>-drift` |
+| `:<stack>_drift` | `live_check` that starts a drift check (section 3.13, item 4) | yes | outputs `drift` (tree), `effects` | `<prefix>-drift` |
 | `:<stack>_context` | `live_check` | yes | outputs `context` (tree), `effects`; red when a looked-up value in the account differs from the environment's | `<prefix>-read` |
 | `:<stack>_assets` | `publish` | yes | output `effects`. Declared only with `assets = True`; `infra/site` has no assets | `<prefix>-assets` |
 | `:<name>` of `infra_delegation` | `live_check` | yes | output `effects`; red until public DNS gives the zone's name servers for the domain | none |
@@ -602,8 +602,8 @@ explicitly set", allows detection on stacks in `CREATE_COMPLETE`, `UPDATE_COMPLE
 
 Drift detection is a call that starts an operation and stores its result in CloudFormation. It changes no resource, but it is not a pure
 read, so `_drift` is apart from `_verify`, with a credential that holds only `DetectStackDrift`, the calls that read its result, and the
-reads of each kind that detection needs (which reads those are is not checked, E17). Section 3.13 asks the release machine design to
-allow this in a `live_check`.
+reads of each kind that detection needs (which reads those are is not checked, E17). The release machine design allows this in a
+`live_check` (section 3.13, item 4).
 
 ### 3.9 `_context`, `_assets` and `infra_delegation`
 
@@ -698,32 +698,33 @@ taggable resource, and a run with no change would never be empty. Instead:
 So "which run made this resource" is answered from the stack's events and the run records, not from a tag. The proof stack checks that
 a run with no change gives an empty plan (E11).
 
-### 3.13 What this needs from the release machine design
+### 3.13 What this takes from the release machine design
 
-Five additions, each additive to that design's formats. Items 2 and 3 are what make the hash binding a gate. A runner without item 2
-has no gate: an "again" of the plan after an approval gives the apply a hash that no person saw. So the real machine does not run before
-the runner has items 2 and 3 (section 7, step 9).
+This design asked the release machine design for five additions, each additive to its formats, and that design adopts all five. Its
+decisions (its section 10) record cloud infrastructure as buildrules targets, deployed by two `deploy` targets in two phases, and point
+to this page for the details. The numbers below are the ones the other sections of this page cite.
 
-1. A `deploy` in two phases. That design's `deploy` "sets the desired version of a running service", and its question Q1 leaves room for
-   infrastructure as a `live_check` that makes a saved plan, an approval, and a `deploy` that applies it. Here the plan cannot be a
-   `live_check`: it creates a change set, which is a write to CloudFormation, and a `live_check` "writes nothing outside its outputs". So
-   both `_plan` and `_apply` are `deploy` targets, two targets with two credentials, as the open and commit of that design's two-phase
-   publish are two actions: `_plan` writes a saved plan in the service and changes nothing that runs; `_apply` applies only a saved plan it
-   is given. `_plan` declares `rollback_flag = "--allow-older"`, so that design's check C12 allows the flag only in manual runs; its value
-   is a run number, where C12 has a version in mind. `_apply` declares `rollback_flag = None`: it applies what the plan made. Neither is
-   idempotent, so neither takes `retry`.
-2. An approval binds to what the person saw. When a person approves an action, the runner records the digest of each output that the
-   action's arguments reference (here `@site_plan.plan` and `@site_plan.plan_hash`), and submits the action only while they are the same.
-   Without this, an "again" of the plan after the approval would give the apply a plan no one approved. It is runner policy and needs no
-   field in the plan; for an action whose referenced outputs do not change, it is what approval means today.
-3. A `review` output type, beside value, tree and `secret`: a tree that holds `review.txt`. Before an approval, the runner shows the person the file
-   `review.txt` of each `review` output that the action to approve references, through its own outputs. Here the apply references
-   `@site_plan.plan`, so the runner shows `site_plan`'s `review`. A runner that does not know the type refuses the plan (an unknown output
-   type), so it never asks for an approval without showing the text.
-4. A `live_check` may start a check in the service that stores only the check's own result, as `sign` may write a transparency log:
-   drift detection (section 3.8).
-5. An effect rule may declare `needs_approval = True` in `EffectInfo`, and a new check (C16) refuses an action of such a target without
+1. A `deploy` in two phases (its section 3.4). Two `deploy` targets with their own credentials, as the `open` and `commit` of its
+   two-phase publish are two actions. The plan writes a saved plan in the service and changes nothing that runs. It is a `deploy` and not
+   a `live_check`, because a saved plan is a write: here it creates a change set, and a `live_check` "writes nothing outside its outputs
+   and that check's result". The apply applies only the saved plan it is given. `_plan` declares `rollback_flag = "--allow-older"`, so
+   that design's check C12 allows the flag only in manual runs; its value is a run number, where C12 has a version in mind. `_apply`
+   declares `rollback_flag = None`, the value that design gives a phase that takes no older version: it applies what the plan made.
+   Neither is idempotent, so neither takes `retry`.
+2. An approval binds to what the person saw (its section 3.7). When a person approves an action, the runner records the digest of each
+   output that the action's arguments reference (here `@site_plan.plan` and `@site_plan.plan_hash`), and submits the action only while
+   each is unchanged. An "again" of the plan after the approval writes new outputs and so needs a new approval.
+3. A `review` output type, beside value, tree and `secret` (its section 3.5): a tree that holds `review.txt`. Before an approval, the
+   runner shows the `review.txt` of each `review` output that the action references, directly or through the outputs it references. Here
+   the apply references `@site_plan.plan`, so the runner shows `site_plan`'s `review`. A reader of the plan that does not know an output
+   type refuses the plan, so a runner never asks for an approval without showing the text.
+4. A `live_check` may start a check in the service that stores only the check's own result, as a `sign` may write a transparency log
+   (its table of effect kinds): drift detection (section 3.8).
+5. An effect rule may declare `needs_approval = True` in `EffectInfo`, and its check C16 refuses an action of such a target without
    `approval = "person"`. `infra_stack` declares it on `_apply` unless `approval = None` with a `reason`.
+
+Items 2 and 3 are what make the hash binding a gate. They are adopted in the design; the real machine still does not run before the
+runner implements them (section 7, step 9).
 
 ## 4. The swap to ucdk
 
@@ -930,7 +931,7 @@ Each step is one change and lands only with its tests. Steps 2 to 6 run on the b
 4. The name check extended to `rules/infra/` and `infra/`.
 5. After the release machine design has `EffectInfo` and the effect program flags: the plan, apply, verify, drift, context and
    delegation programs, the pinned AWS CLI, the stand-in `aws`, the held bootstrap, recovery and import programs, and their tests; the
-   conformance tests. The additions of section 3.13 go to that design in the same period.
+   conformance tests.
 6. In the private repository: the real environment, the effect targets and the machine of section 1.3, as a definition only.
 7. The interim, before the runner exists: a person runs `_plan` with a credential file from their own session. A plan creates a change
    set, which is a write to CloudFormation, so it needs the owner's approval for the account (Q2). Without the runner there is no approval
@@ -938,7 +939,7 @@ Each step is one change and lands only with its tests. Steps 2 to 6 run on the b
    held steps' dry-run default stays until the runner exists.
 8. The proof stack in a sandbox account: plan, approve, apply, verify, drift, delete, and experiments E6, E7 and E9 to E18, each action on the
    owner's go.
-9. When the runner has items 2 and 3 of section 3.13: the real machine of this repository's website, up to the approval; an apply only
+9. When the runner implements items 2 and 3 of section 3.13: the real machine of this repository's website, up to the approval; an apply only
    when the plan shows a change. After one verified deploy of each stack, the held `dns` and `site` steps go (section 1.4).
 10. The two stacks of the private repository, then mopm. mopm deploys from CI today and keeps its tests as the gate (Q6). Its synth reads
     the version and commit as context and the account from the environment today, and its function archives come from a directory: each
@@ -954,7 +955,8 @@ Each step is one change and lands only with its tests. Steps 2 to 6 run on the b
 - The infra programs are targets of the release machine design's effect kinds: `_plan` and `_apply` are two `deploy` targets in two
   phases (section 3.13, item 1), `_verify`, `_drift`, `_context` and `infra_delegation` are `live_check`s, `_assets` is a `publish`.
   Bootstrap, recovery and import are held programs, never actions.
-- The plan is not a `live_check`, as that design's question Q1 sketches, because it writes a change set.
+- The plan is a `deploy`, not a `live_check`, because it writes a change set. The release machine design records the same in its
+  decision on cloud infrastructure (its section 10).
 - The programs call CloudFormation through a pinned AWS CLI, as `tools/deploy` does today, and never run `cdk deploy`. So the change set
   is named, read and executed by ARN, and there is no `cdk deploy` command line to restrict.
 - One `infra_stack` per CloudFormation stack: a change set is per stack, and a machine orders stacks by `needs`.
