@@ -155,7 +155,6 @@ fn lessThan(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
-/// The offset of the first byte where `x` and `y` differ: the length of the shorter when one starts the other.
 /// `s` with each configuration hash replaced by `<HASH>`, as Buck2's `replace_hash()` (tests/e2e_util/rust/src/utils.rs) replaces every
 /// match of `\b[0-9a-f]{16}\b`: sixteen lowercase hex digits with no word character on either side. A word character is an ASCII letter,
 /// digit or `_`, or any byte of a character beyond ASCII. One difference: Buck2's `\b` is Unicode's, under which a character beyond
@@ -190,6 +189,7 @@ fn isWord(ch: u8) bool {
     return std.ascii.isAlphanumeric(ch) or ch == '_' or ch >= 0x80;
 }
 
+/// The offset of the first byte where `x` and `y` differ: the length of the shorter when one starts the other.
 fn diffAt(x: []const u8, y: []const u8) usize {
     var i: usize = 0;
     while (i < x.len and i < y.len and x[i] == y[i]) i += 1;

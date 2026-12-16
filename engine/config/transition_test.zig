@@ -256,8 +256,8 @@ test "transition: ctargets prints the target a forward node stands for, not the 
     const a = arena.allocator();
     const files = [_][2][]const u8{ .{ "pkg/defs.bzl", moved_defs }, .{ "pkg/RULES", moved_build }, .{ "pkg/f.txt", "" } };
     try kit.expectCtargets(&files, &.{ "//pkg:m", on_linux }, try fill(a, "exit 0\nout:\nroot//pkg:m ({LM})\nerr:\n"));
-    // A target without a transition is printed as itself, in the order of the patterns.
-    try kit.expectCtargets(&files, &.{ "//pkg:user", "//pkg:m", on_linux }, try fill(a, "exit 0\nout:\nroot//pkg:user ({L})\nroot//pkg:m ({LM})\nerr:\n"));
+    // A target without a transition is printed as itself; the targets are in the order of their names, not of the patterns.
+    try kit.expectCtargets(&files, &.{ "//pkg:user", "//pkg:m", on_linux }, try fill(a, "exit 0\nout:\nroot//pkg:m ({LM})\nroot//pkg:user ({L})\nerr:\n"));
 }
 
 test "transition: a dependency that reaches its target again through a transition is refused with the cycle printed" {
