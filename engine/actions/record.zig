@@ -14,6 +14,7 @@
 //! | `symlinked_dir` | `symlinked_dir` | the output's declared path | each entry's artifact, once | the directory | copy or symlink, the override, and each entry: its path in the directory and its input |
 //! | `download_file` | `download_file` | the output's declared path | none | the file | the URL, each pin given, the size when given, whether the file is executable |
 //! | `cas_artifact` | `cas_artifact` | the output's declared path | none | the file | the blob's pin (its SHA-256), its size, whether the file is executable |
+//! | `run` | as given | as given, or none | what its command, `exe` and `env` read, hidden ones too, each once | each output artifact of its command, `exe` and `env` | the command, its environment and every other argument of `run` (run.zig) |
 //!
 //! A write's bytes are rendered when the analysis is done (registry.zig), so a record holds them and reads no input: a path is all a
 //! write needs of an artifact, and a path is known without the artifact being built (analysis/docs/output-paths.md).
@@ -43,14 +44,27 @@
 //!              entry:                 path str  input uvarint     (an index into the inputs)
 //!              download_file:         url str  count uvarint  pin*  size opt(uvarint)  is_executable bool
 //!              cas_artifact:          pin  size uvarint  is_executable bool
+//!              run:                   exe strs  arguments strs  env map  executor u8 (0 default, 1 local_only, 2 prefer_local,
+//!                                     3 prefer_remote)  low_pass_filter bool  always_print_stderr bool  weight u8 (1 permits,
+//!                                     2 percentage) uvarint  metadata opt(env_var str  path str)  no_outputs_cleanup bool
+//!                                     incremental_remote_outputs bool  allow_cache_upload opt(bool)  allow_dep_file_cache_upload bool
+//!                                     allow_offline_output_cache bool  force_full_hybrid_if_capable bool  unique_input_inodes bool
+//!                                     error_handler opt(module str  name str)  remote_execution_dependencies count map*
+//!                                     re_gang_workers count map*  remote_execution_dynamic_image opt(str)  timeout_seconds
+//!                                     opt(uvarint)  meta_internal_extra_params opt(str)  outputs_for_error_handler count uvarint*
+//!                                     expect_eligible_for_dedupe opt(bool)
 //!     pin: str, the text `<kind>:<hex>`.
+//!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.
 //!
 //! Every varint is in its shortest form, every byte that holds a choice holds one of its values, every pin is in its form (above), and
-//! the counts agree with the kind (one output for each kind but `write_macros_to_file`, which has as many as its contents; one input for
-//! `copy`; none for the writes and the reads of a download or a blob; an entry's input among the inputs; one pin at least for a
-//! download, of increasing kinds; a SHA-256 for a blob), so one record has one encoding. `decode` refuses whatever is not that form;
-//! `encode` refuses a record whose counts or pins do not agree with its kind, so every record it writes is one `decode` reads back equal.
+//! the counts agree with the kind (one output for each kind but `write_macros_to_file`, which has as many as its contents, and `run`,
+//! which has at least one; one input for `copy`; none for the writes and the reads of a download or a blob; an entry's input among the
+//! inputs; one pin at least for a download, of increasing kinds; a SHA-256 for a blob), and a run's values are the ones `run` accepts
+//! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
+//! each name once, each output for the error handler an output of the action, given once), so one record has one encoding. `decode`
+//! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
+//! back equal.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -67,6 +81,7 @@ pub const Kind = enum(u8) {
     symlinked_dir = 5,
     download_file = 6,
     cas_artifact = 7,
+    run = 8,
 };
 
 /// Whether an output is a file, a directory, or either (Buck2's `OutputType`).
@@ -222,6 +237,73 @@ pub const CasArtifact = struct {
     is_executable: bool = false,
 };
 
+/// A key and its value: a variable of a run's environment, an entry of a dict of strings.
+pub const Pair = struct { key: []const u8, value: []const u8 };
+
+/// Where a run asked to run (Buck2's `ExecutorPreference`): `local_only`, `prefer_local`, `prefer_remote`, or none of them.
+pub const Executor = enum(u8) {
+    default = 0,
+    local_only = 1,
+    prefer_local = 2,
+    prefer_remote = 3,
+};
+
+/// How heavy a run is (Buck2's `WeightClass`): a number of permits (`weight`, at least 1), or a percentage of the host's (at most 100).
+pub const Weight = union(enum) {
+    permits: u32,
+    percentage: u8,
+
+    /// The cores a job running the action asks for on a host of `cores` cores (Buck2's `HostSharingBroker::requested_permits`, capped
+    /// as its `into_count` caps): the permits, or the percentage of the host's cores rounded up; never more than the host has.
+    pub fn cores(w: Weight, host: u32) u32 {
+        const count: u64 = switch (w) {
+            .permits => |n| n,
+            .percentage => |p| (@as(u64, host) * p + 99) / 100,
+        };
+        return @intCast(@min(count, host));
+    }
+};
+
+/// `metadata_env_var` and `metadata_path`, given together.
+pub const Metadata = struct { env_var: []const u8, path: []const u8 };
+
+/// The function `error_handler` names: the module that defines it at its top level (its path, `cell//path`) and its name there.
+pub const Handler = struct { module: []const u8, name: []const u8 };
+
+/// A `run`: its command, rendered once the analysis is done (run.zig), and every other argument it was given, as given (Buck2's
+/// defaults where it was not). `run-arguments.md` says what each does.
+pub const Run = struct {
+    /// The arguments of `exe` (a `RunInfo`'s `args`, or a `WorkerRunInfo`'s `exe`), then `arguments`: together, the command.
+    exe: []const []const u8 = &.{},
+    arguments: []const []const u8,
+    /// Sorted by name.
+    env: []const Pair = &.{},
+    executor: Executor = .default,
+    low_pass_filter: bool = true,
+    always_print_stderr: bool = false,
+    weight: Weight = .{ .permits = 1 },
+    metadata: ?Metadata = null,
+    no_outputs_cleanup: bool = false,
+    incremental_remote_outputs: bool = false,
+    allow_cache_upload: ?bool = null,
+    allow_dep_file_cache_upload: bool = false,
+    allow_offline_output_cache: bool = false,
+    force_full_hybrid_if_capable: bool = false,
+    unique_input_inodes: bool = false,
+    error_handler: ?Handler = null,
+    /// Each a dict of strings, its entries in the dict's order.
+    remote_execution_dependencies: []const []const Pair = &.{},
+    re_gang_workers: []const []const Pair = &.{},
+    /// The dict as JSON (json.zig, compact).
+    remote_execution_dynamic_image: ?[]const u8 = null,
+    timeout_seconds: ?u32 = null,
+    /// The dict as JSON (json.zig, compact).
+    meta_internal_extra_params: ?[]const u8 = null,
+    /// Indexes into the record's outputs.
+    outputs_for_error_handler: []const u32 = &.{},
+    expect_eligible_for_dedupe: ?bool = null,
+};
+
 pub const Payload = union(Kind) {
     write: Write,
     write_json: WriteJson,
@@ -230,6 +312,7 @@ pub const Payload = union(Kind) {
     symlinked_dir: Dir,
     download_file: Download,
     cas_artifact: CasArtifact,
+    run: Run,
 };
 
 /// One action.
@@ -279,7 +362,8 @@ pub const Names = struct {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Writing.
 
-/// Why a record cannot be written: its counts do not agree with its kind (see the file comment).
+/// Why a record cannot be written: its counts do not agree with its kind, or a run's values are not ones `run` accepts (see the file
+/// comment).
 pub const EncodeError = Allocator.Error || error{Inconsistent};
 
 /// The canonical bytes of `r`, made in `a`.
@@ -362,24 +446,72 @@ fn emit(w: *Out, r: Record) void {
             w.uvarint(x.size);
             w.boolean(x.is_executable);
         },
+        .run => |x| emitRun(w, x),
     }
 }
 
-/// Whether the counts and the pins of `r` agree with its kind (see the file comment).
+fn emitRun(w: *Out, x: Run) void {
+    w.strs(x.exe);
+    w.strs(x.arguments);
+    w.map(x.env);
+    w.byte(@intFromEnum(x.executor));
+    w.boolean(x.low_pass_filter);
+    w.boolean(x.always_print_stderr);
+    switch (x.weight) {
+        .permits => |n| {
+            w.byte(1);
+            w.uvarint(n);
+        },
+        .percentage => |p| {
+            w.byte(2);
+            w.uvarint(p);
+        },
+    }
+    w.boolean(x.metadata != null);
+    if (x.metadata) |m| {
+        w.str(m.env_var);
+        w.str(m.path);
+    }
+    w.boolean(x.no_outputs_cleanup);
+    w.boolean(x.incremental_remote_outputs);
+    w.optBool(x.allow_cache_upload);
+    w.boolean(x.allow_dep_file_cache_upload);
+    w.boolean(x.allow_offline_output_cache);
+    w.boolean(x.force_full_hybrid_if_capable);
+    w.boolean(x.unique_input_inodes);
+    w.boolean(x.error_handler != null);
+    if (x.error_handler) |h| {
+        w.str(h.module);
+        w.str(h.name);
+    }
+    w.maps(x.remote_execution_dependencies);
+    w.maps(x.re_gang_workers);
+    w.optStr(x.remote_execution_dynamic_image);
+    w.boolean(x.timeout_seconds != null);
+    if (x.timeout_seconds) |n| w.uvarint(n);
+    w.optStr(x.meta_internal_extra_params);
+    w.uvarint(x.outputs_for_error_handler.len);
+    for (x.outputs_for_error_handler) |i| w.uvarint(i);
+    w.optBool(x.expect_eligible_for_dedupe);
+}
+
+/// Whether the counts and the pins of `r` agree with its kind, and a run's values are ones `run` accepts (see the file comment).
 fn consistent(r: Record) bool {
     const outputs: usize = switch (r.payload) {
         .write_macros_to_file => |x| x.contents.len,
+        .run => |x| return r.outputs.len != 0 and runConsistent(x, r.outputs.len),
         else => 1,
     };
     if (r.outputs.len != outputs) return false;
     return switch (r.payload) {
-        .write, .write_json, .write_macros_to_file => r.inputs.len == 0,
         .copy => r.inputs.len == 1,
         .symlinked_dir => |x| for (x.entries) |e| {
             if (e.input >= r.inputs.len) break false;
         } else true,
         .download_file => |x| r.inputs.len == 0 and increasing(x.pins),
         .cas_artifact => |x| r.inputs.len == 0 and x.pin.kind == .sha256 and x.pin.valid(),
+        // The writes; a run returned above.
+        else => r.inputs.len == 0,
     };
 }
 
@@ -389,6 +521,24 @@ fn increasing(pins: []const Pin) bool {
     for (pins, 0..) |p, i| {
         if (!p.valid()) return false;
         if (i != 0 and @intFromEnum(pins[i - 1].kind) >= @intFromEnum(p.kind)) return false;
+    }
+    return true;
+}
+
+/// Whether the values of the run `x`, of `outputs` outputs, are ones `run` accepts (see the file comment).
+fn runConsistent(x: Run, outputs: usize) bool {
+    const weight_ok = switch (x.weight) {
+        .permits => |n| n != 0,
+        .percentage => |p| p <= 100,
+    };
+    if (!weight_ok) return false;
+    if (x.timeout_seconds) |n| if (n == 0) return false;
+    for (x.env[@min(1, x.env.len)..], 0..) |e, i| {
+        if (!std.mem.lessThan(u8, x.env[i].key, e.key)) return false;
+    }
+    for (x.outputs_for_error_handler, 0..) |o, i| {
+        if (o >= outputs) return false;
+        if (std.mem.indexOfScalar(u32, x.outputs_for_error_handler[0..i], o) != null) return false;
     }
     return true;
 }
@@ -437,6 +587,19 @@ const Out = struct {
         if (b) |x| w.boolean(x);
     }
 
+    fn map(w: *Out, xs: []const Pair) void {
+        w.uvarint(xs.len);
+        for (xs) |x| {
+            w.str(x.key);
+            w.str(x.value);
+        }
+    }
+
+    fn maps(w: *Out, xs: []const []const Pair) void {
+        w.uvarint(xs.len);
+        for (xs) |x| w.map(x);
+    }
+
     /// The text of `p` as a str.
     fn pin(w: *Out, p: Pin) void {
         const name = @tagName(p.kind);
@@ -468,7 +631,7 @@ pub const DecodeError = Allocator.Error || error{
     UnknownValue,
     /// A bool or an option's byte other than 0 and 1.
     BadFlag,
-    /// Counts or pins that do not agree with the kind.
+    /// Counts or pins that do not agree with the kind, or a run's values that `run` does not accept.
     Inconsistent,
     /// A pin's text that is not in its form (`Pin.parse`).
     BadPin,
@@ -518,11 +681,43 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
             break :blk .{ .download_file = .{ .url = url, .pins = pins, .size = size, .is_executable = try r.boolean() } };
         },
         .cas_artifact => .{ .cas_artifact = .{ .pin = try r.pin(a), .size = try r.uvarint(), .is_executable = try r.boolean() } },
+        .run => .{ .run = try readRun(a, &r) },
     };
     if (r.at != bytes.len) return error.TrailingBytes;
     const rec: Record = .{ .category = category, .identifier = identifier, .inputs = inputs, .outputs = outputs, .payload = payload };
     if (!consistent(rec)) return error.Inconsistent;
     return rec;
+}
+
+fn readRun(a: Allocator, r: *In) DecodeError!Run {
+    var x: Run = .{ .exe = try r.strs(a), .arguments = try r.strs(a), .env = try r.map(a) };
+    x.executor = try r.choice(Executor);
+    x.low_pass_filter = try r.boolean();
+    x.always_print_stderr = try r.boolean();
+    x.weight = switch (try r.byte()) {
+        1 => .{ .permits = try r.int(u32) },
+        2 => .{ .percentage = try r.int(u8) },
+        else => return error.UnknownValue,
+    };
+    if (try r.boolean()) x.metadata = .{ .env_var = try r.str(), .path = try r.str() };
+    x.no_outputs_cleanup = try r.boolean();
+    x.incremental_remote_outputs = try r.boolean();
+    x.allow_cache_upload = try r.optBool();
+    x.allow_dep_file_cache_upload = try r.boolean();
+    x.allow_offline_output_cache = try r.boolean();
+    x.force_full_hybrid_if_capable = try r.boolean();
+    x.unique_input_inodes = try r.boolean();
+    if (try r.boolean()) x.error_handler = .{ .module = try r.str(), .name = try r.str() };
+    x.remote_execution_dependencies = try r.maps(a);
+    x.re_gang_workers = try r.maps(a);
+    x.remote_execution_dynamic_image = try r.optStr();
+    if (try r.boolean()) x.timeout_seconds = try r.int(u32);
+    x.meta_internal_extra_params = try r.optStr();
+    const indexes = try a.alloc(u32, try r.count());
+    for (indexes) |*i| i.* = try r.int(u32);
+    x.outputs_for_error_handler = indexes;
+    x.expect_eligible_for_dedupe = try r.optBool();
+    return x;
 }
 
 const In = struct {
@@ -593,6 +788,18 @@ const In = struct {
 
     fn optBool(r: *In) DecodeError!?bool {
         return if (try r.boolean()) try r.boolean() else null;
+    }
+
+    fn map(r: *In, a: Allocator) DecodeError![]const Pair {
+        const xs = try a.alloc(Pair, try r.count());
+        for (xs) |*x| x.* = .{ .key = try r.str(), .value = try r.str() };
+        return xs;
+    }
+
+    fn maps(r: *In, a: Allocator) DecodeError![]const []const Pair {
+        const xs = try a.alloc([]const Pair, try r.count());
+        for (xs) |*x| x.* = try r.map(a);
+        return xs;
     }
 
     /// A pin, its digest made in `a`.
