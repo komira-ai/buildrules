@@ -3,8 +3,9 @@
 The table cases hold `pr_labels`, the decision, over answers written out here. The real-graph cases hold `pr_targets`, the shipped
 configuration over Buck2's answers for this repository at the checked-out commit: a pull request that touches only engine/ builds engine's
 targets and the checks that read engine's files, one that touches engine/query also the command line, one that touches the command line
-nothing of engine; a shared rule file, the list of //ci:all, a deleted BUCK file, a .bzl no BUCK file loads and a file no target owns build
-//ci:all; a run that is not a pull request, and a pull request that names no file, build //ci:all.
+nothing of engine; a .bzl no BUCK file loads builds the targets that own it and their dependents; a shared rule file, the list of //ci:all,
+a deleted BUCK file and a file no target owns build //ci:all; a run that is not a pull request, and a pull request that names no file,
+build //ci:all.
 
 `pr_targets_problems(ctx)` returns one line per case that answered otherwise. ci/completeness.bxl reports them (the public CI runs it);
 alone: `buck2 bxl //ci:pr_targets.bxl:check`.
@@ -235,13 +236,15 @@ def _real_problems(ctx):
         [AGGREGATE],
         "the whole set: 'engine/no_such_module/BUCK' was deleted: its package is gone",
     )
-    _expect(
-        problems,
-        "a .bzl file no BUCK file loads builds every target",
-        pr_targets(ctx, "pull_request", ["prelude.bzl"]),
-        [AGGREGATE],
-        "the whole set: the .bzl file 'prelude.bzl' is loaded by no BUCK file",
-    )
+    # prelude.bzl is loaded by no BUCK file of this repository (only a consumer that mounts it as its prelude cell loads it): what reads it
+    # here is the scrub, through the root package's `scrub_files`, and the lints over the same packages.
+    unloaded = pr_targets(ctx, "pull_request", ["prelude.bzl"])
+    name = "a .bzl file no BUCK file loads builds the targets that own it and their dependents"
+    for want in ["buildrules//:scrub_files", "buildrules//tools/scrub:scrub"]:
+        if want not in unloaded.labels:
+            problems.append("{}: {} is not built ({})".format(name, want, unloaded.why))
+    if AGGREGATE in unloaded.labels:
+        problems.append("{}: the whole set is built ({})".format(name, unloaded.why))
     _expect(
         problems,
         "a file no target owns builds every target",

@@ -6,7 +6,8 @@ The mapping is the selector of rules/affected (rules/affected/README.md) over th
   - the check set is the dependency closure of //ci:all (what the whole build builds), without //ci:all itself, which depends on everything;
   - the answer is the targets that own a changed file and everything in the check set that depends on them;
   - a file of a WIDEN row below, a file in the package of //ci:all (its list, ci/BUCK, and the checks beside it), a file no target owns,
-    a deleted BUCK file and a `.bzl` no BUCK file loads widen to //ci:all;
+    a deleted BUCK file and a `.bzl` that no BUCK file loads and no target owns widen to //ci:all (a `.bzl` no BUCK file loads that a
+    target owns, such as vendored test data, selects that target and its dependents);
   - a change of no file (EMPTY), or of files that reach no target (VACUOUS), is //ci:all too: the check is never smaller than it can stand
     behind;
   - a target //ci:all leaves out on purpose (EXCLUDED of ci/all.bzl) is left out of the answer, and a change that reaches only such targets
