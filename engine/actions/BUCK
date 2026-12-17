@@ -10,6 +10,7 @@ engine_module(
     ],
     srcs = [
         "copy.zig",
+        "download.zig",
         "json.zig",
         "record.zig",
         "registry.zig",
@@ -19,6 +20,7 @@ engine_module(
     test_srcs = [
         "copy_test.zig",
         "docs_test.zig",
+        "download_test.zig",
         "json_test.zig",
         "kit_test.zig",
         "record_test.zig",

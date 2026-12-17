@@ -1,0 +1,7 @@
+# The cases of Buck2's tests/core/audit about configurations (test_audit_configurations and test_audit_execution_platform_resolution,
+# facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion, written by hand from the Rust test;
+# exclusions.tsv has every other test of the group, with its reason. The columns are those of ../interpreter/cases.tsv; the data
+# directories are under ../buck2/audit/.
+#
+# The engine cannot run any test of the group yet, so the table has no row: every test is in exclusions.tsv.
+# id	dir	argv	setup	exit	stream	match	text	source

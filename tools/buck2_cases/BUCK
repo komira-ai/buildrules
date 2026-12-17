@@ -54,9 +54,11 @@ zig_exe(
     )
     for group in [
         "analysis",
+        "audit",
         "cells",
         "cfg_constructor",
         "configurations",
+        "ctargets_command",
         "external_cells",
         "interpreter",
         "target_graph",

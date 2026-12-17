@@ -12,10 +12,17 @@
 //! | `write_macros_to_file` | `write_macros_to_file` | the short path of the write's output | none | one file per macro | the bytes of each file |
 //! | `copy` | `copy` | the output's declared path | the source | the copy | copy or symlink, and the executable bit's override |
 //! | `symlinked_dir` | `symlinked_dir` | the output's declared path | each entry's artifact, once | the directory | copy or symlink, the override, and each entry: its path in the directory and its input |
+//! | `download_file` | `download_file` | the output's declared path | none | the file | the URL, each pin given, the size when given, whether the file is executable |
+//! | `cas_artifact` | `cas_artifact` | the output's declared path | none | the file | the blob's pin (its SHA-256), its size, whether the file is executable |
 //! | `run` | as given | as given, or none | what its command, `exe` and `env` read, hidden ones too, each once | each output artifact of its command, `exe` and `env` | the command, its environment and every other argument of `run` (run.zig) |
 //!
 //! A write's bytes are rendered when the analysis is done (registry.zig), so a record holds them and reads no input: a path is all a
 //! write needs of an artifact, and a path is known without the artifact being built (analysis/docs/output-paths.md).
+//!
+//! **Pins.** A download is pinned by one hash or more: the bytes fetched from its URL must have each. A `cas_artifact` is a blob of the
+//! store, read by its SHA-256 and size, with no URL. A pin is written `<kind>:<hex>` (`Pin`): the kind `sha1`, `sha256` or `sha512`, a
+//! colon, and the digest in lowercase hexadecimal, as long as the kind's digest. A download's pins are in the order of their kinds, one
+//! of each kind at most; the last is the strongest.
 //!
 //! The bytes:
 //!
@@ -35,6 +42,8 @@
 //!              copy:                  mode u8 (1 copy, 2 symlink)  executable opt(bool)
 //!              symlinked_dir:         mode u8  executable opt(bool)  count uvarint  entry*
 //!              entry:                 path str  input uvarint     (an index into the inputs)
+//!              download_file:         url str  count uvarint  pin*  size opt(uvarint)  is_executable bool
+//!              cas_artifact:          pin  size uvarint  is_executable bool
 //!              run:                   exe strs  arguments strs  env map  executor u8 (0 default, 1 local_only, 2 prefer_local,
 //!                                     3 prefer_remote)  low_pass_filter bool  always_print_stderr bool  weight u8 (1 permits,
 //!                                     2 percentage) uvarint  metadata opt(env_var str  path str)  no_outputs_cleanup bool
@@ -44,16 +53,18 @@
 //!                                     re_gang_workers count map*  remote_execution_dynamic_image opt(str)  timeout_seconds
 //!                                     opt(uvarint)  meta_internal_extra_params opt(str)  outputs_for_error_handler count uvarint*
 //!                                     expect_eligible_for_dedupe opt(bool)
+//!     pin: str, the text `<kind>:<hex>`.
 //!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.
 //!
-//! Every varint is in its shortest form, every byte that holds a choice holds one of its values, and the counts agree with the kind (one
-//! output for each kind but `write_macros_to_file`, which has as many as its contents, and `run`, which has at least one; one input
-//! for `copy`; none for the writes; an entry's input among the inputs), and a run's values are the ones `run` accepts (a weight of at
-//! least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with each name
-//! once, each output for the error handler an output of the action, given once), so one record has one encoding. `decode` refuses
-//! whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads back
-//! equal.
+//! Every varint is in its shortest form, every byte that holds a choice holds one of its values, every pin is in its form (above), and
+//! the counts agree with the kind (one output for each kind but `write_macros_to_file`, which has as many as its contents, and `run`,
+//! which has at least one; one input for `copy`; none for the writes and the reads of a download or a blob; an entry's input among the
+//! inputs; one pin at least for a download, of increasing kinds; a SHA-256 for a blob), and a run's values are the ones `run` accepts
+//! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
+//! each name once, each output for the error handler an output of the action, given once), so one record has one encoding. `decode`
+//! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
+//! back equal.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -68,7 +79,9 @@ pub const Kind = enum(u8) {
     write_macros_to_file = 3,
     copy = 4,
     symlinked_dir = 5,
-    run = 6,
+    download_file = 6,
+    cas_artifact = 7,
+    run = 8,
 };
 
 /// Whether an output is a file, a directory, or either (Buck2's `OutputType`).
@@ -148,6 +161,82 @@ pub const Dir = struct {
     entries: []const Entry,
 };
 
+/// The kind of a hash, in increasing strength.
+pub const HashKind = enum(u8) {
+    sha1 = 1,
+    sha256 = 2,
+    sha512 = 3,
+
+    /// The length of its digest, in bytes.
+    pub fn size(k: HashKind) usize {
+        return switch (k) {
+            .sha1 => 20,
+            .sha256 => 32,
+            .sha512 => 64,
+        };
+    }
+};
+
+/// A hash the bytes of a download or a blob must have (see the file comment).
+pub const Pin = struct {
+    kind: HashKind,
+    /// The digest's bytes, `kind.size()` of them.
+    digest: []const u8,
+
+    /// Whether the digest is as long as its kind's.
+    pub fn valid(p: Pin) bool {
+        return p.digest.len == p.kind.size();
+    }
+
+    /// The pin's text, `<kind>:<hex>`, the hexadecimal in lowercase.
+    pub fn format(p: Pin, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("{s}:", .{@tagName(p.kind)});
+        for (p.digest) |b| try w.print("{x:0>2}", .{b});
+    }
+
+    /// The pin the text `s` is, its digest made in `a`; null when `s` is not a pin's text: a kind, a colon, and as many lowercase
+    /// hexadecimal digits as the kind's digest has.
+    pub fn parse(a: Allocator, s: []const u8) Allocator.Error!?Pin {
+        const colon = std.mem.indexOfScalar(u8, s, ':') orelse return null;
+        const k = std.meta.stringToEnum(HashKind, s[0..colon]) orelse return null;
+        const hex = s[colon + 1 ..];
+        if (hex.len != 2 * k.size()) return null;
+        const digest = try a.alloc(u8, k.size());
+        for (digest, 0..) |*b, i| {
+            const hi = lowerHex(hex[2 * i]) orelse return null;
+            const lo = lowerHex(hex[2 * i + 1]) orelse return null;
+            b.* = hi << 4 | lo;
+        }
+        return .{ .kind = k, .digest = digest };
+    }
+};
+
+/// The value of the lowercase hexadecimal digit `c`, or null.
+fn lowerHex(c: u8) ?u8 {
+    return switch (c) {
+        '0'...'9' => c - '0',
+        'a'...'f' => c - 'a' + 10,
+        else => null,
+    };
+}
+
+pub const Download = struct {
+    url: []const u8,
+    /// One of each kind given at most, in the order of their kinds; one at least. The fetched bytes must have each.
+    pins: []const Pin,
+    /// The length of the file in bytes, when it was given.
+    size: ?u64 = null,
+    is_executable: bool = false,
+};
+
+pub const CasArtifact = struct {
+    /// A SHA-256.
+    pin: Pin,
+    /// The length of the blob in bytes.
+    size: u64,
+    is_executable: bool = false,
+};
+
 /// A key and its value: a variable of a run's environment, an entry of a dict of strings.
 pub const Pair = struct { key: []const u8, value: []const u8 };
 
@@ -221,6 +310,8 @@ pub const Payload = union(Kind) {
     write_macros_to_file: WriteMacros,
     copy: Copy,
     symlinked_dir: Dir,
+    download_file: Download,
+    cas_artifact: CasArtifact,
     run: Run,
 };
 
@@ -342,6 +433,19 @@ fn emit(w: *Out, r: Record) void {
                 w.uvarint(e.input);
             }
         },
+        .download_file => |x| {
+            w.str(x.url);
+            w.uvarint(x.pins.len);
+            for (x.pins) |p| w.pin(p);
+            w.boolean(x.size != null);
+            if (x.size) |n| w.uvarint(n);
+            w.boolean(x.is_executable);
+        },
+        .cas_artifact => |x| {
+            w.pin(x.pin);
+            w.uvarint(x.size);
+            w.boolean(x.is_executable);
+        },
         .run => |x| emitRun(w, x),
     }
 }
@@ -391,7 +495,7 @@ fn emitRun(w: *Out, x: Run) void {
     w.optBool(x.expect_eligible_for_dedupe);
 }
 
-/// Whether the counts of `r` agree with its kind, and a run's values are ones `run` accepts (see the file comment).
+/// Whether the counts and the pins of `r` agree with its kind, and a run's values are ones `run` accepts (see the file comment).
 fn consistent(r: Record) bool {
     const outputs: usize = switch (r.payload) {
         .write_macros_to_file => |x| x.contents.len,
@@ -404,9 +508,21 @@ fn consistent(r: Record) bool {
         .symlinked_dir => |x| for (x.entries) |e| {
             if (e.input >= r.inputs.len) break false;
         } else true,
+        .download_file => |x| r.inputs.len == 0 and increasing(x.pins),
+        .cas_artifact => |x| r.inputs.len == 0 and x.pin.kind == .sha256 and x.pin.valid(),
         // The writes; a run returned above.
         else => r.inputs.len == 0,
     };
+}
+
+/// Whether `pins` are one at least, each valid, of increasing kinds.
+fn increasing(pins: []const Pin) bool {
+    if (pins.len == 0) return false;
+    for (pins, 0..) |p, i| {
+        if (!p.valid()) return false;
+        if (i != 0 and @intFromEnum(pins[i - 1].kind) >= @intFromEnum(p.kind)) return false;
+    }
+    return true;
 }
 
 /// Whether the values of the run `x`, of `outputs` outputs, are ones `run` accepts (see the file comment).
@@ -483,6 +599,15 @@ const Out = struct {
         w.uvarint(xs.len);
         for (xs) |x| w.map(x);
     }
+
+    /// The text of `p` as a str.
+    fn pin(w: *Out, p: Pin) void {
+        const name = @tagName(p.kind);
+        w.uvarint(name.len + 1 + 2 * p.digest.len);
+        w.bytes(name);
+        w.byte(':');
+        for (p.digest) |b| w.bytes(&std.fmt.bytesToHex([1]u8{b}, .lower));
+    }
 };
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -506,8 +631,10 @@ pub const DecodeError = Allocator.Error || error{
     UnknownValue,
     /// A bool or an option's byte other than 0 and 1.
     BadFlag,
-    /// Counts that do not agree with the kind, or a run's values that `run` does not accept.
+    /// Counts or pins that do not agree with the kind, or a run's values that `run` does not accept.
     Inconsistent,
+    /// A pin's text that is not in its form (`Pin.parse`).
+    BadPin,
 };
 
 /// The record `bytes` hold, its strings borrowed from `bytes` and its lists made in `a`.
@@ -546,6 +673,14 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
             for (entries) |*e| e.* = .{ .path = try r.str(), .input = try r.int(u32) };
             break :blk .{ .symlinked_dir = .{ .mode = mode, .executable = executable, .entries = entries } };
         },
+        .download_file => blk: {
+            const url = try r.str();
+            const pins = try a.alloc(Pin, try r.count());
+            for (pins) |*p| p.* = try r.pin(a);
+            const size = if (try r.boolean()) try r.uvarint() else null;
+            break :blk .{ .download_file = .{ .url = url, .pins = pins, .size = size, .is_executable = try r.boolean() } };
+        },
+        .cas_artifact => .{ .cas_artifact = .{ .pin = try r.pin(a), .size = try r.uvarint(), .is_executable = try r.boolean() } },
         .run => .{ .run = try readRun(a, &r) },
     };
     if (r.at != bytes.len) return error.TrailingBytes;
@@ -665,5 +800,10 @@ const In = struct {
         const xs = try a.alloc([]const Pair, try r.count());
         for (xs) |*x| x.* = try r.map(a);
         return xs;
+    }
+
+    /// A pin, its digest made in `a`.
+    fn pin(r: *In, a: Allocator) DecodeError!Pin {
+        return try Pin.parse(a, try r.str()) orelse error.BadPin;
     }
 };

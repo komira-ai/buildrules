@@ -4,7 +4,7 @@
 //!
 //! A caller makes one `Actions` for an analysis, over the outputs the analysis declares (analysis/outputs.zig), and gives the analysis
 //! its value (`value`, as `Inputs.actions`), its outputs (`Inputs.outputs`) and its hook (`finishHook`, as `Inputs.finish`). Its methods
-//! are `declare_output` (outputs.zig) and the actions of write.zig, copy.zig and run.zig.
+//! are `declare_output` (outputs.zig) and the actions of write.zig, copy.zig, download.zig and run.zig.
 //!
 //! **An action's output** (`output`, Buck2's `get_or_declare_output`) is given as a string, which declares a new output of that name
 //! (with the type the action makes, and `has_content_based_path` as given, true when not), or as the `Artifact` or the `OutputArtifact`
@@ -35,6 +35,7 @@ const record = @import("record.zig");
 const json = @import("json.zig");
 const write = @import("write.zig");
 const copy = @import("copy.zig");
+const download = @import("download.zig");
 const run = @import("run.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
@@ -106,6 +107,8 @@ pub const Work = union(enum) {
     write_macros_to_file: []const []const u8,
     copy: record.Copy,
     symlinked_dir: record.Dir,
+    download_file: record.Download,
+    cas_artifact: record.CasArtifact,
     run: *const run.Pending,
 };
 
@@ -216,6 +219,8 @@ fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
         .write_macros_to_file => |contents| .{ .write_macros_to_file = .{ .contents = contents } },
         .copy => |c| .{ .copy = c },
         .symlinked_dir => |d| .{ .symlinked_dir = d },
+        .download_file => |d| .{ .download_file = d },
+        .cas_artifact => |c| .{ .cas_artifact = c },
         .run => |r| blk: {
             const done = try run.payload(ev, r, p.category, p.outputs, opt.resolver);
             inputs = done.inputs;
@@ -259,10 +264,12 @@ fn writeActions(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
 }
 
 const methods = [_]eval.value.Builtin{
+    .{ .name = "cas_artifact", .call = download.casArtifact },
     .{ .name = "copied_dir", .call = copy.copiedDir },
     .{ .name = "copy_dir", .call = copy.copyDir },
     .{ .name = "copy_file", .call = copy.copyFile },
     .{ .name = "declare_output", .call = declareOutput },
+    .{ .name = "download_file", .call = download.downloadFile },
     .{ .name = "run", .call = run.run },
     .{ .name = "symlink_file", .call = copy.symlinkFile },
     .{ .name = "symlinked_dir", .call = copy.symlinkedDir },
