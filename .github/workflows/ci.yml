@@ -56,12 +56,13 @@ jobs:
           chmod +x buck2
           ./buck2 --version
 
-      # One cache for every job of this workflow: the jobs restore the same key, and the first to end saves it when it is new.
+      # This job restores the outputs of a shard and saves nothing: the shards save their own (below), so a key is never taken by a job that
+      # builds little of the set.
       - name: Restore the buck2 output cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: buck-out
-          key: buck-out-${{ runner.os }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock', '**/*.lock.bzl', 'rules/**/pins.bzl', 'toolchains/*.bzl', 'rust-toolchain.toml') }}
+          key: buck-out-${{ runner.os }}-rest-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock', '**/*.lock.bzl', 'rules/**/pins.bzl', 'toolchains/*.bzl', 'rust-toolchain.toml') }}
           restore-keys: |
             buck-out-${{ runner.os }}-
 
@@ -162,12 +163,14 @@ jobs:
           chmod +x buck2
           ./buck2 --version
 
+      # Each shard its own cache, keyed on the lock files: a shard restores and saves what it builds, and falls back to any shard's outputs.
       - name: Restore the buck2 output cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: buck-out
-          key: buck-out-${{ runner.os }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock', '**/*.lock.bzl', 'rules/**/pins.bzl', 'toolchains/*.bzl', 'rust-toolchain.toml') }}
+          key: buck-out-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock', '**/*.lock.bzl', 'rules/**/pins.bzl', 'toolchains/*.bzl', 'rust-toolchain.toml') }}
           restore-keys: |
+            buck-out-${{ runner.os }}-${{ matrix.shard }}-
             buck-out-${{ runner.os }}-
 
       # The files the change touches: the merge commit against its first parent, one path per line as it is (not quoted). Read only for a pull request

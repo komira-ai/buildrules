@@ -646,22 +646,31 @@ pub fn shardNames(a: std.mem.Allocator, shards_bzl: []const u8) ![]const []const
 /// needs failed is otherwise skipped, and a skipped check passes) and is green only when the result of each is `success`.
 pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shards_bzl: []const u8) !void {
     const names = try shardNames(a, shards_bzl);
-    if (names.len == 0) {
-        try add(a, f, "ci/shards.bzl declares no shard (no row under `SHARDS = [`, or this parser is blind)", .{});
-    } else {
-        const matrix = try std.fmt.allocPrint(a, "        shard: [{s}]", .{try std.mem.join(a, ", ", names)});
-        if (!hasLine(workflow, matrix)) try add(a, f, "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order: want `{s}`", .{std.mem.trim(u8, matrix, " ")});
-    }
-    if (!hasLine(workflow, "      SHARD: ${{ matrix.shard }}")) try add(a, f, "the `shard` job does not pass its shard to the selection (`SHARD: ${{{{ matrix.shard }}}}` under the job's `env:`)", .{});
+    if (names.len == 0) try add(a, f, "ci/shards.bzl declares no shard (no row under `SHARDS = [`, or this parser is blind)", .{});
 
     // A part of the selection the workflow does not run at all is `check`'s finding; here, one it runs in another job than the shard's.
     const all = try commands(a, workflow);
     var buf: [64]u8 = undefined;
     if (jobBlock(workflow, "shard", &buf)) |job| {
+        if (names.len > 0) {
+            const matrix = try std.fmt.allocPrint(a, "        shard: [{s}]", .{try std.mem.join(a, ", ", names)});
+            if (!hasLine(job, matrix)) try add(a, f, "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order: want `{s}`", .{std.mem.trim(u8, matrix, " ")});
+        }
+        if (!hasLine(job, "      SHARD: ${{ matrix.shard }}")) try add(a, f, "the `shard` job does not pass its shard to the selection (`SHARD: ${{{{ matrix.shard }}}}` under the job's `env:`)", .{});
+        // `include` and `exclude` add or drop a combination of the matrix: a shard dropped is green with nothing built
+        var lines = std.mem.splitScalar(u8, job, '\n');
+        while (lines.next()) |raw| {
+            const l = std.mem.trimLeft(u8, raw, " ");
+            for ([_][]const u8{ "include:", "exclude:" }) |k| {
+                if (std.mem.startsWith(u8, l, k)) try add(a, f, "the matrix of the `shard` job has `{s}`: every shard of ci/shards.bzl runs, and nothing else", .{k[0 .. k.len - 1]});
+            }
+        }
         const cmds = try commands(a, job);
         for (selection) |part| {
             if (!hasRun(all, part.cmd)) continue;
-            if (!hasRun(cmds, part.cmd)) try add(a, f, "the `shard` job does not {s}: another job does", .{part.does});
+            if (!hasRun(cmds, part.cmd)) {
+                try add(a, f, "the `shard` job does not {s}: another job does", .{part.does});
+            } else if (try stepHasIf(a, job, part.cmd)) try add(a, f, "the step of the `shard` job that does {s} has an `if:`: a shard that skips it is green with nothing built", .{part.does});
         }
     } else try add(a, f, "the `shard` job is missing (one job per shard of ci/shards.bzl: select its labels, then build them)", .{});
 
@@ -680,6 +689,17 @@ pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shard
             if (std.mem.indexOf(u8, job, want) == null) try add(a, f, "the `build` job is not red unless the `{s}` job is green (`RESULT: ${{{{ needs.{s}.result }}}}` and `test \"$RESULT\" = success`)", .{ of, of });
         }
     } else try add(a, f, "the `build` job is missing (the check a pull request and release.yml wait for)", .{});
+}
+
+/// Whether a step of `job` (from one `      - ` line to the next) that runs the command `cmd` has an `if:` key.
+fn stepHasIf(a: std.mem.Allocator, job: []const u8, cmd: []const u8) !bool {
+    var steps = std.mem.splitSequence(u8, job, "\n      - ");
+    while (steps.next()) |step| {
+        const text = try std.mem.concat(a, u8, &.{ "      - ", step, "\n" });
+        if (!hasRun(try commands(a, text), cmd)) continue;
+        if (std.mem.indexOf(u8, text, "\n        if:") != null or std.mem.startsWith(u8, text, "      - if:")) return true;
+    }
+    return false;
 }
 
 /// Whether one of `cmds` is `want` itself (`runs`).
@@ -1339,6 +1359,13 @@ test "every shard of ci/shards.bzl is a job that selects its own labels, and the
     try expectFinding(a, r, try mutateLast(a, r.wf, "        run: test \"$RESULT\" = success\n", "        run: true\n"), "is not red unless the `shard` job is green");
     try expectFinding(a, r, try mutate(a, r.wf, "RESULT: ${{ needs.completeness.result }}", "RESULT: ${{ needs.shard.result }}"), "is not red unless the `completeness` job is green");
     try expectFinding(a, r, try mutate(a, r.wf, "  build:\n", "  gate:\n"), "the `build` job is missing");
+    // a combination added or dropped, or a selection or build step a shard can skip, and the matrix written in another job instead
+    try expectFinding(a, r, try mutate(a, r.wf, matrix, matrix ++ "        exclude:\n          - shard: two\n"), "has `exclude`");
+    try expectFinding(a, r, try mutate(a, r.wf, matrix, matrix ++ "        include:\n          - shard: three\n"), "has `include`");
+    try expectFinding(a, r, try mutate(a, r.wf, "      - name: Build and test\n", "      - name: Build and test\n        if: matrix.shard != 'two'\n"), "the step of the `shard` job that does build the targets it selected has an `if:`");
+    try expectFinding(a, r, try mutate(a, r.wf, "      - name: The targets this run builds and tests\n", "      - name: The targets this run builds and tests\n        if: false\n"), "the step of the `shard` job that does select the targets it builds has an `if:`");
+    const moved_matrix = try mutate(a, try mutate(a, r.wf, "    strategy:\n      matrix:\n" ++ matrix, ""), "  completeness:\n    runs-on: ubuntu-latest\n", "  completeness:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n" ++ matrix);
+    try expectFinding(a, r, moved_matrix, not_rows);
     // each finding is its own: a shard left out is the one finding
     const f = try check(a, try mutate(a, r.wf, matrix, "        shard: [one, rest]\n"), r.ds, r.cb, r.sb);
     try t.expectEqual(@as(usize, 1), f.items.len);

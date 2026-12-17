@@ -10,7 +10,8 @@ repository root):
   3. a `BUCK` file seeds every target of its package;
   4. a `.bzl` file seeds every target of every package whose BUCK file loads it (and the targets that list it); a `.bzl` no BUCK file
      loads seeds the targets that own it (as a source, resource or data: vendored test data copied byte for byte is such a file), and
-     widens only when no target owns it either;
+     widens only when no target owns it either (an owner that holds every file of its package, a scrub, counts: a `.bzl` only a BXL
+     script loads selects it, and a `widen` row is how a consumer keeps such a file widening);
   5. any other file seeds the targets that own it; a file no target owns widens, unless an `inert` row names it (it builds
      nothing).
 
