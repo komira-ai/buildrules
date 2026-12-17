@@ -209,3 +209,14 @@ test "projection: a json projection's value is checked inside records and struct
         \\[<source artifact a.c>, cmd_args("x")]
     );
 }
+
+test "projection: the JSON content walk of write_json reads the artifacts of a json projection's values, each once, and those of an arguments projection" {
+    try kit.expectOut("FooSet = transitive_set(args_projections = {\"a\": lambda v: v}, json_projections = {\"j\": lambda v: {\"src\": v}})\n",
+        \\    a = ctx.actions.tset(FooSet, value = test_artifact("a.c"))
+        \\    b = ctx.actions.tset(FooSet, value = test_artifact("b.c"), children = [a])
+        \\    top = ctx.actions.tset(FooSet, children = [b, a])
+        \\
+    , "[walk_json({\"files\": top.project_as_json(\"j\")}), walk_json([top.project_as_args(\"a\")]), walk_json(ctx.actions.tset(FooSet).project_as_json(\"j\"))]",
+        \\[[<source artifact b.c>, <source artifact a.c>], [<source artifact b.c>, <source artifact a.c>], []]
+    );
+}

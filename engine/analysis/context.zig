@@ -19,6 +19,8 @@
 //!
 //! The outputs the implementation declares are those of `Inputs.outputs`, or of a registry `run` makes; once the implementation
 //! returned, every one of them must be bound (outputs.zig, `Outputs.finish`), and its artifacts are then those of a finished analysis.
+//! Then `Inputs.finish`, when the caller gives one, is called in the session (the module of actions records its actions there), and a
+//! failure of it fails the analysis.
 //!
 //! A dependency's configured label is the one engine/config gave its node (a toolchain's has its execution configuration), with the
 //! sub-target the attribute named. Its providers are those `DepProviders` gives for the target (its label with no sub-target), or, for
@@ -64,6 +66,15 @@ pub const Inputs = struct {
     outputs: ?*outputs.Outputs = null,
     /// The kinds of host values that are storable besides those of this module (storable.zig).
     storable_kinds: []const storable.Kind = &.{},
+    /// Called in the session once the implementation returned and every output it declared is bound, before the collection is marked
+    /// (Buck2's `ActionsRegistry::finalize`): where the module of actions makes its records. A failure fails the analysis.
+    finish: ?Finish = null,
+};
+
+/// What `Inputs.finish` calls: `call(ctx, ev)`.
+pub const Finish = struct {
+    ctx: *anyopaque,
+    call: *const fn (ctx: *anyopaque, ev: *Eval) Error!void,
 };
 
 /// Why an analysis failed: the message, and the error as the interpreter renders it (with the file, line and source line when it has
@@ -128,6 +139,7 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     try @import("builtin.zig").checkFrozen(ev, c.toValue());
     // Buck2 checks the outputs once the providers are a collection (`finalize`, after `ProviderCollection::try_from_value`).
     try job.outputs.finish(ev);
+    if (job.in.finish) |f| try f.call(f.ctx, ev);
     storable.mark(c, job.in.storable_kinds);
     job.result = c;
     return .none;

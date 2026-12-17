@@ -5,7 +5,11 @@
 //! it asks, so an argument added before then is in it.
 //!
 //! Where an artifact is comes from a `Resolver`: its path in the action's sandbox, relative to the sandbox's root, and the path of each
-//! cell's root. A path is written as Buck2 writes one: `.` for the empty path, `./name` for a path of one part, else as it is.
+//! cell's root. A path is written as Buck2 writes one: `.` for the empty path, `./name` for a path of one part, else as it is; or, when
+//! the command is rendered with an absolute root (`argv`, for `ctx.actions.write` and `write_json` with `absolute = True`), as the root
+//! then `/` and the path (the root alone for the empty path), unless a `relative_to` is in force, which wins (Buck2's
+//! `path_format_absolute`, and `write_project_path`'s comment that `relative_to` overrides `absolute`). A `WriteJsonCliArgs` is written
+//! as the path of its JSON file.
 //!
 //! A transitive set's arguments projection is written as the arguments it stands for, in its order (cmd_args.zig, `Projection`), each
 //! through the scopes around the projection.
@@ -81,11 +85,28 @@ pub const Rendered = struct {
     hidden: []const Input,
 };
 
+/// The argument list of the command line `args` (an argument a `cmd_args` takes, or a list of them) rendered through `r`, each path
+/// absolute below `root` when it is given.
+pub fn argv(ev: *Eval, args: Value, r: Resolver, root: ?[]const u8) Error![]const []const u8 {
+    const line = (try cmd_args.make(ev, args)).toValue();
+    var out: std.ArrayList([]const u8) = .empty;
+    var b: Builder = .{ .ev = ev, .r = r, .out = &out, .root = root };
+    try b.add(line, 0);
+    return out.items;
+}
+
+/// The path `p` (relative to the sandbox's root) as a command line writes it: `formatPath`, or below `root` when it is given.
+pub fn pathText(a: Allocator, p: []const u8, root: ?[]const u8) Allocator.Error![]const u8 {
+    const r = root orelse return formatPath(a, p);
+    if (p.len == 0) return r;
+    return std.mem.concat(a, u8, &.{ r, "/", p });
+}
+
 /// The command line `args` (an argument a `cmd_args` takes, or a list of them) with the environment `env`, rendered through `r`.
 pub fn render(ev: *Eval, args: Value, env: []const EnvArg, r: Resolver) Error!Rendered {
     const line = (try cmd_args.make(ev, args)).toValue();
-    var argv: std.ArrayList([]const u8) = .empty;
-    var b: Builder = .{ .ev = ev, .r = r, .out = &argv };
+    var list: std.ArrayList([]const u8) = .empty;
+    var b: Builder = .{ .ev = ev, .r = r, .out = &list };
     try b.add(line, 0);
     var collected: cmd_args.Collected = .{};
     try cmd_args.walk(ev, line, &collected);
@@ -114,7 +135,7 @@ pub fn render(ev: *Eval, args: Value, env: []const EnvArg, r: Resolver) Error!Re
     const outputs = try ev.arena.alloc(Output, collected.outputs.items.len);
     for (collected.outputs.items, outputs) |o, *x| x.* = .{ .artifact = o, .path = try r.artifact(r.ctx, ev.arena, o.artifact) };
     std.mem.sort(Output, outputs, {}, byOutputPath);
-    return .{ .argv = argv.items, .env = vars, .inputs = inputs.items, .outputs = outputs, .hidden = hidden.items };
+    return .{ .argv = list.items, .env = vars, .inputs = inputs.items, .outputs = outputs, .hidden = hidden.items };
 }
 
 fn byName(_: void, x: Var, y: Var) bool {
@@ -156,6 +177,8 @@ const Builder = struct {
     ev: *Eval,
     r: Resolver,
     out: *std.ArrayList([]const u8),
+    /// The absolute root each path is written below, when a `relative_to` is not in force.
+    root: ?[]const u8 = null,
     strings: std.ArrayList(StringScope) = .empty,
     paths: std.ArrayList(PathScope) = .empty,
 
@@ -175,6 +198,7 @@ const Builder = struct {
             for (try p.args(ev)) |x| try b.add(x, depth + 1);
             return;
         }
+        if (cmd_args.JsonArgs.fromValue(v)) |j| return b.add(j.artifact, depth + 1);
         const c = cmd_args.CmdArgs.fromValue(v).?;
         const scoped = if (c.options) |o| o.changesWriting() else false;
         if (scoped) try b.push(c.options.?.*);
@@ -209,14 +233,16 @@ const Builder = struct {
         const ev = b.ev;
         const o: PathScope = if (b.paths.items.len == 0) .{} else b.paths.items[b.paths.items.len - 1];
         var path = try up(ev, p, o.parent);
+        var root = b.root;
         if (o.relative_to) |rel| {
             const base = if (Artifact.fromValue(rel)) |x| blk: {
                 _ = try artifact.input(ev, rel);
                 break :blk try b.r.artifact(b.r.ctx, ev.arena, x);
             } else try b.r.artifact(b.r.ctx, ev.arena, OutputArtifact.fromValue(rel).?.artifact);
             path = try relative(ev.arena, try up(ev, base, o.relative_parent), path);
+            root = null;
         }
-        var text = try formatPath(ev.arena, path);
+        var text = try pathText(ev.arena, path, root);
         if (o.absolute_prefix) |x| text = try std.mem.concat(ev.arena, u8, &.{ x, text });
         if (o.absolute_suffix) |x| text = try std.mem.concat(ev.arena, u8, &.{ text, x });
         return b.writeStr(text);

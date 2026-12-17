@@ -148,7 +148,8 @@ pub const Fixture = struct {
 /// - `store_dag(sets)`, the graph a store keeps of the sets of the list `sets` (dag.zig): a list of `(value, [index of each child])`,
 ///   one per node, each after the nodes it refers to;
 /// - `store_digests(sets)`, the digest of each node of that graph, in hex;
-/// - `check_written(x)`, the repr of `x` once each writer shorter than it has refused it.
+/// - `check_written(x)`, the repr of `x` once each writer shorter than it has refused it;
+/// - `walk_json(content)`, the artifacts `write_json` of the JSON content `content` reads (engine/analysis's cmd_args.zig, `walkJson`).
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try tset.natives(a);
     const added = [_]eval.value.Named{
@@ -157,6 +158,7 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "store_dag", .value = .{ .builtin = &b_store_dag } },
         .{ .name = "store_digests", .value = .{ .builtin = &b_store_digests } },
         .{ .name = "test_artifact", .value = .{ .builtin = &b_test_artifact } },
+        .{ .name = "walk_json", .value = .{ .builtin = &b_walk_json } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -172,6 +174,16 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
 
 const b_check_written: eval.value.Builtin = .{ .name = "check_written", .call = checkWritten };
 const b_test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = testArtifact };
+const b_walk_json: eval.value.Builtin = .{ .name = "walk_json", .call = walkJson };
+
+fn walkJson(ev: *Eval, _: ?Value, args: eval.value.Args) Error!Value {
+    try args.count(ev, "walk_json", 1, 1);
+    var c: analysis.cmd_args.Collected = .{};
+    try analysis.cmd_args.walkJson(ev, args.positional[0], &c);
+    const l = try eval.ops.newList(ev, c.inputs.items.len);
+    for (c.inputs.items) |m| l.items.appendAssumeCapacity(m.artifact.toValue());
+    return .{ .list = l };
+}
 
 fn checkWritten(ev: *Eval, _: ?Value, args: eval.value.Args) Error!Value {
     try args.count(ev, "check_written", 1, 1);

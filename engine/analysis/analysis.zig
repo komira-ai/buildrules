@@ -43,6 +43,7 @@ pub const Collection = collection.Collection;
 pub const DepProviders = context.DepProviders;
 pub const Inputs = context.Inputs;
 pub const Failure = context.Failure;
+pub const Finish = context.Finish;
 pub const Artifact = artifact.Artifact;
 pub const OutputArtifact = artifact.OutputArtifact;
 pub const Outputs = outputs.Outputs;
