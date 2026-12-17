@@ -6,15 +6,17 @@
 //! | registry.zig | `ctx.actions`, an action's output, the registration of an action and its record once the analysis is done |
 //! | write.zig | `write`, `write_json`, and the `write_macros_to_file` a write registers before itself |
 //! | copy.zig | `copy_file`, `symlink_file`, `copy_dir`, `copied_dir`, `symlinked_dir` |
+//! | download.zig | `download_file`, `cas_artifact` |
 //! | json.zig | the bytes `write_json` writes |
 //! | record.zig | the record of an action, its encoding, and the uniqueness of the names of the actions of one analysis |
 //!
 //! Each method is Buck2's (at the commit analysis.zig names): its parameters, its result, its refusals word for word, and the category
-//! and identifier of the action it registers. `run` and `download` come later.
+//! and identifier of the action it registers. `run` comes later.
 
 pub const registry = @import("registry.zig");
 pub const write = @import("write.zig");
 pub const copy = @import("copy.zig");
+pub const download = @import("download.zig");
 pub const json = @import("json.zig");
 pub const record = @import("record.zig");
 
