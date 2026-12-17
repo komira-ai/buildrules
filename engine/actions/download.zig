@@ -41,7 +41,7 @@
 //!
 //! then `expires_after_timestamp` within the seconds a timestamp has (``Out-of-range value `<n>` for expires_after_timestamp``); then
 //! ``is_tree and is_directory are mutually exclusive``; then the output. `use_case` and `expires_after_timestamp` say where and how long
-//! a remote execution service keeps the blob; the engine's store has neither, so they are checked and not recorded. `is_tree` and
+//! a remote store of Buck2's keeps the blob; the engine's store has neither, so they are checked and not recorded. `is_tree` and
 //! `is_directory` are refused unless False, as the parameters the engine does not implement are: its store holds no trees.
 
 const std = @import("std");
