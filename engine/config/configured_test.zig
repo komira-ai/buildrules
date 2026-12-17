@@ -390,6 +390,41 @@ test "configured: a dependency naming a toolchain is refused wherever it is: a d
     try expectRefusal("tool_user(name = \"t\", by_name = {\"x\": \":missing\"})\n", linux_then_mac, &.{ "//pkg:t", on_linux }, "Unknown target `missing` from package `root//pkg`.");
 }
 
+test "configured: the target of each macro of an attrs.arg is a dependency of the macro's kind, printed with its configured label" {
+    // `$(exe)` and `$(location_exec)` name exec_deps, built for Linux, the execution platform; `$(location)`, `$(exe_target)` and a keyed
+    // placeholder name deps, built for the target's macOS; `$(location_toolchain)` the toolchain, built for macOS with Linux.
+    const build =
+        \\stub(name = "tool")
+        \\stub(name = "lib")
+        \\stub(name = "lib2")
+        \\toolchain_rule(name = "tc")
+        \\stub(name = "m", cmd = "$(exe :tool) $(location :lib) $(location_exec :lib2) $(exe_target :tool) $(flags :lib x) $(location_toolchain :tc) $(cc) $(source RULES)")
+        \\stub(name = "plain", cmd = "$(cc)")
+        \\
+    ;
+    try expectRun(build, linux_then_mac, &.{ "//pkg:m", on_mac, "-a", "cmd" }, "exit 0\nout:\n{\n  \"root//pkg:m ({M})\": {\n    \"cmd\": \"$(exe root//pkg:tool ({L})) $(location root//pkg:lib ({M})) $(location_exec root//pkg:lib2 ({L})) $(exe_target root//pkg:tool ({M})) $(flags root//pkg:lib ({M}) x) $(location_toolchain root//pkg:tc ({M})) $(cc) $(src RULES)\"\n  }\n}\nerr:\n");
+    // A macro naming no target makes no dependency and needs no execution platform.
+    try expectRun(build, linux_then_mac, &.{ "//pkg:plain", on_mac }, "exit 0\nout:\nroot//pkg:plain ({M})\nerr:\n");
+}
+
+test "configured: a macro's target of the wrong kind of rule, and one incompatible with the configuration, are refused as a dependency is" {
+    const build =
+        \\stub(name = "tool")
+        \\toolchain_rule(name = "tc")
+        \\stub(name = "arm_only", target_compatible_with = ["//cfg:is_linux_arm64"])
+        \\stub(name = "bad_tc", cmd = "$(location_toolchain :tool)")
+        \\stub(name = "bad_exe", cmd = "$(exe :tc)")
+        \\stub(name = "bad_location", cmd = "$(location :tc)")
+        \\stub(name = "bad_arm", cmd = "$(location :arm_only)")
+        \\
+    ;
+    try expectRefusal(build, linux_then_mac, &.{ "//pkg:bad_tc", on_linux }, "Target `root//pkg:tool` was used as a toolchain_dep, but is not a toolchain rule");
+    const not_dep = "Target `root//pkg:tc` was used not as a toolchain_dep, but is a toolchain rule";
+    try expectRefusal(build, linux_then_mac, &.{ "//pkg:bad_exe", on_linux }, not_dep);
+    try expectRefusal(build, linux_then_mac, &.{ "//pkg:bad_location", on_linux }, not_dep);
+    try expectRefusal(build, linux_then_mac, &.{ "//pkg:bad_arm", on_mac }, "root//pkg:bad_arm ({M}) does not pass compatibility check (will be error in future) because its transitive dep root//pkg:arm_only\n    is incompatible with {M} (root//cfg:is_linux_arm64 unsatisfied), check the target's compatibility attributes");
+}
+
 test "configured: a toolchain's own toolchain_dep takes the execution platform the toolchain was given" {
     const build =
         \\stub(name = "tool")

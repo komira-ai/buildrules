@@ -11,8 +11,8 @@
 //! - `dep`, `exec_dep`, `toolchain_dep`: a label; the value keeps the attribute's kind and the providers it requires.
 //! - `transition_dep`: a label; with no `cfg` on the attribute, a pair `(dep, transition)` of two labels.
 //! - `label`: a label. `plugin_dep`: a label with no sub-target (``Expected target label without name. Got `<text>` ``).
-//! - `arg`, `query`: the string as written (the expansion of an arg's macros and the evaluation of a query are later parts of the
-//!   engine).
+//! - `arg`: the string read into its literals and macros, each label or path of a macro read as here (macros.zig). `query`: the
+//!   string as written (the evaluation of a query is a later part of the engine).
 //! - `source`: a string with a `:` or a `//` is first read as a label, and is the label when it parses. Else, or when it does not, it is a
 //!   path of the package, after a leading `./` and a trailing `/` are dropped (`.` is the package's own directory). The path must be a
 //!   forward relative path (labels' text), be read in a build file (``Expected a package: `<path>` can only be specified in a build
@@ -171,7 +171,7 @@ fn cleanup(s: []const u8) []const u8 {
 }
 
 /// The file or directory `path` of the package (Buck2's `coerce_path`).
-fn sourcePath(ctx: *Ctx, path: []const u8, allow_directory: bool) Error!NodeValue {
+pub fn sourcePath(ctx: *Ctx, path: []const u8, allow_directory: bool) Error!NodeValue {
     if (labels.label.pathFault(path)) |why| return ctx.fail("{}: `{}`", &.{ .{ .s = why }, .{ .s = path } });
     const lc = try labelsOf(ctx);
     const pkg = lc.package orelse return ctx.fail("Expected a package: `{}` can only be specified in a build file.", &.{.{ .s = path }});

@@ -11,6 +11,7 @@ engine_module(
     srcs = [
         "coerce.zig",
         "deps.zig",
+        "macros.zig",
         "namespace.zig",
         "node_value.zig",
         "transition.zig",
@@ -23,6 +24,7 @@ engine_module(
         "coerce_test.zig",
         "deps_test.zig",
         "kit_test.zig",
+        "macros_test.zig",
         "node_value_test.zig",
         "transition_test.zig",
     ],

@@ -10,12 +10,14 @@
 //!   differ;
 //! - `buck.deps`: the targets of its dependencies, as Buck2 collects them over every attribute in the rule's order, defaults included:
 //!   `attrs.dep` and source labels, then transition dependencies, then execution dependencies, then toolchain dependencies, then plugin
-//!   dependencies, each list without repeats;
-//! - `buck.inputs`: the source files of its attributes (`cell//path`), in the same walk, repeats kept;
+//!   dependencies, each list without repeats; the target of a macro of an `attrs.arg` is in the list of its kind (attrs' macros.zig);
+//! - `buck.inputs`: the source files of its attributes (`cell//path`), those of a `$(source ...)` macro too, in the same walk, repeats
+//!   kept;
 //! - `buck.package`: `cell//path`;
 //! - each attribute the target gave a value for, in the rule's order (`name`, `visibility` and `within_view` always).
 //!
-//! A value: `None` is `null`, a bool, an int, a string (also an enum variant, an arg and a query, as written); a list or a tuple an array;
+//! A value: `None` is `null`, a bool, an int, a string (also an enum variant and a query, as written, and an arg as Buck2 writes it, its
+//! macros' labels in full); a list or a tuple an array;
 //! a dict an object, its keys sorted byte for byte (Buck2's `serde_json` map) and each key a string (another key is refused:
 //! `Cannot serialize dict attr with non-string key type`); a `one_of` the value it took; a dependency, a label, a source label and a
 //! plugin dependency the label's text; a transition dependency its label, or `[label, transition]` when the value names its
@@ -117,6 +119,15 @@ const Walk = struct {
         try walk.deps[bucket].put(walk.a, target, {});
     }
 
+    /// Each file of the source file or directory `s`, an input.
+    fn sourceFile(walk: *Walk, s: *const attrs.node_value.SourceFile) Allocator.Error!void {
+        const files = s.files orelse &.{s.path};
+        for (files) |f| {
+            const path = try package.join(walk.a, s.package.path, f);
+            try walk.inputs.append(walk.a, try std.fmt.allocPrint(walk.a, "{s}//{s}", .{ s.package.cell, path }));
+        }
+    }
+
     fn value(walk: *Walk, v: NodeValue) Allocator.Error!void {
         switch (v) {
             .list, .tuple, .concat => |xs| for (xs) |x| try walk.value(x),
@@ -137,14 +148,19 @@ const Walk = struct {
             .source_label => |l| try walk.dep(0, l.*),
             .transition_dep => |d| try walk.dep(1, d.target),
             .plugin_dep => |l| try walk.dep(4, l.*),
-            .source_file => |s| {
-                const files = s.files orelse &.{s.path};
-                for (files) |f| {
-                    const path = try package.join(walk.a, s.package.path, f);
-                    try walk.inputs.append(walk.a, try std.fmt.allocPrint(walk.a, "{s}//{s}", .{ s.package.cell, path }));
-                }
+            .source_file => |s| try walk.sourceFile(s),
+            .arg => |arg| for (arg.parts) |p| switch (p) {
+                .literal => {},
+                .macro => |m| switch (m.what) {
+                    .source => |s| try walk.sourceFile(s),
+                    else => if (m.what.dependency()) |d| try walk.dep(switch (d.kind) {
+                        .dep => 0,
+                        .exec_dep => 2,
+                        .toolchain_dep => 3,
+                    }, d.target),
+                },
             },
-            .none, .bool, .int, .string, .enum_variant, .select_fail, .select_incompatible, .label, .arg, .query => {},
+            .none, .bool, .int, .string, .enum_variant, .select_fail, .select_incompatible, .label, .query => {},
         }
     }
 };
@@ -155,7 +171,8 @@ pub fn writeValue(a: Allocator, w: *Writer, v: NodeValue) Error!void {
         .none => try w.writeAll("null"),
         .bool => |b| try w.writeAll(if (b) "true" else "false"),
         .int => |i| try w.print("{d}", .{i}),
-        .string, .enum_variant, .arg, .query => |s| try writeString(w, s),
+        .string, .enum_variant, .query => |s| try writeString(w, s),
+        .arg => |x| try writeString(w, x.text),
         .list, .tuple => |xs| try writeArray(a, w, xs),
         .dict => |es| {
             const entries = try a.alloc(Keyed, es.len);
@@ -200,7 +217,8 @@ fn keyLess(_: void, x: Keyed, y: Keyed) bool {
 /// The string a dict key is written as, or null when it is not a string.
 fn stringKey(v: NodeValue) ?[]const u8 {
     return switch (v) {
-        .string, .enum_variant, .arg, .query => |s| s,
+        .string, .enum_variant, .query => |s| s,
+        .arg => |x| x.text,
         .one_of => |o| stringKey(o.value.*),
         .dep => |d| d.target.text,
         .label, .source_label, .plugin_dep => |l| l.text,

@@ -174,7 +174,7 @@ test "each allocation of a dependency coercion refused stops it with out of memo
         \\assert_eq(each_refused(attrs.source(), ":gen"), '"root//foo:gen"')
         \\assert_eq(each_refused(attrs.list(attrs.label()), [":x"]), '["root//foo:x"]')
         \\assert_eq(each_refused(attrs.plugin_dep(kind = RustProcMacro), ":m"), '"root//foo:m"')
-        \\assert_eq(each_refused(attrs.arg(), "$(exe :t)"), '"$(exe :t)"')
+        \\assert_eq(each_refused(attrs.arg(), "$(exe :t)"), '"$(exe root//foo:t)"')
         \\assert_eq(each_refused(attrs.query(), "deps(:x)"), '"deps(:x)"')
         \\assert_eq(each_refused(attrs.source(), "missing.c"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"missing.c\": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.")
         \\assert_eq(each_refused(attrs.source(allow_directory = True), "wide"), "Error coercing attribute `x` of type `attrs.source()`: Error coercing \"wide\": Coercing `wide` as a source: Directory `wide` of package `root//foo` may not cover any subpackages, but includes subpackage `wide/inner`.")

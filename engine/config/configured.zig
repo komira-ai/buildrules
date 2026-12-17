@@ -9,7 +9,9 @@
 //!    `compatible_with` not satisfied, makes it incompatible, by its own cause (`Reason`);
 //! 2. its dependencies read from the resolved values, in the rule's order of attributes: each `attrs.dep`, built for `cfg`; each
 //!    `attrs.exec_dep`, built for the configuration of the target's execution platform; each `attrs.toolchain_dep`, the toolchain built
-//!    for `cfg` with the target's execution platform. A `toolchain_dep` naming a target whose rule is not a toolchain rule
+//!    for `cfg` with the target's execution platform; the target of each macro of an `attrs.arg` as a dependency of the macro's kind
+//!    (`$(location t)` a `dep`, `$(exe t)` an `exec_dep`, `$(location_toolchain t)` a `toolchain_dep`: attrs' macros.zig), its label in
+//!    the value then configured. A `toolchain_dep` naming a target whose rule is not a toolchain rule
 //!    (`is_toolchain_rule = True`) is refused, ``Target `<label>` was used as a toolchain_dep, but is not a toolchain rule``; an
 //!    `attrs.dep` or an `attrs.exec_dep` naming one whose rule is, ``Target `<label>` was used not as a toolchain_dep, but is a toolchain
 //!    rule``;
@@ -313,12 +315,12 @@ pub const Targets = struct {
                 .configured => |t| if (try unmatched(g, t.get("exec_compatible_with").?, p)) |k| return try requires(a, k),
                 .incompatible => {},
             }
-            switch (try ts.configure(d.dep.target.label, cfg, p)) {
+            switch (try ts.configure(d.target, cfg, p)) {
                 .node => {},
                 .incompatible => |r| return try r.text(a),
             }
         }
-        for (found.exec_deps.items) |d| switch (try ts.configure(d.dep.target.label, try modifier.execDepConfiguration(g, d.dep.target.label, &p.configuration), null)) {
+        for (found.exec_deps.items) |d| switch (try ts.configure(d.target, try modifier.execDepConfiguration(g, d.target, &p.configuration), null)) {
             .node => {},
             .incompatible => |r| return try r.text(a),
         };
@@ -369,6 +371,31 @@ pub const Targets = struct {
         return .{ .value = .{ .dep = held } };
     }
 
+    /// The dependency `l` of the kind `kind` configured (the file comment says for which configuration), added to `deps` once: its label
+    /// holding its configured text; or the reason it is incompatible. An exec_dep or a toolchain_dep makes the target need an execution
+    /// platform: `compute` found one (`exec`) or refused.
+    fn dependency(ts: *Targets, l: labels.Label, kind: attrs.types.DepKind, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *std.ArrayList(*const Node)) Error!Configured {
+        const a = ts.g.a;
+        const o = switch (kind) {
+            .dep => try ts.configure(l, cfg, null),
+            .exec_dep => try ts.configure(l, try modifier.execDepConfiguration(ts.g, l, &exec.?.configuration), null),
+            .toolchain_dep => try ts.configure(l, cfg, exec.?),
+        };
+        const node = switch (o) {
+            .node => |x| x,
+            .incompatible => |r| return .{ .incompatible = r },
+        };
+        for (deps.items) |x| {
+            if (x == node) break;
+        } else try deps.append(a, node);
+        return .{ .label = .{ .label = l, .text = try (labels.ConfiguredLabel{ .label = l, .cfg = node.label.cfg }).text(a) } };
+    }
+
+    const Configured = union(enum) {
+        label: attrs.node_value.LabelValue,
+        incompatible: *const Reason,
+    };
+
     /// `v` with each dependency in it configured (the file comment says for which configuration) and holding its configured label, or
     /// the reason of the first dependency that is incompatible. Each dependency configured is added to `deps`, once.
     fn rewrite(ts: *Targets, v: NodeValue, owner: *const resolve.Configured, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *std.ArrayList(*const Node)) Error!Rewritten {
@@ -376,22 +403,25 @@ pub const Targets = struct {
         switch (v) {
             .transition_dep => |d| return ts.transitioned(d, owner, cfg, deps),
             .dep => |d| {
-                // An exec_dep or a toolchain_dep makes the target need an execution platform: `compute` found one or refused.
-                const o = switch (d.kind) {
-                    .dep => try ts.configure(d.target.label, cfg, null),
-                    .exec_dep => try ts.configure(d.target.label, try modifier.execDepConfiguration(ts.g, d.target.label, &exec.?.configuration), null),
-                    .toolchain_dep => try ts.configure(d.target.label, cfg, exec.?),
-                };
-                const node = switch (o) {
-                    .node => |x| x,
+                const target = switch (try ts.dependency(d.target.label, d.kind, cfg, exec, deps)) {
+                    .label => |l| l,
                     .incompatible => |r| return .{ .incompatible = r },
                 };
-                for (deps.items) |x| {
-                    if (x == node) break;
-                } else try deps.append(a, node);
                 const held = try a.create(Dep);
-                held.* = .{ .target = .{ .label = d.target.label, .text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = node.label.cfg }).text(a) }, .kind = d.kind, .providers = d.providers };
+                held.* = .{ .target = target, .kind = d.kind, .providers = d.providers };
                 return .{ .value = .{ .dep = held } };
+            },
+            .arg => |x| {
+                // Each macro that names a target names it configured, as a dependency of the macro's kind (attrs' macros.zig).
+                const parts = try a.dupe(attrs.macros.Part, x.parts);
+                for (parts) |*p| switch (p.*) {
+                    .literal => {},
+                    .macro => |*m| if (m.what.dependency()) |d| switch (try ts.dependency(d.target.label, d.kind, cfg, exec, deps)) {
+                        .label => |l| m.what = m.what.withTarget(l),
+                        .incompatible => |r| return .{ .incompatible = r },
+                    },
+                };
+                return .{ .value = .{ .arg = try attrs.macros.Arg.make(a, parts) } };
             },
             .list, .tuple => |xs| {
                 const out = try a.alloc(NodeValue, xs.len);
@@ -487,27 +517,16 @@ const Found = struct {
     exec_deps: std.ArrayList(Item) = .empty,
     toolchain_deps: std.ArrayList(Item) = .empty,
 
-    const Item = struct { dep: *const Dep, node: *const rule.Node };
+    const Item = struct { target: labels.Label, node: *const rule.Node };
 
-    /// Adds each `exec_dep` and `toolchain_dep` of `v`; refuses a dependency whose kind does not fit its target's rule (the file
-    /// comment).
+    /// Adds each `exec_dep` and `toolchain_dep` of `v`, the targets of the macros of an `attrs.arg` too (attrs' macros.zig); refuses a
+    /// dependency whose kind does not fit its target's rule (the file comment).
     fn collect(f: *Found, g: *Graph, v: NodeValue) Error!void {
         switch (v) {
-            .dep => |d| {
-                const n = try g.node(d.target.label);
-                const text = n.text;
-                const is_toolchain = n.rule.kind == .toolchain;
-                switch (d.kind) {
-                    .dep => if (is_toolchain) return notToolchainDep(g, text),
-                    .exec_dep => {
-                        if (is_toolchain) return notToolchainDep(g, text);
-                        try f.exec_deps.append(g.a, .{ .dep = d, .node = n });
-                    },
-                    .toolchain_dep => {
-                        if (!is_toolchain) return g.refuse("Target `{s}` was used as a toolchain_dep, but is not a toolchain rule", &.{text});
-                        try f.toolchain_deps.append(g.a, .{ .dep = d, .node = n });
-                    },
-                }
+            .dep => |d| try f.add(g, d.target.label, d.kind),
+            .arg => |x| for (x.parts) |p| switch (p) {
+                .literal => {},
+                .macro => |m| if (m.what.dependency()) |d| try f.add(g, d.target.label, d.kind),
             },
             .list, .tuple => |xs| for (xs) |x| try f.collect(g, x),
             .dict => |es| for (es) |e| {
@@ -516,6 +535,24 @@ const Found = struct {
             },
             .one_of => |x| try f.collect(g, x.value.*),
             else => {},
+        }
+    }
+
+    /// Adds the dependency `l` of the kind `kind` when it is an `exec_dep` or a `toolchain_dep`, once its target's rule is read and fits.
+    fn add(f: *Found, g: *Graph, l: labels.Label, kind: attrs.types.DepKind) Error!void {
+        const n = try g.node(l);
+        const text = n.text;
+        const is_toolchain = n.rule.kind == .toolchain;
+        switch (kind) {
+            .dep => if (is_toolchain) return notToolchainDep(g, text),
+            .exec_dep => {
+                if (is_toolchain) return notToolchainDep(g, text);
+                try f.exec_deps.append(g.a, .{ .target = l, .node = n });
+            },
+            .toolchain_dep => {
+                if (!is_toolchain) return g.refuse("Target `{s}` was used as a toolchain_dep, but is not a toolchain rule", &.{text});
+                try f.toolchain_deps.append(g.a, .{ .target = l, .node = n });
+            },
         }
     }
 };
