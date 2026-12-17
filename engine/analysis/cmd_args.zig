@@ -477,6 +477,10 @@ pub const Met = struct {
 pub const Collected = struct {
     inputs: std.ArrayList(Met) = .empty,
     outputs: std.ArrayList(*const OutputArtifact) = .empty,
+    /// An output not bound yet is passed over, unless its path is made from its content (Buck2's `CommandLineInputVisitor` of
+    /// `ctx.actions.write` and `write_json`, which needs only the paths of what it writes, and a content-based path only once its
+    /// action is registered); else it is refused.
+    lenient: bool = false,
 
     fn input(c: *Collected, a: Allocator, m: Met) Allocator.Error!void {
         for (c.inputs.items) |*x| {
@@ -512,7 +516,16 @@ pub fn walk(ev: *Eval, v: Value, into: *Collected) Error!void {
 
 fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usize) Error!void {
     if (depth == eval.value.max_nesting) return ev.fail("cmd_args: arguments nested more than {} deep", &.{.{ .u = eval.value.max_nesting }});
-    if (Artifact.fromValue(v)) |x| return visitInput(ev, x, scope, into);
+    if (Artifact.fromValue(v)) |x| {
+        try visitInput(ev, x, scope, into);
+        // What the artifact carries is read with it (Buck2's `StarlarkDeclaredArtifact::visit_artifacts`).
+        for (x.associated) |y| try visitInput(ev, y, scope, into);
+        return;
+    }
+    if (JsonArgs.fromValue(v)) |j| {
+        try visit(ev, j.artifact, scope, into, depth + 1);
+        return visitJson(ev, j.content, scope, into, depth + 1);
+    }
     if (OutputArtifact.fromValue(v)) |o| {
         var s = scope;
         while (s) |x| : (s = x.up) if (x.kind == .path_only) return;
@@ -557,6 +570,37 @@ fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usi
     }
 }
 
+/// The command-line arguments the JSON content `v` holds, at any depth, visited in `scope` (Buck2's `visit_json_artifacts`): the elements
+/// of a list or a tuple, the keys and values of a dict, the fields of a struct, a record or a provider instance; an artifact, an output
+/// artifact or a command line as an argument. A value `write_json` does not write is refused (``Expected `<typing.json_text>`, but got
+/// `<value>` ``): the content may have changed since `write_json` took it.
+fn visitJson(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usize) Error!void {
+    if (depth == eval.value.max_nesting) return ev.fail("cmd_args: arguments nested more than {} deep", &.{.{ .u = eval.value.max_nesting }});
+    if (!typing.isJson(v)) return builtin.expected(ev, typing.json_text, v);
+    switch (v) {
+        .none, .bool, .int, .string, .enum_value => return,
+        .list => |l| for (l.items.items) |x| try visitJson(ev, x, scope, into, depth + 1),
+        .tuple => |xs| for (xs) |x| try visitJson(ev, x, scope, into, depth + 1),
+        .dict => |d| for (d.map.keys(), d.map.values()) |k, x| {
+            try visitJson(ev, k.value, scope, into, depth + 1);
+            try visitJson(ev, x, scope, into, depth + 1);
+        },
+        .structure => |s| for (s.values) |x| try visitJson(ev, x, scope, into, depth + 1),
+        .record => |r| for (r.values) |x| try visitJson(ev, x, scope, into, depth + 1),
+        .host => {
+            if (typing.isArg(v)) return visit(ev, v, scope, into, depth + 1);
+            for (provider.Instance.fromValue(v).?.values) |x| try visitJson(ev, x, scope, into, depth + 1);
+        },
+        // `typing.isJson` took no other.
+        else => unreachable,
+    }
+}
+
+/// Collects into `into` what the JSON content `v` reads (`visitJson`).
+pub fn walkJson(ev: *Eval, v: Value, into: *Collected) Error!void {
+    return visitJson(ev, v, null, into, 0);
+}
+
 /// The input `x` met in `scope`: what each scope from the innermost out makes of it, then, unless a scope dropped it, the check that it
 /// is bound and its record.
 fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collected) Error!void {
@@ -581,6 +625,7 @@ fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collec
             m.requires = .path;
         },
     };
+    if (into.lenient) if (x.output()) |o| if (o.action == null and !o.content_based) return;
     _ = try artifact.input(ev, x.toValue());
     // A path the command only needs from a hidden list is needed by nothing (Buck2's `SimpleCommandLineArtifactVisitor`).
     if (m.requires == .path and m.hidden) return;
@@ -685,6 +730,40 @@ fn outputsOf(ev: *Eval, x: *const CmdArgs) Error!Value {
     const l = try eval.ops.newList(ev, c.outputs.items.len);
     for (c.outputs.items) |o| l.items.appendAssumeCapacity(o.toValue());
     return .{ .list = l };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// WriteJsonCliArgs.
+
+/// What `ctx.actions.write_json(..., with_inputs = True)` gives (Buck2's `StarlarkWriteJsonCommandLineArg`): a command-line argument of
+/// type `WriteJsonCliArgs`, written `<WriteJsonCliArgs>`, whose text in a command line is the path of the JSON file (`artifact`), and
+/// which reads that file and every argument its JSON content holds (`visitJson`), as that content is when the command is rendered.
+pub const JsonArgs = struct {
+    artifact: Value,
+    content: Value,
+
+    pub fn fromValue(v: Value) ?*const JsonArgs {
+        if (v != .host or v.host.kind != &json_args_kind) return null;
+        return @ptrCast(@alignCast(v.host.ptr));
+    }
+};
+
+pub const json_args_kind: eval.value.HostKind = .{ .name = "WriteJsonCliArgs", .repr = writeJsonArgs, .freeze = freezeJsonArgs };
+
+/// The `WriteJsonCliArgs` of the JSON file `artifact` (an `Artifact`) written from `content`, made in `a`.
+pub fn jsonArgs(a: Allocator, artifact_value: Value, content: Value) Allocator.Error!Value {
+    const j = try a.create(JsonArgs);
+    j.* = .{ .artifact = artifact_value, .content = content };
+    return .{ .host = .{ .kind = &json_args_kind, .ptr = j } };
+}
+
+fn writeJsonArgs(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll("<WriteJsonCliArgs>");
+}
+
+fn freezeJsonArgs(ptr: *const anyopaque) void {
+    const j: *const JsonArgs = @ptrCast(@alignCast(ptr));
+    eval.value.freeze(j.content);
 }
 
 /// The `args` of a `RunInfo` instance `v` (a `cmd_args`), or null when `v` is none.

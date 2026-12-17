@@ -53,6 +53,11 @@ pub const arg_text = "Artifact | CellPath | CellRoot | Label | OutputArtifact | 
 /// The text of what a `cmd_args` is made from: a command-line argument, or a list (of such, at any depth).
 pub const arg_or_list_text = "Artifact | CellPath | CellRoot | Label | OutputArtifact | ProjectRoot | ResolvedStringWithMacros | TaggedCommandLine | TargetLabel | TransitiveSetArgsProjection | WriteJsonCliArgs | cmd_args | str | list | RunInfo";
 
+/// The text of what `ctx.actions.write_json` writes (Buck2's `JsonUnpack`): None, a string, an int, a bool, a list, a tuple, a dict, a
+/// struct, a record, an enum value, a transitive set's JSON projection, a label, a cell path, an artifact, an output artifact, a
+/// command-line argument, a provider instance, a tagged value, and BXL's two `select` values.
+pub const json_text = "Artifact | CellPath | CellRoot | Label | None | OutputArtifact | ProjectRoot | ResolvedStringWithMacros | TaggedCommandLine | TaggedValue | TargetLabel | TransitiveSetArgsProjection | TransitiveSetJsonProjection | WriteJsonCliArgs | bool | bxl.SelectConcat | bxl.SelectDict | cmd_args | enum | int | record | str | list | tuple | dict | struct(..) | Provider | RunInfo";
+
 /// The custom types, by their index: what `Custom.id` holds, so that one test (`matches`) serves them all.
 const Tag = enum(u64) {
     artifact,
@@ -76,6 +81,8 @@ const Tag = enum(u64) {
     relative_origin,
     relative_to,
     replace_regex,
+    json,
+    output,
 };
 
 /// The type of a value of the type named `name`, tagged `tag`.
@@ -91,6 +98,8 @@ fn matches(id: u64, v: Value) bool {
         // A command-line argument, or a dict of such by name.
         .template_value => isArg(v) or (v == .dict and dict_str_arg.matches(v)),
         .relative_origin => isOrigin(v),
+        .json => isJson(v),
+        .output => v == .string or isHost(v, "Artifact") or isHost(v, "OutputArtifact"),
         // An origin, or an origin and the number of directories above it.
         .relative_to => isOrigin(v) or (v == .tuple and v.tuple.len == 2 and isOrigin(v.tuple[0]) and v.tuple[1] == .int),
         // A pattern and its replacement, or a list of such.
@@ -169,6 +178,24 @@ pub const relative_to = named(.relative_to, "Artifact | CellRoot | OutputArtifac
 
 /// What `cmd_args(replace_regex = ...)` takes.
 pub const replace_regex = named(.replace_regex, "list[(BuckRegex | str, str)] | (BuckRegex | str, str)");
+
+/// What `ctx.actions.write_json` takes (`json_text`), its elements aside.
+pub const json = named(.json, json_text);
+
+/// The output of an action (Buck2's `OutputArtifactArg`): a name to declare, or a declared output.
+pub const output = named(.output, "Artifact | OutputArtifact | str");
+
+/// Whether `ctx.actions.write_json` writes `v`, its elements aside: None, a bool, an int, a string, a list, a tuple, a dict, a struct,
+/// a record, an enum value, a command-line argument (a label, a cell path, an artifact, an output artifact, a `cmd_args`, ...), or a
+/// provider instance.
+pub fn isJson(v: Value) bool {
+    return switch (v) {
+        .none, .bool, .int, .string, .list, .tuple, .dict, .record, .enum_value => true,
+        .structure => |s| s.kind == .structure,
+        .host => isArg(v) or @import("provider.zig").Instance.fromValue(v) != null,
+        else => false,
+    };
+}
 
 pub fn listOf(comptime t: *const Type) Type {
     return .{ .list = t };
