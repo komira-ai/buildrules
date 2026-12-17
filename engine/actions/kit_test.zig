@@ -258,8 +258,68 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
             if (x.executable) |e| try w.print(" executable {}", .{e});
             for (x.entries) |e| try w.print(" {s}=#{d}", .{ e.path, e.input });
         },
+        .run => |x| try describeRun(w, x),
     }
     return out.written();
+}
+
+/// A run: `exe [<arg>, ...] ` when it has one, its arguments `[<arg>, ...]`, then each field that is not its default, by name (`env`
+/// as `{NAME=value, ...}`, a dict of strings as `{k=v, ...}`).
+fn describeRun(w: *std.Io.Writer, x: record.Run) !void {
+    if (x.exe.len != 0) {
+        try w.writeAll("exe ");
+        try strings(w, x.exe);
+        try w.writeAll(" ");
+    }
+    try strings(w, x.arguments);
+    if (x.env.len != 0) {
+        try w.writeAll(" env ");
+        try pairs(w, x.env);
+    }
+    if (x.executor != .default) try w.print(" {s}", .{@tagName(x.executor)});
+    if (!x.low_pass_filter) try w.writeAll(" low_pass_filter false");
+    if (x.always_print_stderr) try w.writeAll(" always_print_stderr");
+    switch (x.weight) {
+        .permits => |n| if (n != 1) try w.print(" weight {d}", .{n}),
+        .percentage => |p| try w.print(" weight_percentage {d}", .{p}),
+    }
+    if (x.metadata) |m| try w.print(" metadata {s}={s}", .{ m.env_var, m.path });
+    if (x.no_outputs_cleanup) try w.writeAll(" no_outputs_cleanup");
+    if (x.incremental_remote_outputs) try w.writeAll(" incremental_remote_outputs");
+    if (x.allow_cache_upload) |b| try w.print(" allow_cache_upload {}", .{b});
+    if (x.allow_dep_file_cache_upload) try w.writeAll(" allow_dep_file_cache_upload");
+    if (x.allow_offline_output_cache) try w.writeAll(" allow_offline_output_cache");
+    if (x.force_full_hybrid_if_capable) try w.writeAll(" force_full_hybrid_if_capable");
+    if (x.unique_input_inodes) try w.writeAll(" unique_input_inodes");
+    if (x.error_handler) |h| try w.print(" error_handler {s}:{s}", .{ h.module, h.name });
+    for (x.remote_execution_dependencies) |d| {
+        try w.writeAll(" remote_execution_dependencies ");
+        try pairs(w, d);
+    }
+    for (x.re_gang_workers) |d| {
+        try w.writeAll(" re_gang_worker ");
+        try pairs(w, d);
+    }
+    if (x.remote_execution_dynamic_image) |j| try w.print(" remote_execution_dynamic_image {s}", .{j});
+    if (x.timeout_seconds) |n| try w.print(" timeout_seconds {d}", .{n});
+    if (x.meta_internal_extra_params) |j| try w.print(" meta_internal_extra_params {s}", .{j});
+    if (x.outputs_for_error_handler.len != 0) {
+        try w.writeAll(" outputs_for_error_handler");
+        for (x.outputs_for_error_handler) |i| try w.print(" #{d}", .{i});
+    }
+    if (x.expect_eligible_for_dedupe) |b| try w.print(" expect_eligible_for_dedupe {}", .{b});
+}
+
+fn strings(w: *std.Io.Writer, xs: []const []const u8) !void {
+    try w.writeAll("[");
+    for (xs, 0..) |s, i| try w.print("{s}\"{f}\"", .{ if (i == 0) "" else ", ", std.zig.fmtString(s) });
+    try w.writeAll("]");
+}
+
+fn pairs(w: *std.Io.Writer, xs: []const record.Pair) !void {
+    try w.writeAll("{");
+    for (xs, 0..) |p, i| try w.print("{s}{s}={s}", .{ if (i == 0) "" else ", ", p.key, p.value });
+    try w.writeAll("}");
 }
 
 /// What analysing `target` over `files` gives, as text (`Fixture.plain`): the repr of the field `out` of the `OutInfo` it returns

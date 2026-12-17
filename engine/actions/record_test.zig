@@ -18,6 +18,36 @@ const records = [_]Record{
     .{ .category = "copy", .identifier = "l", .inputs = &.{.{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 300, .path = "out/d/x" } }, .tree = "out/d" }}, .outputs = &.{.{ .path = "out/l", .type = .directory, .content_based = true }}, .payload = .{ .copy = .{ .mode = .symlink } } },
     .{ .category = "symlinked_dir", .identifier = "d", .inputs = &.{ .{ .base = .{ .source = .{ .cell = "other", .path = "f" } } }, .{ .base = .{ .output = .{ .owner = "root//:e (cfg)", .action = 0, .path = "out/e" } } } }, .outputs = &.{.{ .path = "out/d", .type = .directory, .content_based = true }}, .payload = .{ .symlinked_dir = .{ .mode = .copy, .executable = true, .entries = &.{ .{ .path = "a", .input = 1 }, .{ .path = "b/c", .input = 0 }, .{ .path = "z", .input = 1 } } } } },
     .{ .category = "symlinked_dir", .identifier = "e", .inputs = &.{}, .outputs = &.{.{ .path = "out/e", .type = .directory, .content_based = false }}, .payload = .{ .symlinked_dir = .{ .mode = .symlink, .entries = &.{} } } },
+    .{ .category = "run", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/r", .type = .file_or_directory, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{"true"} } } },
+    .{ .category = "cxx_compile", .identifier = "a.c", .inputs = &.{ .{ .base = .{ .source = .{ .cell = "root", .path = "a.c" } } }, .{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 2, .path = "out/d/t" } }, .tree = "out/d" } }, .outputs = &.{ .{ .path = "out/a.o", .type = .file_or_directory, .content_based = false }, .{ .path = "out/e", .type = .directory, .content_based = true } }, .payload = .{ .run = run_all } },
+    .{ .category = "run", .identifier = "p", .inputs = &.{}, .outputs = &.{.{ .path = "out/p", .type = .file, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{}, .executor = .local_only, .weight = .{ .permits = 4 }, .allow_cache_upload = true, .expect_eligible_for_dedupe = true } } },
+};
+
+/// A run with every field other than its default.
+const run_all: record.Run = .{
+    .exe = &.{ "tool", "./t" },
+    .arguments = &.{ "-c", "a.c" },
+    .env = &.{ .{ .key = "A", .value = "1" }, .{ .key = "B", .value = "" } },
+    .executor = .prefer_remote,
+    .low_pass_filter = false,
+    .always_print_stderr = true,
+    .weight = .{ .percentage = 100 },
+    .metadata = .{ .env_var = "M", .path = "m.json" },
+    .no_outputs_cleanup = true,
+    .incremental_remote_outputs = true,
+    .allow_cache_upload = false,
+    .allow_dep_file_cache_upload = true,
+    .allow_offline_output_cache = true,
+    .force_full_hybrid_if_capable = true,
+    .unique_input_inodes = true,
+    .error_handler = .{ .module = "root//defs.bzl", .name = "h" },
+    .remote_execution_dependencies = &.{&.{ .{ .key = "smc_tier", .value = "t" }, .{ .key = "id", .value = "i" } }},
+    .re_gang_workers = &.{ &.{}, &.{.{ .key = "os", .value = "linux" }} },
+    .remote_execution_dynamic_image = "{}",
+    .timeout_seconds = 300,
+    .meta_internal_extra_params = "{\"a\":1}",
+    .outputs_for_error_handler = &.{ 1, 0 },
+    .expect_eligible_for_dedupe = false,
 };
 
 test "record: every kind written and read back is the record it was, and written again is the same bytes (defect: a field lost or reordered on the way)" {
@@ -55,6 +85,18 @@ test "record: a record whose counts do not agree with its kind is not written (d
         .{ .category = "write_macros_to_file", .identifier = "o", .inputs = &.{}, .outputs = &.{}, .payload = .{ .write_macros_to_file = .{ .contents = &.{""} } } },
         // An entry whose input is past the inputs.
         .{ .category = "symlinked_dir", .identifier = "o", .inputs = src, .outputs = out, .payload = .{ .symlinked_dir = .{ .mode = .copy, .entries = &.{.{ .path = "a", .input = 1 }} } } },
+        // A run with no output.
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = &.{}, .payload = .{ .run = .{ .arguments = &.{} } } },
+        // A run's values `run` refuses: no permit, a percentage past 100, a timeout of 0.
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .run = .{ .arguments = &.{}, .weight = .{ .permits = 0 } } } },
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .run = .{ .arguments = &.{}, .weight = .{ .percentage = 101 } } } },
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .run = .{ .arguments = &.{}, .timeout_seconds = 0 } } },
+        // An environment out of order, and one with a name twice.
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .run = .{ .arguments = &.{}, .env = &.{ .{ .key = "B", .value = "" }, .{ .key = "A", .value = "" } } } } },
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .run = .{ .arguments = &.{}, .env = &.{ .{ .key = "A", .value = "1" }, .{ .key = "A", .value = "2" } } } } },
+        // An output for the error handler past the outputs, and one named twice.
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .run = .{ .arguments = &.{}, .outputs_for_error_handler = &.{1} } } },
+        .{ .category = "run", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .run = .{ .arguments = &.{}, .outputs_for_error_handler = &.{ 0, 0 } } } },
     };
     for (bad) |r| try t.expectError(error.Inconsistent, record.encode(t.allocator, r));
 }
@@ -75,7 +117,7 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     try expectDecodeError(error.BadMagic, "TACX\x01");
     try expectDecodeError(error.Truncated, "TAC");
     try expectDecodeError(error.UnsupportedVersion, "TACT\x02\x01");
-    try expectDecodeError(error.UnknownValue, "TACT\x01\x06");
+    try expectDecodeError(error.UnknownValue, "TACT\x01\x07");
     try expectDecodeError(error.UnknownValue, "TACT\x01\x00");
     try expectDecodeError(error.TrailingBytes, good ++ "\x00");
     // Each strict prefix of each record's bytes ends inside a field.
@@ -101,6 +143,31 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     try expectDecodeError(error.Truncated, "TACT\x01\x01\x05write\x00\xff\xff\xff\xff\x0f");
     // A well-formed copy with no input.
     try expectDecodeError(error.Inconsistent, "TACT\x01\x04\x04copy\x00\x00\x01\x01o\x00\x01\x01\x00");
+    // A run (`records[9]`, one output) with an executor of 4, a weight of kind 3, and a percentage past a byte.
+    const run_head = "TACT\x01\x06\x03run\x00\x00\x01\x05out/r\x00\x01" ++ "\x00\x01\x04true\x00";
+    try expectDecodeError(error.UnknownValue, run_head ++ "\x04");
+    try expectDecodeError(error.UnknownValue, run_head ++ "\x00\x01\x00\x03");
+    try expectDecodeError(error.VarintOverflow, run_head ++ "\x00\x01\x00\x02\x80\x02");
+    // The same run with an output for the error handler whose index is past 32 bits.
+    try expectDecodeError(error.VarintOverflow, run_head ++ "\x00\x01\x00\x01\x01" ++ "\x00" ++ "\x00\x00\x00\x00\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00" ++ "\x01\x80\x80\x80\x80\x10");
+    // The same run, well formed but with no output.
+    const no_output = "TACT\x01\x06\x03run\x00\x00\x00" ++ "\x00\x01\x04true\x00" ++ "\x00\x01\x00\x01\x01" ++ "\x00" ++ "\x00\x00\x00\x00\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00\x00\x00";
+    try expectDecodeError(error.Inconsistent, no_output);
+}
+
+test "record: the bytes of a run are exactly the documented layout (defect: a run field dropped or written out of order)" {
+    const bytes = try record.encode(t.allocator, records[9]);
+    defer t.allocator.free(bytes);
+    const want = "TACT\x01\x06\x03run\x00\x00\x01\x05out/r\x00\x01" ++
+        // exe, arguments, env; executor, low_pass_filter, always_print_stderr; weight; metadata
+        "\x00\x01\x04true\x00" ++ "\x00\x01\x00" ++ "\x01\x01" ++ "\x00" ++
+        // no_outputs_cleanup, incremental_remote_outputs, allow_cache_upload, allow_dep_file_cache_upload, allow_offline_output_cache,
+        // force_full_hybrid_if_capable, unique_input_inodes; error_handler
+        "\x00\x00\x00\x00\x00\x00\x00" ++ "\x00" ++
+        // remote_execution_dependencies, re_gang_workers, remote_execution_dynamic_image, timeout_seconds, meta_internal_extra_params,
+        // outputs_for_error_handler, expect_eligible_for_dedupe
+        "\x00\x00\x00\x00\x00\x00\x00";
+    try t.expectEqualSlices(u8, want, bytes);
 }
 
 fn names(a: std.mem.Allocator, rs: []const Record) !?[]const u8 {

@@ -4,7 +4,7 @@
 //!
 //! A caller makes one `Actions` for an analysis, over the outputs the analysis declares (analysis/outputs.zig), and gives the analysis
 //! its value (`value`, as `Inputs.actions`), its outputs (`Inputs.outputs`) and its hook (`finishHook`, as `Inputs.finish`). Its methods
-//! are `declare_output` (outputs.zig) and the actions of write.zig and copy.zig.
+//! are `declare_output` (outputs.zig) and the actions of write.zig, copy.zig and run.zig.
 //!
 //! **An action's output** (`output`, Buck2's `get_or_declare_output`) is given as a string, which declares a new output of that name
 //! (with the type the action makes, and `has_content_based_path` as given, true when not), or as the `Artifact` or the `OutputArtifact`
@@ -21,9 +21,9 @@
 //! are refused.
 //!
 //! **Once the analysis is done** (the hook, after every declared output was bound), each action in turn becomes its record
-//! (record.zig): its inputs and outputs by their paths, a write's content rendered (the content as it is then, so an argument added to a
-//! `cmd_args` after the call is in it, as in Buck2, which renders it when the action runs), and the record's name checked against those
-//! before it (record.zig, `Names`). The first refusal fails the analysis. `records` then holds every record, in order.
+//! (record.zig): its inputs and outputs by their paths, a write's content and a run's command rendered (the content as it is then, so
+//! an argument added to a `cmd_args` after the call is in it, as in Buck2, which renders it when the action runs; a run's inputs
+//! collected from its command then, run.zig), and the record's name checked against those before it (record.zig, `Names`). The first refusal fails the analysis. `records` then holds every record, in order.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -34,6 +34,7 @@ const record = @import("record.zig");
 const json = @import("json.zig");
 const write = @import("write.zig");
 const copy = @import("copy.zig");
+const run = @import("run.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -85,7 +86,7 @@ pub const Actions = struct {
 pub const Pending = struct {
     category: []const u8,
     identifier: ?[]const u8,
-    /// The artifacts it reads, each once.
+    /// The artifacts it reads, each once (a run's are collected once the analysis is done: run.zig).
     inputs: []const *const Artifact = &.{},
     outputs: []const Produced,
     work: Work,
@@ -104,6 +105,7 @@ pub const Work = union(enum) {
     write_macros_to_file: []const []const u8,
     copy: record.Copy,
     symlinked_dir: record.Dir,
+    run: *const run.Pending,
 };
 
 /// Registers the action `p`: binds each of its outputs to it (refused when one is bound to another action).
@@ -189,8 +191,9 @@ fn finish(ctx: *anyopaque, ev: *Eval) Error!void {
 /// The record of the action `p`, its content rendered.
 fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
     const a = ev.arena;
-    const inputs = try a.alloc(record.Input, p.inputs.len);
-    for (p.inputs, inputs) |in, *r| r.* = try inputOf(a, in);
+    const read = try a.alloc(record.Input, p.inputs.len);
+    for (p.inputs, read) |in, *r| r.* = try inputOf(a, in);
+    var inputs: []const record.Input = read;
     const outputs = try a.alloc(record.Output, p.outputs.len);
     for (p.outputs, outputs) |o, *r| {
         const out = o.artifact.output().?;
@@ -212,13 +215,18 @@ fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
         .write_macros_to_file => |contents| .{ .write_macros_to_file = .{ .contents = contents } },
         .copy => |c| .{ .copy = c },
         .symlinked_dir => |d| .{ .symlinked_dir = d },
+        .run => |r| blk: {
+            const done = try run.payload(ev, r, p.category, p.outputs, opt.resolver);
+            inputs = done.inputs;
+            break :blk .{ .run = done.payload };
+        },
     };
     return .{ .category = p.category, .identifier = p.identifier, .inputs = inputs, .outputs = outputs, .payload = payload };
 }
 
 /// The input of the artifact `in`: a source by its cell and path, an output by its owner, its action and its path; with the edge to
 /// the directory output it is, or is below.
-fn inputOf(a: Allocator, in: *const Artifact) Allocator.Error!record.Input {
+pub fn inputOf(a: Allocator, in: *const Artifact) Allocator.Error!record.Input {
     switch (try analysis.artifact.location(a, in)) {
         .source => |s| return .{ .base = .{ .source = .{ .cell = s.cell, .path = s.path } } },
         .output => |p| {
@@ -254,6 +262,7 @@ const methods = [_]eval.value.Builtin{
     .{ .name = "copy_dir", .call = copy.copyDir },
     .{ .name = "copy_file", .call = copy.copyFile },
     .{ .name = "declare_output", .call = declareOutput },
+    .{ .name = "run", .call = run.run },
     .{ .name = "symlink_file", .call = copy.symlinkFile },
     .{ .name = "symlinked_dir", .call = copy.symlinkedDir },
     .{ .name = "write", .call = write.write },
