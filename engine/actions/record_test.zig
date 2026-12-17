@@ -18,7 +18,29 @@ const records = [_]Record{
     .{ .category = "copy", .identifier = "l", .inputs = &.{.{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 300, .path = "out/d/x" } }, .tree = "out/d" }}, .outputs = &.{.{ .path = "out/l", .type = .directory, .content_based = true }}, .payload = .{ .copy = .{ .mode = .symlink } } },
     .{ .category = "symlinked_dir", .identifier = "d", .inputs = &.{ .{ .base = .{ .source = .{ .cell = "other", .path = "f" } } }, .{ .base = .{ .output = .{ .owner = "root//:e (cfg)", .action = 0, .path = "out/e" } } } }, .outputs = &.{.{ .path = "out/d", .type = .directory, .content_based = true }}, .payload = .{ .symlinked_dir = .{ .mode = .copy, .executable = true, .entries = &.{ .{ .path = "a", .input = 1 }, .{ .path = "b/c", .input = 0 }, .{ .path = "z", .input = 1 } } } } },
     .{ .category = "symlinked_dir", .identifier = "e", .inputs = &.{}, .outputs = &.{.{ .path = "out/e", .type = .directory, .content_based = false }}, .payload = .{ .symlinked_dir = .{ .mode = .symlink, .entries = &.{} } } },
+    .{ .category = "download_file", .identifier = "a.tgz", .inputs = &.{}, .outputs = &.{.{ .path = "out/a.tgz", .type = .file, .content_based = true }}, .payload = .{ .download_file = .{ .url = "https://example.com/a.tgz", .pins = &.{ sha1_empty, sha256_empty, sha512_empty }, .size = 300, .is_executable = true } } },
+    .{ .category = "download_file", .identifier = "b", .inputs = &.{}, .outputs = &.{.{ .path = "out/b", .type = .file_or_directory, .content_based = false }}, .payload = .{ .download_file = .{ .url = "", .pins = &.{sha512_empty} } } },
+    .{ .category = "cas_artifact", .identifier = "c", .inputs = &.{}, .outputs = &.{.{ .path = "out/c", .type = .file, .content_based = true }}, .payload = .{ .cas_artifact = .{ .pin = sha256_empty, .size = 0 } } },
+    .{ .category = "cas_artifact", .identifier = "x", .inputs = &.{}, .outputs = &.{.{ .path = "out/x", .type = .file, .content_based = false }}, .payload = .{ .cas_artifact = .{ .pin = sha256_empty, .size = 1 << 40, .is_executable = true } } },
 };
+
+/// The bytes the hexadecimal `h` writes.
+fn bytesOf(comptime h: []const u8) []const u8 {
+    comptime {
+        var out: [h.len / 2]u8 = undefined;
+        _ = std.fmt.hexToBytes(&out, h) catch unreachable;
+        const final = out;
+        return &final;
+    }
+}
+
+/// The hashes of no bytes.
+const sha1_empty: record.Pin = .{ .kind = .sha1, .digest = bytesOf(sha1_empty_hex) };
+const sha256_empty: record.Pin = .{ .kind = .sha256, .digest = bytesOf(sha256_empty_hex) };
+const sha512_empty: record.Pin = .{ .kind = .sha512, .digest = bytesOf(sha512_empty_hex) };
+const sha1_empty_hex = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+const sha256_empty_hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const sha512_empty_hex = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
 
 test "record: every kind written and read back is the record it was, and written again is the same bytes (defect: a field lost or reordered on the way)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -59,6 +81,58 @@ test "record: a record whose counts do not agree with its kind is not written (d
     for (bad) |r| try t.expectError(error.Inconsistent, record.encode(t.allocator, r));
 }
 
+test "record: the pin text is stable: `<kind>:<lowercase hex>`, and a download's bytes are exactly the documented layout (defect: a pin whose text, and so the key made from it, drifts)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("sha1:" ++ sha1_empty_hex, try std.fmt.allocPrint(a, "{f}", .{sha1_empty}));
+    try t.expectEqualStrings("sha256:" ++ sha256_empty_hex, try std.fmt.allocPrint(a, "{f}", .{sha256_empty}));
+    try t.expectEqualStrings("sha512:" ++ sha512_empty_hex, try std.fmt.allocPrint(a, "{f}", .{sha512_empty}));
+    try t.expectEqualSlices(u8, "TACT\x01\x06" ++ "\x0ddownload_file" ++ "\x01\x05a.tgz" ++ "\x00" ++ "\x01\x09out/a.tgz\x01\x01" ++
+        "\x19https://example.com/a.tgz" ++ "\x03" ++ "\x2dsha1:" ++ sha1_empty_hex ++ "\x47sha256:" ++ sha256_empty_hex ++
+        "\x87\x01sha512:" ++ sha512_empty_hex ++ "\x01\xac\x02" ++ "\x01", try record.encode(a, records[9]));
+    try t.expectEqualSlices(u8, "TACT\x01\x07" ++ "\x0ccas_artifact" ++ "\x01\x01c" ++ "\x00" ++ "\x01\x05out/c\x01\x01" ++
+        "\x47sha256:" ++ sha256_empty_hex ++ "\x00" ++ "\x00", try record.encode(a, records[11]));
+}
+
+test "record: a download or a blob whose pins do not agree with its kind is not written (defect: an unpinned download, or a blob not read by its SHA-256, stored)" {
+    const out: []const record.Output = &.{.{ .path = "o", .type = .file, .content_based = true }};
+    const src: []const record.Input = &.{.{ .base = .{ .source = .{ .cell = "root", .path = "a" } } }};
+    const short: record.Pin = .{ .kind = .sha256, .digest = sha1_empty.digest };
+    const bad = [_]Record{
+        // No pin; pins out of the order of their kinds; one kind twice; a digest shorter than its kind's.
+        .{ .category = "download_file", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{} } } },
+        .{ .category = "download_file", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{ sha256_empty, sha1_empty } } } },
+        .{ .category = "download_file", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{ sha256_empty, sha256_empty } } } },
+        .{ .category = "download_file", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{ sha1_empty, short } } } },
+        // A download that reads an input.
+        .{ .category = "download_file", .identifier = "o", .inputs = src, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{sha1_empty} } } },
+        // A blob by a SHA-1; by a short SHA-256; reading an input.
+        .{ .category = "cas_artifact", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .cas_artifact = .{ .pin = sha1_empty, .size = 0 } } },
+        .{ .category = "cas_artifact", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .cas_artifact = .{ .pin = short, .size = 0 } } },
+        .{ .category = "cas_artifact", .identifier = "o", .inputs = src, .outputs = out, .payload = .{ .cas_artifact = .{ .pin = sha256_empty, .size = 0 } } },
+    };
+    for (bad) |r| try t.expectError(error.Inconsistent, record.encode(t.allocator, r));
+}
+
+/// The bytes of a blob's record whose pin's text is `pin`.
+fn casBytes(comptime pin: []const u8) []const u8 {
+    return "TACT\x01\x07\x0ccas_artifact\x00\x00\x01\x01o\x01\x01" ++ [_]u8{pin.len} ++ pin ++ "\x00\x00";
+}
+
+test "record: decode refuses a pin's text that is not in its form, and a blob pinned by other than a SHA-256 (defect: a malformed pin read as one)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    _ = try record.decode(arena.allocator(), casBytes("sha256:" ++ sha256_empty_hex));
+    // No colon; an unknown kind; a digest of the wrong length; an uppercase digit first in its byte, and second.
+    try expectDecodeError(error.BadPin, casBytes("sha256" ++ sha256_empty_hex));
+    try expectDecodeError(error.BadPin, casBytes("md5:d41d8cd98f00b204e9800998ecf8427e"));
+    try expectDecodeError(error.BadPin, casBytes("sha256:" ++ sha1_empty_hex));
+    try expectDecodeError(error.BadPin, casBytes("sha256:E" ++ sha256_empty_hex[1..]));
+    try expectDecodeError(error.BadPin, casBytes("sha256:e" ++ "G" ++ sha256_empty_hex[2..]));
+    try expectDecodeError(error.Inconsistent, casBytes("sha1:" ++ sha1_empty_hex));
+}
+
 /// The bytes of `records[0]`, a write, for the refusals below to break.
 const good = "TACT\x01\x01\x05write\x01\x05a.txt\x00\x01\x09out/a.txt\x01\x01\x03x\ny\x00\x00\x00";
 
@@ -75,7 +149,7 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     try expectDecodeError(error.BadMagic, "TACX\x01");
     try expectDecodeError(error.Truncated, "TAC");
     try expectDecodeError(error.UnsupportedVersion, "TACT\x02\x01");
-    try expectDecodeError(error.UnknownValue, "TACT\x01\x06");
+    try expectDecodeError(error.UnknownValue, "TACT\x01\x08");
     try expectDecodeError(error.UnknownValue, "TACT\x01\x00");
     try expectDecodeError(error.TrailingBytes, good ++ "\x00");
     // Each strict prefix of each record's bytes ends inside a field.
