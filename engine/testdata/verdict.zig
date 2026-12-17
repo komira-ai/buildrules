@@ -1,7 +1,8 @@
 //! Whether what the engine did is what a case of cases.tsv expects (`judge`), and Buck2's golden comparison (`goldenMatches`).
 //!
 //! `json` compares the stream and the text as JSON values, as a test that parses the output with serde_json and compares it with `json!`
-//! does; `labels` reads the targets of the stream as Buck2's `target_list()` does (`targetList`); `exit` reads no stream.
+//! does; `labels` reads the targets of the stream as Buck2's `target_list()` does (`targetList`); `hashed` compares the stream, each
+//! configuration hash replaced by `<HASH>` as Buck2's `replace_hash()` replaces one (`replaceHash`), with the text; `exit` reads no stream.
 //!
 //! A golden is compared as the `golden()` of Buck2's Rust tests compares one (tests/e2e_util/rust/src/golden.rs at the pinned commit):
 //! the output is given the header Buck2 writes at the top of every golden file, its lines are each ended with `\n`, and the two texts
@@ -44,6 +45,10 @@ pub fn judge(a: Allocator, c: tables.Case, got: Outcome, golden: []const u8) All
         .contains => if (std.mem.indexOf(u8, s, c.text) == null) try std.fmt.allocPrint(a, "{s} does not contain `{s}`", .{ name, c.text }) else null,
         .lacks => if (std.mem.indexOf(u8, s, c.text) != null) try std.fmt.allocPrint(a, "{s} contains `{s}`", .{ name, c.text }) else null,
         .exact => if (!std.mem.eql(u8, s, c.text)) try std.fmt.allocPrint(a, "{s} differs from the expected text at byte {d}", .{ name, diffAt(s, c.text) }) else null,
+        .hashed => blk: {
+            const r = try replaceHash(a, s);
+            break :blk if (!std.mem.eql(u8, r, c.text)) try std.fmt.allocPrint(a, "{s}, each hash <HASH>, differs from the expected text at byte {d}", .{ name, diffAt(r, c.text) }) else null;
+        },
         .golden => if (!try goldenMatches(a, s, golden)) try std.fmt.allocPrint(a, "{s} differs from the golden {s}", .{ name, c.text }) else null,
         .json => try jsonVerdict(a, name, s, c.text),
         .labels => try labelsVerdict(a, name, s, c.text),
@@ -148,6 +153,40 @@ pub fn targetList(a: Allocator, s: []const u8) error{ OutOfMemory, NotTargets }!
 
 fn lessThan(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
+}
+
+/// `s` with each configuration hash replaced by `<HASH>`, as Buck2's `replace_hash()` (tests/e2e_util/rust/src/utils.rs) replaces every
+/// match of `\b[0-9a-f]{16}\b`: sixteen lowercase hex digits with no word character on either side. A word character is an ASCII letter,
+/// digit or `_`, or any byte of a character beyond ASCII. One difference: Buck2's `\b` is Unicode's, under which a character beyond
+/// ASCII is a word character only when it is a letter, a mark, a digit or a connector.
+pub fn replaceHash(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < s.len) {
+        if (isHashAt(s, i)) {
+            try out.appendSlice(a, "<HASH>");
+            i += 16;
+        } else {
+            try out.append(a, s[i]);
+            i += 1;
+        }
+    }
+    return out.items;
+}
+
+/// Whether sixteen lowercase hex digits start at `i`, with no word character before or after them.
+fn isHashAt(s: []const u8, i: usize) bool {
+    if (i + 16 > s.len) return false;
+    if (i > 0 and isWord(s[i - 1])) return false;
+    if (i + 16 < s.len and isWord(s[i + 16])) return false;
+    for (s[i .. i + 16]) |ch| {
+        if (!std.ascii.isDigit(ch) and !(ch >= 'a' and ch <= 'f')) return false;
+    }
+    return true;
+}
+
+fn isWord(ch: u8) bool {
+    return std.ascii.isAlphanumeric(ch) or ch == '_' or ch >= 0x80;
 }
 
 /// The offset of the first byte where `x` and `y` differ: the length of the shorter when one starts the other.

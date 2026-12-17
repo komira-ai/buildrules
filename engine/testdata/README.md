@@ -32,15 +32,15 @@ The PR check builds each and prints it into its log. The second command builds t
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
-Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. The one exception is `cfg_constructor`: it is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. The `configurations` group is the top-level
+Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. There are two exceptions. `cfg_constructor` is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. `audit` is the tests of `tests/core/audit` about configurations, `test_audit_configurations` and `test_audit_execution_platform_resolution`: only their data directories are copied to `buck2/audit/`, and the tables list only their tests. The `configurations` group is the top-level
 `test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is the group `transition` (`tests/core/configurations/transition`, copied to `buck2/transition/`). The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
 (`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`).
 
 A few files are pinned and not copied (their rows have `-` for the file):
 - `test_load_toml_data/example.toml` holds a date, which the scrub (`//tools/scrub:scrub`) refuses.
-- Some golden files of the visibility, `within_view` and peak-allocation tests hold a log line with the address of a host of Buck2's
-  maintainers, which the scrub refuses.
+- Some golden files of the visibility, `within_view` and peak-allocation tests, and the stderr goldens of `test_ctargets_json_report` and
+  `test_ctargets_keep_going`, hold a log line with the address of a host of Buck2's maintainers, which the scrub refuses.
 - `bundled/nano_prelude/BUCK` would be a package of this repository, whose build files are named `BUCK`, and
   `bundled/nano_prelude/README.md` would be a page of engine/ that docs.toml must list. Neither is read by a case: the cell's build file
   is not evaluated by a `targets` of another cell, and the engine reads no README.
@@ -78,7 +78,9 @@ There is one `excluded as` line for each reason with at least one exclusion, in 
 
 **The command.** Buck2's `targets ARGS` is the engine's `targets --json ARGS`, with any `--json` or `--json-lines` in ARGS given once as
 `--json` (the engine prints the same objects; the `labels` match reads either form). Every other argument
-is passed as written, and the engine refuses a flag it does not have. Buck2's `cquery ARGS` is the engine's `cquery ARGS`. Any other command of Buck2 (`uquery`, `build`, `audit`, ...)
+is passed as written, and the engine refuses a flag it does not have. Buck2's `cquery ARGS` is the engine's `cquery ARGS`, and Buck2's
+`ctargets ARGS` the engine's `ctargets ARGS` (engine/config: the text form of `buck2 ctargets`, with `--target-platforms` and no other
+flag). Any other command of Buck2 (`uquery`, `build`, `audit`, ...)
 has no engine command over a tree yet. It is refused, and the case fails with that reason.
 
 **The `.buckconfig`.** These parts are translated:
@@ -98,7 +100,9 @@ another origin (`git`), a bundled cell that is not copied or has a `.buckconfig`
 and a `.buckconfig` below the root of the data directory. The case fails with that reason.
 
 **The output.** A case reads stdout or stderr. It checks that the stream contains the text, lacks it, is exactly it (the byte where they
-differ is reported), matches a golden file, is the JSON value of the text (`json`, Buck2's `assert_eq!` of parsed JSON: objects in any key
+differ is reported), is exactly it once each configuration hash is `<HASH>` (`hashed`, Buck2's `replace_hash()`: each run of sixteen
+lowercase hex digits with no word character on either side; a byte of a character beyond ASCII counts as a word character, where Buck2's
+Unicode `\b` counts only a letter, mark, digit or connector), matches a golden file, is the JSON value of the text (`json`, Buck2's `assert_eq!` of parsed JSON: objects in any key
 order, numbers by value), or lists the targets of the text (`labels`: each JSON object's `buck.package:name`, sorted, from a JSON array or
 JSON lines; Buck2's `target_list()` and a plain `targets` label list). The `exit` match checks the exit status alone (a bare `.await?` or
 `expect_failure()`). A golden is compared as Buck2's `golden()` compares one (tests/e2e_util/rust/src/golden.rs):
@@ -112,7 +116,7 @@ comment describes its columns. An error names the table and the line.
 
 - **cases.tsv**: id, data directory, Buck2's command (words separated by one space), setup (`-`, `PATH=TEXT` to write a file, or
   `PATH+=TEXT` to append to one, as the test does before its command), exit (a number, or `nonzero` for `expect_failure()`), stream
-  (`stdout`, `stderr`, or `-` for the `exit` match), match (`contains`, `lacks`, `exact`, `golden`, `json`, `labels`, `exit`), text (`\n`,
+  (`stdout`, `stderr`, or `-` for the `exit` match), match (`contains`, `lacks`, `exact`, `hashed`, `golden`, `json`, `labels`, `exit`), text (`\n`,
   `\t` and `\\` are escapes, except in `json`, whose text is JSON as written; for `golden`, the golden file's path; for `labels`, the labels separated by spaces; `-` for `exit`), and source.
 - **exclusions.tsv**: id, source, reason, why. The reason is one of a closed list, and anything else is refused:
   - `daemon-only`: the test is about Buck2's daemon (cancellation, a restart, state kept between commands). The engine has no daemon.

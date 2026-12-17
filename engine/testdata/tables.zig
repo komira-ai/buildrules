@@ -43,10 +43,11 @@ pub const Pin = struct {
 /// The stream a case reads.
 pub const Stream = enum { stdout, stderr };
 
-/// How a case reads its stream: holds the text, lacks it, is exactly it, matches a golden file of the data directory as Buck2's
-/// `golden()` compares one, is the JSON value of the text (`json`), or lists the targets of the text (`labels`, Buck2's `target_list()`)
-/// (verdict.zig). `exit` reads no stream: the exit status is all the test asserts.
-pub const Match = enum { contains, lacks, exact, golden, json, labels, exit };
+/// How a case reads its stream: holds the text, lacks it, is exactly it, is exactly it once each configuration hash is `<HASH>` (`hashed`,
+/// Buck2's `replace_hash()`), matches a golden file of the data directory as Buck2's `golden()` compares one, is the JSON value of the
+/// text (`json`), or lists the targets of the text (`labels`, Buck2's `target_list()`) (verdict.zig). `exit` reads no stream: the exit
+/// status is all the test asserts.
+pub const Match = enum { contains, lacks, exact, hashed, golden, json, labels, exit };
 
 /// A change a test makes to its data directory before it runs the command: the text written to a file of the copy (`path=text`), or
 /// appended to it (`path+=text`, the file made when it is not there).
@@ -87,7 +88,9 @@ pub const Later = enum {
     /// `buck2 build`, `run`, `test`, `clean`, `bxl`, `expand-external-cell`, the analysis of a rule (its implementation run) and what a
     /// built output is checked for.
     build,
-    /// `buck2 ctargets`, configuration modifiers and `.bucksettings.toml`.
+    /// What the engine's `ctargets`, the text form of `buck2 ctargets`, does not do (`--json`, `--json-report`, `--output-attribute`,
+    /// `--keep-going`, `--skip-missing-targets`, `--show-target-hash` and the target hash), configuration modifiers given on the command
+    /// line (`?modifier` on a pattern, `--modifier`) and `.bucksettings.toml`.
     configurations,
     /// `load()` of a `.json` or `.toml` file, bound as its value.
     @"load-data",
@@ -304,7 +307,7 @@ fn caseText(a: Allocator, line: usize, m: Match, s: []const u8, d: *Diag) Error!
             };
             return s;
         },
-        .contains, .lacks, .exact => return unescape(a, line, s, d),
+        .contains, .lacks, .exact, .hashed => return unescape(a, line, s, d),
     }
 }
 
@@ -327,7 +330,7 @@ pub fn cases(a: Allocator, bytes: []const u8, d: *Diag) Error![]Case {
         const exit: Exit = if (std.mem.eql(u8, f[4], "nonzero")) .nonzero else .{
             .code = std.fmt.parseUnsigned(u8, f[4], 10) catch return d.fail("cases.tsv:{d}: the exit `{s}` is not 0 to 255 or `nonzero`", .{ r.line, f[4] }),
         };
-        const match = std.meta.stringToEnum(Match, f[6]) orelse return d.fail("cases.tsv:{d}: the match `{s}` is not contains, lacks, exact, golden, json, labels or exit", .{ r.line, f[6] });
+        const match = std.meta.stringToEnum(Match, f[6]) orelse return d.fail("cases.tsv:{d}: the match `{s}` is not contains, lacks, exact, hashed, golden, json, labels or exit", .{ r.line, f[6] });
         const stream: ?Stream = if (match == .exit) null else std.meta.stringToEnum(Stream, f[5]) orelse return d.fail("cases.tsv:{d}: the stream `{s}` is not stdout or stderr", .{ r.line, f[5] });
         if (match == .exit and !std.mem.eql(u8, f[5], "-")) return d.fail("cases.tsv:{d}: the match exit reads no stream, and the stream is `{s}`, not -", .{ r.line, f[5] });
         const text = try caseText(a, r.line, match, f[7], d);

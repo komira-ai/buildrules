@@ -10,7 +10,7 @@ test_configuration_info::test_configuration_info_api	test_configuration_info.rs:
 test_configuration_info::test_select_resolves_constraint_setting_default	test_configuration_info.rs:20	later:build	analysis of a rule's implementation (the engine computes the providers of the configuration rules only)
 test_configuration_info::test_transition_can_insert_constraint_value	test_configuration_info.rs:33	later:query	the engine's `cquery` takes no query expression such as `deps(...)`
 test_configuration_rule_unbound::test_configuration_rule_unbound	test_configuration_rule_unbound.rs:14	later:query	the engine's `cquery` does not print the `(<unbound>)` configuration of a configuration rule's target
-test_evaluation_order::test_evaluation_order	test_evaluation_order.rs:35	later:configurations	the engine has no `ctargets` over a tree
+test_evaluation_order::test_evaluation_order	test_evaluation_order.rs:35	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_toolchains_select_only_their_group_platform	test_execution_groups.rs:120	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_group_toolchain_deps_use_group_platform	test_execution_groups.rs:136	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_exec_deps_select_only_their_group_platform	test_execution_groups.rs:153	later:buckconfig	.buckconfig [build] has no RULES.toml translation
