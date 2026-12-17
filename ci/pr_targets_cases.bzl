@@ -7,11 +7,16 @@ nothing of engine; a .bzl no BUCK file loads builds the targets that own it and 
 a deleted BUCK file and a file no target owns build //ci:all; a run that is not a pull request, and a pull request that names no file,
 build //ci:all.
 
+The shard cases hold ci/shards.bzl: its rows, `shard_of`, `flatten` and `shard_labels` over tables written out here, and over the real
+graph that every label the whole set builds, and every label an engine change selects, is in exactly one shard, the long actions of the
+set in theirs.
+
 `pr_targets_problems(ctx)` returns one line per case that answered otherwise. ci/completeness.bxl reports them (the public CI runs it);
 alone: `buck2 bxl //ci:pr_targets.bxl:check`.
 """
 
-load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "built_as", "expect_problems", "pr_labels", "pr_targets")
+load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "built_as", "expect_problems", "group_members", "pr_labels", "pr_shard", "pr_targets")
+load("@buildrules//ci:shards.bzl", "SHARDS", "flatten", "shard_labels", "shard_names", "shard_of", "shards_problems")
 load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "BROKEN", "EMPTY", "VACUOUS", "WIDENED")
 
 def _answer(kind, labels = [], reason = "", log = ""):
@@ -287,5 +292,134 @@ def _expect_problems_problems():
             problems.append("{}: {} (want {})".format(name, got, want))
     return problems
 
+# `shard_of` over the rows of SHARDS: a label of the root cell is in the row of its package's directory or one above it; anything else
+# (another cell, the root package, a directory that only begins like one of a row) is in the last row.
+_SHARD_OF_CASES = [
+    ("a package of a row's directory", "buildrules//starlark:x", "starlark"),
+    ("a package below a row's directory", "buildrules//starlark/eval:all_unit", "starlark"),
+    ("a sub-target is in the shard of its target", "buildrules//engine/config:coverage[lcov]", "engine"),
+    ("a package below a row's deeper directory", "buildrules//tools/buck2_cases:run_analysis", "engine"),
+    ("a package beside a row's deeper directory", "buildrules//tools/channels:channels", "rest"),
+    ("a directory that only begins like a row's", "buildrules//starlarkish:x", "rest"),
+    ("the root package", "buildrules//:docs", "rest"),
+    ("another cell's package of the same directory", "crates//starlark:x", "rest"),
+    ("a label of no cell", "starlark:x", "rest"),
+]
+
+# `shards_problems` over rows with one defect each: the shipped rows have none.
+_SHARDS_PROBLEMS_CASES = [
+    ("rows with a last row that names no directory", [("a", ["x"]), ("b", [])], []),
+    ("one row that names no directory", [("only", [])], []),
+    ("a name twice", [("a", ["x"]), ("a", ["y"]), ("b", [])], ["row 1: the shard `a` is named twice"]),
+    ("an empty name", [("", ["x"]), ("b", [])], ["row 0: a shard has a name"]),
+    ("no row names no directory", [("a", ["x"])], ["the last row names no directory: it holds every label no other row names"]),
+    ("the row that names no directory is not the last", [("a", []), ("b", ["x"])], [
+        "row 0: the shard `a` names no directory and is not the last row (it would hold every label after it)",
+        "the last row names no directory: it holds every label no other row names",
+    ]),
+    ("a directory in two rows", [("a", ["x"]), ("b", ["x"]), ("c", [])], ["row 1: the directory `x` is in the shards `a` and `b`"]),
+    ("a directory with a trailing slash", [("a", ["x/"]), ("c", [])], ["row 0: the directory \"x/\" of the shard `a` is not a plain path of the root cell"]),
+    ("an empty directory", [("a", [""]), ("c", [])], ["row 0: the directory \"\" of the shard `a` is not a plain path of the root cell"]),
+    ("a label as a directory", [("a", ["//x:y"]), ("c", [])], ["row 0: the directory \"//x:y\" of the shard `a` is not a plain path of the root cell"]),
+    ("no rows", [], ["the last row names no directory: it holds every label no other row names"]),
+]
+
+# `flatten` over the groups of _MEMBERS, labels of the root cell (which the rows name): //:all holds a group, a target and a sub-target;
+# //:g holds a group again and a target that //:all also reaches.
+_MEMBERS = {
+    "buildrules//:all": ["buildrules//:g", "buildrules//x:t", "buildrules//x:u[s]"],
+    "buildrules//:g": ["buildrules//:h", "buildrules//x:t"],
+    "buildrules//:h": ["buildrules//y:v"],
+}
+_FLATTEN_CASES = [
+    ("nested groups are replaced by their members, each once, sorted", ["buildrules//:all"], ["buildrules//x:t", "buildrules//x:u[s]", "buildrules//y:v"]),
+    ("a label that is no group stays as it is", ["buildrules//z:w"], ["buildrules//z:w"]),
+    ("a group and its member given together give the member once", ["buildrules//:h", "buildrules//y:v"], ["buildrules//y:v"]),
+    ("no label gives none", [], []),
+]
+
+# `shard_labels` over rows of their own: the set's labels in the shard named, a group flattened first, and a shard no row names refused.
+_SHARD_ROWS = [("x", ["x"]), ("y", ["y"]), ("other", [])]
+_SHARD_LABELS_CASES = [
+    ("the labels of the shard named, from the members of the groups", "x", ["buildrules//:all"], ["buildrules//x:t", "buildrules//x:u[s]"], ""),
+    ("another shard's labels", "y", ["buildrules//:all"], ["buildrules//y:v"], ""),
+    ("a shard none of whose rows' directories the set reaches is empty", "other", ["buildrules//:all"], [], ""),
+    ("a shard no row names is refused", "z", ["buildrules//:all"], [], "ci/pr_targets: --shard is one of x, y, other, not `z`"),
+    ("an empty shard name is refused", "", ["buildrules//:all"], [], "ci/pr_targets: --shard is one of x, y, other, not ``"),
+]
+
+def _shard_table_problems():
+    problems = []
+    for name, label, want in _SHARD_OF_CASES:
+        got = shard_of(label, SHARDS, "buildrules")
+        if got != want:
+            problems.append("shard_of: {}: {} is in {} (want {})".format(name, label, got, want))
+    if shards_problems() != []:
+        problems.append("shards_problems: the rows of ci/shards.bzl: {}".format(shards_problems()))
+    for name, rows, want in _SHARDS_PROBLEMS_CASES:
+        got = shards_problems(rows)
+        if got != want:
+            problems.append("shards_problems: {}: {} (want {})".format(name, got, want))
+    for name, labels, want in _FLATTEN_CASES:
+        got = flatten(labels, _MEMBERS)
+        if got != want:
+            problems.append("flatten: {}: {} (want {})".format(name, got, want))
+    for name, shard, labels, want, refusal in _SHARD_LABELS_CASES:
+        got = shard_labels(labels, shard, _MEMBERS, _SHARD_ROWS)
+        if got.labels != want or got.refusal != refusal:
+            problems.append("shard_labels: {}: {} {!r} (want {} {!r})".format(name, got.labels, got.refusal, want, refusal))
+    return problems
+
+# The long actions of the whole set, and the shard each is built in: their own (ci/shards.bzl).
+_SHARD_HOMES = [
+    ("buildrules//starlark/eval:coverage_floor", "starlark"),
+    ("buildrules//engine/config:coverage_floor", "engine"),
+    ("buildrules//engine/analysis:coverage_floor", "engine"),
+    ("buildrules//tools/buck2_cases:run_analysis", "engine"),
+    ("buildrules//rules/core/tests:proc_unit", "rules"),
+    ("buildrules//cli:coverage_floor", "rest"),
+    ("crates//crates/covdemo:coverage[lcov]", "rest"),
+]
+
+def _shard_real_problems(ctx):
+    problems = []
+    members = group_members(ctx, [AGGREGATE])
+    leaves = flatten([AGGREGATE], members)
+    name = "the shards of the whole set build every label it builds, each in one shard"
+    if len(leaves) < 100 or AGGREGATE in leaves:
+        problems.append("{}: //ci:all flattens to {} label(s)".format(name, len(leaves)))
+    seen = {}
+    for shard in shard_names():
+        part = pr_shard(ctx, [AGGREGATE], shard)
+        if part.refusal or not part.labels:
+            problems.append("{}: the shard `{}` builds {} label(s) ({})".format(name, shard, len(part.labels), part.refusal))
+        for label in part.labels:
+            if label in seen:
+                problems.append("{}: {} is in the shards `{}` and `{}`".format(name, label, seen[label], shard))
+            seen[label] = shard
+    if sorted(seen.keys()) != leaves:
+        problems.append("{}: the shards build {} label(s), the set {}: missing {}, more {}".format(
+            name,
+            len(seen),
+            len(leaves),
+            [l for l in leaves if l not in seen][:5],
+            [l for l in seen if l not in leaves][:5],
+        ))
+    for group in [AGGREGATE, "buildrules//ci:floors", "buildrules//ci:matrix", "buildrules//starlark/eval:tests"]:
+        if group in seen:
+            problems.append("{}: the group {} is built whole in the shard `{}`".format(name, group, seen[group]))
+    for label, shard in _SHARD_HOMES:
+        if seen.get(label) != shard:
+            problems.append("the long actions of the set are built in their own shard: {} is in `{}` (want `{}`)".format(label, seen.get(label), shard))
+
+    # A pull request's labels hold no group: its shards together are its labels, each once.
+    engine = pr_targets(ctx, "pull_request", _ENGINE_CHANGE)
+    parts = []
+    for shard in shard_names():
+        parts += pr_shard(ctx, engine.labels, shard).labels
+    if sorted(parts) != sorted(engine.labels):
+        problems.append("the shards of an engine change build its labels, each once: {} label(s) in the shards, {} selected".format(len(parts), len(engine.labels)))
+    return problems
+
 def pr_targets_problems(ctx):
-    return _table_problems() + _expect_problems_problems() + _real_problems(ctx)
+    return _table_problems() + _expect_problems_problems() + _shard_table_problems() + _real_problems(ctx) + _shard_real_problems(ctx)

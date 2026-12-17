@@ -24,9 +24,13 @@ A failed query fails the run with Buck2's own error: a broken graph is never rea
 
 `pr_labels` is the decision, a pure function the table cases of ci/pr_targets_cases.bzl hold; `pr_targets` asks the real graph. The
 script that prints the labels is ci/pr_targets.bxl.
+
+A run builds its labels in shards (ci/shards.bzl): `pr_shard` gives the labels of one, with each group of the set replaced by its members
+as the real graph names them.
 """
 
 load("@buildrules//ci:all.bzl", "EXCLUDED", "NOT_BUILT_KINDS")
+load("@buildrules//ci:shards.bzl", "shard_labels")
 load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "EMPTY", "VACUOUS", "WIDENED", "affected_answer", "affected_config", "make_graph", "without_left_out")
 
 # The whole set: the build of every target the public runner can build (ci/BUCK).
@@ -113,6 +117,31 @@ def pr_targets(ctx, event, changed):
             not_built[str(t.label)] = True
         references = _references(ctx, [l for l in r.labels if l not in not_built])
     return pr_labels(event, r, not_built, references)
+
+def group_members(ctx, labels):
+    """The members of every group (rules/matrix.bzl) among `labels` and among the members of those, as each names them (a sub-target stays
+    one): a dict from the label of each group to its members. A label with a sub-target is never a group."""
+    q = ctx.uquery()
+    members = {}
+    todo = [l for l in labels if "[" not in l]
+
+    # One query per level of nesting; a group is asked about once.
+    for _ in range(64):
+        if not todo:
+            break
+        next = {}
+        for node in q.eval("kind('^_group$', set({}))".format(" ".join(todo))):
+            label = str(node.label)
+            members[label] = [str(m) for m in node.get_attr("deps")]
+            for m in members[label]:
+                if "[" not in m and m not in members:
+                    next[m] = True
+        todo = sorted(next.keys())
+    return members
+
+def pr_shard(ctx, labels, shard):
+    """`shard_labels` (ci/shards.bzl) of `labels` over the real graph: the labels of the shard named `shard`, every group flattened."""
+    return shard_labels(labels, shard, group_members(ctx, labels))
 
 # The characters a label may continue with: a name that only starts with a label is another target, not a reference to it. A `,` is left
 # out, though a name may hold one: it separates the items of a list written out, and a reference read as whole is the safe side.

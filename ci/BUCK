@@ -757,6 +757,7 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -774,6 +775,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of workflow_check.zig, which this file imports, run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -793,6 +795,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -814,6 +817,7 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -834,6 +838,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -852,6 +857,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -872,6 +878,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -892,6 +899,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -911,6 +919,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -936,6 +945,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -961,6 +971,7 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -1295,6 +1306,7 @@ zig_test(
         "rules/mopm/pins.bzl": "//rules/mopm:pins.bzl",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
         # the tests of the two files this one imports run here too
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
@@ -1431,7 +1443,7 @@ group(name = "mojo_tables", deps = [
     "//examples/mojo/ws/util/base:table",
 ])
 
-# Everything the public runner can build: the public CI builds this one target, and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
+# Everything the public runner can build: the public CI builds this one target, split into shards that build in parallel (ci/shards.bzl), and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
 # aws-lc, the gate and kpin tools, the Node toolchain, the type check of the hosting stack, the cargo units outside the matrix. ci/completeness.bxl
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [

@@ -1,4 +1,4 @@
-# Whether //ci:all covers the whole tree. Run by the public CI before it builds:
+# Whether //ci:all covers the whole tree. Run by the public CI in a job of its own, beside the shards that build:
 #
 #   buck2 bxl //ci:completeness.bxl:check
 #

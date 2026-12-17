@@ -9,6 +9,11 @@
 # A pull request builds and tests the targets its change can affect (ci/pr_targets.bzl): the targets that own a changed file and everything of //ci:all
 # that depends on them. Every other run (the push to main that release.yml tests, a merge group) builds //ci:all, and so does a pull request whose change
 # names a shared rule file, the list of //ci:all, a file no target owns, or no file at all.
+#
+# Three jobs, each on a runner of its own. `completeness` runs the completeness check and the checks that read the graph without building the set.
+# `shard` builds and tests what the run selects, split into the shards of ci/shards.bzl, one job per shard, all at once: //ci:all is
+# replaced by the targets its groups name, so the shards together build what it builds. `build` is the one check a pull request and release.yml
+# wait for: green only when the completeness check and every shard are.
 name: ci
 
 on:
@@ -25,17 +30,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  completeness:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 180
     steps:
-      # Two commits deep: a pull request's checkout is its merge commit, and the first parent of that is the base it merges into.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
 
-      # x86-64-v3 tests of //ci:matrix run on the runner's CPU.
+      # x86-64-v3 tests of //ci:matrix run on the runner's CPU, and the completeness check builds some of what it checks.
       - name: CPU has x86-64-v3
         run: |
           for f in avx2 bmi1 bmi2 fma movbe abm; do
@@ -53,6 +56,7 @@ jobs:
           chmod +x buck2
           ./buck2 --version
 
+      # One cache for every job of this workflow: the jobs restore the same key, and the first to end saves it when it is new.
       - name: Restore the buck2 output cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -63,10 +67,12 @@ jobs:
 
       # //ci:all builds every target of the tree except the refusal fixtures (ci/all.bzl lists each with its reason). This step fails when a
       # target is in neither //ci:all nor //ci:mojo nor that list, so a new target cannot go unbuilt. It runs on every event, a pull request's too.
+      # It also runs the cases of the selection and of its shards over the real graph (ci/pr_targets_cases.bzl): every target //ci:all builds is
+      # in exactly one shard.
       - name: Every target of the tree is covered
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
 
-      # The selection script as the build step below runs it (ci/pr_targets.bxl, through ci/pr_targets.args), on changes and events written
+      # The selection script as the shard jobs run it (ci/pr_targets.bxl, through ci/pr_targets.args), on changes and events written
       # in ci/: each fails when its labels are not those its expectations name (ci/pr_targets_engine.expect, ci/pr_targets_whole.expect).
       - name: An engine change in a pull request selects engine's targets
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
@@ -110,89 +116,6 @@ jobs:
       - name: The root cell's keys are seen from another cell
         run: ./buck2 bxl -c buildrules_re.mode=local -c buildrules//buildrules_re.linux_arm64_enabled=true //ci:root_keys.bxl:check -- --state local
 
-      # The files the change touches: the merge commit against its first parent, one path per line as it is (not quoted). Read only for a pull request
-      # (ci/pr_targets.bzl).
-      - name: The files of the change
-        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-
-      # The labels to build, one per line: for a pull request the targets its change can affect, for every other event //ci:all
-      # (ci/pr_targets.bxl). The log says why.
-      - name: The targets this run builds and tests
-        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" > "$RUNNER_TEMP/targets.txt"
-
-      # //ci:mojo is not built: its packages need a package channel, which is fetched through
-      # buildrules.url_map from a mirror a public runner does not have (docs/contract.md section 14).
-      # A selected target that is incompatible with the platform fails the build, as it fails the build of //ci:all: nothing is skipped.
-      - name: Build and test
-        run: ./buck2 build --console simple -c buildrules_re.mode=local @"$RUNNER_TEMP/targets.txt"
-
-      # The report of the Starlark lexer and parser on starlark-rust's lexer, grammar, def and f-string goldens (starlark/README.md), built by
-      # the step above when it builds them and here otherwise: one line per golden and `goldens N/M`, printed into the log.
-      - name: The lexer and parser goldens
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_goldens
-
-      # The report of the Starlark parser on starlark-rust's corpus of real-world files (starlark/README.md), built by the step above when it
-      # builds them and here otherwise: one line per file and `parse N/M`, printed into the log.
-      - name: The parser on the corpus
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_syntax
-
-      # The report of the Starlark evaluator on starlark-rust's evaluation scripts (starlark/conformance/README.md), built by the step above
-      # when it builds them and here otherwise: one line per chunk and per script, and `scripts N/M chunks N/M`, printed into the log.
-      - name: The evaluator on the conformance scripts
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_starlark
-
-      # The report of the Starlark evaluator on the scripts that follow starlark-rust's own Rust tests (starlark/tests/README.md), built by the
-      # step above when it builds them and here otherwise: one line per chunk and per script, the tests ported per upstream file, and `ours N/M`, printed into the log.
-      - name: The evaluator on the ported upstream tests
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_ours
-
-      # The reports of the engine on the data directories of Buck2's tests/core groups (engine/testdata/README.md), built by the step above
-      # when it builds them and here otherwise: one line per case and per exclusion, the count of each reason of the exclusions, and
-      # `cases P/N excluded M`, printed into the log, one step per group.
-      - name: The engine on Buck2's analysis test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_analysis
-      - name: The engine on Buck2's audit test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_audit
-      - name: The engine on Buck2's cells test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cells
-      - name: The engine on Buck2's cfg_constructor test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cfg_constructor
-      - name: The engine on Buck2's configurations test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_configurations
-      - name: The engine on Buck2's ctargets_command test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_ctargets_command
-      - name: The engine on Buck2's external_cells test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_external_cells
-      - name: The engine on Buck2's interpreter test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_interpreter
-      - name: The engine on Buck2's target_graph test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_target_graph
-      - name: The engine on Buck2's targets_command test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_targets_command
-      - name: The engine on Buck2's transition test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transition
-
-      # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
-      # request proves this here; the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl
-      # program with dozens of distribution packages under it, which this workflow does not fetch by digest, so a gate on it would move with the runner's archive.
-      # lintian.yml runs it daily and on demand as an advisory (a red run there is a finding, never a red pull request or release).
-      - name: Build the channels program
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-channels //tools/channels:channels
-
-      - name: Build the linux-x86_64 command line
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
-
-      - run: chmod +x ci-channels
-
-      - name: Package it as a .deb
-        run: ./ci-channels deb-package --binary ci-buildrules --name buildrules --version 0.0.0 --arch amd64 --packaging packaging/deb --out ci-debs/buildrules_0.0.0_amd64.deb
-
-      - name: dpkg-deb reads the control file
-        run: dpkg-deb --info ci-debs/buildrules_0.0.0_amd64.deb
-
-      - name: dpkg-deb reads the contents
-        run: dpkg-deb --contents ci-debs/buildrules_0.0.0_amd64.deb
-
       # The package a black-box test runs, read from the real configuration: its pin with no `[blackbox] released_*` key, the candidate the keys name when a
       # release passes them (ci/blackbox_candidate.bxl). Analysis only: nothing is downloaded.
       - name: A black-box test runs its pinned package when no candidate is given
@@ -204,3 +127,172 @@ jobs:
       - name: Stop buck2
         if: always()
         run: ./buck2 kill
+
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    # The rows of ci/shards.bzl, in their order (ci/workflow_check.zig holds the two equal).
+    strategy:
+      matrix:
+        shard: [starlark, engine, rules, rest]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      # Two commits deep: a pull request's checkout is its merge commit, and the first parent of that is the base it merges into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # x86-64-v3 tests of //ci:matrix run on the runner's CPU.
+      - name: CPU has x86-64-v3
+        run: |
+          for f in avx2 bmi1 bmi2 fma movbe abm; do
+            grep -qw "$f" /proc/cpuinfo || { echo "this runner's CPU lacks $f (x86-64-v3)"; exit 1; }
+          done
+
+      # The release pinned in tools/buck2, as in the job above.
+      - name: Install buck2
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            --output buck2.zst \
+            https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-gnu.zst
+          echo "51d209f834c3509bc83024bf4ede62cd907135e7b289b29ed69d763dcde67b04  buck2.zst" | sha256sum --check --strict -
+          zstd --decompress --quiet buck2.zst -o buck2
+          chmod +x buck2
+          ./buck2 --version
+
+      - name: Restore the buck2 output cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: buck-out
+          key: buck-out-${{ runner.os }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock', '**/*.lock.bzl', 'rules/**/pins.bzl', 'toolchains/*.bzl', 'rust-toolchain.toml') }}
+          restore-keys: |
+            buck-out-${{ runner.os }}-
+
+      # The files the change touches: the merge commit against its first parent, one path per line as it is (not quoted). Read only for a pull request
+      # (ci/pr_targets.bzl).
+      - name: The files of the change
+        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+
+      # The labels this shard builds, one per line: of the targets a pull request's change can affect, or of //ci:all for every other event, those
+      # the row of this shard holds, every group replaced by its members (ci/pr_targets.bxl, ci/shards.bzl). The log says why and how many.
+      - name: The targets this run builds and tests
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" --shard "$SHARD" > "$RUNNER_TEMP/targets.txt"
+
+      # //ci:mojo is not built: its packages need a package channel, which is fetched through
+      # buildrules.url_map from a mirror a public runner does not have (docs/contract.md section 14).
+      # A selected target that is incompatible with the platform fails the build, as it fails the build of //ci:all: nothing is skipped. A shard the
+      # change selects nothing of builds nothing.
+      - name: Build and test
+        run: ./buck2 build --console simple -c buildrules_re.mode=local @"$RUNNER_TEMP/targets.txt"
+
+      # The report of the Starlark lexer and parser on starlark-rust's lexer, grammar, def and f-string goldens (starlark/README.md), built by
+      # the step above when it builds them and here otherwise: one line per golden and `goldens N/M`, printed into the log.
+      - name: The lexer and parser goldens
+        if: matrix.shard == 'starlark'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_goldens
+
+      # The report of the Starlark parser on starlark-rust's corpus of real-world files (starlark/README.md), built by the step above when it
+      # builds them and here otherwise: one line per file and `parse N/M`, printed into the log.
+      - name: The parser on the corpus
+        if: matrix.shard == 'starlark'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_syntax
+
+      # The report of the Starlark evaluator on starlark-rust's evaluation scripts (starlark/conformance/README.md), built by the step above
+      # when it builds them and here otherwise: one line per chunk and per script, and `scripts N/M chunks N/M`, printed into the log.
+      - name: The evaluator on the conformance scripts
+        if: matrix.shard == 'starlark'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_starlark
+
+      # The report of the Starlark evaluator on the scripts that follow starlark-rust's own Rust tests (starlark/tests/README.md), built by the
+      # step above when it builds them and here otherwise: one line per chunk and per script, the tests ported per upstream file, and `ours N/M`, printed into the log.
+      - name: The evaluator on the ported upstream tests
+        if: matrix.shard == 'starlark'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //starlark/conformance:run_ours
+
+      # The reports of the engine on the data directories of Buck2's tests/core groups (engine/testdata/README.md), built by the step above
+      # when it builds them and here otherwise: one line per case and per exclusion, the count of each reason of the exclusions, and
+      # `cases P/N excluded M`, printed into the log, one step per group.
+      - name: The engine on Buck2's analysis test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_analysis
+      - name: The engine on Buck2's audit test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_audit
+      - name: The engine on Buck2's cells test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cells
+      - name: The engine on Buck2's cfg_constructor test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cfg_constructor
+      - name: The engine on Buck2's configurations test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_configurations
+      - name: The engine on Buck2's ctargets_command test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_ctargets_command
+      - name: The engine on Buck2's external_cells test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_external_cells
+      - name: The engine on Buck2's interpreter test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_interpreter
+      - name: The engine on Buck2's target_graph test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_target_graph
+      - name: The engine on Buck2's targets_command test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_targets_command
+      - name: The engine on Buck2's transition test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transition
+
+      # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
+      # request proves this here, in the shard that builds the command line; the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl
+      # program with dozens of distribution packages under it, which this workflow does not fetch by digest, so a gate on it would move with the runner's archive.
+      # lintian.yml runs it daily and on demand as an advisory (a red run there is a finding, never a red pull request or release).
+      - name: Build the channels program
+        if: matrix.shard == 'rest'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-channels //tools/channels:channels
+
+      - name: Build the linux-x86_64 command line
+        if: matrix.shard == 'rest'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
+
+      - if: matrix.shard == 'rest'
+        run: chmod +x ci-channels
+
+      - name: Package it as a .deb
+        if: matrix.shard == 'rest'
+        run: ./ci-channels deb-package --binary ci-buildrules --name buildrules --version 0.0.0 --arch amd64 --packaging packaging/deb --out ci-debs/buildrules_0.0.0_amd64.deb
+
+      - name: dpkg-deb reads the control file
+        if: matrix.shard == 'rest'
+        run: dpkg-deb --info ci-debs/buildrules_0.0.0_amd64.deb
+
+      - name: dpkg-deb reads the contents
+        if: matrix.shard == 'rest'
+        run: dpkg-deb --contents ci-debs/buildrules_0.0.0_amd64.deb
+
+      - name: Stop buck2
+        if: always()
+        run: ./buck2 kill
+
+  # The check a pull request and release.yml wait for: it runs whatever the jobs above ended with, and is green only when each of them is (a job
+  # that failed, was cancelled or was skipped is not).
+  build:
+    needs: [completeness, shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: The completeness check passed
+        env:
+          RESULT: ${{ needs.completeness.result }}
+        run: test "$RESULT" = success
+
+      - name: Every shard built and tested its targets
+        env:
+          RESULT: ${{ needs.shard.result }}
+        run: test "$RESULT" = success

@@ -16,6 +16,9 @@
 //!    `$BUCK2`, or a shell wrapper (`bash -c`, `eval`, `env`, `sudo`, ...) around one is refused, because a command this check cannot
 //!    read as `./buck2 <subcommand> <args>` is a command whose mode it cannot check), or names a remote-execution endpoint;
 //!  - a buck2 install that drifted from the release pinned in tools/buck2 (url or sha256).
+//!  - a run that leaves a shard out (the matrix of the `shard` job is not the rows of ci/shards.bzl, in their order, or a shard job does not
+//!    select its own labels), or a check that does not wait for every job (the `build` job, the one a pull request and release.yml wait for,
+//!    needs the `completeness` job and every shard, runs whatever they ended with, and is green only when each is).
 //!  - a package installed from the runner's archive without an exact version (`apt-get install name`, not `name=version`): the gate would change with the archive.
 //!  - a `push` trigger on ci.yml: a push to main is tested through release.yml (ci/release_check.zig), which calls this workflow.
 //!
@@ -29,12 +32,12 @@ const aggregate = "//ci:all";
 
 /// How a run comes to what it builds, each a command of its own and in this order: the files of the change (a pull request's checkout is its
 /// merge commit, whose first parent is the base it merges into; a path as it is, not quoted), the targets ci/pr_targets.bxl selects from them for
-/// the event of the run, and the build of those targets (with nothing skipped: a selected target that is incompatible fails, as it fails the build
+/// the event of the run and the shard of the job (ci/shards.bzl), and the build of those targets (with nothing skipped: a selected target that is incompatible fails, as it fails the build
 /// of //ci:all). A part missing, or out of order, is a run that builds something else than the selection, or selects from something else than the
 /// change.
 const selection = [_]struct { cmd: []const u8, does: []const u8 }{
     .{ .cmd = "git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"", .does = "write the files of its change" },
-    .{ .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" > \"$RUNNER_TEMP/targets.txt\"", .does = "select the targets it builds" },
+    .{ .cmd = "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"", .does = "select the targets it builds" },
     .{ .cmd = "./buck2 build --console simple -c buildrules_re.mode=local @\"$RUNNER_TEMP/targets.txt\"", .does = "build the targets it selected" },
 };
 
@@ -46,7 +49,7 @@ fn runs(cmd: []const u8, want: []const u8) bool {
     return std.mem.eql(u8, std.mem.trim(u8, c, " "), want);
 }
 
-/// The workflow runs the completeness check before it builds.
+/// The workflow runs the completeness check, in a job of its own beside the shards that build.
 const completeness = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check";
 
 /// The selection script driven through the arguments the run that builds passes it (ci/pr_targets.args), on a change and an event written
@@ -622,8 +625,73 @@ fn withoutComments(a: std.mem.Allocator, text: []const u8) ![]u8 {
     return out.toOwnedSlice();
 }
 
-/// Everything wrong with `workflow`, given the dotslash file of the pinned buck2 and ci/BUCK.
-pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, ci_buck: []const u8) !Findings {
+/// The names of the shards of ci/shards.bzl, in order: the first string of each row of `SHARDS = [` up to its closing `]`. None when the
+/// file has no such list (the caller reports it, so a renamed list is not read as no shards).
+pub fn shardNames(a: std.mem.Allocator, shards_bzl: []const u8) ![]const []const u8 {
+    var out = std.ArrayList([]const u8).init(a);
+    const open = "SHARDS = [\n";
+    const at = if (std.mem.startsWith(u8, shards_bzl, open)) 0 else (std.mem.indexOf(u8, shards_bzl, "\n" ++ open) orelse return out.toOwnedSlice()) + 1;
+    var lines = std.mem.splitScalar(u8, shards_bzl[at + open.len ..], '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \r");
+        if (std.mem.eql(u8, line, "]")) break;
+        if (between(line, "(\"", "\"")) |name| try out.append(name);
+    }
+    return out.toOwnedSlice();
+}
+
+/// The jobs of the run: the matrix of the `shard` job is the shards of ci/shards.bzl in their order, and each shard is passed to the selection
+/// (`SHARD`, which the selection command reads); the `shard` job selects, then builds; the `completeness` job runs the completeness check; and
+/// the `build` job, the check a pull request and release.yml wait for, needs both, runs whatever they ended with (`if: always()`: a job whose
+/// needs failed is otherwise skipped, and a skipped check passes) and is green only when the result of each is `success`.
+pub fn shardJobs(a: std.mem.Allocator, f: *Findings, workflow: []const u8, shards_bzl: []const u8) !void {
+    const names = try shardNames(a, shards_bzl);
+    if (names.len == 0) {
+        try add(a, f, "ci/shards.bzl declares no shard (no row under `SHARDS = [`, or this parser is blind)", .{});
+    } else {
+        const matrix = try std.fmt.allocPrint(a, "        shard: [{s}]", .{try std.mem.join(a, ", ", names)});
+        if (!hasLine(workflow, matrix)) try add(a, f, "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order: want `{s}`", .{std.mem.trim(u8, matrix, " ")});
+    }
+    if (!hasLine(workflow, "      SHARD: ${{ matrix.shard }}")) try add(a, f, "the `shard` job does not pass its shard to the selection (`SHARD: ${{{{ matrix.shard }}}}` under the job's `env:`)", .{});
+
+    // A part of the selection the workflow does not run at all is `check`'s finding; here, one it runs in another job than the shard's.
+    const all = try commands(a, workflow);
+    var buf: [64]u8 = undefined;
+    if (jobBlock(workflow, "shard", &buf)) |job| {
+        const cmds = try commands(a, job);
+        for (selection) |part| {
+            if (!hasRun(all, part.cmd)) continue;
+            if (!hasRun(cmds, part.cmd)) try add(a, f, "the `shard` job does not {s}: another job does", .{part.does});
+        }
+    } else try add(a, f, "the `shard` job is missing (one job per shard of ci/shards.bzl: select its labels, then build them)", .{});
+
+    if (jobBlock(workflow, "completeness", &buf)) |job| {
+        if (!hasRun(try commands(a, job), completeness)) try add(a, f, "the `completeness` job does not run `{s}`", .{completeness});
+    } else try add(a, f, "the `completeness` job is missing (the completeness check, on a runner of its own)", .{});
+
+    const results = [_][]const u8{
+        "          RESULT: ${{ needs.completeness.result }}\n        run: test \"$RESULT\" = success\n",
+        "          RESULT: ${{ needs.shard.result }}\n        run: test \"$RESULT\" = success\n",
+    };
+    if (jobBlock(workflow, "build", &buf)) |job| {
+        if (!hasLine(job, "    needs: [completeness, shard]")) try add(a, f, "the `build` job does not wait for the completeness check and every shard (`needs: [completeness, shard]`)", .{});
+        if (!hasLine(job, "    if: always()")) try add(a, f, "the `build` job does not run whatever the jobs it needs ended with (`if: always()`): a job whose needs failed is skipped, and a skipped check passes", .{});
+        for (results, [_][]const u8{ "completeness", "shard" }) |want, of| {
+            if (std.mem.indexOf(u8, job, want) == null) try add(a, f, "the `build` job is not red unless the `{s}` job is green (`RESULT: ${{{{ needs.{s}.result }}}}` and `test \"$RESULT\" = success`)", .{ of, of });
+        }
+    } else try add(a, f, "the `build` job is missing (the check a pull request and release.yml wait for)", .{});
+}
+
+/// Whether one of `cmds` is `want` itself (`runs`).
+fn hasRun(cmds: []const []const u8, want: []const u8) bool {
+    for (cmds) |c| {
+        if (runs(c, want)) return true;
+    }
+    return false;
+}
+
+/// Everything wrong with `workflow`, given the dotslash file of the pinned buck2, ci/BUCK and ci/shards.bzl.
+pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, ci_buck: []const u8, shards_bzl: []const u8) !Findings {
     var f = Findings.init(a);
 
     try noContinueOnError(a, &f, workflow);
@@ -717,6 +785,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     if (hasTargetLine(workflow, "//ci:mojo")) try add(a, &f, "//ci:mojo is built, and it needs a mirror a public runner does not have", .{});
     if (std.mem.indexOf(u8, workflow, "# //ci:mojo is not built") == null) try add(a, &f, "the comment that says why //ci:mojo is not built is missing", .{});
 
+    // The shards, and the one check that waits for every job.
+    try shardJobs(a, &f, workflow, shards_bzl);
+
     // The buck2 install is the release pinned in tools/buck2.
     try buck2Install(a, &f, workflow, dotslash);
     // A pull request runs on linux x86_64 alone; the aarch64 host job is the beta stage's (beta.yml, ci/stages_check.zig).
@@ -737,10 +808,10 @@ fn work(a: std.mem.Allocator, sub: []const u8) ![]u8 {
     return std.fs.cwd().readFileAlloc(a, p, 1 << 20);
 }
 
-const Real = struct { wf: []const u8, ds: []const u8, cb: []const u8 };
+const Real = struct { wf: []const u8, ds: []const u8, cb: []const u8, sb: []const u8 };
 
 fn real(a: std.mem.Allocator) !Real {
-    return .{ .wf = try work(a, ".github/workflows/ci.yml"), .ds = try work(a, "tools/buck2"), .cb = try work(a, "ci/BUCK") };
+    return .{ .wf = try work(a, ".github/workflows/ci.yml"), .ds = try work(a, "tools/buck2"), .cb = try work(a, "ci/BUCK"), .sb = try work(a, "ci/shards.bzl") };
 }
 
 /// `wf` with the first `from` replaced by `to`; fails the test if `from` is absent (a variant that changes nothing proves nothing).
@@ -756,7 +827,7 @@ fn mutateLast(a: std.mem.Allocator, wf: []const u8, from: []const u8, to: []cons
 }
 
 fn expectFinding(a: std.mem.Allocator, r: Real, wf: []const u8, needle: []const u8) !void {
-    try expectIn(try check(a, wf, r.ds, r.cb), needle);
+    try expectIn(try check(a, wf, r.ds, r.cb, r.sb), needle);
 }
 
 /// A finding of `f` has `needle`; the defect survived otherwise.
@@ -791,8 +862,23 @@ const fixture_wf =
     \\  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     \\
     \\jobs:
-    \\  build:
+    \\  completeness:
     \\    runs-on: ubuntu-latest
+    \\    steps:
+    \\      - name: Every target of the tree is covered
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
+    \\  shard:
+    \\    runs-on: ubuntu-latest
+    \\    strategy:
+    \\      matrix:
+    \\        shard: [one, two, rest]
+    \\    env:
+    \\      SHARD: ${{ matrix.shard }}
     \\    steps:
     \\      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     \\        with:
@@ -807,18 +893,11 @@ const fixture_wf =
     \\        with:
     \\          path: buck-out
     \\          key: buck-out-${{ runner.os }}-${{ hashFiles('tools/buck2', '**/package-lock.json', '**/Cargo.lock') }}
-    \\      - name: Every target of the tree is covered
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
-    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
     \\      # //ci:mojo is not built: its packages need a mirror.
     \\      - name: The files of the change
     \\        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
     \\      - name: The targets this run builds and tests
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" > "$RUNNER_TEMP/targets.txt"
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @"$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" --shard "$SHARD" > "$RUNNER_TEMP/targets.txt"
     \\      - name: Build and test
     \\        run: |
     \\          ./buck2 build --console simple -c buildrules_re.mode=local \
@@ -830,6 +909,29 @@ const fixture_wf =
     \\      - name: Stop buck2
     \\        if: always()
     \\        run: ./buck2 kill
+    \\  build:
+    \\    needs: [completeness, shard]
+    \\    if: always()
+    \\    runs-on: ubuntu-latest
+    \\    steps:
+    \\      - name: The completeness check passed
+    \\        env:
+    \\          RESULT: ${{ needs.completeness.result }}
+    \\        run: test "$RESULT" = success
+    \\      - name: Every shard passed
+    \\        env:
+    \\          RESULT: ${{ needs.shard.result }}
+    \\        run: test "$RESULT" = success
+    \\
+;
+
+/// The rows of a ci/shards.bzl, as the real file writes them.
+const fixture_sb =
+    \\SHARDS = [
+    \\    ("one", ["one"]),
+    \\    ("two", ["two", "tools/two"]),
+    \\    ("rest", []),
+    \\]
     \\
 ;
 
@@ -879,13 +981,13 @@ const fixture_cb = "group(name = \"all\", deps = [])\n";
 /// The synthetic fixture; the real files are `real`.
 fn fx(a: std.mem.Allocator) !Real {
     _ = a;
-    return .{ .wf = fixture_wf, .ds = fixture_ds, .cb = fixture_cb };
+    return .{ .wf = fixture_wf, .ds = fixture_ds, .cb = fixture_cb, .sb = fixture_sb };
 }
 
 /// The aarch64 host job alone, with the same pins.
 fn fxArm(a: std.mem.Allocator) !Real {
     _ = a;
-    return .{ .wf = fixture_arm_wf, .ds = fixture_ds, .cb = fixture_cb };
+    return .{ .wf = fixture_arm_wf, .ds = fixture_ds, .cb = fixture_cb, .sb = fixture_sb };
 }
 
 /// `expectFinding` for `armLeg`.
@@ -898,7 +1000,7 @@ test "the synthetic fixture has no finding, so every variant below is red for it
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    const f = try check(a, r.wf, r.ds, r.cb);
+    const f = try check(a, r.wf, r.ds, r.cb, r.sb);
     for (f.items) |m| std.debug.print("finding: {s}\n", .{m});
     try t.expectEqual(@as(usize, 0), f.items.len);
 }
@@ -921,7 +1023,7 @@ test "a pull request runs on linux x86_64 runners alone" {
     const r = try fx(a);
     // the runners a pull request may use
     for ([_][]const u8{ "ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04" }) |ok| {
-        const f = try check(a, try mutate(a, r.wf, "runs-on: ubuntu-latest", try std.fmt.allocPrint(a, "runs-on: {s}", .{ok})), r.ds, r.cb);
+        const f = try check(a, try mutate(a, r.wf, "runs-on: ubuntu-latest", try std.fmt.allocPrint(a, "runs-on: {s}", .{ok})), r.ds, r.cb, r.sb);
         for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "a pull request runs on linux x86_64") == null);
     }
     // every other platform, a self-hosted label, a list of labels, a group and an expression are refused in a job a pull request runs
@@ -930,7 +1032,7 @@ test "a pull request runs on linux x86_64 runners alone" {
     }
     // a comment after the value is not part of it, and a job added beside the ubuntu one is judged on its own
     {
-        const f = try check(a, try mutate(a, r.wf, "runs-on: ubuntu-latest", "runs-on: ubuntu-latest # the runner"), r.ds, r.cb);
+        const f = try check(a, try mutate(a, r.wf, "runs-on: ubuntu-latest", "runs-on: ubuntu-latest # the runner"), r.ds, r.cb, r.sb);
         for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "a pull request runs on linux x86_64") == null);
     }
     try expectFinding(a, r, try mutate(a, r.wf, "  build:\n", "  mac:\n    runs-on: macos-15\n    steps:\n      - run: true\n  build:\n"), "`macos-15`");
@@ -944,7 +1046,7 @@ test "the real workflow has no findings" {
     defer ar.deinit();
     const a = ar.allocator();
     const r = try real(a);
-    const f = try check(a, r.wf, r.ds, r.cb);
+    const f = try check(a, r.wf, r.ds, r.cb, r.sb);
     for (f.items) |m| std.debug.print("finding: {s}\n", .{m});
     try t.expectEqual(@as(usize, 0), f.items.len);
 }
@@ -1030,7 +1132,7 @@ test "a trigger spelled in flow or scalar style is refused, whichever trigger it
     try expectFinding(a, r, try mutate(a, r.wf, on_block, "on :\n  pull_request:\n  workflow_call:\n  push:\n"), "blanks before its colon");
     // block style with settings below a trigger, and a comment after a key, stay accepted
     const ok = try mutate(a, r.wf, "  workflow_call:\n", "  workflow_call: # the release's gate\n    inputs:\n      x:\n        type: string\n");
-    const f = try check(a, ok, r.ds, r.cb);
+    const f = try check(a, ok, r.ds, r.cb, r.sb);
     for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "`on:`") == null and std.mem.indexOf(u8, m, "same line") == null);
     try t.expect(triggerStyleProblem(r.wf) == null);
 }
@@ -1051,7 +1153,7 @@ test "a pull-request check that runs more than build and unit tests is found" {
     try expectFinding(a, r, try mutate(a, r.wf, "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n"), "name `id-token`");
     // a comment that names a later tier is not a job that runs it
     const noted = try mutate(a, r.wf, "    steps:\n", "    # the beta (tool/stage) runs in release.yml\n    steps:\n");
-    const f = try check(a, noted, r.ds, r.cb);
+    const f = try check(a, noted, r.ds, r.cb, r.sb);
     for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "pull-request checks name") == null);
 }
 
@@ -1088,14 +1190,14 @@ test "a run that does not read its change, select its targets from it, or build 
     try expectFinding(a, r, try mutateLast(a, r.wf, "@\"$RUNNER_TEMP/targets.txt\"\n", "@\"$RUNNER_TEMP/changed.txt\"\n"), build);
     try expectFinding(a, r, try mutate(a, r.wf, "            @\"$RUNNER_TEMP/targets.txt\"\n", "            --skip-incompatible-targets @\"$RUNNER_TEMP/targets.txt\"\n"), build);
     // the build before the selection, and the selection before the files of the change: each reads a file not written yet
-    const select_step = "      - name: The targets this run builds and tests\n        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" > \"$RUNNER_TEMP/targets.txt\"\n";
+    const select_step = "      - name: The targets this run builds and tests\n        run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @\"$RUNNER_TEMP/changed.txt\" --event \"$GITHUB_EVENT_NAME\" --shard \"$SHARD\" > \"$RUNNER_TEMP/targets.txt\"\n";
     const change_step = "      - name: The files of the change\n        run: git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed.txt\"\n";
     const late_select = try mutate(a, try mutate(a, r.wf, select_step, ""), "      - name: The pinned package, with no candidate\n", select_step ++ "      - name: The pinned package, with no candidate\n");
     try expectFinding(a, r, late_select, "does not build the targets it selected after it does select the targets it builds");
     const late_change = try mutate(a, try mutate(a, r.wf, change_step, ""), select_step, select_step ++ change_step);
     try expectFinding(a, r, late_change, "does not select the targets it builds after it does write the files of its change");
     // each finding is its own: the fixture's other parts stay green
-    const f = try check(a, try mutate(a, r.wf, "git -c core.quotePath=false diff --no-renames", "git -c core.quotePath=false diff"), r.ds, r.cb);
+    const f = try check(a, try mutate(a, r.wf, "git -c core.quotePath=false diff --no-renames", "git -c core.quotePath=false diff"), r.ds, r.cb, r.sb);
     try t.expectEqual(@as(usize, 1), f.items.len);
 }
 
@@ -1140,7 +1242,7 @@ test "every buck2 command that loads the graph must run in local mode" {
         try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, extra }), need);
         // and with the flag it is green
         const ok = try std.fmt.allocPrint(a, "      - run: ./buck2 {s} -c buildrules_re.mode=local\n", .{c});
-        const f = try check(a, try std.mem.concat(a, u8, &.{ r.wf, ok }), r.ds, r.cb);
+        const f = try check(a, try std.mem.concat(a, u8, &.{ r.wf, ok }), r.ds, r.cb, r.sb);
         try t.expectEqual(@as(usize, 0), f.items.len);
     }
     // a global flag before the subcommand does not exempt it, nor does a second invocation on the same line
@@ -1168,7 +1270,7 @@ test "a buildrules graph check runs its buck2 in local mode, passed as --buck2-c
         }
     };
     // with the flag it is green: the key is counted as on a command that loads the graph, not outside one
-    const ok = try check(a, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=local"), r.ds, r.cb);
+    const ok = try check(a, try with.wf(a, r.wf, " --buck2-config buildrules_re.mode=local"), r.ds, r.cb, r.sb);
     for (ok.items) |m| std.debug.print("finding: {s}\n", .{m});
     try t.expectEqual(@as(usize, 0), ok.items.len);
     // the shape of the release's beta job before the flag: no mode at all (its buck2 failed to load platforms/exec)
@@ -1184,7 +1286,7 @@ test "a buildrules graph check runs its buck2 in local mode, passed as --buck2-c
     // nor does a graph check's flag cover a `./buck2` command beside it
     try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: tool/buildrules graph check --buck2 b2 --buck2-config buildrules_re.mode=local --out o && ./buck2 uquery //...\n" }), "does not pass `-c buildrules_re.mode=local`");
     // the buck2 a graph check is given as `./buck2` is its own, not a command that needs `-c`; its mode is counted once
-    const lit = try check(a, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --buck2-config buildrules_re.mode=local --out o\n" }), r.ds, r.cb);
+    const lit = try check(a, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --buck2-config buildrules_re.mode=local --out o\n" }), r.ds, r.cb, r.sb);
     for (lit.items) |m| std.debug.print("finding: {s}\n", .{m});
     try t.expectEqual(@as(usize, 0), lit.items.len);
     try expectFinding(a, r, try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buildrules graph check --buck2 ./buck2 --cell buildrules --out o\n" }), need);
@@ -1200,6 +1302,48 @@ test "the completeness check must run" {
     try expectFinding(a, r, try mutate(a, r.wf, "run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check", "run: echo ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:chec"), "completeness");
 }
 
+test "every shard of ci/shards.bzl is a job that selects its own labels, and the one check waits for every job" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "one", "two", "rest" }), try shardNames(a, r.sb));
+    const matrix = "        shard: [one, two, rest]\n";
+    const not_rows = "the matrix of the `shard` job is not the shards of ci/shards.bzl in their order";
+    // a shard left out of the matrix (its targets would go unbuilt), one the rows do not have, the rows in another order, and no matrix at all
+    try expectFinding(a, r, try mutate(a, r.wf, matrix, "        shard: [one, rest]\n"), not_rows);
+    try expectFinding(a, r, try mutate(a, r.wf, matrix, "        shard: [one, two, three, rest]\n"), not_rows);
+    try expectFinding(a, r, try mutate(a, r.wf, matrix, "        shard: [two, one, rest]\n"), not_rows);
+    try expectFinding(a, r, try mutate(a, r.wf, "    strategy:\n      matrix:\n" ++ matrix, ""), not_rows);
+    // a row added to ci/shards.bzl that the matrix does not run; rows the parser cannot find are a finding, not an empty list that passes
+    try expectFinding(a, .{ .wf = r.wf, .ds = r.ds, .cb = r.cb, .sb = try mutate(a, r.sb, "    (\"rest\", []),\n", "    (\"three\", [\"three\"]),\n    (\"rest\", []),\n") }, r.wf, not_rows);
+    try expectFinding(a, .{ .wf = r.wf, .ds = r.ds, .cb = r.cb, .sb = try mutate(a, r.sb, "SHARDS = [", "ROWS = [") }, r.wf, "declares no shard");
+    // the rows after other text are read as well as at the top of the file
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "one", "two", "rest" }), try shardNames(a, try std.mem.concat(a, u8, &.{ "\"\"\"doc\"\"\"\n\n", r.sb })));
+    // the shard not passed to the selection: every job would select the same labels, or none
+    try expectFinding(a, r, try mutate(a, r.wf, "    env:\n      SHARD: ${{ matrix.shard }}\n", ""), "does not pass its shard to the selection");
+    try expectFinding(a, r, try mutate(a, r.wf, " --shard \"$SHARD\"", ""), "the workflow does not select the targets it builds");
+    // the selection or the build in another job than the one with the matrix: it would run once, for no shard
+    try expectFinding(a, r, try mutate(a, r.wf, "  shard:\n", "  shards:\n"), "the `shard` job is missing");
+    const build_step = "      - name: Build and test\n        run: |\n          ./buck2 build --console simple -c buildrules_re.mode=local \\\n            @\"$RUNNER_TEMP/targets.txt\"\n";
+    const moved_build = try mutate(a, try mutate(a, r.wf, build_step, ""), "      - name: The completeness check passed\n", build_step ++ "      - name: The completeness check passed\n");
+    try expectFinding(a, r, moved_build, "the `shard` job does not build the targets it selected: another job does");
+    // the completeness check moved into the shard job, which runs it once per shard and gives the check no job of its own
+    const comp_step = "      - name: Every target of the tree is covered\n        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check\n";
+    try expectFinding(a, r, try mutate(a, try mutate(a, r.wf, comp_step, ""), "      - name: Stop buck2\n", comp_step ++ "      - name: Stop buck2\n"), "the `completeness` job does not run");
+    try expectFinding(a, r, try mutate(a, r.wf, "  completeness:\n", "  covered:\n"), "the `completeness` job is missing");
+    // the check that waits: without one of the jobs, skipped when one failed (a skipped check passes), or green whatever a job ended with
+    try expectFinding(a, r, try mutate(a, r.wf, "    needs: [completeness, shard]\n", "    needs: [shard]\n"), "does not wait for the completeness check and every shard");
+    try expectFinding(a, r, try mutate(a, r.wf, "    needs: [completeness, shard]\n    if: always()\n", "    needs: [completeness, shard]\n"), "`if: always()`");
+    try expectFinding(a, r, try mutate(a, r.wf, "    needs: [completeness, shard]\n    if: always()\n", "    needs: [completeness, shard]\n    if: success()\n"), "`if: always()`");
+    try expectFinding(a, r, try mutateLast(a, r.wf, "        run: test \"$RESULT\" = success\n", "        run: true\n"), "is not red unless the `shard` job is green");
+    try expectFinding(a, r, try mutate(a, r.wf, "RESULT: ${{ needs.completeness.result }}", "RESULT: ${{ needs.shard.result }}"), "is not red unless the `completeness` job is green");
+    try expectFinding(a, r, try mutate(a, r.wf, "  build:\n", "  gate:\n"), "the `build` job is missing");
+    // each finding is its own: a shard left out is the one finding
+    const f = try check(a, try mutate(a, r.wf, matrix, "        shard: [one, rest]\n"), r.ds, r.cb, r.sb);
+    try t.expectEqual(@as(usize, 1), f.items.len);
+}
+
 test "the selection must run on each change it knows the answer to, through the arguments the build's selection gets" {
     var ar = std.heap.ArenaAllocator.init(t.allocator);
     defer ar.deinit();
@@ -1209,7 +1353,7 @@ test "the selection must run on each change it knows the answer to, through the 
     // each run dropped, one at a time: exactly that one is found
     for (selection_runs) |want| {
         const wf = try mutate(a, r.wf, try std.mem.concat(a, u8, &.{ "      - run: ", want, "\n" }), "");
-        const got = try check(a, wf, r.ds, r.cb);
+        const got = try check(a, wf, r.ds, r.cb, r.sb);
         try t.expectEqual(@as(usize, 1), got.items.len);
         try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}, `{s}`", .{ missing, want }), got.items[0]);
     }
@@ -1262,8 +1406,8 @@ test "a buck2 install that drifted from tools/buck2 is found" {
     try expectFinding(a, r, try mutate(a, r.wf, "2026-09-15/buck2-x86_64", "2026-09-16/buck2-x86_64"), "url pinned");
     try expectFinding(a, r, try mutate(a, r.wf, "1268fce33fb6", "0268fce33fb6"), "sha256 pinned");
     // the pin moves and the workflow does not
-    try expectFinding(a, .{ .wf = r.wf, .ds = try mutate(a, r.ds, "1268fce33fb6", "9999fce33fb6"), .cb = r.cb }, r.wf, "sha256 pinned");
-    try expectFinding(a, .{ .wf = r.wf, .ds = "{}", .cb = r.cb }, r.wf, "blind");
+    try expectFinding(a, .{ .wf = r.wf, .ds = try mutate(a, r.ds, "1268fce33fb6", "9999fce33fb6"), .cb = r.cb, .sb = r.sb }, r.wf, "sha256 pinned");
+    try expectFinding(a, .{ .wf = r.wf, .ds = "{}", .cb = r.cb, .sb = r.sb }, r.wf, "blind");
 }
 
 test "an aarch64 buck2 install that drifted from tools/buck2 is found" {
@@ -1274,10 +1418,10 @@ test "an aarch64 buck2 install that drifted from tools/buck2 is found" {
     try expectArm(a, r, try mutate(a, r.wf, "2026-09-15/buck2-aarch64", "2026-09-16/buck2-aarch64"), "linux-aarch64 url");
     try expectArm(a, r, try mutate(a, r.wf, "e35027a8e3f7", "f35027a8e3f7"), "linux-aarch64 sha256");
     // the pin moves and the workflow does not
-    try expectArm(a, .{ .wf = r.wf, .ds = try mutate(a, r.ds, "e35027a8e3f7", "9999fce33fb6"), .cb = r.cb }, r.wf, "linux-aarch64 sha256");
+    try expectArm(a, .{ .wf = r.wf, .ds = try mutate(a, r.ds, "e35027a8e3f7", "9999fce33fb6"), .cb = r.cb, .sb = r.sb }, r.wf, "linux-aarch64 sha256");
     // the job runs on the wrong machine, or the pin is dropped
     try expectArm(a, r, try mutate(a, r.wf, "runs-on: ubuntu-24.04-arm", "runs-on: ubuntu-24.04"), "ubuntu-24.04-arm");
-    try expectArm(a, .{ .wf = r.wf, .ds = try mutate(a, r.ds, "\"linux-aarch64\"", "\"linux-arm\""), .cb = r.cb }, r.wf, "no linux-aarch64");
+    try expectArm(a, .{ .wf = r.wf, .ds = try mutate(a, r.ds, "\"linux-aarch64\"", "\"linux-arm\""), .cb = r.cb, .sb = r.sb }, r.wf, "no linux-aarch64");
     // the x86 digest is not read from the aarch64 block, nor the reverse
     const ds = dotslashPlatform(r.ds, "linux-aarch64").?;
     try t.expect(std.mem.startsWith(u8, ds.digest, "e35027a8e3f7"));
@@ -1324,7 +1468,7 @@ test "a //ci: target missing from ci/BUCK is found" {
     defer ar.deinit();
     const a = ar.allocator();
     const r = try fx(a);
-    try expectFinding(a, .{ .wf = r.wf, .ds = r.ds, .cb = "name = \"matrix\"\n" }, r.wf, "//ci:all is not declared");
+    try expectFinding(a, .{ .wf = r.wf, .ds = r.ds, .cb = "name = \"matrix\"\n", .sb = r.sb }, r.wf, "//ci:all is not declared");
 }
 
 test "buck2 run any way but the literal ./buck2 is found" {
@@ -1371,7 +1515,7 @@ test "buck2 run any way but the literal ./buck2 is found" {
     };
     for (fine) |c| {
         const wf = try std.mem.concat(a, u8, &.{ r.wf, "      - run: ", c, "\n" });
-        const f = try check(a, wf, r.ds, r.cb);
+        const f = try check(a, wf, r.ds, r.cb, r.sb);
         for (f.items) |m| std.debug.print("unexpected: {s}\n", .{m});
         try t.expectEqual(@as(usize, 0), f.items.len);
     }
@@ -1390,7 +1534,7 @@ test "kill and --version are exempt only alone, not when more words follow" {
     // alone, with a redirection, or chained to a command that has the flag, they are exempt
     for ([_][]const u8{ "kill", "kill 2>/dev/null", "--version", "kill && ./buck2 build -c buildrules_re.mode=local //x:y" }) |c| {
         const wf = try std.mem.concat(a, u8, &.{ r.wf, "      - run: ./buck2 ", c, "\n" });
-        const f = try check(a, wf, r.ds, r.cb);
+        const f = try check(a, wf, r.ds, r.cb, r.sb);
         for (f.items) |m| std.debug.print("unexpected: {s}\n", .{m});
         try t.expectEqual(@as(usize, 0), f.items.len);
     }
@@ -1424,7 +1568,7 @@ test "ci.yml: a package installed from the archive without an exact version is f
     try expectFinding(a, r, try mutate(a, r.wf, stop, "      - run: sudo apt-get -o Dpkg::Options=x install lintian\n" ++ stop), "`lintian` is installed");
     // an option value is not a package
     {
-        const f = try check(a, try mutate(a, r.wf, stop, "      - run: sudo apt-get -o Dpkg::Options=x install -t jammy lintian=2.1\n" ++ stop), r.ds, r.cb);
+        const f = try check(a, try mutate(a, r.wf, stop, "      - run: sudo apt-get -o Dpkg::Options=x install -t jammy lintian=2.1\n" ++ stop), r.ds, r.cb, r.sb);
         for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "installed from the archive") == null);
     }
     // an exact version, an update, and a comment that names the command are not installs of an unpinned package
@@ -1433,7 +1577,7 @@ test "ci.yml: a package installed from the archive without an exact version is f
         "      - run: sudo apt-get update -qq\n",
         "      # sudo apt-get install lintian\n",
     }) |ok| {
-        const f = try check(a, try mutate(a, r.wf, stop, try std.mem.concat(a, u8, &.{ ok, stop })), r.ds, r.cb);
+        const f = try check(a, try mutate(a, r.wf, stop, try std.mem.concat(a, u8, &.{ ok, stop })), r.ds, r.cb, r.sb);
         for (f.items) |m| try t.expect(std.mem.indexOf(u8, m, "installed from the archive") == null);
     }
 }
