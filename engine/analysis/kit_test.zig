@@ -214,7 +214,8 @@ pub const Fixture = struct {
 /// `hidden` (lists of paths); `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; `check_written(x)`, the
 /// repr of `x` once each writer shorter than it has refused it; and what the module of actions does with this module:
 /// `test_associate(artifact, [artifact, ...])`, the artifact carrying those (artifact.zig, `withAssociated`); `test_json_args(artifact,
-/// content)`, a `WriteJsonCliArgs` (cmd_args.zig, `jsonArgs`); `test_argv(x, root = None)`, the argument list of `x` with each path
+/// content)`, a `WriteJsonCliArgs` (cmd_args.zig, `jsonArgs`); `test_freeze(x)`, `x` frozen as an analysis freezes what it returns, and
+/// then returned; `test_argv(x, root = None)`, the argument list of `x` with each path
 /// below `root` when given (render.zig, `argv`); and `test_walk_json(content, lenient = False)`, the artifacts the JSON content reads
 /// (cmd_args.zig, `walkJson`).
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
@@ -228,6 +229,7 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_associate", .value = .{ .builtin = &b_associate } },
         .{ .name = "test_json_args", .value = .{ .builtin = &b_json_args } },
         .{ .name = "test_argv", .value = .{ .builtin = &b_argv } },
+        .{ .name = "test_freeze", .value = .{ .builtin = &b_freeze } },
         .{ .name = "test_walk_json", .value = .{ .builtin = &b_walk_json } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
@@ -329,6 +331,7 @@ pub const Acting = struct {
 const b_associate: eval.value.Builtin = .{ .name = "test_associate", .call = associate };
 const b_json_args: eval.value.Builtin = .{ .name = "test_json_args", .call = jsonArgs };
 const b_argv: eval.value.Builtin = .{ .name = "test_argv", .call = argvOf };
+const b_freeze: eval.value.Builtin = .{ .name = "test_freeze", .call = freezeOf };
 const b_walk_json: eval.value.Builtin = .{ .name = "test_walk_json", .call = walkJson };
 
 fn associate(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
@@ -342,6 +345,12 @@ fn associate(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args)
 fn jsonArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "test_json_args", 2, 2);
     return analysis.cmd_args.jsonArgs(ev.arena, args.positional[0], args.positional[1]);
+}
+
+fn freezeOf(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_freeze", 1, 1);
+    eval.value.freeze(args.positional[0]);
+    return args.positional[0];
 }
 
 fn argvOf(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {

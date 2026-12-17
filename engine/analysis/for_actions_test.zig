@@ -44,6 +44,22 @@ test "for actions: a WriteJsonCliArgs is storable when its content is" {
     try kit.expectOutcomeOf(&fs, "//pkg:plain", "storable false: Providers([" ++ pt.default_info ++ ", OutInfo(out=<WriteJsonCliArgs>)])", true);
 }
 
+test "for actions: freezing a WriteJsonCliArgs freezes its content, which then refuses a change (defect: content left mutable after the analysis froze it)" {
+    // Only the wrapper is frozen; the dict and the list in it are frozen through it.
+    const content =
+        \\    l = [1]
+        \\    d = {"k": l}
+        \\    test_freeze(test_json_args(test_artifact("a.c"), d))
+        \\
+    ;
+    try at.expectFails(content ++ "    l.append(2)\n", "//pkg:plain", "cannot append to frozen list", &.{});
+    try at.expectFails(content ++ "    d.clear()\n", "//pkg:plain", "cannot clear frozen hash table", &.{});
+    // Not frozen before: the same changes go through.
+    try at.expectOut("    l = [1]\n    d = {\"k\": l}\n    test_json_args(test_artifact(\"a.c\"), d)\n    l.append(2)\n    d[\"m\"] = 3\n", "d", "//pkg:plain",
+        \\{"k": [1, 2], "m": 3}
+    , &.{});
+}
+
 test "for actions: the walk of JSON content visits every shape it writes, and refuses one it does not write (defect: an artifact in a field read without being bound)" {
     const globals = "E = enum(\"x\")\nR = record(f = list)\nP = provider(fields = [\"p\"])\n";
     const walk = bind_o ++
