@@ -212,7 +212,9 @@ pub const Fixture = struct {
 /// `get_args(x)`, the argument list of `x` rendered through `resolver`; `render_args(x, env = {})`, all of what render.zig gives, as a
 /// struct of `argv`, `env` (a list of `(name, value)`), `inputs`, `requires` (what the command needs of each input), `outputs` and
 /// `hidden` (lists of paths); `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; `check_written(x)`, the
-/// repr of `x` once each writer shorter than it has refused it; and what the module of actions does with this module:
+/// repr of `x` once each writer shorter than it has refused it; `test_projection(values, index = 0, like = None)`, a transitive set's
+/// arguments projection standing for `values` (cmd_args.zig, `Projection`), of the set of the projection `like` when one is given, else
+/// of a set of its own; `test_json_projection(values)`, a transitive set's json projection standing for `values`; and what the module of actions does with this module:
 /// `test_associate(artifact, [artifact, ...])`, the artifact carrying those (artifact.zig, `withAssociated`); `test_json_args(artifact,
 /// content)`, a `WriteJsonCliArgs` (cmd_args.zig, `jsonArgs`); `test_freeze(x)`, `x` frozen as an analysis freezes what it returns, and
 /// then returned; `test_argv(x, root = None)`, the argument list of `x` with each path
@@ -231,6 +233,8 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_argv", .value = .{ .builtin = &b_argv } },
         .{ .name = "test_freeze", .value = .{ .builtin = &b_freeze } },
         .{ .name = "test_walk_json", .value = .{ .builtin = &b_walk_json } },
+        .{ .name = "test_json_projection", .value = .{ .builtin = &b_test_json_projection } },
+        .{ .name = "test_projection", .value = .{ .builtin = &b_test_projection } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -341,6 +345,52 @@ pub const Acting = struct {
         return .none;
     }
 };
+
+/// What `test_projection` makes: the projection whose host value points at `p`, standing for `held`.
+const TestProjection = struct {
+    p: analysis.cmd_args.Projection,
+    held: []const eval.value.Value,
+
+    const kind: eval.value.HostKind = .{ .name = "TransitiveSetArgsProjection", .repr = write };
+    const json_kind: eval.value.HostKind = .{ .name = "TransitiveSetJsonProjection", .repr = write };
+
+    fn values(p: *const analysis.cmd_args.Projection, _: *eval.interp.Eval) eval.interp.Error![]const eval.value.Value {
+        const x: *const TestProjection = @fieldParentPtr("p", p);
+        return x.held;
+    }
+
+    /// `test_projection(<the list it stands for>)`.
+    fn write(ptr: *const anyopaque, w: *std.Io.Writer, depth: usize) std.Io.Writer.Error!void {
+        const p: *const analysis.cmd_args.Projection = @ptrCast(@alignCast(ptr));
+        const x: *const TestProjection = @fieldParentPtr("p", p);
+        try w.writeAll("test_projection([");
+        for (x.held, 0..) |v, i| {
+            if (i != 0) try w.writeAll(", ");
+            try eval.value.writeRepr(w, v, depth + 1);
+        }
+        try w.writeAll("])");
+    }
+};
+
+const b_test_projection: eval.value.Builtin = .{ .name = "test_projection", .call = testProjection };
+const b_test_json_projection: eval.value.Builtin = .{ .name = "test_json_projection", .call = testJsonProjection };
+
+fn testJsonProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_json_projection", 1, 1);
+    const x = try ev.arena.create(TestProjection);
+    x.* = .{ .p = .{ .set = x, .index = 0, .values = TestProjection.values }, .held = args.positional[0].list.items.items };
+    return .{ .host = .{ .kind = &TestProjection.json_kind, .ptr = &x.p } };
+}
+
+fn testProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [3]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_projection", args, &.{ .{ .name = "values", .required = true, .positional_only = true }, .{ .name = "index", .named_only = true }, .{ .name = "like", .named_only = true } }, &given);
+    const x = try ev.arena.create(TestProjection);
+    const set: *const anyopaque = if (given[2]) |l| analysis.cmd_args.Projection.fromValue(l).?.set else x;
+    const index: usize = if (given[1]) |i| @intCast(eval.int.toI64(i.int).?) else 0;
+    x.* = .{ .p = .{ .set = set, .index = index, .values = TestProjection.values }, .held = given[0].?.list.items.items };
+    return .{ .host = .{ .kind = &TestProjection.kind, .ptr = &x.p } };
+}
 
 const b_associate: eval.value.Builtin = .{ .name = "test_associate", .call = associate };
 const b_json_args: eval.value.Builtin = .{ .name = "test_json_args", .call = jsonArgs };
@@ -457,12 +507,13 @@ fn renderArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args
 
 fn makeInputs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "make_inputs", 1, 1);
-    var c: analysis.cmd_args.Collected = .{};
+    var groups: std.ArrayList(eval.value.Value) = .empty;
+    var c: analysis.cmd_args.Collected = .{ .groups = &groups };
     for (args.positional[0].list.items.items) |v| {
         if (!analysis.typing.isArg(v)) return analysis.builtin.expected(ev, analysis.typing.arg_text, v);
         try analysis.cmd_args.walk(ev, v, &c);
     }
-    return analysis.cmd_args.inputsValue(ev, c.inputs.items);
+    return analysis.cmd_args.inputsValue(ev, c.inputs.items, groups.items);
 }
 
 /// Expects `v` written to a writer of every length short of its text to fail with `error.WriteFailed`, and to a writer of its

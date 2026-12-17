@@ -61,7 +61,7 @@ const Case = struct {
     values: []const u8,
     want: []const bool,
     actions: ?eval.value.Value = null,
-    kinds: []const *const eval.value.HostKind = &.{},
+    kinds: []const analysis.storable.Kind = &.{},
 };
 
 fn expectFlags(comptime case: Case) !void {
@@ -107,13 +107,23 @@ const Handle = struct {
     }
     const one: u8 = 0;
     const value: eval.value.Value = .{ .host = .{ .kind = &kind, .ptr = &one } };
+    /// What a caller names: every handle is storable, or none is (the kind's own test).
+    const named: analysis.storable.Kind = .{ .kind = &kind };
+    const refused: analysis.storable.Kind = .{ .kind = &kind, .storable = never };
+    fn never(_: eval.value.Value) bool {
+        return false;
+    }
 };
 
 test "storable: ctx.actions is the handle the caller gives, storable when the caller names its kind" {
     try expectFlags(.{ .values = "[ctx.actions, repr(ctx.actions)]", .want = &.{ false, true }, .actions = Handle.value });
-    try expectFlags(.{ .values = "[ctx.actions]", .want = &.{true}, .actions = Handle.value, .kinds = &.{&Handle.kind} });
+    try expectFlags(.{ .values = "[ctx.actions]", .want = &.{true}, .actions = Handle.value, .kinds = &.{Handle.named} });
     // A host value of a kind other than the named ones stays not storable.
-    try expectFlags(.{ .values = "[ctx.actions, ctx]", .want = &.{ true, false }, .actions = Handle.value, .kinds = &.{&Handle.kind} });
+    try expectFlags(.{ .values = "[ctx.actions, ctx]", .want = &.{ true, false }, .actions = Handle.value, .kinds = &.{Handle.named} });
+}
+
+test "storable: a named kind's own test decides each of its values" {
+    try expectFlags(.{ .values = "[ctx.actions, [ctx.actions], 1]", .want = &.{ false, false, true }, .actions = Handle.value, .kinds = &.{Handle.refused} });
 }
 
 test "storable: a value that is no host, or a host of another kind, is none of the analysis's values" {

@@ -64,6 +64,7 @@ zig_exe(
         "target_graph",
         "targets_command",
         "transition",
+        "transitive_sets",
     ]
 ]
 

@@ -67,7 +67,7 @@ pub const Inputs = struct {
     /// them for `node`.
     outputs: ?*outputs.Outputs = null,
     /// The kinds of host values that are storable besides those of this module (storable.zig).
-    storable_kinds: []const *const eval.value.HostKind = &.{},
+    storable_kinds: []const storable.Kind = &.{},
     /// Called in the session once the implementation returned and every output it declared is bound, before the collection is marked
     /// (Buck2's `ActionsRegistry::finalize`): where the module of actions makes its records. A failure fails the analysis.
     finish: ?Finish = null,
