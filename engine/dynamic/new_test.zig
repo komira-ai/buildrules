@@ -172,7 +172,6 @@ test "dynattrs: a constructor given what it does not take is refused" {
 }
 
 test "dynamic_output_new: an argument its attribute's type refuses is refused, naming the attribute (defect: a value of another type given to the implementation)" {
-    const call = "    ctx.actions.dynamic_output_new(C(xs = XS, t = T, d = D, o = O, n = None, out = res.as_output()))\n";
     const Case = struct { xs: []const u8 = "[1]", t: []const u8 = "(\"s\", src)", d: []const u8 = "{}", o: []const u8 = "None", message: []const u8 };
     const cases = [_]Case{
         .{ .xs = "\"a\"", .message = "Error coercing attribute `xs`\n\nCaused by:\n    Expected value of type `list`, got value of type `string`" },
@@ -188,15 +187,10 @@ test "dynamic_output_new: an argument its attribute's type refuses is refused, n
         .{ .o = "src.as_output()", .message = "Attempted to bind an artifact which was already bound\n  Artifact: `(root//:t ({L}))/in.txt`, action: (target: `root//:t ({L})`, id: `0`)" },
     };
     inline for (cases) |c| {
-        const body = comptime kinds_body ++ replace(replace(replace(replace(call, "XS", c.xs), "T", c.t), "D", c.d), "O", c.o);
+        const body = comptime kinds_body ++ "    ctx.actions.dynamic_output_new(C(xs = " ++ c.xs ++ ", t = " ++ c.t ++ ", d = " ++ c.d ++ ", o = " ++ c.o ++
+            ", n = None, out = res.as_output()))\n";
         try kit.expectBodyRefused(kinds, body, c.message);
     }
-}
-
-/// `s` with its first `from` made `to`, at compile time.
-fn replace(comptime s: []const u8, comptime from: []const u8, comptime to: []const u8) []const u8 {
-    const i = std.mem.indexOf(u8, s, from).?;
-    return s[0..i] ++ to ++ s[i + from.len ..];
 }
 
 test "dynamic_output_new: a DynamicValue attribute given another value, and a call missing or adding an argument, are refused" {
