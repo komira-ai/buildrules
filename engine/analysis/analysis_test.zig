@@ -15,6 +15,7 @@ test {
     _ = @import("config_info_test.zig");
     _ = @import("context_test.zig");
     _ = @import("for_actions_test.zig");
+    _ = @import("macros_test.zig");
     _ = @import("out_path_test.zig");
     _ = @import("outputs_test.zig");
     _ = @import("provider_test.zig");

@@ -18,6 +18,9 @@ fn lv(text: []const u8, cell: []const u8, package: []const u8, name: []const u8)
 const dep_a = lv("root//a:a", "root", "a", "a");
 const dep_b = lv("root//b:b[sub]", "root", "b", "b");
 const one: NodeValue = .{ .int = 1 };
+/// `"$(location root//a:a) -c"`, as attrs' macros.zig reads it.
+const arg_location: attrs.macros.Arg = .{ .parts = &.{ .{ .macro = .{ .what = .{ .location = .{ .target = dep_a, .kind = .dep } } } }, .{ .literal = " -c" } }, .text = "$(location root//a:a) -c" };
+const arg_c: attrs.macros.Arg = .{ .parts = &.{.{ .literal = "c" }}, .text = "c" };
 
 fn written(v: NodeValue) ![]const u8 {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -76,7 +79,7 @@ test "json: each kind of value is written as Buck2 writes it" {
     try expectWritten("-12", .{ .int = -12 });
     try expectWritten("\"s\"", .{ .string = "s" });
     try expectWritten("\"variant\"", .{ .enum_variant = "variant" });
-    try expectWritten("\"$(location :a)\"", .{ .arg = "$(location :a)" });
+    try expectWritten("\"$(location root//a:a) -c\"", .{ .arg = &arg_location });
     try expectWritten("\"deps(:a)\"", .{ .query = "deps(:a)" });
     try expectWritten("[1,\"x\"]", .{ .list = &.{ one, .{ .string = "x" } } });
     try expectWritten("[]", .{ .tuple = &.{} });
@@ -106,7 +109,7 @@ test "json: a dict is an object sorted by key, a key of the same text kept once 
     const entries = [_]nv.Entry{
         .{ .key = .{ .string = "b" }, .value = one },
         .{ .key = .{ .enum_variant = "a" }, .value = .none },
-        .{ .key = .{ .arg = "c" }, .value = one },
+        .{ .key = .{ .arg = &arg_c }, .value = one },
         .{ .key = .{ .query = "d" }, .value = one },
         .{ .key = .{ .one_of = .{ .value = &.{ .string = "e" }, .index = 0 } }, .value = one },
         .{ .key = .{ .dep = &.{ .target = dep_a, .kind = .dep } }, .value = one },
@@ -184,6 +187,42 @@ test "json: buck.deps holds each dependency once per kind, in Buck2's order of k
         \\    "buck.package":"root//p",
         \\    "name":"n",
         \\    "deep":["root//a:a","root//t:cc",["root//b:b[sub]","root//b:b[sub]"],{"k":"root//a:a"},"root//p/d",{"__type":"selector","entries":{"DEFAULT":"root//p/f.c","root//c:c":"root//t:run"}},{"__type":"concat","items":["root//p/f.c","root//t:cc"]},"root//a:a",{"root//t:cc":null},{"__type":"selector","entries":{"root//c:d":"root//t:run"}},{"__type":"select_fail","message":"x"},null]
+        \\  }
+    , out.written());
+}
+
+test "json: the target of each macro of an arg is in buck.deps by the macro's kind, and a $(source) file in buck.inputs" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try handRule(a, "other//defs.bzl", &.{ "name", "cmd", "plain" });
+    const tool = lv("root//t:cc", "root", "t", "cc");
+    const run = lv("root//t:run", "root", "t", "run");
+    const tc = lv("root//t:tc[x]", "root", "t", "tc");
+    const file: nv.SourceFile = .{ .package = .{ .cell = "root", .path = "p" }, .path = "f.c" };
+    const cmd = try attrs.macros.Arg.make(a, &.{
+        .{ .macro = .{ .what = .{ .location = .{ .target = dep_a, .kind = .dep } } } },
+        .{ .literal = " " },
+        .{ .macro = .{ .what = .{ .exe = .{ .target = tool, .kind = .exec_dep } } } },
+        .{ .macro = .{ .what = .{ .keyed = .{ .name = "flags", .target = run } } } },
+        .{ .macro = .{ .what = .{ .location = .{ .target = tc, .kind = .toolchain_dep } } } },
+        .{ .macro = .{ .write_to_file = true, .what = .{ .source = &file } } },
+        .{ .macro = .{ .what = .{ .unkeyed = "cc" } } },
+        .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "deps(:x)" } } } },
+    });
+    const given = try a.dupe(?NodeValue, &.{ .{ .string = "n" }, .{ .arg = cmd }, null });
+    const node: rule.Node = .{ .label = .{ .cell = "root", .package = "p", .name = "n" }, .text = "root//p:n", .rule = r, .given = given };
+    var out: std.Io.Writer.Allocating = .init(a);
+    try rule.json.writeTarget(a, &out.writer, &node);
+    try expectFailures(out.written(), &node, writeNode);
+    try t.expectEqualStrings(
+        \\  {
+        \\    "buck.type":"other//defs.bzl@root:r",
+        \\    "buck.deps":["root//a:a","root//t:run","root//t:cc","root//t:tc"],
+        \\    "buck.inputs":["root//p/f.c"],
+        \\    "buck.package":"root//p",
+        \\    "name":"n",
+        \\    "cmd":"$(location root//a:a) $(exe root//t:cc)$(flags root//t:run)$(location_toolchain root//t:tc[x])$(@src f.c)$(cc)$(query_targets deps(:x))"
         \\  }
     , out.written());
 }

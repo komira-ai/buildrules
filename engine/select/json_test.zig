@@ -162,7 +162,7 @@ test "each kind of value in JSON: scalars, escapes, containers, labels, sources,
         \\assert_eq(node_json(attrs.source(), ":gen"), '"root//foo:gen"')
         \\assert_eq(node_json(attrs.source(), "a.c"), '"root//foo/a.c"')
         \\assert_eq(node_json(attrs.plugin_dep(kind = LintPlugin), ":p"), '"root//foo:p"')
-        \\assert_eq(node_json(attrs.arg(), "$(location :a)"), '"$(location :a)"')
+        \\assert_eq(node_json(attrs.arg(), "$(location :a)"), '"$(location root//foo:a)"')
         \\assert_eq(node_json(attrs.query(), "deps(:a)"), '"deps(:a)"')
         \\assert_eq(node_json(attrs.transition_dep(cfg = "//cfg:t"), ":a"), '"root//foo:a"')
         \\assert_eq(node_json(attrs.transition_dep(), (":a", "//cfg:t")), '[\n  "root//foo:a",\n  "root//cfg:t"\n]')

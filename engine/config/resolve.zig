@@ -20,9 +20,9 @@
 //! **A sum** (`concat`): each item resolved; the first decides. Items of an `attrs.one_of` must all be of one alternative (``Cannot
 //! concatenate values coerced/configured to different oneof variants: `<t1>` and `<t2>` ``), concatenated as that alternative. Lists
 //! are joined, dicts merged (``got same key in both sides of dictionary concat (key `<k>`)``; a sorted dict's entries sorted by key's
-//! text), strings and args joined. A first item of another kind is refused, ``addition not supported for this attribute type `<v>` ``;
-//! a later item of another kind than the first, ``addition not supported for these attribute type `<list|dict|string|arg>` and value
-//! `<v>` ``.
+//! text), strings joined, and the parts of args joined, each part kept apart (Buck2's `StringWithMacros::concat`). A first item of
+//! another kind is refused, ``addition not supported for this attribute type `<v>` ``; a later item of another kind than the first,
+//! ``addition not supported for these attribute type `<list|dict|string|arg>` and value `<v>` ``.
 //!
 //! **A config key of `values`.** The key is the name of a key RULES.toml declares in `[config]` (a key it does not declare is refused
 //! with its line, as `read_config` refuses one); its value matches the string when it is that string, `true`/`false` for a bool, the
@@ -309,11 +309,17 @@ fn concat(g: *Graph, ty: *const AttrType, items: []const NodeValue) Error!NodeVa
             if (t.* == .dict and t.dict.sorted) try sortByKeyText(g, out.items);
             return .{ .dict = out.items };
         },
-        // The kinds left are `.string` and `.arg`: `class` above refused every other.
+        .arg => {
+            // The parts of each, in order (attrs' macros.zig, `Arg.concat`).
+            const args = try g.a.alloc(*const attrs.macros.Arg, items.len);
+            for (items, args) |x, *o| o.* = x.arg;
+            return .{ .arg = try attrs.macros.Arg.concat(g.a, args) };
+        },
+        // The kind left is `.string`: `class` above refused every other.
         else => {
             var out: std.ArrayList(u8) = .empty;
-            for (items) |x| try out.appendSlice(g.a, if (x == .string) x.string else x.arg);
-            return if (items[0] == .string) .{ .string = out.items } else .{ .arg = out.items };
+            for (items) |x| try out.appendSlice(g.a, x.string);
+            return .{ .string = out.items };
         },
     }
 }

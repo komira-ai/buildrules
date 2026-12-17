@@ -386,8 +386,10 @@ fn wholeI64(x: Value) ?i64 {
     };
 }
 
+/// Whether an element of `xs` equals `x`: each element is asked (starlark-rust's `is_in`, `x.equals(other)` for each element), so a
+/// host kind's equality with a value of another kind answers `v in [h]`.
 fn containsIn(ev: *Eval, xs: []const Value, x: Value) Error!bool {
-    for (xs) |y| if (try value.equals(ev, x, y)) return true;
+    for (xs) |y| if (try value.equals(ev, y, x)) return true;
     return false;
 }
 

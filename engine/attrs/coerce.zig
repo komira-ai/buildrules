@@ -22,8 +22,9 @@
 //! about every value it meets: the value of an attribute, an element of a list or a tuple, a value of a dict; not a value inside an
 //! `attrs.any`, as in Buck2. With no `selector` such a value is refused as any value of the wrong type.
 //!
-//! The dependency kinds (`dep`, `transition_dep`, `source`, `label`, `arg`, `query`, `plugin_dep`) are coerced by deps.zig, with the
-//! context's `labels`: where the value is read (its cell, and for a build file its package and the tree of the package's files).
+//! The dependency kinds (`dep`, `transition_dep`, `source`, `label`, `query`, `plugin_dep`) are coerced by deps.zig, and `arg` by
+//! macros.zig, with the context's `labels`: where the value is read (its cell, and for a build file its package and the tree of the
+//! package's files).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -37,6 +38,7 @@ const Attr = types.Attr;
 const node_value = @import("node_value.zig");
 const NodeValue = node_value.NodeValue;
 const deps = @import("deps.zig");
+const macros = @import("macros.zig");
 
 /// `Coerce`: the value was refused, and the context's `failure` says why. The others are the interpreter's: a limit, or no memory.
 pub const Error = error{Coerce} || eval.interp.Error;
@@ -173,7 +175,7 @@ fn coerceItem(ctx: *Ctx, ty: *const AttrType, v: Value) Error!NodeValue {
         .source => |s| deps.source(ctx, s.allow_directory, v),
         .label => .{ .label = try deps.labelValue(ctx, try deps.str(ctx, v)) },
         .plugin_dep => .{ .plugin_dep = try deps.targetLabel(ctx, try deps.str(ctx, v)) },
-        .arg => .{ .arg = try ctx.arena.dupe(u8, try deps.str(ctx, v)) },
+        .arg => .{ .arg = try macros.coerce(ctx, try ctx.arena.dupe(u8, try deps.str(ctx, v))) },
         .query => .{ .query = try ctx.arena.dupe(u8, try deps.str(ctx, v)) },
     };
 }
