@@ -143,7 +143,7 @@ test "cas: cas_artifact records the blob's SHA-256, its size and the executable 
         \\:+7", "u", expires_after_timestamp = 253402207200, is_executable = True, is_tree = False, is_directory = False, has_content_based_path = None)
         \\    c = ctx.actions.cas_artifact("c", "
     ++ sha256 ++
-        \\:18446744073709551615", "u", expires_after_timestamp = -377705116800, has_content_based_path = False)
+        \\:18446744073709551615", "u", expires_after_timestamp = -377705023201, has_content_based_path = False)
         \\    out = [a, test_associated(b)]
     , "[<build artifact a bound to root//:t ({L})>, []]" ++
         "\ncas_artifact a [] -> [{t}/a file]: sha256:" ++ sha256 ++ " size 42" ++
@@ -206,8 +206,8 @@ test "cas: a byte that is not a hexadecimal digit is named as Rust writes its ch
 test "cas: expires_after_timestamp is within a timestamp's seconds; is_tree and is_directory are exclusive and not supported; the digest is checked first" {
     const d = sha256 ++ ":0";
     try kit.expectBodyRefused(cas(d, "expires_after_timestamp = 253402207201"), "Out-of-range value `253402207201` for expires_after_timestamp");
-    try kit.expectBodyRefused(cas(d, "expires_after_timestamp = -377705116801"), "Out-of-range value `-377705116801` for expires_after_timestamp");
-    try kit.expectBodyRefused(cas("x", "expires_after_timestamp = -377705116801"), notDigest("x", "The digest is missing a size separator, it should look like `HASH:SIZE`"));
+    try kit.expectBodyRefused(cas(d, "expires_after_timestamp = -377705023202"), "Out-of-range value `-377705023202` for expires_after_timestamp");
+    try kit.expectBodyRefused(cas("x", "expires_after_timestamp = -377705023202"), notDigest("x", "The digest is missing a size separator, it should look like `HASH:SIZE`"));
     try kit.expectBodyRefused(cas(d, "expires_after_timestamp = 0, is_tree = True, is_directory = True"), "is_tree and is_directory are mutually exclusive");
     try kit.expectBodyRefused(cas(d, "expires_after_timestamp = 0, is_tree = True"), "ctx.actions.cas_artifact: `is_tree` is not supported by the engine yet");
     try kit.expectBodyRefused(cas(d, "expires_after_timestamp = 0, is_directory = True"), "ctx.actions.cas_artifact: `is_directory` is not supported by the engine yet");

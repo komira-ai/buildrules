@@ -5,7 +5,7 @@
 //!
 //! | method | output | action |
 //! |---|---|---|
-//! | `download_file(output, url, /, *, vpnless_url = None, sha1 = None, sha256 = None, sha512 = None, size_bytes = None, is_executable = False, is_deferrable = False, has_content_based_path = None)` | a file | `download_file`: the URL, each hash given, the size when given |
+//! | `download_file(output, url, /, *, vpnless_url = None, sha1 = None, sha256 = None, sha512 = None, size_bytes = None, is_executable = False, is_deferrable = False, has_content_based_path = None)` | a file | `download_file`: the URL, each hash given, the size when given, whether the file is executable |
 //! | `cas_artifact(output, digest, use_case, /, *, expires_after_timestamp, is_executable = False, is_tree = False, is_directory = False, has_content_based_path = True)` | a file | `cas_artifact`: the blob of the store with that SHA-256 and size |
 //!
 //! Each action is identified by the path its output was declared with, and gives the artifact of its output, which carries nothing.
@@ -176,7 +176,7 @@ const cas_params = [_]eval.args.Param{
 };
 
 /// The seconds since the Unix epoch a Buck2 timestamp holds (jiff's `Timestamp`): from -9999-01-02T01:59:59Z to 9999-12-30T22:00:00Z.
-const timestamp_min: i64 = -377705116800;
+const timestamp_min: i64 = -377705023201;
 const timestamp_max: i64 = 253402207200;
 
 /// `ctx.actions.cas_artifact` (see the file comment).
