@@ -215,7 +215,7 @@ transition_dep_pair_default	repr	attrs.transition_dep(default=("//a:b", "//cfg:t
 source_repr	repr	attrs.source(allow_directory=True, doc="s")	-	attrs.source()
 source_default_label	repr	attrs.source(default="//foo:gen")	-	attrs.source(default="root//foo:gen")
 label_repr	repr	attrs.label(default="//x:y")	-	attrs.label(default="root//x:y")
-arg_repr	repr	attrs.arg(json=True, anon_target_compatible=False, default="$(location :x) -c")	-	attrs.arg(default="$(location :x) -c")
+arg_repr	repr	attrs.arg(json=True, anon_target_compatible=False, default="$(location //foo:x) -c")	-	attrs.arg(default="$(location root//foo:x) -c")
 query_repr	repr	attrs.query(doc="q")	-	attrs.query()
 plugin_dep_repr	repr	attrs.plugin_dep(kind=RustProcMacro, default="//p:m")	-	attrs.plugin_dep(default="root//p:m")
 dep_constructor_repr	repr	attrs.dep	-	<built-in method dep of attrs value>
@@ -276,7 +276,7 @@ source_dir_allowed	ok	attrs.source(allow_directory=True)	"dir/"	"root//foo/dir"
 source_empty_dir_allowed	ok	attrs.source(allow_directory=True)	"empty"	"root//foo/empty"
 transition_dep_pair_unquoted	ok	attrs.transition_dep()	(":a", "//cfg:t")	root//foo:a
 transition_dep_with_cfg	ok	attrs.transition_dep(cfg="//cfg:t")	":a"	root//foo:a
-arg_raw	ok	attrs.arg()	"$(location :x) --flag"	"$(location :x) --flag"
+arg_raw	ok	attrs.arg()	"$(location :x) --flag"	"$(location root//foo:x) --flag"
 query_raw	ok	attrs.query()	"deps(:x)"	"deps(:x)"
 label_relative	ok	attrs.label()	":x"	"root//foo:x"
 plugin_dep_label	ok	attrs.plugin_dep(kind=RustProcMacro)	":m"	"root//foo:m"
@@ -289,7 +289,7 @@ canonical_label	canonical	attrs.label()	":x"	label("root//foo:x")
 canonical_source_label	canonical	attrs.source()	":gen"	source_label("root//foo:gen")
 canonical_source	canonical	attrs.source()	"a.c"	source("root", "foo", "a.c")
 canonical_source_dir	canonical	attrs.source(allow_directory=True)	"dir"	source_dir("root", "foo", "dir", ["dir/x.c", "dir/y/z.c"])
-canonical_arg	canonical	attrs.arg()	"$(exe :t) \"q\""	arg("$(exe :t) \\"q\\"")
+canonical_arg	canonical	attrs.arg()	"$(exe :t) \"q\""	arg(exe(exec_dep, "root//foo:t"), " \\"q\\"")
 canonical_query	canonical	attrs.query()	"deps(:x)"	query("deps(:x)")
 canonical_plugin_dep	canonical	attrs.plugin_dep(kind=RustProcMacro)	"//p:m"	plugin_dep("root//p:m")
 source_missing	error	attrs.source()	"missing.c"	Error coercing "missing.c": Coercing `missing.c` as a source: Source file `missing.c` does not exist as a member of package `root//foo`.

@@ -85,8 +85,8 @@ pub const Flags = struct {
 };
 
 /// Registers the write of `content` (checked: a command-line argument or a list of them) to the output `out`, after a
-/// `write_macros_to_file` action of `macros` files when there are any, and gives what `write` gives. The engine resolves no macros yet,
-/// so `write` passes 0; a caller that counts them passes their number.
+/// `write_macros_to_file` action of `macros` files when there are any, and gives what `write` gives. The rendering of a content refuses
+/// a macro written to a file (`$(@...)`, engine/analysis's render.zig), so `write` passes 0; a caller that counts them passes their number.
 pub fn writeOf(ev: *Eval, x: *registry.Actions, out: *const Artifact, content: Value, flags: Flags, macros: u32) Error!Value {
     const a = ev.arena;
     // A list is copied into a `cmd_args` now (Buck2's `StarlarkCmdArgs::try_from_value_typed`); a command-line argument is kept.

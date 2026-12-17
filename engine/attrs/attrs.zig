@@ -9,6 +9,8 @@
 //! - deps.zig: the coercion of the dependency kinds (`dep`, `exec_dep`, `toolchain_dep`, `transition_dep`, `source`, `label`, `arg`,
 //!   `query`, `plugin_dep`): a label parsed by engine/labels where the value is read (`Labels`), a source checked against the package's
 //!   tree (`Package`), each path the check reads read once and through that tree.
+//! - macros.zig: the value of `attrs.arg`, a string read into its literals and macros (`$(location ...)`, `$(exe ...)`, a user's
+//!   placeholder, ...) with Buck2's parser, its texts and its refusals.
 //! - transition.zig: the transition object `transition()` makes, which `attrs.transition_dep`, `attrs.split_transition_dep` and a
 //!   rule's `cfg` take.
 //! - node_value.zig: the node value (`NodeValue`): a coerced value that never changes, its equality and hash, Buck2's text of it and its
@@ -19,6 +21,7 @@ pub const namespace = @import("namespace.zig");
 pub const coerce = @import("coerce.zig");
 pub const node_value = @import("node_value.zig");
 pub const deps = @import("deps.zig");
+pub const macros = @import("macros.zig");
 pub const transition = @import("transition.zig");
 
 pub const AttrType = types.AttrType;

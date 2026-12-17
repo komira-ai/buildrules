@@ -14,8 +14,9 @@
 //!   each dependency an attribute the target gave names must be in the target's package, in the attribute's default, or held by the
 //!   target's `within_view`. The dependencies are those Buck2's traversal reaches: `dep`, `exec_dep` and `toolchain_dep` values, a
 //!   `transition_dep` (the label of its transition, its own or its attribute's `cfg`, first, then its target), the label of a `source`,
-//!   a `plugin_dep`, inside lists, tuples, dicts (keys and values), `one_of`, the values of a `select()` (not its keys) and a `+` of
-//!   them. A `label` is not a dependency; an `arg` and a `query` are held as text (attrs) and their macros are not read here.
+//!   a `plugin_dep`, the target of each macro of an `arg` that names one (`$(location t)`, `$(exe t)`, `$(<name> t)`, ...: attrs'
+//!   macros.zig), inside lists, tuples, dicts (keys and values), `one_of`, the values of a `select()` (not its keys) and a `+` of them.
+//!   A `label` is not a dependency; a `query` is held as text (attrs) and is not read here.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -171,6 +172,10 @@ fn find(v: NodeValue, ty: ?*const AttrType, x: Hit) ?labels.Label {
             return first(d.target.label, x);
         },
         .source_label, .plugin_dep => |l| first(l.label, x),
+        .arg => |arg| for (arg.parts) |p| switch (p) {
+            .literal => {},
+            .macro => |m| if (m.what.dependency()) |d| if (first(d.target.label, x)) |dep| break dep,
+        } else null,
         .list => |xs| for (xs) |e| {
             if (find(e, if (t) |tt| (if (tt.* == .list) tt.list else null) else null, x)) |dep| break dep;
         } else null,

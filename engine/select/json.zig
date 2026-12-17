@@ -53,7 +53,8 @@ const Json = struct {
             .none => try j.w.writeAll("null"),
             .bool => |b| try j.w.writeAll(if (b) "true" else "false"),
             .int => |n| try j.w.print("{d}", .{n}),
-            .string, .enum_variant, .arg, .query => |s| try j.string(s),
+            .string, .enum_variant, .query => |s| try j.string(s),
+            .arg => |x| try j.string(x.text),
             .list, .tuple => |xs| try j.array(xs),
             .one_of => |o| try j.value(o.value.*),
             .dict => |es| {
@@ -175,7 +176,8 @@ const Json = struct {
 /// query, a transition dependency that names no transition, or a `one_of` holding one of them.
 fn textOf(a: Allocator, k: NodeValue) Allocator.Error!?[]const u8 {
     return switch (k) {
-        .string, .enum_variant, .arg, .query => |s| s,
+        .string, .enum_variant, .query => |s| s,
+        .arg => |x| x.text,
         .dep => |d| d.target.text,
         .label, .source_label, .plugin_dep => |l| l.text,
         .source_file => |s| try sourceText(a, s),

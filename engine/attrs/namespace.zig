@@ -5,7 +5,7 @@
 //! | constructor | parameters | makes |
 //! |---|---|---|
 //! | `any` | `*, doc="", default` | `attrs.any()` |
-//! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string kept as written (`json` and `anon_target_compatible` are checked and not used) |
+//! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` and `anon_target_compatible` are checked and not used) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
 //! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.tuple(attrs.dep(), attrs.label())`: a pair `(dep, platform)`, the dependency built for the platform (Buck2 coerces the same pair of strings) |
 //! | `default_only` | `inner, /, *, doc=""` | `inner` with its default, which a target may not set |

@@ -266,7 +266,11 @@ test "within_view: every kind of dependency Buck2's traversal reaches is read, a
     try t.expectEqualStrings("root//bad:x", try outside(a, &any, .{ .source_label = &bad }, null));
     try t.expectEqualStrings("root//bad:x", try outside(a, &any, .{ .plugin_dep = &bad }, null));
     try t.expectEqualStrings("", try outside(a, &any, .{ .label = &bad }, null));
-    try t.expectEqualStrings("", try outside(a, &any, .{ .arg = "$(location //bad:x)" }, null));
+    // An arg names the target of each of its macros that names one (attrs' macros.zig).
+    const arg_bad: attrs.macros.Arg = .{ .parts = &.{ .{ .literal = "-x " }, .{ .macro = .{ .what = .{ .unkeyed = "cc" } } }, .{ .macro = .{ .what = .{ .exe = .{ .target = bad, .kind = .exec_dep } } } } }, .text = "-x $(cc)$(exe root//bad:x)" };
+    try t.expectEqualStrings("root//bad:x", try outside(a, &any, .{ .arg = &arg_bad }, null));
+    const arg_good: attrs.macros.Arg = .{ .parts = &.{ .{ .literal = "-x " }, .{ .macro = .{ .what = .{ .location = .{ .target = good, .kind = .dep } } } } }, .text = "-x $(location root//ok/q:x)" };
+    try t.expectEqualStrings("", try outside(a, &any, .{ .arg = &arg_good }, null));
     try t.expectEqualStrings("", try outside(a, &any, .none, null));
     // A transition_dep: its own transition first, then its target.
     const tr_own: nv.TransitionDep = .{ .target = good, .transition = bad };

@@ -108,6 +108,14 @@ export_file(
     for g in _GROUPS
 ]
 
+# The data of Buck2's tests/core/analysis test_resolved_string_with_macros, whose analysis engine/analysis's tests run (its build is
+# later work of this harness).
+export_file(
+    name = "resolved_string_with_macros_data",
+    src = "buck2/analysis/test_resolved_string_with_macros_data",
+    visibility = ["//engine/analysis:"],
+)
+
 zig_coverage(
     test_targets = [":all_unit"],
     expect = ["engine/testdata/" + f for f in ["runner.zig"] + _SRCS],
