@@ -21,6 +21,7 @@ engine_module(
         "copy_test.zig",
         "docs_test.zig",
         "download_test.zig",
+        "dynamic_inputs_test.zig",
         "json_test.zig",
         "kit_test.zig",
         "record_test.zig",

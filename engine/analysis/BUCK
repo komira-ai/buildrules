@@ -37,6 +37,7 @@ engine_module(
         "config_info_test.zig",
         "context_test.zig",
         "for_actions_test.zig",
+        "for_dynamic_test.zig",
         "kit_test.zig",
         "macros_test.zig",
         "out_path_test.zig",

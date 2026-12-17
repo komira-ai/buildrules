@@ -25,6 +25,8 @@ const records = [_]Record{
     .{ .category = "run", .identifier = null, .inputs = &.{}, .outputs = &.{.{ .path = "out/r", .type = .file_or_directory, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{"true"} } } },
     .{ .category = "cxx_compile", .identifier = "a.c", .inputs = &.{ .{ .base = .{ .source = .{ .cell = "root", .path = "a.c" } } }, .{ .base = .{ .output = .{ .owner = "root//:d (cfg)", .action = 2, .path = "out/d/t" } }, .tree = "out/d" } }, .outputs = &.{ .{ .path = "out/a.o", .type = .file_or_directory, .content_based = false }, .{ .path = "out/e", .type = .directory, .content_based = true } }, .payload = .{ .run = run_all } },
     .{ .category = "run", .identifier = "p", .inputs = &.{}, .outputs = &.{.{ .path = "out/p", .type = .file, .content_based = true }}, .payload = .{ .run = .{ .arguments = &.{}, .executor = .local_only, .weight = .{ .permits = 4 }, .allow_cache_upload = true, .expect_eligible_for_dedupe = true } } },
+    .{ .category = "copy", .identifier = "dyn", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 2, .action = null, .path = "out/d/y" } } }}, .outputs = &.{.{ .path = "out/q", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
+    .{ .category = "copy", .identifier = "dyn2", .inputs = &.{.{ .base = .{ .dynamic = .{ .owner = "root//:d (cfg)", .step = 0, .action = 300, .path = "out/d/__dynamic_0__/z" } }, .tree = "out/d/__dynamic_0__" }}, .outputs = &.{.{ .path = "out/q2", .type = .file, .content_based = true }}, .payload = .{ .copy = .{ .mode = .copy } } },
 };
 
 /// A run with every field other than its default.
@@ -91,6 +93,17 @@ test "record: the bytes of a copy are exactly the documented layout (defect: an 
     const want = "TACT\x01\x04" ++ "\x04copy" ++ "\x01\x01l" ++ "\x01" ++ "\x02\x0eroot//:d (cfg)\xac\x02\x07out/d/x" ++ "\x01\x05out/d" ++
         "\x01" ++ "\x05out/l\x02\x01" ++ "\x02\x00";
     try t.expectEqualSlices(u8, want, bytes);
+}
+
+test "record: the bytes of an input a dynamic step produces are exactly the documented layout, its action written once the step ran and not before (defect: a read of a step's output written as an action's, or its action lost)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const before = try record.encode(a, records[records.len - 2]);
+    try t.expectEqualSlices(u8, "TACT\x01\x04" ++ "\x04copy" ++ "\x01\x03dyn" ++ "\x01" ++ "\x03\x0eroot//:d (cfg)\x02\x00\x07out/d/y" ++ "\x00" ++
+        "\x01" ++ "\x05out/q\x00\x01" ++ "\x01\x00", before);
+    const after = try record.encode(a, records[records.len - 1]);
+    try t.expect(std.mem.indexOf(u8, after, "\x03\x0eroot//:d (cfg)\x00\x01\xac\x02\x15out/d/__dynamic_0__/z\x01\x13out/d/__dynamic_0__") != null);
 }
 
 test "record: a record whose counts do not agree with its kind is not written (defect: encode emits bytes decode would refuse)" {
@@ -204,9 +217,11 @@ test "record: decode refuses each form that is not a record's one encoding, and 
     // A varint of eleven bytes, and one of ten whose last byte sets a bit past 64.
     try expectDecodeError(error.VarintOverflow, "TACT\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01");
     try expectDecodeError(error.VarintOverflow, "TACT\x01\x01\x80\x80\x80\x80\x80\x80\x80\x80\x80\x02");
-    // An identifier's option byte of 2; an input's base of 3; an output's type of 3; a mode of 0.
+    // An identifier's option byte of 2; an input's base of 4; an output's type of 3; a mode of 0.
     try expectDecodeError(error.BadFlag, "TACT\x01\x01\x05write\x02");
-    try expectDecodeError(error.UnknownValue, "TACT\x01\x04\x04copy\x00\x01\x03");
+    try expectDecodeError(error.UnknownValue, "TACT\x01\x04\x04copy\x00\x01\x04");
+    // A dynamic input's option byte of its action of 2.
+    try expectDecodeError(error.BadFlag, "TACT\x01\x04\x04copy\x00\x01\x03\x01d\x00\x02");
     try expectDecodeError(error.UnknownValue, "TACT\x01\x01\x05write\x00\x00\x01\x01o\x03");
     try expectDecodeError(error.UnknownValue, "TACT\x01\x04\x04copy\x00\x00\x01\x01o\x00\x01\x00");
     // A bool of 2: the output's `content_based`.

@@ -101,6 +101,8 @@ pub const Fixture = struct {
     acting: bool = false,
     /// What each analysis calls once it is done (`Inputs.finish`).
     finish: ?analysis.Finish = null,
+    /// Where each analysis writes its `ctx` (`Inputs.context`).
+    context: ?*analysis.context.Context = null,
 
     const Done = struct { node: *const config.configured.Node, collection: *const analysis.Collection };
 
@@ -147,7 +149,7 @@ pub const Fixture = struct {
             for (n.deps) |d| _ = try f.analyseNode(d, true);
         }
         f.runs += 1;
-        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish };
+        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish, .context = f.context };
         if (f.acting) {
             const o = try f.a.create(analysis.Outputs);
             o.* = try analysis.Outputs.init(f.a, n.label);
@@ -216,8 +218,9 @@ pub const Fixture = struct {
 /// `test_associate(artifact, [artifact, ...])`, the artifact carrying those (artifact.zig, `withAssociated`); `test_json_args(artifact,
 /// content)`, a `WriteJsonCliArgs` (cmd_args.zig, `jsonArgs`); `test_freeze(x)`, `x` frozen as an analysis freezes what it returns, and
 /// then returned; `test_argv(x, root = None)`, the argument list of `x` with each path
-/// below `root` when given (render.zig, `argv`); and `test_walk_json(content, lenient = False)`, the artifacts the JSON content reads
-/// (cmd_args.zig, `walkJson`).
+/// below `root` when given (render.zig, `argv`); `test_walk_json(content, lenient = False)`, the artifacts the JSON content reads
+/// (cmd_args.zig, `walkJson`); and `test_from_dynamic(x)`, the collection of the providers a dynamic step returned
+/// (collection.zig, `fromDynamic`).
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -230,6 +233,7 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_json_args", .value = .{ .builtin = &b_json_args } },
         .{ .name = "test_argv", .value = .{ .builtin = &b_argv } },
         .{ .name = "test_freeze", .value = .{ .builtin = &b_freeze } },
+        .{ .name = "test_from_dynamic", .value = .{ .builtin = &b_from_dynamic } },
         .{ .name = "test_walk_json", .value = .{ .builtin = &b_walk_json } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
@@ -270,7 +274,10 @@ pub fn writeRepo(root: std.fs.Dir, files: []const [2][]const u8) !void {
 /// A `ctx.actions` that binds outputs, standing for the module of actions: `declare_output` as an analysis has it (outputs.zig),
 /// `run(inputs = [...], outputs = [...])`, one action, which reads each input (artifact.zig, `input`) and binds each output to its
 /// number, counted from 0 in the analysis (`bindOutput`), anything else in either list refused as no artifact; and `write(path,
-/// content, has_content_based_path = ...)`, one action, which declares the output `path` and binds it (its content is not read).
+/// content, has_content_based_path = ...)`, one action, which declares the output `path` and binds it (its content is not read);
+/// `bind_dynamic(output, n)`, the output (an `Artifact` or an `OutputArtifact`) bound to the dynamic step `n` (artifact.zig,
+/// `bindDynamic`); and `step_outputs(n, [output, ...])`, the outputs of the dynamic step `n` (outputs.zig, `initStep`): each output given
+/// declared again in them (`redeclare`), then `d/x` declared in them, the artifacts in that order.
 pub const Acting = struct {
     outputs: *analysis.Outputs,
     actions: u32 = 0,
@@ -279,6 +286,8 @@ pub const Acting = struct {
     const b_declare_output: eval.value.Builtin = .{ .name = "declare_output", .call = declareOutput };
     const b_run: eval.value.Builtin = .{ .name = "run", .call = run };
     const b_write: eval.value.Builtin = .{ .name = "write", .call = writeAction };
+    const b_bind_dynamic: eval.value.Builtin = .{ .name = "bind_dynamic", .call = bindDynamic };
+    const b_step_outputs: eval.value.Builtin = .{ .name = "step_outputs", .call = stepOutputs };
 
     pub fn make(a: Allocator, o: *analysis.Outputs) Allocator.Error!eval.value.Value {
         const x = try a.create(Acting);
@@ -295,14 +304,32 @@ pub const Acting = struct {
     }
 
     fn attr(ev: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.interp.Error!?eval.value.Value {
-        const method = if (std.mem.eql(u8, name, "run")) &b_run else if (std.mem.eql(u8, name, "declare_output")) &b_declare_output else if (std.mem.eql(u8, name, "write")) &b_write else return null;
+        const method = if (std.mem.eql(u8, name, "run")) &b_run else if (std.mem.eql(u8, name, "declare_output")) &b_declare_output else if (std.mem.eql(u8, name, "write")) &b_write else if (std.mem.eql(u8, name, "bind_dynamic")) &b_bind_dynamic else if (std.mem.eql(u8, name, "step_outputs")) &b_step_outputs else return null;
         const b = try ev.arena.create(eval.value.Bound);
         b.* = .{ .receiver = .{ .host = .{ .kind = &kind, .ptr = ptr } }, .method = method };
         return .{ .bound = b };
     }
 
     fn attrNames(_: *eval.interp.Eval, _: *const anyopaque) eval.interp.Error![]const []const u8 {
-        return &.{ "declare_output", "run", "write" };
+        return &.{ "bind_dynamic", "declare_output", "run", "step_outputs", "write" };
+    }
+
+    fn bindDynamic(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+        try args.count(ev, "bind_dynamic", 2, 2);
+        const v = args.positional[0];
+        const x = if (analysis.OutputArtifact.fromValue(v)) |o| o.artifact else analysis.Artifact.fromValue(v).?;
+        return (try analysis.artifact.bindDynamic(ev, x, @intCast(args.positional[1].int.small))).toValue();
+    }
+
+    fn stepOutputs(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+        try args.count(ev, "step_outputs", 2, 2);
+        const o = try ev.arena.create(analysis.Outputs);
+        o.* = try analysis.Outputs.initStep(ev.arena, of(self.?).outputs.owner.label, @intCast(args.positional[0].int.small));
+        const given = args.positional[1].list.items.items;
+        const l = try eval.ops.newList(ev, given.len + 1);
+        for (given) |v| l.items.appendAssumeCapacity(try o.redeclare(ev, analysis.Artifact.fromValue(v).?.output().?));
+        l.items.appendAssumeCapacity(try o.declare(ev, "d", "x", false, false));
+        return .{ .list = l };
     }
 
     fn declareOutput(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
@@ -347,6 +374,12 @@ const b_json_args: eval.value.Builtin = .{ .name = "test_json_args", .call = jso
 const b_argv: eval.value.Builtin = .{ .name = "test_argv", .call = argvOf };
 const b_freeze: eval.value.Builtin = .{ .name = "test_freeze", .call = freezeOf };
 const b_walk_json: eval.value.Builtin = .{ .name = "test_walk_json", .call = walkJson };
+const b_from_dynamic: eval.value.Builtin = .{ .name = "test_from_dynamic", .call = fromDynamic };
+
+fn fromDynamic(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_from_dynamic", 1, 1);
+    return (try analysis.collection.fromDynamic(ev, args.positional[0])).toValue();
+}
 
 fn associate(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "test_associate", 2, 2);

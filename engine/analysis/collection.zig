@@ -75,6 +75,14 @@ pub fn fromImpl(ev: *Eval, returned: Value) Error!*Collection {
     return c;
 }
 
+/// The collection of what the callback of a dynamic step returned (engine/dynamic; Buck2's
+/// `ProviderCollection::try_from_value_dynamic_output`): `fromImpl`'s, with no `DefaultInfo` required.
+pub fn fromDynamic(ev: *Eval, returned: Value) Error!*Collection {
+    const c = try ev.arena.create(Collection);
+    c.* = .{ .providers = try providers(ev, returned, 0) };
+    return c;
+}
+
 /// The collection of a value of `DefaultInfo.sub_targets` (`ProviderCollection::try_from_value_subtarget`): `fromImpl`'s, with an
 /// empty `DefaultInfo` (`empty`, a value of `DefaultInfo()`) added last when the list has none.
 pub fn fromSubTarget(ev: *Eval, v: Value, empty: *Instance) Error!*Collection {
