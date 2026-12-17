@@ -77,15 +77,6 @@ pub const Arg = struct {
         return make(a, parts.items);
     }
 
-    /// The text of the value when it is one literal (Buck2's `downcast_str`), else null.
-    pub fn literal(arg: *const Arg) ?[]const u8 {
-        if (arg.parts.len != 1) return null;
-        return switch (arg.parts[0]) {
-            .literal => |s| s,
-            .macro => null,
-        };
-    }
-
     pub fn eql(x: *const Arg, y: *const Arg) bool {
         if (x.parts.len != y.parts.len) return false;
         for (x.parts, y.parts) |p, q| if (!p.eql(q)) return false;
