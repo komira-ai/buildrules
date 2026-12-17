@@ -90,8 +90,8 @@ pub const Actions = struct {
     }
 };
 
-/// What a later module adds to `ctx.actions`: its methods, none of this module's names (`dir(ctx.actions)` lists them after this module's own),
-/// and their state.
+/// What a later module adds to `ctx.actions`: its methods, none of this module's names (`dir(ctx.actions)` lists them with this module's own), and
+/// their state.
 pub const Extension = struct {
     ctx: *anyopaque,
     methods: []const eval.value.Builtin,

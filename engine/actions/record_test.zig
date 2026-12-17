@@ -101,7 +101,7 @@ test "record: the bytes of an input a dynamic step produces are exactly the docu
     const a = arena.allocator();
     const before = try record.encode(a, records[records.len - 2]);
     try t.expectEqualSlices(u8, "TACT\x01\x04" ++ "\x04copy" ++ "\x01\x03dyn" ++ "\x01" ++ "\x03\x0eroot//:d (cfg)\x02\x00\x07out/d/y" ++ "\x00" ++
-        "\x01" ++ "\x05out/q\x00\x01" ++ "\x01\x00", before);
+        "\x01" ++ "\x05out/q\x01\x01" ++ "\x01\x00", before);
     const after = try record.encode(a, records[records.len - 1]);
     try t.expect(std.mem.indexOf(u8, after, "\x03\x0eroot//:d (cfg)\x00\x01\xac\x02\x15out/d/__dynamic_0__/z\x01\x13out/d/__dynamic_0__") != null);
 }

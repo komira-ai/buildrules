@@ -3,15 +3,15 @@
 
 const kit = @import("kit_test.zig");
 
-test "actions: methods a later module adds are found and listed after this module's own, and called with ctx.actions" {
+test "actions: methods a later module adds are found and listed with this module's own, and called with ctx.actions" {
     try kit.expectBody(
         \\    before = dir(ctx.actions)
         \\    test_extend(ctx.actions)
         \\    o = ctx.actions.declare_output("o")
-        \\    out = [len(before), dir(ctx.actions)[len(before):], hasattr(ctx.actions, "bind_dynamic"), hasattr(ctx.actions, "nothing"), ctx.actions.bind_dynamic(o, 1)]
+        \\    out = [len(before), len(dir(ctx.actions)), [n for n in dir(ctx.actions) if n not in before], hasattr(ctx.actions, "bind_dynamic"), hasattr(ctx.actions, "nothing"), ctx.actions.bind_dynamic(o, 1)]
         \\
     ,
-        \\[11, ["bind_dynamic", "step_output"], True, False, <build artifact o bound to root//:t ({L})>]
+        \\[11, 13, ["bind_dynamic", "step_output"], True, False, <build artifact o bound to root//:t ({L})>]
     );
 }
 
