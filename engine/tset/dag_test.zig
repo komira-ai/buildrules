@@ -85,3 +85,40 @@ test "dag: many sets held in a node's value, its projections and its reductions 
         \\[21, True, 22]
     );
 }
+
+test "dag: identical sets made by two targets, at different counts, are two nodes; what an action reads of their projections is the same" {
+    // A node's digest names its maker (the analysis's configured label and its count of sets made), as Buck2's own test
+    // test_transitive_set_deduplication needs: two equal calls are two nodes. An action reads the projections, rendered: those hold
+    // only what the nodes project, so an action's key, made from what it reads, does not move with the target that made the sets.
+    const fs = [_][2][]const u8{
+        .{ "pkg/defs.bzl",
+        \\FooSet = transitive_set(args_projections = {"a": lambda v: cmd_args(v, format = "--x={}")}, json_projections = {"j": lambda v: v})
+        \\Seen = provider(fields = ["args", "json", "digests"])
+        \\OutInfo = provider(fields = ["out"])
+        \\
+        \\def _mk(ctx):
+        \\    if ctx.label.name == "two":
+        \\        ctx.actions.tset(FooSet, value = "pad")
+        \\    s = ctx.actions.tset(FooSet, value = "v", children = [ctx.actions.tset(FooSet, value = "c")])
+        \\    return [DefaultInfo(), Seen(args = get_args(cmd_args("tool", s.project_as_args("a"))), json = json.encode(s.project_as_json("j")), digests = store_digests([s]))]
+        \\
+        \\mk = rule(impl = _mk, attrs = {})
+        \\
+        \\def _use(ctx):
+        \\    x, y = [d[Seen] for d in ctx.attrs.deps]
+        \\    return [DefaultInfo(), OutInfo(out = [x.args, x.json, x.args == y.args, x.json == y.json, [a != b for a, b in zip(x.digests, y.digests)]])]
+        \\
+        \\use = rule(impl = _use, attrs = {"deps": attrs.list(attrs.dep())})
+        \\
+        },
+        .{ "pkg/RULES",
+        \\load("//pkg:defs.bzl", "mk", "use")
+        \\mk(name = "one")
+        \\mk(name = "two")
+        \\use(name = "t", deps = [":one", ":two"])
+        \\
+        },
+    };
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ kit.default_info ++
+        ", OutInfo(out=[[\"tool\", \"--x=v\", \"--x=c\"], \"[\\\"v\\\",\\\"c\\\"]\", True, True, [True, True]])])");
+}

@@ -167,8 +167,6 @@ jobs:
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_targets_command
       - name: The engine on Buck2's transition test data
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transition
-      - name: The engine on Buck2's transitive_sets test data
-        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transitive_sets
 
       # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
       # request proves this here; the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl
