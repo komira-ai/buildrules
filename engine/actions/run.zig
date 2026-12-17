@@ -1,6 +1,6 @@
 //! `ctx.actions.run` (Buck2's app/buck2_action_impl/src/context/run.rs, at the commit analysis.zig names): every argument Buck2's
 //! `run` takes, checked as Buck2 checks it and kept in the action's record (record.zig, `Run`). docs/run-arguments.md says what each
-//! argument does here: run by the job, a job attribute, a rule of the cache, or recorded only.
+//! argument does here: run by the job, a job attribute, a rule of the cache, recorded only, or accepted only (only its empty value).
 //!
 //! `run(arguments, /, *, category, identifier = None, env = ..., local_only = False, prefer_local = False, prefer_remote = False,
 //! low_pass_filter = True, always_print_stderr = False, weight = ..., weight_percentage = ..., dep_files = ..., dep_file_fingerprints =

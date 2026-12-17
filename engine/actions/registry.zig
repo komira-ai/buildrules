@@ -23,7 +23,8 @@
 //! **Once the analysis is done** (the hook, after every declared output was bound), each action in turn becomes its record
 //! (record.zig): its inputs and outputs by their paths, a write's content and a run's command rendered (the content as it is then, so
 //! an argument added to a `cmd_args` after the call is in it, as in Buck2, which renders it when the action runs; a run's inputs
-//! collected from its command then, run.zig), and the record's name checked against those before it (record.zig, `Names`). The first refusal fails the analysis. `records` then holds every record, in order.
+//! collected from its command then, run.zig), and the record's name checked against those before it (record.zig, `Names`). The first
+//! refusal fails the analysis. `records` then holds every record, in order.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

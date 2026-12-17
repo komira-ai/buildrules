@@ -90,6 +90,8 @@ and the `rule` module for `targets --json` over the build files of the working d
 **The farm is named in two places only.** No code, BUCK file or document under `engine/` names a service of the farm or a word of the
 remote build protocol buck2 speaks, except in `engine/store/farm` (the store of the farm) and `engine/client/farm` (the runner that sends
 builds to it): a directory of that name, or the files `farm.zig` and `farm_*.zig` beside it. Everything else reaches the farm through the store and runner interfaces, so a build here and a build there are the same code.
+Below `engine/actions/`, the Buck2 names of the two `ctx.actions.run` parameters that begin with the protocol's name (`buck2_names` in
+`ci/engine_names_check.zig`) are not hits as whole names: the engine records those arguments and speaks no protocol with them.
 `//ci:engine_names_check` (`ci/engine_names_check.zig`, which holds the list of words) reads every file of `engine/` and fails with the file
 and the line of each word it finds outside those two directories.
 
