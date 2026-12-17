@@ -761,6 +761,23 @@ zig_test(
     },
 )
 
+# The CPU check the public CI runs before it builds (ci/cpu_check.zig): the machine's /proc/cpuinfo names every x86-64-v3 flag the tests of
+# //ci:matrix need, or the run fails naming the missing ones. Its unit tests run as part of the executable's build.
+zig_test(
+    name = "cpu_check_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cpu_check.zig",
+)
+
+zig_exe(
+    name = "cpu_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cpu_check_main.zig",
+    imports = ["cpu_check.zig"],
+    unit_tests = [":cpu_check_unit"],
+    visibility = ["PUBLIC"],
+)
+
 # The release workflow (.github/workflows/release.yml, RELEASING.md): actionlint accepts it (above), and ci/release_check.zig holds it to its write
 # scopes and their exact conditions, the order publish <- verify <- archive <- tag <- gamma <- beta <- gate with the black-box tests (blackbox) before the archive, pinned
 # actions and local mode. It reuses the rules of workflow_check.zig and injects a defect for each of its own.
@@ -1484,6 +1501,7 @@ group(name = "all", deps = [
     "//ci/faulty:archive_files_of_the_files_beside_a_link_in_the_middle",
     "//examples/mojo/copy_of_cshim:same_bytes",
     ":workflow",
+    ":cpu_check",
     ":mojo_tables",
     ":lock_hashes",
     ":no_typescript_site_files_remain",
@@ -1786,8 +1804,8 @@ export_file(
 # zig 0.12, which has no block counters, so the report is lines only; each file holds its tests, whose lines are counted with the rest.
 zig_coverage(
     blocks = False,
-    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check"],
-    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig"],
+    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check", ":cpu_check_unit"],
+    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig", "ci/cpu_check.zig"],
 )
 
 # AGENTS.md, the rules every change is written and reviewed against: its shared core (between the marker lines) is ci/shared_core.md byte for byte, that copy

@@ -6,8 +6,10 @@ the last row names none and holds every other label (another cell's too). The se
 replaced by its members, as it names them (a sub-target stays one), until none is left, so //ci:all becomes the targets it builds. A
 group builds its members' default outputs and nothing of its own, so the shards together build what the set builds.
 
-The rows follow the longest actions of the whole set: the evaluator's tests and their coverage (starlark/), the engine's tests and the
-runs of Buck2's test data on the engine (engine/, tools/buck2_cases), and the rules' examples and tests (rules/). ci/workflow_check.zig
+The rows follow the longest actions of the whole set, as the logs of its runs show them: the evaluator's tests and their coverage
+(starlark/), the engine's tests and the runs of Buck2's test data on the engine (engine/, tools/buck2_cases), the graph store's tests and
+coverage (graphstore/), the command line's coverage and its builds for each host (cli/), and the rules' examples and tests (rules/). The
+command line is built on the graph store and the engine, so the last row (the crates syncs and the docs run it) builds it too. ci/workflow_check.zig
 holds the matrix of the `shard` job to these names, in this order; the cases in ci/pr_targets_cases.bzl hold that every label of the set
 is in exactly one shard.
 """
@@ -15,6 +17,8 @@ is in exactly one shard.
 SHARDS = [
     ("starlark", ["starlark"]),
     ("engine", ["engine", "tools/buck2_cases"]),
+    ("graphstore", ["graphstore"]),
+    ("cli", ["cli"]),
     ("rules", ["rules"]),
     ("rest", []),
 ]

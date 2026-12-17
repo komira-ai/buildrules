@@ -13,7 +13,8 @@
 #
 # `--expect` (ci/pr_targets.bzl, `expect_problems`) fails the run when the labels it prints are not as expected. The public CI drives this script
 # through the same argument files with the change written in ci/pr_targets_engine.changed or ci/pr_targets_shared.changed and the
-# expectations in ci/pr_targets_engine.expect or ci/pr_targets_whole.expect; the run that builds passes none.
+# expectations in ci/pr_targets_engine.expect or ci/pr_targets_whole.expect, and with `--shard engine` in ci/pr_targets_shard_engine.expect and
+# ci/pr_targets_shard_engine_change.expect; the run that builds passes none.
 #
 # The cases (ci/pr_targets_cases.bzl) run in `buck2 bxl //ci:completeness.bxl:check`; alone:
 #

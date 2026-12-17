@@ -54,13 +54,16 @@ const completeness = "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.
 
 /// The selection script driven through the arguments the run that builds passes it (ci/pr_targets.args), on a change and an event written
 /// in ci/, each failing when its labels are not those its expectations name: a pull request's engine change, the same change in a push and
-/// a merge group, a pull request that names no file, and a pull request that changes a shared rule file. Each is a command as written.
+/// a merge group, a pull request that names no file, and a pull request that changes a shared rule file; and with `--shard`, as each shard job
+/// runs it, the engine shard of the whole set and of the engine change. Each is a command as written.
 const selection_runs = [_][]const u8{
     "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect",
     "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect",
     "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect",
     "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect",
     "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect",
 };
 
 /// The package a black-box test runs, through the real configuration, in both states (ci/blackbox_candidate.bxl).
@@ -892,6 +895,8 @@ const fixture_wf =
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args --event pull_request @ci/pr_targets_whole.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_shared.changed --event pull_request @ci/pr_targets_whole.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push --shard engine @ci/pr_targets_shard_engine.expect
+    \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect
     \\  shard:
     \\    runs-on: ubuntu-latest
     \\    strategy:
@@ -1388,6 +1393,8 @@ test "the selection must run on each change it knows the answer to, through the 
     try expectFinding(a, r, try mutate(a, r.wf, "--event pull_request @ci/pr_targets_engine.expect", "--event pull_request"), missing);
     // another event: a push expecting the pull request's answer
     try expectFinding(a, r, try mutate(a, r.wf, "@ci/pr_targets_engine.changed --event merge_group", "@ci/pr_targets_engine.changed --event pull_request"), missing);
+    // the shard run without its shard: it checks the whole set's labels against the engine shard's expectations
+    try expectFinding(a, r, try mutate(a, r.wf, "--event push --shard engine @ci/pr_targets_shard_engine.expect", "--event push @ci/pr_targets_shard_engine.expect"), missing);
     // the change written out of the argument file of the build's selection
     try expectFinding(a, r, try mutate(a, r.wf, "@ci/pr_targets.args @ci/pr_targets_shared.changed", "-- --changed rules/zig/zig.bzl"), missing);
     // a run only echoed, or after a comment mark

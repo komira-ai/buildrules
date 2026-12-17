@@ -377,7 +377,9 @@ _SHARD_HOMES = [
     ("buildrules//engine/analysis:coverage_floor", "engine"),
     ("buildrules//tools/buck2_cases:run_analysis", "engine"),
     ("buildrules//rules/core/tests:proc_unit", "rules"),
-    ("buildrules//cli:coverage_floor", "rest"),
+    ("buildrules//graphstore:coverage_floor", "graphstore"),
+    ("buildrules//cli:coverage_floor", "cli"),
+    ("buildrules//cli:buildrules_macos_arm64", "cli"),
     ("crates//crates/covdemo:coverage[lcov]", "rest"),
 ]
 
