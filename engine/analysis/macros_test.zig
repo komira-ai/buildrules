@@ -4,8 +4,9 @@
 //!
 //! The repository: `pkg/defs.bzl` declares `tool` (its default output `tool.sh` and `RunInfo(args = cmd_args(tool.sh, "--fast"))`),
 //! `two` (default outputs `a.o` and `b.o`, other output `h.d`, a sub-target `one` of `a.o` alone), `none` (`DefaultInfo()` alone),
-//! `vars` and `vars2` (`TemplatePlaceholderInfo`s) and `r`, whose attribute `a` is an `attrs.arg()` and `deps` a list of dependencies; the
-//! implementation of `r` returns `OutInfo(out = <the test's expression>)`, `a` its value. An output is at `out/<target>/<path>`.
+//! `vars` and `vars2` (`TemplatePlaceholderInfo`s) and `r`, whose attributes `a` and `b` (default `""`) are `attrs.arg()`s and `deps`
+//! a list of dependencies; the implementation of `r` returns `OutInfo(out = <the test's expression>)`, `a` the value of its `a`. An
+//! output is at `out/<target>/<path>`.
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
@@ -45,7 +46,7 @@ const defs =
 
 const defs_tail =
     \\)]
-    \\r = rule(impl = _r, attrs = {"a": attrs.arg(), "deps": attrs.list(attrs.dep(), default = [])})
+    \\r = rule(impl = _r, attrs = {"a": attrs.arg(), "b": attrs.arg(default = ""), "deps": attrs.list(attrs.dep(), default = [])})
     \\
 ;
 
@@ -122,6 +123,25 @@ test "macros: a placeholder without a target is the first dependency's that has 
     );
 }
 
+/// `//pkg:t` analysed before its dependency `//pkg:vars`: a placeholder without a target finds no providers for it.
+fn placeholderAlone(_: void, a: std.mem.Allocator, refused: bool) !void {
+    const fs = files("a = \"$(cc)\", deps = [\":vars\"]", "a");
+    var f: kit.Fixture = undefined;
+    f.init(a, &fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    if (f.analyseAlone("//pkg:t")) |_| return error.TestUnexpectedResult else |e| switch (e) {
+        error.AnalysisFailed => {},
+        error.Refused => return error.OutOfMemory,
+        else => return e,
+    }
+    if (refused and !std.mem.startsWith(u8, f.failure.message, "Error resolving")) return error.OutOfMemory;
+    try t.expectEqualStrings("Error resolving `$(cc)`.\n\nCaused by:\n    required dependency `root//pkg:vars ({L})` was not found", try f.plain(f.failure.message));
+}
+
+test "macros: a placeholder without a target, its dependencies not analysed, is refused naming the first of them" {
+    try kit.sweepRuns({}, placeholderAlone);
+}
+
 test "macros: a placeholder with a target is the value the target's TemplatePlaceholderInfo gives, a dict's by its arg or DEFAULT" {
     try expectOut("a = \"$(flags :vars) $(paths :vars) $(paths :vars inc)\"", "get_args(a)", "[\"-x d i\"]");
     try expectFails("a = \"$(flags :none)\"", "None",
@@ -192,6 +212,30 @@ test "macros: the value is a ResolvedStringWithMacros, equal to the string of it
     try expectOut("a = \"-I$(location :two)\"", "[a == \"-I\", a == a, a.startswith(\"-I\"), a.startswith(\"-I$\")]", "[False, True, True, False]");
     try expectOut("a = \"$(location :two)x\"", "[a.startswith(\"\"), a == ctx.attrs.a]", "[False, True]");
     try expectFails("a = \"-O2\"", "a.startswith(1)", "Type of parameter `prefix` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try expectFails("a = \"-O2\"", "a.startswith()", "startswith: missing argument for prefix");
+    try expectOut("a = \"-O2\"", "[a == 1, hasattr(a, \"nope\"), hasattr(a, \"startswith\")]", "[False, False, True]");
+}
+
+test "macros: two values resolved apart are equal when each part is: the same literal, target, file or placeholder value" {
+    const same = "\"-c $(location :two) $(source a.c) $(cc) $(cflags) $(exe :tool)\"";
+    try expectOut("a = " ++ same ++ ", b = " ++ same ++ ", deps = [\":vars\"]", "a == ctx.attrs.b", "True");
+    try expectOut("a = \"$(cflags)\", b = \"$(cflags)\", deps = [\":vars\"]", "a == ctx.attrs.b", "True");
+    // Each pair differs in one way: the text of a literal, the number of parts, a literal against a macro, the `@`, the kind of what a
+    // macro resolved to, the target of a location, the file of a source, a string value against a cmd_args and the other way, two strings.
+    inline for (.{
+        .{ "-c", "-d" },
+        .{ "-c", "-c $(cc)" },
+        .{ "$(cc)", "-c" },
+        .{ "$(@location :two)", "$(location :two)" },
+        .{ "$(location :two)", "$(source a.c)" },
+        .{ "$(location :two)", "$(location :tool)" },
+        .{ "$(source a.c)", "$(source RULES)" },
+        .{ "$(cc)", "$(cflags)" },
+        .{ "$(cflags)", "$(cc)" },
+        .{ "$(cc)", "$(ldflags)" },
+    }) |pair| {
+        try expectOut("a = \"" ++ pair[0] ++ "\", b = \"" ++ pair[1] ++ "\", deps = [\":vars\", \":vars2\"]", "a == ctx.attrs.b", "False");
+    }
 }
 
 test "macros: Buck2's test_resolved_string_with_macros: startswith and in over a list of args, a macro among them" {

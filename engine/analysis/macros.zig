@@ -189,8 +189,8 @@ fn startswith(ev: *Eval, self: ?Value, args: Args) Error!Value {
     var out: [1]?Value = undefined;
     try eval.args.bind(ev, "startswith", args, &.{.{ .name = "prefix", .required = true, .positional_only = true }}, &out);
     try builtin.checkParam(ev, "prefix", &typing.str, out[0].?);
+    // A value has a part: the parser gives the empty string one empty literal.
     const r = Resolved.fromValue(self.?).?;
-    if (r.parts.len == 0) return .{ .bool = false };
     return .{ .bool = switch (r.parts[0]) {
         .literal => |s| std.mem.startsWith(u8, s, out[0].?.string),
         .macro => false,
