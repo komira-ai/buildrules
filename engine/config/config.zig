@@ -18,7 +18,7 @@
 //!   for and for an exec dep, the modifiers of its package and its own read by Buck2's grammar, and the prelude's modifier natives;
 //! - configured.zig: a target configured with its dependencies: its compatibility, its execution platform, each `exec_dep` and
 //!   `toolchain_dep` configured for it, its rule's incoming transition and each `transition_dep` and `split_transition_dep`;
-//! - cquery.zig: `cquery` over a tree, configured targets printed as `buck2 cquery` prints them.
+//! - cquery.zig: `cquery` and `ctargets` over a tree, configured targets printed as `buck2 cquery` and `buck2 ctargets` print them.
 
 pub const data = @import("data.zig");
 pub const providers = @import("providers.zig");

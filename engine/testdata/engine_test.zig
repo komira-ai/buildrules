@@ -1,5 +1,5 @@
-//! Buck2's command as the engine's: `targets` with `--json` once (`--json-lines` dropped), `cquery` as written, every other argument as
-//! written, every other verb refused; and the real engine run over a tree.
+//! Buck2's command as the engine's: `targets` with `--json` once (`--json-lines` dropped), `cquery` and `ctargets` as written, every other
+//! argument as written, every other verb refused; and the real engine run over a tree.
 
 const std = @import("std");
 const t = std.testing;
@@ -34,10 +34,21 @@ test "cquery is the engine's cquery with its arguments exactly as written, even 
     try t.expectEqual(@as(usize, 0), bare.command.args.len);
 }
 
+test "ctargets is the engine's ctargets with its arguments exactly as written, even a --json" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const got = try engine.translate(a, &.{ "ctargets", "root//:gum", "--json", "--target-platforms=root//:p" });
+    try t.expectEqual(engine.Verb.ctargets, got.command.verb);
+    const want = [_][]const u8{ "root//:gum", "--json", "--target-platforms=root//:p" };
+    try t.expectEqual(want.len, got.command.args.len);
+    for (want, got.command.args) |w, g| try t.expectEqualStrings(w, g);
+}
+
 test "a verb the engine has no command for over a tree is refused, naming it" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    for ([_][]const u8{ "uquery", "build", "audit", "ctargets", "cqueryx" }) |verb| {
+    for ([_][]const u8{ "uquery", "build", "audit", "ctargetsx", "cqueryx" }) |verb| {
         const got = try engine.translate(arena.allocator(), &.{ verb, "//:" });
         try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "the engine has no `{s}` over a tree", .{verb}), got.refused);
     }
@@ -78,6 +89,26 @@ test "the real engine's cquery is engine/config's: an unknown flag is its exit 2
     try t.expectEqual(@as(u8, 2), code);
     try t.expect(std.mem.indexOf(u8, err.written(), "--nope") != null);
     try t.expectEqualStrings("", out.written());
+}
+
+test "the real engine's ctargets is engine/config's: the targets of the tree by name, and --json its exit 2" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try kit.memTree(a, &.{
+        .{ "RULES.toml", "build_file_name = \"BUCK\"\nglobals = \"defs.bzl\"\n\n[cells]\n\"root\" = \".\"\n" },
+        .{ "defs.bzl", "def _i(ctx):\n    return []\n\ns = rule(impl = _i, attrs = {})\n" },
+        .{ "BUCK", "s(name = \"z\")\ns(name = \"a\")\n" },
+    });
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), engine.real().run(t.allocator, m.tree(), .{ .verb = .ctargets, .args = &.{"root//:"} }, &out.writer, &err.writer));
+    try t.expectEqualStrings("root//:a (<unspecified>)\nroot//:z (<unspecified>)\n", out.written());
+    try t.expectEqualStrings("", err.written());
+    var out2: std.Io.Writer.Allocating = .init(a);
+    var err2: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 2), engine.real().run(t.allocator, m.tree(), .{ .verb = .ctargets, .args = &.{ "--json", "root//:" } }, &out2.writer, &err2.writer));
+    try t.expect(std.mem.indexOf(u8, err2.written(), "--json") != null);
 }
 
 test "the real engine's targets answers exit 1 and says so when the globals cannot be made for want of memory" {

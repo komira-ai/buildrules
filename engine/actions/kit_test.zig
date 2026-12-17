@@ -283,6 +283,16 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
             if (x.executable) |e| try w.print(" executable {}", .{e});
             for (x.entries) |e| try w.print(" {s}=#{d}", .{ e.path, e.input });
         },
+        .download_file => |x| {
+            try w.print("{s}", .{x.url});
+            for (x.pins) |p| try w.print(" {f}", .{p});
+            if (x.size) |n| try w.print(" size {d}", .{n});
+            if (x.is_executable) try w.writeAll(" executable");
+        },
+        .cas_artifact => |x| {
+            try w.print("{f} size {d}", .{ x.pin, x.size });
+            if (x.is_executable) try w.writeAll(" executable");
+        },
     }
     return out.written();
 }

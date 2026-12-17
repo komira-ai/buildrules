@@ -27,9 +27,11 @@ _DEPS = [
 # The groups of Buck2's tests/core the harness runs: the tables of each are in the directory of its name, its data in buck2/<group>/.
 _GROUPS = [
     "analysis",
+    "audit",
     "cells",
     "cfg_constructor",
     "configurations",
+    "ctargets_command",
     "external_cells",
     "interpreter",
     "target_graph",
@@ -111,5 +113,5 @@ zig_coverage(
     expect = ["engine/testdata/" + f for f in ["runner.zig"] + _SRCS],
 )
 
-# The files of Buck2 include dotfiles (each data directory's .buckconfig, .buckconfig_no_external and .buckroot), which `**` does not match.
-scrub_files(extra = native.glob(["buck2/**/.buckconfig*", "buck2/**/.buckroot"]))
+# The files of Buck2 include dotfiles (each data directory's .buckconfig, .buckconfig_no_external and .buckroot, one .bucksettings.toml), which `**` does not match.
+scrub_files(extra = native.glob(["buck2/**/.buckconfig*", "buck2/**/.buckroot", "buck2/**/.bucksettings.toml"]))
