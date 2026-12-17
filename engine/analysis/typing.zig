@@ -186,13 +186,13 @@ pub const json = named(.json, json_text);
 pub const output = named(.output, "Artifact | OutputArtifact | str");
 
 /// Whether `ctx.actions.write_json` writes `v`, its elements aside: None, a bool, an int, a string, a list, a tuple, a dict, a struct,
-/// a record, an enum value, a command-line argument (a label, a cell path, an artifact, an output artifact, a `cmd_args`, ...), or a
-/// provider instance.
+/// a record, an enum value, a command-line argument (a label, a cell path, an artifact, an output artifact, a `cmd_args`, ...), a
+/// transitive set's json projection, or a provider instance.
 pub fn isJson(v: Value) bool {
     return switch (v) {
         .none, .bool, .int, .string, .list, .tuple, .dict, .record, .enum_value => true,
         .structure => |s| s.kind == .structure,
-        .host => isArg(v) or @import("provider.zig").Instance.fromValue(v) != null,
+        .host => isArg(v) or isHost(v, "TransitiveSetJsonProjection") or @import("provider.zig").Instance.fromValue(v) != null,
         else => false,
     };
 }

@@ -168,6 +168,7 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_artifact", .value = .{ .builtin = &test_artifact } },
         .{ .name = "test_associated", .value = .{ .builtin = &test_associated } },
         .{ .name = "test_extend", .value = .{ .builtin = &test_extend } },
+        .{ .name = "test_json_projection", .value = .{ .builtin = &test_json_projection } },
         .{ .name = "test_write_macros", .value = .{ .builtin = &test_write_macros } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
@@ -213,6 +214,31 @@ fn stepOutput(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.A
     const v = try o.declare(ev, null, args.positional[1].string, false, false);
     _ = try analysis.artifact.bindOutput(ev, v, 0);
     return v;
+}
+
+const test_json_projection: eval.value.Builtin = .{ .name = "test_json_projection", .call = jsonProjection };
+
+/// What `test_json_projection(values)` makes: a transitive set's json projection (engine/tset) standing for `values`.
+const JsonProjection = struct {
+    p: analysis.cmd_args.Projection,
+    held: []const eval.value.Value,
+
+    const kind: eval.value.HostKind = .{ .name = "TransitiveSetJsonProjection", .repr = write };
+
+    fn write(_: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
+        try w.writeAll("test_json_projection(...)");
+    }
+
+    fn values(p: *const analysis.cmd_args.Projection, _: *eval.interp.Eval) eval.interp.Error![]const eval.value.Value {
+        return @as(*const JsonProjection, @fieldParentPtr("p", p)).held;
+    }
+};
+
+fn jsonProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_json_projection", 1, 1);
+    const x = try ev.arena.create(JsonProjection);
+    x.* = .{ .p = .{ .set = x, .index = 0, .values = JsonProjection.values }, .held = args.positional[0].list.items.items };
+    return .{ .host = .{ .kind = &JsonProjection.kind, .ptr = &x.p } };
 }
 
 fn makeArtifact(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {

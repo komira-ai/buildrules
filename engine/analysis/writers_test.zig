@@ -55,7 +55,7 @@ test "writers: a cmd_args with every part, a ValidationSpec and a CommandExecuto
 }
 
 test "storable: a cmd_args is storable when its arguments, hidden arguments and origin are; a dict when its keys and values are" {
-    const named = [_]*const eval.value.HostKind{&opaque_kind};
+    const named = [_]storable.Kind{.{ .kind = &opaque_kind }};
     var good = [_]Value{.{ .string = "x" }};
     var bad = [_]Value{opaque_value};
     var with_origin: cmd_args.Options = .{ .relative_to = opaque_value };
@@ -76,4 +76,10 @@ test "storable: a cmd_args is storable when its arguments, hidden arguments and 
     try d.map.put(t.allocator, .{ .value = Value.of(1), .hash = 1 }, opaque_value);
     try t.expect(!storable.storable(.{ .dict = &d }, &.{}));
     try t.expect(storable.storable(.{ .dict = &d }, &named));
+    // Inputs are storable when each group in them is.
+    const groups = [_]Value{opaque_value};
+    const in: cmd_args.Inputs = .{ .artifacts = &.{}, .groups = &groups };
+    const in_value: Value = .{ .host = .{ .kind = &cmd_args.inputs_kind, .ptr = &in } };
+    try t.expect(!storable.storable(in_value, &.{}));
+    try t.expect(storable.storable(in_value, &named));
 }

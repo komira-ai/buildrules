@@ -35,7 +35,7 @@ pub const step = steps.run;
 
 /// The kinds of host values of this module that a store keeps: a `DynamicValue`, which a provider may hold. A caller gives them to the
 /// analysis (`Inputs.storable_kinds` of engine/analysis).
-pub const storable_kinds = [_]*const eval.value.HostKind{&values.dynamic_value_kind};
+pub const storable_kinds = [_]analysis.storable.Kind{.{ .kind = &values.dynamic_value_kind }};
 
 /// What a host gives a package evaluation whose rules are analysed with dynamic steps: engine/analysis's natives, with
 /// `dynamic_actions` and `dynattrs`. Made in `a`.

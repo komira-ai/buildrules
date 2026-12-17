@@ -61,7 +61,7 @@ const Function = eval.value.Function;
 pub const Options = struct {
     /// The kinds of host values that a store keeps besides those of engine/analysis and a `DynamicValue` (storable.zig of
     /// engine/analysis): the kinds a caller gives the analysis as `Inputs.storable_kinds`.
-    storable_kinds: []const *const eval.value.HostKind = &.{},
+    storable_kinds: []const analysis.storable.Kind = &.{},
 };
 
 /// The dynamic steps of one analysis: the target's, or a step's.
@@ -294,15 +294,15 @@ fn finish(ctx: *anyopaque, ev: *Eval) Error!void {
 }
 
 /// The kinds of host values a store keeps besides those of engine/analysis: `options.storable_kinds` and a `DynamicValue`.
-pub fn storableKinds(a: Allocator, options: Options) Allocator.Error![]const *const eval.value.HostKind {
-    const kinds = try a.alloc(*const eval.value.HostKind, options.storable_kinds.len + 1);
+pub fn storableKinds(a: Allocator, options: Options) Allocator.Error![]const analysis.storable.Kind {
+    const kinds = try a.alloc(analysis.storable.Kind, options.storable_kinds.len + 1);
     @memcpy(kinds[0..options.storable_kinds.len], options.storable_kinds);
-    kinds[kinds.len - 1] = &values.dynamic_value_kind;
+    kinds[kinds.len - 1] = .{ .kind = &values.dynamic_value_kind };
     return kinds;
 }
 
 /// Checks that what the step `p` keeps is storable (see the file comment), and freezes it.
-fn settle(ev: *Eval, p: *Pending, kinds: []const *const eval.value.HostKind) Error!void {
+fn settle(ev: *Eval, p: *Pending, kinds: []const analysis.storable.Kind) Error!void {
     const method = switch (p.form) {
         .output => "dynamic_output",
         .actions => "dynamic_output_new",
@@ -329,7 +329,7 @@ fn settle(ev: *Eval, p: *Pending, kinds: []const *const eval.value.HostKind) Err
 }
 
 /// The first value in `v` that is not storable, or null; freezes each value in it.
-fn unstorable(v: attrs.AttrValue, kinds: []const *const eval.value.HostKind) ?Value {
+fn unstorable(v: attrs.AttrValue, kinds: []const analysis.storable.Kind) ?Value {
     switch (v) {
         .output, .artifact_value, .dynamic_value => return null,
         .value => |x| {
