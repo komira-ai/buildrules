@@ -99,6 +99,8 @@ pub const Fixture = struct {
     failure: analysis.Failure = .{},
     /// Each analysis's `ctx.actions` is an `Acting`, which binds outputs; else the analysis's own.
     acting: bool = false,
+    /// What each analysis calls once it is done (`Inputs.finish`).
+    finish: ?analysis.Finish = null,
 
     const Done = struct { node: *const config.configured.Node, collection: *const analysis.Collection };
 
@@ -145,7 +147,7 @@ pub const Fixture = struct {
             for (n.deps) |d| _ = try f.analyseNode(d, true);
         }
         f.runs += 1;
-        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders() };
+        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish };
         if (f.acting) {
             const o = try f.a.create(analysis.Outputs);
             o.* = try analysis.Outputs.init(f.a, n.label);
@@ -209,8 +211,13 @@ pub const Fixture = struct {
 /// call, as Buck2's tests of `cmd_args` have them (app/buck2_build_api_tests/src/interpreter/rule_defs/cmd_args/testing.rs):
 /// `get_args(x)`, the argument list of `x` rendered through `resolver`; `render_args(x, env = {})`, all of what render.zig gives, as a
 /// struct of `argv`, `env` (a list of `(name, value)`), `inputs`, `requires` (what the command needs of each input), `outputs` and
-/// `hidden` (lists of paths); `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; and `check_written(x)`, the
-/// repr of `x` once each writer shorter than it has refused it.
+/// `hidden` (lists of paths); `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; `check_written(x)`, the
+/// repr of `x` once each writer shorter than it has refused it; and what the module of actions does with this module:
+/// `test_associate(artifact, [artifact, ...])`, the artifact carrying those (artifact.zig, `withAssociated`); `test_json_args(artifact,
+/// content)`, a `WriteJsonCliArgs` (cmd_args.zig, `jsonArgs`); `test_freeze(x)`, `x` frozen as an analysis freezes what it returns, and
+/// then returned; `test_argv(x, root = None)`, the argument list of `x` with each path
+/// below `root` when given (render.zig, `argv`); and `test_walk_json(content, lenient = False)`, the artifacts the JSON content reads
+/// (cmd_args.zig, `walkJson`).
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -219,6 +226,11 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "render_args", .value = .{ .builtin = &b_render_args } },
         .{ .name = "make_inputs", .value = .{ .builtin = &b_make_inputs } },
         .{ .name = "check_written", .value = .{ .builtin = &b_check_written } },
+        .{ .name = "test_associate", .value = .{ .builtin = &b_associate } },
+        .{ .name = "test_json_args", .value = .{ .builtin = &b_json_args } },
+        .{ .name = "test_argv", .value = .{ .builtin = &b_argv } },
+        .{ .name = "test_freeze", .value = .{ .builtin = &b_freeze } },
+        .{ .name = "test_walk_json", .value = .{ .builtin = &b_walk_json } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -315,6 +327,48 @@ pub const Acting = struct {
         return .none;
     }
 };
+
+const b_associate: eval.value.Builtin = .{ .name = "test_associate", .call = associate };
+const b_json_args: eval.value.Builtin = .{ .name = "test_json_args", .call = jsonArgs };
+const b_argv: eval.value.Builtin = .{ .name = "test_argv", .call = argvOf };
+const b_freeze: eval.value.Builtin = .{ .name = "test_freeze", .call = freezeOf };
+const b_walk_json: eval.value.Builtin = .{ .name = "test_walk_json", .call = walkJson };
+
+fn associate(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_associate", 2, 2);
+    const items = args.positional[1].list.items.items;
+    const xs = try ev.arena.alloc(*const analysis.Artifact, items.len);
+    for (items, xs) |v, *x| x.* = analysis.Artifact.fromValue(v).?;
+    return (try analysis.artifact.withAssociated(ev.arena, analysis.Artifact.fromValue(args.positional[0]).?, xs)).toValue();
+}
+
+fn jsonArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_json_args", 2, 2);
+    return analysis.cmd_args.jsonArgs(ev.arena, args.positional[0], args.positional[1]);
+}
+
+fn freezeOf(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_freeze", 1, 1);
+    eval.value.freeze(args.positional[0]);
+    return args.positional[0];
+}
+
+fn argvOf(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [2]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_argv", args, &.{ .{ .name = "x", .required = true, .positional_only = true }, .{ .name = "root", .named_only = true } }, &given);
+    const root: ?[]const u8 = if (given[1]) |r| r.string else null;
+    return stringList(ev, try analysis.render.argv(ev, given[0].?, resolver, root));
+}
+
+fn walkJson(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [2]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_walk_json", args, &.{ .{ .name = "content", .required = true, .positional_only = true }, .{ .name = "lenient", .named_only = true } }, &given);
+    var c: analysis.cmd_args.Collected = .{ .lenient = if (given[1]) |l| l.bool else false };
+    try analysis.cmd_args.walkJson(ev, given[0].?, &c);
+    const l = try eval.ops.newList(ev, c.inputs.items.len);
+    for (c.inputs.items) |m| l.items.appendAssumeCapacity(m.artifact.toValue());
+    return .{ .list = l };
+}
 
 const b_get_args: eval.value.Builtin = .{ .name = "get_args", .call = getArgs };
 const b_render_args: eval.value.Builtin = .{ .name = "render_args", .call = renderArgs };

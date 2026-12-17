@@ -2,11 +2,11 @@
 //! format reads. A value is storable when it is plain data (None, a bool, a number, a string, a range, an enum value, and a list,
 //! tuple, dict, set, struct or record of storable values), a label, an artifact or an output artifact (artifact.zig), a provider
 //! instance whose fields are storable, a collection or a dependency whose providers are, a `cmd_args` whose arguments and options are,
-//! the inputs of one (cmd_args.zig), a `ValidationSpec` whose result is, a `CommandExecutorConfig` whose fields are, a
-//! `RequiredTestLocalResource`, or a host value of a kind the caller names (the transitive sets of the modules after this one). A
-//! function (a `def`, a `lambda`, a builtin, a bound method, a `partial`), a type, a record or enum type, a namespace (`json`, which
-//! holds builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list that holds itself) is
-//! not.
+//! the inputs of one, a `WriteJsonCliArgs` whose content is (cmd_args.zig), a `ValidationSpec` whose result is, a
+//! `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, or a host value of a kind the caller names (the transitive
+//! sets of the modules after this one). A function (a `def`, a `lambda`, a builtin, a bound method, a `partial`), a type, a record or
+//! enum type, a namespace (`json`, which holds builtins), a provider type and any other host value are not. A value nested past
+//! `max_nesting` (a list that holds itself) is not.
 //!
 //! The flag is computed when a collection is made from what an analysis returned, after the analysis froze it: no later change can
 //! make a stored value hold a function.
@@ -70,6 +70,10 @@ fn host(v: Value, h: eval.value.Host, others: []const *const eval.value.HostKind
         const items = every(c.items.items, others, depth);
         const hidden = every(c.hidden.items, others, depth);
         return relative and items and hidden;
+    }
+    if (cmd_args.JsonArgs.fromValue(v)) |j| {
+        const content = at(j.content, others, depth + 1);
+        return at(j.artifact, others, depth + 1) and content;
     }
     if (h.kind == &build_info.validation_spec_kind) return at(build_info.ValidationSpec.of(v).result, others, depth + 1);
     if (h.kind == &config_info.executor_kind) return every(@as(*const eval.value.Struct, @ptrCast(@alignCast(h.ptr))).values, others, depth);
