@@ -180,6 +180,6 @@ test "write_json: with_inputs = True gives a WriteJsonCliArgs that writes the fi
 
 test "actions: ctx.actions is written <ctx.actions> and lists its methods" {
     try kit.expectBody("    out = [repr(ctx.actions), dir(ctx.actions), hasattr(ctx.actions, \"run_later\")]\n",
-        \\["<ctx.actions>", ["cas_artifact", "copied_dir", "copy_dir", "copy_file", "declare_output", "download_file", "symlink_file", "symlinked_dir", "write", "write_json"], False]
+        \\["<ctx.actions>", ["cas_artifact", "copied_dir", "copy_dir", "copy_file", "declare_output", "download_file", "run", "symlink_file", "symlinked_dir", "write", "write_json"], False]
     );
 }

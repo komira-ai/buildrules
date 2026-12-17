@@ -5,7 +5,9 @@
 //!
 //! What is a hit, on any line of any file (BUCK files, `.bzl`, Markdown and Zig alike), in any case:
 //!  - a service name anywhere, inside an identifier too (`JobSchedulerClient`, `tierstore_put`): `service_words`;
-//!  - a protocol word as a whole word: a letter or digit on either side ends the match (`reapi` is a hit, `preapi` is not): `protocol_words`.
+//!  - a protocol word as a whole word: a letter or digit on either side ends the match (`reapi` is a hit, `preapi` is not): `protocol_words`;
+//!    except, in a file below engine/actions/, inside one of `buck2_names`, Buck2's own Starlark names that hold a protocol word, met
+//!    as a whole name: the engine takes them as Buck2 does (`ctx.actions.run` records them) and speaks no protocol with them.
 //!
 //! Exempt: a path below engine/store/ or engine/client/ whose next part is `farm` or starts with `farm.` or `farm_` (the directory
 //! engine/client/farm/, or the files engine/client/farm.zig and engine/client/farm_test.zig beside it). `farmer` is not exempt. Exempt
@@ -45,6 +47,11 @@ pub const protocol_words = [_][]const u8{
     "BatchReadBlobs",
 };
 
+/// The names of Buck2's Starlark API that hold a protocol word: the parameters of `ctx.actions.run` the engine takes and records
+/// (engine/actions/run.zig, engine/actions/docs/run-arguments.md). Each is exempt only below engine/actions/, as a whole name, spelled
+/// as Buck2 spells it.
+pub const buck2_names = [_][]const u8{ "remote_execution_dependencies", "remote_execution_dynamic_image" };
+
 /// The members of the standard library that reach the operating system's files, named after a `.`.
 pub const disk_members = [_][]const u8{ "fs", "posix", "os" };
 
@@ -82,12 +89,23 @@ fn isWordChar(c: u8) bool {
     return std.ascii.isAlphanumeric(c);
 }
 
-/// Whether `line` holds `word` (any case) with no letter or digit just before or just after it.
-fn holdsWord(line: []const u8, word: []const u8) bool {
+/// Whether `line` holds `word` (any case) with no letter or digit just before or just after it, other than, when `buck2` (the file is
+/// below engine/actions/), at the start of one of `buck2_names` met as a whole name.
+fn holdsWord(line: []const u8, word: []const u8, buck2: bool) bool {
     var from: usize = 0;
     while (std.ascii.indexOfIgnoreCasePos(line, from, word)) |at| : (from = at + 1) {
         const end = at + word.len;
-        if ((at == 0 or !isWordChar(line[at - 1])) and (end == line.len or !isWordChar(line[end]))) return true;
+        if ((at == 0 or !isWordChar(line[at - 1])) and (end == line.len or !isWordChar(line[end])) and !(buck2 and buck2NameAt(line, at))) return true;
+    }
+    return false;
+}
+
+/// Whether one of `buck2_names` starts at `at` in `line` as a whole name: no character of a name just before or just after it.
+fn buck2NameAt(line: []const u8, at: usize) bool {
+    if (at != 0 and isNameChar(line[at - 1])) return false;
+    for (buck2_names) |n| {
+        const end = at + n.len;
+        if (std.mem.startsWith(u8, line[at..], n) and (end == line.len or !isNameChar(line[end]))) return true;
     }
     return false;
 }
@@ -129,13 +147,14 @@ fn holdsName(line: []const u8, name: []const u8) bool {
 pub fn scan(hits: *std.ArrayList(Hit), path: []const u8, text: []const u8) !void {
     const farm = !exempt(path) and !vendored(path);
     const disk = diskRuled(path);
+    const buck2 = std.mem.startsWith(u8, path, "engine/actions/");
     var lines = std.mem.splitScalar(u8, text, '\n');
     var n: usize = 0;
     while (lines.next()) |line| {
         n += 1;
         if (farm) {
             for (service_words) |w| if (std.ascii.indexOfIgnoreCase(line, w) != null) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .service });
-            for (protocol_words) |w| if (holdsWord(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .protocol });
+            for (protocol_words) |w| if (holdsWord(line, w, buck2)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .protocol });
         }
         if (disk) {
             for (disk_members) |w| if (holdsMember(line, w)) try hits.append(.{ .path = path, .line = n, .word = w, .kind = .disk });
@@ -242,6 +261,26 @@ test "Buck2's files copied below engine/testdata/buck2 may name the protocol; a 
         try reportOf(a, "engine/testdata/buck2x/cfg_rules.bzl", "remote_execution = True\n"),
     );
     try t.expect(!vendored("engine/testdata/runner.zig"));
+}
+
+test "Buck2's run parameters that hold a protocol word are no hit as whole names below engine/actions; the word is, alone, in another name or spelling, or elsewhere" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    try t.expectEqualStrings("", try reportOf(a, "engine/actions/run.zig", "    remote_execution_dependencies,\n.remote_execution_dynamic_image = null,\n| `remote_execution_dependencies` | x |\nremote_execution_dynamic_image"));
+    const hit = "engine/actions/run.zig:{d}: names `remote_execution` (a word of the remote build protocol); only engine/store/farm and engine/client/farm may (engine/README.md)";
+    var want = std.ArrayList(u8).init(a);
+    for (1..7) |n| {
+        if (n != 1) try want.append('\n');
+        try want.writer().print(hit, .{n});
+    }
+    // Another name, a longer or a shorter one, one in another case, one with a name character before it, and the word beside an exempt name.
+    try t.expectEqualStrings(want.items, try reportOf(a, "engine/actions/run.zig", "remote_execution_policy = 1\nremote_execution_dependencies_x\nremote_execution_dependencie\nREMOTE_EXECUTION_DEPENDENCIES\nx_remote_execution_dependencies\nremote_execution_dynamic_image remote_execution\n"));
+    // Outside engine/actions, the names are hits.
+    try t.expectEqualStrings(
+        "engine/job/job.zig:1: names `remote_execution` (a word of the remote build protocol); only engine/store/farm and engine/client/farm may (engine/README.md)",
+        try reportOf(a, "engine/job/job.zig", "remote_execution_dependencies remote_execution_dynamic_image\n"),
+    );
 }
 
 test "a path that only resembles a farm directory is not exempt" {
