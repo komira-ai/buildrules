@@ -129,7 +129,8 @@ test "provider: a default must not change: frozen values, scalars and tuples, st
         \\
     ;
     const fs = comptime shows(defs, "DefaultsInfo()") ++ [_][2][]const u8{.{ "pkg/lib.bzl", lib }};
-    try kit.expectOutcome(&fs, "//pkg:t", "storable false: Providers([" ++ default_info ++ ", OutInfo(out=DefaultsInfo(s=struct(a=(1, \"x\"), b=[1]), l=[], d={}, f=<function frozen_fn>, i=InnerInfo(x=1), r=record[R](a=1)))])");
+    // Storable: `frozen_fn`, a def at the top level of lib.bzl that its global holds, is kept by reference (storable.zig).
+    try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=DefaultsInfo(s=struct(a=(1, \"x\"), b=[1]), l=[], d={}, f=<function frozen_fn>, i=InnerInfo(x=1), r=record[R](a=1)))])");
     try expectShows("X = provider_field(typing.Any, default = DefaultInfo)\n", "repr(X)", "\"ProviderField(typing.Any, default = DefaultInfo)\"");
     // The empty list a field keeps is frozen: an instance cannot change what the next one gets.
     try expectShowsRefused("XInfo = provider(fields = {\"l\": provider_field(list, default = [])})\n", "XInfo().l.append(1)", "cannot append to frozen list");
