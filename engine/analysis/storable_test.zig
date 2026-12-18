@@ -1,5 +1,5 @@
 //! The storable flag of each provider instance and collection (storable.zig): plain data, labels, providers, dependencies and the
-//! host kinds the caller names are storable, and so are a top-level def its module's global holds and a named rule, kept by reference;
+//! host kinds the caller names are storable, and so are a top-level def its module's global holds and a rule, kept by reference;
 //! lambdas, closures and other functions, types and other host values are not.
 
 const std = @import("std");
@@ -26,6 +26,11 @@ fn holding(comptime values: []const u8) [2][2][]const u8 {
         \\        return 1
         \\    return inner
         \\closure = _factory()
+        \\def _capturing(x):
+        \\    def reads():
+        \\        return x
+        \\    return reads
+        \\capturing = _capturing(1)
         \\top_lambda = lambda: 1
         \\def redefined():
         \\    return 1
@@ -43,7 +48,6 @@ fn holding(comptime values: []const u8) [2][2][]const u8 {
         \\def _b(ctx):
         \\    return [DefaultInfo(), FooInfo(a = 1)]
         \\b = rule(impl = _b, attrs = {})
-        \\unnamed_rules = [rule(impl = _b, attrs = {})]
         \\def _t(ctx):
         \\    dep = ctx.attrs.d
         \\    return [DefaultInfo(), InInfo(v = [ItemInfo(v = v) for v in
@@ -107,20 +111,20 @@ test "storable: plain data, labels, providers and dependencies are storable" {
 
 test "storable: lambdas, closures, builtins, bound methods, partials, types, namespaces, provider types and other host values are not, at any depth" {
     try expectFlags(.{
-        .values = "[closure, top_lambda, lambda: 1, len, \"\".join, partial(named), int, R, E, field(int), json, FooInfo, ctx.actions, ctx, [closure], {closure: 1}, set([closure]), (1, closure), struct(f = closure), FooInfo(a = FooInfo(a = closure))]",
-        .want = &([_]bool{false} ** 20),
+        .values = "[closure, capturing, top_lambda, lambda: 1, len, \"\".join, partial(named), int, R, E, field(int), json, FooInfo, ctx.actions, ctx, [closure], {closure: 1}, set([closure]), (1, closure), struct(f = closure), FooInfo(a = FooInfo(a = closure))]",
+        .want = &([_]bool{false} ** 21),
     });
 }
 
-test "storable: a def at the top level of a module, held by its global, and a rule a global named are kept by reference, at any depth" {
+test "storable: a def at the top level of a module, held by its global, and a rule are kept by reference, at any depth" {
     try expectFlags(.{
         .values = "[named, redefined, b, [named], {named: 1}, set([named]), (1, b), struct(f = named), FooInfo(a = FooInfo(a = named))]",
         .want = &([_]bool{true} ** 9),
     });
 }
 
-test "storable: a top-level def no global holds any more, and a rule no global named, have no reference and are not storable" {
-    try expectFlags(.{ .values = "[first_redefined, shadowed_fn, unnamed_rules[0]]", .want = &.{ false, false, false } });
+test "storable: a top-level def no global holds any more has no reference and is not storable" {
+    try expectFlags(.{ .values = "[first_redefined, shadowed_fn]", .want = &.{ false, false } });
 }
 
 test "storable: a value that holds itself is not storable; the providers beside it keep their own flags" {

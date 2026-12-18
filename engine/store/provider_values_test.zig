@@ -389,7 +389,6 @@ test "provider values: each function a store cannot keep by reference, and each 
         \\def redefined():
         \\    return 2
         \\
-        \\unnamed = [rule(impl = redefined, attrs = {})]
         \\
         \\def _p(v):
         \\    return "x"
@@ -404,7 +403,6 @@ test "provider values: each function a store cannot keep by reference, and each 
         .{ .body = "    out = {len: 1}", .want = message("providers[OutInfo].out.keys()[0]", "the builtin function `len`") },
         .{ .body = "    out = (1, \"\".join)", .want = message("providers[OutInfo].out[1]", "the method `join`, bound to a value") },
         .{ .body = "    out = set([partial(redefined)])", .want = message("providers[OutInfo].out[0]", "a `partial`") },
-        .{ .body = "    out = unnamed[0]", .want = message("providers[OutInfo].out", "a rule no global named") },
         .{ .body = "    out = transitive_set()", .want = message("providers[OutInfo].out", "a transitive set definition no global named") },
         .{ .body = "    out = struct(t = typing.Any)", .want = message("providers[OutInfo].out.t", "a value of type `type`") },
         .{ .body = "    out = json", .want = message("providers[OutInfo].out", "a value of type `namespace`") },

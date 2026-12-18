@@ -5,7 +5,7 @@
 //! **What a store keeps** is what engine/analysis/storable.zig says is storable: plain data, labels, artifacts, providers, `cmd_args`
 //! and Buck2's other values of data, transitive sets, and definitions, kept by their module and name (a function made by a `def` at
 //! the top level of its module and held by its global there, a rule, a transitive set definition). A lambda, a closure (a function
-//! defined inside another function), a builtin, a bound method, a `partial`, a type, a namespace, a rule or a definition no global
+//! defined inside another function), a builtin, a bound method, a `partial`, a type, a namespace, a transitive set definition no global
 //! named, and any other value of the host are not; nor is a value nested past `provider_format.max_depth`, nor a dependency whose own
 //! providers are not storable. The refusal names the value by its path from the collection, written as Starlark reads it, a set's
 //! nodes by their place below it:
@@ -98,7 +98,6 @@ const Bad = union(enum) {
     builtin: []const u8,
     bound: []const u8,
     partial,
-    unnamed_rule,
     unnamed_definition,
     dependency: []const u8,
     deep,
@@ -266,7 +265,7 @@ const Conv = struct {
         if (analysis.storable.topLevel(f)) return .{ .function = .{ .kind = .def, .module = f.module.path, .name = f.name } };
         if (std.mem.eql(u8, f.name, "lambda")) return c.refuse(.{ .lambda = f.module.path }, depth);
         const n: Bad.Named = .{ .name = f.name, .module = f.module.path };
-        return c.refuse(if (f.env != null) .{ .closure = n } else .{ .unheld = n }, depth);
+        return c.refuse(if (analysis.storable.nested(f)) .{ .closure = n } else .{ .unheld = n }, depth);
     }
 
     fn host(c: *Conv, v: Value, h: eval.value.Host, depth: usize) ConvError!format.Value {
@@ -316,8 +315,8 @@ const Conv = struct {
         }
         if (h.kind == &rule.spec.kind) {
             const r: *const rule.Rule = @ptrCast(@alignCast(h.ptr));
-            const n = r.name orelse return c.refuse(.unnamed_rule, depth);
-            return .{ .function = .{ .kind = .rule, .module = r.path, .name = n } };
+            // A package that made a rule no global named is refused (engine/rule's package.zig).
+            return .{ .function = .{ .kind = .rule, .module = r.path, .name = r.name.? } };
         }
         if (dynamic.values.DynamicValue.fromValue(v)) |d| return .{ .dynamic_value = .{ .owner = d.pending.owner.text, .step = d.pending.index } };
         return c.refuse(.{ .other = h.kind.name }, depth);
@@ -414,7 +413,6 @@ fn badText(a: Allocator, bad: Bad) Allocator.Error![]const u8 {
         .builtin => |n| std.fmt.allocPrint(a, "the builtin function `{s}`", .{n}),
         .bound => |n| std.fmt.allocPrint(a, "the method `{s}`, bound to a value", .{n}),
         .partial => "a `partial`",
-        .unnamed_rule => "a rule no global named",
         .unnamed_definition => "a transitive set definition no global named",
         .dependency => |l| std.fmt.allocPrint(a, "the dependency `{s}`, whose providers a store cannot keep", .{l}),
         .deep => std.fmt.allocPrint(a, "a value nested deeper than {d}", .{format.max_depth}),

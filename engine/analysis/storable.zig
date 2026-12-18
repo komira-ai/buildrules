@@ -6,9 +6,9 @@
 //! `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, or a host value of a kind the caller names (`Kind`: the
 //! transitive sets of the modules after this one), when that kind's own test says so. A definition is storable too, kept by its module
 //! and name (engine/store/docs/provider-format.md, "function"): a function made by a `def` at the top level of a module that the
-//! module's global of its name holds (`topLevel`), and a rule a global named. Any other function (a `lambda`, a `def` inside another
-//! function, which is a closure, a builtin, a bound method, a `partial`), a type, a record or enum type, a namespace (`json`, which holds
-//! builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list that holds itself) is
+//! module's global of its name holds (`topLevel`), and a rule (a package names every rule it makes). Any other function (a `lambda`,
+//! a `def` inside another function, a builtin, a bound method, a `partial`), a type, a record or enum type, a namespace (`json`, which
+//! holds builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list that holds itself) is
 //! not, nor an artifact whose associated artifacts, each a level below the one it is associated with, are (`within`).
 //!
 //! The flag is computed when a collection is made from what an analysis returned, after the analysis froze it: no later change can
@@ -66,10 +66,18 @@ fn at(v: Value, others: []const Kind, depth: usize) bool {
     };
 }
 
-/// Whether `f` is kept by reference: made by a `def` with no function around it (a `lambda` is named `lambda`, which no global can
-/// be), and held by the global of its name in its module, which a reader of the store finds it by.
+/// Whether `f` was made by a `def` inside a function: its frame is a call's (whose parent is the frame the function was defined
+/// in), or none when it reads no variable of the function around it. A `def` at the top level of a module has the module's top frame,
+/// which has no parent.
+pub fn nested(f: *const eval.value.Function) bool {
+    const frame = f.env orelse return true;
+    return frame.parent != null;
+}
+
+/// Whether `f` is kept by reference: made by a `def` at the top level of its module (a `lambda` is named `lambda`, which no global
+/// can be), and held by the global of its name there, which a reader of the store finds it by.
 pub fn topLevel(f: *const eval.value.Function) bool {
-    if (f.env != null) return false;
+    if (nested(f)) return false;
     const m = f.module;
     for (m.resolution.globals, m.slots) |n, slot| {
         if (!std.mem.eql(u8, n, f.name)) continue;
@@ -111,8 +119,9 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
     }
     if (h.kind == &build_info.validation_spec_kind) return at(build_info.ValidationSpec.of(v).result, others, depth + 1);
     if (h.kind == &config_info.executor_kind) return every(@as(*const eval.value.Struct, @ptrCast(@alignCast(h.ptr))).values, others, depth);
-    // A rule is kept by its file and the global that named it: one no global named has neither.
-    if (h.kind == &rule.spec.kind) return @as(*const rule.Rule, @ptrCast(@alignCast(h.ptr))).name != null;
+    // A rule is kept by its file and the global that named it: a package that made a rule no global named is refused
+    // (engine/rule's package.zig), so every rule a value holds is named.
+    if (h.kind == &rule.spec.kind) return true;
     for (others) |k| {
         if (h.kind == k.kind) return if (k.storable) |f| f(v) else true;
     }

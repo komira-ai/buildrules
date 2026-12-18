@@ -131,9 +131,9 @@ the rule `r` of `root//pkg/defs.bzl` returned providers a store cannot keep: `pr
 ```
 
 A function is kept by its module and name: a function made by a `def` at the top level of its module, when the module's global of
-that name holds it; a rule a global named; a transitive set definition a global named. A lambda, a function defined inside another
-(a closure), a function no global holds any more, a builtin function, a bound method, a `partial`, a type, a namespace, a rule or a
-definition no global named, a value nested 1000 deep and a dependency whose own providers a store cannot keep are refused, each by
+that name holds it; a rule (a package names every rule it makes); a transitive set definition a global named. A lambda, a function defined inside another
+(a closure), a function no global holds any more, a builtin function, a bound method, a `partial`, a type, a namespace, a transitive
+set definition no global named, a value nested 1000 deep (an artifact's associated artifacts too) and a dependency whose own providers a store cannot keep are refused, each by
 what it is. A value inside a set is named by its path through the sets above it: `providers[OutInfo].out.children[1].value[0]`.
 
 ## Golden files
