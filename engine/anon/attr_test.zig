@@ -1,6 +1,7 @@
 //! An anon target's attributes: the name, each type's coercion and refusal, defaults, and the checks of the dict.
 
 const std = @import("std");
+const analysis = @import("analysis");
 const kit = @import("kit_test.zig");
 
 /// An anon rule `echo` whose attribute `v` has the type `ty`; it gives `P(x = ctx.attrs.v)`.
@@ -327,6 +328,19 @@ test "anon attr: a label takes the ProvidersLabel another anon target was given 
 
 test "anon attr: a source takes a bound output (defect: refused)" {
     try expectGiven("attrs.source()", "ctx.actions.write(\"w\", \"x\")", "<build artifact w bound to root//:t ({L})>\nwrite w [] -> [{t}/w]: \"x\"");
+}
+
+test "anon attr: a source given an artifact that carries associated artifacts gets it without them, as Buck2's get_bound_artifact (defect: they kept)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const fs = comptime kit.one(comptime echo("attrs.source()"), comptime given("ctx.actions.write(\"w\", cmd_args(ctx.actions.write(\"i\", \"y\")), with_inputs = True)"));
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &fs);
+    defer f.deinit();
+    _ = try f.analyse("//:t");
+    const given_v = analysis.Artifact.fromValue(f.caches.items[0].entries.items[0].coerced.values[0]).?;
+    try std.testing.expectEqualStrings("w", given_v.short);
+    try std.testing.expectEqual(0, given_v.associated.len);
 }
 
 test "anon attr: a select() default of any type is refused, naming the type and the attribute (defect: the default taken)" {

@@ -29,7 +29,7 @@
 //! | `option` | None, or what the inner type takes | that |
 //! | `dep`, `exec_dep` | a `Dependency` | it |
 //! | `toolchain_dep` | nothing: ``\`transition_dep\`, and \`toolchain_dep\` are not supported. By design, anon targets do not support configurations/transitions.`` | |
-//! | `source` | a promise artifact (any assertion it carries kept), or a source or bound output artifact | it (no module of the engine gives an artifact associated artifacts yet, which Buck2 drops here) |
+//! | `source` | a promise artifact (any assertion it carries kept), or a source or bound output artifact | it, without its associated artifacts (Buck2's `get_bound_artifact`) |
 //! | `arg` | a `ResolvedStringWithMacros` of an `attrs.arg(anon_target_compatible = True)` (else ``Arg attribute must have `anon_target_compatible` set to `True` ``), or a string | it |
 //! | `label` | a `ProvidersLabel` or a `TargetLabel` | a `ProvidersLabel` |
 //! | any other (`transition_dep`, `query`, `plugin_dep`) | nothing: ``Attr value of type `<type>` not supported`` | |
@@ -236,7 +236,9 @@ const Coercer = struct {
                 const bound = (try analysis.artifact.input(ev, v)).?;
                 try c.tag('A', 0);
                 try c.str(bound.key);
-                return bound.toValue();
+                // Buck2 gives it without its associated artifacts (`get_bound_artifact`).
+                if (bound.associated.len == 0) return bound.toValue();
+                return (try analysis.artifact.withAssociated(ev.arena, bound, &.{})).toValue();
             },
             .arg => if (analysis.macros.Resolved.fromValue(v)) |r| {
                 if (!r.anon_target_compatible) return ev.fail("Arg attribute must have `anon_target_compatible` set to `True`", &.{});
