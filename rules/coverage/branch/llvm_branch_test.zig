@@ -207,3 +207,17 @@ test "merge log: the expected version of a mismatch, the first lines of a log" {
     try t.expectEqualStrings("", try L.expectedVersions(a, "file header is corrupt\n"));
     try t.expectEqualStrings("3 7", try L.expectedVersions(a, "a; expected version = 3\nb; expected version = 7\nc; expected version = x\n"));
 }
+
+test "lld directory: bin/lld and the C++ runtime, and the LLVM libraries an lld loads when it names them" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const base = [_][]const u8{ "bin/lld", "lib/libgcc_s.so.1", "lib/libstdc++.so.6" };
+    const none = try L.lldDirFiles(a, "");
+    try t.expectEqual(base.len, none.len);
+    for (base, none) |w, g| try t.expectEqualStrings(w, g);
+    const two = try L.lldDirFiles(a, "libLLVM.so,libLLVMSupport.so");
+    const want = base ++ [_][]const u8{ "lib/libLLVM.so", "lib/libLLVMSupport.so" };
+    try t.expectEqual(want.len, two.len);
+    for (want, two) |w, g| try t.expectEqualStrings(w, g);
+}

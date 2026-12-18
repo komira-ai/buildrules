@@ -1,6 +1,7 @@
 """Checks of the graphs per Mojo version (rules/mojo/versions.bzl) that need no action. Each takes `refuse`, as the checks of subdirs.bzl do; the configured build is held
 by ci/mojo_versions.bzl."""
 
+load("//rules/mojo:toolchain.bzl", "lld_check_want", "lld_members")
 load("//rules/mojo:versions.bzl", "by_mojo", "check_mojos", "table_mojos", "unit_slot", "unsupported_mojo_branches")
 
 def _closure(v):
@@ -129,3 +130,24 @@ def a_version_whose_closure_is_not_its_graphs(refuse = fail):
 
 def a_version_holding_the_graph_of_another(refuse = fail):
     check_mojos(table(dict(THREE, **{"1.1.0": {"linux-64": graph("1.2.0")}})), refuse)
+
+def the_lld_of_mojo_1_3_0_takes_its_llvm_libraries(refuse = fail):
+    """The unpack of the lld of Mojo 1.3.0 (and later) holds the two LLVM libraries that lld loads from the compiler package's `lib/`; the unpack of
+    1.0.0, 1.1.0 and 1.2.0, whose lld has LLVM linked in, is what it was: lld and the C++ runtime alone."""
+    old = {
+        "bin/lld": "mojo/bin/lld",
+        "lib/libgcc_s.so.1": "libgcc/lib/libgcc_s.so.1",
+        "lib/libstdc++.so.6": "libstdcxx/lib/libstdc++.so.6",
+    }
+    for v in ["1.0.0", "1.1.0", "1.2.0"]:
+        if lld_members(v) != old:
+            refuse("the lld unpack of Mojo {} is {}, not {}".format(v, lld_members(v), old))
+    new = dict(old, **{"lib/libLLVM.so": "mojo/lib/libLLVM.so", "lib/libLLVMSupport.so": "mojo/lib/libLLVMSupport.so"})
+    for v in ["1.3.0", "1.10.0", "2.0.0"]:
+        if lld_members(v) != new:
+            refuse("the lld unpack of Mojo {} is {}, not {}".format(v, lld_members(v), new))
+        if lld_check_want(v) != {"lld": "24", "llvm_libs": "libLLVM.so,libLLVMSupport.so"}:
+            refuse("the lld check of Mojo {} requires {}".format(v, lld_check_want(v)))
+    for v in ["1.0.0", "1.1.0", "1.2.0"]:
+        if lld_check_want(v) != {"lld": "24"}:
+            refuse("the lld check of Mojo {} requires {}, not what it did".format(v, lld_check_want(v)))
