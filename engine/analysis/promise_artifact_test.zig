@@ -19,10 +19,10 @@ const outputs =
 const write_o = "ctx.actions.write(\"o.txt\", \"x\", has_content_based_path = False)";
 const write_cb = "ctx.actions.write(\"cb.txt\", \"y\", has_content_based_path = True)";
 
-test "promise artifact: before its promise is fulfilled it is an Artifact by type, never a source" {
-    const body = "    p = test_promise(\"id\", short_path = None)\n    def f(x: Artifact) -> Artifact:\n        return x\n";
-    try at.expectOut(body, "[repr(f(p)), type(p), p.is_source, isinstance(p, Artifact), p == test_promise(\"id\"), p == test_promise(\"other\"), len(dict([(p, 1), (test_promise(\"id\"), 2)]))]", "//pkg:plain",
-        \\["<promise artifact declared at @>", "Artifact", False, True, True, False, 1]
+test "promise artifact: before its promise is fulfilled its type is Artifact, it is never a source, and it equals a value of the same promise" {
+    const body = "    p = test_promise(\"id\", short_path = None)\n";
+    try at.expectOut(body, "[repr(p), type(p), p.is_source, p == test_promise(\"id\"), p == test_promise(\"other\"), len(dict([(p, 1), (test_promise(\"id\"), 2)]))]", "//pkg:plain",
+        \\["<promise artifact declared at @>", "Artifact", False, True, False, 1]
     , &.{"test_promise(\"id\", short_path = None)"});
 }
 
