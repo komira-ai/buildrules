@@ -1,5 +1,6 @@
 //! The storable flag of each provider instance and collection (storable.zig): plain data, labels, providers, dependencies and the
-//! host kinds the caller names are storable; functions, types and other host values are not.
+//! host kinds the caller names are storable, and so are a top-level def its module's global holds and a named rule, kept by reference;
+//! lambdas, closures and other functions, types and other host values are not.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -20,6 +21,21 @@ fn holding(comptime values: []const u8) [2][2][]const u8 {
         \\E = enum("x", "y")
         \\def named():
         \\    return 1
+        \\def _factory():
+        \\    def inner():
+        \\        return 1
+        \\    return inner
+        \\closure = _factory()
+        \\top_lambda = lambda: 1
+        \\def redefined():
+        \\    return 1
+        \\first_redefined = redefined
+        \\def redefined():
+        \\    return 2
+        \\def shadowed():
+        \\    return 1
+        \\shadowed_fn = shadowed
+        \\shadowed = 1
         \\def self_holding():
         \\    l = []
         \\    l.append(l)
@@ -27,6 +43,7 @@ fn holding(comptime values: []const u8) [2][2][]const u8 {
         \\def _b(ctx):
         \\    return [DefaultInfo(), FooInfo(a = 1)]
         \\b = rule(impl = _b, attrs = {})
+        \\unnamed_rules = [rule(impl = _b, attrs = {})]
         \\def _t(ctx):
         \\    dep = ctx.attrs.d
         \\    return [DefaultInfo(), InInfo(v = [ItemInfo(v = v) for v in
@@ -88,11 +105,22 @@ test "storable: plain data, labels, providers and dependencies are storable" {
     });
 }
 
-test "storable: functions, types, namespaces, provider types and other host values are not, at any depth" {
+test "storable: lambdas, closures, builtins, bound methods, partials, types, namespaces, provider types and other host values are not, at any depth" {
     try expectFlags(.{
-        .values = "[named, len, \"\".join, partial(named), int, R, E, field(int), json, FooInfo, ctx.actions, ctx, [named], {named: 1}, set([named]), (1, named), struct(f = named), FooInfo(a = FooInfo(a = named))]",
-        .want = &([_]bool{false} ** 18),
+        .values = "[closure, top_lambda, lambda: 1, len, \"\".join, partial(named), int, R, E, field(int), json, FooInfo, ctx.actions, ctx, [closure], {closure: 1}, set([closure]), (1, closure), struct(f = closure), FooInfo(a = FooInfo(a = closure))]",
+        .want = &([_]bool{false} ** 20),
     });
+}
+
+test "storable: a def at the top level of a module, held by its global, and a rule a global named are kept by reference, at any depth" {
+    try expectFlags(.{
+        .values = "[named, redefined, b, [named], {named: 1}, set([named]), (1, b), struct(f = named), FooInfo(a = FooInfo(a = named))]",
+        .want = &([_]bool{true} ** 9),
+    });
+}
+
+test "storable: a top-level def no global holds any more, and a rule no global named, have no reference and are not storable" {
+    try expectFlags(.{ .values = "[first_redefined, shadowed_fn, unnamed_rules[0]]", .want = &.{ false, false, false } });
 }
 
 test "storable: a value that holds itself is not storable; the providers beside it keep their own flags" {
@@ -139,7 +167,7 @@ test "storable: a value that is no host, or a host of another kind, is none of t
 }
 
 fn collectionsRun(_: void, a: Allocator, refused: bool) !void {
-    const fs = comptime holding("[named]");
+    const fs = comptime holding("[closure]");
     var f: kit.Fixture = undefined;
     f.init(a, &fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
     defer f.deinit();

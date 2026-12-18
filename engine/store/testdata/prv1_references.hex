@@ -1,0 +1,17 @@
+# The provider format, version 1 (docs/provider-format.md): definitions kept by reference, a provider inside a provider, a
+# sub-target's collection, a dependency and a dynamic value.
+# Each line: bytes in hex, then what they are after a '#'. provider_golden_test.zig reads them and checks them both ways.
+50 52 56 01                       # magic PRV, version 1
+00                                # nodes: 0
+01                                # providers: 1
+0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 07 52 65 66 49 6e 66 6f  #   root//defs.bzl RefInfo
+07                                #   fields: 7
+04 69 6d 70 6c 19 01 0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 06 68 65 6c 70 65 72  #     impl = the def helper of root//defs.bzl
+04 72 75 6c 65 19 02 0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 01 72  #     rule = the rule r of root//defs.bzl
+03 73 65 74 19 03 0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 01 53  #     set = the transitive set definition S of root//defs.bzl
+05 69 6e 6e 65 72 0f 00 07 52 75 6e 49 6e 66 6f  #     inner = the builtin provider RunInfo
+01 04 61 72 67 73 16 01 06 01 78 00 00  #       fields: 1, args = cmd_args("x"), no hidden values, no options
+03 73 75 62 10 01 0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 09 45 6d 70 74 79 49 6e 66 6f 00  #     sub = a collection of one provider, root//defs.bzl EmptyInfo, no fields
+03 64 65 70 12 11 72 6f 6f 74 2f 2f 70 6b 67 3a 64 20 28 63 66 67 29  #     dep = the dependency root//pkg:d (cfg)
+05 6c 61 74 65 72 1a 11 72 6f 6f 74 2f 2f 70 6b 67 3a 74 20 28 63 66 67 29 00  #     later = the dynamic value of the step 0 of root//pkg:t (cfg)
+00                                # actions: 0

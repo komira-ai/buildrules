@@ -1,0 +1,28 @@
+# The provider format, version 1 (docs/provider-format.md): a diamond of transitive set nodes, the shared one written once.
+# Each line: bytes in hex, then what they are after a '#'. provider_golden_test.zig reads them and checks them both ways.
+50 52 56 01                       # magic PRV, version 1
+04                                # nodes: 4, each after the nodes it refers to
+0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 01 53  #   node 0: definition S of root//defs.bzl
+11 72 6f 6f 74 2f 2f 70 6b 67 3a 74 20 28 63 66 67 29 00  #     owner, ordinal 0
+00                                #     children: 0
+01 06 01 64  #     value: "d"
+00 00                             #     projected values: 0, reduced values: 0
+0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 01 53  #   node 1: definition S of root//defs.bzl
+11 72 6f 6f 74 2f 2f 70 6b 67 3a 74 20 28 63 66 67 29 01  #     owner, ordinal 1
+01 00                             #     children: node 0
+01 06 01 62  #     value: "b"
+00 00                             #     projected values: 0, reduced values: 0
+0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 01 53  #   node 2: definition S of root//defs.bzl
+11 72 6f 6f 74 2f 2f 70 6b 67 3a 74 20 28 63 66 67 29 02  #     owner, ordinal 2
+01 00                             #     children: node 0
+01 06 01 63  #     value: "c"
+00 00                             #     projected values: 0, reduced values: 0
+0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 01 53  #   node 3: definition S of root//defs.bzl
+11 72 6f 6f 74 2f 2f 70 6b 67 3a 74 20 28 63 66 67 29 03  #     owner, ordinal 3
+02 01 02                          #     children: nodes 1 and 2
+01 06 01 61  #     value: "a"
+00 00                             #     projected values: 0, reduced values: 0
+01                                # providers: 1
+0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c 07 53 65 74 49 6e 66 6f  #   root//defs.bzl SetInfo
+01 01 73 17 03  #   fields: 1, s = the set of node 3
+00                                # actions: 0
