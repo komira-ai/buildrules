@@ -19,11 +19,11 @@
 
 const std = @import("std");
 const graph = @import("graph.zig");
-const syntax = @import("syntax.zig");
+const syntax = @import("query_syntax").syntax;
 const eval = @import("eval.zig");
 const Allocator = std.mem.Allocator;
 const Node = graph.Node;
-const Label = @import("labels").Label;
+const Id = graph.Id;
 const Error = graph.Error;
 const Evaluator = eval.Evaluator;
 const TargetSet = eval.TargetSet;
@@ -33,8 +33,8 @@ pub const Edges = struct {
     e: *Evaluator,
     filter: ?*const syntax.Expr,
 
-    /// The labels of the children of `n`. An error of the expression gains `Error traversing children of `<n>``.
-    pub fn children(self: Edges, n: *const Node) Error![]const Label {
+    /// The ids of the children of `n`. An error of the expression gains `Error traversing children of `<n>``.
+    pub fn children(self: Edges, n: *const Node) Error![]const Id {
         const e = self.e;
         const filter = self.filter orelse return n.deps;
         const saved = e.filter_node;
@@ -42,14 +42,14 @@ pub const Edges = struct {
         defer e.filter_node = saved;
         const v = e.eval(filter) catch |err| return e.prepend(err, try traversing(e.a, n));
         const set = e.toTargets(filter, v, "target_set") catch |err| return e.prepend(err, try traversing(e.a, n));
-        const out = try e.a.alloc(Label, set.nodes().len);
-        for (set.nodes(), out) |c, *o| o.* = c.label;
+        const out = try e.a.alloc(Id, set.nodes().len);
+        for (set.nodes(), out) |c, *o| o.* = c.id();
         return out;
     }
 };
 
 fn traversing(a: Allocator, n: *const Node) Allocator.Error![]const u8 {
-    return std.mem.concat(a, u8, &.{ "Error traversing children of `", try n.label.text(a), "`" });
+    return std.mem.concat(a, u8, &.{ "Error traversing children of `", try n.id().text(a), "`" });
 }
 
 const above_children = "Error traversing children of ";
@@ -85,7 +85,7 @@ const Numbering = struct {
     from: std.ArrayList(?u32) = .empty,
 
     fn number(self: *Numbering, n: *const Node, from: ?u32) Allocator.Error!u32 {
-        const slot = try self.index.getOrPut(self.a, try n.label.text(self.a));
+        const slot = try self.index.getOrPut(self.a, try n.id().text(self.a));
         if (!slot.found_existing) {
             slot.value_ptr.* = @intCast(self.nodes.items.len);
             try self.nodes.append(self.a, n);
@@ -94,7 +94,7 @@ const Numbering = struct {
         return slot.value_ptr.*;
     }
 
-    fn has(self: *Numbering, l: Label) Allocator.Error!bool {
+    fn has(self: *Numbering, l: Id) Allocator.Error!bool {
         return self.index.contains(try l.text(self.a));
     }
 
@@ -103,7 +103,7 @@ const Numbering = struct {
         var failed = err;
         var i = at;
         while (i) |n| {
-            failed = e.prepend(failed, try std.mem.concat(self.a, u8, &.{ prefix, try self.nodes.items[n].label.text(self.a) }));
+            failed = e.prepend(failed, try std.mem.concat(self.a, u8, &.{ prefix, try self.nodes.items[n].id().text(self.a) }));
             i = self.from.items[n];
         }
         return failed;
@@ -143,8 +143,8 @@ const Walk = struct {
     }
 };
 
-/// A target a walk has met and will read: its label, how far it is from a root, and the number of the target it was met from.
-const Met = struct { label: Label, depth: u32 = 0, from: ?u32 = null };
+/// A target a walk has met and will read: its id, how far it is from a root, and the number of the target it was met from.
+const Met = struct { id: Id, depth: u32 = 0, from: ?u32 = null };
 
 /// `deps(roots, depth, filter)`: unbounded when `depth` is null.
 pub fn deps(edges: Edges, roots: TargetSet, depth: ?u32) Error!TargetSet {
@@ -160,21 +160,21 @@ pub fn deps(edges: Edges, roots: TargetSet, depth: ?u32) Error!TargetSet {
     var met: std.StringHashMapUnmanaged(void) = .empty;
     var queue: std.ArrayList(Met) = .empty;
     for (roots.nodes()) |n| {
-        try met.put(a, try n.label.text(a), {});
-        try queue.append(a, .{ .label = n.label });
+        try met.put(a, try n.id().text(a), {});
+        try queue.append(a, .{ .id = n.id() });
     }
     var out: TargetSet = .{};
     var head: usize = 0;
     while (head < queue.items.len) : (head += 1) {
         const m = queue.items[head];
-        const n = e.node(m.label) catch |err| return numbering.above(e, err, m.from, above_children);
+        const n = e.node(m.id) catch |err| return numbering.above(e, err, m.from, above_children);
         const i = try numbering.number(n, m.from);
         try out.add(a, n);
         if (m.depth == max) continue;
         const children = edges.children(n) catch |err| return numbering.above(e, err, m.from, above_children);
         for (children) |l| {
             if ((try met.getOrPut(a, try l.text(a))).found_existing) continue;
-            try queue.append(a, .{ .label = l, .depth = m.depth + 1, .from = i });
+            try queue.append(a, .{ .id = l, .depth = m.depth + 1, .from = i });
         }
     }
     return out;
@@ -188,18 +188,18 @@ pub fn rdeps(edges: Edges, universe: TargetSet, from: TargetSet, depth: ?u32) Er
     var numbering: Numbering = .{ .a = a };
     // The closure of the universe, numbered in pre-order, first child first.
     var stack: std.ArrayList(Met) = .empty;
-    for (universe.nodes()) |n| try stack.append(a, .{ .label = n.label });
+    for (universe.nodes()) |n| try stack.append(a, .{ .id = n.id() });
     std.mem.reverse(Met, stack.items);
-    var forward: std.ArrayList([]const Label) = .empty;
+    var forward: std.ArrayList([]const Id) = .empty;
     while (stack.pop()) |m| {
-        if (try numbering.has(m.label)) continue;
-        const n = e.node(m.label) catch |err| return numbering.above(e, err, m.from, above_children);
+        if (try numbering.has(m.id)) continue;
+        const n = e.node(m.id) catch |err| return numbering.above(e, err, m.from, above_children);
         const i = try numbering.number(n, m.from);
         const children = edges.children(n) catch |err| return numbering.above(e, err, m.from, above_children);
         try forward.append(a, children);
         const top = stack.items.len;
         for (children) |l| {
-            if (!try numbering.has(l)) try stack.append(a, .{ .label = l, .from = i });
+            if (!try numbering.has(l)) try stack.append(a, .{ .id = l, .from = i });
         }
         std.mem.reverse(Met, stack.items[top..]);
     }
@@ -208,7 +208,7 @@ pub fn rdeps(edges: Edges, universe: TargetSet, from: TargetSet, depth: ?u32) Er
     for (parents) |*p| p.* = .empty;
     if (edges.filter == null) {
         for (numbering.nodes.items, 0..) |n, i| {
-            const up = e.view.rdeps(a, n.label, e.failure) catch |err| return e.viewFailed(err);
+            const up = e.view.rdeps(a, n.id(), e.failure) catch |err| return e.viewFailed(err);
             for (up) |l| {
                 // The view names each parent once.
                 const p = numbering.index.get(try l.text(a)) orelse continue;
@@ -224,7 +224,7 @@ pub fn rdeps(edges: Edges, universe: TargetSet, from: TargetSet, depth: ?u32) Er
     }
     var roots: std.ArrayList(u32) = .empty;
     for (from.nodes()) |n| {
-        if (numbering.index.get(try n.label.text(a))) |i| try roots.append(a, i);
+        if (numbering.index.get(try n.id().text(a))) |i| try roots.append(a, i);
     }
     var within: ?[]bool = null;
     if (depth) |max| {
@@ -259,7 +259,7 @@ pub fn somepath(edges: Edges, from: TargetSet, to: TargetSet) Error!TargetSet {
     const a = e.a;
     var out: TargetSet = .{};
     for (from.nodes()) |n| {
-        if (to.map.contains(try n.label.text(a))) {
+        if (to.map.contains(try n.id().text(a))) {
             try out.add(a, n);
             return out;
         }
@@ -268,14 +268,14 @@ pub fn somepath(edges: Edges, from: TargetSet, to: TargetSet) Error!TargetSet {
     var met: std.StringHashMapUnmanaged(void) = .empty;
     var queue: std.ArrayList(Met) = .empty;
     for (from.nodes()) |n| {
-        try met.put(a, try n.label.text(a), {});
-        try queue.append(a, .{ .label = n.label });
+        try met.put(a, try n.id().text(a), {});
+        try queue.append(a, .{ .id = n.id() });
     }
     var head: usize = 0;
     while (head < queue.items.len) : (head += 1) {
         const m = queue.items[head];
-        const n = e.node(m.label) catch |err| {
-            const failed = e.prepend(err, try std.mem.concat(a, u8, &.{ "traversing ", try m.label.text(a) }));
+        const n = e.node(m.id) catch |err| {
+            const failed = e.prepend(err, try std.mem.concat(a, u8, &.{ "traversing ", try m.id.text(a) }));
             return numbering.above(e, failed, m.from, "traversing ");
         };
         const i = try numbering.number(n, m.from);
@@ -295,7 +295,7 @@ pub fn somepath(edges: Edges, from: TargetSet, to: TargetSet) Error!TargetSet {
                 try out.add(a, found);
                 return out;
             }
-            try queue.append(a, .{ .label = l, .from = i });
+            try queue.append(a, .{ .id = l, .from = i });
         }
     }
     return out;

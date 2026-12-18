@@ -136,7 +136,7 @@ fn storedValues(a: Allocator, items: []const Value) Allocator.Error![]const at.V
     return out;
 }
 
-fn texts(a: Allocator, ls: []const labels.Label) ![]const []const u8 {
+fn texts(a: Allocator, ls: []const graph.Id) ![]const []const u8 {
     const out = try a.alloc([]const u8, ls.len);
     for (ls, out) |l, *s| s.* = try l.text(a);
     return out;

@@ -35,14 +35,18 @@ fn l(comptime pkg: []const u8, comptime name: []const u8) Label {
     return .{ .cell = "root", .package = pkg, .name = name };
 }
 
+fn lid(comptime pkg: []const u8, comptime name: []const u8) graph.Id {
+    return .{ .label = l(pkg, name) };
+}
+
 fn src(comptime path: []const u8) labels.CellPath {
     return .{ .cell = "root", .path = path };
 }
 
 const lib = [_]Node{
     .{ .label = l("lib", "base"), .rule_type = "cxx_library", .buildfile = "BUCK", .inputs = &.{src("lib/base.c")} },
-    .{ .label = l("lib", "util"), .rule_type = "cxx_library", .buildfile = "BUCK", .deps = &.{l("lib", "base")}, .tests = &.{l("lib", "util_test")}, .inputs = &.{src("lib/util.c")} },
-    .{ .label = l("lib", "util_test"), .rule_type = "cxx_test", .buildfile = "BUCK", .deps = &.{l("lib", "util")} },
+    .{ .label = l("lib", "util"), .rule_type = "cxx_library", .buildfile = "BUCK", .deps = &.{lid("lib", "base")}, .tests = &.{lid("lib", "util_test")}, .inputs = &.{src("lib/util.c")} },
+    .{ .label = l("lib", "util_test"), .rule_type = "cxx_test", .buildfile = "BUCK", .deps = &.{lid("lib", "util")} },
 };
 
 const app = [_]Node{
@@ -50,19 +54,19 @@ const app = [_]Node{
         .label = l("app", "bin"),
         .rule_type = "cxx_binary",
         .buildfile = "BUCK",
-        .deps = &.{ l("lib", "util"), l("lib", "base"), l("lib", "util") },
-        .tests = &.{l("app", "bin_test")},
+        .deps = &.{ lid("lib", "util"), lid("lib", "base"), lid("lib", "util") },
+        .tests = &.{lid("app", "bin_test")},
         .inputs = &.{src("app/main.c")},
     },
-    .{ .label = l("app", "bin_test"), .rule_type = "cxx_test", .buildfile = "BUCK", .deps = &.{l("app", "bin")} },
+    .{ .label = l("app", "bin_test"), .rule_type = "cxx_test", .buildfile = "BUCK", .deps = &.{lid("app", "bin")} },
 };
 
 const tool = [_]Node{.{ .label = l("tool", "gen"), .rule_type = "genrule", .buildfile = "BUCK", .inputs = &.{src("tool/gen.sh")} }};
 const rules = [_]Node{.{ .label = l("rules", "defs_export"), .rule_type = "export_file", .buildfile = "BUCK", .inputs = &.{src("rules/defs.bzl")} }};
 const deep = [_]Node{.{ .label = l("deep", "d"), .rule_type = "filegroup", .buildfile = "BUCK", .inputs = &.{src("deep/sub/data.txt")} }};
 const cyc = [_]Node{
-    .{ .label = l("cyc", "x"), .rule_type = "genrule", .buildfile = "TARGETS", .deps = &.{l("cyc", "y")}, .inputs = &.{src("cyc/x.txt")} },
-    .{ .label = l("cyc", "y"), .rule_type = "genrule", .buildfile = "TARGETS", .deps = &.{l("cyc", "x")} },
+    .{ .label = l("cyc", "x"), .rule_type = "genrule", .buildfile = "TARGETS", .deps = &.{lid("cyc", "y")}, .inputs = &.{src("cyc/x.txt")} },
+    .{ .label = l("cyc", "y"), .rule_type = "genrule", .buildfile = "TARGETS", .deps = &.{lid("cyc", "x")} },
 };
 
 /// A second graph, wider than the sets of the first: eight targets that own wide/in.c, and `top`, which depends on all eight. An edit of
@@ -76,7 +80,7 @@ const wide_nodes = [_]Node{
         .label = l("wide", "top"),
         .rule_type = "cxx_library",
         .buildfile = "BUCK",
-        .deps = &.{ l("wide", "w0"), l("wide", "w1"), l("wide", "w2"), l("wide", "w3"), l("wide", "w4"), l("wide", "w5"), l("wide", "w6"), l("wide", "w7") },
+        .deps = &.{ lid("wide", "w0"), lid("wide", "w1"), lid("wide", "w2"), lid("wide", "w3"), lid("wide", "w4"), lid("wide", "w5"), lid("wide", "w6"), lid("wide", "w7") },
     },
 };
 

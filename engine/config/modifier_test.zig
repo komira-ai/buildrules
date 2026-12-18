@@ -253,7 +253,7 @@ test "modifiers: an exec dep takes the constructor's configuration for its execu
     const rules = "execution_platforms = [\"mac\"]\n" ++ kit.rules_src ++ "\n[platforms]\nmac = \"root//cfg:macos_arm64\"\n";
     const files = try with(a, root_package, &.{
         .{ "tools/PACKAGE", comptime group("[\"//cfg:linux\", \"//cfg:x86_64\"]") },
-        .{ "tools/RULES", "stub(name = \"tool\")\n" },
+        .{ "tools/RULES", "stub(name = \"tool\", visibility = [\"PUBLIC\"])\n" },
         .{ "use/RULES", "tool_user(name = \"u\", exec_deps = [\"//tools:tool\"])\n" },
     });
     const tool = try cfgText(a, "root//cfg:macos_arm64+exec+arm64,linux,macos,x86_64", &.{ "macos", "arm64" });

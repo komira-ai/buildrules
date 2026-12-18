@@ -42,6 +42,7 @@ engine_module(
         "out_path_test.zig",
         "outputs_test.zig",
         "provider_test.zig",
+        "query_test.zig",
         "render_test.zig",
         "storable_test.zig",
         "subtarget_test.zig",

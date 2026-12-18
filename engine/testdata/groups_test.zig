@@ -142,5 +142,9 @@ fn expectIdMatchesSource(id: []const u8, source: []const u8) !void {
     const sep = std.mem.indexOf(u8, id, "::") orelse return error.TestIdWithoutFunction;
     const colon = std.mem.lastIndexOfScalar(u8, source, ':').?;
     try t.expectEqualStrings(id[0..sep], source[0 .. colon - ".rs".len]);
-    if (std.mem.indexOfScalar(u8, id, '#')) |hash| try t.expectEqualStrings(id[hash + 1 ..], source[colon + 1 ..]);
+    // The line of the check, then `:ITEM` for each item of a loop over a one-line list (cquery/cases.tsv).
+    if (std.mem.indexOfScalar(u8, id, '#')) |hash| {
+        const line = id[hash + 1 ..];
+        try t.expectEqualStrings(line[0 .. std.mem.indexOfScalar(u8, line, ':') orelse line.len], source[colon + 1 ..]);
+    }
 }

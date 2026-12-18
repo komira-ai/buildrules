@@ -58,6 +58,7 @@ zig_exe(
         "cells",
         "cfg_constructor",
         "configurations",
+        "cquery",
         "ctargets_command",
         "external_cells",
         "interpreter",

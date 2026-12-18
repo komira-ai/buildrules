@@ -10,6 +10,7 @@ const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const config = @import("config");
+const attrs = @import("attrs");
 const eval = @import("starlark_eval");
 const analysis = @import("analysis.zig");
 const t = std.testing;
@@ -101,6 +102,17 @@ pub const Fixture = struct {
     acting: bool = false,
     /// What each analysis calls once it is done (`Inputs.finish`).
     finish: ?analysis.Finish = null,
+    /// The queries each analysis can evaluate (`Inputs.queries`), by text; null: it is given none.
+    queries: ?[]const FakeQuery = null,
+    /// The text of each query evaluated, in order.
+    evaluated: std.ArrayList([]const u8) = .empty,
+
+    /// A query the fake evaluator knows: the targets of its result (absolute labels, configured as `//cfg:linux`), or the refusal it gives.
+    pub const FakeQuery = struct {
+        text: []const u8,
+        results: []const []const u8 = &.{},
+        refusal: ?[]const u8 = null,
+    };
 
     const Done = struct { node: *const config.configured.Node, collection: *const analysis.Collection };
 
@@ -148,6 +160,7 @@ pub const Fixture = struct {
         }
         f.runs += 1;
         var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish };
+        if (f.queries != null) in.queries = .{ .ctx = f, .resolve = evaluateQuery };
         if (f.acting) {
             const o = try f.a.create(analysis.Outputs);
             o.* = try analysis.Outputs.init(f.a, n.label);
@@ -157,6 +170,23 @@ pub const Fixture = struct {
         const c = try analysis.run(f.a, in, &f.failure);
         try f.done.append(f.a, .{ .node = n, .collection = c });
         return c;
+    }
+
+    fn evaluateQuery(ctx: *anyopaque, a: Allocator, _: *const config.configured.Node, query: *const attrs.node_value.Query, refusal: *[]const u8) error{ OutOfMemory, Refused }![]const labels.ConfiguredLabel {
+        const f: *Fixture = @ptrCast(@alignCast(ctx));
+        f.evaluated.append(f.a, query.text) catch return error.OutOfMemory;
+        for (f.queries.?) |q| {
+            if (!std.mem.eql(u8, q.text, query.text)) continue;
+            if (q.refusal) |r| {
+                refusal.* = r;
+                return error.Refused;
+            }
+            const out = try a.alloc(labels.ConfiguredLabel, q.results.len);
+            for (q.results, out) |text, *o| o.* = (f.node(text) catch return error.OutOfMemory).label;
+            return out;
+        }
+        refusal.* = "the fake evaluator knows no such query";
+        return error.Refused;
     }
 
     /// The table of the providers analysed so far, by configured label (a sub-target's label is none of them).
@@ -494,12 +524,18 @@ pub fn repr(a: Allocator, v: eval.value.Value) ![]const u8 {
 /// analysis's, or the graph's refusal), with the configurations written `{L}` and `{E}` (`plain`). Everything is allocated from `a`.
 /// With `acting`, each analysis's `ctx.actions` is an `Acting`.
 pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8, acting: bool) ![]const u8 {
+    return outcomeWith(a, files, target, acting, null);
+}
+
+/// `outcome`, each analysis given the queries `queries` knows (`Fixture.queries`).
+pub fn outcomeWith(a: Allocator, files: []const [2][]const u8, target: []const u8, acting: bool, queries: ?[]const Fixture.FakeQuery) ![]const u8 {
     var f: Fixture = undefined;
     // A refusal of the graph as it reads the platform is a package evaluation that ran out of memory (only a run with allocations
     // refused gets one).
     f.init(a, files) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
     defer f.deinit();
     f.acting = acting;
+    f.queries = queries;
     const c = f.analyse(target) catch |e| switch (e) {
         error.AnalysisFailed => return f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})),
         error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{f.graph.message}),
@@ -516,18 +552,24 @@ pub fn expectOutcome(files: []const [2][]const u8, target: []const u8, want: []c
 
 /// `expectOutcome`, each analysis's `ctx.actions` an `Acting` when `acting`.
 pub fn expectOutcomeOf(files: []const [2][]const u8, target: []const u8, want: []const u8, acting: bool) !void {
+    return expectOutcomeWith(files, target, want, acting, null);
+}
+
+/// `expectOutcomeOf`, each analysis given the queries `queries` knows.
+pub fn expectOutcomeWith(files: []const [2][]const u8, target: []const u8, want: []const u8, acting: bool, queries: ?[]const Fixture.FakeQuery) !void {
     const Run = struct {
         files: []const [2][]const u8,
         target: []const u8,
         want: []const u8,
         acting: bool,
+        queries: ?[]const Fixture.FakeQuery,
         fn run(r: @This(), a: Allocator, refused: bool) !void {
-            const got = try outcome(a, r.files, r.target, r.acting);
+            const got = try outcomeWith(a, r.files, r.target, r.acting, r.queries);
             if (!refused) return t.expectEqualStrings(r.want, got);
             if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "error: "));
         }
     };
-    try sweepRuns(Run{ .files = files, .target = target, .want = want, .acting = acting }, Run.run);
+    try sweepRuns(Run{ .files = files, .target = target, .want = want, .acting = acting, .queries = queries }, Run.run);
 }
 
 /// Expects the analysis of `target` to fail with exactly `message` (`expectOutcome`).
@@ -537,9 +579,14 @@ pub fn expectRefused(files: []const [2][]const u8, target: []const u8, message: 
 
 /// `expectRefused`, each analysis's `ctx.actions` an `Acting` when `acting`.
 pub fn expectRefusedOf(files: []const [2][]const u8, target: []const u8, message: []const u8, acting: bool) !void {
+    return expectRefusedWith(files, target, message, acting, null);
+}
+
+/// `expectRefusedOf`, each analysis given the queries `queries` knows.
+pub fn expectRefusedWith(files: []const [2][]const u8, target: []const u8, message: []const u8, acting: bool, queries: ?[]const Fixture.FakeQuery) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    try expectOutcomeOf(files, target, try std.mem.concat(arena.allocator(), u8, &.{ "error: ", message }), acting);
+    try expectOutcomeWith(files, target, try std.mem.concat(arena.allocator(), u8, &.{ "error: ", message }), acting, queries);
 }
 
 /// Runs `f(ctx, a)` with `a` an allocator over an arena of the testing allocator: once refusing nothing, then once for each allocation

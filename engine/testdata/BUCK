@@ -20,6 +20,7 @@ _SRCS = [
 
 _DEPS = [
     "//engine/config:config",
+    "//engine/cquery:cquery",
     "//engine/rule:rule",
     "//engine/tree:tree",
 ]
@@ -31,6 +32,7 @@ _GROUPS = [
     "cells",
     "cfg_constructor",
     "configurations",
+    "cquery",
     "ctargets_command",
     "external_cells",
     "interpreter",

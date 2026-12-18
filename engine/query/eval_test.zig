@@ -507,15 +507,15 @@ test "the GraphView of memory.zig: deps, rdeps and a missing target" {
     const a = arena.allocator();
     const v = fx.memory.view();
     var f: query.Failure = .{};
-    const d = try v.deps(a, fx.label("app", "bin"), &f);
+    const d = try v.deps(a, fx.id("app", "bin"), &f);
     try t.expectEqual(@as(usize, 2), d.len);
-    try t.expectEqualStrings("b", d[1].name);
-    const r = try v.rdeps(a, fx.label("lib", "c"), &f);
+    try t.expectEqualStrings("b", d[1].label.name);
+    const r = try v.rdeps(a, fx.id("lib", "c"), &f);
     try t.expectEqual(@as(usize, 3), r.len);
-    try t.expectEqualStrings("a", r[0].name);
-    try t.expectError(error.QueryFailed, v.node(a, fx.label("nowhere", "x"), &f));
+    try t.expectEqualStrings("a", r[0].label.name);
+    try t.expectError(error.QueryFailed, v.node(a, fx.id("nowhere", "x"), &f));
     try t.expectEqualStrings("No package `root//nowhere`: no build file in its directory.", f.chain[0]);
-    try t.expectError(error.QueryFailed, v.deps(a, fx.label("lib", "zz"), &f));
+    try t.expectError(error.QueryFailed, v.deps(a, fx.id("lib", "zz"), &f));
     try t.expectEqual(query.Class.missing, f.class);
     try t.expectEqualStrings("Unknown target `zz` from package `root//lib`.", f.chain[0]);
 }

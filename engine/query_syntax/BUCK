@@ -1,0 +1,18 @@
+# The `query_syntax` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its
+# coverage and floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module(
+    srcs = [
+        "failure.zig",
+        "literals.zig",
+        "signatures.zig",
+        "syntax.zig",
+    ],
+    test_srcs = [
+        "failure_test.zig",
+        "literals_test.zig",
+        "signatures_test.zig",
+        "syntax_test.zig",
+    ],
+)

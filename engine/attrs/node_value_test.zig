@@ -108,7 +108,7 @@ const samples = [_]struct { v: NodeValue, display: []const u8, canonical: []cons
         "location(exec_dep, \"root//foo:a\"), location(toolchain_dep, \"root//foo:a\"), exe(exec_dep, \"root//foo:a\"), exe(dep, \"root//foo:a\"), " ++
         "write_to_file(source(\"root\", \"foo\", \"a.c\")), query(query_targets, None, \"q\"), query(query_targets_and_outputs, \",\", \"q\"), " ++
         "unkeyed(\"cc\"), keyed(\"f\", \"root//foo:a\", None), keyed(\"f\", \"root//foo:a\", \"x\"))" },
-    .{ .v = .{ .query = "q" }, .display = "\"q\"", .canonical = "query(\"q\")" },
+    .{ .v = .{ .query = &.{ .text = "q" } }, .display = "\"q\"", .canonical = "query(\"q\")" },
 };
 
 fn displayParts(parts: []const macros.Part, w: *Writer) Writer.Error!void {
@@ -177,6 +177,18 @@ test "every two different node values are unequal and have different canonical t
             try t.expect(!std.mem.eql(u8, p.canonical, q.canonical));
         }
     }
+}
+
+test "a query's equality and hash read its text alone, and so does a query macro's: the literals are kept beside the text" {
+    const x: NodeValue = .{ .query = &.{ .text = ":a", .literals = &.{.{ .start = 0, .end = 2, .target = lv_a }} } };
+    const y: NodeValue = .{ .query = &.{ .text = ":a" } };
+    const z: NodeValue = .{ .query = &.{ .text = ":b" } };
+    try t.expect(x.eql(y));
+    try t.expectEqual(x.hash(), y.hash());
+    try t.expect(!x.eql(z));
+    const m: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = ":a", .literals = &.{.{ .start = 0, .end = 2, .target = lv_a }} } } } };
+    const n: macros.Part = .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = ":a" } } } };
+    try t.expect(m.eql(n));
 }
 
 test "values made apart from the same parts are equal and hash alike" {
@@ -255,8 +267,8 @@ test "the parts of a dependency value: a file is not a directory at the same pat
     try t.expectEqual(to_b.hash(), to_b_again.hash());
 }
 
-test "unimplemented finds a query or a plugin dependency in every branch and the default of a select, in a concat and a dict's key" {
-    const q: NodeValue = .{ .query = "deps(:x)" };
+test "unimplemented finds a plugin dependency in every branch and the default of a select, in a concat and a dict's key" {
+    const q: NodeValue = .{ .plugin_dep = &lv_a };
     const why = q.unimplemented().?;
     const in_branch: node_value.Select = .{ .branches = &.{ .{ .condition = "//c:a", .value = one }, .{ .condition = "//c:b", .value = q } }, .default = null };
     const in_default: node_value.Select = .{ .branches = &branches, .default = &q };

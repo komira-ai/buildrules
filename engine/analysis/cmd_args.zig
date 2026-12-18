@@ -534,7 +534,7 @@ fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usi
     if (runInfo(v)) |r| return visit(ev, r, scope, into, depth + 1);
     if (v != .host) return;
     if (macros.Resolved.fromValue(v)) |r| {
-        // A location reads its target's default and other outputs; a source its artifact; any other macro what its value reads.
+        // A location reads its target's default and other outputs; a source its artifact; a query the outputs it gives; any other macro what its value reads.
         for (r.parts) |p| switch (p) {
             .literal => {},
             .macro => |m| switch (m.value) {
@@ -542,6 +542,7 @@ fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usi
                     for (i.get(f).?.list.items.items) |x| try visit(ev, x, scope, into, depth + 1);
                 },
                 .source, .arg => |x| try visit(ev, x, scope, into, depth + 1),
+                .query => |q| for (q.outputs) |os| for (os) |x| try visit(ev, x, scope, into, depth + 1),
             },
         };
         return;

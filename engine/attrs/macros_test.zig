@@ -267,9 +267,9 @@ test "macros: a value of every kind of macro, escaped sections and quoted and es
     try kit.expectRuns(
         \\a = attrs.arg()
         \\value = ("x \\$(echo (y)) $(location :a) $(location_exec :a)$(location_toolchain :a)$(exe :a)$(exe_target :a)$(@source a.c)" +
-        \\    "$(query_targets 'deps(:a)')$(query_targets_and_outputs \"\\,\" d\\ e(:a))$(cc)$(f :a)$(f :a x)")
+        \\    "$(query_targets 'deps(:a)')$(query_targets_and_outputs \"\\,\" deps(:a,\\ 1))$(cc)$(f :a)$(f :a x)")
         \\assert_eq(each_refused(a, value), ('"x $(echo (y)) $(location root//foo:a) $(location_exec root//foo:a)$(location_toolchain root//foo:a)' +
-        \\    "$(exe root//foo:a)$(exe_target root//foo:a)$(@src a.c)$(query_targets deps(:a))$(query_targets_and_outputs ',' d e(:a))" +
+        \\    "$(exe root//foo:a)$(exe_target root//foo:a)$(@src a.c)$(query_targets deps(:a))$(query_targets_and_outputs ',' deps(:a, 1))" +
         \\    '$(cc)$(f root//foo:a)$(f root//foo:a x)"'))
     );
 }
@@ -286,12 +286,12 @@ test "macros: values are equal when their parts are, a + keeps each part apart, 
         \\assert_eq(same(a, "$(source a.c)", a, "$(source a.c)"), True)
         \\assert_eq(same(a, "$(source a.c)", a, "$(source b.c)"), False)
         \\assert_eq(same(a, "$(source a.c)", a, "$(source dir/x.c)"), False)
-        \\assert_eq(same(a, "$(query_targets q)", a, "$(query_targets q)"), True)
-        \\assert_eq(same(a, "$(query_targets q)", a, "$(query_outputs q)"), False)
-        \\assert_eq(same(a, "$(query_targets_and_outputs , q)", a, "$(query_targets_and_outputs q)"), False)
-        \\assert_eq(same(a, "$(query_targets_and_outputs , q)", a, "$(query_targets_and_outputs ; q)"), False)
-        \\assert_eq(same(a, "$(query_targets_and_outputs , q)", a, "$(query_targets_and_outputs , q)"), True)
-        \\assert_eq(same(a, "$(query_targets q)", a, "$(query_targets r)"), False)
+        \\assert_eq(same(a, "$(query_targets :q)", a, "$(query_targets :q)"), True)
+        \\assert_eq(same(a, "$(query_targets :q)", a, "$(query_outputs :q)"), False)
+        \\assert_eq(same(a, "$(query_targets_and_outputs , :q)", a, "$(query_targets_and_outputs :q)"), False)
+        \\assert_eq(same(a, "$(query_targets_and_outputs , :q)", a, "$(query_targets_and_outputs ; :q)"), False)
+        \\assert_eq(same(a, "$(query_targets_and_outputs , :q)", a, "$(query_targets_and_outputs , :q)"), True)
+        \\assert_eq(same(a, "$(query_targets :q)", a, "$(query_targets :r)"), False)
         \\assert_eq(same(a, "$(cc)", a, "$(cc)"), True)
         \\assert_eq(same(a, "$(cc)", a, "$(cxx)"), False)
         \\assert_eq(same(a, "$(f :a)", a, "$(f :a)"), True)
