@@ -15,7 +15,7 @@ const analyze = @import("analyze");
 const key = @import("key.zig");
 const t = std.testing;
 
-/// RULES.toml: the prelude, the cell `root`, `//cfg:exec` the one execution platform, and two config keys: `jobs` (4) and `mode`
+/// RULES.toml: the prelude, the cell `root` and the cell `sub` below it (at `sub/`), `//cfg:exec` the one execution platform, and two config keys: `jobs` (4) and `mode`
 /// (`"opt"`).
 pub const rules_src =
     \\execution_platforms = ["exec"]
@@ -23,6 +23,7 @@ pub const rules_src =
     \\
     \\[cells]
     \\root = "."
+    \\sub = "sub"
     \\
     \\[platforms]
     \\exec = "root//cfg:exec"

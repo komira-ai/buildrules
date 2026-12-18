@@ -12,7 +12,7 @@ const NodeValue = attrs.NodeValue;
 const t = std.testing;
 
 /// `defs.bzl`'s rules: `lib` copies its source; `app` copies its source and the first output of each dependency; `group` gives its
-/// sources as its outputs and runs no action; `dirs` copies a source directory; `dyn` reads its source in a dynamic step; `tool` is a
+/// sources as its outputs and runs no action; `dirs` copies a source directory; `dyn` reads, in a dynamic step, its dependency's first output and an output of its own; `tool` is a
 /// toolchain, two of which `with_tool` takes; `kv` holds a sorted dict and a list.
 const defs_bzl =
     \\def _lib(ctx):
@@ -31,14 +31,14 @@ const defs_bzl =
     \\    return [DefaultInfo(default_outputs = [ctx.actions.copy_dir("out", ctx.attrs.dir)])]
     \\dirs = rule(impl = _dirs, attrs = {"dir": attrs.source(allow_directory = True)})
     \\def _dyn(ctx):
-    \\    src = ctx.attrs.src
+    \\    src = ctx.attrs.dep[DefaultInfo].default_outputs[0]
     \\    out = ctx.actions.declare_output("out.txt")
     \\    def f(ctx, artifacts, outputs):
     \\        ctx.actions.write(outputs[out].as_output(), artifacts[src].read_string())
     \\    mid = ctx.actions.write("mid.txt", "m")
     \\    ctx.actions.dynamic_output(dynamic = [src, mid], outputs = [out.as_output()], f = f)
     \\    return [DefaultInfo(default_outputs = [out])]
-    \\dyn = rule(impl = _dyn, attrs = {"src": attrs.source()})
+    \\dyn = rule(impl = _dyn, attrs = {"dep": attrs.dep()})
     \\def _tool(ctx):
     \\    return [DefaultInfo()]
     \\tool = rule(impl = _tool, attrs = {}, is_toolchain_rule = True)
@@ -73,7 +73,7 @@ const p_build =
     \\lib(name = "other", src = "other.c")
     \\group(name = "g", srcs = ["g.txt"])
     \\dirs(name = "d", dir = "data")
-    \\dyn(name = "dy", src = "dyn.txt")
+    \\dyn(name = "dy", dep = ":g")
     \\tool(name = "tc")
     \\tool(name = "tc2")
     \\with_tool(name = "wt")
@@ -98,9 +98,11 @@ const repo = kit.files(kit.rules_src, &.{
     .{ "p/g.txt", "group 1\n" },
     .{ "p/data/x.txt", "x\n" },
     .{ "p/data/sub/y.txt", "y 1\n" },
-    .{ "p/dyn.txt", "dyn 1\n" },
     .{ "q/RULES", q_build },
     .{ "q/s.c", "int s;\n" },
+    .{ "sub/RULES", "load(\":leaf.bzl\", \"leaf\")\nleaf(name = \"t\", src = \"t.c\")\n" },
+    .{ "sub/leaf.bzl", "def _leaf(ctx):\n    return [DefaultInfo(default_outputs = [ctx.actions.copy_file(\"t.o\", ctx.attrs.src)])]\nleaf = rule(impl = _leaf, attrs = {\"src\": attrs.source()})\n" },
+    .{ "sub/t.c", "int t;\n" },
 });
 
 const all = [_][]const u8{ "//p:lib", "//p:app", "//p:other", "//p:g", "//p:d", "//p:dy", "//p:wt", "//p:m", "//q:s", "//q:u" };
@@ -184,10 +186,10 @@ test "key: a source another target's action reads through a dependency's provide
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // `//p:g` runs no action and gives `g.txt` as its output; `//q:u` copies it. `//p:g`'s result names the file, not its bytes, but
+    // `//p:g` runs no action and gives `g.txt` as its output; `//q:u` copies it (and `//p:dy`'s dynamic step reads it). `//p:g`'s result names the file, not its bytes, but
     // `//q:u`'s action reads it.
     const fs = try kit.edited(a, &repo, "p/g.txt", "group 2\n");
-    try t.expectEqualStrings("//p:g //q:u", try changedBy(a, fs, .{}, .{}));
+    try t.expectEqualStrings("//p:g //p:dy //q:u", try changedBy(a, fs, .{}, .{}));
     const m = try kit.memTree(a, &repo);
     var f: kit.Fixture = undefined;
     try f.init(a, m.tree(), .{});
@@ -218,7 +220,8 @@ test "key: a source a dynamic step reads is in the key (defect: the pending step
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try t.expectEqualStrings("//p:dy", try changedBy(a, try kit.edited(a, &repo, "p/dyn.txt", "dyn 2\n"), .{}, .{}));
+    // `//p:dy` has no source of its own and no action that reads one: only its step reads `//p:g`'s `g.txt`.
+    try t.expectEqualStrings("//p:g //p:dy //q:u", try changedBy(a, try kit.edited(a, &repo, "p/g.txt", "group 2\n"), .{}, .{}));
     // The step also reads an output of the target's own action: an output is no source.
     const m = try kit.memTree(a, &repo);
     var f: kit.Fixture = undefined;
@@ -226,7 +229,7 @@ test "key: a source a dynamic step reads is in the key (defect: the pending step
     defer f.deinit();
     const dy = try f.keyOf("//p:dy");
     try t.expectEqual(@as(usize, 1), dy.inputs.sources.len);
-    try t.expectEqualStrings("p/dyn.txt", dy.inputs.sources[0].path);
+    try t.expectEqualStrings("p/g.txt", dy.inputs.sources[0].path);
 }
 
 test "key: a .bzl file edited changes the key of every target of a package that loaded it, and no other's (defect: rule files left out)" {
@@ -294,31 +297,50 @@ test "key: the order of a target's arguments in its build file, and of a sorted 
     try t.expectEqualStrings("//p:m", try changedBy(a, try swap(a, "args = [\"x\", \"y\"]", "args = [\"y\", \"x\"]"), .{}, .{}));
 }
 
-test "key: a dependency with no key fails the key, naming the target and the dependency (defect: a dependency left out of the key)" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const m = try kit.memTree(a, &repo);
-    var f: kit.Fixture = undefined;
-    try f.init(a, m.tree(), .{ .mode = .predicted, .withheld = &.{"root//p:lib"} });
-    defer f.deinit();
-    try t.expectError(error.KeyFailed, f.keyOf("//p:app"));
-    const cfg = try f.cfg.text(a);
-    try t.expectEqualStrings(try std.fmt.allocPrint(a, "root//p:app ({0s}): the key of its dependency `root//p:lib ({0s})` is missing", .{cfg}), f.key_failure.message);
+/// Whether `e`, from a run of a sweep that refused memory, is the graph's or the analysis's own failure of it, which names it.
+fn refusedElsewhere(e: anyerror, refused: bool) bool {
+    return refused and (e == error.Refused or e == error.AnalysisFailed);
 }
 
-test "key: a path of a cell RULES.toml does not declare fails, naming the target and the cell (defect: a path read below the wrong root)" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const m = try kit.memTree(a, &repo);
-    var f: kit.Fixture = undefined;
-    try f.init(a, m.tree(), .{});
-    defer f.deinit();
-    var failure: key.Failure = .{};
-    try t.expectError(error.KeyFailed, key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "nope", .path = "a.c" }, &failure));
-    try t.expectEqualStrings("root//p:t: unknown cell name: `nope`. known cell names are `root`", failure.message);
-    try t.expectEqualStrings("p/a.c", try key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "root", .path = "p/a.c" }, &failure));
+test "key: a dependency with no key fails the key, naming the target and the dependency, at any allocation too (defect: a dependency left out of the key)" {
+    const Run = struct {
+        fn run(_: void, a: Allocator, refused: bool) !void {
+            body(a, refused) catch |e| if (!refusedElsewhere(e, refused)) return e;
+        }
+        fn body(a: Allocator, refused: bool) !void {
+            const m = try kit.memTree(a, &repo);
+            var f: kit.Fixture = undefined;
+            try f.init(a, m.tree(), .{ .mode = .predicted, .withheld = &.{"root//p:lib"} });
+            defer f.deinit();
+            if (f.keyOf("//p:app")) |_| return error.TestUnexpectedResult else |e| if (e != error.KeyFailed) return e;
+            if (refused) return;
+            const cfg = try f.cfg.text(a);
+            try t.expectEqualStrings(try std.fmt.allocPrint(a, "root//p:app ({0s}): the key of its dependency `root//p:lib ({0s})` is missing", .{cfg}), f.key_failure.message);
+        }
+    };
+    try kit.sweepRuns({}, Run.run);
+}
+
+test "key: a path of a cell RULES.toml does not declare fails, naming the target and the cell, at any allocation too (defect: a path read below the wrong root)" {
+    const Run = struct {
+        fn run(_: void, a: Allocator, refused: bool) !void {
+            body(a, refused) catch |e| if (!refusedElsewhere(e, refused)) return e;
+        }
+        fn body(a: Allocator, refused: bool) !void {
+            const m = try kit.memTree(a, &repo);
+            var f: kit.Fixture = undefined;
+            try f.init(a, m.tree(), .{});
+            defer f.deinit();
+            var failure: key.Failure = .{};
+            if (key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "nope", .path = "a.c" }, &failure)) |_| return error.TestUnexpectedResult else |e| if (e != error.KeyFailed) return e;
+            const sub = try key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "sub", .path = "t.c" }, &failure);
+            if (refused) return;
+            try t.expectEqualStrings("root//p:t: unknown cell name: `nope`. known cell names are `root, sub`", failure.message);
+            try t.expectEqualStrings("p/a.c", try key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "root", .path = "p/a.c" }, &failure));
+            try t.expectEqualStrings("sub/t.c", sub);
+        }
+    };
+    try kit.sweepRuns({}, Run.run);
 }
 
 test "key: a configuration with no hash is encoded with an empty hash, one with a hash with it (defect: a builtin configuration refused or a hash dropped)" {
@@ -330,9 +352,6 @@ test "key: a configuration with no hash is encoded with an empty hash, one with 
 }
 
 test "key: the sources of a value are found at any depth: lists, tuples, dicts, one_of, select, concat, a directory's files and an arg's source macros (defect: a source nested in a value left out)" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
     const src = struct {
         fn f(comptime path: []const u8) attrs.node_value.SourceFile {
             return .{ .package = .{ .cell = "root", .path = "p" }, .path = path };
@@ -345,6 +364,7 @@ test "key: the sources of a value are found at any depth: lists, tuples, dicts, 
     const s5 = src("e.c");
     const s6 = src("f.c");
     const s7 = src("g.c");
+    const s8 = src("h.c");
     const dir: attrs.node_value.SourceFile = .{ .package = .{ .cell = "root", .path = "" }, .path = "data", .files = &.{ "data/x", "data/y" } };
     const d5: NodeValue = .{ .source_file = &s5 };
     const o: NodeValue = .{ .source_file = &s4 };
@@ -358,7 +378,7 @@ test "key: the sources of a value are found at any depth: lists, tuples, dicts, 
     const value: NodeValue = .{ .list = &.{
         .{ .source_file = &s1 },
         .{ .tuple = &.{.{ .string = "s" }} },
-        .{ .dict = &.{.{ .key = .{ .string = "k" }, .value = .{ .source_file = &s2 } }} },
+        .{ .dict = &.{.{ .key = .{ .source_file = &s8 }, .value = .{ .source_file = &s2 } }} },
         .{ .one_of = .{ .value = &o, .index = 1 } },
         .{ .select = &sel },
         .{ .select = &no_default },
@@ -366,11 +386,17 @@ test "key: the sources of a value are found at any depth: lists, tuples, dicts, 
         .{ .source_file = &dir },
         .{ .arg = &arg },
     } };
-    var out: std.ArrayList(labels.CellPath) = .empty;
-    try key.gather.sourcesOf(a, &out, value);
-    var text: std.ArrayList(u8) = .empty;
-    for (out.items) |cp| try text.appendSlice(a, try std.fmt.allocPrint(a, "{s}//{s} ", .{ cp.cell, cp.path }));
-    try t.expectEqualStrings("root//p/a.c root//p/b.c root//p/d.c root//p/c.c root//p/e.c root//p/f.c root//data/x root//data/y root//p/g.c ", text.items);
+    // Each allocation refused in turn: OutOfMemory, never fewer sources.
+    const Run = struct {
+        fn run(v: NodeValue, x: Allocator, refused: bool) !void {
+            var out: std.ArrayList(labels.CellPath) = .empty;
+            try key.gather.sourcesOf(x, &out, v);
+            var text: std.ArrayList(u8) = .empty;
+            for (out.items) |cp| try text.appendSlice(x, try std.fmt.allocPrint(x, "{s}//{s} ", .{ cp.cell, cp.path }));
+            if (!refused) try t.expectEqualStrings("root//p/a.c root//p/h.c root//p/b.c root//p/d.c root//p/c.c root//p/e.c root//p/f.c root//data/x root//data/y root//p/g.c ", text.items);
+        }
+    };
+    try kit.sweepRuns(value, Run.run);
 }
 
 test "key: the key of a target and its validity set: it holds at the tree it was made at, and not once a file it read is edited (defect: a read missing from the validity set)" {
@@ -399,29 +425,34 @@ test "key: the key of a target and its validity set: it holds at the tree it was
     try t.expectEqualStrings("p/main.c defs.bzl prelude/prelude.bzl ", paths.items);
 }
 
-test "key: a key is made whole, or fails with OutOfMemory, at any allocation (defect: a part cut short when memory runs out)" {
+test "key: a key is made whole, or fails with OutOfMemory, at any allocation, over a directory and a target of a second cell (defect: a part cut short when memory runs out)" {
+    var tmp = t.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try kit.writeFiles(tmp.dir, &repo);
     const Run = struct {
-        fn run(_: void, a: Allocator, refused: bool) !void {
-            body(a, refused) catch |e| {
-                // Memory refused inside the graph or the analysis is their own failure, which names it.
-                if (refused and (e == error.Refused or e == error.AnalysisFailed)) return;
-                return e;
-            };
+        fn run(dir: std.fs.Dir, a: Allocator, refused: bool) !void {
+            body(dir, a, refused) catch |e| if (!refusedElsewhere(e, refused)) return e;
         }
-        fn body(a: Allocator, refused: bool) !void {
-            const m = try kit.memTree(a, &repo);
+        fn body(dir: std.fs.Dir, a: Allocator, refused: bool) !void {
+            // A directory of this machine reads a file's bytes, through the allocator, where a tree in memory knows its digest.
+            var dt = tree.DirTree.init(dir);
             var f: kit.Fixture = undefined;
-            try f.init(a, m.tree(), .{});
+            try f.init(a, dt.tree(), .{});
             defer f.deinit();
-            for ([_][]const u8{ "//p:app", "//p:d", "//p:dy", "//p:wt", "//q:u" }) |x| {
+            for ([_][]const u8{ "//p:app", "//p:d", "//p:dy", "//p:wt", "//q:u", "sub//:t" }) |x| {
                 const k = try f.keyOf(x);
                 if (!refused) try t.expect(k.key.final);
             }
             var g: kit.Fixture = undefined;
-            try g.init(a, m.tree(), .{ .mode = .predicted });
+            try g.init(a, dt.tree(), .{ .mode = .predicted });
             defer g.deinit();
             _ = try g.keyOf("//p:app");
+            const sub = try g.keyOf("sub//:t");
+            if (refused) return;
+            var paths: std.ArrayList(u8) = .empty;
+            for (sub.validity.reads) |r| try paths.appendSlice(a, try std.fmt.allocPrint(a, "{s} ", .{r.path}));
+            try t.expectEqualStrings("sub/t.c prelude/prelude.bzl sub/leaf.bzl ", paths.items);
         }
     };
-    try kit.sweepRuns({}, Run.run);
+    try kit.sweepRuns(tmp.dir, Run.run);
 }

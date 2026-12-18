@@ -85,40 +85,13 @@ pub const Key = struct {
     final: bool,
 };
 
-/// The canonical encoding of `in` (docs/target-key.md, "Encoding"), made in `a`.
+/// The canonical encoding of `in` (docs/target-key.md, "Encoding"), made in `a`: measured, then written, into one allocation.
 pub fn encode(a: Allocator, in: Inputs) Allocator.Error![]const u8 {
-    var o: Out = .{ .a = a };
-    try o.string(format);
-    try o.string(in.label);
-    try o.string(in.rule);
-    try o.count(in.attributes.len);
-    for (in.attributes) |x| {
-        try o.string(x.name);
-        try o.string(x.canonical);
-    }
-    try o.reads(in.sources);
-    try o.reads(in.modules);
-    try o.count(in.toolchains.len);
-    for (in.toolchains) |x| {
-        try o.string(x.label);
-        try o.bytes(&x.digest);
-    }
-    try o.bytes(&in.config_keys);
-    try o.configuration(in.configuration);
-    try o.string(in.engine);
-    if (in.execution) |x| {
-        try o.bytes(&.{1});
-        try o.string(x.name);
-        try o.configuration(x.configuration);
-    } else try o.bytes(&.{0});
-    try o.count(in.deps.len);
-    for (in.deps) |d| {
-        try o.string(d.label);
-        const c = contribution(d);
-        try o.bytes(&.{@intFromEnum(c.kind)});
-        try o.bytes(&c.digest);
-    }
-    return o.buf.items;
+    var measure: Out = .{};
+    measure.inputs(in);
+    var o: Out = .{ .buf = try a.alloc(u8, measure.at) };
+    o.inputs(in);
+    return o.buf.?;
 }
 
 /// The key of `in`: the SHA-256 of its encoding; final when `analysed` (the inputs were made from an analysis) and every dependency
@@ -131,46 +104,80 @@ pub fn key(a: Allocator, in: Inputs, analysed: bool) Allocator.Error!Key {
     return .{ .digest = d, .final = final };
 }
 
-/// The bytes of an encoding as it is made.
+/// The bytes of an encoding as it is made: with no `buf`, their number only (`at`); with one, written into it.
 const Out = struct {
-    a: Allocator,
-    buf: std.ArrayList(u8) = .empty,
+    buf: ?[]u8 = null,
+    at: usize = 0,
 
-    fn bytes(o: *Out, b: []const u8) Allocator.Error!void {
-        try o.buf.appendSlice(o.a, b);
+    fn inputs(o: *Out, in: Inputs) void {
+        o.string(format);
+        o.string(in.label);
+        o.string(in.rule);
+        o.count(in.attributes.len);
+        for (in.attributes) |x| {
+            o.string(x.name);
+            o.string(x.canonical);
+        }
+        o.reads(in.sources);
+        o.reads(in.modules);
+        o.count(in.toolchains.len);
+        for (in.toolchains) |x| {
+            o.string(x.label);
+            o.bytes(&x.digest);
+        }
+        o.bytes(&in.config_keys);
+        o.configuration(in.configuration);
+        o.string(in.engine);
+        if (in.execution) |x| {
+            o.bytes(&.{1});
+            o.string(x.name);
+            o.configuration(x.configuration);
+        } else o.bytes(&.{0});
+        o.count(in.deps.len);
+        for (in.deps) |d| {
+            o.string(d.label);
+            const c = contribution(d);
+            o.bytes(&.{@intFromEnum(c.kind)});
+            o.bytes(&c.digest);
+        }
+    }
+
+    fn bytes(o: *Out, b: []const u8) void {
+        if (o.buf) |buf| @memcpy(buf[o.at..][0..b.len], b);
+        o.at += b.len;
     }
 
     /// A number of items or of bytes: 8 bytes, little-endian.
-    fn count(o: *Out, n: usize) Allocator.Error!void {
+    fn count(o: *Out, n: usize) void {
         var b: [8]u8 = undefined;
         std.mem.writeInt(u64, &b, n, .little);
-        try o.bytes(&b);
+        o.bytes(&b);
     }
 
     /// A text: its length (`count`), then its bytes.
-    fn string(o: *Out, s: []const u8) Allocator.Error!void {
-        try o.count(s.len);
-        try o.bytes(s);
+    fn string(o: *Out, s: []const u8) void {
+        o.count(s.len);
+        o.bytes(s);
     }
 
-    fn configuration(o: *Out, c: Configuration) Allocator.Error!void {
-        try o.string(c.name);
-        try o.string(c.hash);
+    fn configuration(o: *Out, c: Configuration) void {
+        o.string(c.name);
+        o.string(c.hash);
     }
 
     /// A list of reads: their number, then each one's path and what it saw: `f`, `d` or `o` and the digest, or `x` and the class's name.
-    fn reads(o: *Out, rs: []const Read) Allocator.Error!void {
-        try o.count(rs.len);
+    fn reads(o: *Out, rs: []const Read) void {
+        o.count(rs.len);
         for (rs) |r| {
-            try o.string(r.path);
+            o.string(r.path);
             switch (r.seen) {
                 .file, .directory, .other => |d| {
-                    try o.bytes(&.{@tagName(r.seen)[0]});
-                    try o.bytes(&d);
+                    o.bytes(&.{@tagName(r.seen)[0]});
+                    o.bytes(&d);
                 },
                 .failed => |c| {
-                    try o.bytes("x");
-                    try o.string(@tagName(c));
+                    o.bytes("x");
+                    o.string(@tagName(c));
                 },
             }
         }

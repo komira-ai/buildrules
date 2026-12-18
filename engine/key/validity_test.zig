@@ -96,17 +96,24 @@ test "validity: a validity set holds at a tree where every call and read sees wh
     try t.expect(!try key.validAt(a, v, (try kit.memTree(a, &more)).tree()));
 }
 
-test "validity: validAt and see give their answer or OutOfMemory at any allocation (defect: an allocation failure taken for a changed tree)" {
+test "validity: validAt and see give their answer or OutOfMemory at any allocation, in memory and over a directory (defect: an allocation failure taken for a changed tree)" {
+    var tmp = t.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try kit.writeFiles(tmp.dir, &.{ .{ "p/a.c", "int a;\n" }, .{ "p/d/x.txt", "x" }, .{ "p/d/y/z.txt", "zz" } });
     const Run = struct {
-        fn run(_: void, a: Allocator, refused: bool) !void {
+        fn run(dir: std.fs.Dir, a: Allocator, refused: bool) !void {
             const m = try memOf(a);
-            const v: key.Validity = .{
-                .package = &.{.{ .op = .read, .path = "p/a.c", .seen = .{ .digest = tree.sha256("int a;\n") } }},
-                .reads = &.{ .{ .path = "p/d", .seen = try validity.see(a, m.tree(), "p/d") }, .{ .path = "p/a.c", .seen = .{ .file = tree.sha256("int a;\n") } } },
-            };
-            const holds = try key.validAt(a, v, m.tree());
-            if (!refused) try t.expect(holds);
+            // A directory reads the bytes of a file, through the allocator, for the package's call and for the key's read alike.
+            var dt = tree.DirTree.init(dir);
+            for ([_]tree.Tree{ m.tree(), dt.tree() }) |at| {
+                const v: key.Validity = .{
+                    .package = &.{.{ .op = .read, .path = "p/a.c", .seen = .{ .digest = tree.sha256("int a;\n") } }},
+                    .reads = &.{ .{ .path = "p/d", .seen = try validity.see(a, at, "p/d") }, .{ .path = "p/a.c", .seen = .{ .file = tree.sha256("int a;\n") } } },
+                };
+                const holds = try key.validAt(a, v, at);
+                if (!refused) try t.expect(holds);
+            }
         }
     };
-    try kit.sweepRuns({}, Run.run);
+    try kit.sweepRuns(tmp.dir, Run.run);
 }
