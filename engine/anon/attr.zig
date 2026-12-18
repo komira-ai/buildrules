@@ -366,17 +366,15 @@ const Coercer = struct {
                 return listOrTuple(ev, true, out);
             },
             // A default of a tuple has as many items as its type (engine/attrs pads a shorter one).
-            .tuple => |types| if (d == .tuple and d.tuple.len == types.len) {
+            .tuple => |types| if (d == .tuple) {
                 try c.tag('U', d.tuple.len);
                 const out = try ev.arena.alloc(Value, d.tuple.len);
                 for (d.tuple, types, out) |x, t, *o| o.* = try c.fromDefault(name, t, x);
                 return .{ .tuple = out };
             },
             .dict => |t| if (d == .dict) return c.defaultDict(name, t.key, t.value, d.dict),
-            .option => |inner| {
-                if (d == .none) return c.plain(.none);
-                return c.fromDefault(name, inner, d);
-            },
+            // engine/attrs takes no default of an option but None.
+            .option => return c.plain(.none),
             .one_of => |alternatives| if (d == .one_of) {
                 try c.tag('O', d.one_of.index);
                 return c.fromDefault(name, alternatives[d.one_of.index], d.one_of.value.*);

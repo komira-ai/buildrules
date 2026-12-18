@@ -83,6 +83,8 @@ pub const Fixture = struct {
     targets: config.configured.Targets,
     cfg: *config.Configuration,
     done: std.ArrayList(Done) = .empty,
+    /// The cache of each analysis begun, in order (one that failed too).
+    caches: std.ArrayList(*anon.Cache) = .empty,
     failure: analysis.Failure = .{},
 
     pub const Done = struct {
@@ -128,6 +130,7 @@ pub const Fixture = struct {
         const x = try actions.Actions.make(f.a, o, options);
         const cache = try f.a.create(anon.Cache);
         cache.* = .{ .options = options, .storable_kinds = tset.storable_kinds };
+        try f.caches.append(f.a, cache);
         const exec: labels.Configuration = if (n.execution) |e| e.configuration.name() else .{ .name = "<unspecified>" };
         const r = try anon.Registry.make(f.a, cache, try tset.actions(f.a, try n.label.text(f.a), x.value()), exec);
         const c = try analysis.run(f.a, .{
@@ -154,10 +157,12 @@ pub const Fixture = struct {
     /// the anon target number `i` of a job's cache `{#<i>}`, the configuration of `//cfg:linux` `{L}` and that of `//cfg:exec` `{X}`.
     pub fn plain(f: *Fixture, text: []const u8) ![]const u8 {
         var s = try std.mem.replaceOwned(u8, f.a, text, try f.cfg.text(f.a), "{L}");
+        for (f.caches.items) |cache| for (cache.entries.items, 0..) |e, i| {
+            s = try std.mem.replaceOwned(u8, f.a, s, &e.digits, try std.fmt.allocPrint(f.a, "{{#{d}}}", .{i}));
+        };
         for (f.done.items) |d| {
             const dir = try analysis.out_path.output(f.a, d.node.label, "");
             s = try std.mem.replaceOwned(u8, f.a, s, dir, try std.fmt.allocPrint(f.a, "{{{s}}}", .{d.node.label.label.name}));
-            for (d.cache.entries.items, 0..) |e, i| s = try std.mem.replaceOwned(u8, f.a, s, &e.digits, try std.fmt.allocPrint(f.a, "{{#{d}}}", .{i}));
             if (d.node.execution) |e| s = try std.mem.replaceOwned(u8, f.a, s, try e.configuration.name().text(f.a), "{X}");
         }
         return s;

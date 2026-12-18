@@ -143,19 +143,19 @@ test "anon attr: defaults of plain types are the anon target's values (defect: a
     , "[[1, (\"t\", None)], True, 3, \"s\", \"y\", [1, 2], (1, \"s\"), {\"k\": 1}, None, \"o\"]");
 }
 
-test "anon attr: an option's default that is not None, and any's dict default, are taken (defect: refused)" {
+test "anon attr: any's dict default is taken (defect: refused)" {
     try kit.expectBody(
         \\def _d_impl(ctx):
         \\    return [DefaultInfo(), P(x = [ctx.attrs.a, ctx.attrs.b])]
         \\
         \\d = anon_rule(impl = _d_impl, attrs = {
-        \\    "a": attrs.option(attrs.int(), default = 4),
+        \\    "a": attrs.option(attrs.int(), default = None),
         \\    "b": attrs.any(default = {"k": [True]}),
         \\}, artifact_promise_mappings = {})
         \\
     ,
         \\    return ctx.actions.anon_target(d, {}).promise.map(lambda p: [DefaultInfo(), OutInfo(out = p[P].x)])
-    , "[4, {\"k\": [True]}]");
+    , "[None, {\"k\": [True]}]");
 }
 
 test "anon attr: a default an anon target cannot hold is refused, naming the type and the attribute (defect: taken)" {
@@ -163,7 +163,7 @@ test "anon attr: a default an anon target cannot hold is refused, naming the typ
         \\def _d_impl(ctx):
         \\    return [DefaultInfo()]
         \\
-        \\d = anon_rule(impl = _d_impl, attrs = {"s": attrs.list(attrs.source(), default = ["defs.bzl"])}, artifact_promise_mappings = {})
+        \\d = anon_rule(impl = _d_impl, attrs = {"s": attrs.list(attrs.source(), default = ["//:x"])}, artifact_promise_mappings = {})
         \\
     ,
         \\    ctx.actions.anon_target(d, {})
@@ -256,9 +256,8 @@ test "anon attr: a sorted dict whose keys have no order keeps them as given (def
 }
 
 /// A target `//:t` whose rule `r` has the attributes `d` (a dependency, `//:dep`), `tc` (a toolchain dependency on `//:tool`, a
-/// toolchain rule's target), `cv` (a dependency on the constraint value `//cfg:linux_os`), `ok` (an
-/// `attrs.arg(anon_target_compatible = True)`) and `no` (an `attrs.arg()`), each `$(location //:dep)`; its implementation's body is
-/// `body`, with the anon rule `echo` of the type `ty` in scope.
+/// toolchain rule's target), `ok` (an `attrs.arg(anon_target_compatible = True)`) and `no` (an `attrs.arg()`), each
+/// `$(location //:dep)`; its implementation's body is `body`, with the anon rule `echo` of the type `ty` in scope.
 fn withDeps(comptime ty: []const u8, comptime body: []const u8) [2][2][]const u8 {
     return .{
         .{ "defs.bzl", kit.head ++ comptime echo(ty) ++
@@ -266,7 +265,7 @@ fn withDeps(comptime ty: []const u8, comptime body: []const u8) [2][2][]const u8
             \\    return [DefaultInfo(default_output = ctx.actions.write("dep.txt", "d"))]
             \\
             \\dep = rule(impl = _dep_impl, attrs = {})
-tool = rule(impl = _dep_impl, attrs = {}, is_toolchain_rule = True)
+            \\tool = rule(impl = _dep_impl, attrs = {}, is_toolchain_rule = True)
             \\
             \\def _impl(ctx):
             \\
@@ -276,7 +275,6 @@ tool = rule(impl = _dep_impl, attrs = {}, is_toolchain_rule = True)
             \\r = rule(impl = _impl, attrs = {
             \\    "d": attrs.dep(),
             \\    "tc": attrs.toolchain_dep(),
-            \\    "cv": attrs.dep(),
             \\    "ok": attrs.arg(anon_target_compatible = True),
             \\    "no": attrs.arg(),
             \\})
@@ -286,7 +284,7 @@ tool = rule(impl = _dep_impl, attrs = {}, is_toolchain_rule = True)
             \\load(":defs.bzl", "dep", "r", "tool")
             \\dep(name = "dep")
             \\tool(name = "tool")
-            \\r(name = "t", d = ":dep", tc = ":tool", cv = "//cfg:linux_os", ok = "$(location :dep)", no = "$(location :dep)")
+            \\r(name = "t", d = ":dep", tc = ":tool", ok = "$(location :dep)", no = "$(location :dep)")
             \\
         },
     };
@@ -311,7 +309,7 @@ test "anon attr: an arg takes a resolved arg whose attribute is anon_target_comp
     const ok = comptime withDeps("attrs.arg()",
         \\    return ctx.actions.anon_target(echo, {"v": ctx.attrs.ok}).promise.map(lambda p: [DefaultInfo(), OutInfo(out = p[P].x)])
     );
-    try kit.expectOutcome(&ok, "//:t", "\"$(location :dep)\"");
+    try kit.expectOutcome(&ok, "//:t", "\"$(location <build artifact dep.txt bound to root//:dep ({L})>)\"");
     const no = comptime withDeps("attrs.arg()",
         \\    ctx.actions.anon_target(echo, {"v": ctx.attrs.no})
         \\    return [DefaultInfo()]
@@ -319,13 +317,32 @@ test "anon attr: an arg takes a resolved arg whose attribute is anon_target_comp
     try kit.expectOutcome(&no, "//:t", "error: Error coercing attribute `v`\n\nCaused by:\n    Arg attribute must have `anon_target_compatible` set to `True`");
 }
 
-test "anon attr: a label takes a ProvidersLabel (defect: refused)" {
-    const fs = comptime withDeps("attrs.label()",
-        \\    return ctx.actions.anon_target(echo, {"v": ctx.attrs.cv[ConstraintValueInfo].label}).promise.map(lambda p: [DefaultInfo(), OutInfo(out = p[P].x)])
-    );
-    try kit.expectOutcome(&fs, "//:t", "root//cfg:linux_os");
+test "anon attr: a label takes the ProvidersLabel another anon target was given (defect: refused)" {
+    try kit.expectBody(comptime echo("attrs.label()"),
+        \\    def again(p):
+        \\        return ctx.actions.anon_target(echo, {"v": p[P].x}).promise.map(lambda q: [DefaultInfo(), OutInfo(out = [type(p[P].x), q[P].x])])
+        \\    return ctx.actions.anon_target(echo, {"v": ctx.label.raw_target()}).promise.map(again)
+    , "[\"ProvidersLabel\", root//:t]");
 }
 
 test "anon attr: a source takes a bound output (defect: refused)" {
-    try kit.expectBodyAt(comptime echo("attrs.source()"), comptime given("ctx.actions.write(\"w\", \"x\")"), "<build artifact w declared at @ bound to root//:t ({L})>\nwrite w [] -> [{t}/w]: \"x\"", &.{"ctx.actions.write(\"w\", \"x\")"});
+    try expectGiven("attrs.source()", "ctx.actions.write(\"w\", \"x\")", "<build artifact w bound to root//:t ({L})>\nwrite w [] -> [{t}/w]: \"x\"");
+}
+
+test "anon attr: a select() default of any type is refused, naming the type and the attribute (defect: the default taken)" {
+    inline for (.{
+        .{ "attrs.bool(default = select({\"DEFAULT\": True}))", "attrs.bool()" },
+        .{ "attrs.int(default = select({\"DEFAULT\": 1}))", "attrs.int()" },
+        .{ "attrs.string(default = select({\"DEFAULT\": \"s\"}))", "attrs.string()" },
+        .{ "attrs.list(attrs.int(), default = select({\"DEFAULT\": []}))", "attrs.list(attrs.int())" },
+        .{ "attrs.tuple(attrs.int(), default = select({\"DEFAULT\": (1,)}))", "attrs.tuple(attrs.int())" },
+        .{ "attrs.dict(attrs.string(), attrs.int(), default = select({\"DEFAULT\": {}}))", "attrs.dict(attrs.string(), attrs.int(), sorted=False)" },
+        .{ "attrs.one_of(attrs.int(), default = select({\"DEFAULT\": 1}))", "attrs.one_of(attrs.int())" },
+    }) |case| {
+        try kit.expectBodyRefused(
+            "def _d_impl(ctx):\n    return [DefaultInfo()]\n\nd = anon_rule(impl = _d_impl, attrs = {\"s\": " ++ case[0] ++ "}, artifact_promise_mappings = {})\n",
+            "    ctx.actions.anon_target(d, {})\n    return [DefaultInfo()]",
+            "Anon targets do not support default values for `" ++ case[1] ++ "`, specify `s` explicitly",
+        );
+    }
 }
