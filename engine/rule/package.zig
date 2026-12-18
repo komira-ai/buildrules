@@ -15,7 +15,7 @@
 //!
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
-//! - every file: the universe, `attrs` (engine/attrs), `rule` (spec.zig), `transition` (transition.zig), the natives below and those of package_file.zig, and
+//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `transition` (transition.zig), the natives below and those of package_file.zig, and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
 //!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
@@ -374,7 +374,7 @@ pub const Host = struct {
         return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path } };
     }
 
-    /// What every file sees besides the universe (the module comment): `attrs`, `native`, `rule` and the natives, sorted.
+    /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `native`, `rule`, `transition` and the natives, sorted.
     fn predeclared(h: *Host) Allocator.Error!eval.resolve.Predeclared {
         const a = h.a;
         const self = h.receiver();
@@ -388,9 +388,11 @@ pub const Host = struct {
         const ns = try a.create(eval.value.Struct);
         ns.* = .{ .names = ns_set.names, .values = ns_set.values, .kind = .namespace };
         const attrs_ns = try attrs.namespace.predeclared(a, &h.env);
+        const anon_rule_v = try bound(a, self, &b_anon_rule);
         const rule_v = try bound(a, self, &b_rule);
         const transition_v = try bound(a, self, &b_transition);
-        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 4 + members.items.len - 1);
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 5 + members.items.len - 1);
+        named.appendAssumeCapacity(.{ .name = "anon_rule", .value = anon_rule_v });
         named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
         named.appendAssumeCapacity(.{ .name = "native", .value = .{ .structure = ns } });
         named.appendAssumeCapacity(.{ .name = "rule", .value = rule_v });
@@ -457,6 +459,7 @@ fn bound(a: Allocator, self: Value, b: *const eval.value.Builtin) Allocator.Erro
     return .{ .bound = x };
 }
 
+const b_anon_rule: eval.value.Builtin = .{ .name = "anon_rule", .call = spec.anonRuleFn };
 const b_rule: eval.value.Builtin = .{ .name = "rule", .call = spec.ruleFn };
 const b_transition: eval.value.Builtin = .{ .name = "transition", .call = @import("transition.zig").transitionFn };
 

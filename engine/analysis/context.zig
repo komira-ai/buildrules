@@ -18,6 +18,9 @@
 //! - `ctx.plugins`: `AnalysisPlugins`, empty: the engine has no plugin kind yet, so indexing it is refused (``The rule did not
 //!   declare that it uses plugins of kind <index>``) and `in` is false.
 //!
+//! What the implementation returned is first given to `Inputs.promises` when the caller gives one (engine/anon runs the anon targets the
+//! analysis asked for there, and resolves its promises), and the value that gives is read as its providers.
+//!
 //! The outputs the implementation declares are those of `Inputs.outputs`, or of a registry `run` makes; once the implementation
 //! returned, every one of them must be bound (outputs.zig, `Outputs.finish`), and its artifacts are then those of a finished analysis.
 //! Then `Inputs.finish`, when the caller gives one, is called in the session (the module of actions records its actions there), and a
@@ -74,12 +77,22 @@ pub const Inputs = struct {
     /// Where `run` writes the `ctx` it made, before the implementation runs: the dynamic steps of engine/dynamic give their callback a
     /// `ctx` with its `label`, `attrs` and `plugins` (`makeContext`), as Buck2's `dynamic_output` does.
     context: ?*Context = null,
+    /// Called in the session with what the implementation returned, before it is frozen and read as a collection (Buck2's
+    /// `run_promises`): engine/anon analyses the anon targets the analysis asked for and resolves its promises there, and gives the value
+    /// to read in place of the one returned (a promise's value). A failure fails the analysis.
+    promises: ?Promises = null,
 };
 
 /// What `Inputs.finish` calls: `call(ctx, ev)`.
 pub const Finish = struct {
     ctx: *anyopaque,
     call: *const fn (ctx: *anyopaque, ev: *Eval) Error!void,
+};
+
+/// What `Inputs.promises` calls: `call(ctx, ev, returned)`, which gives the value the analysis reads as its providers.
+pub const Promises = struct {
+    ctx: *anyopaque,
+    call: *const fn (ctx: *anyopaque, ev: *Eval, returned: Value) Error!Value,
 };
 
 /// Why an analysis failed: the message, and the error as the interpreter renders it (with the file, line and source line when it has
@@ -145,7 +158,8 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     const job: *Job = @fieldParentPtr("shown", shown);
     const ctx = try context(ev, job.in, job.outputs);
     if (job.in.context) |out| out.* = contextOf(ctx.host.ptr).*;
-    const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
+    const called = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
+    const returned = if (job.in.promises) |p| try p.call(p.ctx, ev, called) else called;
     eval.value.freeze(returned);
     const c = try collection.fromImpl(ev, returned);
     try @import("builtin.zig").checkFrozen(ev, c.toValue());
@@ -202,6 +216,9 @@ fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
 const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writeShown, .index = pluginsIndex, .contains = pluginsContains };
 const no_plugins: Shown = .{ .text = "<ctx.plugins>" };
 
+/// `ctx.plugins` with no plugin: what an analysis has, and an anon target's (engine/anon), as Buck2 gives one none.
+pub const plugins: Value = .{ .host = .{ .kind = &plugins_kind, .ptr = &no_plugins } };
+
 fn pluginsIndex(ev: *Eval, _: *const anyopaque, index: Value) Error!Value {
     return ev.fail("The rule did not declare that it uses plugins of kind {}", &.{.{ .v = index }});
 }
@@ -218,7 +235,7 @@ fn context(ev: *Eval, in: Inputs, outs: *outputs.Outputs) Error!Value {
     const values = try ev.arena.alloc(Value, spec.len);
     for (spec, n.values, names, values) |e, v, *name, *value| {
         name.* = e.name;
-        value.* = try resolve(ev, in, e.name, v);
+        value.* = try resolve(ev, in, e.name, argCompatible(e.attr.ty), v);
     }
     const s = try ev.arena.create(eval.value.Struct);
     s.* = .{ .names = names, .values = values };
@@ -227,13 +244,29 @@ fn context(ev: *Eval, in: Inputs, outs: *outputs.Outputs) Error!Value {
         .label = try label.make(ev.arena, .providers, n.label),
         .attrs = .{ .structure = s },
         .actions = in.actions orelse try outputs.handle(ev.arena, outs),
-        .plugins = .{ .host = .{ .kind = &plugins_kind, .ptr = &no_plugins } },
+        .plugins = plugins,
     };
     return .{ .host = .{ .kind = &context_kind, .ptr = c } };
 }
 
-/// The value the attribute `name` of `in.node` holding `v` has in `ctx.attrs`.
-fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
+/// Whether the type `ty` is, or holds, an `attrs.arg(anon_target_compatible = True)`. Buck2 keeps the flag of the `arg` type each value
+/// was coerced by; a type that holds two `arg` types differing in it is not one a rule declares, and here they share the flag of any.
+fn argCompatible(ty: *const attrs.types.AttrType) bool {
+    return switch (ty.*) {
+        .arg => |x| x.anon_target_compatible,
+        .list, .option => |inner| argCompatible(inner),
+        // A dict's keys never hold an arg value: a resolved one is not hashable.
+        .dict => |d| argCompatible(d.value),
+        .tuple, .one_of => |xs| for (xs) |x| {
+            if (argCompatible(x)) break true;
+        } else false,
+        else => false,
+    };
+}
+
+/// The value the attribute `name` of `in.node` holding `v` has in `ctx.attrs`; `compatible` whether its type has an
+/// `attrs.arg(anon_target_compatible = True)` (`argCompatible`), which an `arg` value it holds keeps.
+fn resolve(ev: *Eval, in: Inputs, name: []const u8, compatible: bool, v: NodeValue) Error!Value {
     switch (v) {
         .none => return .none,
         .bool => |b| return .{ .bool = b },
@@ -241,24 +274,24 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
         .string, .enum_variant => |s| return .{ .string = s },
         .list => |xs| {
             const l = try eval.ops.newList(ev, xs.len);
-            for (xs) |x| l.items.appendAssumeCapacity(try resolve(ev, in, name, x));
+            for (xs) |x| l.items.appendAssumeCapacity(try resolve(ev, in, name, compatible, x));
             return .{ .list = l };
         },
         .tuple => |xs| {
             const out = try ev.arena.alloc(Value, xs.len);
-            for (xs, out) |x, *o| o.* = try resolve(ev, in, name, x);
+            for (xs, out) |x, *o| o.* = try resolve(ev, in, name, compatible, x);
             return .{ .tuple = out };
         },
         .dict => |es| {
             const d = try eval.ops.newDict(ev);
-            for (es) |e| try d.put(ev, try resolve(ev, in, name, e.key), try resolve(ev, in, name, e.value));
+            for (es) |e| try d.put(ev, try resolve(ev, in, name, compatible, e.key), try resolve(ev, in, name, compatible, e.value));
             return .{ .dict = d };
         },
-        .one_of => |o| return resolve(ev, in, name, o.value.*),
+        .one_of => |o| return resolve(ev, in, name, compatible, o.value.*),
         .dep => |d| return dependency(ev, in, d),
         .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
         .source_file => |s| return artifact.source(ev.arena, s.*),
-        .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps }),
+        .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps, .anon_target_compatible = compatible }),
         else => return ev.fail("attribute `{}` of `{}` holds a value of kind `{}`, which the analysis does not resolve yet", &.{ .{ .s = name }, .{ .s = try in.node.label.text(ev.arena) }, .{ .s = @tagName(v) } }),
     }
 }

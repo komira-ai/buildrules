@@ -14,9 +14,8 @@ The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build w
 `buildrules.lock.bzl` and `third_party/buildrules/` and they are committed, because Buck2 builds the Rust examples from them. This design
 keeps them until Buck2 is switched off and adds no new derived file in the meantime (question 10).
 
-Parts of this design need engine work that is not in `engine/` yet: the `dynamic` module holds only its name today
-(`engine/dynamic/dynamic.zig`), and there is no anonymous-target support in the engine at all. Where the design needs more of them
-than Buck2 offers, it says so (sections 3.6 and 3.7, questions 11 and 12).
+The engine has dynamic outputs (`engine/dynamic`) and anon targets with artifact promises (`engine/anon`), as Buck2 has them.
+Where the design needs more of them than Buck2 offers, it says so (sections 3.6 and 3.7, questions 11 and 12).
 
 ## 1. The end state
 

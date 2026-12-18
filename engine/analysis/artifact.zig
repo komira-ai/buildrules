@@ -19,7 +19,7 @@
 //! | `basename` | the last part of the path: of the projection when there is one, else of the declared name or the source's path |
 //! | `extension` | of the basename, what follows its last `.` (not its first byte), with the `.`; `""` when there is none |
 //! | `is_source` | whether it is a source artifact |
-//! | `owner` | the `Label` of the target whose action produces it; None for a source artifact and an output not yet bound |
+//! | `owner` | the `Label` of the target whose action produces it; None for a source artifact, an output not yet bound and an output of an anon target (engine/anon) |
 //! | `short_path` | the path below the package or the owner's output directory: the source's path or the declared name, then the projection, without the parts hidden (a declared prefix, and the path an artifact had when it was projected with `hide_prefix = True`) |
 //! | `as_output()` | the `OutputArtifact` of a declared output (an `Artifact` only) |
 //! | `project(path, hide_prefix = False)` | the artifact at `path` below it (an `Artifact` only) |
@@ -55,8 +55,48 @@
 //! which the module of actions attaches (`withAssociated`) to what `ctx.actions.write(..., with_inputs = True)`, `copy_file` and
 //! `copied_dir` return. A command line that reads the artifact reads them too (cmd_args.zig, `walk`), and a projection keeps them. They
 //! are no part of its identity: two artifacts that differ only in them are equal. Buck2's methods that change them
-//! (`with_associated_artifacts`, `without_associated_artifacts`) and promise artifacts are not here: no module of the engine makes
-//! them yet.
+//! (`with_associated_artifacts`, `without_associated_artifacts`) are not here: no module of the engine makes them yet.
+//!
+//! **Promise artifacts** (Buck2's `StarlarkPromiseArtifact` and `PromiseArtifact`, app/buck2_build_api/src/interpreter/rule_defs/
+//! artifact/starlark_promise_artifact.rs and artifact_groups/promise.rs): an artifact an anon target will give (engine/anon,
+//! `anon_target(...).artifact(name)`), whose base is a `Promise` until the analysis of that anon target fulfils it (`fulfil`). That
+//! analysis runs inside the one that asked for it, once its implementation returned. It is an `Artifact` to every type that takes one,
+//! a value of its own kind whose type is `Artifact` too (`promise_kind`; Buck2's `StarlarkPromiseArtifact` names `StarlarkArtifactView` as its type). An action may read it before it is fulfilled: its records are made once
+//! the analysis is done, when it is (`expanded`, `location`). Two promise artifacts are equal when they promise one artifact (Buck2's
+//! `PromiseArtifactId`, `Promise.id`): the same mapping of the same anon target. What one gives:
+//!
+//! | attribute | before it is fulfilled | once fulfilled |
+//! |---|---|---|
+//! | `short_path` | the path `ctx.actions.assert_short_path` promised, or refused | the artifact's |
+//! | `basename`, `extension` | of that promised path, or refused | of the artifact |
+//! | `is_source` | False | False |
+//! | `owner` | refused | the artifact's |
+//!
+//! Written `<promise artifact declared at <where> with short_path `<path>` resolved to <artifact>>`, each of the last two parts when it
+//! holds. The refusals, in Buck2's words:
+//!
+//! | case | message |
+//! |---|---|
+//! | `short_path`, `basename` or `extension` with no path promised | ``\`short_path\` was called on promise artifact (<repr>), but no short path was promised. To access the short path on an unresolved promise artifact, \`short_path\` arg needs to be passed into \`artifact_promise()\` `` |
+//! | `basename` or `extension` of a promised path with no last part | ``The promise artifact (<repr>) short_path has no file name`` |
+//! | `owner` before it is fulfilled | ``cannot access owner on unresolved promise artifact (<repr>)`` |
+//! | `as_output()`, or one given as an action's output | ``attempted to use promise artifact <repr> as the output of an action, but only declared artifacts can be used as an output`` |
+//! | `project(...)` | ``promise artifact (<repr>) cannot be projected`` |
+//! | a command line rendered while it is not fulfilled | ``tried to expand unresolved promise artifact `<repr>` to command line args, this should only happen after starlark objects are frozen and promises are resolved`` |
+//!
+//! The analysis that made promise artifacts, and an anon target given one, check the artifact each promise was fulfilled with against
+//! what they asserted (`check`), refusing, in Buck2's order:
+//!
+//! 1. for the analysis that made it only, an artifact that is not an output: ``Artifact promise resolved to a source artifact, this
+//!    isn't allowed: an artifact promise must resolve to a build artifact``;
+//! 2. an output whose `has_content_based_path` is not what was asserted: ``Artifact promise resolved to artifact that uses content
+//!    based paths. Call `actions.assert_has_content_based_path` on the promised artifact to assert that.`` or ``Artifact promise
+//!    resolved to artifact that does not use content based paths. Remove the `actions.assert_has_content_based_path` on the promised
+//!    artifact.``, each then ``\n  Promise ID: <id>\n  Artifact: <artifact>``;
+//! 3. a short path other than the one asserted: ``assert_short_path() was called with `short_path = <path>`, but it did not match the
+//!    artifact's actual short path: `<short path>` ``.
+//!
+//! A promise keeps the artifact without its associated artifacts (Buck2's `get_bound_artifact`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -86,7 +126,17 @@ pub const Owner = struct {
     /// Null for the analysis of the target; the number of the dynamic step whose analysis this is (engine/dynamic), whose actions are
     /// numbered from 0 among the step's.
     dynamic: ?u32 = null,
+    /// The analysis of an anon target (engine/anon): the 16 hexadecimal digits of its digest, which name its output directory in place of
+    /// a configuration's hash (`outputPath`); null for a configured target's.
+    anon: ?[]const u8 = null,
 };
+
+/// The path below the project's root of the output `path` (its declared name) of `owner` (out_path.zig, `output`): for an anon
+/// target's, with the digits of its digest in place of its configuration's hash (docs/output-paths.md).
+pub fn outputPath(a: Allocator, owner: *const Owner, path: []const u8) Allocator.Error![]const u8 {
+    const digits = owner.anon orelse return out_path.output(a, owner.label, path);
+    return out_path.output(a, .{ .label = owner.label.label, .cfg = .{ .name = "anon", .hash = digits } }, path);
+}
 
 /// A file or directory of a package.
 pub const Source = struct {
@@ -128,6 +178,29 @@ pub const Output = struct {
 pub const Base = union(enum) {
     source: *const Source,
     output: *Output,
+    /// A promise artifact (see the file comment): what one value of it promises.
+    promise: *const Promised,
+};
+
+/// An artifact an anon target will give, which the analysis that asked for it resolves (Buck2's `PromiseArtifact`): one for each
+/// `anon_target` call and mapping, shared by every value made from it.
+pub const Promise = struct {
+    /// Buck2's `PromiseArtifactId`: the anon target and the mapping's index, `<anon target>#<n>`. Two promises with one id promise one
+    /// artifact.
+    id: []const u8,
+    /// The artifact, once resolved: an output, without associated artifacts.
+    resolved: ?*const Artifact = null,
+};
+
+/// One value of a promise artifact: the promise, where the value was made, and what it asserts.
+pub const Promised = struct {
+    promise: *Promise,
+    /// Where it was made (out_path.zig, `callSite`); null for the value an anon target is given for one (Buck2 gives it no place).
+    declared_at: ?[]const u8,
+    /// The short path `ctx.actions.assert_short_path` promised, or null.
+    short_path: ?[]const u8 = null,
+    /// Whether `ctx.actions.assert_has_content_based_path` asserted the artifact has a content-based path.
+    content_based: bool = false,
 };
 
 /// An artifact: its base, projected to a path below it.
@@ -147,23 +220,43 @@ pub const Artifact = struct {
     associated: []const *const Artifact = &.{},
 
     pub fn toValue(x: *const Artifact) Value {
-        return .{ .host = .{ .kind = &kind, .ptr = x } };
+        return .{ .host = .{ .kind = if (x.base == .promise) &promise_kind else &kind, .ptr = x } };
     }
 
-    /// The artifact `v` is, or null.
+    /// The artifact `v` is, a promise artifact too, or null.
     pub fn fromValue(v: Value) ?*const Artifact {
-        if (v != .host or v.host.kind != &kind) return null;
+        if (v != .host or (v.host.kind != &kind and v.host.kind != &promise_kind)) return null;
         return @ptrCast(@alignCast(v.host.ptr));
     }
 
-    /// The declared output it is below, or null for a source artifact.
+    /// The declared output it is below, or null for a source artifact and a promise artifact.
     pub fn output(x: *const Artifact) ?*Output {
         return switch (x.base) {
-            .source => null,
+            .source, .promise => null,
             .output => |o| o,
         };
     }
 };
+
+/// The promise artifact value `x` is (see the file comment), made in `a`.
+pub fn promiseValue(a: Allocator, x: Promised) Allocator.Error!Value {
+    const y = try a.create(Promised);
+    y.* = x;
+    return (try make(a, .{ .promise = y }, "", 0)).toValue();
+}
+
+/// The artifact `x` stands for: `x`, or the artifact a resolved promise artifact resolved to.
+pub fn resolvedOf(x: *const Artifact) ?*const Artifact {
+    return switch (x.base) {
+        .promise => |p| p.promise.resolved,
+        else => x,
+    };
+}
+
+/// The artifact a command line writes for `x` (`resolvedOf`); a promise artifact not resolved yet is refused with Buck2's words.
+pub fn expanded(ev: *Eval, x: *const Artifact) Error!*const Artifact {
+    return resolvedOf(x) orelse ev.fail("tried to expand unresolved promise artifact `{}` to command line args, this should only happen after starlark objects are frozen and promises are resolved", &.{.{ .v = x.toValue() }});
+}
 
 /// The result of `as_output()`: the declared output an action writes.
 pub const OutputArtifact = struct {
@@ -219,6 +312,12 @@ fn make(a: Allocator, base: Base, projected: []const u8, hidden: usize) Allocato
             below_cell = o.path;
             id = try std.mem.concat(a, u8, &.{ "o", o.owner.text, "\x00", o.path });
         },
+        // Never projected (`project` refuses one): its paths are the promised short path, its identity the promise's.
+        .promise => |p| {
+            base_path = p.short_path orelse "";
+            below_cell = base_path;
+            id = try std.mem.concat(a, u8, &.{ "p", p.promise.id });
+        },
     }
     const x = try a.create(Artifact);
     x.* = .{
@@ -236,6 +335,17 @@ fn make(a: Allocator, base: Base, projected: []const u8, hidden: usize) Allocato
 // The values.
 
 pub const kind: eval.value.HostKind = .{
+    .name = "Artifact",
+    .repr = writeArtifact,
+    .attr = artifactAttr,
+    .attr_names = artifactAttrNames,
+    .equals = artifactEquals,
+    .key = artifactKey,
+    .json = artifactJson,
+};
+
+/// The kind of a promise artifact: an `Artifact` with a `Promised` base (see the file comment). `type(x)` is `Artifact`, as Buck2 has it.
+pub const promise_kind: eval.value.HostKind = .{
     .name = "Artifact",
     .repr = writeArtifact,
     .attr = artifactAttr,
@@ -263,11 +373,21 @@ fn outputOf(ptr: *const anyopaque) *const OutputArtifact {
 }
 
 /// Buck2's display of an artifact (see the file comment).
-fn writeArtifact(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+fn writeArtifact(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
     const x = artifactOf(ptr);
     const o = switch (x.base) {
         .source => return w.print("<source artifact {s}>", .{x.full}),
         .output => |o| o,
+        .promise => |p| {
+            try w.writeAll("<promise artifact");
+            if (p.declared_at) |at| try w.print(" declared at {s}", .{at});
+            if (p.short_path) |s| try w.print(" with short_path `{s}`", .{s});
+            if (p.promise.resolved) |r| {
+                try w.writeAll(" resolved to ");
+                try writeArtifact(r, w, depth);
+            }
+            return w.writeAll(">");
+        },
     };
     // A finished analysis bound every output it declared (outputs.zig, `finish`).
     if (o.owner.done) return w.print("<build artifact {s} bound to {s}>", .{ x.full, o.owner.text });
@@ -307,6 +427,8 @@ fn outputEquals(_: *Eval, ptr: *const anyopaque, other: Value) Error!bool {
 
 fn artifactJson(ev: *Eval, ptr: *const anyopaque) Error!Value {
     const x = artifactOf(ptr);
+    // Buck2's `StarlarkPromiseArtifact` is `NoSerialize`.
+    if (x.base == .promise) return ev.fail("Operation `serde::serialize` not supported on type `Artifact`", &.{});
     if (x.output()) |o| {
         if (!o.owner.done) return ev.fail("Operation `serde::serialize` not supported on type `Artifact`", &.{});
     }
@@ -340,6 +462,7 @@ fn outputAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
 
 /// The attributes an artifact and an output artifact share, of the artifact `x`.
 fn common(ev: *Eval, x: *const Artifact, name: []const u8) Error!?Value {
+    if (x.base == .promise) return promiseAttr(ev, x, x.base.promise, name);
     if (std.mem.eql(u8, name, "basename")) return .{ .string = try basename(ev, x) };
     if (std.mem.eql(u8, name, "extension")) {
         const ext = out_path.extension(try basename(ev, x)) orelse return .{ .string = "" };
@@ -349,16 +472,43 @@ fn common(ev: *Eval, x: *const Artifact, name: []const u8) Error!?Value {
     if (std.mem.eql(u8, name, "short_path")) return .{ .string = x.short };
     if (!std.mem.eql(u8, name, "owner")) return null;
     const o = x.output() orelse return .none;
-    if (!o.bound()) return .none;
+    // Buck2 gives no owner to an anon target's artifact (`BaseDeferredKey::AnonTarget`).
+    if (!o.bound() or o.owner.anon != null) return .none;
     return try label.make(ev.arena, .providers, o.owner.label);
+}
+
+/// The attribute `name` of the promise artifact `x` (see the file comment): the resolved artifact's once resolved; before, of the short
+/// path it promised.
+fn promiseAttr(ev: *Eval, x: *const Artifact, p: *const Promised, name: []const u8) Error!?Value {
+    if (std.mem.eql(u8, name, "is_source")) return .{ .bool = false };
+    const known = for ([_][]const u8{ "basename", "extension", "short_path", "owner" }) |n| {
+        if (std.mem.eql(u8, n, name)) break true;
+    } else false;
+    if (!known) return null;
+    if (p.promise.resolved) |r| return common(ev, r, name);
+    if (std.mem.eql(u8, name, "owner")) return ev.fail("cannot access owner on unresolved promise artifact ({})", &.{.{ .v = x.toValue() }});
+    const short = p.short_path orelse {
+        return ev.fail("`short_path` was called on promise artifact ({}), but no short path was promised. To access the short path on an unresolved promise artifact, `short_path` arg needs to be passed into `artifact_promise()`", &.{.{ .v = x.toValue() }});
+    };
+    if (std.mem.eql(u8, name, "short_path")) return .{ .string = short };
+    const file = out_path.fileName(basePath(x)) orelse return ev.fail("The promise artifact ({}) short_path has no file name", &.{.{ .v = x.toValue() }});
+    if (std.mem.eql(u8, name, "basename")) return .{ .string = file };
+    const ext = out_path.extension(file) orelse return .{ .string = "" };
+    return .{ .string = try std.mem.concat(ev.arena, u8, &.{ ".", ext }) };
+}
+
+/// The path of the base of `x`: a source's below its package, an output's declared name, the short path a promise artifact promised.
+fn basePath(x: *const Artifact) []const u8 {
+    return switch (x.base) {
+        .source => |s| s.path,
+        .output => |o| o.path,
+        .promise => |p| p.short_path orelse "",
+    };
 }
 
 /// The last part of the projection, or else of the base's path (Buck2's `ArtifactPath::with_filename`).
 fn basename(ev: *Eval, x: *const Artifact) Error![]const u8 {
-    const p = if (x.projected.len != 0) x.projected else switch (x.base) {
-        .source => |s| s.path,
-        .output => |o| o.path,
-    };
+    const p = if (x.projected.len != 0) x.projected else basePath(x);
     return out_path.fileName(p) orelse ev.fail("Artifact has no file name: `{}`", &.{.{ .s = x.short }});
 }
 
@@ -382,9 +532,12 @@ pub fn outputArtifact(a: Allocator, x: *const Artifact) Allocator.Error!*const O
     return out;
 }
 
-/// Refuses `x` as the output of an action: a source artifact, or an output of an analysis that is done (a dependency's: the analysis
-/// that runs is the only one not done).
+/// Refuses `x` as the output of an action: a promise artifact, a source artifact, or an output of an analysis that is done (a
+/// dependency's: the analysis that runs is the only one not done).
 pub fn outputCheck(ev: *Eval, x: *const Artifact) Error!void {
+    if (x.base == .promise) {
+        return ev.fail("attempted to use promise artifact {} as the output of an action, but only declared artifacts can be used as an output", &.{.{ .v = x.toValue() }});
+    }
     const o = x.output() orelse return ev.fail("attempted to use source artifact {} as the output of an action. Source artifacts may not be outputs.", &.{.{ .v = x.toValue() }});
     if (o.owner.done) {
         return ev.fail("attempted to use artifact {} as the output of an action, but it was already used by another action in {}", &.{ .{ .v = x.toValue() }, .{ .s = o.owner.text } });
@@ -404,6 +557,7 @@ fn project(ev: *Eval, self: ?Value, args: Args) Error!Value {
     if (hide != .bool) return eval.args.wrongType(ev, "project", "hide_prefix", hide, "bool");
     try out_path.check(ev, p.string);
     const x = Artifact.fromValue(self.?).?;
+    if (x.base == .promise) return ev.fail("promise artifact ({}) cannot be projected", &.{.{ .v = x.toValue() }});
     if (p.string.len == 0) return x.toValue();
     // Buck2's `project`: with `hide_prefix`, the parts of the artifact's short path are hidden too.
     const hidden = x.hidden + if (hide.bool) out_path.parts(x.short) else 0;
@@ -471,9 +625,40 @@ pub const Location = union(enum) {
     output: []const u8,
 };
 
+/// The location of `x`; of a promise artifact, the location of the artifact it resolved to, which it has: an action's record is made
+/// once the analysis that made the promise resolved it.
 pub fn location(a: Allocator, x: *const Artifact) Allocator.Error!Location {
     return switch (x.base) {
         .source => |s| .{ .source = .{ .cell = s.package.cell, .path = x.full } },
-        .output => |o| .{ .output = try out_path.output(a, o.owner.label, x.full) },
+        .output => |o| .{ .output = try outputPath(a, o.owner, x.full) },
+        .promise => |p| location(a, p.promise.resolved.?),
+    };
+}
+
+/// Fulfils the promise `p` with the artifact `to` (Buck2's `get_fulfilled_promise_artifacts`, in the analysis of the anon target that
+/// promised it): `p` keeps `to` without its associated artifacts. `to` is checked where the promise is read (`check`).
+pub fn fulfil(a: Allocator, p: *Promise, to: *const Artifact) Allocator.Error!void {
+    p.resolved = if (to.associated.len == 0) to else try withAssociated(a, to, &.{});
+}
+
+/// Checks the artifact the promise `p` was fulfilled with against what an analysis asserted of it (Buck2's `PromiseArtifact::resolve`
+/// and the resolution of a promise artifact given to an anon target): `short_path` the short path asserted, `content_based` whether a
+/// content-based path was. Refused, in Buck2's order (see the file comment), when `maker` and it is no output (the analysis that made
+/// the promise artifact; an anon target given one does not ask), when whether its path is content-based is not what was asserted, and
+/// when its short path is not `short_path`.
+pub fn check(ev: *Eval, p: *const Promise, short_path: ?[]const u8, content_based: bool, maker: bool) Error!void {
+    const to = p.resolved.?;
+    const uses = if (to.output()) |o| o.content_based else false;
+    if (maker and to.base != .output) {
+        return ev.fail("Artifact promise resolved to a source artifact, this isn't allowed: an artifact promise must resolve to a build artifact", &.{});
+    }
+    if (uses and !content_based) {
+        return ev.fail("Artifact promise resolved to artifact that uses content based paths. Call `actions.assert_has_content_based_path` on the promised artifact to assert that.\n  Promise ID: {}\n  Artifact: {}", &.{ .{ .s = p.id }, .{ .v = to.toValue() } });
+    }
+    if (!uses and content_based) {
+        return ev.fail("Artifact promise resolved to artifact that does not use content based paths. Remove the `actions.assert_has_content_based_path` on the promised artifact.\n  Promise ID: {}\n  Artifact: {}", &.{ .{ .s = p.id }, .{ .v = to.toValue() } });
+    }
+    if (short_path) |want| if (!std.mem.eql(u8, want, to.short)) {
+        return ev.fail("assert_short_path() was called with `short_path = {}`, but it did not match the artifact's actual short path: `{}`", &.{ .{ .s = want }, .{ .s = to.short } });
     };
 }

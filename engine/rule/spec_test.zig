@@ -322,3 +322,67 @@ test "rule: metadata is a dict whose keys hold exactly one dot" {
     try refused(bzl, load_r ++ "r(name = \"a\", metadata = {\"a.b.c\": 1})\n", "key must contain exactly one dot: `a.b.c`");
     try refusedWith(bzl, load_r ++ "r(name = \"a\", metadata = [])\n", "metadata");
 }
+
+test "anon_rule: every parameter is named only; impl, attrs and artifact_promise_mappings are required" {
+    try refused("r = anon_rule(len, {}, {})\n", load_r, "anon_rule: got 3 arguments, want at most 0");
+    try refused("r = anon_rule(attrs = {}, artifact_promise_mappings = {})\n", load_r, "anon_rule: missing argument for impl");
+    try refused("r = anon_rule(impl = len, artifact_promise_mappings = {})\n", load_r, "anon_rule: missing argument for attrs");
+    try refused("r = anon_rule(impl = len, attrs = {})\n", load_r, "anon_rule: missing argument for artifact_promise_mappings");
+}
+
+test "anon_rule: an argument of the wrong type is refused with starlark-rust's text, naming the parameter" {
+    try refused("r = anon_rule(impl = 1, attrs = {}, artifact_promise_mappings = {})\n", load_r, "Type of parameter `impl` doesn't match, expected `typing.Callable`, actual `int (repr: 1)`");
+    try refused("r = anon_rule(impl = len, attrs = [], artifact_promise_mappings = {})\n", load_r, "Type of parameter `attrs` doesn't match, expected `dict[str, Attr]`, actual `list (repr: [])`");
+    try refused("r = anon_rule(impl = len, attrs = {}, doc = 1, artifact_promise_mappings = {})\n", load_r, "Type of parameter `doc` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try refused("r = anon_rule(impl = len, attrs = {}, artifact_promise_mappings = [])\n", load_r, "Type of parameter `artifact_promise_mappings` doesn't match, expected `dict[str, typing.Callable]`, actual `list (repr: [])`");
+    try refused("r = anon_rule(impl = len, attrs = {}, artifact_promise_mappings = {1: len})\n", load_r, "Type of parameter `artifact_promise_mappings` doesn't match, expected `dict[str, typing.Callable]`, actual `dict (repr: {1: <built-in function len>})`");
+    try refused("r = anon_rule(impl = len, attrs = {}, artifact_promise_mappings = {\"o\": 1})\n", load_r, "Type of parameter `artifact_promise_mappings` doesn't match, expected `dict[str, typing.Callable]`, actual `dict (repr: {\"o\": 1})`");
+}
+
+test "anon_rule: Buck2's checks run in its order, a build file first, then the name, then each sorted attribute's type before its name" {
+    try refused("r = 1\n", "anon_rule(impl = len, attrs = {\"name\": attrs.query()}, artifact_promise_mappings = {})\n", "`rule` can only be declared in bzl files");
+    try refused("r = anon_rule(impl = len, attrs = {\"name\": attrs.string(), \"a\": attrs.query()}, artifact_promise_mappings = {})\n", load_r, "`name` is not a valid attribute name");
+    // `labels` is a query and an internal attribute: the type is refused first.
+    try refused("r = anon_rule(impl = len, attrs = {\"labels\": attrs.query()}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.query()` is not supported for anon rules");
+    try refused("r = anon_rule(impl = len, attrs = {\"visibility\": attrs.string(), \"b\": attrs.query()}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.query()` is not supported for anon rules");
+    try refused("r = anon_rule(impl = len, attrs = {\"visibility\": attrs.string(), \"compatible_with\": attrs.string()}, artifact_promise_mappings = {})\n", load_r, "User provided attribute `compatible_with` overrides internal attribute");
+}
+
+test "anon_rule: a transition dep or a query, at any depth, is refused naming the innermost type" {
+    try refused(tr_bzl ++ "r = anon_rule(impl = len, attrs = {\"d\": attrs.list(attrs.transition_dep(cfg = tr))}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.transition_dep()` is not supported for anon rules");
+    try refused("r = anon_rule(impl = len, attrs = {\"d\": attrs.dict(attrs.query(), attrs.int())}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.query()` is not supported for anon rules");
+    try refused("r = anon_rule(impl = len, attrs = {\"d\": attrs.tuple(attrs.int(), attrs.one_of(attrs.query()))}, artifact_promise_mappings = {})\n", load_r, "Attr type `attrs.query()` is not supported for anon rules");
+}
+
+test "anon_rule: the types an anon rule may have are accepted, and the rule is a rule a build file may call, its defaults not printed" {
+    const bzl =
+        \\def _impl(ctx):
+        \\    return []
+        \\r = anon_rule(impl = _impl, doc = "an anon rule", attrs = {
+        \\    "a": attrs.any(default = None),
+        \\    "b": attrs.dict(attrs.string(), attrs.list(attrs.one_of(attrs.bool(), attrs.int())), default = {}),
+        \\    "c": attrs.tuple(attrs.enum(["x"]), attrs.option(attrs.dep()), default = ("x", None)),
+        \\    "d": attrs.list(attrs.source(), default = []),
+        \\    "e": attrs.option(attrs.arg(), default = None),
+        \\    "f": attrs.option(attrs.label(), default = None),
+        \\    "g": attrs.list(attrs.exec_dep(), default = []),
+        \\    "h": attrs.list(attrs.toolchain_dep(), default = []),
+        \\}, artifact_promise_mappings = {"o": len})
+        \\
+    ;
+    const fs = files(bzl, load_r ++ "r(name = \"x\")\n");
+    try kit.expectJson(&fs, .{},
+        \\[
+        \\  {
+        \\    "buck.type":"root//rules/r.bzl:r",
+        \\    "buck.deps":[],
+        \\    "buck.inputs":[],
+        \\    "buck.package":"root//pkg",
+        \\    "name":"x",
+        \\    "visibility":[],
+        \\    "within_view":["PUBLIC"]
+        \\  }
+        \\]
+        \\
+    );
+}
