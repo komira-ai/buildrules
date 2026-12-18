@@ -160,8 +160,9 @@ fn dynamicActions(ev: *Eval, _: ?Value, args: Args) Error!Value {
     return c.toValue();
 }
 
-/// Whether `f` can be called with `actions` and each of `names` by name, and nothing else: each can be given by name (a parameter
-/// that is not positional-only, or `**kwargs`), and each parameter without a default is one of them.
+/// Whether `f` can be called with `actions` and each of `names` by name, and nothing else: each names a parameter other
+/// than `*args` and `**kwargs`, or `**kwargs` takes it; and each parameter without a default is one of them. A `.bzl` file has no
+/// positional-only parameter: its dialect refuses `/` (starlark_syntax, `Dialect.bzl`).
 fn callableWith(f: *const Function, names: []const []const u8) bool {
     const c = f.code;
     for ([_][]const []const u8{ &.{"actions"}, names }) |list| for (list) |n| {
@@ -171,7 +172,7 @@ fn callableWith(f: *const Function, names: []const []const u8) bool {
             if (c.kwargs == null) return false;
             continue;
         };
-        if (k < c.positional_only or k == c.args or k == c.kwargs) return false;
+        if (k == c.args or k == c.kwargs) return false;
     };
     for (c.named, f.defaults, 0..) |p, d, k| {
         if (d != null or k == c.args or k == c.kwargs) continue;

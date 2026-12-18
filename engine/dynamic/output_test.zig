@@ -13,7 +13,7 @@ test "dynamic_output: the callback sees the content of the artifact it reads (de
         \\        ctx.actions.write(outputs[out].as_output(), artifacts[src].read_string() + "!")
         \\    ctx.actions.dynamic_output(dynamic = [src], outputs = [out.as_output()], f = f)
     , &.{},
-        \\ok
+        \\<build artifact out.txt bound to root//:t ({L})>
         \\write in.txt [] -> [{t}/in.txt]: "hello"
         \\write other.txt [] -> [{t}/other.txt]: "not this one"
         \\dynamic 0 f of root//defs.bzl reads [{t}/in.txt] waits [] binds [{t}/out.txt] captures [out, src]
@@ -39,6 +39,15 @@ test "dynamic_output: a callback that binds an output the step was not given is 
         \\        ctx.actions.write(out.as_output(), "a")
         \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
     , "attempted to use artifact <build artifact out.txt bound to root//:t ({L})> as the output of an action, but it was already used by another action in root//:t ({L})");
+    // The same output given to a step the step registers.
+    try kit.expectBodyRefused("",
+        \\    out = ctx.actions.declare_output("out.txt")
+        \\    def f(ctx, artifacts, outputs):
+        \\        def g(ctx, artifacts, outputs):
+        \\            pass
+        \\        ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = g)
+        \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
+    , "attempted to use artifact <build artifact out.txt bound to root//:t ({L})> as the output of an action, but it was already used by another action in root//:t ({L})");
 }
 
 test "dynamic_output: an output the step was given and did not bind fails the step (defect: a step that leaves an output unmade passes)" {
@@ -61,10 +70,10 @@ test "dynamic_output: nested dynamic, a step registering another, which runs aft
         \\        ctx.actions.dynamic_output(dynamic = [mid], outputs = [o.as_output()], f = g)
         \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
     , &.{},
-        \\ok
+        \\<build artifact out.txt bound to root//:t ({L})>
         \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [out]
         \\step 0:
-        \\  write mid.txt [] -> [{t}/__dynamic_0__/mid.txt]: "inner"
+        \\  write __dynamic_0__/mid.txt [] -> [{t}/__dynamic_0__/mid.txt]: "inner"
         \\  dynamic 1 g of root//defs.bzl reads [{t}/__dynamic_0__/mid.txt] waits [] binds [{t}/out.txt] captures [o, mid]
         \\step 1:
         \\  write out.txt [] -> [{t}/out.txt]: "inner done"

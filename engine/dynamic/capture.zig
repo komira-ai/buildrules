@@ -21,172 +21,186 @@ pub const Capture = struct {
     name: []const u8,
     value: Value,
 };
-
 /// The captures of `f`, made in `a`.
 pub fn captures(a: Allocator, f: *const Function) Allocator.Error![]const Capture {
-    var w: Walker = .{ .a = a, .f = f };
-    switch (f.code.body) {
-        .stmt => |s| try w.stmt(s, 0),
-        .expr => |e| try w.expr(e, 0),
-    }
-    return w.found.items;
+    // The body is walked twice: once counting the uses of variables from around `f`, which bounds its captures, then once filling room
+    // for that many. The walk itself allocates nothing.
+    var count: Walker = .{ .f = f };
+    count.body();
+    var w: Walker = .{ .f = f, .found = try a.alloc(Capture, count.n), .slots = try a.alloc(*const ?Value, count.n) };
+    w.body();
+    return w.found.?[0..w.n];
 }
 
 const Walker = struct {
-    a: Allocator,
     f: *const Function,
-    found: std.ArrayList(Capture) = .empty,
+    /// Room for the captures, or null while the walk counts.
+    found: ?[]Capture = null,
     /// The slot each capture is, so that a variable used twice is one capture.
-    slots: std.ArrayList(*const ?Value) = .empty,
+    slots: []*const ?Value = &.{},
+    /// The captures found, or the uses counted.
+    n: usize = 0,
+
+    fn body(w: *Walker) void {
+        switch (w.f.code.body) {
+            .stmt => |s| w.stmt(s, 0),
+            .expr => |e| w.expr(e, 0),
+        }
+    }
 
     /// The use of `name` at `at`, `depth` functions inside `f`'s body.
-    fn use(w: *Walker, at: usize, name: []const u8, depth: u32) Allocator.Error!void {
-        const b = w.f.module.resolution.bindings.get(at) orelse return;
+    fn use(w: *Walker, at: usize, name: []const u8, depth: u32) void {
+        const b = w.f.module.resolution.binding(at);
         if (b != .free or b.free.depth <= depth) return;
+        const found = w.found orelse {
+            w.n += 1;
+            return;
+        };
         // Depth 1 from `f`'s body is the frame `f` was defined in.
         var frame: *const Frame = w.f.env.?;
         for (0..b.free.depth - depth - 1) |_| frame = frame.parent.?;
         const slot = &frame.slots[b.free.slot];
-        for (w.slots.items) |s| if (s == slot) return;
+        for (w.slots[0..w.n]) |s| if (s == slot) return;
         const v = slot.* orelse return;
-        try w.slots.append(w.a, slot);
-        try w.found.append(w.a, .{ .name = name, .value = v });
+        w.slots[w.n] = slot;
+        found[w.n] = .{ .name = name, .value = v };
+        w.n += 1;
     }
 
-    fn exprs(w: *Walker, xs: []const *ast.Expr, depth: u32) Allocator.Error!void {
-        for (xs) |x| try w.expr(x, depth);
+    fn exprs(w: *Walker, xs: []const *ast.Expr, depth: u32) void {
+        for (xs) |x| w.expr(x, depth);
     }
 
-    fn opt(w: *Walker, x: ?*const ast.Expr, depth: u32) Allocator.Error!void {
-        if (x) |e| try w.expr(e, depth);
+    fn opt(w: *Walker, x: ?*const ast.Expr, depth: u32) void {
+        if (x) |e| w.expr(e, depth);
     }
 
-    fn expr(w: *Walker, e: *const ast.Expr, depth: u32) Allocator.Error!void {
+    fn expr(w: *Walker, e: *const ast.Expr, depth: u32) void {
         switch (e.node) {
-            .tuple, .list => |xs| try w.exprs(xs, depth),
-            .dot => |d| try w.expr(d.object, depth),
+            .tuple, .list => |xs| w.exprs(xs, depth),
+            .dot => |d| w.expr(d.object, depth),
             .call => |c| {
-                try w.expr(c.callee, depth);
+                w.expr(c.callee, depth);
                 for (c.args) |arg| switch (arg.node) {
-                    .positional, .args, .kwargs => |x| try w.expr(x, depth),
-                    .named => |n| try w.expr(n.value, depth),
+                    .positional, .args, .kwargs => |x| w.expr(x, depth),
+                    .named => |n| w.expr(n.value, depth),
                 };
             },
             .index => |x| {
-                try w.expr(x.object, depth);
-                try w.expr(x.index, depth);
+                w.expr(x.object, depth);
+                w.expr(x.index, depth);
             },
             .index2 => |x| {
-                try w.expr(x.object, depth);
-                try w.expr(x.first, depth);
-                try w.expr(x.second, depth);
+                w.expr(x.object, depth);
+                w.expr(x.first, depth);
+                w.expr(x.second, depth);
             },
             .slice => |x| {
-                try w.expr(x.object, depth);
-                try w.opt(x.start, depth);
-                try w.opt(x.stop, depth);
-                try w.opt(x.step, depth);
+                w.expr(x.object, depth);
+                w.opt(x.start, depth);
+                w.opt(x.stop, depth);
+                w.opt(x.step, depth);
             },
-            .identifier => |name| try w.use(e.span.begin, name, depth),
+            .identifier => |name| w.use(e.span.begin, name, depth),
             .lambda => |l| {
-                try w.params(l.params, depth);
-                try w.expr(l.body, depth + 1);
+                w.params(l.params, depth);
+                w.expr(l.body, depth + 1);
             },
             .literal => {},
-            .not, .minus, .plus, .bit_not => |x| try w.expr(x, depth),
+            .not, .minus, .plus, .bit_not => |x| w.expr(x, depth),
             .op => |o| {
-                try w.expr(o.lhs, depth);
-                try w.expr(o.rhs, depth);
+                w.expr(o.lhs, depth);
+                w.expr(o.rhs, depth);
             },
             .@"if" => |x| {
-                try w.expr(x.cond, depth);
-                try w.expr(x.then, depth);
-                try w.expr(x.otherwise, depth);
+                w.expr(x.cond, depth);
+                w.expr(x.then, depth);
+                w.expr(x.otherwise, depth);
             },
             .dict => |entries| for (entries) |entry| {
-                try w.expr(entry.key, depth);
-                try w.expr(entry.value, depth);
+                w.expr(entry.key, depth);
+                w.expr(entry.value, depth);
             },
             // A comprehension's variables are in the frame of the function it is in.
             .list_comprehension => |c| {
-                try w.clauses(c.first, c.clauses, depth);
-                try w.expr(c.item, depth);
+                w.clauses(c.first, c.clauses, depth);
+                w.expr(c.item, depth);
             },
             .dict_comprehension => |c| {
-                try w.clauses(c.first, c.clauses, depth);
-                try w.expr(c.key, depth);
-                try w.expr(c.value, depth);
+                w.clauses(c.first, c.clauses, depth);
+                w.expr(c.key, depth);
+                w.expr(c.value, depth);
             },
-            .fstring => |f| try w.exprs(f.expressions, depth),
+            .fstring => |f| w.exprs(f.expressions, depth),
         }
     }
 
-    fn clauses(w: *Walker, first: ast.ForClause, rest: []const ast.Clause, depth: u32) Allocator.Error!void {
-        try w.expr(first.over, depth);
-        try w.target(first.variable, depth);
+    fn clauses(w: *Walker, first: ast.ForClause, rest: []const ast.Clause, depth: u32) void {
+        w.expr(first.over, depth);
+        w.target(first.variable, depth);
         for (rest) |c| switch (c) {
             .@"for" => |f| {
-                try w.expr(f.over, depth);
-                try w.target(f.variable, depth);
+                w.expr(f.over, depth);
+                w.target(f.variable, depth);
             },
-            .@"if" => |x| try w.expr(x, depth),
+            .@"if" => |x| w.expr(x, depth),
         };
     }
 
     /// The defaults and annotations of a nested function's parameters, evaluated where it is defined.
-    fn params(w: *Walker, ps: []const ast.Parameter, depth: u32) Allocator.Error!void {
+    fn params(w: *Walker, ps: []const ast.Parameter, depth: u32) void {
         for (ps) |p| if (p.named()) |n| {
-            try w.opt(n.ty, depth);
-            try w.opt(n.default, depth);
+            w.opt(n.ty, depth);
+            w.opt(n.default, depth);
         };
     }
 
-    fn target(w: *Walker, t: ast.AssignTarget, depth: u32) Allocator.Error!void {
+    fn target(w: *Walker, t: ast.AssignTarget, depth: u32) void {
         switch (t.node) {
-            .tuple => |xs| for (xs) |x| try w.target(x, depth),
-            .dot => |d| try w.expr(d.object, depth),
+            .tuple => |xs| for (xs) |x| w.target(x, depth),
+            .dot => |d| w.expr(d.object, depth),
             .index => |x| {
-                try w.expr(x.object, depth);
-                try w.expr(x.index, depth);
+                w.expr(x.object, depth);
+                w.expr(x.index, depth);
             },
             // An assigned name is a local of the function that assigns it.
             .identifier => {},
         }
     }
 
-    fn stmt(w: *Walker, s: *const ast.Stmt, depth: u32) Allocator.Error!void {
+    fn stmt(w: *Walker, s: *const ast.Stmt, depth: u32) void {
         switch (s.node) {
             .@"break", .@"continue", .pass, .load => {},
-            .@"return" => |x| try w.opt(x, depth),
-            .expression => |x| try w.expr(x, depth),
+            .@"return" => |x| w.opt(x, depth),
+            .expression => |x| w.expr(x, depth),
             .assign => |x| {
-                try w.target(x.lhs, depth);
-                try w.opt(x.ty, depth);
-                try w.expr(x.rhs, depth);
+                w.target(x.lhs, depth);
+                w.opt(x.ty, depth);
+                w.expr(x.rhs, depth);
             },
             .assign_modify => |x| {
-                try w.target(x.lhs, depth);
-                try w.expr(x.rhs, depth);
+                w.target(x.lhs, depth);
+                w.expr(x.rhs, depth);
             },
-            .statements => |xs| for (xs) |*x| try w.stmt(x, depth),
+            .statements => |xs| for (xs) |*x| w.stmt(x, depth),
             .@"if" => |x| {
-                try w.expr(x.cond, depth);
-                try w.stmt(x.body, depth);
+                w.expr(x.cond, depth);
+                w.stmt(x.body, depth);
             },
             .if_else => |x| {
-                try w.expr(x.cond, depth);
-                try w.stmt(x.then, depth);
-                try w.stmt(x.otherwise, depth);
+                w.expr(x.cond, depth);
+                w.stmt(x.then, depth);
+                w.stmt(x.otherwise, depth);
             },
             .@"for" => |x| {
-                try w.expr(x.over, depth);
-                try w.target(x.variable, depth);
-                try w.stmt(x.body, depth);
+                w.expr(x.over, depth);
+                w.target(x.variable, depth);
+                w.stmt(x.body, depth);
             },
             .def => |d| {
-                try w.params(d.params, depth);
-                try w.opt(d.return_type, depth);
-                try w.stmt(d.body, depth + 1);
+                w.params(d.params, depth);
+                w.opt(d.return_type, depth);
+                w.stmt(d.body, depth + 1);
             },
         }
     }

@@ -313,6 +313,20 @@ pub fn reprOf(a: Allocator, v: eval.value.Value) ![]const u8 {
     return out.written();
 }
 
+/// Expects `v` written to a writer of every length short of `want` to fail with `error.WriteFailed`, and to a writer of its length to
+/// give `want`: each write of each writer in it fails once.
+pub fn expectWritten(v: eval.value.Value, want: []const u8) !void {
+    const buf = try t.allocator.alloc(u8, want.len);
+    defer t.allocator.free(buf);
+    for (0..want.len) |k| {
+        var w: std.Io.Writer = .fixed(buf[0..k]);
+        try t.expectError(error.WriteFailed, eval.value.writeRepr(&w, v, 0));
+    }
+    var w: std.Io.Writer = .fixed(buf);
+    try eval.value.writeRepr(&w, v, 0);
+    try t.expectEqualStrings(want, w.buffered());
+}
+
 /// Expects `outcome` over `files` for `target` to be `want`; and, with allocations refused (`sweepRuns`), to fail with
 /// `error.OutOfMemory` or to give an error or `want`.
 pub fn expectOutcome(files: []const [2][]const u8, target: []const u8, made: []const [2][]const u8, want: []const u8) !void {

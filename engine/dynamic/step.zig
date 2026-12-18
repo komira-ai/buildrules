@@ -1,9 +1,10 @@
 //! A dynamic step run: the second analysis step of a target, inside the same job, once what it reads exists (Buck2's
 //! app/buck2_dynamic_actions/src/deferred.rs, `prepare_and_execute_lambda`, at the commit engine/analysis/analysis.zig names).
 //!
-//! `run(a, p, contents, failure)` runs the step `p` (registry.zig, `Pending`). It first asks `contents` for the content of each artifact
-//! the step reads, by the input an action would name it by (engine/actions, `registry.inputOf`): the job asks its executor, a test a fake.
-//! When one does not exist, or a step whose providers it reads has not run, nothing runs, and the outcome is `waiting`, naming it.
+//! `run(a, p, contents, failure)` runs the step `p` (registry.zig, `Pending`). When a step whose providers it reads has not run, nothing
+//! runs, and the outcome is `waiting`, naming that step. Then it asks `contents` for the content of each artifact the step reads, by the
+//! input an action would name it by (engine/actions, `registry.inputOf`): the job asks its executor, a test a fake. When one does not
+//! exist, nothing runs, and the outcome is `waiting`, naming it.
 //!
 //! Otherwise the step's analysis runs in the session that registered it: its outputs (engine/analysis/outputs.zig, `initStep`), with each
 //! output bound to the step declared again (`redeclare`); its `ctx.actions` (engine/actions) with the methods of this module (a step
@@ -75,13 +76,13 @@ pub const RunError = analysis.context.RunError;
 /// order of their numbers, so that the steps they register are numbered alike in every build (registry.zig).
 pub fn run(a: Allocator, p: *Pending, contents: Contents, failure: *analysis.Failure) RunError!Outcome {
     std.debug.assert(p.result == null);
+    for (p.waits) |w| if (w.result == null) return .{ .waiting = .{ .step = w } };
     const read = try a.alloc(Read, p.inputs.len);
     for (p.inputs, read) |x, *r| {
         const in = try actions.registry.inputOf(a, x);
         const content = try contents.get(contents.ctx, a, in) orelse return .{ .waiting = .{ .artifact = in } };
         r.* = .{ .artifact = x, .path = try pathOf(a, in), .content = content };
     }
-    for (p.waits) |w| if (w.result == null) return .{ .waiting = .{ .step = w } };
     var job: Job = .{ .pending = p, .read = read };
     const session = p.session;
     _ = session.call(p.function.module, a, .{ .host = .{ .kind = &job_kind, .ptr = &job } }, .{ .positional = &.{} }) catch |e| {
@@ -113,7 +114,9 @@ const Job = struct {
     done: ?Done = null,
 };
 
-const job_kind: eval.value.HostKind = .{ .name = "DynamicStep", .repr = writeJob, .call = callJob };
+/// The kind of the value a step's run calls its function through: a host value, so that the session calls it as it calls any value.
+/// Nothing in Starlark reaches it; it is written `<dynamic step>`.
+pub const job_kind: eval.value.HostKind = .{ .name = "DynamicStep", .repr = writeJob, .call = callJob };
 
 fn writeJob(_: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
     return w.writeAll("<dynamic step>");

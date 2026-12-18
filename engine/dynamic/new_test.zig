@@ -3,6 +3,8 @@
 
 const std = @import("std");
 const kit = @import("kit_test.zig");
+const eval = @import("starlark_eval");
+const dynamic = @import("dynamic.zig");
 
 /// A callable of the shape cli/version.bzl uses: it reads a file and writes one from it.
 const stamp =
@@ -138,6 +140,28 @@ test "dynamic_output_new: lists, tuples, dicts and options of attributes are giv
     );
 }
 
+test "dynamic_output_new: a dict of lists of artifacts is given as a dict of lists of their contents, each artifact read once (defect: an artifact inside a dict not read)" {
+    const top =
+        \\def _dl(actions, d, out):
+        \\    actions.write(out, repr({k: [x.read_string() for x in xs] for k, xs in d.items()}))
+        \\    return []
+        \\
+        \\DL = dynamic_actions(impl = _dl, attrs = {"d": dynattrs.dict(str, dynattrs.list(dynattrs.artifact_value())), "out": dynattrs.output()})
+        \\
+    ;
+    try kit.expectBody(top,
+        \\    a = ctx.actions.write("a.txt", "x")
+        \\    res = ctx.actions.declare_output("out.txt")
+        \\    ctx.actions.dynamic_output_new(DL(d = {"k": [a, a]}, out = res.as_output()))
+    , &.{},
+        \\ok
+        \\write a.txt [] -> [{t}/a.txt]: "x"
+        \\dynamic 0 _dl of root//defs.bzl reads [{t}/a.txt] waits [] binds [{t}/out.txt] captures []
+        \\step 0:
+        \\  write out.txt [] -> [{t}/out.txt]: "{\"k\": [\"x\", \"x\"]}"
+    );
+}
+
 test "dynattrs: each attribute type is written as the call that made it" {
     try kit.expectBody("",
         \\    out = [
@@ -156,13 +180,36 @@ test "dynattrs: each attribute type is written as the call that made it" {
     );
 }
 
+test "dynattrs: an attribute type is written by writes each of which can fail" {
+    const T = dynamic.attrs.AttrType;
+    const str: eval.types.Type = .str;
+    const out: T = .output;
+    const av: T = .artifact_value;
+    const v: T = .{ .value = &str };
+    const Case = struct { t: T, text: []const u8 };
+    const cases = [_]Case{
+        .{ .t = out, .text = "dynattrs.output()" },
+        .{ .t = av, .text = "dynattrs.artifact_value()" },
+        .{ .t = .dynamic_value, .text = "dynattrs.dynamic_value()" },
+        .{ .t = v, .text = "dynattrs.value(str)" },
+        .{ .t = .{ .list = &v }, .text = "dynattrs.list(dynattrs.value(str))" },
+        .{ .t = .{ .tuple = &.{ &out, &av } }, .text = "dynattrs.tuple(dynattrs.output(), dynattrs.artifact_value())" },
+        .{ .t = .{ .option = &out }, .text = "dynattrs.option(dynattrs.output())" },
+        .{ .t = .{ .dict = .{ .key = &str, .value = &av } }, .text = "dynattrs.dict(str, dynattrs.artifact_value())" },
+    };
+    for (&cases) |*c| try kit.expectWritten(c.t.toValue(), c.text);
+}
+
 test "dynattrs: a constructor given what it does not take is refused" {
     try kit.expectBodyRefused("", "    dynattrs.output(1)", "output: got 1 arguments, want at most 0");
     try kit.expectBodyRefused("", "    dynattrs.artifact_value(1)", "artifact_value: got 1 arguments, want at most 0");
     try kit.expectBodyRefused("", "    dynattrs.dynamic_value(1)", "dynamic_value: got 1 arguments, want at most 0");
     try kit.expectBodyRefused("", "    dynattrs.value()", "value: missing argument for ty");
     try kit.expectBodyRefused("", "    dynattrs.value(\"str\")", "String literals are not allowed in type expressions: `str`");
+    try kit.expectBodyRefused("", "    dynattrs.list()", "list: missing argument for ty");
     try kit.expectBodyRefused("", "    dynattrs.list(str)", "list: for parameter ty: got function, want DynamicAttrType");
+    try kit.expectBodyRefused("", "    dynattrs.option()", "option: missing argument for ty");
+    try kit.expectBodyRefused("", "    dynattrs.dict(str)", "dict: missing argument for value");
     try kit.expectBodyRefused("", "    dynattrs.option(1)", "option: for parameter ty: got int, want DynamicAttrType");
     try kit.expectBodyRefused("", "    dynattrs.option(ctx.actions)", "option: for parameter ty: got AnalysisActions, want DynamicAttrType");
     try kit.expectBodyRefused("", "    dynattrs.dict(str, int)", "dict: for parameter value: got function, want DynamicAttrType");
@@ -221,7 +268,7 @@ test "dynamic_actions: a callable is written with its name, frozen or not, and i
     ,
         \\    a = ctx.actions.declare_output("a.txt")
         \\    d = A(out = a.as_output())
-        \\    out = S + [repr(A), type(A), repr(L[0]), repr(dynamic_actions(impl = _a_impl, attrs = {})), d, type(d)]
+        \\    out = S + [repr(A), type(A), repr(L[0]), repr(dynamic_actions(impl = _a_impl, attrs = {"out": dynattrs.output()})), d, type(d)]
         \\    ctx.actions.dynamic_output_new(d)
     , &.{},
         \\["DynamicActionCallable[A]", "DynamicActionCallable[(unbound)]", "DynamicActionsCallable[A]", "DynamicActionCallable", "DynamicActionsCallable[(unbound)]", "DynamicActionCallable[(unbound)]", DynamicActions<...>, "DynamicAction"]
@@ -233,8 +280,8 @@ test "dynamic_actions: a callable is written with its name, frozen or not, and i
 }
 
 test "dynamic_actions: a callable is called only once frozen, and only when a global names it" {
-    try kit.expectBodyRefused(two, "    dynamic_actions(impl = _a_impl, attrs = {})()", "DynamicActionCallable can be called only if frozen");
-    try kit.expectBodyRefused(two ++ "L = [dynamic_actions(impl = _a_impl, attrs = {})]\n", "    L[0]()", "DynamicActionCallable must be exported (assigned to global variable)");
+    try kit.expectBodyRefused(two, "    dynamic_actions(impl = _a_impl, attrs = {\"out\": dynattrs.output()})()", "DynamicActionCallable can be called only if frozen");
+    try kit.expectBodyRefused(two ++ "L = [dynamic_actions(impl = _a_impl, attrs = {\"out\": dynattrs.output()})]\n", "    L[0]()", "DynamicActionCallable must be exported (assigned to global variable)");
 }
 
 test "dynamic_actions: impl and attrs of other kinds are refused" {
@@ -260,7 +307,6 @@ test "dynamic_actions: impl must take actions and each attribute by name, and ne
         .{ .def = "def i(actions): pass", .ok = false },
         .{ .def = "def i(a): pass", .ok = false },
         .{ .def = "def i(actions, a, extra): pass", .ok = false },
-        .{ .def = "def i(actions, a, /): pass", .ok = false },
         .{ .def = "def i(a, *actions): pass", .ok = false },
         .{ .def = "def i(a, **actions): pass", .ok = false },
     };
@@ -319,7 +365,7 @@ test "dynamic_output_new: an attribute holding a value a store cannot keep is re
     );
 }
 
-test "dynamic_output_new: an implementation capturing a value a store cannot keep is refused, naming the variable" {
+test "dynamic_output_new: an implementation capturing a value a store can keep is given it, and one capturing a value a store cannot keep is refused, naming the variable" {
     const top =
         \\def _outer():
         \\    bad = lambda: 1
@@ -332,6 +378,26 @@ test "dynamic_output_new: an implementation capturing a value a store cannot kee
         \\
     ;
     try kit.expectBodyRefused(top, "    ctx.actions.dynamic_output_new(V())", "dynamic_output_new: the function `_i` of `root//defs.bzl` captures `bad`, a value of type `function`, which a store cannot keep");
+    const good =
+        \\def _outer():
+        \\    n = 1
+        \\    def _i(actions, out):
+        \\        actions.write(out, str(n))
+        \\        return []
+        \\    return _i
+        \\
+        \\G = dynamic_actions(impl = _outer(), attrs = {"out": dynattrs.output()})
+        \\
+    ;
+    try kit.expectBody(good,
+        \\    o = ctx.actions.declare_output("o.txt")
+        \\    ctx.actions.dynamic_output_new(G(out = o.as_output()))
+    , &.{},
+        \\ok
+        \\dynamic 0 _i of root//defs.bzl reads [] waits [] binds [{t}/o.txt] captures [n]
+        \\step 0:
+        \\  write o.txt [] -> [{t}/o.txt]: "1"
+    );
 }
 
 test "dynamic_output_new: what the implementation returns must be a list of providers, with no DefaultInfo needed" {
@@ -355,7 +421,7 @@ test "dynamic_output_new: a step's implementation registers a dynamic_output, wh
     const top =
         \\def _i(actions, out):
         \\    def g(ctx, artifacts, outputs):
-        \\        ctx.actions.write(outputs[out].as_output(), "{} {}".format(ctx.label.name, ctx.attrs))
+        \\        ctx.actions.write(list(outputs.values())[0].as_output(), "{} {}".format(ctx.label.name, ctx.attrs))
         \\    actions.dynamic_output(dynamic = [], outputs = [out], f = g)
         \\    return []
         \\
@@ -369,7 +435,7 @@ test "dynamic_output_new: a step's implementation registers a dynamic_output, wh
         \\ok
         \\dynamic 0 _i of root//defs.bzl reads [] waits [] binds [{t}/o.txt] captures []
         \\step 0:
-        \\  dynamic 1 g of root//defs.bzl reads [] waits [] binds [{t}/o.txt] captures [out]
+        \\  dynamic 1 g of root//defs.bzl reads [] waits [] binds [{t}/o.txt] captures []
         \\step 1:
         \\  write o.txt [] -> [{t}/o.txt]: "t None"
     );
@@ -399,7 +465,7 @@ test "dynamic_output_new: an artifact given to two attributes is read once, and 
     );
 }
 
-test "dynamic_output_new: a DynamicValue given twice, and in a list, is one step waited for (defect: a step waiting on one step twice)" {
+test "dynamic_output_new: a DynamicValue given twice, and in a list, is one step waited for, and another one more (defect: a step waiting on one step twice)" {
     const top = two ++
         \\def _b2(actions, v1, v2, vs, out):
         \\    actions.write(out, "{} {} {}".format(v1.providers[P].x, v2.providers[P].x, [v.providers[P].x for v in vs]))
@@ -411,17 +477,23 @@ test "dynamic_output_new: a DynamicValue given twice, and in a list, is one step
     try kit.expectBody(top,
         \\    a = ctx.actions.declare_output("a.txt")
         \\    b = ctx.actions.declare_output("b.txt")
+        \\    c = ctx.actions.declare_output("c.txt")
         \\    va = ctx.actions.dynamic_output_new(A(out = a.as_output()))
-        \\    ctx.actions.dynamic_output_new(B2(v1 = va, v2 = va, vs = [va], out = b.as_output()))
+        \\    vc = ctx.actions.dynamic_output_new(A(out = c.as_output()))
+        \\    ctx.actions.dynamic_output_new(B2(v1 = va, v2 = va, vs = [va, vc], out = b.as_output()))
     , &.{},
         \\ok
         \\dynamic 0 _a_impl of root//defs.bzl reads [] waits [] binds [{t}/a.txt] captures []
-        \\dynamic 1 _b2 of root//defs.bzl reads [] waits [0] binds [{t}/b.txt] captures []
+        \\dynamic 1 _a_impl of root//defs.bzl reads [] waits [] binds [{t}/c.txt] captures []
+        \\dynamic 2 _b2 of root//defs.bzl reads [] waits [0, 1] binds [{t}/b.txt] captures []
         \\step 0:
         \\  write a.txt [] -> [{t}/a.txt]: "a"
         \\  providers Providers([P(x=7)])
         \\step 1:
-        \\  write b.txt [] -> [{t}/b.txt]: "7 7 [7]"
+        \\  write c.txt [] -> [{t}/c.txt]: "a"
+        \\  providers Providers([P(x=7)])
+        \\step 2:
+        \\  write b.txt [] -> [{t}/b.txt]: "7 7 [7, 7]"
     );
 }
 

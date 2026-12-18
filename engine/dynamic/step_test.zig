@@ -28,7 +28,7 @@ test "dynamic_output: inputs, None or artifacts, and tuples are taken, and an ar
         \\        ctx.actions.write(outputs[o2].as_output(), "y")
         \\    ctx.actions.dynamic_output(dynamic = [], inputs = None, outputs = [o2.as_output()], f = g)
     , &.{},
-        \\ok
+        \\<build artifact out.txt bound to root//:t ({L})>
         \\write in.txt [] -> [{t}/in.txt]: "i"
         \\dynamic 0 f of root//defs.bzl reads [{t}/in.txt] waits [] binds [{t}/out.txt] captures [out]
         \\dynamic 1 g of root//defs.bzl reads [] waits [] binds [{t}/o2.txt] captures [o2]
@@ -42,12 +42,14 @@ test "dynamic_output: inputs, None or artifacts, and tuples are taken, and an ar
 test "dynamic_output: an action of the target reads a step's output as an output of that step, the action it is made by named once the step ran (defect: the read recorded as of an action that does not exist)" {
     try kit.expectBody("", out_decl ++
         \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
-        \\    ctx.actions.run(cmd_args("cat", out), category = "cat")
-        \\    ctx.actions.run(cmd_args("cat", out), category = "cat2")
+        \\    c = ctx.actions.declare_output("c")
+        \\    ctx.actions.run(cmd_args("cat", out, c.as_output()), category = "cat")
+        \\    c2 = ctx.actions.declare_output("c2")
+        \\    ctx.actions.run(cmd_args("cat", out, c2.as_output()), category = "cat2")
     , &.{},
-        \\ok
-        \\cat - [out {t}/out.txt dynamic 0] -> []: "cat" "{t}/out.txt"
-        \\cat2 - [out {t}/out.txt dynamic 0] -> []: "cat" "{t}/out.txt"
+        \\<build artifact out.txt bound to root//:t ({L})>
+        \\cat - [out {t}/out.txt dynamic 0] -> [{t}/c]: "cat" "{t}/out.txt" "{t}/c"
+        \\cat2 - [out {t}/out.txt dynamic 0] -> [{t}/c2]: "cat" "{t}/out.txt" "{t}/c2"
         \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [out]
         \\step 0:
         \\  write out.txt [] -> [{t}/out.txt]: "x"
@@ -60,10 +62,10 @@ test "dynamic_output: an action of the target reads a step's output as an output
         \\        ctx.actions.run(cmd_args("cp", m, outputs[out].as_output()), category = "cp")
         \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
     , &.{},
-        \\ok
+        \\<build artifact out.txt bound to root//:t ({L})>
         \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [out]
         \\step 0:
-        \\  write m.txt [] -> [{t}/__dynamic_0__/m.txt]: "m"
+        \\  write __dynamic_0__/m.txt [] -> [{t}/__dynamic_0__/m.txt]: "m"
         \\  cp - [out {t}/__dynamic_0__/m.txt dynamic 0 #0] -> [{t}/out.txt]: "cp" "{t}/__dynamic_0__/m.txt" "{t}/out.txt"
     );
 }
@@ -83,7 +85,7 @@ test "dynamic_output: an output bound to a step is refused to an action and to a
     , "Attempted to bind an artifact which was already bound\n  Artifact: `(root//:t ({L}))/out.txt`, action: (target: `root//:t ({L})`, id: `0`)");
     // The same output listed twice in one call is bound once.
     try kit.expectBody("", out_decl ++ "    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output(), out.as_output()], f = f)", &.{},
-        \\ok
+        \\<build artifact out.txt bound to root//:t ({L})>
         \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [out]
         \\step 0:
         \\  write out.txt [] -> [{t}/out.txt]: "x"
@@ -121,11 +123,11 @@ test "dynamic_output: the callback must return None, and is called with ctx, the
         \\        c.actions.write(outputs[out].as_output(), repr([c.label, type(c), sorted(dir(c.actions))[:2], artifacts, outputs]))
         \\    ctx.actions.dynamic_output(dynamic = [src], outputs = [out.as_output()], f = f)
     , &.{},
-        \\ok
+        \\<build artifact out.txt bound to root//:t ({L})>
         \\write in.txt [] -> [{t}/in.txt]: "i"
-        \\dynamic 0 f of root//defs.bzl reads [{t}/in.txt] waits [] binds [{t}/out.txt] captures [out, src]
+        \\dynamic 0 f of root//defs.bzl reads [{t}/in.txt] waits [] binds [{t}/out.txt] captures [out]
         \\step 0:
-        \\  write out.txt [] -> [{t}/out.txt]: "[root//:t ({L}), \"AnalysisContext\", [\"anon_target\", \"anon_targets\"], {<build artifact in.txt bound to root//:t ({L})>: <build artifact in.txt bound to root//:t ({L})>}, {<build artifact out.txt bound to root//:t ({L})>: <output artifact for out.txt>}]"
+        \\  write out.txt [] -> [{t}/out.txt]: "[root//:t ({L}), \"AnalysisContext\", [\"cas_artifact\", \"copied_dir\"], {<build artifact in.txt bound to root//:t ({L})>: <build artifact in.txt bound to root//:t ({L})>}, {<build artifact out.txt bound to root//:t ({L})>: <build artifact out.txt declared at root//defs.bzl:6:11-48>}]"
     );
 }
 
@@ -148,7 +150,7 @@ test "dynamic_output: an output a step declares lives below __dynamic_<n>__, and
         \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/a] captures [a]
         \\dynamic 1 h of root//defs.bzl reads [] waits [] binds [{t}/b] captures [b]
         \\step 0:
-        \\  write x.txt [] -> [{t}/__dynamic_0__/d/x.txt]: "x"
+        \\  write __dynamic_0__/d/x.txt [] -> [{t}/__dynamic_0__/d/x.txt]: "x"
         \\  dynamic 2 g of root//defs.bzl reads [{t}/__dynamic_0__/d/x.txt] waits [] binds [{t}/a] captures [a]
         \\step 1:
         \\  write b [] -> [{t}/b]: "b"
@@ -160,7 +162,7 @@ test "dynamic_output: an output a step declares lives below __dynamic_<n>__, and
 test "dynamic_output: without its steps run, an analysis records each step and its reads, and stops at none of them" {
     const fs = comptime kit.one("", out_decl ++ "    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)\n");
     try kit.expectOutcomeOf(&fs, "//:t", &.{}, false,
-        \\ok
+        \\<build artifact out.txt bound to root//:t ({L})>
         \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [out]
     );
 }
@@ -225,13 +227,13 @@ test "dynamic_output: a step that fails fails with its error" {
 }
 
 test "dynamic_output: a projection of an output is refused as a step's output, for dynamic_output and for an attribute (defect: a step binding a whole directory for one path below it)" {
-    const message = "a dynamic step's output must be a whole output, not the projection `<build artifact d/a declared at root//defs.bzl:7:9-46>` of one";
+    const whole = "a dynamic step's output must be a whole output, not the projection `<build artifact d/a declared at root//defs.bzl:";
     try kit.expectBodyRefused("",
         \\    d = ctx.actions.declare_output("d", dir = True)
         \\    def f(ctx, artifacts, outputs):
         \\        pass
         \\    ctx.actions.dynamic_output(dynamic = [], outputs = [d.project("a").as_output()], f = f)
-    , message);
+    , whole ++ "6:9-52>` of one");
     try kit.expectBodyRefused(
         \\def _i(actions, out):
         \\    return []
@@ -240,5 +242,10 @@ test "dynamic_output: a projection of an output is refused as a step's output, f
     ,
         \\    d = ctx.actions.declare_output("d", dir = True)
         \\    ctx.actions.dynamic_output_new(I(out = d.project("a").as_output()))
-    , "Error coercing attribute `out`\n\nCaused by:\n    " ++ message);
+    , "Error coercing attribute `out`\n\nCaused by:\n    " ++ whole ++ "9:9-52>` of one");
+}
+
+test "step: the value a step's run calls its function through is written as a dynamic step" {
+    var job: u8 = 0;
+    try kit.expectWritten(.{ .host = .{ .kind = &dynamic.steps.job_kind, .ptr = &job } }, "<dynamic step>");
 }

@@ -6,8 +6,13 @@ const kit = @import("kit_test.zig");
 
 /// The step a `dynamic_output` with the function `f` defined in `body` registers, its steps not run.
 fn expectCaptures(comptime top: []const u8, comptime body: []const u8, comptime captures: []const u8) !void {
-    const fs = comptime kit.one(top, body ++ "    out = ctx.actions.declare_output(\"out.txt\")\n    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)\n");
-    try kit.expectOutcomeOf(&fs, "//:t", &.{}, false, "ok\ndynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [" ++ captures ++ "]");
+    try expectCapturesNamed("f", top, body, captures);
+}
+
+/// `expectCaptures`, the step's function written `name` in its record (`lambda` for a lambda).
+fn expectCapturesNamed(comptime name: []const u8, comptime top: []const u8, comptime body: []const u8, comptime captures: []const u8) !void {
+    const fs = comptime kit.one(top, body ++ "\n    out = ctx.actions.declare_output(\"out.txt\")\n    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)\n");
+    try kit.expectOutcomeOf(&fs, "//:t", &.{}, false, "<build artifact out.txt bound to root//:t ({L})>\ndynamic 0 " ++ name ++ " of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [" ++ captures ++ "]");
 }
 
 test "capture: every expression form reads the variables it names (defect: a variable the function reads left out of the step's record)" {
@@ -20,7 +25,7 @@ test "capture: every expression form reads the variables it names (defect: a var
         \\        x = (e1, own)
         \\        x = [e2, len]
         \\        x = e3.real
-        \\        x = str(e4, *e11, k = e5, **e6)
+        \\        x = str(e4, k = e5, *e11, **e6)
         \\        x = e7[e8]
         \\        x = e11[e12:e13:e14]
         \\        x = e11[:]
@@ -34,13 +39,13 @@ test "capture: every expression form reads the variables it names (defect: a var
         \\        x = f"{e1} {e2}"
         \\        x = 1
     ,
-        "e1, e2, e3, e11, e4, e5, e6, e7, e8, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28");
+        "e1, e2, e3, e4, e5, e11, e6, e7, e8, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e24, e23, e25, e26, e27, e28");
 }
 
 test "capture: every statement form reads the variables it names, and an assigned name is a local" {
     try expectCaptures("",
-        \\    s1, s2, s3, s4, s5, s6, s7, s8, s9, s10 = 1, [2], 3, {}, 5, 6, 7, [8], 9, 10
-        \\    s11, s12, s13, s14 = 11, 12, 13, 14
+        \\    s1, s2, s3, s4, s5, s6, s7, s8, s9 = 1, [2], 3, {}, 5, 6, 7, [8], 9
+        \\    s11, s13, s14 = 11, 13, 14
         \\    def f(c, artifacts, outputs):
         \\        s1
         \\        local = s2
@@ -58,11 +63,11 @@ test "capture: every statement form reads the variables it names, and an assigne
         \\            if i:
         \\                break
         \\            continue
-        \\        def g(p: s10 = s11) -> s12:
+        \\        def g(p: int = s11) -> int:
         \\            return s13
         \\        return s14
     ,
-        "s1, s2, s3, s4, s5, s6, s7, s9, s8, s10, s11, s12, s13, s14");
+        "s1, s2, s3, s4, s5, s6, s7, s9, s8, s11, s13, s14");
 }
 
 test "capture: a variable of a function further out is found through each frame, and one not yet assigned is no capture" {
@@ -87,7 +92,7 @@ test "capture: a variable of a function further out is found through each frame,
 }
 
 test "capture: a function's body that is one expression, a lambda, reads what it names" {
-    try expectCaptures("",
+    try expectCapturesNamed("lambda", "",
         \\    v = 1
         \\    f = lambda ctx, artifacts, outputs: [v, v]
     , "v");
@@ -103,7 +108,11 @@ test "capture: a value of x[a, b] reads both indices" {
     , "d, i, j");
 }
 
-test "capture: a default a store cannot keep is refused, naming the parameter" {
+test "capture: a default a store can keep is kept, and one it cannot is refused, naming the parameter" {
+    try expectCaptures("",
+        \\    def f(ctx, artifacts, outputs, extra = 1):
+        \\        pass
+    , "");
     try kit.expectBodyRefused("",
         \\    out = ctx.actions.declare_output("out.txt")
         \\    def f(ctx, artifacts, outputs, extra = lambda: 1):
@@ -123,14 +132,14 @@ test "capture: a nested function reading a local or a parameter of the step's fu
     , "");
 }
 
-test "capture: an attribute assigned, and parameters after a `*` or a `/`, read what they name" {
+test "capture: an attribute assigned, and parameters after a `*`, read what they name" {
     try expectCaptures("",
         \\    t1, t2, t3, t4, t5 = struct(a = 1), [1], 3, 4, 5
         \\    def f(c, artifacts, outputs):
         \\        t1.a = 1
         \\        for t1.a in t2:
         \\            pass
-        \\        def g(a, /, b = t3, *, d = t4):
+        \\        def g(a, b = t3, *, d = t4):
         \\            pass
         \\        x = lambda *, k = t5: k
     , "t1, t2, t3, t4, t5");
