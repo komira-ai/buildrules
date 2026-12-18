@@ -313,9 +313,10 @@ test "key: a dependency with no key fails the key, naming the target and the dep
             try f.init(a, m.tree(), .{ .mode = .predicted, .withheld = &.{"root//p:lib"} });
             defer f.deinit();
             if (f.keyOf("//p:app")) |_| return error.TestUnexpectedResult else |e| if (e != error.KeyFailed) return e;
-            if (refused) return;
+            // Made in every run, so that each run allocates as the first did up to the allocation it refuses.
             const cfg = try f.cfg.text(a);
-            try t.expectEqualStrings(try std.fmt.allocPrint(a, "root//p:app ({0s}): the key of its dependency `root//p:lib ({0s})` is missing", .{cfg}), f.key_failure.message);
+            const want = try std.fmt.allocPrint(a, "root//p:app ({0s}): the key of its dependency `root//p:lib ({0s})` is missing", .{cfg});
+            if (!refused) try t.expectEqualStrings(want, f.key_failure.message);
         }
     };
     try kit.sweepRuns({}, Run.run);
@@ -333,10 +334,12 @@ test "key: a path of a cell RULES.toml does not declare fails, naming the target
             defer f.deinit();
             var failure: key.Failure = .{};
             if (key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "nope", .path = "a.c" }, &failure)) |_| return error.TestUnexpectedResult else |e| if (e != error.KeyFailed) return e;
+            const message = failure.message;
             const sub = try key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "sub", .path = "t.c" }, &failure);
+            const root = try key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "root", .path = "p/a.c" }, &failure);
             if (refused) return;
-            try t.expectEqualStrings("root//p:t: unknown cell name: `nope`. known cell names are `root, sub`", failure.message);
-            try t.expectEqualStrings("p/a.c", try key.gather.projectPath(a, f.resolver, "root//p:t", .{ .cell = "root", .path = "p/a.c" }, &failure));
+            try t.expectEqualStrings("root//p:t: unknown cell name: `nope`. known cell names are `root, sub`", message);
+            try t.expectEqualStrings("p/a.c", root);
             try t.expectEqualStrings("sub/t.c", sub);
         }
     };
@@ -448,10 +451,9 @@ test "key: a key is made whole, or fails with OutOfMemory, at any allocation, ov
             defer g.deinit();
             _ = try g.keyOf("//p:app");
             const sub = try g.keyOf("sub//:t");
-            if (refused) return;
             var paths: std.ArrayList(u8) = .empty;
             for (sub.validity.reads) |r| try paths.appendSlice(a, try std.fmt.allocPrint(a, "{s} ", .{r.path}));
-            try t.expectEqualStrings("sub/t.c prelude/prelude.bzl sub/leaf.bzl ", paths.items);
+            if (!refused) try t.expectEqualStrings("sub/t.c prelude/prelude.bzl sub/leaf.bzl ", paths.items);
         }
     };
     try kit.sweepRuns(tmp.dir, Run.run);
