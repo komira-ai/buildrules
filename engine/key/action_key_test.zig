@@ -1,0 +1,268 @@
+//! The action key (action_key.zig): what changes it, what does not, and each refusal.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const record = @import("actions").record;
+const action_key = @import("action_key.zig");
+const t = std.testing;
+const Record = record.Record;
+const Input = action_key.Input;
+const Resolution = action_key.Resolution;
+const Digest = action_key.Digest;
+
+fn sha(bytes: []const u8) Digest {
+    var d: Digest = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &d, .{});
+    return d;
+}
+
+fn fill(b: u8) Digest {
+    return [_]u8{b} ** 32;
+}
+
+const src_a: record.Input = .{ .base = .{ .source = .{ .cell = "root", .path = "pkg/a.c" } } };
+const src_h: record.Input = .{ .base = .{ .output = .{ .owner = "root//pkg:h (cfg)", .action = 0, .path = "out/h/a.h" } } };
+
+/// A compile: two inputs, one output, an environment of two variables.
+fn compile(env: []const record.Pair) Record {
+    return .{
+        .category = "cc",
+        .identifier = "a.c",
+        .inputs = &.{ src_a, src_h },
+        .outputs = &.{.{ .path = "out/a.o", .type = .file, .content_based = false }},
+        .payload = .{ .run = .{ .exe = &.{"cc"}, .arguments = &.{ "-c", "pkg/a.c" }, .env = env } },
+    };
+}
+
+const env_sorted = [_]record.Pair{ .{ .key = "LANG", .value = "C" }, .{ .key = "PATH", .value = "/bin" } };
+const env_reversed = [_]record.Pair{ .{ .key = "PATH", .value = "/bin" }, .{ .key = "LANG", .value = "C" } };
+
+const in_a: Input = .{ .path = "pkg/a.c", .kind = .file, .mode = 0o644, .digest = fill(1) };
+const in_h: Input = .{ .path = "out/h/a.h", .kind = .file, .mode = 0o644, .digest = fill(2) };
+
+const resolved: Resolution = .{
+    .inputs = &.{ in_a, in_h },
+    .tools = &.{ fill(7), fill(8) },
+    .platform = &.{ .{ .key = "OSFamily", .value = "linux" }, .{ .key = "ISA", .value = "x86_64" } },
+};
+
+/// The key of `r` laid out as `res` says; a refusal fails the test.
+fn keyOf(r: Record, res: Resolution) !Digest {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var refusal: action_key.Refusal = .{};
+    return (try action_key.of(arena.allocator(), r, res, &refusal)).digest;
+}
+
+fn expectSame(x: Digest, y: Digest) !void {
+    try t.expectEqualSlices(u8, &x, &y);
+}
+
+fn expectOther(x: Digest, y: Digest) !void {
+    try t.expect(!std.mem.eql(u8, &x, &y));
+}
+
+test "action key: the order of a run's environment changes nothing (defect: the environment hashed in the order it was given)" {
+    try expectSame(try keyOf(compile(&env_sorted), resolved), try keyOf(compile(&env_reversed), resolved));
+    // A value is in the key, and so is a name.
+    try expectOther(try keyOf(compile(&env_sorted), resolved), try keyOf(compile(&.{ .{ .key = "LANG", .value = "C.UTF-8" }, .{ .key = "PATH", .value = "/bin" } }), resolved));
+    try expectOther(try keyOf(compile(&env_sorted), resolved), try keyOf(compile(&.{ .{ .key = "LANG", .value = "C" }, .{ .key = "PATHS", .value = "/bin" } }), resolved));
+}
+
+test "action key: one changed byte of an input changes the key (defect: an input counted by its path, not its digest)" {
+    const before = try keyOf(compile(&env_sorted), resolved);
+    var changed = in_a;
+    changed.digest = sha("int main(void) { return 0; }\n");
+    var changed2 = in_a;
+    changed2.digest = sha("int main(void) { return 1; }\n");
+    const k1 = try keyOf(compile(&env_sorted), .{ .inputs = &.{ changed, in_h }, .tools = resolved.tools, .platform = resolved.platform });
+    const k2 = try keyOf(compile(&env_sorted), .{ .inputs = &.{ changed2, in_h }, .tools = resolved.tools, .platform = resolved.platform });
+    try expectOther(k1, k2);
+    try expectOther(before, k1);
+}
+
+test "action key: an input's path, kind and mode are in the key" {
+    const before = try keyOf(compile(&env_sorted), resolved);
+    var moved = in_a;
+    moved.path = "pkg/b.c";
+    var dir = in_a;
+    dir.kind = .directory;
+    var exec = in_a;
+    exec.mode = 0o755;
+    for ([_]Input{ moved, dir, exec }) |x| {
+        try expectOther(before, try keyOf(compile(&env_sorted), .{ .inputs = &.{ x, in_h }, .tools = resolved.tools, .platform = resolved.platform }));
+    }
+}
+
+test "action key: a changed tool digest changes the key (defect: the tools left out of the key)" {
+    const before = try keyOf(compile(&env_sorted), resolved);
+    const after = try keyOf(compile(&env_sorted), .{ .inputs = resolved.inputs, .tools = &.{ fill(7), fill(9) }, .platform = resolved.platform });
+    try expectOther(before, after);
+    // No tools is another key too.
+    try expectOther(before, try keyOf(compile(&env_sorted), .{ .inputs = resolved.inputs, .platform = resolved.platform }));
+}
+
+test "action key: the order of the inputs, the tools and the platform's properties, and a tool given twice, change nothing" {
+    const before = try keyOf(compile(&env_sorted), resolved);
+    const shuffled: Resolution = .{
+        .inputs = &.{ in_a, in_h },
+        .tools = &.{ fill(8), fill(7), fill(8) },
+        .platform = &.{ .{ .key = "ISA", .value = "x86_64" }, .{ .key = "OSFamily", .value = "linux" } },
+    };
+    try expectSame(before, try keyOf(compile(&env_sorted), shuffled));
+    // The record's inputs in the other order, each resolved where it is: the same layout, the same key.
+    var r = compile(&env_sorted);
+    r.inputs = &.{ src_h, src_a };
+    try expectSame(before, try keyOf(r, .{ .inputs = &.{ in_h, in_a }, .tools = resolved.tools, .platform = resolved.platform }));
+}
+
+test "action key: the platform is in the key (defect: one key for two platforms)" {
+    const before = try keyOf(compile(&env_sorted), resolved);
+    const arm = try keyOf(compile(&env_sorted), .{ .inputs = resolved.inputs, .tools = resolved.tools, .platform = &.{ .{ .key = "OSFamily", .value = "linux" }, .{ .key = "ISA", .value = "aarch64" } } });
+    try expectOther(before, arm);
+}
+
+test "action key: the category, the identifier and what names the inputs' owners are not in the key; the command and outputs are" {
+    const before = try keyOf(compile(&env_sorted), resolved);
+    var renamed = compile(&env_sorted);
+    renamed.category = "cxx_compile";
+    renamed.identifier = null;
+    const other_owner: record.Input = .{ .base = .{ .output = .{ .owner = "root//other:h (cfg)", .action = 3, .path = "out/elsewhere/a.h" } } };
+    renamed.inputs = &.{ src_a, other_owner };
+    // A run's arguments that only steer where and how it is scheduled or reported are not in the key either.
+    renamed.payload.run.executor = .local_only;
+    renamed.payload.run.weight = .{ .permits = 8 };
+    renamed.payload.run.timeout_seconds = 60;
+    renamed.payload.run.allow_cache_upload = false;
+    try expectSame(before, try keyOf(renamed, resolved));
+
+    var args = compile(&env_sorted);
+    args.payload.run.arguments = &.{ "-c", "pkg/a.c", "-O2" };
+    try expectOther(before, try keyOf(args, resolved));
+    // `exe` and `arguments` are one command: where one ends and the other begins is not in the key.
+    var split = compile(&env_sorted);
+    split.payload.run.exe = &.{ "cc", "-c" };
+    split.payload.run.arguments = &.{"pkg/a.c"};
+    try expectSame(before, try keyOf(split, resolved));
+    var out = compile(&env_sorted);
+    out.outputs = &.{.{ .path = "out/a.o", .type = .directory, .content_based = false }};
+    try expectOther(before, try keyOf(out, resolved));
+    out.outputs = &.{.{ .path = "out/b.o", .type = .file, .content_based = false }};
+    try expectOther(before, try keyOf(out, resolved));
+    // Whether an output's path is made from its content is not: its path is the same either way.
+    out.outputs = &.{.{ .path = "out/a.o", .type = .file, .content_based = true }};
+    try expectSame(before, try keyOf(out, resolved));
+}
+
+test "action key: an input a dep file left out is not counted (defect: a narrowed input's digest in the key)" {
+    const narrowed = try keyOf(compile(&env_sorted), .{ .inputs = &.{ in_a, null }, .tools = resolved.tools, .platform = resolved.platform });
+    try expectOther(try keyOf(compile(&env_sorted), resolved), narrowed);
+    var r = compile(&env_sorted);
+    r.inputs = &.{src_a};
+    try expectSame(narrowed, try keyOf(r, .{ .inputs = &.{in_a}, .tools = resolved.tools, .platform = resolved.platform }));
+}
+
+/// One record of each kind but `run`, and what each lays its inputs out as.
+const Case = struct { r: Record, inputs: []const ?Input };
+
+const out_file = [_]record.Output{.{ .path = "out/f", .type = .file, .content_based = false }};
+const sha256_pin: record.Pin = .{ .kind = .sha256, .digest = &([_]u8{0x44} ** 32) };
+const sha512_pin: record.Pin = .{ .kind = .sha512, .digest = &([_]u8{0x55} ** 64) };
+
+const cases = [_]Case{
+    .{ .r = .{ .category = "write", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .write = .{ .content = "x" } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "write", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .write = .{ .content = "x", .is_executable = true } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "write", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .write = .{ .content = "y" } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "write_json", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .write_json = .{ .content = "x" } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "write_macros_to_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .write_macros_to_file = .{ .contents = &.{"x"} } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "copy", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_file, .payload = .{ .copy = .{ .mode = .copy } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "copy", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_file, .payload = .{ .copy = .{ .mode = .symlink } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "copy", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_file, .payload = .{ .copy = .{ .mode = .copy, .executable = true } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "copy", .identifier = "f", .inputs = &.{src_a}, .outputs = &out_file, .payload = .{ .copy = .{ .mode = .copy, .executable = false } } }, .inputs = &.{in_a} },
+    .{ .r = .{ .category = "symlinked_dir", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_file, .payload = .{ .symlinked_dir = .{ .mode = .copy, .entries = &.{ .{ .path = "a", .input = 0 }, .{ .path = "b", .input = 1 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "symlinked_dir", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_file, .payload = .{ .symlinked_dir = .{ .mode = .copy, .entries = &.{ .{ .path = "a", .input = 1 }, .{ .path = "b", .input = 0 } } } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "symlinked_dir", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_file, .payload = .{ .symlinked_dir = .{ .mode = .symlink, .executable = false, .entries = &.{} } } }, .inputs = &.{ in_a, in_h } },
+    .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{sha256_pin} } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{ sha256_pin, sha512_pin } } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{sha256_pin}, .size = 3 } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{sha256_pin}, .is_executable = true } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "cas_artifact", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .cas_artifact = .{ .pin = sha256_pin, .size = 3 } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "cas_artifact", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .cas_artifact = .{ .pin = sha256_pin, .size = 4 } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "cas_artifact", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .cas_artifact = .{ .pin = sha256_pin, .size = 3, .is_executable = true } } }, .inputs = &.{} },
+};
+
+test "action key: each kind's payload is in the key, each field of it that changes what the action writes (defect: a payload field left out)" {
+    var keys: [cases.len]Digest = undefined;
+    for (cases, &keys) |c, *k| k.* = try keyOf(c.r, .{ .inputs = c.inputs });
+    for (keys, 0..) |x, i| for (keys[i + 1 ..]) |y| try expectOther(x, y);
+}
+
+test "action key: a download's URL is not in the key: a mirror of the same bytes is the same action" {
+    var mirror = cases[12].r;
+    mirror.payload.download_file.url = "https://mirror.example.org/f";
+    try expectSame(try keyOf(cases[12].r, .{ .inputs = &.{} }), try keyOf(mirror, .{ .inputs = &.{} }));
+}
+
+test "action key: the object of the record that answers a key is ac/ and its digest in lowercase hexadecimal" {
+    const k: action_key.Key = .{ .digest = [_]u8{ 0x00, 0xab } ++ [_]u8{0xff} ** 30 };
+    try t.expectEqualStrings("ac/00ab" ++ "ff" ** 30, &k.path());
+}
+
+/// The refusal `encode` gives for `r` laid out as `res`, and the name it gives.
+fn expectRefused(r: Record, res: Resolution, want: action_key.Error, name: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var refusal: action_key.Refusal = .{};
+    try t.expectError(want, action_key.encode(arena.allocator(), r, res, &refusal));
+    try t.expectEqualStrings(name, refusal.name);
+}
+
+test "action key: an input's path that is not below the sandbox's root is refused, by its path (defect: a checkout's directory in the key)" {
+    for ([_][]const u8{ "", "/pkg/a.c", "pkg//a.c", "./pkg/a.c", "pkg/../a.c", "pkg/a.c/", ".", ".." }) |p| {
+        var x = in_a;
+        x.path = p;
+        try expectRefused(compile(&env_sorted), .{ .inputs = &.{ x, in_h } }, error.BadInputPath, p);
+    }
+}
+
+test "action key: two inputs at one path are refused, by the path" {
+    var x = in_h;
+    x.path = "pkg/a.c";
+    try expectRefused(compile(&env_sorted), .{ .inputs = &.{ in_a, x } }, error.InputPathTwice, "pkg/a.c");
+}
+
+test "action key: a variable of the environment, or a property of the platform, named twice is refused, by its name" {
+    try expectRefused(compile(&.{ .{ .key = "A", .value = "1" }, .{ .key = "A", .value = "2" } }), resolved, error.EnvNameTwice, "A");
+    try expectRefused(compile(&env_sorted), .{ .inputs = resolved.inputs, .platform = &.{ .{ .key = "ISA", .value = "x" }, .{ .key = "ISA", .value = "y" } } }, error.PlatformNameTwice, "ISA");
+}
+
+test "action key: a resolution of another number of inputs, and a symlinked directory's entry past the inputs, are refused" {
+    try expectRefused(compile(&env_sorted), .{ .inputs = &.{in_a} }, error.InputsMismatch, "");
+    try expectRefused(compile(&env_sorted), .{ .inputs = &.{ in_a, in_h, in_h } }, error.InputsMismatch, "");
+    var dir = cases[9].r;
+    dir.payload.symlinked_dir.entries = &.{.{ .path = "a", .input = 2 }};
+    try expectRefused(dir, .{ .inputs = cases[9].inputs }, error.InputsMismatch, "");
+}
+
+test "action key: an input left out of an action that is not a run is refused, by the action's kind" {
+    try expectRefused(cases[5].r, .{ .inputs = &.{null} }, error.InputLeftOut, "copy");
+    try expectRefused(cases[9].r, .{ .inputs = &.{ in_a, null } }, error.InputLeftOut, "symlinked_dir");
+}
+
+test "action key: every allocation failing in turn gives OutOfMemory, and the key once none fails" {
+    var index: usize = 0;
+    const want = try keyOf(compile(&env_reversed), resolved);
+    while (true) : (index += 1) {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var failing = t.FailingAllocator.init(arena.allocator(), .{ .fail_index = index });
+        var refusal: action_key.Refusal = .{};
+        const k = action_key.of(failing.allocator(), compile(&env_reversed), resolved, &refusal) catch |e| {
+            try t.expectEqual(error.OutOfMemory, e);
+            continue;
+        };
+        try t.expect(!failing.has_induced_failure);
+        try expectSame(want, k.digest);
+        break;
+    }
+}
