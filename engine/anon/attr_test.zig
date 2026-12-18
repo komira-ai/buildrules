@@ -333,7 +333,7 @@ test "anon attr: a source takes a bound output (defect: refused)" {
 test "anon attr: a source given an artifact that carries associated artifacts gets it without them, as Buck2's get_bound_artifact (defect: they kept)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const fs = comptime kit.one(comptime echo("attrs.source()"), comptime given("ctx.actions.write(\"w\", cmd_args(ctx.actions.write(\"i\", \"y\")), with_inputs = True)"));
+    const fs = comptime kit.one(echo("attrs.source()"), given("ctx.actions.write(\"w\", cmd_args(ctx.actions.write(\"i\", \"y\")), with_inputs = True)"));
     var f: kit.Fixture = undefined;
     try f.init(arena.allocator(), &fs);
     defer f.deinit();

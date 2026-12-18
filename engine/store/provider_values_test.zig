@@ -671,10 +671,10 @@ test "provider values: a resolved promise artifact is written as the artifact it
             return promised(b, x);
         }
         fn carrying(b: Allocator, x: *const analysis.Artifact) anyerror!Value {
-            return (try analysis.artifact.withAssociated(b, x, &.{x})).toValue();
+            return (try analysis.artifact.withAssociated(b, x, try b.dupe(*const analysis.Artifact, &.{x}))).toValue();
         }
         fn carryingPromise(b: Allocator, x: *const analysis.Artifact) anyerror!Value {
-            return (try analysis.artifact.withAssociated(b, x, &.{analysis.Artifact.fromValue(try promised(b, x)).?})).toValue();
+            return (try analysis.artifact.withAssociated(b, x, try b.dupe(*const analysis.Artifact, &.{analysis.Artifact.fromValue(try promised(b, x)).?}))).toValue();
         }
     };
     const plain = try writtenHolding(a, Make.itself);
