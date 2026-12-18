@@ -2,4 +2,30 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    # The action records the action key is made from.
+    deps = [
+        "//engine/actions:actions",
+    ],
+    srcs = [
+        "action_key.zig",
+    ],
+    # The golden files of the action key (docs/action-cache.md, "Golden files") are embedded by action_key_golden_test.zig.
+    test_srcs = [
+        "action_key_golden_test.zig",
+        "action_key_test.zig",
+        "checkout_test.zig",
+        "testdata/akey1_download.hex",
+        "testdata/akey1_run.hex",
+    ],
+    # What checkout_test.zig analyses a target of two checkouts with.
+    test_deps = [
+        "//engine/analysis:analysis",
+        "//engine/config:config",
+        "//engine/labels:labels",
+        "//engine/rule:rule",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+        "//starlark/eval:starlark_eval",
+    ],
+)
