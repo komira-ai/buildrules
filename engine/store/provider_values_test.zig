@@ -179,7 +179,7 @@ const data_bzl =
     \\        OutInfo(out = 1),
     \\        ctx.label, ctx.label.configured_target(), ctx.label.raw_target(), ctx.label.path, ctx.attrs.dep, ctx.attrs.dep.label,
     \\        test_artifact("x").project("inc/x.h", hide_prefix = True), o, w, dir, late, o.as_output(), assoc,
-    \\        c, cmd_args(), cmd_args(c).inputs, cmd_args(s.project_as_args("p")).inputs, ctx.actions.write_json("j.json", {"a": o}, with_inputs = True),
+    \\        c, cmd_args(), cmd_args(test_artifact("y"), o, test_artifact("z")).inputs, cmd_args(s.project_as_args("p")).inputs, ctx.actions.write_json("j.json", {"a": o}, with_inputs = True),
     \\        s, s.project_as_args("p"), s.project_as_args("p", ordering = "postorder"), s.project_as_args("p", ordering = "topological"),
     \\        s.project_as_args("p", ordering = "bfs"), s.project_as_json("j", ordering = "dfs"), s.reduce("n"),
     \\        helper, b, S, value,
