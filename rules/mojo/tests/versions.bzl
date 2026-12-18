@@ -1,6 +1,7 @@
 """Checks of the graphs per Mojo version (rules/mojo/versions.bzl) that need no action. Each takes `refuse`, as the checks of subdirs.bzl do; the configured build is held
 by ci/mojo_versions.bzl."""
 
+load("//rules/mojo:toolchain.bzl", "lld_check_want", "lld_members")
 load("//rules/mojo:versions.bzl", "by_mojo", "check_mojos", "table_mojos", "unit_slot", "unsupported_mojo_branches")
 
 def _closure(v):
@@ -75,6 +76,17 @@ def platforms_of_the_versions_of_a_table_are_accepted(refuse = fail):
             if got.get(key) != "":
                 refuse("{} is refused for a table of {}: {}".format(key, sorted(mojos.keys()), got.get(key)))
 
+def a_table_of_mojo_1_3_0_is_read_and_checked(refuse = fail):
+    """Mojo 1.3.0 beside the default, and as the default: each table is accepted, and a platform that asks for 1.3.0 builds it (no refusal on `mojo_is_1_3_0`)."""
+    for default in ["1.0.0", "1.3.0"]:
+        mojos = {v: {"linux-64": graph(v)} for v in ["1.0.0", "1.3.0"]}
+        got = check_mojos(table(mojos, default = default), refuse)
+        if sorted(got.keys()) != ["1.0.0", "1.3.0"] or got["1.3.0"]["closure"] != _closure("1.3.0"):
+            refuse("the versions of a table with Mojo 1.3.0 (default {}) are not its MOJOS: {}".format(default, got.keys()))
+        branches = unsupported_mojo_branches(mojos, default, "//p:check")
+        if branches.get("buildrules//platforms:mojo_is_1_3_0") != "":
+            refuse("a platform that asks for Mojo 1.3.0 is refused for a table that has it (default {}): {}".format(default, branches.get("buildrules//platforms:mojo_is_1_3_0")))
+
 def refusal_of_a_version(mojos, version, refuse = fail):
     """The refusal of a platform that asks for `version` (rules/rust/refusal.bzl `refuses` reads what is recorded)."""
     refuse(unsupported_mojo_branches(mojos, "1.0.0", "examples/p:check")["buildrules//platforms:mojo_is_" + version.replace(".", "_")])
@@ -91,7 +103,7 @@ def mojos_without_the_default(refuse = fail):
     table_mojos(t, refuse)
 
 def a_version_no_platform_can_ask_for(refuse = fail):
-    table_mojos(table({"1.0.0": {"linux-64": graph("1.0.0")}, "1.3.0": {"linux-64": graph("1.3.0")}}), refuse)
+    table_mojos(table({"1.0.0": {"linux-64": graph("1.0.0")}, "1.4.0": {"linux-64": graph("1.4.0")}}), refuse)
 
 def a_version_with_a_unit_more(refuse = fail):
     extra = {"id": "p@1.0.0#mojo1.1.0/bin:greet", "package": "p", "kind": "bin", "deps": [], "srcs": [{"path": "bin/greet.mojo"}], "outputs": ["greet"], "natives": []}
@@ -118,3 +130,24 @@ def a_version_whose_closure_is_not_its_graphs(refuse = fail):
 
 def a_version_holding_the_graph_of_another(refuse = fail):
     check_mojos(table(dict(THREE, **{"1.1.0": {"linux-64": graph("1.2.0")}})), refuse)
+
+def the_lld_of_mojo_1_3_0_takes_its_llvm_libraries(refuse = fail):
+    """The unpack of the lld of Mojo 1.3.0 (and later) holds the two LLVM libraries that lld loads from the compiler package's `lib/`; the unpack of
+    1.0.0, 1.1.0 and 1.2.0, whose lld has LLVM linked in, is what it was: lld and the C++ runtime alone."""
+    old = {
+        "bin/lld": "mojo/bin/lld",
+        "lib/libgcc_s.so.1": "libgcc/lib/libgcc_s.so.1",
+        "lib/libstdc++.so.6": "libstdcxx/lib/libstdc++.so.6",
+    }
+    for v in ["1.0.0", "1.1.0", "1.2.0"]:
+        if lld_members(v) != old:
+            refuse("the lld unpack of Mojo {} is {}, not {}".format(v, lld_members(v), old))
+    new = dict(old, **{"lib/libLLVM.so": "mojo/lib/libLLVM.so", "lib/libLLVMSupport.so": "mojo/lib/libLLVMSupport.so"})
+    for v in ["1.3.0", "1.10.0", "2.0.0"]:
+        if lld_members(v) != new:
+            refuse("the lld unpack of Mojo {} is {}, not {}".format(v, lld_members(v), new))
+        if lld_check_want(v) != {"lld": "24", "llvm_libs": "libLLVM.so,libLLVMSupport.so"}:
+            refuse("the lld check of Mojo {} requires {}".format(v, lld_check_want(v)))
+    for v in ["1.0.0", "1.1.0", "1.2.0"]:
+        if lld_check_want(v) != {"lld": "24"}:
+            refuse("the lld check of Mojo {} requires {}, not what it did".format(v, lld_check_want(v)))

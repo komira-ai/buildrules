@@ -33,6 +33,34 @@ _RUNTIME_MEMBERS = {
 def _vname(version):
     return version.replace(".", "_")
 
+# The shared LLVM libraries the `bin/lld` of the mojo-compiler package loads from `$ORIGIN/../lib`, from Mojo 1.3.0 on. The `lld` of 1.0.0, 1.1.0
+# and 1.2.0 has LLVM linked in; the `lld` of 1.3.0 needs these two, which the package ships in `lib/`.
+_LLD_LLVM_LIBS = ["libLLVM.so", "libLLVMSupport.so"]
+
+def _lld_loads_llvm(version):
+    major, minor = [int(p) for p in version.split(".")[:2]]
+    return major > 1 or (major == 1 and minor >= 3)
+
+def lld_check_want(version):
+    """What `lld24_check` requires of the unpack of a Mojo version's lld: LLD 24, and, from Mojo 1.3.0 on, the LLVM libraries it loads among its files."""
+    want = {"lld": "24"}
+    if _lld_loads_llvm(version):
+        want["llvm_libs"] = ",".join(_LLD_LLVM_LIBS)
+    return want
+
+def lld_members(version):
+    """The members of the unpack of a Mojo version's lld (`llvm_branch_unpack`: destination -> `<package>/<member>`): `bin/lld` of the compiler
+    package and the C++ runtime it loads, and, from Mojo 1.3.0 on, the LLVM libraries it loads from the compiler package's `lib/`."""
+    members = {
+        "bin/lld": "mojo/bin/lld",
+        "lib/libgcc_s.so.1": "libgcc/lib/libgcc_s.so.1",
+        "lib/libstdc++.so.6": "libstdcxx/lib/libstdc++.so.6",
+    }
+    if _lld_loads_llvm(version):
+        for lib in _LLD_LLVM_LIBS:
+            members["lib/" + lib] = "mojo/lib/" + lib
+    return members
+
 def _impl(ctx):
     return [
         DefaultInfo(),
@@ -125,16 +153,12 @@ def mojo_toolchains(table = {}):
             visibility = ["PUBLIC"],
         )
         # The LLVM pieces of this version's branch coverage (rules/coverage/branch/README.md): its own lld (LLD 24, the LLVM the compiler is
-        # built on: only it reads and writes the compiler's bitcode), unpacked from the pinned compiler package, next to the LLVM 23
+        # built on: only it reads and writes the compiler's bitcode), unpacked from the pinned compiler package with the libraries it loads, next to the LLVM 23
         # llvm-profdata and profile runtime every version shares, and the checks that the pair agrees on the raw profile format.
         llvm_branch_unpack(
             name = "mojo_{}_lld24".format(v),
             exec_compatible_with = LINUX_X86_64,
-            members = {
-                "bin/lld": "mojo/bin/lld",
-                "lib/libgcc_s.so.1": "libgcc/lib/libgcc_s.so.1",
-                "lib/libstdc++.so.6": "libstdcxx/lib/libstdc++.so.6",
-            },
+            members = lld_members(version),
             packages = {
                 "libgcc": "buildrules//rules/pins:" + PINS["libgcc"]["name"],
                 "libstdcxx": "buildrules//rules/pins:" + PINS["libstdcxx"]["name"],
@@ -146,7 +170,7 @@ def mojo_toolchains(table = {}):
             exec_compatible_with = LINUX_X86_64,
             lld = ":mojo_{}_lld24".format(v),
             mode = "lld",
-            want = {"lld": "24"},
+            want = lld_check_want(version),
         )
         llvm_branch_check(
             name = "mojo_{}_raw_version_check".format(v),
