@@ -331,17 +331,41 @@ test "anon attr: a source takes a bound output (defect: refused)" {
 }
 
 test "anon attr: a source given an artifact that carries associated artifacts gets it without them, as Buck2's get_bound_artifact (defect: they kept)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const fs = comptime kit.one(echo("attrs.source()"), given("ctx.actions.write(\"w\", cmd_args(ctx.actions.write(\"i\", \"y\")), with_inputs = True)"));
-    var f: kit.Fixture = undefined;
-    try f.init(arena.allocator(), &fs);
-    defer f.deinit();
-    _ = try f.analyse("//:t");
-    const given_v = analysis.Artifact.fromValue(f.caches.items[0].entries.items[0].coerced.values[0]).?;
-    try std.testing.expectEqualStrings("w", given_v.short);
-    try std.testing.expectEqual(0, given_v.associated.len);
+    const Run = struct {
+        fn run(files: *const [2][2][]const u8, a: std.mem.Allocator, refused: bool) !void {
+            var f: kit.Fixture = undefined;
+            f.init(a, files) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+            defer f.deinit();
+            // A run with an allocation refused fails as the analysis reports it, or ends before the anon target is asked for; the run with
+            // none is the one checked.
+            _ = f.analyse("//:t") catch |e| return if (refused) error.OutOfMemory else e;
+            if (refused) return;
+            const v = analysis.Artifact.fromValue(f.caches.items[0].entries.items[0].coerced.values[0]).?;
+            try std.testing.expectEqualStrings("w", v.short);
+            try std.testing.expectEqual(0, v.associated.len);
+        }
+    };
+    try kit.sweepRuns(&fs, Run.run);
 }
+
+test "anon attr: a dict key any cannot hold is refused, the attribute named (defect: the key taken)" {
+    try expectRefused("attrs.any()", "{_impl: 1}", "Cannot coerce value of type `function` to any: `<function _impl>`");
+}
+
+test "anon attr: a dict default whose key type an anon target cannot default is refused, naming that type (defect: the default taken)" {
+    try kit.expectBodyRefused(
+        \\def _d_impl(ctx):
+        \\    return [DefaultInfo()]
+        \\
+        \\d = anon_rule(impl = _d_impl, attrs = {"s": attrs.dict(attrs.label(), attrs.int(), default = {"//:x": 1})}, artifact_promise_mappings = {})
+        \\
+    ,
+        \\    ctx.actions.anon_target(d, {})
+        \\    return [DefaultInfo()]
+    , "Anon targets do not support default values for `attrs.label()`, specify `s` explicitly");
+}
+
 
 test "anon attr: a select() default of any type is refused, naming the type and the attribute (defect: the default taken)" {
     inline for (.{

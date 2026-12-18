@@ -100,3 +100,27 @@ test "promise: one not resolved freezes as nothing, and is seen as itself (defec
     try std.testing.expect(anon.promise.seen(p.toValue()).host.ptr == p.toValue().host.ptr);
     try kit.expectWritten(p.toValue(), "promise()");
 }
+
+test "promise: a join of a resolved promise and one not yet resolved waits for the second only (defect: resolved at once, or never)" {
+    try kit.expectBody(rule_a,
+        \\    x = ctx.actions.anon_target(a, {"v": "one"})
+        \\    def more(p):
+        \\        z = ctx.actions.anon_target(a, {"v": "two"})
+        \\        return x.promise.join(z.promise).map(lambda qs: [DefaultInfo(), OutInfo(out = [q[P].x for q in qs])])
+        \\    return x.promise.map(more)
+    , "[\"one\", \"two\"]");
+}
+
+test "promise: join and map are read as attributes, and no other name is one (defect: join missing, or any name taken)" {
+    try kit.expectBody(rule_a,
+        \\    p = ctx.actions.anon_target(a, {"v": "one"}).promise
+        \\    return [DefaultInfo(), OutInfo(out = [type(getattr(p, "join")), type(getattr(p, "map")), hasattr(p, "nope")])]
+    , "[\"function\", \"function\", False]");
+}
+
+test "promise: map refuses a call without its function, naming it (defect: taken)" {
+    try kit.expectBodyRefused(rule_a,
+        \\    ctx.actions.anon_target(a, {"v": "one"}).promise.map()
+        \\    return [DefaultInfo()]
+    , "map: missing argument for func");
+}

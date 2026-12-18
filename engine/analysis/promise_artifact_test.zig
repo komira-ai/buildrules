@@ -126,6 +126,10 @@ test "promise artifact: every allocation of writing one, refused in turn, fails 
     p.* = .{ .id = "id" };
     try kit.expectWritten(try analysis.artifact.promiseValue(a, .{ .promise = p, .declared_at = "root//p:1:2", .short_path = "s" }));
     try kit.expectWritten(try analysis.artifact.promiseValue(a, .{ .promise = p, .declared_at = null }));
+    // Resolved, it is written with the artifact it resolved to.
+    const q = try a.create(analysis.artifact.Promise);
+    q.* = .{ .id = "q", .resolved = analysis.Artifact.fromValue(try analysis.artifact.promiseValue(a, .{ .promise = p, .declared_at = null })).? };
+    try kit.expectWritten(try analysis.artifact.promiseValue(a, .{ .promise = q, .declared_at = null }));
 }
 
 test "promise artifact: an analysis's promises hook sees what the implementation returned, and the analysis reads what it gives" {
@@ -177,4 +181,29 @@ test "promise artifact: where one is: where the artifact it was fulfilled with i
 test "artifact: an output of an anon target has no owner, as Buck2 gives none (defect: the anon target's label given)" {
     const body = outputs ++ "    before = o.owner == ctx.label\n    test_anon(o, \"0123456789abcdef\")\n";
     try at.expectOut(body, "[before, o.owner]", "//pkg:plain", "[True, None]", &.{});
+}
+
+test "promise artifact: an analysis whose promises hook fails fails with the hook's message (defect: what the implementation returned taken)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = comptime at.repo("", "\"returned\"");
+    var f: kit.Fixture = undefined;
+    try f.init(a, &fs);
+    defer f.deinit();
+    const Hook = struct {
+        fn call(_: *anyopaque, ev: *@import("starlark_eval").interp.Eval, _: @import("starlark_eval").value.Value) @import("starlark_eval").interp.Error!@import("starlark_eval").value.Value {
+            return ev.fail("the hook refused", &.{});
+        }
+    };
+    var unused: u8 = 0;
+    f.promises = .{ .ctx = &unused, .call = Hook.call };
+    try t.expectError(error.AnalysisFailed, f.analyse("//pkg:plain"));
+    try t.expectEqualStrings("the hook refused", f.failure.message);
+}
+
+test "promise artifact: a command line relative to one before it is fulfilled is refused (defect: written relative to nothing)" {
+    try at.expectFails(outputs ++ "    test_argv(cmd_args(o, relative_to = test_promise(\"id\")))\n", "//pkg:plain",
+        \\tried to expand unresolved promise artifact `<promise artifact declared at @>` to command line args, this should only happen after starlark objects are frozen and promises are resolved
+    , &.{"test_promise(\"id\")"});
 }

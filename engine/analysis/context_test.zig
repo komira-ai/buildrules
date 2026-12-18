@@ -275,3 +275,7 @@ test "context: an arg value keeps whether its attribute's type has an attrs.arg(
     const want = [_]bool{ true, false, true, false, true, true, false, false, false };
     for (items, want) |v, w| try std.testing.expectEqual(w, analysis.macros.Resolved.fromValue(v).?.anon_target_compatible);
 }
+
+test "context: makeContext refuses when its allocation is refused (defect: an undefined ctx given)" {
+    try t.expectError(error.OutOfMemory, analysis.context.makeContext(t.failing_allocator, undefined));
+}

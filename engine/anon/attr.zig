@@ -93,7 +93,7 @@ pub fn coerceAll(ev: *Eval, rule: *const rule_mod.spec.Rule, given: *eval.value.
     var values: std.ArrayList(Value) = .empty;
     for (rule.spec) |e| {
         if (rule_mod.spec.isImplicit(e.name)) continue;
-        try c.str(e.name);
+        c.str(e.name);
         const v = for (provided.items) |p| {
             if (std.mem.eql(u8, p.name, e.name)) break c.coerce(e.attr.ty, p.value) catch |err| {
                 if (err != error.Starlark) return err;
@@ -105,6 +105,7 @@ pub fn coerceAll(ev: *Eval, rule: *const rule_mod.spec.Rule, given: *eval.value.
         try names.append(ev.arena, e.name);
         try values.append(ev.arena, v);
     }
+    if (c.refused) return error.OutOfMemory;
     return .{
         .name = name orelse .{ .cell = "anon", .package = "", .name = rule.name.? },
         .names = names.items,
@@ -130,8 +131,9 @@ fn nameOf(ev: *Eval, v: Value) Error!labels.Label {
         return badName(ev, v.string);
     };
     if (w.kind != .target or w.kind.target.sub.len != 0) return badName(ev, v.string);
-    const cell = if (w.cell) |x| (if (x.len == 0) "anon" else x) else "anon";
-    return .{ .cell = cell, .package = w.package, .name = w.kind.target.name };
+    // `.absolute` refuses a pattern without `//`, so the cell is given: empty when the name starts `//`.
+    const cell = w.cell.?;
+    return .{ .cell = if (cell.len == 0) "anon" else cell, .package = w.package, .name = w.kind.target.name };
 }
 
 /// The refusal of `text` as the name of an anon target.
@@ -149,20 +151,46 @@ fn typeText(ev: *Eval, ty: *const AttrType) Error![]const u8 {
     return std.fmt.allocPrint(ev.arena, "{f}", .{ty.*});
 }
 
+/// `n` in decimal, in the end of `buf` (20 digits hold any `usize`).
+fn decimal(buf: *[20]u8, n: usize) []const u8 {
+    var i: usize = buf.len;
+    var x = n;
+    while (true) {
+        i -= 1;
+        buf[i] = '0' + @as(u8, @intCast(x % 10));
+        x /= 10;
+        if (x == 0) return buf[i..];
+    }
+}
+
 const Coercer = struct {
     ev: *Eval,
     enc: std.ArrayList(u8) = .empty,
     promised: std.ArrayList(*const Promised) = .empty,
+    /// Set once an append to `enc` was refused, after which `coerceAll` fails with `error.OutOfMemory`: `str` and `tag` cannot fail, so a
+    /// refused append is one error arm (`put`) rather than one at each write.
+    refused: bool = false,
 
-    /// Writes the string `s`, length first.
-    fn str(c: *Coercer, s: []const u8) Error!void {
-        try c.enc.print(c.ev.arena, "{d}:", .{s.len});
-        try c.enc.appendSlice(c.ev.arena, s);
+    fn put(c: *Coercer, bytes: []const u8) void {
+        c.enc.appendSlice(c.ev.arena, bytes) catch {
+            c.refused = true;
+        };
     }
 
-    /// Writes the tag `t` and the count `n`.
-    fn tag(c: *Coercer, t: u8, n: usize) Error!void {
-        try c.enc.print(c.ev.arena, "{c}{d};", .{ t, n });
+    /// Writes the string `s`, length first: `<length>:<s>`.
+    fn str(c: *Coercer, s: []const u8) void {
+        var buf: [20]u8 = undefined;
+        c.put(decimal(&buf, s.len));
+        c.put(":");
+        c.put(s);
+    }
+
+    /// Writes the tag `t` and the count `n`: `<t><n>;`.
+    fn tag(c: *Coercer, t: u8, n: usize) void {
+        var buf: [20]u8 = undefined;
+        c.put(&.{t});
+        c.put(decimal(&buf, n));
+        c.put(";");
     }
 
     /// The value of `v` coerced to `ty` (the file comment).
@@ -176,8 +204,8 @@ const Coercer = struct {
             .enumeration => |variants| if (v == .string) {
                 const lower = try std.ascii.allocLowerString(ev.arena, v.string);
                 for (variants) |x| if (std.mem.eql(u8, x, lower)) {
-                    try c.tag('E', 0);
-                    try c.str(x);
+                    c.tag('E', 0);
+                    c.str(x);
                     return .{ .string = x };
                 };
                 var allowed: std.ArrayList(u8) = .empty;
@@ -185,14 +213,14 @@ const Coercer = struct {
                 return ev.fail("enum called with `{}`, only allowed: {}", &.{ .{ .s = lower }, .{ .s = allowed.items } });
             },
             .list => |inner| if (itemsOf(v)) |xs| {
-                try c.tag('L', xs.len);
+                c.tag('L', xs.len);
                 const l = try eval.ops.newList(ev, xs.len);
                 for (xs) |x| l.items.appendAssumeCapacity(try c.coerce(inner, x));
                 return .{ .list = l };
             },
             .tuple => |types| if (itemsOf(v)) |xs| {
                 if (xs.len > types.len) return typeError(ev, try std.fmt.allocPrint(ev.arena, "Tuple of at most length {d}", .{types.len}), v);
-                try c.tag('U', types.len);
+                c.tag('U', types.len);
                 const out = try ev.arena.alloc(Value, types.len);
                 for (types, out, 0..) |t, *o, i| o.* = try c.coerce(t, if (i < xs.len) xs[i] else .none);
                 return .{ .tuple = out };
@@ -205,7 +233,7 @@ const Coercer = struct {
                     xo.* = x;
                 }
                 if (d.sorted) try sortByKey(ev, keys, items);
-                try c.tag('D', keys.len);
+                c.tag('D', keys.len);
                 const out = try eval.ops.newDict(ev);
                 for (keys, items) |k, x| {
                     const key = try c.coerce(d.key, k);
@@ -220,36 +248,36 @@ const Coercer = struct {
             },
             .dep => |d| if (analysis.collection.Dependency.fromValue(v)) |dep| {
                 if (d.kind == .toolchain_dep) return ev.fail("`transition_dep`, and `toolchain_dep` are not supported. By design, anon targets do not support configurations/transitions.", &.{});
-                try c.tag('P', 0);
-                try c.str(dep.label.text);
+                c.tag('P', 0);
+                c.str(dep.label.text);
                 return v;
             },
             .source => if (Artifact.fromValue(v)) |x| {
                 if (x.base == .promise) {
                     const p = x.base.promise;
-                    try c.tag('R', @intFromBool(p.content_based));
-                    try c.str(p.promise.id);
-                    try c.str(p.short_path orelse "\x00");
+                    c.tag('R', @intFromBool(p.content_based));
+                    c.str(p.promise.id);
+                    c.str(p.short_path orelse "\x00");
                     try c.promised.append(ev.arena, p);
                     return analysis.artifact.promiseValue(ev.arena, .{ .promise = p.promise, .declared_at = null, .short_path = p.short_path, .content_based = p.content_based });
                 }
                 const bound = (try analysis.artifact.input(ev, v)).?;
-                try c.tag('A', 0);
-                try c.str(bound.key);
+                c.tag('A', 0);
+                c.str(bound.key);
                 // Buck2 gives it without its associated artifacts (`get_bound_artifact`).
                 if (bound.associated.len == 0) return bound.toValue();
                 return (try analysis.artifact.withAssociated(ev.arena, bound, &.{})).toValue();
             },
             .arg => if (analysis.macros.Resolved.fromValue(v)) |r| {
                 if (!r.anon_target_compatible) return ev.fail("Arg attribute must have `anon_target_compatible` set to `True`", &.{});
-                try c.tag('G', 0);
-                try c.str(try eval.value.toRepr(ev, v));
+                c.tag('G', 0);
+                c.str(try eval.value.toRepr(ev, v));
                 return v;
             } else if (v == .string) return c.plain(v),
             .label => if (analysis.label.Label.fromValue(v)) |l| if (l.form == .unconfigured or l.form == .target) {
                 const made = try analysis.label.make(ev.arena, .unconfigured, l.of);
-                try c.tag('B', 0);
-                try c.str(analysis.label.Label.fromValue(made).?.text);
+                c.tag('B', 0);
+                c.str(analysis.label.Label.fromValue(made).?.text);
                 return made;
             },
             .transition_dep, .query, .plugin_dep => return ev.fail("Attr value of type `{}` not supported", &.{.{ .s = try typeText(ev, ty) }}),
@@ -271,15 +299,15 @@ const Coercer = struct {
     /// A value written as itself: None, a bool, an int or a string.
     fn plain(c: *Coercer, v: Value) Error!Value {
         switch (v) {
-            .none => try c.tag('N', 0),
-            .bool => |b| try c.tag(if (b) 'T' else 'F', 0),
+            .none => c.tag('N', 0),
+            .bool => |b| c.tag(if (b) 'T' else 'F', 0),
             .int => {
-                try c.tag('I', 0);
-                try c.str(try eval.value.toRepr(c.ev, v));
+                c.tag('I', 0);
+                c.str(try eval.value.toRepr(c.ev, v));
             },
             else => {
-                try c.tag('S', 0);
-                try c.str(v.string);
+                c.tag('S', 0);
+                c.str(v.string);
             },
         }
         return v;
@@ -291,7 +319,7 @@ const Coercer = struct {
         switch (v) {
             .none, .bool, .int, .string => return c.plain(v),
             .dict => |d| {
-                try c.tag('D', d.map.count());
+                c.tag('D', d.map.count());
                 const out = try eval.ops.newDict(ev);
                 for (d.map.keys(), d.map.values()) |k, x| {
                     const key = try c.any(k.value);
@@ -300,14 +328,14 @@ const Coercer = struct {
                 return .{ .dict = out };
             },
             .tuple => |xs| {
-                try c.tag('U', xs.len);
+                c.tag('U', xs.len);
                 const out = try ev.arena.alloc(Value, xs.len);
                 for (xs, out) |x, *o| o.* = try c.any(x);
                 return .{ .tuple = out };
             },
             .list => |l| {
                 const xs = l.items.items;
-                try c.tag('L', xs.len);
+                c.tag('L', xs.len);
                 const out = try eval.ops.newList(ev, xs.len);
                 for (xs) |x| out.items.appendAssumeCapacity(try c.any(x));
                 return .{ .list = out };
@@ -324,7 +352,7 @@ const Coercer = struct {
         const given = c.promised.items.len;
         var errors: std.ArrayList([]const u8) = .empty;
         for (alternatives, 0..) |t, i| {
-            try c.tag('O', i);
+            c.tag('O', i);
             if (c.coerce(t, v)) |x| return x else |e| if (e != error.Starlark) return e;
             try errors.append(ev.arena, ev.failure.message);
             c.enc.shrinkRetainingCapacity(written);
@@ -345,7 +373,7 @@ const Coercer = struct {
                 .int => |i| return c.plain(Value.of(i)),
                 .string => |s| return c.plain(.{ .string = s }),
                 .list, .tuple => |xs| {
-                    try c.tag(if (d == .list) 'L' else 'U', xs.len);
+                    c.tag(if (d == .list) 'L' else 'U', xs.len);
                     const out = try ev.arena.alloc(Value, xs.len);
                     for (xs, out) |x, *o| o.* = try c.fromDefault(name, ty, x);
                     return listOrTuple(ev, d == .list, out);
@@ -357,19 +385,19 @@ const Coercer = struct {
             .int => if (d == .int) return c.plain(Value.of(d.int)),
             .string => if (d == .string) return c.plain(.{ .string = d.string }),
             .enumeration => if (d == .enum_variant) {
-                try c.tag('E', 0);
-                try c.str(d.enum_variant);
+                c.tag('E', 0);
+                c.str(d.enum_variant);
                 return .{ .string = d.enum_variant };
             },
             .list => |inner| if (d == .list) {
-                try c.tag('L', d.list.len);
+                c.tag('L', d.list.len);
                 const out = try ev.arena.alloc(Value, d.list.len);
                 for (d.list, out) |x, *o| o.* = try c.fromDefault(name, inner, x);
                 return listOrTuple(ev, true, out);
             },
             // A default of a tuple has as many items as its type (engine/attrs pads a shorter one).
             .tuple => |types| if (d == .tuple) {
-                try c.tag('U', d.tuple.len);
+                c.tag('U', d.tuple.len);
                 const out = try ev.arena.alloc(Value, d.tuple.len);
                 for (d.tuple, types, out) |x, t, *o| o.* = try c.fromDefault(name, t, x);
                 return .{ .tuple = out };
@@ -378,7 +406,7 @@ const Coercer = struct {
             // engine/attrs takes no default of an option but None.
             .option => return c.plain(.none),
             .one_of => |alternatives| if (d == .one_of) {
-                try c.tag('O', d.one_of.index);
+                c.tag('O', d.one_of.index);
                 return c.fromDefault(name, alternatives[d.one_of.index], d.one_of.value.*);
             },
             else => {},
@@ -388,7 +416,7 @@ const Coercer = struct {
 
     fn defaultDict(c: *Coercer, name: []const u8, key: *const AttrType, value: *const AttrType, es: []const attrs.node_value.Entry) Error!Value {
         const ev = c.ev;
-        try c.tag('D', es.len);
+        c.tag('D', es.len);
         const out = try eval.ops.newDict(ev);
         for (es) |e| {
             const k = try c.fromDefault(name, key, e.key);

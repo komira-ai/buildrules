@@ -491,24 +491,19 @@ fn promiseAttr(ev: *Eval, x: *const Artifact, p: *const Promised, name: []const 
         return ev.fail("`short_path` was called on promise artifact ({}), but no short path was promised. To access the short path on an unresolved promise artifact, `short_path` arg needs to be passed into `artifact_promise()`", &.{.{ .v = x.toValue() }});
     };
     if (std.mem.eql(u8, name, "short_path")) return .{ .string = short };
-    const file = out_path.fileName(basePath(x)) orelse return ev.fail("The promise artifact ({}) short_path has no file name", &.{.{ .v = x.toValue() }});
+    const file = out_path.fileName(short) orelse return ev.fail("The promise artifact ({}) short_path has no file name", &.{.{ .v = x.toValue() }});
     if (std.mem.eql(u8, name, "basename")) return .{ .string = file };
     const ext = out_path.extension(file) orelse return .{ .string = "" };
     return .{ .string = try std.mem.concat(ev.arena, u8, &.{ ".", ext }) };
 }
 
-/// The path of the base of `x`: a source's below its package, an output's declared name, the short path a promise artifact promised.
-fn basePath(x: *const Artifact) []const u8 {
-    return switch (x.base) {
-        .source => |s| s.path,
-        .output => |o| o.path,
-        .promise => |p| p.short_path orelse "",
-    };
-}
-
 /// The last part of the projection, or else of the base's path (Buck2's `ArtifactPath::with_filename`).
 fn basename(ev: *Eval, x: *const Artifact) Error![]const u8 {
-    const p = if (x.projected.len != 0) x.projected else basePath(x);
+    const p = if (x.projected.len != 0) x.projected else switch (x.base) {
+        .source => |s| s.path,
+        // Not projected, an output's `full` is its declared name and a promise artifact's its promised short path (`make`).
+        else => x.full,
+    };
     return out_path.fileName(p) orelse ev.fail("Artifact has no file name: `{}`", &.{.{ .s = x.short }});
 }
 

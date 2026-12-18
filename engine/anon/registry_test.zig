@@ -314,3 +314,46 @@ test "anon_target: a rule() is an anon target's rule too, and an anon target's a
         \\write r.txt [] -> [out/anon/plain__{#0}/r.txt]: "r"
     );
 }
+
+test "ctx.actions: anon_target, anon_targets and the assertions refuse a call missing an argument, naming it (defect: taken)" {
+    inline for (.{
+        .{ "ctx.actions.anon_target()", "anon_target: missing argument for rule" },
+        .{ "ctx.actions.anon_targets()", "anon_targets: missing argument for rules" },
+        .{ "ctx.actions.assert_short_path()", "assert_short_path: missing argument for artifact" },
+        .{ "ctx.actions.assert_has_content_based_path()", "assert_has_content_based_path: missing argument for artifact" },
+        .{ "ctx.actions.anon_target(a, {}).artifact()", "artifact: missing argument for name" },
+    }) |case| {
+        try kit.expectBodyRefused(rule_a, "    " ++ case[0] ++ "\n    return [DefaultInfo()]", case[1]);
+    }
+}
+
+test "AnonTarget: artifact() finds a mapping after the first, and gives its promise (defect: only the first found)" {
+    try kit.expectBody(
+        \\def _t_impl(ctx):
+        \\    return [DefaultInfo(default_output = ctx.actions.write("t.txt", "t", has_content_based_path = False))]
+        \\
+        \\t2 = anon_rule(impl = _t_impl, attrs = {}, artifact_promise_mappings = {
+        \\    "first": lambda p: p[DefaultInfo].default_outputs[0],
+        \\    "second": lambda p: p[DefaultInfo].default_outputs[0],
+        \\})
+        \\
+    ,
+        \\    x = ctx.actions.assert_short_path(ctx.actions.anon_target(t2, {}).artifact("second"), short_path = "t.txt")
+        \\    return [DefaultInfo(), OutInfo(out = type(x))]
+    ,
+        \\"Artifact"
+        \\write t.txt [] -> [out/anon/t2__{#0}/t.txt]: "t"
+    );
+}
+
+test "assert_short_path, assert_has_content_based_path: an assertion on one promise is not read for another (defect: the other checked against it)" {
+    try kit.expectBody(rule_a ++ rule_c,
+        \\    x = ctx.actions.assert_has_content_based_path(ctx.actions.anon_target(c, {}).artifact("cb"))
+        \\    y = ctx.actions.assert_short_path(ctx.actions.anon_target(a, {}).artifact("out"), short_path = "a.txt")
+        \\    return [DefaultInfo(), OutInfo(out = [type(x), type(y)])]
+    ,
+        \\["Artifact", "Artifact"]
+        \\write c.txt [] -> [out/anon/c__{#0}/c.txt]: "c"
+        \\write a.txt [] -> [out/anon/a__{#1}/a.txt]: "a"
+    );
+}

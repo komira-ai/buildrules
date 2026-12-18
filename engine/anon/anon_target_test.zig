@@ -86,3 +86,62 @@ test "assert_short_path: the asserted short path is the promise artifact's befor
         \\write a.txt [] -> [out/anon/a__{#0}/a.txt]: "d"
     );
 }
+
+/// An anon rule `u` whose implementation's body is `body`, with the mapping `m` of `P.x`.
+fn ruleU(comptime body: []const u8) []const u8 {
+    return "def _u_impl(ctx):\n" ++ body ++ "\n\nu = anon_rule(impl = _u_impl, attrs = {}, artifact_promise_mappings = {\"m\": lambda p: p[P].x})\n";
+}
+
+/// The message of an output `o` of the anon target `u` that is never bound.
+const unbound_o = "Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?\n  Artifact: (anon//:u (anon: {#0}) (<unspecified>))/o";
+
+test "anon_target: an anon target is held to the checks of its analysis: once frozen, every output bound, a mapping's artifact bound (defect: unchecked)" {
+    // A builtin provider changed after it was made is refused once frozen.
+    try kit.expectBodyRefused(comptime ruleU(
+        \\    env = {"A": "B"}
+        \\    i = LocalResourceInfo(setup = ["s"], resource_env_vars = env)
+        \\    env.clear()
+        \\    return [DefaultInfo(), i, P(x = ctx.actions.write("w", "x"))]
+    ),
+        \\    ctx.actions.anon_target(u, {})
+        \\    return [DefaultInfo()]
+    , "Value for `resource_env_vars` field is an empty dictionary: `{}`");
+    // An output declared and never bound.
+    try kit.expectBodyRefused(comptime ruleU(
+        \\    ctx.actions.declare_output("o")
+        \\    return [DefaultInfo(), P(x = ctx.actions.write("w", "x"))]
+    ),
+        \\    ctx.actions.anon_target(u, {})
+        \\    return [DefaultInfo()]
+    , unbound_o);
+    // A mapping that gives an output never bound.
+    try kit.expectBodyRefused(comptime ruleU(
+        \\    return [DefaultInfo(), P(x = ctx.actions.declare_output("o"))]
+    ),
+        \\    ctx.actions.anon_target(u, {})
+        \\    return [DefaultInfo()]
+    , unbound_o);
+}
+
+test "anon_target: a mapping's artifact that carries associated artifacts is promised without them (defect: they kept)" {
+    const fs = comptime kit.one(ruleU(
+        \\    return [DefaultInfo(), P(x = ctx.actions.write("w", cmd_args(ctx.actions.write("i", "y")), with_inputs = True))]
+    ),
+        \\    ctx.actions.anon_target(u, {}).artifact("m")
+        \\    return [DefaultInfo()]
+    );
+    const Run = struct {
+        fn run(files: *const [2][2][]const u8, a: std.mem.Allocator, refused: bool) !void {
+            var f: kit.Fixture = undefined;
+            f.init(a, files) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+            defer f.deinit();
+            // A run with an allocation refused fails as the analysis reports it; the run with none is the one checked.
+            _ = f.analyse("//:t") catch |e| return if (refused) error.OutOfMemory else e;
+            if (refused) return;
+            const resolved = f.caches.items[0].entries.items[0].promises[0].resolved.?;
+            try std.testing.expectEqualStrings("w", resolved.short);
+            try std.testing.expectEqual(0, resolved.associated.len);
+        }
+    };
+    try kit.sweepRuns(&fs, Run.run);
+}
