@@ -1,6 +1,7 @@
-# Fixture (examples/mojo/versions/README.md): what `buildrules mojo sync` writes for a mopm.toml that lists three Mojo versions. GRAPH is the pinned mopm's
-# own output for Mojo 1.0.0; no released mopm pins 1.1.0 or 1.2.0, so their blocks are that graph with the version, the compiler package, the closure
-# hash and the registry package's .conda (another file for each version, and version 0.2.0 of it for 1.2.0) replaced by hand, and MOJOS names the three.
+# Fixture (examples/mojo/versions/README.md): what `buildrules mojo sync` writes for a mopm.toml that lists four Mojo versions. GRAPH is the pinned mopm's
+# own output for Mojo 1.0.0; the blocks of 1.1.0, 1.2.0 and 1.3.0 are that graph with the version, the closure hash and the registry package's .conda
+# (another file for each version, and version 0.2.0 of it for 1.2.0) replaced by hand, with the compiler package for 1.1.0 and 1.2.0 and, for 1.3.0, the
+# toolchain section mopm 0.0.168 prints (examples/mojo/mojo13), and MOJOS names the four.
 SCHEMA = 1
 MOPM = {"version": "0.0.113", "origin": "builtin", "workspace_root": True}
 MOJO = "1.0.0"
@@ -8,7 +9,7 @@ CLOSURE_SHA256 = "3ed75e01401544e0d660ee48dc387dacce437e3833ac296d4a0601f28abd4a
 MANIFEST_SHA256 = {
     "mopm-toolchain.toml": "28caecebbd467308200bf8254ead6d279a9263d7fb4c31cb10841a972174acd3",
     "mopm.lock": "a8508d0ebdf652e7611ace8b2066d758f6d91cafe6f301807ce8ec476f09fccc",
-    "mopm.toml": "4290d6f4a61c0672d0c1030586f56ea20104f42ed3b03c932a16df90843b1473",
+    "mopm.toml": "4afcf6f422972a4ac1af7023ece9f648a464f6b474be83d6f8c5a2c0c0a70ef5",
 }
 GRAPH_JSON = r'''{
   "unit_graph": 6,
@@ -218,8 +219,78 @@ GRAPH_JSON_MOJO_1_2_0 = r'''{
   ]
 }
 '''
+GRAPH_JSON_MOJO_1_3_0 = r'''{
+  "unit_graph": 6,
+  "package": "example/versions_reg@0.1.0",
+  "mojo": "1.3.0",
+  "toolchain": {
+    "mojo": "1.3.0",
+    "subdir": "linux-64",
+    "cc_target": "x86_64-linux-gnu.2.34",
+    "closure_sha256": "e8ee6069fcb4d59e98b1d9476bb9fdedfc621731f93b00412c4e1963931f24f6",
+    "zig": {"version": "0.12.0", "url": "https://ziglang.org/download/0.12.0/zig-linux-x86_64-0.12.0.tar.xz", "sha256": "c7ae866b8a76a568e2d5cfd31fe89cdb629bdd161fdd5018b29a4a0a17045cad", "size": 45480516},
+    "components": [
+      {"name": "libgcc", "version": "16.2.0", "url": "https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_8.conda", "sha256": "95d27d2942f5fc6e381bfd5e3113476aa67e92a79f74c482685fb423cc114618", "size": 1059928},
+      {"name": "libstdcxx", "version": "16.2.0", "url": "https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_8.conda", "sha256": "c5b1574a8f1a09ef5bd949726861969e096cd6196e28bb423776156c4dc2a399", "size": 6616511},
+      {"name": "mojo-compiler", "version": "1.3.0", "url": "https://conda.modular.com/max/linux-64/mojo-compiler-1.3.0-release.conda", "sha256": "447ca10a96813d70f8ae7e8cb6e5d0b43b426081456d1cd1b15eea78388448b4", "size": 55336156}
+    ]
+  },
+  "units": [
+    {
+      "id": "example/nsshim@0.1.0#mojo1.3.0/lib",
+      "package": "example/nsshim",
+      "import": "nsshim",
+      "version": "0.1.0",
+      "kind": "prebuilt",
+      "artifact": {"url": "https://conda.mopm.dev/example/linux-64/mojo-example.nsshim-0.1.0-mojo1.3.0_0.conda", "sha256": "3cb78e356e08835695849c5b45f3e88e58e10ee7a058290b34f2f0643e827f50", "size": 43529},
+      "mojoc": "lib/mojo/nsshim.mojoc",
+      "deps": [],
+      "natives": [
+        {"id": "nsshim", "soname": "libnsshim.a", "sha256": "b8e51a1605e0f6196849554ca24fa1aec50c98f6f0e400656fd2183d5927be60", "package": "example/nsshim", "kind": "static"}
+      ],
+      "key": "83d048b11a63d48ddb4bf3e1ce1aa62a8f0a6e235ecf71350b1a52c7d1c07f37"
+    },
+    {
+      "id": "example/versions_reg@0.1.0#mojo1.3.0/lib",
+      "package": "example/versions_reg",
+      "import": "versions_reg",
+      "version": "0.1.0",
+      "kind": "lib",
+      "root": "examples/mojo/versions/reg/src/versions_reg",
+      "srcs": [
+        {"path": "examples/mojo/versions/reg/src/versions_reg/__init__.mojo", "sha256": "716a9398f28214da8b70e33de55d2daed1924d12f24961edbce406aaf0a252f5"}
+      ],
+      "deps": ["example/nsshim@0.1.0#mojo1.3.0/lib"],
+      "natives": [
+        {"id": "nsshim", "soname": "libnsshim.a", "sha256": "b8e51a1605e0f6196849554ca24fa1aec50c98f6f0e400656fd2183d5927be60", "package": "example/nsshim", "kind": "static"}
+      ],
+      "profile": {"opt": 1, "assert": "all", "debug": false},
+      "outputs": ["versions_reg.mojoc"],
+      "key": "2c59d2a73c2b10d16a474bd3bb03013b073f1c0035570dd29bce01400ce1a58d"
+    },
+    {
+      "id": "example/versions_reg@0.1.0#mojo1.3.0/test:examples/mojo/versions/reg/tests/test_versions_reg.mojo",
+      "package": "example/versions_reg",
+      "import": "versions_reg",
+      "version": "0.1.0",
+      "kind": "test",
+      "srcs": [
+        {"path": "examples/mojo/versions/reg/tests/test_versions_reg.mojo", "sha256": "87c73a23e18a3c9f48213cd81ea007b178dc31245115fcf726a0d4f65743508a"}
+      ],
+      "deps": ["example/versions_reg@0.1.0#mojo1.3.0/lib"],
+      "natives": [
+        {"id": "nsshim", "soname": "libnsshim.a", "sha256": "b8e51a1605e0f6196849554ca24fa1aec50c98f6f0e400656fd2183d5927be60", "package": "example/nsshim", "kind": "static"}
+      ],
+      "profile": {"opt": 1, "assert": "all", "debug": false},
+      "outputs": ["test_versions_reg.pass"],
+      "key": "3ba4305d7375047e3a0527118cd25c678b9d9fd42a3f5241cfe8afe7d0083c8c"
+    }
+  ]
+}
+'''
 MOJOS = {
     "1.0.0": {"CLOSURE_SHA256": CLOSURE_SHA256, "GRAPHS": {"linux-64": GRAPH}},
     "1.1.0": {"CLOSURE_SHA256": "291873e432f256930c957d2e816a0e8bf8b750ff745e26469fc8ae6f92b7547f", "GRAPHS": {"linux-64": json.decode(GRAPH_JSON_MOJO_1_1_0)}},
     "1.2.0": {"CLOSURE_SHA256": "dcff0208cf6e6e2217e863a311f72b8d3363aa1db21a0d6a964b29e4b8a87d49", "GRAPHS": {"linux-64": json.decode(GRAPH_JSON_MOJO_1_2_0)}},
+    "1.3.0": {"CLOSURE_SHA256": "e8ee6069fcb4d59e98b1d9476bb9fdedfc621731f93b00412c4e1963931f24f6", "GRAPHS": {"linux-64": json.decode(GRAPH_JSON_MOJO_1_3_0)}},
 }

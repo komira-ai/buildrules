@@ -75,6 +75,17 @@ def platforms_of_the_versions_of_a_table_are_accepted(refuse = fail):
             if got.get(key) != "":
                 refuse("{} is refused for a table of {}: {}".format(key, sorted(mojos.keys()), got.get(key)))
 
+def a_table_of_mojo_1_3_0_is_read_and_checked(refuse = fail):
+    """Mojo 1.3.0 beside the default, and as the default: each table is accepted, and a platform that asks for 1.3.0 builds it (no refusal on `mojo_is_1_3_0`)."""
+    for default in ["1.0.0", "1.3.0"]:
+        mojos = {v: {"linux-64": graph(v)} for v in ["1.0.0", "1.3.0"]}
+        got = check_mojos(table(mojos, default = default), refuse)
+        if sorted(got.keys()) != ["1.0.0", "1.3.0"] or got["1.3.0"]["closure"] != _closure("1.3.0"):
+            refuse("the versions of a table with Mojo 1.3.0 (default {}) are not its MOJOS: {}".format(default, got.keys()))
+        branches = unsupported_mojo_branches(mojos, default, "//p:check")
+        if branches.get("buildrules//platforms:mojo_is_1_3_0") != "":
+            refuse("a platform that asks for Mojo 1.3.0 is refused for a table that has it (default {}): {}".format(default, branches.get("buildrules//platforms:mojo_is_1_3_0")))
+
 def refusal_of_a_version(mojos, version, refuse = fail):
     """The refusal of a platform that asks for `version` (rules/rust/refusal.bzl `refuses` reads what is recorded)."""
     refuse(unsupported_mojo_branches(mojos, "1.0.0", "examples/p:check")["buildrules//platforms:mojo_is_" + version.replace(".", "_")])
@@ -91,7 +102,7 @@ def mojos_without_the_default(refuse = fail):
     table_mojos(t, refuse)
 
 def a_version_no_platform_can_ask_for(refuse = fail):
-    table_mojos(table({"1.0.0": {"linux-64": graph("1.0.0")}, "1.3.0": {"linux-64": graph("1.3.0")}}), refuse)
+    table_mojos(table({"1.0.0": {"linux-64": graph("1.0.0")}, "1.4.0": {"linux-64": graph("1.4.0")}}), refuse)
 
 def a_version_with_a_unit_more(refuse = fail):
     extra = {"id": "p@1.0.0#mojo1.1.0/bin:greet", "package": "p", "kind": "bin", "deps": [], "srcs": [{"path": "bin/greet.mojo"}], "outputs": ["greet"], "natives": []}

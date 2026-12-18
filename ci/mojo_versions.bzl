@@ -31,10 +31,15 @@ CELLS = [
     (DEFAULT_PLATFORM, "1.0.0"),
     ("buildrules//platforms:linux_x86_64_mojo_1_1_0", "1.1.0"),
     ("buildrules//platforms:linux_x86_64_mojo_1_2_0", "1.2.0"),
+    ("buildrules//platforms:linux_x86_64_mojo_1_3_0", "1.3.0"),
 ]
 
 # The `mojo_at` cells of examples/mojo/versions/BUCK and the version of each.
-MATRIX = [("//examples/mojo/versions:app_at_mojo_1_1_0", "1.1.0"), ("//examples/mojo/versions:app_at_mojo_1_2_0", "1.2.0")]
+MATRIX = [
+    ("//examples/mojo/versions:app_at_mojo_1_1_0", "1.1.0"),
+    ("//examples/mojo/versions:app_at_mojo_1_2_0", "1.2.0"),
+    ("//examples/mojo/versions:app_at_mojo_1_3_0", "1.3.0"),
+]
 
 def _outputs(ctx, node):
     r = ctx.lazy.analysis(node).catch().resolve()
