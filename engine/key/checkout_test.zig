@@ -74,7 +74,7 @@ const files = [_][2][]const u8{
     .{ "pkg/defs.bzl", defs_bzl },
     .{ "pkg/RULES", "load(\":defs.bzl\", \"r\")\nr(name = \"t\", src = \"a.c\", tool = \"cc.sh\")\n" },
     .{ "pkg/a.c", "int main(void) { return 0; }\n" },
-    .{ "pkg/cc.sh", "#!/bin/sh\nexec cc \"$@\"\n" },
+    .{ "pkg/cc.sh", "the compiler, version 1\n" },
 };
 
 var no_ctx: u8 = 0;
