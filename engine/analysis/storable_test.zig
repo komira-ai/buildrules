@@ -1,5 +1,6 @@
 //! The storable flag of each provider instance and collection (storable.zig): plain data, labels, providers, dependencies and the
-//! host kinds the caller names are storable; functions, types and other host values are not.
+//! host kinds the caller names are storable, and so are a top-level def its module's global holds and a rule, kept by reference;
+//! lambdas, closures and other functions, types and other host values are not.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -20,6 +21,26 @@ fn holding(comptime values: []const u8) [2][2][]const u8 {
         \\E = enum("x", "y")
         \\def named():
         \\    return 1
+        \\def _factory():
+        \\    def inner():
+        \\        return 1
+        \\    return inner
+        \\closure = _factory()
+        \\def _capturing(x):
+        \\    def reads():
+        \\        return x
+        \\    return reads
+        \\capturing = _capturing(1)
+        \\top_lambda = lambda: 1
+        \\def redefined():
+        \\    return 1
+        \\first_redefined = redefined
+        \\def redefined():
+        \\    return 2
+        \\def shadowed():
+        \\    return 1
+        \\shadowed_fn = shadowed
+        \\shadowed = 1
         \\def self_holding():
         \\    l = []
         \\    l.append(l)
@@ -88,11 +109,22 @@ test "storable: plain data, labels, providers and dependencies are storable" {
     });
 }
 
-test "storable: functions, types, namespaces, provider types and other host values are not, at any depth" {
+test "storable: lambdas, closures, builtins, bound methods, partials, types, namespaces, provider types and other host values are not, at any depth" {
     try expectFlags(.{
-        .values = "[named, len, \"\".join, partial(named), int, R, E, field(int), json, FooInfo, ctx.actions, ctx, [named], {named: 1}, set([named]), (1, named), struct(f = named), FooInfo(a = FooInfo(a = named))]",
-        .want = &([_]bool{false} ** 18),
+        .values = "[closure, capturing, top_lambda, lambda: 1, len, \"\".join, partial(named), int, R, E, field(int), json, FooInfo, ctx.actions, ctx, [closure], {closure: 1}, set([closure]), (1, closure), struct(f = closure), FooInfo(a = FooInfo(a = closure))]",
+        .want = &([_]bool{false} ** 21),
     });
+}
+
+test "storable: a def at the top level of a module, held by its global, and a rule are kept by reference, at any depth" {
+    try expectFlags(.{
+        .values = "[named, redefined, b, [named], {named: 1}, set([named]), (1, b), struct(f = named), FooInfo(a = FooInfo(a = named))]",
+        .want = &([_]bool{true} ** 9),
+    });
+}
+
+test "storable: a top-level def no global holds any more has no reference and is not storable" {
+    try expectFlags(.{ .values = "[first_redefined, shadowed_fn]", .want = &.{ false, false } });
 }
 
 test "storable: a value that holds itself is not storable; the providers beside it keep their own flags" {
@@ -139,7 +171,7 @@ test "storable: a value that is no host, or a host of another kind, is none of t
 }
 
 fn collectionsRun(_: void, a: Allocator, refused: bool) !void {
-    const fs = comptime holding("[named]");
+    const fs = comptime holding("[closure]");
     var f: kit.Fixture = undefined;
     f.init(a, &fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
     defer f.deinit();
@@ -157,4 +189,19 @@ fn collectionsRun(_: void, a: Allocator, refused: bool) !void {
 
 test "storable: a collection and a dependency are storable when their providers are" {
     try kit.sweepRuns({}, collectionsRun);
+}
+
+test "storable: an artifact is storable while its associated artifacts, each a level below, nest less than 1000 deep" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const leaf = analysis.Artifact.fromValue(try analysis.artifact.source(a, .{ .package = .{ .cell = "root", .path = "" }, .path = "x" })).?;
+    // A chain of 1000 artifacts, each but the last associated with the next.
+    var x = leaf;
+    for (0..999) |_| x = try analysis.artifact.withAssociated(a, leaf, try a.dupe(*const analysis.Artifact, &.{x}));
+    try t.expect(analysis.storable.within(x, 0));
+    try t.expect(!analysis.storable.within(x, 1));
+    // As a value: kept on its own, not one level down.
+    try t.expect(analysis.storable.storable(x.toValue(), &.{}));
+    try t.expect(!analysis.storable.storable(.{ .tuple = &.{x.toValue()} }, &.{}));
 }

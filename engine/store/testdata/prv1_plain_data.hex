@@ -1,0 +1,33 @@
+# The provider format, version 1 (docs/provider-format.md): a provider of plain data, one field of each kind.
+# Each line: bytes in hex, then what they are after a '#'. provider_golden_test.zig reads them and checks them both ways.
+50 52 56 01                       # magic PRV, version 1
+00                                # nodes: 0
+01                                # providers: 1
+0e 72 6f 6f 74 2f 2f 64 65 66 73 2e 62 7a 6c  #   module: root//defs.bzl
+08 44 61 74 61 49 6e 66 6f  #   name: DataInfo
+09                                #   fields: 9
+04 6e 6f 6e 65  #     none
+01                                #       None
+04 66 6c 61 67  #     flag
+02 01                             #       bool True
+05 63 6f 75 6e 74  #     count
+03 05                             #       int -3 (zigzag 5)
+03 62 69 67  #     big
+03 d8 04                          #       int 300 (zigzag 600, two bytes)
+04 6e 61 6d 65  #     name
+06 05 68 65 6c 6c 6f  #       string hello
+05 69 74 65 6d 73  #     items
+07 02                             #       list, 2 elements
+03 02                             #         int 1
+06 01 61  #         string a
+04 70 61 69 72  #     pair
+08 02 03 02 03 04                 #       tuple (1, 2)
+03 6d 61 70  #     map
+09 02                             #       dict, 2 entries, in the order they were put in
+06 01 7a 03 02  #         "z": 1
+06 01 61 03 04  #         "a": 2
+04 69 6e 66 6f  #     info
+0b 02                             #       struct, 2 fields, in their order
+01 62 02 00  #         b = False
+01 61 01  #         a = None
+00                                # actions: 0

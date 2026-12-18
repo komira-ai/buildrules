@@ -109,6 +109,7 @@ scrub_test(
     "//examples/mojo/member_native:scrub_files",
     "//examples/mojo/member_native_macos/cshim:scrub_files",
     "//examples/mojo/member_native_macos:scrub_files",
+    "//examples/mojo/mojo13:scrub_files",
     "//examples/mojo/namespaced/nsshim:scrub_files",
     "//examples/mojo/namespaced:scrub_files",
     "//examples/mojo/nsreg:scrub_files",
