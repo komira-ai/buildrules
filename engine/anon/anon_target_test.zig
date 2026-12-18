@@ -125,7 +125,7 @@ test "anon_target: an anon target is held to the checks of its analysis: once fr
 
 test "anon_target: a mapping's artifact that carries associated artifacts is promised without them (defect: they kept)" {
     const fs = comptime kit.one(ruleU(
-        \\    return [DefaultInfo(), P(x = ctx.actions.write("w", cmd_args(ctx.actions.write("i", "y")), with_inputs = True))]
+        \\    return [DefaultInfo(), P(x = ctx.actions.write("w", cmd_args(ctx.actions.write("i", "y")), with_inputs = True, has_content_based_path = False))]
     ),
         \\    ctx.actions.anon_target(u, {}).artifact("m")
         \\    return [DefaultInfo()]
