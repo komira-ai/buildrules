@@ -25,6 +25,10 @@
 //! an argument added to a `cmd_args` after the call is in it, as in Buck2, which renders it when the action runs; a run's inputs
 //! collected from its command then, run.zig), and the record's name checked against those before it (record.zig, `Names`). The first
 //! refusal fails the analysis. `records` then holds every record, in order.
+//!
+//! **Methods of a later module.** A module after this one adds methods to `ctx.actions` through `Actions.extension` (engine/dynamic:
+//! `dynamic_output`, `dynamic_output_new`): each is called with `ctx.actions` as its receiver, and finds its own state at
+//! `extension.ctx`. An output a dynamic step produces is read as one: its input names the step (record.zig, `Base.dynamic`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -61,6 +65,8 @@ pub const Actions = struct {
     pending: std.ArrayList(Pending) = .empty,
     /// One record for each action, in the order they were registered: set once the analysis is done (`finishHook`).
     records: []const record.Record = &.{},
+    /// The methods a later module adds (see the file comment), or null.
+    extension: ?Extension = null,
 
     /// The actions of the analysis that declares into `outputs`, made in `a`.
     pub fn make(a: Allocator, outputs: *analysis.Outputs, options: Options) Allocator.Error!*Actions {
@@ -82,6 +88,13 @@ pub const Actions = struct {
     fn of(v: Value) *Actions {
         return @ptrCast(@alignCast(@constCast(v.host.ptr)));
     }
+};
+
+/// What a later module adds to `ctx.actions`: its methods, none of this module's names (`dir(ctx.actions)` lists them with this module's own), and
+/// their state.
+pub const Extension = struct {
+    ctx: *anyopaque,
+    methods: []const eval.value.Builtin,
 };
 
 /// One action as it was registered: what its record is made from once the analysis is done.
@@ -238,6 +251,9 @@ pub fn inputOf(a: Allocator, in: *const Artifact) Allocator.Error!record.Input {
         .output => |p| {
             const o = in.output().?;
             const tree = if (o.dir) try out_path.output(a, o.owner.label, o.path) else null;
+            // Produced by a dynamic step: bound to it in the analysis that declared it, or one of the step's own outputs.
+            if (o.dynamic) |step| return .{ .base = .{ .dynamic = .{ .owner = o.owner.text, .step = step, .action = null, .path = p } }, .tree = tree };
+            if (o.owner.dynamic) |step| return .{ .base = .{ .dynamic = .{ .owner = o.owner.text, .step = step, .action = o.action.?, .path = p } }, .tree = tree };
             return .{ .base = .{ .output = .{ .owner = o.owner.text, .action = o.action.?, .path = p } }, .tree = tree };
         },
     }
@@ -284,17 +300,24 @@ const method_names = blk: {
 };
 
 fn attr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
-    for (&methods) |*m| {
+    const x: *const Actions = @ptrCast(@alignCast(ptr));
+    const more: []const eval.value.Builtin = if (x.extension) |e| e.methods else &.{};
+    for ([_][]const eval.value.Builtin{ &methods, more }) |ms| for (ms) |*m| {
         if (!std.mem.eql(u8, m.name, name)) continue;
         const b = try ev.arena.create(eval.value.Bound);
         b.* = .{ .receiver = .{ .host = .{ .kind = &kind, .ptr = ptr } }, .method = m };
         return .{ .bound = b };
-    }
+    };
     return null;
 }
 
-fn attrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
-    return &method_names;
+fn attrNames(ev: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
+    const x: *const Actions = @ptrCast(@alignCast(ptr));
+    const e = x.extension orelse return &method_names;
+    const names = try ev.arena.alloc([]const u8, method_names.len + e.methods.len);
+    @memcpy(names[0..method_names.len], &method_names);
+    for (e.methods, names[method_names.len..]) |m, *n| n.* = m.name;
+    return names;
 }
 
 /// The `Actions` a method was called on.

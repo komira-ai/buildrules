@@ -28,11 +28,16 @@
 //!
 //!     "TACT"  version u8 (1)  kind u8  category str  identifier opt(str)  input_count uvarint  input*  output_count uvarint  output*
 //!     payload
-//!     input:   base u8 (1 source, 2 output)
+//!     input:   base u8 (1 source, 2 output, 3 dynamic)
 //!              source: cell str  path str                          (the path below the cell)
 //!              output: owner str  action uvarint  path str         (the configured target that declared it, the index of the
 //!                                                                  action that produces it in that target's analysis, its path
 //!                                                                  below the project's root)
+//!              dynamic: owner str  step uvarint  action opt(uvarint)  path str
+//!                                                                  (an output a dynamic step of the target produces: the step's
+//!                                                                  number, the index of the action among the step's actions once
+//!                                                                  the step ran and none before, its path below the project's
+//!                                                                  root)
 //!              tree opt(str)                                       (the directory output it is, or is below: its path below the
 //!                                                                  project's root)
 //!     output:  path str  type u8 (0 file or directory, 1 file, 2 directory)  content_based bool
@@ -111,6 +116,10 @@ pub const Base = union(enum) {
     /// An output of an action: the configured target that declared it (its text, `cell//pkg:name (cfg)`), the index of the action that
     /// produces it among that target's actions, and its path below the project's root (out_path.zig, `output`), projection included.
     output: struct { owner: []const u8, action: u32, path: []const u8 },
+    /// An output a dynamic step of a target produces (engine/dynamic): the target, as `output` names it; the step's number; the index of
+    /// the action that produces it among the step's actions, or null where it is read before the step ran (the target's own actions,
+    /// and the steps after it, read it so); and its path below the project's root.
+    dynamic: struct { owner: []const u8, step: u32, action: ?u32, path: []const u8 },
 };
 
 /// A file or directory an action writes.
@@ -397,6 +406,14 @@ fn emit(w: *Out, r: Record) void {
                 w.uvarint(o.action);
                 w.str(o.path);
             },
+            .dynamic => |o| {
+                w.byte(3);
+                w.str(o.owner);
+                w.uvarint(o.step);
+                w.boolean(o.action != null);
+                if (o.action) |n| w.uvarint(n);
+                w.str(o.path);
+            },
         }
         w.optStr(in.tree);
     }
@@ -650,6 +667,7 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
         const base: Base = switch (try r.byte()) {
             1 => .{ .source = .{ .cell = try r.str(), .path = try r.str() } },
             2 => .{ .output = .{ .owner = try r.str(), .action = try r.int(u32), .path = try r.str() } },
+            3 => .{ .dynamic = .{ .owner = try r.str(), .step = try r.int(u32), .action = if (try r.boolean()) try r.int(u32) else null, .path = try r.str() } },
             else => return error.UnknownValue,
         };
         in.* = .{ .base = base, .tree = try r.optStr() };

@@ -15,6 +15,13 @@
 //! | a path declared again | ``Multiple artifacts and/or metadata files are declared at the same output location `<path>` declared at `<where the first was>`.`` |
 //! | a path above or below one declared | ``Multiple artifacts and/or metadata files are declared at conflicting output locations. Output path `<path>` conflicts with the following output paths: ["<other path> declared at <where>", ...].``, the others in the order of a walk by name |
 //! | an output not bound at the end | ``Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?`` then ``\n  Artifact: (<owner>)/<path>`` |
+//!
+//! **A dynamic step's outputs** (engine/dynamic; Buck2's `AnalysisRegistry::new_from_owner_and_deferred` and `declare_dynamic_output`):
+//! the analysis of the dynamic step number `n` of a target has outputs of its own (`initStep`), under an owner whose `dynamic` is `n`.
+//! It first declares again each output of the target that is bound to the step (`redeclare`): the same path, type and place of
+//! declaration, not bound, so that one of the step's actions binds it. Each output the step's callback declares is below the directory
+//! `__dynamic_<n>__` of the target's output directory, a part its `short_path` hides: two steps, and a step and the target, may declare
+//! one name. A path the target itself declares below `__dynamic_<n>__` is not refused here (docs/output-paths.md).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -32,6 +39,9 @@ const Error = eval.interp.Error;
 pub const Outputs = struct {
     owner: artifact.Owner,
     declared: std.ArrayList(*artifact.Output) = .empty,
+    /// The directory below the target's output directory that each declared path is in, hidden from its `short_path`: empty for the
+    /// target's analysis, `__dynamic_<n>__` for its dynamic step `n`.
+    under: []const u8 = "",
 
     /// The outputs of the analysis of the target `target` (its sub-target is dropped), made in `a`.
     pub fn init(a: Allocator, target: labels.ConfiguredLabel) Allocator.Error!Outputs {
@@ -40,19 +50,45 @@ pub const Outputs = struct {
         return .{ .owner = .{ .label = l, .text = try l.text(a) } };
     }
 
+    /// The outputs of the analysis of the dynamic step number `step` of the target `target` (see the file comment), made in `a`.
+    pub fn initStep(a: Allocator, target: labels.ConfiguredLabel, step: u32) Allocator.Error!Outputs {
+        var o = try init(a, target);
+        o.owner.dynamic = step;
+        o.under = try std.fmt.allocPrint(a, "__dynamic_{d}__", .{step});
+        return o;
+    }
+
+    /// Declares again, in a step's outputs, the output `was` of its target that is bound to the step, and gives its artifact: its path,
+    /// type, `has_content_based_path` and place of declaration are `was`'s, it is not bound, and its owner is the step's.
+    pub fn redeclare(o: *Outputs, ev: *Eval, was: *const artifact.Output) Error!Value {
+        try o.claim(ev, was.path);
+        const out = try ev.arena.create(artifact.Output);
+        out.* = .{
+            .owner = &o.owner,
+            .path = was.path,
+            .hidden = was.hidden,
+            .dir = was.dir,
+            .file = was.file,
+            .content_based = was.content_based,
+            .declared_at = was.declared_at,
+        };
+        try o.declared.append(ev.arena, out);
+        return artifact.declared(ev.arena, out);
+    }
+
     /// Declares the output `name`, below `prefix` when it is not null, a directory when `dir`, and gives its artifact (see the file
     /// comment for the refusals).
     pub fn declare(o: *Outputs, ev: *Eval, prefix: ?[]const u8, name: []const u8, dir: bool, content_based: bool) Error!Value {
         if (name.len == 0) return ev.fail("Can't declare an artifact with an empty filename component", &.{});
         try out_path.check(ev, name);
         if (prefix) |p| try out_path.check(ev, p);
-        const path = try out_path.join(ev.arena, prefix orelse "", name);
+        const path = try out_path.join(ev.arena, o.under, try out_path.join(ev.arena, prefix orelse "", name));
         try o.claim(ev, path);
         const out = try ev.arena.create(artifact.Output);
         out.* = .{
             .owner = &o.owner,
             .path = path,
-            .hidden = out_path.parts(prefix orelse ""),
+            .hidden = out_path.parts(o.under) + out_path.parts(prefix orelse ""),
             .dir = dir,
             .content_based = content_based,
             .declared_at = try out_path.callSite(ev),
@@ -80,7 +116,7 @@ pub const Outputs = struct {
     /// else marks it done.
     pub fn finish(o: *Outputs, ev: *Eval) Error!void {
         for (o.declared.items) |d| {
-            if (d.action != null) continue;
+            if (d.bound()) continue;
             return ev.fail("Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?\n  Artifact: ({})/{}", &.{ .{ .s = o.owner.text }, .{ .s = d.path } });
         }
         o.owner.done = true;

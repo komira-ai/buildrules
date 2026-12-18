@@ -682,7 +682,7 @@ fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collec
             m.requires = .path;
         },
     };
-    if (into.lenient) if (x.output()) |o| if (o.action == null and !o.content_based) return;
+    if (into.lenient) if (x.output()) |o| if (!o.bound() and !o.content_based) return;
     _ = try artifact.input(ev, x.toValue());
     // A path the command only needs from a hidden list is needed by nothing (Buck2's `SimpleCommandLineArtifactVisitor`).
     if (m.requires == .path and m.hidden) return;
