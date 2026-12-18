@@ -8,6 +8,8 @@
 //!   before its build file into its super package, and `package()` and the package values;
 //! - visibility.zig: `visibility` and `within_view`, a dependency edge refused when its target is not visible to the depender, and a
 //!   target's dependencies held to its `within_view`;
+//! - npm.zig: `npm_lock(path)`, the entries of a package's package-lock.json, read through the package's recording of the tree with
+//!   engine/npm_lock;
 //! - json.zig: target nodes as `buck2 targets --json --output-all-attributes` prints them;
 //! - targets.zig: `buildrules targets --json PATTERN...`, the packages of the patterns evaluated and printed over a tree;
 //! - here: `holds`, whether a package's validity set holds at another tree.
