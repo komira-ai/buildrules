@@ -23,4 +23,4 @@
 07 6f 75 74 2f 61 2e 6f 01        #   out/a.o, a file
 01                                # platform: 1
 08 4f 53 46 61 6d 69 6c 79 05 6c 69 6e 75 78  #   OSFamily = linux
-                                  # payload of a run: nothing
+00                                # payload of a run: no_outputs_cleanup false

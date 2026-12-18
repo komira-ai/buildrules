@@ -13,7 +13,7 @@
 //!     output_count uvarint  output*  platform map  payload
 //!     input:   path str  kind u8 (1 file, 2 directory, 3 symlink)  mode u16 (big endian)  digest (32 bytes)
 //!     output:  path str  type u8 (0 file or directory, 1 file, 2 directory)
-//!     payload: run:                   nothing
+//!     payload: run:                   no_outputs_cleanup bool
 //!              write:                 content str  is_executable bool
 //!              write_json:            content str
 //!              write_macros_to_file:  strs        (the bytes of each output, in their order)
@@ -28,8 +28,8 @@
 //!
 //! `argv` is a run's `exe` then its `arguments`; `env` is a run's environment, sorted by name. Both are empty for every other kind. The
 //! inputs are sorted by path, the tools sorted and each given once, the platform's properties sorted by name; the outputs are in the
-//! record's order (the order of a write's macro files, and of the outputs a cache record lists by them). So one action laid out one
-//! way has one key, whatever order its environment, inputs, tools and properties were handed in.
+//! record's order, the order the analysis declared them in (a write's macro files are matched to their bytes by it). So one action
+//! laid out one way has one key, whatever order its environment, inputs, tools and properties were handed in.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -242,7 +242,7 @@ fn emit(w: *Out, r: record.Record, res: Resolution, s: Sorted) void {
     }
     w.map(s.platform);
     switch (r.payload) {
-        .run => {},
+        .run => |x| w.boolean(x.no_outputs_cleanup),
         .write => |x| {
             w.str(x.content);
             w.boolean(x.is_executable);

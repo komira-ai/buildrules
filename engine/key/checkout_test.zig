@@ -1,6 +1,6 @@
 //! The action key of one action analysed in two checkouts of one repository, at two different directories: the analysis reads each
-//! checkout through a `DirTree`, and the job lays the run's inputs out by their paths below the checkout, each with the digest and the
-//! mode of its file there.
+//! checkout through a `DirTree`, with the checkout's own directory as the project's root, and the job lays the run's inputs out by
+//! their paths below the checkout, each with the digest and the mode of its file there.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -94,8 +94,8 @@ fn artifactPath(_: *anyopaque, a: Allocator, x: *const analysis.Artifact) Alloca
     };
 }
 
-/// The record of the one action of `//pkg:t`, analysed from the checkout `dir`.
-fn analysed(a: Allocator, dir: std.fs.Dir) !record.Record {
+/// The record of the one action of `//pkg:t`, analysed from the checkout `dir`, the directory `root` its project's root.
+fn analysed(a: Allocator, dir: std.fs.Dir, root: []const u8) !record.Record {
     var dt = tree.DirTree.init(dir);
     const rules = try a.create(rules_toml.Rules);
     var refusal: rules_toml.Refusal = .{};
@@ -111,7 +111,7 @@ fn analysed(a: Allocator, dir: std.fs.Dir) !record.Record {
     const n = (try targets.requested(try graph.node(try res.label(a, "//pkg:t", .absolute, .{ .cell = "root" }, &lf)), cfg, .named)).?;
     const o = try a.create(analysis.Outputs);
     o.* = try analysis.Outputs.init(a, n.label);
-    const x = try actions.Actions.make(a, o, .{ .resolver = resolver, .project_root = "/sandbox" });
+    const x = try actions.Actions.make(a, o, .{ .resolver = resolver, .project_root = root });
     var failure: analysis.Failure = .{};
     _ = try analysis.run(a, .{ .node = n, .deps = .{ .ctx = &no_ctx, .get = noDeps }, .actions = x.value(), .outputs = o, .finish = x.finishHook() }, &failure);
     try t.expectEqual(1, x.records.len);
@@ -124,6 +124,13 @@ fn noDeps(_: *anyopaque, _: labels.ConfiguredLabel) Allocator.Error!?*const anal
 
 /// The key of `r` with each input laid out at its path below the project's root, its digest and mode those of its file in `dir`.
 fn keyIn(a: Allocator, dir: std.fs.Dir, r: record.Record) !action_key.Key {
+    var d: action_key.Digest = undefined;
+    std.crypto.hash.sha2.Sha256.hash(try bytesIn(a, dir, r), &d, .{});
+    return .{ .digest = d };
+}
+
+/// The bytes the key of `r` hashes, its inputs laid out as `keyIn` says.
+fn bytesIn(a: Allocator, dir: std.fs.Dir, r: record.Record) ![]const u8 {
     const inputs = try a.alloc(?action_key.Input, r.inputs.len);
     for (r.inputs, inputs) |in, *out| {
         const path = in.base.source.path;
@@ -134,7 +141,7 @@ fn keyIn(a: Allocator, dir: std.fs.Dir, r: record.Record) !action_key.Key {
         out.* = .{ .path = path, .kind = .file, .mode = @truncate(st.mode), .digest = d };
     }
     var refusal: action_key.Refusal = .{};
-    return action_key.of(a, r, .{ .inputs = inputs, .platform = &.{.{ .key = "OSFamily", .value = "linux" }} }, &refusal);
+    return action_key.encode(a, r, .{ .inputs = inputs, .platform = &.{.{ .key = "OSFamily", .value = "linux" }} }, &refusal);
 }
 
 /// Makes the checkout `path` below `root`: the repository's files, `pkg/cc.sh` executable.
@@ -161,15 +168,24 @@ test "action key: the same action analysed in two checkouts at two directories h
     var two = try checkout(tmp.dir, "two/elsewhere/repo");
     defer two.close();
 
-    const r1 = try analysed(a, one);
-    const r2 = try analysed(a, two);
+    const root1 = try one.realpathAlloc(a, ".");
+    const root2 = try two.realpathAlloc(a, ".");
+    try t.expect(!std.mem.eql(u8, root1, root2));
+
+    const r1 = try analysed(a, one, root1);
+    const r2 = try analysed(a, two, root2);
     try t.expectEqual(2, r1.inputs.len);
     const k1 = try keyIn(a, one, r1);
     const k2 = try keyIn(a, two, r2);
     try t.expectEqualSlices(u8, &k1.digest, &k2.digest);
+    // Neither checkout's directory is in the command, nor in the bytes the key hashes.
+    for ([_]record.Record{ r1, r2 }, [_][]const u8{ root1, root2 }, [_]std.fs.Dir{ one, two }) |r, root, dir| {
+        for (r.payload.run.arguments) |arg| try t.expect(std.mem.indexOf(u8, arg, root) == null);
+        try t.expect(std.mem.indexOf(u8, try bytesIn(a, dir, r), root) == null);
+    }
 
     // One byte of the source changed in the second checkout: another key.
     try two.writeFile(.{ .sub_path = "pkg/a.c", .data = "int main(void) { return 1; }\n" });
-    const k3 = try keyIn(a, two, try analysed(a, two));
+    const k3 = try keyIn(a, two, try analysed(a, two, root2));
     try t.expect(!std.mem.eql(u8, &k1.digest, &k3.digest));
 }

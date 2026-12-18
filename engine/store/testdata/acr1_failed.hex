@@ -1,5 +1,5 @@
-# The action cache record, version 1 (engine/key/docs/action-cache.md): a run that a signal 9 ended, with no output and 300 bytes
-# on stderr.
+# The action cache record, version 1 (engine/key/docs/action-cache.md): a run with the exit code -9, no output and 300 bytes on
+# stderr.
 # Each line: bytes in hex, then what they are after a '#'. ac_record_golden_test.zig reads them and checks them both ways.
 41 43 52 01                       # magic ACR, version 1
 cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc  # the key it answers

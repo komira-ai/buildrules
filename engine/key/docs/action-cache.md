@@ -27,13 +27,14 @@ What is in the key:
 | tools | each tool's digest | sorted, a digest given twice counted once |
 | outputs | each output's path below the project's root, and its type (a file, a directory, or either) | the record's |
 | platform | each property of the execution platform, its name and value | sorted by name, each name once |
-| payload | what an action that is not a run writes: a write's bytes and whether the file is executable, a copy's mode and executable bit, a symlinked directory's entries (each its path and its input's sandbox path), a download's pins and size, a blob's pin and size | the record's |
+| payload | of a run, `no_outputs_cleanup`; of every other kind, what it writes: a write's bytes and whether the file is executable, a copy's mode and executable bit, a symlinked directory's entries (each its path and its input's sandbox path), a download's pins and size, a blob's pin and size | the record's |
 
 An input's digest is the SHA-256 of a file's bytes, the digest of a directory's folder record (`trees/<digest>`,
 engine/store/tstr.zig), or the SHA-256 of a symlink's target. One changed byte of an input is another digest, so another key.
 
-Two orders are irrelevant: the order the environment, the inputs, the tools and the platform's properties were handed in. The
-order of the outputs is the record's, since a write's macro files and the outputs of a record are matched by it.
+Four orders are irrelevant: the order the environment, the inputs, the tools and the platform's properties were handed in. The
+order of the outputs is part of the key, for every kind: it is the order the analysis declared them in, which one analysis of one
+target always gives, and a write's macro files are matched to their bytes by it.
 
 ### What is not in the key, and why
 
@@ -49,8 +50,9 @@ order of the outputs is the record's, since a write's macro files and the output
 - **A run's arguments that steer where, when or how loudly it runs** (engine/actions/docs/run-arguments.md): `local_only`,
   `prefer_local`, `prefer_remote`, `low_pass_filter`, `always_print_stderr`, `weight`, `weight_percentage`, `allow_cache_upload`
   and the other cache rules, `timeout_seconds`, `error_handler` and `outputs_for_error_handler` (what happens when the command
-  fails), `no_outputs_cleanup`, `unique_input_inodes`, `metadata_env_var` and `metadata_path` (recorded only), and the arguments
-  only Buck2's remote executor reads. None changes what a command that succeeds writes.
+  fails), `unique_input_inodes`, `metadata_env_var` and `metadata_path` (recorded only), and the arguments only Buck2's remote
+  executor reads. None changes what a command that succeeds writes. `no_outputs_cleanup` is in the key (the payload of a run): with
+  it, a command can read what its outputs held before it ran, so it can write other bytes.
 
 ### Dep files
 
@@ -81,7 +83,7 @@ by kind:
 
 | kind | payload |
 |---|---|
-| `run` | nothing |
+| `run` | `no_outputs_cleanup` (bool) |
 | `write` | the bytes (string), executable (bool) |
 | `write_json` | the bytes (string) |
 | `write_macros_to_file` | count, the bytes of each output (strings) |
@@ -120,8 +122,8 @@ blob: size (varint), sha256 (32 bytes)
 ```
 
 A blob's bytes are the object `cas/l/<sha256>`. A blob of size 0 has no object, and its digest is the SHA-256 of nothing. A
-directory's files and directories are its folder records' (`trees/<digest>`, engine/store/tstr.zig). The exit code is the
-command's exit status, or the negated number of the signal that ended it.
+directory's files and directories are its folder records' (`trees/<digest>`, engine/store/tstr.zig). The exit code is a signed
+32-bit number, as the job that ran the command records it.
 
 The bytes are canonical: one record has one encoding. The outputs are sorted by path, bytewise, each path once; a path is below
 the project's root (not empty, not absolute, no name of it empty, `.` or `..`); a mode has no bit above 07777; every varint is in
@@ -145,7 +147,7 @@ record is named. Each missing object is named with what it was for (`file`, `tre
 
 `testdata/akey1_run.hex` and `testdata/akey1_download.hex` (in this directory's module) hold the key bytes of a run and of a download,
 and `action_key_golden_test.zig` holds their SHA-256. `engine/store/testdata/acr1_file.hex`, `acr1_directory.hex`, `acr1_failed.hex`
-and `acr1_mixed.hex` hold four records: a file output, a directory output, a run a signal ended with no output, and a symlink, a
+and `acr1_mixed.hex` hold four records: a file output, a directory output, a run with a negative exit code and no output, and a symlink, a
 directory and an empty executable file. Each line is a few bytes in hex and, after a `#`, what they are. They are written by hand,
 never made by a script, and checked both ways where there is a reader: a change that changes the bytes of version 1 turns them red.
 

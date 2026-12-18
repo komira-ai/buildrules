@@ -154,6 +154,17 @@ test "action key: the category, the identifier and what names the inputs' owners
     try expectSame(before, try keyOf(out, resolved));
 }
 
+test "action key: the order of the outputs is in the key, and so is a run's no_outputs_cleanup (defect: two output lists, or a stale-output run, under one key)" {
+    var two = compile(&env_sorted);
+    two.outputs = &.{ .{ .path = "out/a.o", .type = .file, .content_based = false }, .{ .path = "out/a.d", .type = .file, .content_based = false } };
+    var swapped = two;
+    swapped.outputs = &.{ .{ .path = "out/a.d", .type = .file, .content_based = false }, .{ .path = "out/a.o", .type = .file, .content_based = false } };
+    try expectOther(try keyOf(two, resolved), try keyOf(swapped, resolved));
+    var kept = compile(&env_sorted);
+    kept.payload.run.no_outputs_cleanup = true;
+    try expectOther(try keyOf(compile(&env_sorted), resolved), try keyOf(kept, resolved));
+}
+
 test "action key: an input a dep file left out is not counted (defect: a narrowed input's digest in the key)" {
     const narrowed = try keyOf(compile(&env_sorted), .{ .inputs = &.{ in_a, null }, .tools = resolved.tools, .platform = resolved.platform });
     try expectOther(try keyOf(compile(&env_sorted), resolved), narrowed);

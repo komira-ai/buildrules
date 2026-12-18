@@ -62,7 +62,7 @@ test "ac record: bytes that are not the canonical form of a record are refused, 
     defer arena.deinit();
     const a = arena.allocator();
     const Case = struct { bytes: []const u8, want: ac.DecodeError };
-    const ok = raw("\x00", "\x00");
+    const ok = comptime raw("\x00", "\x00");
     _ = try ac.decode(a, ok);
     const cases = [_]Case{
         .{ .bytes = "XCR\x01" ++ ok[4..], .want = error.BadMagic },

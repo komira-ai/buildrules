@@ -55,7 +55,7 @@ const download: record.Record = .{
 };
 
 const goldens = [_]Golden{
-    .{ .name = "run", .text = @embedFile("testdata/akey1_run.hex"), .r = run, .res = run_res, .key = "0ff902d4f4e278af669cbb7349e5afb21020f215553fd8d79c2e5bc9744e42e2" },
+    .{ .name = "run", .text = @embedFile("testdata/akey1_run.hex"), .r = run, .res = run_res, .key = "f2026c8f6dabdb332d09637d8805198436a528793c4ee6948ebac809217ce558" },
     .{ .name = "download", .text = @embedFile("testdata/akey1_download.hex"), .r = download, .res = .{ .inputs = &.{} }, .key = "d483b596945abe26a6375a711eb98dec1e4578261dafefcd39ba6acbed7abcac" },
 };
 
