@@ -121,7 +121,7 @@ test "provider values: every builtin provider is written and read back, each wit
         \\provider :InstallInfo installer=label/providers root//pkg:t ({L}) files={"f": artifact <src root// i>}
         \\provider :ExternalRunnerTestInfo test_type="custom" command=["c"] env=None labels=None contacts=None use_project_relative_paths=None run_from_project_root=None default_executor=command_executor_config{local_enabled=True, remote_enabled=False} exec_group=None executor_overrides=None local_resources={"r": None} required_local_resources=[required_test_local_resource{name="r", listing=True, execution=True}] worker=None supports_test_execution_caching=None
         \\provider :ConstraintSettingInfo label=label/target root//pkg:t ({L}) default=None
-        \\provider :ConstraintValueInfo setting=:ConstraintSettingInfo(label=label/target root//pkg:t ({L}), default=None) label=label/target root//pkg:t ({L})
+        \\provider :ConstraintValueInfo setting=:ConstraintSettingInfo(label=label/target root//pkg:t ({L}), default=None) label=label/unconfigured root//pkg:t ({L})
         \\provider :ConfigurationInfo constraints={} values={"a.b": "1"} root_values={}
         \\provider :PlatformInfo label="p" configuration=:ConfigurationInfo(constraints={}, values={}, root_values={})
         \\provider :ExecutionPlatformInfo label=label/target root//pkg:t ({L}) configuration=:ConfigurationInfo(constraints={}, values={}, root_values={}) executor_config=command_executor_config{local_enabled=True, remote_enabled=False}
@@ -140,7 +140,10 @@ const data_bzl =
     \\    return v
     \\
     \\def _count(children, v):
-    \\    return 1 + sum(children)
+    \\    n = 1
+    \\    for c in children:
+    \\        n += c
+    \\    return n
     \\
     \\S = transitive_set(args_projections = {"p": _project}, json_projections = {"j": _project}, reductions = {"n": _count})
     \\
@@ -432,9 +435,10 @@ test "provider values: a value in a set is refused with the path to the set, thr
         \\    return len
         \\
         \\S = transitive_set(reductions = {"r": _reduce})
+        \\T = transitive_set()
         \\
     ;
-    const in_value = kit.one(top, "    x = ctx.actions.tset(S, value = [lambda: 1])\n    out = struct(s = ctx.actions.tset(S, children = [ctx.actions.tset(S), x]))");
+    const in_value = kit.one(top, "    x = ctx.actions.tset(T, value = [lambda: 1])\n    out = struct(s = ctx.actions.tset(T, children = [ctx.actions.tset(T), x]))");
     try t.expectEqualStrings(message("providers[OutInfo].out.s.children[1].value[0]", "a lambda of `root//pkg/defs.bzl`"), try refused(a, &in_value, "//pkg:t"));
     const in_reduction = kit.one(top, "    out = ctx.actions.tset(S, value = 1)");
     try t.expectEqualStrings(message("providers[OutInfo].out.reductions[\"r\"]", "the builtin function `len`"), try refused(a, &in_reduction, "//pkg:t"));
