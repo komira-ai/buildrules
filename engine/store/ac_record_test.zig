@@ -22,15 +22,15 @@ fn blobOf(bytes: []const u8) Blob {
 }
 
 /// Records of every shape: no outputs and many, each kind of output, the exit codes at the ends of 32 bits, blobs of size 0 and
-/// not, durations of one byte and of ten.
+/// not, durations of one byte and of ten. Made at compile time, so their blobs of size above 0 have digests written out, not hashed.
 const records = [_]Record{
     .{ .key = kit.fill(1), .outputs = &.{}, .exit_code = 0, .stdout = Blob.empty, .stderr = Blob.empty, .duration_us = 0 },
     .{ .key = kit.fill(2), .outputs = &.{
-        .{ .path = "out/a", .what = .{ .file = .{ .mode = 0o7777, .blob = blobOf("abc") } } },
+        .{ .path = "out/a", .what = .{ .file = .{ .mode = 0o7777, .blob = .{ .size = 3, .sha256 = kit.fill(0xab) } } } },
         .{ .path = "out/a.d", .what = .{ .directory = kit.fill(3) } },
         .{ .path = "out/b/c", .what = .{ .symlink = "../a" } },
         .{ .path = "out/e", .what = .{ .symlink = "" } },
-    }, .exit_code = std.math.minInt(i32), .stdout = blobOf("o"), .stderr = blobOf("e"), .duration_us = std.math.maxInt(u64) },
+    }, .exit_code = std.math.minInt(i32), .stdout = .{ .size = 1, .sha256 = kit.fill(0x0f) }, .stderr = .{ .size = 1, .sha256 = kit.fill(0x0e) }, .duration_us = std.math.maxInt(u64) },
     .{ .key = kit.fill(4), .outputs = &.{.{ .path = "x", .what = .{ .file = .{ .mode = 0, .blob = Blob.empty } } }}, .exit_code = std.math.maxInt(i32), .stdout = Blob.empty, .stderr = Blob.empty, .duration_us = 1 << 40 },
 };
 
