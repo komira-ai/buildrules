@@ -499,18 +499,74 @@ test "provider format: a node a node's projected value refers to is placed befor
     try t.expectEqualSlices(?u32, &.{ 0, 1 }, try format.place(a, &nodes, &providers));
 }
 
+/// The node `0`, as each kind of value that holds other values holds it.
+const zero: format.Value = .{ .tset = 0 };
+const in_field: []const format.Field = &.{.{ .name = "f", .value = zero }};
+const holding_zero = [_]format.Value{
+    .{ .list = &.{zero} },
+    .{ .dict = &.{.{ .key = zero, .value = .none }} },
+    .{ .dict = &.{.{ .key = .none, .value = zero }} },
+    .{ .structure = in_field },
+    .{ .record = .{ .type_name = "R", .fields = in_field } },
+    .{ .object = .{ .kind = .validation_spec, .fields = in_field } },
+    .{ .provider = .{ .module = "m", .name = "I", .fields = in_field } },
+    .{ .collection = &.{.{ .module = "m", .name = "I", .fields = in_field }} },
+    .{ .cmd_args = &.{ .items = &.{zero} } },
+    .{ .cmd_args = &.{ .hidden = &.{zero} } },
+    .{ .cmd_args = &.{ .options = .{ .relative_to = &zero } } },
+};
+
+/// Two nodes, the second referring to the first by `value`, `projections` or `reductions` as given, the providers to the second.
+fn twoNodes(a: Allocator, value: ?format.Value, projections: []const format.Value, reductions: []const format.Value) !format.Document {
+    const nodes = try a.dupe(format.Node, &.{
+        .{ .definition = .{ .module = "m", .name = "S" }, .owner = "o", .ordinal = 0 },
+        .{ .definition = .{ .module = "m", .name = "S" }, .owner = "o", .ordinal = 1, .value = value, .projections = projections, .reductions = reductions },
+    });
+    const fields = try a.dupe(format.Field, &.{.{ .name = "f", .value = .{ .tset = 1 } }});
+    return .{ .nodes = nodes, .providers = try a.dupe(format.Instance, &.{.{ .module = "", .name = "P", .fields = fields }}) };
+}
+
+test "provider format: every allocation of placing the nodes refused in turn gives out of memory, then the order: a node referred to from inside each kind of value, a projected and a reduced value, and down a chain deeper than the walk's first stack" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Run = struct {
+        doc: format.Document,
+        pub fn run(r: @This(), b: Allocator) !void {
+            const order = try format.place(b, r.doc.nodes, r.doc.providers);
+            for (order, 0..) |o, k| try t.expectEqual(@as(?u32, @intCast(k)), o);
+        }
+    };
+    for (holding_zero) |v| try kit.everyAllocationFails(Run{ .doc = try twoNodes(a, v, &.{}, &.{}) });
+    try kit.everyAllocationFails(Run{ .doc = try twoNodes(a, null, &.{zero}, &.{}) });
+    try kit.everyAllocationFails(Run{ .doc = try twoNodes(a, null, &.{}, &.{zero}) });
+    try kit.everyAllocationFails(Run{ .doc = try chain(a, 64) });
+}
+
+test "provider format: a float of any NaN's bits is written as the one NaN, and a writer too short for an explanation fails with it" {
+    var nan = -std.math.nan(f64);
+    _ = &nan;
+    try t.expectEqual(format.floatBits(std.math.nan(f64)), format.floatBits(nan));
+    var one_point_five: f64 = 1.5;
+    _ = &one_point_five;
+    try t.expectEqual(@as(u64, @bitCast(one_point_five)), format.floatBits(one_point_five));
+    var buffer: [4]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    try t.expectError(error.WriteFailed, format.explain(&w, error.Truncated, .{}));
+}
+
 const chain_length = 10_000;
 
-/// A chain of `chain_length` nodes, each the child of the next, the providers referring to the last.
-fn chain(a: Allocator) !format.Document {
-    const nodes = try a.alloc(format.Node, chain_length);
+/// A chain of `length` nodes, each the child of the next, the providers referring to the last.
+fn chain(a: Allocator, length: u32) !format.Document {
+    const nodes = try a.alloc(format.Node, length);
     for (nodes, 0..) |*n, k| {
         const children = try a.alloc(u32, @min(k, 1));
         if (k != 0) children[0] = @intCast(k - 1);
         n.* = .{ .definition = .{ .module = "m", .name = "S" }, .owner = "o", .ordinal = @intCast(k), .children = children, .value = .{ .int = @intCast(k) } };
     }
     const fields = try a.alloc(format.Field, 1);
-    fields[0] = .{ .name = "f", .value = .{ .tset = chain_length - 1 } };
+    fields[0] = .{ .name = "f", .value = .{ .tset = length - 1 } };
     const providers = try a.alloc(format.Instance, 1);
     providers[0] = .{ .module = "", .name = "P", .fields = fields };
     return .{ .nodes = nodes, .providers = providers };
@@ -537,7 +593,7 @@ test "provider format: a chain of 10,000 nodes is written, placed and read on a 
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
             const a = arena.allocator();
-            const d = try chain(a);
+            const d = try chain(a, chain_length);
             const bytes = try format.encode(a, d);
             var diag: format.Diagnostic = .{};
             const back = try format.decode(a, bytes, &diag);

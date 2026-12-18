@@ -542,3 +542,87 @@ test "provider values: every allocation of a refused write refused in turn gives
     };
     try kit.everyAllocationFails(Run{ .in = (try f.analyse("//pkg:t")).in() });
 }
+
+const allocating_bzl =
+    \\OutInfo = provider(fields = ["out"])
+    \\
+    \\def _project(v):
+    \\    return [v]
+    \\
+    \\def _reduce(children, v):
+    \\    return [v]
+    \\
+    \\S = transitive_set(args_projections = {"p": _project}, json_projections = {"j": _project}, reductions = {"n": _reduce})
+    \\
+    \\def _impl(ctx):
+    \\    s = ctx.actions.tset(S, value = test_artifact("v"), children = [ctx.actions.tset(S, value = test_artifact("w"))])
+    \\    out = [
+    \\        s.project_as_args("p"),
+    \\        cmd_args(s.project_as_args("p")).inputs,
+    \\        cmd_args("a", relative_to = test_artifact("z")),
+    \\        DefaultInfo(sub_targets = {"s": [DefaultInfo()]}),
+    \\    ]
+    \\    return [DefaultInfo(), OutInfo(out = out)]
+    \\
+    \\r = rule(impl = _impl, attrs = {})
+    \\
+;
+
+/// Writes what `in` gives, with every allocation refused in turn (`kit.everyAllocationFails`).
+const WriteRun = struct {
+    in: values.In,
+    pub fn run(r: @This(), a: Allocator) !void {
+        var refusal: values.Refusal = .{};
+        _ = try values.write(a, r.in, &refusal);
+    }
+};
+
+test "provider values: every allocation of a write refused in turn gives out of memory, then the bytes, for a projection met before its set, projected and reduced lists, the inputs of a projection, a relative_to, a sub-target and an artifact whose associated artifact has its own" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.pkg(allocating_bzl, "r(name = \"t\")\n"));
+    defer f.deinit();
+    try kit.everyAllocationFails(WriteRun{ .in = (try f.analyse("//pkg:t")).in() });
+
+    // Buck2's methods do not nest associated artifacts (engine/analysis's artifact.zig): two levels are made in place of `out`.
+    var g: kit.Fixture = undefined;
+    try g.init(a, &kit.one("", "    out = test_artifact(\"x\")"));
+    defer g.deinit();
+    const d = try g.analyse("//pkg:t");
+    const out = d.collection.providers[1];
+    const leaf = analysis.Artifact.fromValue(out.values[0]).?;
+    const middle = try analysis.artifact.withAssociated(a, leaf, try a.dupe(*const analysis.Artifact, &.{leaf}));
+    const top = try analysis.artifact.withAssociated(a, leaf, try a.dupe(*const analysis.Artifact, &.{middle}));
+    var held = out.*;
+    held.values = try a.dupe(eval.value.Value, &.{top.toValue()});
+    var c = d.collection.*;
+    c.providers = try a.dupe(*analysis.Instance, &.{ d.collection.providers[0], &held });
+    analysis.storable.mark(&c, &.{});
+    try t.expect(c.storable);
+    var in = d.in();
+    in.providers = &c;
+    try kit.everyAllocationFails(WriteRun{ .in = in });
+}
+
+test "provider values: every allocation of a write refused in turn gives out of memory, then the refusal, for a value in a set ten sets below the one a field holds" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    const files = kit.one("S = transitive_set()\n", "    out = ctx.actions.tset(S, value = lambda: 1)\n    for i in range(10):\n        out = ctx.actions.tset(S, children = [out])");
+    try f.init(arena.allocator(), &files);
+    defer f.deinit();
+    const Run = struct {
+        in: values.In,
+        pub fn run(r: @This(), a: Allocator) !void {
+            var refusal: values.Refusal = .{};
+            _ = values.write(a, r.in, &refusal) catch |e| switch (e) {
+                error.Unstorable => return t.expectEqualStrings(message("providers[OutInfo].out" ++ ".children[0]" ** 10 ++ ".value", "a lambda of `root//pkg/defs.bzl`"), refusal.message),
+                else => return e,
+            };
+            return error.TestUnexpectedResult;
+        }
+    };
+    try kit.everyAllocationFails(Run{ .in = (try f.analyse("//pkg:t")).in() });
+}
