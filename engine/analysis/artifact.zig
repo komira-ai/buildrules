@@ -44,6 +44,13 @@
 //! | one output bound to two actions | ``Attempted to bind an artifact which was already bound`` then ``\n  Artifact: `(<owner>)/<path>`, action: (target: `<owner>`, id: `<n>`)`` |
 //! | a path with no last part (`basename`, `extension`) | ``Artifact has no file name: `<short path>` `` |
 //!
+//! **Dynamic steps.** An output may be bound to a dynamic step of its analysis in place of an action (`bindDynamic`; engine/dynamic:
+//! `ctx.actions.dynamic_output` and `dynamic_output_new`, Buck2's binding of an output to a `DynamicLambdaResultsKey`): it is then bound,
+//! as an output bound to an action is, and the step's own analysis binds it to one of its actions once the step runs. That analysis
+//! declares its outputs under an `Owner` whose `dynamic` is the step's number (outputs.zig, `Outputs.initStep`). Binding an output bound
+//! to a step to an action, to another step, or one bound to an action to a step, is refused as Buck2 refuses a second binding, the
+//! step written `dynamic <n>` where an action's number is.
+//!
 //! An artifact may carry associated artifacts (Buck2's `AssociatedArtifacts`): the artifacts the action that produces it was given,
 //! which the module of actions attaches (`withAssociated`) to what `ctx.actions.write(..., with_inputs = True)`, `copy_file` and
 //! `copied_dir` return. A command line that reads the artifact reads them too (cmd_args.zig, `walk`), and a projection keeps them. They
@@ -76,6 +83,9 @@ pub const Owner = struct {
     /// Its implementation returned and every output it declared is bound: its artifacts are those of a finished analysis (Buck2's
     /// frozen `StarlarkArtifact`).
     done: bool = false,
+    /// Null for the analysis of the target; the number of the dynamic step whose analysis this is (engine/dynamic), whose actions are
+    /// numbered from 0 among the step's.
+    dynamic: ?u32 = null,
 };
 
 /// A file or directory of a package.
@@ -103,8 +113,15 @@ pub const Output = struct {
     declared_at: []const u8,
     /// The action that produces it, once bound: its index among the actions of the owner's analysis.
     action: ?u32 = null,
+    /// The dynamic step of the owner's target that produces it, once bound to one (`bindDynamic`): the step's number.
+    dynamic: ?u32 = null,
     /// A directory output's tree, once the action that produces it ran; the executor sets it.
     tree: ?Digest = null,
+
+    /// Whether an action or a dynamic step produces it.
+    pub fn bound(o: *const Output) bool {
+        return o.action != null or o.dynamic != null;
+    }
 };
 
 /// What an artifact is a path below.
@@ -255,7 +272,7 @@ fn writeArtifact(ptr: *const anyopaque, w: *Writer, _: usize) Writer.Error!void 
     // A finished analysis bound every output it declared (outputs.zig, `finish`).
     if (o.owner.done) return w.print("<build artifact {s} bound to {s}>", .{ x.full, o.owner.text });
     try w.print("<build artifact {s} declared at {s}", .{ x.short, o.declared_at });
-    if (o.action != null) try w.print(" bound to {s}", .{o.owner.text});
+    if (o.bound()) try w.print(" bound to {s}", .{o.owner.text});
     return w.writeAll(">");
 }
 
@@ -332,7 +349,7 @@ fn common(ev: *Eval, x: *const Artifact, name: []const u8) Error!?Value {
     if (std.mem.eql(u8, name, "short_path")) return .{ .string = x.short };
     if (!std.mem.eql(u8, name, "owner")) return null;
     const o = x.output() orelse return .none;
-    if (o.action == null) return .none;
+    if (!o.bound()) return .none;
     return try label.make(ev.arena, .providers, o.owner.label);
 }
 
@@ -355,9 +372,14 @@ fn asOutput(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try args.count(ev, "as_output", 0, 0);
     const x = Artifact.fromValue(self.?).?;
     try outputCheck(ev, x);
-    const out = try ev.arena.create(OutputArtifact);
-    out.* = .{ .artifact = x, .key = try std.mem.concat(ev.arena, u8, &.{ "O", x.key[1..] }) };
-    return out.toValue();
+    return (try outputArtifact(ev.arena, x)).toValue();
+}
+
+/// The `OutputArtifact` of the declared output `x` (`as_output()`, which checks `x` first), made in `a`.
+pub fn outputArtifact(a: Allocator, x: *const Artifact) Allocator.Error!*const OutputArtifact {
+    const out = try a.create(OutputArtifact);
+    out.* = .{ .artifact = x, .key = try std.mem.concat(a, u8, &.{ "O", x.key[1..] }) };
+    return out;
 }
 
 /// Refuses `x` as the output of an action: a source artifact, or an output of an analysis that is done (a dependency's: the analysis
@@ -405,7 +427,7 @@ pub fn input(ev: *Eval, v: Value) Error!?*const Artifact {
     }
     const x = Artifact.fromValue(v) orelse return null;
     const o = x.output() orelse return x;
-    if (o.action == null) {
+    if (!o.bound()) {
         return ev.fail("Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?\n  Artifact: ({})/{}", &.{ .{ .s = o.owner.text }, .{ .s = o.path } });
     }
     return x;
@@ -413,17 +435,33 @@ pub fn input(ev: *Eval, v: Value) Error!?*const Artifact {
 
 /// Binds the output `v` (an `OutputArtifact`, or the `Artifact` of a declared output) of the analysis that runs to its action number
 /// `action`, and gives its artifact; null when `v` is neither. A source artifact, an output of a finished analysis and an output
-/// already bound to another action are refused with Buck2's words; binding one again to the same action is no change (Buck2: the
-/// projections of one output in one command line).
+/// already bound to another action or to a dynamic step are refused with Buck2's words; binding one again to the same action is no
+/// change (Buck2: the projections of one output in one command line).
 pub fn bindOutput(ev: *Eval, v: Value, action: u32) Error!?*const Artifact {
     const x = if (OutputArtifact.fromValue(v)) |o| o.artifact else Artifact.fromValue(v) orelse return null;
     try outputCheck(ev, x);
     const o = x.output().?;
-    if (o.action) |was| {
-        if (was != action) return ev.fail("Attempted to bind an artifact which was already bound\n  Artifact: `({})/{}`, action: (target: `{}`, id: `{}`)", &.{ .{ .s = o.owner.text }, .{ .s = o.path }, .{ .s = o.owner.text }, .{ .u = was } });
-    }
+    if (o.dynamic != null or (o.action != null and o.action.? != action)) return alreadyBound(ev, o);
     o.action = action;
     return x;
+}
+
+/// Binds the output `x` of the analysis that runs to its target's dynamic step number `step` (engine/dynamic), and gives it. Refused as
+/// `bindOutput` refuses: a source artifact, an output of a finished analysis, an output bound to an action or to another step; binding
+/// it again to the same step is no change.
+pub fn bindDynamic(ev: *Eval, x: *const Artifact, step: u32) Error!*const Artifact {
+    try outputCheck(ev, x);
+    const o = x.output().?;
+    if (o.action != null or (o.dynamic != null and o.dynamic.? != step)) return alreadyBound(ev, o);
+    o.dynamic = step;
+    return x;
+}
+
+/// Buck2's refusal of a second binding of the output `o`, which names what it is bound to: an action by its number, a dynamic step as
+/// `dynamic <n>`.
+fn alreadyBound(ev: *Eval, o: *const Output) Error {
+    const id = if (o.action) |n| try std.fmt.allocPrint(ev.arena, "{d}", .{n}) else try std.fmt.allocPrint(ev.arena, "dynamic {d}", .{o.dynamic.?});
+    return ev.fail("Attempted to bind an artifact which was already bound\n  Artifact: `({})/{}`, action: (target: `{}`, id: `{}`)", &.{ .{ .s = o.owner.text }, .{ .s = o.path }, .{ .s = o.owner.text }, .{ .s = id } });
 }
 
 /// Where the artifact `x` is: a source artifact's path below its cell (`cell//path`), or the path of an output below the project's

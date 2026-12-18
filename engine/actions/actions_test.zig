@@ -9,8 +9,11 @@ test "actions: the module answers to the name engine/modules.bzl lists it by" {
 
 test {
     _ = @import("copy_test.zig");
+    _ = @import("docs_test.zig");
     _ = @import("download_test.zig");
+    _ = @import("dynamic_inputs_test.zig");
     _ = @import("json_test.zig");
     _ = @import("record_test.zig");
+    _ = @import("run_test.zig");
     _ = @import("write_test.zig");
 }

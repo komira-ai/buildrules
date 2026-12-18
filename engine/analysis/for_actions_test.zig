@@ -76,6 +76,15 @@ test "for actions: the walk of JSON content visits every shape it writes, and re
     try at.expectFails("    test_walk_json(test_json_args(test_artifact(\"a.c\"), [1.5]))\n", "//pkg:plain", "Expected `" ++ json ++ "`, but got `float (repr: 1.5)`", &.{});
 }
 
+test "for actions: the walk of JSON content goes through a transitive set's json projection to each projected value's artifacts (defect: a json projection read as a provider instance)" {
+    try at.expectOut(
+        \\    got = test_walk_json({"p": test_json_projection([test_artifact("j.c"), {"k": [test_artifact("k.c")]}, None])})
+        \\
+    , "got", "//pkg:plain", "[<source artifact j.c>, <source artifact k.c>]", &.{});
+    const json = analysis.typing.json_text;
+    try at.expectFails("    test_walk_json([test_json_projection([1.5])])\n", "//pkg:plain", "Expected `" ++ json ++ "`, but got `float (repr: 1.5)`", &.{});
+}
+
 test "for actions: a lenient walk passes over an output not bound yet whose path is fixed, and still refuses one whose path is its content's" {
     try at.expectOut(
         \\    u = ctx.actions.declare_output("u", has_content_based_path = False)

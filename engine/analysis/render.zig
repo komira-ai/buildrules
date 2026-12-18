@@ -11,6 +11,9 @@
 //! `path_format_absolute`, and `write_project_path`'s comment that `relative_to` overrides `absolute`). A `WriteJsonCliArgs` is written
 //! as the path of its JSON file.
 //!
+//! A transitive set's arguments projection is written as the arguments it stands for, in its order (cmd_args.zig, `Projection`), each
+//! through the scopes around the projection.
+//!
 //! Each `cmd_args` with options that change the writing (cmd_args.zig, `Options.changesWriting`) is a scope around its arguments.
 //! An artifact's path takes the scopes' path options together, the innermost first: its `parent`s are added up, and the innermost
 //! `relative_to`, `absolute_prefix` and `absolute_suffix` win; its path is cut by the parents, made relative to the `relative_to` origin
@@ -194,6 +197,10 @@ const Builder = struct {
         if (label.Label.fromValue(v)) |l| return b.writeStr(l.text);
         if (label.CellPath.fromValue(v)) |c| return b.writePath(try out_path.join(ev.arena, b.r.cell(b.r.ctx, c.of.cell), c.of.path));
         if (cmd_args.runInfo(v)) |args| return b.add(args, depth + 1);
+        if (cmd_args.Projection.fromValue(v)) |p| {
+            for (try p.args(ev)) |x| try b.add(x, depth + 1);
+            return;
+        }
         if (cmd_args.JsonArgs.fromValue(v)) |j| return b.add(j.artifact, depth + 1);
         if (macros.Resolved.fromValue(v)) |r| return b.resolved(r, depth);
         const c = cmd_args.CmdArgs.fromValue(v).?;

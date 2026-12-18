@@ -3,16 +3,38 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # The object store interface the records are read through.
-    deps = ["//graphstore:graph"],
+    # The object store interface the records are read through; the modules whose values the provider format keeps (the providers of an
+    # analysis, its action records, its transitive sets and dynamic values, the rules it names) and the evaluator they are values of.
+    deps = [
+        "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/dynamic:dynamic",
+        "//engine/rule:rule",
+        "//engine/tset:tset",
+        "//graphstore:graph",
+        "//starlark/eval:starlark_eval",
+    ],
     srcs = [
         "input_tree.zig",
+        "provider_format.zig",
+        "provider_values.zig",
         "tstr.zig",
         "tstree.zig",
     ],
+    # The golden files of the provider format (docs/provider-format.md, "Golden files") are embedded by provider_golden_test.zig.
     test_srcs = [
         "input_tree_test.zig",
         "kit_test.zig",
+        "provider_format_test.zig",
+        "provider_golden_test.zig",
+        "provider_kit_test.zig",
+        "provider_values_test.zig",
+        "testdata/prv1_actions.hex",
+        "testdata/prv1_artifacts.hex",
+        "testdata/prv1_default_only.hex",
+        "testdata/prv1_plain_data.hex",
+        "testdata/prv1_references.hex",
+        "testdata/prv1_tset_diamond.hex",
         "tstr_test.zig",
         "tstree_test.zig",
         "vectors_test.zig",
@@ -23,4 +45,11 @@ engine_module(
         "vectors/tree_record_v1_child.bin": "//third_party/tree_vectors:tree_record_v1_child.bin",
         "vectors/tree_record_v1_root.bin": "//third_party/tree_vectors:tree_record_v1_root.bin",
     },
+    # What the tests of the provider format analyse their targets with (provider_kit_test.zig).
+    test_deps = [
+        "//engine/config:config",
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+    ],
 )

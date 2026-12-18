@@ -81,10 +81,13 @@ pub const Inputs = struct {
     /// them for `node`.
     outputs: ?*outputs.Outputs = null,
     /// The kinds of host values that are storable besides those of this module (storable.zig).
-    storable_kinds: []const *const eval.value.HostKind = &.{},
+    storable_kinds: []const storable.Kind = &.{},
     /// Called in the session once the implementation returned and every output it declared is bound, before the collection is marked
     /// (Buck2's `ActionsRegistry::finalize`): where the module of actions makes its records. A failure fails the analysis.
     finish: ?Finish = null,
+    /// Where `run` writes the `ctx` it made, before the implementation runs: the dynamic steps of engine/dynamic give their callback a
+    /// `ctx` with its `label`, `attrs` and `plugins` (`makeContext`), as Buck2's `dynamic_output` does.
+    context: ?*Context = null,
 };
 
 /// What `Inputs.finish` calls: `call(ctx, ev)`.
@@ -114,15 +117,21 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collecti
     };
     var job: Job = .{ .in = in, .outputs = outs };
     _ = session.call(@constCast(r.module), a, .{ .host = .{ .kind = &job_kind, .ptr = &job.shown } }, .{ .positional = &.{} }) catch |e| {
-        if (e == error.OutOfMemory) return error.OutOfMemory;
-        var out: Writer.Allocating = .init(a);
-        session.render(&out.writer, e) catch return error.OutOfMemory;
-        // A failure of the program has its message; the interpreter's limits have only the rendering's line.
-        const message = if (e == error.Starlark) session.failure().message else std.mem.trimEnd(u8, out.written(), "\n");
-        failure.* = .{ .message = message, .rendered = out.written() };
-        return error.AnalysisFailed;
+        return failed(a, session, e, failure);
     };
     return job.result.?;
+}
+
+/// Sets `failure` to the error `e` of a call in `session`, and gives `error.AnalysisFailed` (`error.OutOfMemory` for `e` out of memory):
+/// what `run` gives, and a dynamic step of engine/dynamic.
+pub fn failed(a: Allocator, session: *eval.module.Session, e: Error, failure: *Failure) RunError {
+    if (e == error.OutOfMemory) return error.OutOfMemory;
+    var out: Writer.Allocating = .init(a);
+    session.render(&out.writer, e) catch return error.OutOfMemory;
+    // A failure of the program has its message; the interpreter's limits have only the rendering's line.
+    const message = if (e == error.Starlark) session.failure().message else std.mem.trimEnd(u8, out.written(), "\n");
+    failure.* = .{ .message = message, .rendered = out.written() };
+    return error.AnalysisFailed;
 }
 
 /// One analysis, as the host value `run` calls inside the session: what it reads and, once it ran, its collection. The value points at
@@ -149,6 +158,7 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     const shown: *Shown = @ptrCast(@alignCast(@constCast(ptr)));
     const job: *Job = @fieldParentPtr("shown", shown);
     const ctx = try context(ev, job.in, job.outputs);
+    if (job.in.context) |out| out.* = contextOf(ctx.host.ptr).*;
     const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
     eval.value.freeze(returned);
     const c = try collection.fromImpl(ev, returned);
@@ -171,6 +181,13 @@ pub const Context = struct {
     actions: Value,
     plugins: Value,
 };
+
+/// The `ctx` value of `c`, made in `a`.
+pub fn makeContext(a: Allocator, c: Context) Allocator.Error!Value {
+    const x = try a.create(Context);
+    x.* = c;
+    return .{ .host = .{ .kind = &context_kind, .ptr = x } };
+}
 
 const context_kind: eval.value.HostKind = .{ .name = "AnalysisContext", .repr = writeContext, .attr = contextAttr, .attr_names = contextAttrNames };
 

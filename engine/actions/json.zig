@@ -101,6 +101,8 @@ const Json = struct {
             .host => {
                 if (try j.text(v)) |s| return j.string(s);
                 if (try j.line(v)) |items| return j.array(items, depth);
+                // A transitive set's json projection: the list of its projected values.
+                if (analysis.cmd_args.Projection.fromJsonValue(v)) |p| return j.array(try p.values(p, ev), depth);
                 const i = analysis.provider.Instance.fromValue(v).?;
                 const names = try ev.arena.alloc([]const u8, i.provider.fields.len);
                 for (i.provider.fields, names) |f, *n| n.* = f.name;

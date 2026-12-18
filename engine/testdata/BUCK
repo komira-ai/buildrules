@@ -39,6 +39,7 @@ _GROUPS = [
     "target_graph",
     "targets_command",
     "transition",
+    "transitive_sets",
 ]
 
 # One test target per part. Each is given the files of Buck2 and every group's tables at their paths below BUILDRULES_TEST_WORK.

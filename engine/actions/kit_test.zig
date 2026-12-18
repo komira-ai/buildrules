@@ -157,14 +157,18 @@ pub const Fixture = struct {
 };
 
 /// The natives of analysis and: `test_artifact(path)`, the source artifact of the file `path` of the root package;
-/// `test_associated(artifact)`, the list of the artifacts it carries (artifact.zig, `associated`); and
+/// `test_associated(artifact)`, the list of the artifacts it carries (artifact.zig, `associated`);
 /// `test_write_macros(actions, output, content, macros, allow_args = False)`, `ctx.actions.write` of a content that holds `macros`
-/// macros that write to a file (the engine resolves none yet: write.zig, `writeOf`).
+/// macros that write to a file (the engine resolves none yet: write.zig, `writeOf`); and `test_extend(actions)`, which adds to
+/// `actions` the methods of a later module (`Actions.extension`): `bind_dynamic(output, n)`, the output bound to the dynamic step `n`
+/// (artifact.zig, `bindDynamic`), and `step_output(n, name)`, an output `name` the dynamic step `n` declares, bound to its action 0.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
         .{ .name = "test_artifact", .value = .{ .builtin = &test_artifact } },
         .{ .name = "test_associated", .value = .{ .builtin = &test_associated } },
+        .{ .name = "test_extend", .value = .{ .builtin = &test_extend } },
+        .{ .name = "test_json_projection", .value = .{ .builtin = &test_json_projection } },
         .{ .name = "test_write_macros", .value = .{ .builtin = &test_write_macros } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
@@ -182,6 +186,60 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
 const test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = makeArtifact };
 const test_associated: eval.value.Builtin = .{ .name = "test_associated", .call = associated };
 const test_write_macros: eval.value.Builtin = .{ .name = "test_write_macros", .call = writeMacros };
+const test_extend: eval.value.Builtin = .{ .name = "test_extend", .call = extend };
+
+/// The methods `test_extend` adds, sorted by name.
+const extension_methods = [_]eval.value.Builtin{
+    .{ .name = "bind_dynamic", .call = bindDynamic },
+    .{ .name = "step_output", .call = stepOutput },
+};
+
+fn extend(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_extend", 1, 1);
+    const x: *actions.Actions = @ptrCast(@alignCast(@constCast(args.positional[0].host.ptr)));
+    x.extension = .{ .ctx = x, .methods = &extension_methods };
+    return .none;
+}
+
+fn bindDynamic(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "bind_dynamic", 2, 2);
+    return (try analysis.artifact.bindDynamic(ev, analysis.Artifact.fromValue(args.positional[0]).?, @intCast(args.positional[1].int.small))).toValue();
+}
+
+fn stepOutput(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "step_output", 2, 2);
+    const x: *const actions.Actions = @ptrCast(@alignCast(self.?.host.ptr));
+    const o = try ev.arena.create(analysis.Outputs);
+    o.* = try analysis.Outputs.initStep(ev.arena, x.outputs.owner.label, @intCast(args.positional[0].int.small));
+    const v = try o.declare(ev, null, args.positional[1].string, false, false);
+    _ = try analysis.artifact.bindOutput(ev, v, 0);
+    return v;
+}
+
+const test_json_projection: eval.value.Builtin = .{ .name = "test_json_projection", .call = jsonProjection };
+
+/// What `test_json_projection(values)` makes: a transitive set's json projection (engine/tset) standing for `values`.
+const JsonProjection = struct {
+    p: analysis.cmd_args.Projection,
+    held: []const eval.value.Value,
+
+    const kind: eval.value.HostKind = .{ .name = "TransitiveSetJsonProjection", .repr = write };
+
+    fn write(_: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
+        try w.writeAll("test_json_projection(...)");
+    }
+
+    fn values(p: *const analysis.cmd_args.Projection, _: *eval.interp.Eval) eval.interp.Error![]const eval.value.Value {
+        return @as(*const JsonProjection, @fieldParentPtr("p", p)).held;
+    }
+};
+
+fn jsonProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_json_projection", 1, 1);
+    const x = try ev.arena.create(JsonProjection);
+    x.* = .{ .p = .{ .set = x, .index = 0, .values = JsonProjection.values }, .held = args.positional[0].list.items.items };
+    return .{ .host = .{ .kind = &JsonProjection.kind, .ptr = &x.p } };
+}
 
 fn makeArtifact(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "test_artifact", 1, 1);
@@ -212,7 +270,7 @@ fn writeMacros(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Arg
 }
 
 /// The record `r` as text, one line: `<category> <identifier | -> [<input>, ...] -> [<output> <type>, ...]: <payload>`, an input
-/// written `src <cell>//<path>` or `out <path> #<action>` (with ` tree <path>` for the edge to a directory output), the bytes of a
+/// written `src <cell>//<path>`, `out <path> #<action>`, or `out <path> dynamic <step>` (` #<action>` once the step ran) (with ` tree <path>` for the edge to a directory output), the bytes of a
 /// write as a Zig string.
 pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
@@ -223,6 +281,7 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
         switch (in.base) {
             .source => |s| try w.print("src {s}//{s}", .{ s.cell, s.path }),
             .output => |o| try w.print("out {s} #{d}", .{ o.path, o.action }),
+            .dynamic => |o| if (o.action) |n| try w.print("out {s} dynamic {d} #{d}", .{ o.path, o.step, n }) else try w.print("out {s} dynamic {d}", .{ o.path, o.step }),
         }
         if (in.tree) |p| try w.print(" tree {s}", .{p});
     }
@@ -268,8 +327,68 @@ pub fn describe(a: Allocator, r: record.Record) ![]const u8 {
             try w.print("{f} size {d}", .{ x.pin, x.size });
             if (x.is_executable) try w.writeAll(" executable");
         },
+        .run => |x| try describeRun(w, x),
     }
     return out.written();
+}
+
+/// A run: `exe [<arg>, ...] ` when it has one, its arguments `[<arg>, ...]`, then each field that is not its default, by name (`env`
+/// as `{NAME=value, ...}`, a dict of strings as `{k=v, ...}`).
+fn describeRun(w: *std.Io.Writer, x: record.Run) !void {
+    if (x.exe.len != 0) {
+        try w.writeAll("exe ");
+        try strings(w, x.exe);
+        try w.writeAll(" ");
+    }
+    try strings(w, x.arguments);
+    if (x.env.len != 0) {
+        try w.writeAll(" env ");
+        try pairs(w, x.env);
+    }
+    if (x.executor != .default) try w.print(" {s}", .{@tagName(x.executor)});
+    if (!x.low_pass_filter) try w.writeAll(" low_pass_filter false");
+    if (x.always_print_stderr) try w.writeAll(" always_print_stderr");
+    switch (x.weight) {
+        .permits => |n| if (n != 1) try w.print(" weight {d}", .{n}),
+        .percentage => |p| try w.print(" weight_percentage {d}", .{p}),
+    }
+    if (x.metadata) |m| try w.print(" metadata {s}={s}", .{ m.env_var, m.path });
+    if (x.no_outputs_cleanup) try w.writeAll(" no_outputs_cleanup");
+    if (x.incremental_remote_outputs) try w.writeAll(" incremental_remote_outputs");
+    if (x.allow_cache_upload) |b| try w.print(" allow_cache_upload {}", .{b});
+    if (x.allow_dep_file_cache_upload) try w.writeAll(" allow_dep_file_cache_upload");
+    if (x.allow_offline_output_cache) try w.writeAll(" allow_offline_output_cache");
+    if (x.force_full_hybrid_if_capable) try w.writeAll(" force_full_hybrid_if_capable");
+    if (x.unique_input_inodes) try w.writeAll(" unique_input_inodes");
+    if (x.error_handler) |h| try w.print(" error_handler {s}:{s}", .{ h.module, h.name });
+    for (x.remote_execution_dependencies) |d| {
+        try w.writeAll(" remote_execution_dependencies ");
+        try pairs(w, d);
+    }
+    for (x.re_gang_workers) |d| {
+        try w.writeAll(" re_gang_worker ");
+        try pairs(w, d);
+    }
+    if (x.remote_execution_dynamic_image) |j| try w.print(" remote_execution_dynamic_image {s}", .{j});
+    if (x.timeout_seconds) |n| try w.print(" timeout_seconds {d}", .{n});
+    if (x.meta_internal_extra_params) |j| try w.print(" meta_internal_extra_params {s}", .{j});
+    if (x.outputs_for_error_handler.len != 0) {
+        try w.writeAll(" outputs_for_error_handler");
+        for (x.outputs_for_error_handler) |i| try w.print(" #{d}", .{i});
+    }
+    if (x.expect_eligible_for_dedupe) |b| try w.print(" expect_eligible_for_dedupe {}", .{b});
+}
+
+fn strings(w: *std.Io.Writer, xs: []const []const u8) !void {
+    try w.writeAll("[");
+    for (xs, 0..) |s, i| try w.print("{s}\"{f}\"", .{ if (i == 0) "" else ", ", std.zig.fmtString(s) });
+    try w.writeAll("]");
+}
+
+fn pairs(w: *std.Io.Writer, xs: []const record.Pair) !void {
+    try w.writeAll("{");
+    for (xs, 0..) |p, i| try w.print("{s}{s}={s}", .{ if (i == 0) "" else ", ", p.key, p.value });
+    try w.writeAll("}");
 }
 
 /// What analysing `target` over `files` gives, as text (`Fixture.plain`): the repr of the field `out` of the `OutInfo` it returns

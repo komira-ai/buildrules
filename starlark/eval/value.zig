@@ -286,6 +286,9 @@ pub const HostKind = struct {
     index: ?*const fn (ev: *Eval, ptr: *const anyopaque, index: Value) Error!Value = null,
     /// `len(v)`; null: the value has no length (`len: value of type T has no len`).
     len: ?*const fn (ev: *Eval, ptr: *const anyopaque) Error!u64 = null,
+    /// The values iterating over the value gives, in order (a `for` loop, a comprehension, `list(v)` and every builtin that takes an
+    /// iterable): values the value already holds; null: the value is not iterable (`T value is not iterable`).
+    items: ?*const fn (ptr: *const anyopaque) []const Value = null,
     /// `x in v`; null: the value has no `in` (`unknown binary op`).
     contains: ?*const fn (ev: *Eval, ptr: *const anyopaque, x: Value) Error!bool = null,
     /// Whether the value equals `other`, a value that is not this one (a value is always equal to itself); null: it is equal only to

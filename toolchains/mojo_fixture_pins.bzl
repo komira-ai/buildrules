@@ -1,5 +1,6 @@
-# The toolchains of the fixture Mojo versions of examples/mojo/versions (its README.md), which toolchains/BUCK declares beside MOJO_TOOLCHAINS. No released mopm
-# pins Mojo 1.1.0 or 1.2.0, so `buildrules mojo sync` cannot write these rows: they are the toolchain sections of the fixture's graphs, written by hand. The compiler
+# The toolchains of the fixture Mojo versions 1.1.0 and 1.2.0 of examples/mojo/versions (its README.md), which toolchains/BUCK declares beside MOJO_TOOLCHAINS. The
+# fixture is not synced, so no sync writes these rows: they are the toolchain sections of the fixture's graphs, written by hand (its 1.3.0 block uses the synced
+# row of toolchains/mojo_pins.bzl, which examples/mojo/mojo13's sync writes). The compiler
 # package of each is the channel's own (url, sha256 and size of mojo-compiler 1.1.0 and 1.2.0 for linux-64); the closure hash is the fixture's, and the runtime
 # packages and the zig are those of 1.0.0. Only the analysis of the fixture reads them (ci/mojo_versions.bzl); nothing builds them.
 FIXTURE_MOJO_TOOLCHAINS = {

@@ -128,6 +128,15 @@ as in the release's `SHA256SUMS` (downloaded and `sha256sum -c` checked; `mopm-p
 and `-D MOPM_HOST` from it and takes `--runs-on` and `--host` to replace it for one build. A package without `[build]` keeps format 6, byte for byte. `rules/mojo` and `buildrules mojo sync` read
 format 7 (docs/contract.md, section 12.14); `examples/mojo/build_setting` names it in its `mopm-toolchain.toml`.
 
+## mopm 0.0.168
+
+mopm 0.0.168 is the published release, https://github.com/komira-ai/mopm/releases/tag/v0.0.168, pinned for all three hosts beside 0.0.159 in the same two tables, with the sizes and digests of its assets
+as in the release's `SHA256SUMS` (downloaded and `sha256sum -c` checked; `mopm-pin / verify` checks each tarball's Sigstore bundle). It is the first release that pins the Mojo 1.3.0 toolchain, on
+linux-64, linux-aarch64 and osx-arm64, beside 1.0.0, 1.1.0 and 1.2.0: `[package] mojo` may list it, `mopm lock` records its closure for each, and `plan --unit-graph` prints its `toolchain` section
+(mojo-compiler 1.3.0, the same Zig 0.12.0). Its `mopm unit test` reads the lowercase `pass`, `fail` and `skip` of Mojo 1.3.0's `TestSuite`, and it refuses `experimental`, a module of 1.3.0's
+standard library, as an import name. The unit graph format, `lock_version` and `plan.json` version are those of 0.0.159, so `rules/mojo` and `buildrules mojo sync` read it unchanged.
+`examples/mojo/mojo13` names it in its `mopm-toolchain.toml`, with Mojo 1.3.0 as its default.
+
 ## Postgres 17.12 (the fixture of the Rust tests)
 
 `rules/postgres/pins.bzl` `POSTGRES_PACKAGES`: conda-forge's `postgresql 17.12` for linux-64 (`hfefc96f_0`) and every package of its run closure but one, one build per name, 27 packages and 41267099 bytes.
