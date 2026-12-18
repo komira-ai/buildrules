@@ -1,8 +1,10 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 3 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses every
-shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
-Platforms). The other steps are not code yet.
+Status: design, being built. Steps 1 to 3 and 5 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
+Platforms); and `npm_lock(path)`, a native of the build file in `engine/rule` (`npm.zig`), reads a package's lockfile through its
+recorded tree at load time and gives its entries. Until step 4 gives the registry setting, an entry gives the path of its tarball
+below the registry (`tarball`), not a URL. The other steps are not code yet.
 
 The build engine reads `package-lock.json` directly. Each package's pin is the lockfile's own `integrity`. No tool
 computes a SHA-256 ahead of time, and no pin list is generated or checked in. The rules on this page are the

@@ -1,0 +1,239 @@
+//! `npm_lock(path)` (npm.zig): the package-lock.json of a package read at load time through the package's recording of the tree
+//! (docs/design/npm-from-package-lock.md, sections 3 and 10, step 5). Its read is in the package's validity set, so an edit of the lockfile
+//! marks the package for evaluation again; a refusal of engine/npm_lock fails the load with the entry's message; the entries are plain
+//! values.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const tree = @import("tree");
+const kit = @import("kit_test.zig");
+const rule = @import("rule.zig");
+const t = std.testing;
+
+// The SHA-512 of "a" and the SHA-1 of "a", as integrities.
+const a512 = "sha512-H0D8ktokFpR1CXnubPWC8tXX0o4YM13gWrxU0FYOD1MChgxlK/CNVgJSql50IQVG82n7u86MEs/HlXsmUv6adQ==";
+const a1 = "sha1-hvfkN/qlp/zhXR3cuerq6jd2Z7g=";
+
+/// A lockfileVersion 3 file whose `packages` holds `packages`, the text between its braces.
+fn v3(comptime packages: []const u8) []const u8 {
+    return "{\"name\": \"fixture\", \"lockfileVersion\": 3, \"requires\": true, \"packages\": {" ++ packages ++ "}}";
+}
+
+/// A lockfile with one registry package, `a@1.0.0`.
+const one = v3(
+    \\"": {"name": "fixture", "dependencies": {"a": "^1.0.0"}},
+    \\"node_modules/a": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz", "integrity": "
+++ a512 ++
+    \\"}
+);
+
+/// A build file that declares `simple` target `x` whose `out` is the paths of the entries of `pkg/package-lock.json`.
+const paths_build = "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"x\", out = \" \".join([e.path for e in npm_lock(\"package-lock.json\")]))\n";
+
+/// Whether `records` has a record of `op` on `path` that saw `seen` (a digest, or the class of a failure).
+fn recorded(records: []const tree.Recording.Record, op: tree.Recording.Op, path: []const u8, seen: tree.Recording.Seen) bool {
+    for (records) |r| {
+        if (r.op == op and std.mem.eql(u8, r.path, path) and std.meta.eql(r.seen, seen)) return true;
+    }
+    return false;
+}
+
+/// Expects the build file `build` with the files `more` beside it to be refused with `message`, and to stop cleanly with each allocation
+/// refused.
+fn refused(build: []const u8, more: []const [2][]const u8, message: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fs: std.ArrayList([2][]const u8) = .empty;
+    try fs.append(a, .{ "rules/defs.bzl", kit.defs_bzl });
+    try fs.append(a, .{ "pkg/RULES", build });
+    try fs.appendSlice(a, more);
+    try kit.expectRefused(fs.items, .{}, message);
+}
+
+test "npm_lock: the read of the lockfile, and the look for npm-shrinkwrap.json beside it, are in the package's recording" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", paths_build },
+        .{ "pkg/package-lock.json", one },
+    };
+    var repo = try kit.Repo.init(arena.allocator(), &fs, kit.rules_src);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    try t.expectEqualStrings(" node_modules/a", p.node("x").?.get("out").?.string);
+    try t.expect(recorded(p.validity, .read, "pkg/package-lock.json", .{ .digest = tree.sha256(one) }));
+    try t.expect(recorded(p.validity, .stat, "pkg/npm-shrinkwrap.json", .{ .failed = .not_found }));
+    try t.expect(try rule.holds(arena.allocator(), p.validity, repo.mem.tree()));
+}
+
+test "npm_lock: an edit of the lockfile, or an npm-shrinkwrap.json added beside it, marks the package for evaluation again" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", paths_build },
+        .{ "pkg/package.json", "{}" },
+    };
+    var repo = try kit.Repo.init(a, &base, kit.rules_src);
+    try repo.mem.addFile("pkg/package-lock.json", one);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    try t.expect(try rule.holds(a, p.validity, repo.mem.tree()));
+
+    // The same lockfile, one byte added: the package no longer holds, though its entries are the same.
+    var edited = try kit.Repo.init(a, &base, kit.rules_src);
+    try edited.mem.addFile("pkg/package-lock.json", one ++ "\n");
+    try t.expect(!try rule.holds(a, p.validity, edited.mem.tree()));
+
+    // A file the evaluation did not read, beside the lockfile or elsewhere, leaves it holding.
+    try repo.mem.addFile("pkg/README.md", "x");
+    try repo.mem.addFile("other/package-lock.json", one);
+    try t.expect(try rule.holds(a, p.validity, repo.mem.tree()));
+    // An npm-shrinkwrap.json added beside the lockfile does not: the next evaluation refuses it.
+    try repo.mem.addFile("pkg/npm-shrinkwrap.json", "{}");
+    try t.expect(!try rule.holds(a, p.validity, repo.mem.tree()));
+
+    // The lockfile removed does not either.
+    var removed = try kit.Repo.init(a, &base, kit.rules_src);
+    try t.expect(!try rule.holds(a, p.validity, removed.mem.tree()));
+}
+
+test "npm_lock: a refusal of the lockfile fails the load with the entry's message, every refusal of the file together" {
+    const sha1 = v3(
+        \\"": {"name": "fixture"},
+        \\"node_modules/a": {"version": "1.0.0", "integrity": "
+    ++ a1 ++
+        \\"},
+        \\"node_modules/b": {"version": "2.0.0"}
+    );
+    try refused(paths_build, &.{.{ "pkg/package-lock.json", sha1 }}, "package-lock.json: packages[\"node_modules/a\"]: a@1.0.0: integrity is sha1, which is not a pin these rules accept; delete the entry from package-lock.json and run npm install to record the registry's sha512\n" ++
+        "package-lock.json: packages[\"node_modules/b\"]: has no integrity; nothing pins its bytes");
+    try refused(paths_build, &.{.{ "pkg/package-lock.json", "{\"lockfileVersion\": 1, \"dependencies\": {}}" }}, "package-lock.json is lockfileVersion 1, which has no \"packages\" paths; run npm install --lockfile-version=3 with npm 7 or later");
+    try refused(paths_build, &.{ .{ "pkg/package-lock.json", one }, .{ "pkg/npm-shrinkwrap.json", "{}" } }, "npm-shrinkwrap.json is beside package-lock.json; npm ci reads the shrinkwrap, so name it as the lockfile or delete one");
+}
+
+test "npm_lock: the entries are plain values, one struct per entry of packages in the order of the file" {
+    const lock = v3(
+        \\"": {"name": "fixture", "version": "1.0.0", "dependencies": {"a": "^1.0.0", "w": "*"}, "devDependencies": {"c": "^3"}, "bundleDependencies": ["a"]},
+        \\"w": {"name": "w", "version": "0.1.0"},
+        \\"node_modules/w": {"resolved": "w", "link": true},
+        \\"node_modules/a": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz", "integrity": "
+    ++ a512 ++
+        \\", "optional": true, "hasInstallScript": true, "os": ["linux"], "cpu": "x64", "libc": ["glibc"], "bin": {"a": "bin/a.js"}, "dependencies": {"b": "^2"}, "optionalDependencies": {"d": "^4"}, "peerDependencies": {"e": "^5"}},
+        \\"node_modules/a/node_modules/b": {"version": "2.0.0", "inBundle": true}
+    );
+    const want = "fail: [" ++
+        "struct(path=\"\", kind=\"root\", name=\"fixture\", version=\"1.0.0\", pin=None, tarball=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={\"a\": \"^1.0.0\", \"w\": \"*\"}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={\"c\": \"^3\"}, bundle_dependencies=[\"a\"]), " ++
+        "struct(path=\"w\", kind=\"member\", name=\"w\", version=\"0.1.0\", pin=None, tarball=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
+        "struct(path=\"node_modules/w\", kind=\"link\", name=\"w\", version=\"\", pin=None, tarball=None, link=\"w\", optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[]), " ++
+        "struct(path=\"node_modules/a\", kind=\"registry\", name=\"a\", version=\"1.0.0\", pin=\"" ++ a512 ++ "\", tarball=\"a/-/a-1.0.0.tgz\", link=None, optional=True, has_install_script=True, os=[\"linux\"], cpu=[\"x64\"], libc=[\"glibc\"], bin={\"a\": \"bin/a.js\"}, dependencies={\"b\": \"^2\"}, optional_dependencies={\"d\": \"^4\"}, peer_dependencies={\"e\": \"^5\"}, dev_dependencies={}, bundle_dependencies=[]), " ++
+        "struct(path=\"node_modules/a/node_modules/b\", kind=\"bundled\", name=\"b\", version=\"2.0.0\", pin=None, tarball=None, link=None, optional=False, has_install_script=False, os=[], cpu=[], libc=[], bin={}, dependencies={}, optional_dependencies={}, peer_dependencies={}, dev_dependencies={}, bundle_dependencies=[])" ++
+        "]";
+    try refused("fail(repr(npm_lock(\"package-lock.json\")))\n", &.{.{ "pkg/package-lock.json", lock }}, want);
+    // A link to the directory of the lockfile itself is `""`, which a link to nothing (`None`) is not; native names it too, and the path
+    // may be named.
+    const self_link = v3(
+        \\"": {"name": "fixture"},
+        \\"node_modules/fixture": {"resolved": ".", "link": true}
+    );
+    try refused("fail(repr([e.link for e in native.npm_lock(path = \"package-lock.json\")]))\n", &.{.{ "pkg/package-lock.json", self_link }}, "fail: [None, \"\"]");
+}
+
+test "npm_lock: the path is the package's, read in a subdirectory too; a lockfile that cannot be read fails the load naming it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const nested = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"x\", out = \" \".join([e.path for e in npm_lock(\"web/package-lock.json\")]))\n" },
+        .{ "pkg/web/package-lock.json", one },
+    };
+    var repo = try kit.Repo.init(arena.allocator(), &nested, kit.rules_src);
+    var failure: rule.package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    try t.expectEqualStrings(" node_modules/a", p.node("x").?.get("out").?.string);
+    try t.expect(recorded(p.validity, .stat, "pkg/web/npm-shrinkwrap.json", .{ .failed = .not_found }));
+
+    // The package at the root of the repository: its lockfile and the shrinkwrap beside it are at the root.
+    const at_root = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "RULES", paths_build },
+        .{ "package-lock.json", one },
+    };
+    var root_repo = try kit.Repo.init(arena.allocator(), &at_root, kit.rules_src);
+    var root = try root_repo.eval(t.allocator, "root", "", &failure);
+    defer root.deinit();
+    try t.expectEqualStrings(" node_modules/a", root.node("x").?.get("out").?.string);
+    try t.expect(recorded(root.validity, .read, "package-lock.json", .{ .digest = tree.sha256(one) }));
+    try t.expect(recorded(root.validity, .stat, "npm-shrinkwrap.json", .{ .failed = .not_found }));
+
+    try refused(paths_build, &.{}, "npm_lock: cannot read `package-lock.json`: `pkg/package-lock.json` does not exist in the tree");
+    try refused("npm_lock(\"../package-lock.json\")\n", &.{}, "npm_lock: cannot read `../package-lock.json`: `pkg/../package-lock.json` has a `..` part; a path of the tree never leaves the directory it names");
+    try refused("npm_lock(\"web\")\n", &.{.{ "pkg/web/package.json", "{}" }}, "npm_lock: cannot read `web`: `pkg/web` is a directory, not a file");
+}
+
+test "npm_lock: its argument is one string, and it is a build file's only" {
+    try refused("npm_lock()\n", &.{}, "npm_lock: missing argument for path");
+    try refused("npm_lock(\"a\", \"b\")\n", &.{}, "npm_lock: got 2 arguments, want at most 1");
+    try refused("npm_lock(1)\n", &.{}, "Type of parameter `path` doesn't match, expected `str`, actual `int (repr: 1)`");
+    try refused("load(\"//rules:b.bzl\", \"b\")\n", &.{.{ "rules/b.bzl", "npm_lock(\"package-lock.json\")\nb = 1\n" }}, "`npm_lock()` can only be called from a build file context; current file context is Bzl");
+}
+
+/// A tree over a memory tree that fails each call on the path `broken` as the operating system's refusal.
+const Broken = struct {
+    inner: tree.Tree,
+    broken: []const u8,
+
+    fn tree_(b: *Broken) tree.Tree {
+        return .{ .ptr = b, .vtable = &.{ .read = read, .list = list, .stat = stat, .digest = digest } };
+    }
+
+    fn check(b: *Broken, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error!void {
+        if (std.mem.eql(u8, path, b.broken)) return tree.fail(a, failure, .unreadable, path, &.{ "cannot stat `", path, "`: AccessDenied" });
+    }
+
+    fn read(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error![]const u8 {
+        const b: *Broken = @ptrCast(@alignCast(ptr));
+        try b.check(a, path, failure);
+        return b.inner.read(a, path, failure);
+    }
+
+    fn list(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error![]const tree.Entry {
+        const b: *Broken = @ptrCast(@alignCast(ptr));
+        try b.check(a, path, failure);
+        return b.inner.list(a, path, failure);
+    }
+
+    fn stat(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error!tree.Stat {
+        const b: *Broken = @ptrCast(@alignCast(ptr));
+        try b.check(a, path, failure);
+        return b.inner.stat(a, path, failure);
+    }
+
+    fn digest(ptr: *anyopaque, a: Allocator, path: []const u8, failure: *tree.Failure) tree.Error!?tree.Digest {
+        const b: *Broken = @ptrCast(@alignCast(ptr));
+        try b.check(a, path, failure);
+        return b.inner.digest(a, path, failure);
+    }
+};
+
+test "npm_lock: a look for npm-shrinkwrap.json that fails other than by its absence fails the load, and is recorded" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", paths_build },
+        .{ "pkg/package-lock.json", one },
+    };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var broken: Broken = .{ .inner = repo.mem.tree(), .broken = "pkg/npm-shrinkwrap.json" };
+    var failure: rule.package.Failure = .{};
+    try t.expectError(error.PackageFailed, rule.evalPackage(a, .{ .gpa = t.allocator, .resolver = repo.resolver, .rules = repo.rules, .repository = broken.tree_(), .package = .{ .cell = "root", .path = "pkg" } }, &failure));
+    try t.expectEqualStrings("npm_lock: cannot look for npm-shrinkwrap.json beside `package-lock.json`: cannot stat `pkg/npm-shrinkwrap.json`: AccessDenied", failure.message);
+}
