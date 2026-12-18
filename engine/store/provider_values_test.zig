@@ -343,7 +343,7 @@ test "provider values: every allocation of a write refused in turn gives out of 
     defer f.deinit();
     const Run = struct {
         in: values.In,
-        fn run(r: @This(), a: Allocator) !void {
+        pub fn run(r: @This(), a: Allocator) !void {
             var refusal: values.Refusal = .{};
             _ = try values.write(a, r.in, &refusal);
         }
@@ -397,7 +397,7 @@ test "provider values: each function a store cannot keep by reference, and each 
         \\
     ;
     const Case = struct { body: []const u8, want: []const u8 };
-    const cases = [_]Case{
+    const cases = comptime [_]Case{
         .{ .body = "    def inner():\n        return 1\n    out = [inner]", .want = message("providers[OutInfo].out[0]", "the function `inner` of `root//pkg/defs.bzl`, defined inside another function (a closure)") },
         .{ .body = "    out = {\"k\": first}", .want = message("providers[OutInfo].out[\"k\"]", "the function `redefined` of `root//pkg/defs.bzl`, which no global of its module holds") },
         .{ .body = "    out = {len: 1}", .want = message("providers[OutInfo].out.keys()[0]", "the builtin function `len`") },
@@ -524,7 +524,7 @@ test "provider values: every allocation of a refused write refused in turn gives
     defer f.deinit();
     const Run = struct {
         in: values.In,
-        fn run(r: @This(), a: Allocator) !void {
+        pub fn run(r: @This(), a: Allocator) !void {
             var refusal: values.Refusal = .{};
             _ = values.write(a, r.in, &refusal) catch |e| switch (e) {
                 error.Unstorable => return t.expectEqualStrings(message("providers[OutInfo].out.s.children[0].value[\"k\"]", "a lambda of `root//pkg/defs.bzl`"), refusal.message),

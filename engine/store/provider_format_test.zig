@@ -177,7 +177,7 @@ test "provider format: a varint is written in its shortest form, an int as its z
     defer arena.deinit();
     const a = arena.allocator();
     const Case = struct { v: V, bytes: []const u8 };
-    const cases = [_]Case{
+    const cases = comptime [_]Case{
         .{ .v = .{ .int = 0 }, .bytes = "\x03\x00" },
         .{ .v = .{ .int = -1 }, .bytes = "\x03\x01" },
         .{ .v = .{ .int = 1 }, .bytes = "\x03\x02" },
@@ -201,7 +201,7 @@ test "provider format: an action record that record.encode refuses is refused" {
 
 test "provider format: every allocation of a write and of a read refused in turn gives out of memory, then the document" {
     const Run = struct {
-        fn run(_: @This(), a: Allocator) !void {
+        pub fn run(_: @This(), a: Allocator) !void {
             const bytes = try format.encode(a, rich);
             var diag: format.Diagnostic = .{};
             _ = try format.decode(a, bytes, &diag);

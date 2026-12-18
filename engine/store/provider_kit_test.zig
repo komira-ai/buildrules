@@ -301,7 +301,7 @@ pub fn describe(a: Allocator, d: format.Document) ![]const u8 {
     return out.written();
 }
 
-fn list(w: *std.Io.Writer, open: []const u8, vs: []const format.Value, close: []const u8) !void {
+fn list(w: *std.Io.Writer, open: []const u8, vs: []const format.Value, close: []const u8) std.Io.Writer.Error!void {
     try w.writeAll(open);
     for (vs, 0..) |v, k| {
         if (k != 0) try w.writeAll(", ");
@@ -310,14 +310,14 @@ fn list(w: *std.Io.Writer, open: []const u8, vs: []const format.Value, close: []
     try w.writeAll(close);
 }
 
-fn fields(w: *std.Io.Writer, fs: []const format.Field) !void {
+fn fields(w: *std.Io.Writer, fs: []const format.Field) std.Io.Writer.Error!void {
     for (fs, 0..) |f, k| {
         try w.print("{s}{s}=", .{ if (k == 0) "" else ", ", f.name });
         try value(w, f.value);
     }
 }
 
-fn value(w: *std.Io.Writer, v: format.Value) !void {
+fn value(w: *std.Io.Writer, v: format.Value) std.Io.Writer.Error!void {
     switch (v) {
         .none => try w.writeAll("None"),
         .bool => |b| try w.writeAll(if (b) "True" else "False"),
@@ -400,13 +400,13 @@ fn value(w: *std.Io.Writer, v: format.Value) !void {
     }
 }
 
-fn instance(w: *std.Io.Writer, i: format.Instance) !void {
+fn instance(w: *std.Io.Writer, i: format.Instance) std.Io.Writer.Error!void {
     try w.print("{s}:{s}(", .{ i.module, i.name });
     try fields(w, i.fields);
     try w.writeAll(")");
 }
 
-fn artifact(w: *std.Io.Writer, what: []const u8, x: format.Artifact) !void {
+fn artifact(w: *std.Io.Writer, what: []const u8, x: format.Artifact) std.Io.Writer.Error!void {
     try w.print("{s} <", .{what});
     switch (x.base) {
         .source => |s| try w.print("src {s}//{s} {s}", .{ s.cell, s.package, s.path }),
