@@ -1,0 +1,125 @@
+//! `npm_lock(path)`: the package-lock.json of a package read at load time (docs/design/npm-from-package-lock.md, sections 3 and 10,
+//! step 5). `path` is the lockfile's path relative to the package's directory. The native reads the file through the package's recording
+//! of the tree, and looks for an npm-shrinkwrap.json beside it there (a `stat`), so both calls are in the package's validity set: an edit
+//! of the lockfile, or a shrinkwrap added beside it, marks the package for evaluation again. engine/npm_lock reads the bytes; each of its
+//! refusals fails the load, all of them together, one per line, each with its message.
+//!
+//! What it gives is the entries of `packages`, in the order of the file, as plain values: one struct per entry (engine/npm_lock's
+//! `Entry`) with the fields
+//!
+//! | field | value |
+//! |---|---|
+//! | `path` | the key, relative to the directory of the lockfile; `""` for the root |
+//! | `kind` | `"root"`, `"member"`, `"registry"`, `"bundled"` or `"link"` |
+//! | `name`, `version` | strings; `""` where the entry has none |
+//! | `pin` | a registry package's pin, the hash of its `integrity` that is read (`sha512-...`, `sha384-...` or `sha256-...`); else `None` |
+//! | `tarball` | a registry package's tarball below the registry, `<name>/-/<base>-<version>.tgz`; else `None` |
+//! | `link` | a link's directory relative to the directory of the lockfile (`""` for that directory); else `None` |
+//! | `optional`, `has_install_script` | bools |
+//! | `os`, `cpu`, `libc`, `bundle_dependencies` | lists of strings |
+//! | `bin`, `dependencies`, `optional_dependencies`, `peer_dependencies`, `dev_dependencies` | dicts of strings, in the order of the file |
+//!
+//! It is a native of the build file only, as `glob()` is (a macro the build file calls runs in its context).
+
+const std = @import("std");
+const eval = @import("starlark_eval");
+const tree = @import("tree");
+const npm = @import("npm_lock");
+const package = @import("package.zig");
+const spec = @import("spec.zig");
+const Value = eval.value.Value;
+const Args = eval.value.Args;
+const Eval = eval.interp.Eval;
+const Error = eval.interp.Error;
+
+/// The npm-shrinkwrap.json npm ci reads in place of package-lock.json when both are in one directory.
+const shrinkwrap = "npm-shrinkwrap.json";
+
+pub fn npmLockFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const h = package.Host.of(self);
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "npm_lock", args, &.{.{ .name = "path", .required = true }}, &out);
+    const path = out[0].?;
+    if (path != .string) return spec.paramType(ev, "path", "str", path);
+    try package.requireBuild(ev, h, "npm_lock");
+    const t = h.recording.tree();
+    const file = try package.join(ev.arena, h.repo_dir, path.string);
+    var tf: tree.Failure = .{};
+    const bytes = t.read(ev.arena, file, &tf) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => return ev.fail("npm_lock: cannot read `{}`: {}", &.{ .{ .s = path.string }, .{ .s = tf.message } }),
+    };
+    const dir = if (std.mem.lastIndexOfScalar(u8, file, '/')) |i| file[0..i] else "";
+    const beside = if (t.stat(ev.arena, try package.join(ev.arena, dir, shrinkwrap), &tf)) |_| true else |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.TreeFailed => if (tf.class == .not_found) false else {
+            return ev.fail("npm_lock: cannot look for " ++ shrinkwrap ++ " beside `{}`: {}", &.{ .{ .s = path.string }, .{ .s = tf.message } });
+        },
+    };
+    const lock = switch (try npm.read(ev.arena, bytes, beside)) {
+        .lock => |l| l,
+        .refused => |messages| return ev.fail("{}", &.{.{ .s = try std.mem.join(ev.arena, "\n", messages) }}),
+    };
+    const l = try ev.arena.create(eval.value.List);
+    l.* = .{};
+    try l.items.ensureTotalCapacity(ev.arena, lock.entries.len);
+    for (lock.entries) |e| l.items.appendAssumeCapacity(try entry(ev, e));
+    return .{ .list = l };
+}
+
+/// The names of an entry's fields, in their order (the module comment).
+const fields = [_][]const u8{
+    "path",
+    "kind",
+    "name",
+    "version",
+    "pin",
+    "tarball",
+    "link",
+    "optional",
+    "has_install_script",
+    "os",
+    "cpu",
+    "libc",
+    "bin",
+    "dependencies",
+    "optional_dependencies",
+    "peer_dependencies",
+    "dev_dependencies",
+    "bundle_dependencies",
+};
+
+/// The struct of the entry `e`.
+fn entry(ev: *Eval, e: npm.Entry) Error!Value {
+    const values = try ev.arena.dupe(Value, &[_]Value{
+        .{ .string = e.path },
+        .{ .string = @tagName(e.kind) },
+        .{ .string = e.name },
+        .{ .string = e.version },
+        if (e.pin) |p| .{ .string = p.text } else .none,
+        if (e.kind == .registry) .{ .string = e.tarball } else .none,
+        if (e.kind == .link) .{ .string = e.link } else .none,
+        .{ .bool = e.optional },
+        .{ .bool = e.has_install_script },
+        try package.list(ev, e.os_list),
+        try package.list(ev, e.cpu_list),
+        try package.list(ev, e.libc_list),
+        try dict(ev, e.bin),
+        try dict(ev, e.dependencies),
+        try dict(ev, e.optional_dependencies),
+        try dict(ev, e.peer_dependencies),
+        try dict(ev, e.dev_dependencies),
+        try package.list(ev, e.bundle_dependencies),
+    });
+    const s = try ev.arena.create(eval.value.Struct);
+    s.* = .{ .names = &fields, .values = values };
+    return .{ .structure = s };
+}
+
+/// A new dict of the pairs `pairs`, in their order.
+fn dict(ev: *Eval, pairs: []const npm.Pair) Error!Value {
+    const d = try ev.arena.create(eval.value.Dict);
+    d.* = .{};
+    for (pairs) |p| try d.put(ev, .{ .string = p.key }, .{ .string = p.value });
+    return .{ .dict = d };
+}

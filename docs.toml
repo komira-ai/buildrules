@@ -13,6 +13,7 @@ pages = [
     "engine/README.md",
     "engine/actions/docs/run-arguments.md",
     "engine/analysis/docs/output-paths.md",
+    "engine/key/docs/action-cache.md",
     "engine/store/docs/provider-format.md",
     "engine/testdata/README.md",
 ]

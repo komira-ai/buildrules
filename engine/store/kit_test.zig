@@ -8,11 +8,13 @@ const tstr = @import("tstr.zig");
 
 pub const Digest = tstr.Digest;
 
-/// Objects in memory. `gets` is every key read, in order, a key read twice listed twice. `fail` makes every read fail with that error.
+/// Objects in memory. `gets` is every key read whole, in order, a key read twice listed twice; `ranges` every part of an object read.
+/// `fail` makes every read fail with that error.
 pub const MemStore = struct {
     a: Allocator,
     objects: std.StringHashMapUnmanaged([]const u8) = .empty,
     gets: std.ArrayList([]const u8) = .empty,
+    ranges: std.ArrayList([]const u8) = .empty,
     fail: ?anyerror = null,
 
     pub fn store(m: *MemStore) graph.ObjectStore {
@@ -33,8 +35,14 @@ pub const MemStore = struct {
         return gpa.dupe(u8, bytes);
     }
 
-    fn getRange(_: *anyopaque, _: []const u8, _: u64, _: []u8) anyerror!void {
-        return error.Unsupported;
+    /// Logged in `ranges` as `<key>@<offset>+<length>`; fails with `fail` as `get` does.
+    fn getRange(ctx: *anyopaque, key: []const u8, offset: u64, out: []u8) anyerror!void {
+        const m = of(ctx);
+        try m.ranges.append(m.a, try std.fmt.allocPrint(m.a, "{s}@{d}+{d}", .{ key, offset, out.len }));
+        if (m.fail) |e| return e;
+        const bytes = m.objects.get(key) orelse return error.NotFound;
+        if (offset > bytes.len or out.len > bytes.len - offset) return error.ShortRead;
+        @memcpy(out, bytes[@intCast(offset)..][0..out.len]);
     }
 
     fn putCreateOnly(ctx: *anyopaque, key: []const u8, bytes: []const u8) anyerror!void {

@@ -6,6 +6,7 @@ engine_module(
     deps = [
         "//engine/attrs:attrs",
         "//engine/labels:labels",
+        "//engine/npm_lock:npm_lock",
         "//engine/rules_toml:rules_toml",
         "//engine/tree:tree",
         "//starlark/eval:starlark_eval",
@@ -13,6 +14,7 @@ engine_module(
     ],
     srcs = [
         "json.zig",
+        "npm.zig",
         "package.zig",
         "package_file.zig",
         "spec.zig",
@@ -25,6 +27,7 @@ engine_module(
         "json_test.zig",
         "kit_test.zig",
         "natives_test.zig",
+        "npm_test.zig",
         "package_file_test.zig",
         "package_test.zig",
         "spec_test.zig",
