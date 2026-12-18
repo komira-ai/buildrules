@@ -124,7 +124,11 @@ pub const Fixture = struct {
     /// The analysis of the target `text`, configured for `//cfg:linux`, after each of its dependencies (each once).
     pub fn analyse(f: *Fixture, text: []const u8) !Done {
         var lf: labels.Failure = .{};
-        const n = try f.graph.node(try f.resolver.label(f.a, text, .absolute, .{ .cell = "root" }, &lf));
+        const l = try f.resolver.label(f.a, text, .absolute, .{ .cell = "root" }, &lf);
+        const n = f.graph.node(l) catch |e| {
+            if (e == error.Refused) std.debug.print("{s}\n", .{f.graph.message});
+            return e;
+        };
         return f.analyseNode((try f.targets.requested(n, f.cfg, .named)).?);
     }
 

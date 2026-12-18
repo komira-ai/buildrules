@@ -55,10 +55,11 @@ const builtins_bzl =
     \\def _impl(ctx):
     \\    t = ctx.label.raw_target()
     \\    cfg = ConfigurationInfo(constraints = {}, values = {"a.b": "1"})
+    \\    plain = ConfigurationInfo(constraints = {}, values = {})
     \\    s = ConstraintSettingInfo(label = t)
     \\    v = ConstraintValueInfo(setting = s, label = t)
     \\    executor = CommandExecutorConfig(local_enabled = True, remote_enabled = False)
-    \\    p = ExecutionPlatformInfo(label = t, configuration = cfg, executor_config = executor)
+    \\    p = ExecutionPlatformInfo(label = t, configuration = plain, executor_config = executor)
     \\    rollout = DepOnlyIncompatibleRollout(target_patterns = ["root//foo/..."], exclusions = [])
     \\    worker = WorkerInfo(exe = ["w"])
     \\    return [
@@ -74,7 +75,7 @@ const builtins_bzl =
     \\        s,
     \\        v,
     \\        cfg,
-    \\        PlatformInfo(label = "p", configuration = cfg),
+    \\        PlatformInfo(label = "p", configuration = plain),
     \\        p,
     \\        ExecutionPlatformRegistrationInfo(platforms = [p], fallback = "error"),
     \\        rollout,
@@ -122,9 +123,9 @@ test "provider values: every builtin provider is written and read back, each wit
         \\provider :ConstraintSettingInfo label=label/target root//pkg:t ({L}) default=None
         \\provider :ConstraintValueInfo setting=:ConstraintSettingInfo(label=label/target root//pkg:t ({L}), default=None) label=label/target root//pkg:t ({L})
         \\provider :ConfigurationInfo constraints={} values={"a.b": "1"} root_values={}
-        \\provider :PlatformInfo label="p" configuration=:ConfigurationInfo(constraints={}, values={"a.b": "1"}, root_values={})
-        \\provider :ExecutionPlatformInfo label=label/target root//pkg:t ({L}) configuration=:ConfigurationInfo(constraints={}, values={"a.b": "1"}, root_values={}) executor_config=command_executor_config{local_enabled=True, remote_enabled=False}
-        \\provider :ExecutionPlatformRegistrationInfo platforms=[:ExecutionPlatformInfo(label=label/target root//pkg:t ({L}), configuration=:ConfigurationInfo(constraints={}, values={"a.b": "1"}, root_values={}), executor_config=command_executor_config{local_enabled=True, remote_enabled=False})] fallback="error" exec_marker_constraint=None
+        \\provider :PlatformInfo label="p" configuration=:ConfigurationInfo(constraints={}, values={}, root_values={})
+        \\provider :ExecutionPlatformInfo label=label/target root//pkg:t ({L}) configuration=:ConfigurationInfo(constraints={}, values={}, root_values={}) executor_config=command_executor_config{local_enabled=True, remote_enabled=False}
+        \\provider :ExecutionPlatformRegistrationInfo platforms=[:ExecutionPlatformInfo(label=label/target root//pkg:t ({L}), configuration=:ConfigurationInfo(constraints={}, values={}, root_values={}), executor_config=command_executor_config{local_enabled=True, remote_enabled=False})] fallback="error" exec_marker_constraint=None
         \\provider :DepOnlyIncompatibleRollout target_patterns=["root//foo/..."] exclusions=[]
         \\provider :DepOnlyIncompatibleInfo custom_soft_errors={"e": :DepOnlyIncompatibleRollout(target_patterns=["root//foo/..."], exclusions=[])}
         \\
@@ -201,7 +202,7 @@ test "provider values: Buck2's values of data, artifacts, command lines, sets, p
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const text = try shown(a, &kit.pkg(data_bzl, "r(name = \"t\", dep = \":dep\")\nd(name = \"dep\")\n"), "//pkg:t");
+    const text = try shown(a, &kit.pkg(data_bzl, "load(\":defs.bzl\", \"d\")\nr(name = \"t\", dep = \":dep\")\nd(name = \"dep\")\n"), "//pkg:t");
     try t.expectEqualStrings(
         \\node 0 root//pkg/defs.bzl:S by root//pkg:t ({L}) #0 children [] value "v" projections ["v", "v"] reductions [1]
         \\node 1 root//pkg/defs.bzl:S by root//pkg:t ({L}) #1 children [0] value "w" projections ["w", "w"] reductions [2]
@@ -278,7 +279,7 @@ test "provider values: two analyses of one target, in two graphs, give equal byt
     defer one.deinit();
     var two = std.heap.ArenaAllocator.init(t.allocator);
     defer two.deinit();
-    const files = kit.pkg(data_bzl, "r(name = \"t\", dep = \":dep\")\nd(name = \"dep\")\n");
+    const files = kit.pkg(data_bzl, "load(\":defs.bzl\", \"d\")\nr(name = \"t\", dep = \":dep\")\nd(name = \"dep\")\n");
     try t.expectEqualSlices(u8, try kit.written(one.allocator(), &files, "//pkg:t"), try kit.written(two.allocator(), &files, "//pkg:t"));
     const diamond = kit.pkg(diamond_bzl, "r(name = \"t\")\n");
     try t.expectEqualSlices(u8, try kit.written(one.allocator(), &diamond, "//pkg:t"), try kit.written(two.allocator(), &diamond, "//pkg:t"));
@@ -339,7 +340,7 @@ test "provider values: every allocation of a write refused in turn gives out of 
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var f: kit.Fixture = undefined;
-    try f.init(arena.allocator(), &kit.pkg(data_bzl, "r(name = \"t\", dep = \":dep\")\nd(name = \"dep\")\n"));
+    try f.init(arena.allocator(), &kit.pkg(data_bzl, "load(\":defs.bzl\", \"d\")\nr(name = \"t\", dep = \":dep\")\nd(name = \"dep\")\n"));
     defer f.deinit();
     const Run = struct {
         in: values.In,
@@ -427,10 +428,10 @@ test "provider values: a value in a set is refused with the path to the set, thr
     defer arena.deinit();
     const a = arena.allocator();
     const top =
-        \\S = transitive_set(reductions = {"r": _reduce})
-        \\
         \\def _reduce(children, v):
         \\    return len
+        \\
+        \\S = transitive_set(reductions = {"r": _reduce})
         \\
     ;
     const in_value = kit.one(top, "    x = ctx.actions.tset(S, value = [lambda: 1])\n    out = struct(s = ctx.actions.tset(S, children = [ctx.actions.tset(S), x]))");
@@ -455,7 +456,7 @@ test "provider values: a dependency whose own providers a store cannot keep is r
         \\r = rule(impl = _impl, attrs = {"dep": attrs.dep()})
         \\bad = rule(impl = _bad, attrs = {})
         \\
-    , "r(name = \"t\", dep = \":b\")\nbad(name = \"b\")\n");
+    , "load(\":defs.bzl\", \"bad\")\nr(name = \"t\", dep = \":b\")\nbad(name = \"b\")\n");
     try t.expectEqualStrings(message("providers[OutInfo].out", "the dependency `root//pkg:b ({L})`, whose providers a store cannot keep"), try refused(a, &files, "//pkg:t"));
 }
 
