@@ -380,7 +380,8 @@ const Out = struct {
                 o.flag(b.negative);
                 o.str(b.magnitude);
             },
-            .float => |bits| o.bytes(&std.mem.toBytes(std.mem.nativeToLittle(u64, bits))),
+            // Any NaN as the one the reader takes.
+            .float => |bits| o.bytes(&std.mem.toBytes(std.mem.nativeToLittle(u64, if (std.math.isNan(@as(f64, @bitCast(bits)))) canonical_nan else bits))),
             .string, .dependency, .cell_path => |s| o.str(s),
             .list, .tuple, .set => |vs| o.values(vs),
             .dict => |es| {

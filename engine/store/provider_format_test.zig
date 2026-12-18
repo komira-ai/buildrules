@@ -185,6 +185,7 @@ test "provider format: a varint is written in its shortest form, an int as its z
         .{ .v = .{ .int = std.math.minInt(i64) }, .bytes = "\x03\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01" },
         .{ .v = .{ .float = format.floatBits(1.0) }, .bytes = "\x05\x00\x00\x00\x00\x00\x00\xf0\x3f" },
         .{ .v = .{ .float = format.floatBits(-std.math.nan(f64)) }, .bytes = "\x05\x00\x00\x00\x00\x00\x00\xf8\x7f" },
+        .{ .v = .{ .float = 0xfff0000000000001 }, .bytes = "\x05\x00\x00\x00\x00\x00\x00\xf8\x7f" },
         .{ .v = .{ .string = "" }, .bytes = "\x06\x00" },
     };
     inline for (cases) |c| try t.expectEqualSlices(u8, oneBytes(c.bytes), try format.encode(a, try one(a, c.v)));
@@ -435,9 +436,9 @@ test "provider format: an action record that is not one is refused, naming the r
     defer arena.deinit();
     var diag: format.Diagnostic = .{};
     try t.expectError(error.BadAction, format.decode(arena.allocator(), "PRV\x01\x00\x00\x01\x04TACX", &diag));
-    try t.expectEqual(6, diag.offset);
+    try t.expectEqual(7, diag.offset);
     try t.expectEqual(error.BadMagic, diag.action.?);
-    try t.expectEqualStrings("provider format: the action record at byte 6 is not one: BadMagic", try explained(arena.allocator(), error.BadAction, diag));
+    try t.expectEqualStrings("provider format: the action record at byte 7 is not one: BadMagic", try explained(arena.allocator(), error.BadAction, diag));
     try t.expectEqualStrings("provider format: out of memory", try explained(arena.allocator(), error.OutOfMemory, .{}));
 }
 
@@ -447,7 +448,9 @@ test "provider format: an action record is read back equal, its bytes those reco
     const a = arena.allocator();
     const bytes = try format.encode(a, .{ .actions = &.{write_record} });
     const tact = try record.encode(a, write_record);
-    try t.expectEqualSlices(u8, bytes[7..], tact);
+    // The record is a string: its length (one byte, the record being shorter than 128 bytes) at byte 7, its bytes after.
+    try t.expectEqual(tact.len, bytes[7]);
+    try t.expectEqualSlices(u8, bytes[8..], tact);
     var diag: format.Diagnostic = .{};
     const back = try format.decode(a, bytes, &diag);
     try t.expectEqualStrings("action write out.txt\n", try kit.describe(a, back));

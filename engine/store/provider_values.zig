@@ -81,11 +81,10 @@ const Seg = union(enum) {
     key: Value,
     key_of: usize,
     hidden: usize,
-    relative_to,
     child: usize,
     node_value,
-    projection: []const u8,
-    reduction: []const u8,
+    /// A projected or a reduced value of a node: `list` is `projections` or `reductions`.
+    part: struct { list: []const u8, name: []const u8 },
 };
 
 /// Where a node was first met: in the providers (`parent` null), or in a node; the path from there.
@@ -170,12 +169,12 @@ const Conv = struct {
         }
         const projections = try c.a.alloc(format.Value, s.projections.len);
         for (s.projections, projections, s.definition.projections[0..s.projections.len]) |x, *o, p| {
-            c.segs[0] = .{ .projection = p.name };
+            c.segs[0] = .{ .part = .{ .list = "projections", .name = p.name } };
             o.* = try c.value(x, 1);
         }
         const reductions = try c.a.alloc(format.Value, s.reductions.len);
         for (s.reductions, reductions, s.definition.reductions) |x, *o, r| {
-            c.segs[0] = .{ .reduction = r.name };
+            c.segs[0] = .{ .part = .{ .list = "reductions", .name = r.name } };
             o.* = try c.value(x, 1);
         }
         // A set is made from a definition a global named only (set.zig refuses one no global has named).
@@ -230,7 +229,9 @@ const Conv = struct {
     }
 
     fn value(c: *Conv, v: Value, depth: usize) ConvError!format.Value {
-        if (depth >= format.max_depth) return c.refuse(.deep, depth);
+        // The path holds the provider too: a value is at `depth - 1` as storable.zig and the reader count, which take less than
+        // `max_depth`.
+        if (depth > format.max_depth) return c.refuse(.deep, depth);
         return switch (v) {
             .none => .none,
             .bool => |b| .{ .bool = b },
@@ -277,13 +278,13 @@ const Conv = struct {
         }
         if (analysis.label.Label.fromValue(v)) |l| return .{ .label = .{ .form = labelForm(l.form), .text = try l.of.text(c.a) } };
         if (analysis.label.CellPath.fromValue(v)) |p| return .{ .cell_path = p.text };
-        if (analysis.Artifact.fromValue(v)) |x| return .{ .artifact = try boxed(c.a, x) };
-        if (analysis.OutputArtifact.fromValue(v)) |x| return .{ .output_artifact = try boxed(c.a, x.artifact) };
+        if (analysis.Artifact.fromValue(v)) |x| return .{ .artifact = try c.artifact(x, depth - 1, depth) };
+        if (analysis.OutputArtifact.fromValue(v)) |x| return .{ .output_artifact = try c.artifact(x.artifact, depth - 1, depth) };
         if (h.kind == &analysis.cmd_args.kind) return .{ .cmd_args = try c.cmdArgs(analysis.CmdArgs.fromValue(v).?, depth) };
         if (analysis.cmd_args.Inputs.fromValue(v)) |x| {
             // Its artifacts, then its groups (each a value of data a store keeps, as storable.zig says), as two lists.
             const artifacts = try c.a.alloc(format.Value, x.artifacts.len);
-            for (x.artifacts, artifacts) |y, *o| o.* = .{ .artifact = try boxed(c.a, y) };
+            for (x.artifacts, artifacts) |y, *o| o.* = .{ .artifact = try c.artifact(y, depth + 1, depth) };
             c.segs[depth] = .{ .field = "groups" };
             const groups = try c.values(x.groups, depth + 1);
             const fields = try c.a.dupe(format.Field, &.{ .{ .name = "artifacts", .value = .{ .list = artifacts } }, .{ .name = "groups", .value = .{ .list = groups } } });
@@ -322,6 +323,13 @@ const Conv = struct {
         return c.refuse(.{ .other = h.kind.name }, depth);
     }
 
+    /// The artifact `x`, at `nesting` as storable.zig and the reader count, met at `segs[0..depth]`: refused when its associated
+    /// artifacts nest as deep as a reader reads (storable.zig, `within`).
+    fn artifact(c: *Conv, x: *const analysis.Artifact, nesting: usize, depth: usize) ConvError!*const format.Artifact {
+        if (!analysis.storable.within(x, nesting)) return c.refuse(.deep, depth);
+        return boxed(c.a, x);
+    }
+
     /// One of Buck2's other values (`format.Object`), its fields named `names`.
     fn object(c: *Conv, kind: format.ObjectKind, names: []const []const u8, xs: []const Value, depth: usize) ConvError!format.Value {
         return .{ .object = .{ .kind = kind, .fields = try c.named(names, xs, depth) } };
@@ -339,7 +347,7 @@ const Conv = struct {
         const p = x.options orelse return out;
         var relative_to: ?*const format.Value = null;
         if (p.relative_to) |r| {
-            c.segs[depth] = .relative_to;
+            c.segs[depth] = .{ .field = "relative_to" };
             const y = try c.a.create(format.Value);
             y.* = try c.value(r, depth + 1);
             relative_to = y;
@@ -392,11 +400,9 @@ fn segText(a: Allocator, s: Seg) Allocator.Error![]const u8 {
         .key => |k| std.fmt.allocPrint(a, "[{f}]", .{Repr{ .v = k }}),
         .key_of => |i| std.fmt.allocPrint(a, ".keys()[{d}]", .{i}),
         .hidden => |i| std.fmt.allocPrint(a, ".hidden[{d}]", .{i}),
-        .relative_to => ".relative_to",
         .child => |i| std.fmt.allocPrint(a, ".children[{d}]", .{i}),
         .node_value => ".value",
-        .projection => |n| std.fmt.allocPrint(a, ".projections[\"{s}\"]", .{n}),
-        .reduction => |n| std.fmt.allocPrint(a, ".reductions[\"{s}\"]", .{n}),
+        .part => |p| std.fmt.allocPrint(a, ".{s}[\"{s}\"]", .{ p.list, p.name }),
     };
 }
 

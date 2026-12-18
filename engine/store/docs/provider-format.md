@@ -5,7 +5,8 @@ records of its actions, as one string of bytes. `provider_format.zig` writes and
 what the analysis returned, and refuses a value a store cannot keep. The golden files `testdata/prv1_*.hex` are documents of this
 format written by hand, each byte annotated.
 
-The bytes are canonical: equal documents are equal bytes, and the reader refuses any other bytes for a document. Two analyses that
+The bytes are canonical: equal documents are equal bytes, and the reader refuses bytes that are not the bytes the writer gives for
+the document they hold (every NaN is written as one, so two NaNs are one value). Two analyses that
 return equal providers, made from equal sets in the same order, and register equal actions give equal bytes, whatever the addresses
 of their values and whatever order their sets were found in.
 
@@ -79,8 +80,9 @@ and `groups`; `WriteJsonCliArgs` has `artifact` and `content`.
 - 1, a source: its cell, its package and its path below the package (strings);
 - 2, an output: its owner (string), the dynamic step that declared it (optional varint; none for the analysis of the target), its path
   (string), the parts of its path its short path leaves out (varint), its type (byte: 0 a file or a directory, 1 a file, 2 a directory,
-  as the action record's), whether its path is content based (bool), what makes it (byte 1 and the index of an action of this
-  document, or byte 2 and the number of a dynamic step), and its tree's digest (optional, 32 bytes);
+  as the action record's), whether its path is content based (bool), what makes it (byte 1 and the index of an action of its
+  owner's analysis, which is this document's actions only when the owner is this document's target; or byte 2 and the number of a
+  dynamic step), and its tree's digest (optional, 32 bytes);
 
 then the path projected below it (string, empty for none), the parts of that path its short path leaves out (varint), and its
 associated artifacts (count, artifacts).

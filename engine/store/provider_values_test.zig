@@ -7,6 +7,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const analysis = @import("analysis");
+const eval = @import("starlark_eval");
 const format = @import("provider_format.zig");
 const values = @import("provider_values.zig");
 const kit = @import("provider_kit_test.zig");
@@ -20,6 +21,7 @@ fn shown(a: Allocator, files: []const [2][]const u8, target: []const u8) ![]cons
     try f.init(a, files);
     defer f.deinit();
     const d = try f.analyse(target);
+    try t.expect(d.collection.storable);
     var refusal: values.Refusal = .{};
     const bytes = values.write(a, d.in(), &refusal) catch |e| {
         if (e == error.Unstorable) std.debug.print("refused: {s}\n", .{refusal.message});
@@ -172,7 +174,7 @@ const data_bzl =
     \\        OutInfo(out = 1),
     \\        ctx.label, ctx.label.configured_target(), ctx.label.raw_target(), ctx.label.path, ctx.attrs.dep, ctx.attrs.dep.label,
     \\        test_artifact("x").project("inc/x.h", hide_prefix = True), o, w, dir, late, o.as_output(), test_artifact("x").with_associated_artifacts([test_artifact("a")]),
-    \\        c, cmd_args(), cmd_args(c).inputs, ctx.actions.write_json("j.json", {"a": o}, with_inputs = True),
+    \\        c, cmd_args(), cmd_args(c).inputs, cmd_args(s.project_as_args("p")).inputs, ctx.actions.write_json("j.json", {"a": o}, with_inputs = True),
     \\        s, s.project_as_args("p"), s.project_as_args("p", ordering = "postorder"), s.project_as_args("p", ordering = "topological"),
     \\        s.project_as_args("p", ordering = "bfs"), s.project_as_json("j", ordering = "dfs"), s.reduce("n"),
     \\        helper, b, S, value,
@@ -204,7 +206,7 @@ test "provider values: Buck2's values of data, artifacts, command lines, sets, p
         \\node 0 root//pkg/defs.bzl:S by root//pkg:t ({L}) #0 children [] value "v" projections ["v", "v"] reductions [1]
         \\node 1 root//pkg/defs.bzl:S by root//pkg:t ({L}) #1 children [0] value "w" projections ["w", "w"] reductions [2]
         \\provider :DefaultInfo sub_targets={} default_outputs=[] other_outputs=[]
-        \\provider root//pkg/defs.bzl:OutInfo out=[None, True, 1, big(-400000000000000000), float(3fe0000000000000), "s", (1, 2), {"k": [1]}, set(2, 1), struct(z=1, a=2), record R(a=1), enum E[1]=y, range(1, 10, 3), root//pkg/defs.bzl:OutInfo(out=1), label/providers root//pkg:t ({L}), label/configured_target root//pkg:t ({L}), label/target root//pkg:t ({L}), cellpath root//pkg, dep root//pkg:dep ({L}), label/providers root//pkg:dep ({L}), artifact <src root// x projected inc/x.h hidden 1>, artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>, artifact <out root//pkg:t ({L}) {t}/w.txt hidden 0 file content_based action 0>, artifact <out root//pkg:t ({L}) {t}/dir hidden 0 directory content_based action 1>, artifact <out root//pkg:t ({L}) {t}/late hidden 0 file_or_directory content_based dynamic 0>, output <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>, artifact <src root// x with artifact <src root// a>>, cmd_args(["a", artifact <src root// y>], hidden=[artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>], options=<relative_to=artifact <src root// z> parent=2 relative_to_parent=1 ignore_artifacts=true salt_hidden=false quote=true absolute_prefix="/p/" absolute_suffix=".s" delimiter="," format="--x={}" prepend="-I" replace("a+", "b")>), cmd_args([], hidden=[]), command_line_inputs{artifacts=[artifact <src root// y>, artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>, artifact <src root// z>], groups=[]}, write_json_cli_args{artifact=artifact <out root//pkg:t ({L}) {t}/j.json hidden 0 file content_based action 4>, content={"a": artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>}}, tset #1, projection args #1[0] preorder, projection args #1[0] postorder, projection args #1[0] topological, projection args #1[0] bfs, projection json #1[1] dfs, 2, fn def root//pkg/defs.bzl:helper, fn rule root//pkg/defs.bzl:b, fn transitive_set root//pkg/defs.bzl:S, dynamic root//pkg:t ({L}) #1, validation_spec{name="v", validation_result=artifact <src root// r>, optional=True}, command_executor_config{local_enabled=True, remote_enabled=False}, required_test_local_resource{name="r", listing=False, execution=True}]
+        \\provider root//pkg/defs.bzl:OutInfo out=[None, True, 1, big(-400000000000000000), float(3fe0000000000000), "s", (1, 2), {"k": [1]}, set(2, 1), struct(z=1, a=2), record R(a=1), enum E[1]=y, range(1, 10, 3), root//pkg/defs.bzl:OutInfo(out=1), label/providers root//pkg:t ({L}), label/configured_target root//pkg:t ({L}), label/target root//pkg:t ({L}), cellpath root//pkg, dep root//pkg:dep ({L}), label/providers root//pkg:dep ({L}), artifact <src root// x projected inc/x.h hidden 1>, artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>, artifact <out root//pkg:t ({L}) {t}/w.txt hidden 0 file content_based action 0>, artifact <out root//pkg:t ({L}) {t}/dir hidden 0 directory content_based action 1>, artifact <out root//pkg:t ({L}) {t}/late hidden 0 file_or_directory content_based dynamic 0>, output <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>, artifact <src root// x with artifact <src root// a>>, cmd_args(["a", artifact <src root// y>], hidden=[artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>], options=<relative_to=artifact <src root// z> parent=2 relative_to_parent=1 ignore_artifacts=true salt_hidden=false quote=true absolute_prefix="/p/" absolute_suffix=".s" delimiter="," format="--x={}" prepend="-I" replace("a+", "b")>), cmd_args([], hidden=[]), command_line_inputs{artifacts=[artifact <src root// y>, artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>, artifact <src root// z>], groups=[]}, command_line_inputs{artifacts=[], groups=[projection args #1[0] preorder]}, write_json_cli_args{artifact=artifact <out root//pkg:t ({L}) {t}/j.json hidden 0 file content_based action 4>, content={"a": artifact <out root//pkg:t ({L}) {t}/o hidden 0 file_or_directory content_based action 3>}}, tset #1, projection args #1[0] preorder, projection args #1[0] postorder, projection args #1[0] topological, projection args #1[0] bfs, projection json #1[1] dfs, 2, fn def root//pkg/defs.bzl:helper, fn rule root//pkg/defs.bzl:b, fn transitive_set root//pkg/defs.bzl:S, dynamic root//pkg:t ({L}) #1, validation_spec{name="v", validation_result=artifact <src root// r>, optional=True}, command_executor_config{local_enabled=True, remote_enabled=False}, required_test_local_resource{name="r", listing=False, execution=True}]
         \\action copy dir
         \\action write w.txt
         \\action write_json j.json
@@ -389,6 +391,11 @@ test "provider values: each function a store cannot keep by reference, and each 
         \\
         \\unnamed = [rule(impl = redefined, attrs = {})]
         \\
+        \\def _p(v):
+        \\    return "x"
+        \\
+        \\S = transitive_set(args_projections = {"p": _p})
+        \\
     ;
     const Case = struct { body: []const u8, want: []const u8 };
     const cases = [_]Case{
@@ -399,11 +406,10 @@ test "provider values: each function a store cannot keep by reference, and each 
         .{ .body = "    out = set([partial(redefined)])", .want = message("providers[OutInfo].out[0]", "a `partial`") },
         .{ .body = "    out = unnamed[0]", .want = message("providers[OutInfo].out", "a rule no global named") },
         .{ .body = "    out = transitive_set()", .want = message("providers[OutInfo].out", "a transitive set definition no global named") },
-        .{ .body = "    out = struct(t = int)", .want = message("providers[OutInfo].out.t", "a value of type `type`") },
+        .{ .body = "    out = struct(t = typing.Any)", .want = message("providers[OutInfo].out.t", "a value of type `type`") },
         .{ .body = "    out = json", .want = message("providers[OutInfo].out", "a value of type `namespace`") },
         .{ .body = "    out = ctx.actions", .want = message("providers[OutInfo].out", "a value of type `AnalysisActions`") },
-        .{ .body = "    out = cmd_args(\"a\", hidden = [OutInfo(out = len)])", .want = message("providers[OutInfo].out.hidden[0].out", "the builtin function `len`") },
-        .{ .body = "    out = cmd_args(\"a\", relative_to = test_artifact(\"z\"))\n    out = [out, cmd_args(len)]", .want = message("providers[OutInfo].out[1][0]", "the builtin function `len`") },
+        .{ .body = "    s = ctx.actions.tset(S, value = lambda: 1)\n    out = cmd_args(\"a\", hidden = [s.project_as_args(\"p\")])", .want = message("providers[OutInfo].out.hidden[0].value", "a lambda of `root//pkg/defs.bzl`") },
     };
     inline for (cases) |c| {
         var f: kit.Fixture = undefined;
@@ -455,19 +461,60 @@ test "provider values: a dependency whose own providers a store cannot keep is r
     try t.expectEqualStrings(message("providers[OutInfo].out", "the dependency `root//pkg:b ({L})`, whose providers a store cannot keep"), try refused(a, &files, "//pkg:t"));
 }
 
-test "provider values: a value nested deeper than 1000 is refused at the depth" {
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const files = kit.one("", "    out = None\n    for i in range(1000):\n        out = [out]");
+/// The flag the analysis of `//pkg:t` gave its providers, whose field `out` holds `None` inside `n` lists, and what `write` gives.
+fn nested(a: Allocator, comptime n: []const u8) !struct { storable: bool, refusal: ?[]const u8 } {
+    const files = kit.one("", "    out = None\n    for i in range(" ++ n ++ "):\n        out = [out]");
     var f: kit.Fixture = undefined;
     try f.init(a, &files);
     defer f.deinit();
     const d = try f.analyse("//pkg:t");
     var refusal: values.Refusal = .{};
-    try t.expectError(error.Unstorable, values.write(a, d.in(), &refusal));
-    // The field's value is at depth 2 of the path (the provider, the field): 998 elements below it, the value is at 1000.
-    try t.expectEqualStrings(message("providers[OutInfo].out" ++ "[0]" ** 998, "a value nested deeper than 1000"), refusal.message);
+    _ = values.write(a, d.in(), &refusal) catch |e| switch (e) {
+        error.Unstorable => return .{ .storable = d.collection.storable, .refusal = refusal.message },
+        else => return e,
+    };
+    return .{ .storable = d.collection.storable, .refusal = null };
+}
+
+test "provider values: a value nested as deep as a store reads is refused at the depth, one a level less is written, as the analysis marked them" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A field's value is at depth 1: None inside 998 lists is at 999, read; inside 999 lists, at 1000, which a reader refuses.
+    const fits = try nested(a, "998");
+    try t.expect(fits.storable);
+    try t.expectEqual(null, fits.refusal);
+    const deep = try nested(a, "999");
+    try t.expect(!deep.storable);
+    try t.expectEqualStrings(message("providers[OutInfo].out" ++ "[0]" ** 999, "a value nested deeper than 1000"), deep.refusal.?);
+}
+
+test "provider values: an artifact whose associated artifacts nest as deep as a store reads is refused, as the analysis marks it" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    const files = kit.one("", "    out = test_artifact(\"x\")");
+    try f.init(a, &files);
+    defer f.deinit();
+    const d = try f.analyse("//pkg:t");
+    // Buck2's methods that nest associated artifacts are not here (engine/analysis's artifact.zig): the chain is made in place of
+    // `out`, 999 artifacts below the one the field holds, the last at depth 1000.
+    const out = d.collection.providers[1];
+    const leaf = analysis.Artifact.fromValue(out.values[0]).?;
+    var x = leaf;
+    for (0..999) |_| x = try analysis.artifact.withAssociated(a, leaf, try a.dupe(*const analysis.Artifact, &.{x}));
+    var held = out.*;
+    held.values = try a.dupe(eval.value.Value, &.{x.toValue()});
+    var c = d.collection.*;
+    c.providers = try a.dupe(*analysis.Instance, &.{ d.collection.providers[0], &held });
+    analysis.storable.mark(&c, &.{});
+    try t.expect(!c.storable);
+    var in = d.in();
+    in.providers = &c;
+    var refusal: values.Refusal = .{};
+    try t.expectError(error.Unstorable, values.write(a, in, &refusal));
+    try t.expectEqualStrings(message("providers[OutInfo].out", "a value nested deeper than 1000"), refusal.message);
 }
 
 test "provider values: every allocation of a refused write refused in turn gives out of memory, then the refusal" {

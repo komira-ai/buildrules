@@ -8,7 +8,8 @@
 //! and name (engine/store/docs/provider-format.md, "function"): a function made by a `def` at the top level of a module that the
 //! module's global of its name holds (`topLevel`), and a rule a global named. Any other function (a `lambda`, a `def` inside another
 //! function, which is a closure, a builtin, a bound method, a `partial`), a type, a record or enum type, a namespace (`json`, which holds
-//! builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list that holds itself) is not.
+//! builtins), a provider type and any other host value are not. A value nested past `max_nesting` (a list that holds itself) is
+//! not, nor an artifact whose associated artifacts, each a level below the one it is associated with, are (`within`).
 //!
 //! The flag is computed when a collection is made from what an analysis returned, after the analysis froze it: no later change can
 //! make a stored value hold a lambda or a closure.
@@ -73,7 +74,7 @@ pub fn topLevel(f: *const eval.value.Function) bool {
     for (m.resolution.globals, m.slots) |n, slot| {
         if (!std.mem.eql(u8, n, f.name)) continue;
         // The global a def ran is assigned when the def runs, so it holds a value: this function, or what was assigned to it after.
-        return switch (slot orelse .none) {
+        return switch (slot.?) {
             .function => |g| g == f,
             else => false,
         };
@@ -90,8 +91,14 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
     }
     if (collection.Dependency.fromValue(v)) |d| return d.collection.storable;
     if (label.Label.fromValue(v) != null or h.kind == &label.cell_path_kind or h.kind == &test_info.resource_kind) return true;
-    if (h.kind == &artifact.kind or h.kind == &artifact.output_kind) return true;
-    if (h.kind == &cmd_args.inputs_kind) return every(cmd_args.Inputs.fromValue(v).?.groups, others, depth);
+    if (artifact.Artifact.fromValue(v)) |x| return within(x, depth);
+    if (artifact.OutputArtifact.fromValue(v)) |x| return within(x.artifact, depth);
+    if (cmd_args.Inputs.fromValue(v)) |x| {
+        // Kept as a list of its artifacts and a list of its groups: each artifact two levels below it.
+        var all = every(x.groups, others, depth + 1);
+        for (x.artifacts) |y| all = within(y, depth + 2) and all;
+        return all;
+    }
     if (cmd_args.CmdArgs.fromValue(v)) |c| {
         const relative = if (c.options) |o| if (o.relative_to) |r| at(r, others, depth + 1) else true else true;
         const items = every(c.items.items, others, depth);
@@ -127,5 +134,14 @@ fn every(xs: []const Value, others: []const Kind, depth: usize) bool {
 fn keys(ks: []const eval.value.Key, others: []const Kind, depth: usize) bool {
     var all = true;
     for (ks) |k| all = at(k.value, others, depth + 1) and all;
+    return all;
+}
+
+/// Whether the artifact `x`, at `depth`, and its associated artifacts, each a level below the one it is associated with, are nested
+/// less than `max_nesting` deep: a store reads no deeper (engine/store/provider_format.zig).
+pub fn within(x: *const artifact.Artifact, depth: usize) bool {
+    if (depth == eval.value.max_nesting) return false;
+    var all = true;
+    for (x.associated) |y| all = within(y, depth + 1) and all;
     return all;
 }

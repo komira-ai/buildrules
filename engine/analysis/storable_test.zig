@@ -186,3 +186,18 @@ fn collectionsRun(_: void, a: Allocator, refused: bool) !void {
 test "storable: a collection and a dependency are storable when their providers are" {
     try kit.sweepRuns({}, collectionsRun);
 }
+
+test "storable: an artifact is storable while its associated artifacts, each a level below, nest less than 1000 deep" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const leaf = analysis.Artifact.fromValue(try analysis.artifact.source(a, .{ .package = .{ .cell = "root", .path = "" }, .path = "x" })).?;
+    // A chain of 1000 artifacts, each but the last associated with the next.
+    var x = leaf;
+    for (0..999) |_| x = try analysis.artifact.withAssociated(a, leaf, try a.dupe(*const analysis.Artifact, &.{x}));
+    try t.expect(analysis.storable.within(x, 0));
+    try t.expect(!analysis.storable.within(x, 1));
+    // As a value: kept on its own, not one level down.
+    try t.expect(analysis.storable.storable(x.toValue(), &.{}));
+    try t.expect(!analysis.storable.storable(.{ .tuple = &.{x.toValue()} }, &.{}));
+}
