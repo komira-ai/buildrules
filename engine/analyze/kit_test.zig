@@ -1,6 +1,6 @@
 //! What the tests of the module share: a repository in memory whose packages are evaluated with the module's natives and `count()`, its
 //! targets configured for `//cfg:linux` and each analysed with `analyze` after its dependencies, their providers given back from a
-//! table (`Fixture`); a result as text (`Fixture.text`, `outcome`); and each run again with allocations refused, one call stack at a time
+//! table (`Fixture`); a result as text (`Fixture.shown`, `outcome`); and each run again with allocations refused, one call stack at a time
 //! (`sweepRuns`), as the other modules' kits do.
 
 const std = @import("std");
@@ -88,6 +88,9 @@ pub const Options = struct {
     stand_ins: []const [2][]const u8 = &.{},
     /// Target labels whose providers are not given: `DepProviders` has none for them, and they are never analysed.
     withheld: []const []const u8 = &.{},
+    /// A platform: when set, the target is analysed as the forward node that stands for it in this platform's configuration, as
+    /// engine/config makes one for a rule's incoming transition (its values and its one dependency the target for `//cfg:linux`).
+    forward_from: ?[]const u8 = null,
     limits: analyze.Limits = .{},
 };
 
@@ -107,6 +110,8 @@ pub const Fixture = struct {
     /// Pairs `[dependency, configured label of its stand-in]` of the stand-ins analysed.
     subs: std.ArrayList([2][]const u8) = .empty,
     failure: analyze.Failure = .{},
+    /// The configuration of `Options.forward_from`, once `top` made the forward node.
+    from: ?*const config.Configuration = null,
 
     pub const Done = struct { label: []const u8, result: analyze.Result, digest: [32]u8 };
 
@@ -155,13 +160,34 @@ pub const Fixture = struct {
         return (try f.targets.requested(n, f.cfg, .named)).?;
     }
 
+    /// The target `text` as `outcome` analyses it: its configured node (`node`), or the forward node `Options.forward_from` names.
+    pub fn top(f: *Fixture, text: []const u8) !*const config.configured.Node {
+        const n = try f.node(text);
+        const from = f.options.forward_from orelse return n;
+        const cfg = try f.a.create(config.Configuration);
+        cfg.* = try config.platform.configurationOf(&f.graph, try f.label(from));
+        f.from = cfg;
+        const deps = try f.a.alloc(*const config.configured.Node, 1);
+        deps[0] = n;
+        const fwd = try f.a.create(config.configured.Node);
+        fwd.* = .{ .label = config.data.configured(n.label.label, cfg), .node = n.node, .values = n.values, .execution = null, .deps = deps, .forward = n };
+        return fwd;
+    }
+
+    /// The result of `top(text)`, analysed as `analyseNode` does.
+    pub fn analyseTop(f: *Fixture, text: []const u8) anyerror!analyze.Result {
+        return f.analyseNode(try f.top(text));
+    }
+
     /// The result of the target `text`, analysed after each of its dependencies (each once; a stand-in in the place of its dependency, a
     /// withheld one not at all).
     pub fn analyse(f: *Fixture, text: []const u8) !analyze.Result {
         return f.analyseNode(try f.node(text));
     }
 
-    pub fn analyseNode(f: *Fixture, n: *const config.configured.Node) !analyze.Result {
+    /// `analyse` over a configured node. Its error set is named (`anyerror`), since it and `analyse` call each other and an inferred set
+    /// cannot depend on itself.
+    pub fn analyseNode(f: *Fixture, n: *const config.configured.Node) anyerror!analyze.Result {
         const key = try n.label.text(f.a);
         for (f.done.items) |d| if (std.mem.eql(u8, d.label, key)) return d.result;
         for (n.deps) |d| {
@@ -209,9 +235,10 @@ pub const Fixture = struct {
     }
 
     /// `text` with the output directory of each target analysed (`out/root/<package>/<name>__<hash>`) written `{<name>}`, and the
-    /// configuration of `//cfg:linux` written `{L}`.
+    /// configuration of `//cfg:linux` written `{L}`, and that of `Options.forward_from` written `{F}`.
     pub fn plain(f: *Fixture, text: []const u8) ![]const u8 {
         var s = try std.mem.replaceOwned(u8, f.a, text, try f.cfg.text(f.a), "{L}");
+        if (f.from) |c| s = try std.mem.replaceOwned(u8, f.a, s, try c.text(f.a), "{F}");
         for (f.done.items) |d| {
             const dir = try analysis.out_path.output(f.a, d.result.label, "");
             s = try std.mem.replaceOwned(u8, f.a, s, dir, try std.fmt.allocPrint(f.a, "{{{s}}}", .{d.result.label.label.name}));
@@ -221,7 +248,7 @@ pub const Fixture = struct {
 
     /// The bytes of `r` (`Result.bytes`), `plain`, each `action` line written `action <category> <identifier | -> -> [<output>, ...]`
     /// and each digest of a file `<digest>`.
-    pub fn text(f: *Fixture, r: analyze.Result) ![]const u8 {
+    pub fn shown(f: *Fixture, r: analyze.Result) ![]const u8 {
         const bytes = try r.bytes(f.a);
         var out: std.Io.Writer.Allocating = .init(f.a);
         const w = &out.writer;
@@ -257,17 +284,17 @@ fn callCount(_: *Eval, ptr: *const anyopaque, _: eval.value.Args) Error!Value {
     return .none;
 }
 
-/// The text of analysing `target` over `files` (`Fixture.text`) with its `file` lines left out; or the failure: `error: <message>`.
+/// The text of analysing `target` over `files` (`Fixture.shown`) with its `file` lines left out; or the failure: `error: <message>`.
 pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8, options: Options) ![]const u8 {
     var f: Fixture = undefined;
     f.init(a, files, options) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
     defer f.deinit();
-    const r = f.analyse(target) catch |e| switch (e) {
+    const r = f.analyseTop(target) catch |e| switch (e) {
         error.AnalysisFailed => return f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})),
         error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{f.graph.message}),
         else => return e,
     };
-    const all = try f.text(r);
+    const all = try f.shown(r);
     var out: std.Io.Writer.Allocating = .init(a);
     var lines = std.mem.splitScalar(u8, all, '\n');
     while (lines.next()) |line| {

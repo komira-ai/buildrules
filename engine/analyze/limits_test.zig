@@ -38,7 +38,9 @@ test "limits: a value that is not a number of at least 1 that fits is refused, n
         .{ "--analysis-max-steps=1e9", "--analysis-max-steps: `1e9` is not a number of at least 1" },
         .{ "--analysis-max-steps=18446744073709551616", "--analysis-max-steps: `18446744073709551616` is not a number of at least 1" },
         .{ "--analysis-max-bytes=12k", "--analysis-max-bytes: `12k` is not a number of at least 1" },
+        .{ "--analysis-max-bytes=", "--analysis-max-bytes: `` is not a number of at least 1" },
         .{ "--analysis-max-bytes=0", "--analysis-max-bytes: `0` is not a number of at least 1" },
+        .{ "--analysis-max-bytes=18446744073709551616", "--analysis-max-bytes: `18446744073709551616` is not a number of at least 1" },
     };
     for (cases) |c| {
         var l: Limits = .{};

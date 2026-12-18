@@ -9,7 +9,7 @@ test "validity: every call of the package's tree is a file, in order, with what 
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const files = kit.pkg("def _r(ctx):\n    return [DefaultInfo()]\nr = rule(impl = _r, attrs = {})\n", "r(name = \"t\", )\nglob([\"*.txt\"])\n") ++ [_][2][]const u8{.{ "a.txt", "a" }};
+    const files = comptime kit.pkg("def _r(ctx):\n    return [DefaultInfo()]\nr = rule(impl = _r, attrs = {})\n", "r(name = \"t\", )\nglob([\"*.txt\"])\n") ++ [_][2][]const u8{.{ "a.txt", "a" }};
     var f: kit.Fixture = undefined;
     try f.init(a, &files, .{});
     defer f.deinit();
@@ -28,14 +28,14 @@ test "validity: every call of the package's tree is a file, in order, with what 
     try t.expect(std.mem.indexOfScalar(u8, ops.items, 'l') != null);
     try t.expect(saw[0] and saw[2]);
     try t.expectEqualStrings("RULES", records[0].path);
-    const text = try f.text(r);
+    const text = try f.shown(r);
     try t.expect(std.mem.indexOf(u8, text, "\nfile read RULES <digest>\n") != null);
     try t.expect(std.mem.indexOf(u8, text, "\nfile list ") != null);
     try t.expect(std.mem.indexOf(u8, text, " failed not_found\n") != null);
 }
 
 test "validity: modules and config keys are sorted, each once, however often they were read (defect: a set that depends on the order of reads)" {
-    const files = kit.pkg(
+    const files = comptime kit.pkg(
         \\A = read_config("x", "mode") + read_config("x", "mode")
         \\def _r(ctx):
         \\    read_config("x", "level")

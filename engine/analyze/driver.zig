@@ -87,7 +87,12 @@ pub const Result = struct {
     /// what it saw), `module`, `toolchain` (the label and its digest in hexadecimal) and `config`. The same analysis gives the same bytes.
     pub fn bytes(r: *const Result, a: Allocator) (actions.record.EncodeError || Writer.Error)![]const u8 {
         var out: Writer.Allocating = .init(a);
-        const w = &out.writer;
+        try r.write(a, &out.writer);
+        return out.written();
+    }
+
+    /// Writes the bytes of the result (`bytes`) to `w`, allocating the texts it writes from `a`.
+    pub fn write(r: *const Result, a: Allocator, w: *Writer) (actions.record.EncodeError || Writer.Error)!void {
         try w.print("target {s}\nexecution {s}\nproviders ", .{ try r.label.text(a), r.execution orelse "-" });
         try eval.value.writeRepr(w, r.providers.toValue(), 0);
         for (r.actions) |x| {
@@ -107,7 +112,6 @@ pub const Result = struct {
         for (r.validity.toolchains) |x| try w.print("\ntoolchain {s} {s}", .{ x.label, &std.fmt.bytesToHex(x.digest, .lower) });
         for (r.validity.config_keys) |k| try w.print("\nconfig {s}", .{k});
         try w.writeByte('\n');
-        return out.written();
     }
 };
 
@@ -277,35 +281,33 @@ fn leave(s: *Session, saved: Saved) void {
 fn failed(a: Allocator, s: *Session, in: Inputs, target: []const u8, af: analysis.Failure, failure: *Failure) Error {
     const r = in.node.node.rule;
     const kind: Kind = if (s.ev.steps > in.limits.max_steps) .step_limit else if (s.budget.refused != null) .memory_limit else .starlark;
-    var out: Writer.Allocating = .init(a);
-    const w = &out.writer;
-    writeFailure(w, target, r, kind, in.limits, s.failure(), af.message) catch return error.OutOfMemory;
-    failure.* = .{ .kind = kind, .message = out.written(), .rendered = af.rendered };
+    const message = failureMessage(a, target, r, kind, in.limits, s.failure(), af.message) catch |e| return e;
+    failure.* = .{ .kind = kind, .message = message, .rendered = af.rendered };
     return error.AnalysisFailed;
 }
 
-fn writeFailure(w: *Writer, target: []const u8, r: *const rule.Rule, kind: Kind, l: Limits, f: eval.interp.Failure, message: []const u8) Writer.Error!void {
-    try w.print("{s}: rule `{s}`", .{ target, r.name.? });
-    switch (r.impl) {
-        .function => |x| try w.print(", implementation `{s}` at {s}:{d},", .{ x.name, x.module.path, defLine(x) }),
-        else => try w.print(" of {s}", .{r.path}),
-    }
-    switch (kind) {
-        .step_limit => try w.print(" was stopped at the step cap {s} ({d})", .{ Limits.steps_flag, l.max_steps }),
-        .memory_limit => try w.print(" was stopped at the memory cap {s} ({d} bytes)", .{ Limits.bytes_flag, l.max_bytes }),
-        else => {
-            try w.writeAll(" failed");
-            if (f.span) |span| try w.print(" at {s}:{d}", .{ f.module.?.path, lineOf(f.module.?.src, span.begin) });
-            try w.print(": {s}", .{message});
-        },
-    }
+/// The message of a failure (the file comment's table), one allocation for each of its parts.
+fn failureMessage(a: Allocator, target: []const u8, r: *const rule.Rule, kind: Kind, l: Limits, f: eval.interp.Failure, message: []const u8) Allocator.Error![]const u8 {
+    const impl = switch (r.impl) {
+        .function => |x| try std.fmt.allocPrint(a, ", implementation `{s}` at {s}:{d},", .{ x.name, x.module.path, defLine(x) }),
+        else => try std.fmt.allocPrint(a, " of {s}", .{r.path}),
+    };
+    const why = switch (kind) {
+        .step_limit => try std.fmt.allocPrint(a, " was stopped at the step cap {s} ({d})", .{ Limits.steps_flag, l.max_steps }),
+        .memory_limit => try std.fmt.allocPrint(a, " was stopped at the memory cap {s} ({d} bytes)", .{ Limits.bytes_flag, l.max_bytes }),
+        else => try std.fmt.allocPrint(a, " failed{s}: {s}", .{ if (f.span) |span| try std.fmt.allocPrint(a, " at {s}:{d}", .{ f.module.?.path, lineOf(f.module.?.src, span.begin) }) else "", message }),
+    };
+    return std.fmt.allocPrint(a, "{s}: rule `{s}`{s}{s}", .{ target, r.name.?, impl, why });
 }
 
-/// The line of the `def` (or `lambda`) that made `f`: where its module's resolution placed its scope.
+/// The line of the `def` (or `lambda`) that made `f`: where its module's resolution placed its scope, which every function has.
 fn defLine(f: *const eval.value.Function) u32 {
+    var line: u32 = 0;
     var it = f.module.resolution.scopes.iterator();
-    while (it.next()) |e| if (e.value_ptr.* == f.code.scope) return lineOf(f.module.src, e.key_ptr.*);
-    return 0;
+    while (it.next()) |e| {
+        if (e.value_ptr.* == f.code.scope) line = lineOf(f.module.src, e.key_ptr.*);
+    }
+    return line;
 }
 
 /// The line, from 1, of the byte `at` of `src`.

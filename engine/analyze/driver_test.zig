@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const kit = @import("kit_test.zig");
 const analyze = @import("analyze.zig");
+const tree = @import("tree");
 const t = std.testing;
 
 const default_info = "DefaultInfo(sub_targets={}, default_outputs=[], other_outputs=[])";
@@ -39,11 +40,11 @@ fn counted(a: Allocator, files: []const [2][]const u8, target: []const u8, optio
     var f: kit.Fixture = undefined;
     try f.init(a, files, options);
     defer f.deinit();
-    const r = f.analyse(target) catch |e| switch (e) {
+    const r = f.analyseTop(target) catch |e| switch (e) {
         error.AnalysisFailed => return .{ try f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})), f.calls },
         else => return e,
     };
-    return .{ try f.text(r), f.calls };
+    return .{ try f.shown(r), f.calls };
 }
 
 test "analyze: a dependency's rule implementation is never run; its providers are those DepProviders gives (defect: deps analysed again)" {
@@ -102,6 +103,22 @@ test "analyze: the analysis reads only the target's dependencies: another label 
     other = d.label;
     other.exec = d.label.cfg;
     try t.expect(try p.get(p.ctx, other) == null);
+    // Among a toolchain's label (an execution configuration) and one whose configuration's hash is unwritten, each is found by its
+    // whole label alone.
+    const dp = try f.analyse("//:d");
+    var tc = d.label;
+    tc.exec = d.label.cfg;
+    var unhashed = d.label;
+    unhashed.cfg.hash = null;
+    var several: analyze.driver.Read = .{ .deps = &.{
+        .{ .label = tc, .stored = .{ .collection = dp.providers, .digest = @splat(1) } },
+        .{ .label = unhashed, .stored = .{ .collection = dp.providers, .digest = @splat(2) } },
+        .{ .label = d.label, .stored = .{ .collection = s.providers, .digest = @splat(3) } },
+    } };
+    const q = several.providers();
+    try t.expect((try q.get(q.ctx, d.label)).? == s.providers);
+    try t.expect((try q.get(q.ctx, tc)).? == dp.providers);
+    try t.expect((try q.get(q.ctx, unhashed)).? == dp.providers);
 }
 
 /// `//:t`, of a rule whose implementation runs `body` (indented four spaces) and returns `[DefaultInfo()]`; `defs.bzl` runs `top` at its
@@ -178,11 +195,11 @@ test "analyze: a rule reading an undeclared config key is refused, naming the ke
 
 test "analyze: a failure names the target, the rule, the implementation's file and line, and where the code failed (defect: an unplaced error)" {
     const files = [_][2][]const u8{
-        .{ "defs.bzl", "load(\"//lib:help.bzl\", \"help\")\n\ndef _r(ctx):\n    return help(ctx)\n\nr = rule(impl = _r, attrs = {})\n" },
+        .{ "defs.bzl", "load(\"//lib:help.bzl\", \"help\")\n\ndef _unused():\n    return 1\n\ndef _r(ctx):\n    return help(ctx)\n\nr = rule(impl = _r, attrs = {})\n" },
         .{ "lib/help.bzl", "def help(ctx):\n    x = 1\n    fail(\"no luck for\", ctx.label.name)\n" },
         .{ "RULES", "load(\":defs.bzl\", \"r\")\nr(name = \"t\")\n" },
     };
-    try kit.expectOutcome(&files, "//:t", .{}, "error: root//:t ({L}): rule `r`, implementation `_r` at root//defs.bzl:3, failed at root//lib/help.bzl:3: fail: no luck for t");
+    try kit.expectOutcome(&files, "//:t", .{}, "error: root//:t ({L}): rule `r`, implementation `_r` at root//defs.bzl:6, failed at root//lib/help.bzl:3: fail: no luck for t");
     // A failure after the implementation returned, which no line of the code holds: an output never bound.
     const unbound = body("", "    ctx.actions.declare_output(\"out.txt\")");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -192,11 +209,16 @@ test "analyze: a failure names the target, the rule, the implementation's file a
 }
 
 test "analyze: a rule whose implementation is a builtin is named by its rule's file (defect: a crash on an impl with no def)" {
-    const files = kit.pkg("r = rule(impl = fail, attrs = {})\n", "r(name = \"t\")\n");
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const got = try kit.outcome(arena.allocator(), &files, "//:t", .{});
-    try t.expectStringStartsWith(got, "error: root//:t ({L}): rule `r` of root//defs.bzl failed: fail: <ctx label=\"root//:t ({L})\"");
+    const Run = struct {
+        const files = kit.pkg("r = rule(impl = fail, attrs = {})\n", "r(name = \"t\")\n");
+        fn run(_: void, a: Allocator, refused: bool) !void {
+            const got = try kit.outcome(a, &files, "//:t", .{});
+            const want = "error: root//:t ({L}): rule `r` of root//defs.bzl failed: fail: <ctx label=\"root//:t ({L})\"";
+            if (!refused or std.mem.startsWith(u8, got, want)) return t.expectStringStartsWith(got, want);
+            try t.expectStringStartsWith(got, "error: ");
+        }
+    };
+    try kit.sweepRuns({}, Run.run);
 }
 
 /// A target with an action of each module that adds to `ctx.actions` (engine/actions's `write`, engine/tset's `tset`, engine/dynamic's
@@ -247,10 +269,39 @@ test "analyze: the result holds the providers, each action's record, each dynami
         \\config jobs
         \\config mode
         \\
-    , .{ tc.label, &std.fmt.bytesToHex(tc.digest, .lower) })), try filesOf(a, try f.text(r)));
+    , .{ tc.label, &std.fmt.bytesToHex(tc.digest, .lower) })), try filesOf(a, try f.shown(r)));
     try t.expectEqual(@as(usize, 2), r.actions.len);
     try t.expectEqual(@as(usize, 1), r.pending.len);
     try t.expectEqualStrings("exec", r.execution.?);
+    // Each allocation refused in turn: an error, never another result.
+    try kit.expectOutcome(&full, "//:t", .{}, try kit.outcome(a, &full, "//:t", .{}));
+}
+
+test "analyze: a result's bytes are written whole or not at all: a writer out of room at any byte fails (defect: bytes cut short)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &full, .{});
+    defer f.deinit();
+    var r = try f.analyse("//:t");
+    // A file record of each kind: a digest, a digest the tree did not know, a failed call.
+    const files = [_]tree.Recording.Record{
+        .{ .op = .read, .path = "a", .seen = .{ .digest = @splat(0xab) } },
+        .{ .op = .digest, .path = "b", .seen = .unknown },
+        .{ .op = .stat, .path = "c", .seen = .{ .failed = .not_found } },
+    };
+    r.validity.files = &files;
+    const whole = try r.bytes(a);
+    try t.expect(std.mem.indexOf(u8, whole, "\nfile read a " ++ "ab" ** 32 ++ "\nfile digest b unknown\nfile stat c failed not_found\n") != null);
+    const room = try a.alloc(u8, whole.len);
+    for (0..whole.len) |k| {
+        var w: std.Io.Writer = .fixed(room[0..k]);
+        try t.expectError(error.WriteFailed, r.write(a, &w));
+    }
+    var w: std.Io.Writer = .fixed(room);
+    try r.write(a, &w);
+    try t.expectEqualStrings(whole, w.buffered());
 }
 
 /// `text` with only the `file` lines of `RULES` and `defs.bzl` kept of the file lines.
@@ -347,33 +398,24 @@ test "analyze: the config keys of the validity set are the package's and the imp
 test "analyze: a forward node runs no implementation; its providers are those of the target it stands for (defect: its rule run in the wrong configuration)" {
     const files = kit.pkg(
         \\P = provider(fields = ["x"])
-        \\def _to_exec(platform, refs):
-        \\    return refs.exec[PlatformInfo]
-        \\TO_EXEC = transition(impl = _to_exec, refs = {"exec": "//cfg:exec"})
         \\def _r(ctx):
         \\    count()
         \\    return [DefaultInfo(), P(x = "made")]
-        \\r = rule(impl = _r, attrs = {}, cfg = TO_EXEC)
-        \\def _stand(ctx):
-        \\    return [DefaultInfo(), P(x = "stored")]
-        \\stand = rule(impl = _stand, attrs = {})
+        \\r = rule(impl = _r, attrs = {})
         \\
-    ,
-        \\load(":defs.bzl", "stand")
-        \\r(name = "t")
-        \\stand(name = "s")
-        \\
-    );
+    , "r(name = \"t\")\n");
+    const options: kit.Options = .{ .forward_from = "//cfg:exec" };
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const got = try counted(arena.allocator(), &files, "//:t", .{ .stand_ins = &.{.{ "root//:t", "//:s" }} });
-    try t.expectEqual(@as(u32, 0), got[1]);
-    try kit.expectOutcome(&files, "//:t", .{ .stand_ins = &.{.{ "root//:t", "//:s" }} },
-        \\target root//:t ({L})
+    // The target for `//cfg:linux` runs its implementation once; the forward node for `//cfg:exec` runs none.
+    const got = try counted(arena.allocator(), &files, "//:t", options);
+    try t.expectEqual(@as(u32, 1), got[1]);
+    try kit.expectOutcome(&files, "//:t", options,
+        \\target root//:t ({F})
         \\execution -
         \\providers Providers([
     ++ default_info ++
-        \\, P(x="stored")])
+        \\, P(x="made")])
         \\module root//defs.bzl
         \\module root//prelude/prelude.bzl
         \\

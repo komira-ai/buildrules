@@ -1,5 +1,5 @@
-//! The limits of one analysis (the build engine's cache write rule 3: a limit on time and memory stops a runaway rule): a number of
-//! interpreter steps and a number of bytes held, each a flag of the program that runs the analysis, with a default.
+//! The limits of one analysis, which stop a runaway rule: a number of interpreter steps and a number of bytes held, each a flag of the
+//! program that runs the analysis, with a default.
 //!
 //! | flag | what it caps | default |
 //! |---|---|---|
