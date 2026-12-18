@@ -104,17 +104,22 @@ test "npm_lock: an edit of the lockfile, or an npm-shrinkwrap.json added beside 
 }
 
 test "npm_lock: a refusal of the lockfile fails the load with the entry's message, every refusal of the file together" {
-    const sha1 = v3(
+    const unpinned = v3(
         \\"": {"name": "fixture"},
         \\"node_modules/a": {"version": "1.0.0", "integrity": "
     ++ a1 ++
         \\"},
         \\"node_modules/b": {"version": "2.0.0"}
     );
-    try refused(paths_build, &.{.{ "pkg/package-lock.json", sha1 }}, "package-lock.json: packages[\"node_modules/a\"]: a@1.0.0: integrity is sha1, which is not a pin these rules accept; delete the entry from package-lock.json and run npm install to record the registry's sha512\n" ++
+    try refused(paths_build, &.{.{ "pkg/package-lock.json", unpinned }}, "package-lock.json: packages[\"node_modules/a\"]: a@1.0.0: integrity is sha1, which is not a pin these rules accept; delete the entry from package-lock.json and run npm install to record the registry's sha512\n" ++
         "package-lock.json: packages[\"node_modules/b\"]: has no integrity; nothing pins its bytes");
     try refused(paths_build, &.{.{ "pkg/package-lock.json", "{\"lockfileVersion\": 1, \"dependencies\": {}}" }}, "package-lock.json is lockfileVersion 1, which has no \"packages\" paths; run npm install --lockfile-version=3 with npm 7 or later");
     try refused(paths_build, &.{ .{ "pkg/package-lock.json", one }, .{ "pkg/npm-shrinkwrap.json", "{}" } }, "npm-shrinkwrap.json is beside package-lock.json; npm ci reads the shrinkwrap, so name it as the lockfile or delete one");
+    // Beside is the lockfile's directory, not the package's: a shrinkwrap in the package's directory is not beside `web/package-lock.json`,
+    // one in `web` is.
+    const web_build = "npm_lock(\"web/package-lock.json\")\n";
+    try refused(web_build ++ "fail(\"read\")\n", &.{ .{ "pkg/web/package-lock.json", one }, .{ "pkg/npm-shrinkwrap.json", "{}" } }, "fail: read");
+    try refused(web_build, &.{ .{ "pkg/web/package-lock.json", one }, .{ "pkg/web/npm-shrinkwrap.json", "{}" } }, "npm-shrinkwrap.json is beside package-lock.json; npm ci reads the shrinkwrap, so name it as the lockfile or delete one");
 }
 
 test "npm_lock: the entries are plain values, one struct per entry of packages in the order of the file" {
@@ -222,7 +227,7 @@ const Broken = struct {
     }
 };
 
-test "npm_lock: a look for npm-shrinkwrap.json that fails other than by its absence fails the load, and is recorded" {
+test "npm_lock: a look for npm-shrinkwrap.json that fails other than by its absence fails the load" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
