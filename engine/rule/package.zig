@@ -35,7 +35,7 @@
 //! | `get_base_path()` | `package_name()`, by Buck2's other name for it |
 //! | `get_cell_name()` | the package's cell |
 //! | `rule_exists(name)` | whether the package has a target of that name so far; build file only |
-//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none) |
+//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none). Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds |
 //! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
 //!
@@ -243,7 +243,8 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
 }
 
 /// The package `h` evaluated.
-fn result(h: *const Host) Package {
+fn result(h: *Host) Package {
+    h.package_config_reads = h.config_reads.items.len;
     return .{
         .path = h.package,
         .build_file = h.build_file,
@@ -312,6 +313,11 @@ pub const Host = struct {
     package_files: std.ArrayList([]const u8) = .empty,
     /// The refusal of the last load the tree could not answer, said after the interpreter's error.
     load_failure: ?[]const u8 = null,
+    /// Each config key `read_config` read, in the order of the reads (a key read twice is here twice): those of the package's evaluation,
+    /// then those of its rules' implementations that ran after it in its session (engine/analyze reads those of one analysis).
+    config_reads: std.ArrayList([]const u8) = .empty,
+    /// How many of `config_reads` the package's evaluation made: set when it is done.
+    package_config_reads: usize = 0,
 
     /// The type of the receiver of `rule` and of the natives (their `repr` names it: `<built-in method glob of package value>`).
     pub const receiver_kind: eval.value.HostKind = .{ .name = "package", .repr = writeHost };
@@ -587,6 +593,7 @@ fn readConfigFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidRules => return ev.fail("{}", &.{.{ .s = refusal.message }}),
     };
+    try h.config_reads.append(h.a, try h.a.dupe(u8, key.string));
     return switch (v) {
         .string => |s| .{ .string = s },
         .int => |i| Value.of(i),
