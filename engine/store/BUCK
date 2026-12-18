@@ -4,31 +4,41 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
     # The object store interface the records are read through; the modules whose values the provider format keeps (the providers of an
-    # analysis, its action records, its transitive sets and dynamic values, the rules it names) and the evaluator they are values of.
+    # analysis, its action records, its transitive sets and dynamic values, the rules it names) and the evaluator they are values of;
+    # the action key a cache record answers.
     deps = [
         "//engine/actions:actions",
         "//engine/analysis:analysis",
         "//engine/dynamic:dynamic",
+        "//engine/key:key",
         "//engine/rule:rule",
         "//engine/tset:tset",
         "//graphstore:graph",
         "//starlark/eval:starlark_eval",
     ],
     srcs = [
+        "ac_record.zig",
         "input_tree.zig",
         "provider_format.zig",
         "provider_values.zig",
         "tstr.zig",
         "tstree.zig",
     ],
-    # The golden files of the provider format (docs/provider-format.md, "Golden files") are embedded by provider_golden_test.zig.
+    # The golden files of the provider format (docs/provider-format.md, "Golden files") are embedded by provider_golden_test.zig, those
+    # of the action cache record (engine/key/docs/action-cache.md, "Golden files") by ac_record_golden_test.zig.
     test_srcs = [
+        "ac_record_golden_test.zig",
+        "ac_record_test.zig",
         "input_tree_test.zig",
         "kit_test.zig",
         "provider_format_test.zig",
         "provider_golden_test.zig",
         "provider_kit_test.zig",
         "provider_values_test.zig",
+        "testdata/acr1_directory.hex",
+        "testdata/acr1_failed.hex",
+        "testdata/acr1_file.hex",
+        "testdata/acr1_mixed.hex",
         "testdata/prv1_actions.hex",
         "testdata/prv1_artifacts.hex",
         "testdata/prv1_default_only.hex",

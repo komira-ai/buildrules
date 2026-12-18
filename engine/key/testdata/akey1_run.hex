@@ -1,0 +1,26 @@
+# The action key, version 1 (docs/action-cache.md): the bytes of a run that compiles pkg/a.c with the tool pkg/cc.sh, its record
+# laid out as action_key_golden_test.zig says. The key is the SHA-256 of these bytes.
+# Each line: bytes in hex, then what they are after a '#'. action_key_golden_test.zig reads them and checks them.
+41 4b 45 59 01                    # magic AKEY, version 1
+08                                # kind: run
+03                                # argv: 3
+05 63 63 2e 73 68                 #   "cc.sh"
+02 2d 63                          #   "-c"
+07 70 6b 67 2f 61 2e 63           #   "pkg/a.c"
+01                                # env: 1
+04 4c 41 4e 47 01 43              #   LANG = C
+02                                # inputs: 2, sorted by path
+07 70 6b 67 2f 61 2e 63 01 01 a4  #   pkg/a.c, a file, mode 0644
+11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11  #   its digest
+11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+09 70 6b 67 2f 63 63 2e 73 68 01 01 ed  #   pkg/cc.sh, a file, mode 0755
+22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22  #   its digest
+22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22
+01                                # tools: 1
+33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33  #   its digest
+33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33
+01                                # outputs: 1
+07 6f 75 74 2f 61 2e 6f 01        #   out/a.o, a file
+01                                # platform: 1
+08 4f 53 46 61 6d 69 6c 79 05 6c 69 6e 75 78  #   OSFamily = linux
+00                                # payload of a run: no_outputs_cleanup false

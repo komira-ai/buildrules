@@ -1,0 +1,19 @@
+# The action cache record, version 1 (engine/key/docs/action-cache.md): a run that wrote one file and three bytes to stderr.
+# Each line: bytes in hex, then what they are after a '#'. ac_record_golden_test.zig reads them and checks them both ways.
+41 43 52 01                       # magic ACR, version 1
+aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa  # the key it answers
+aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa
+01                                # outputs: 1
+07 6f 75 74 2f 61 2e 6f           #   out/a.o
+01 01 a4                          #   a file, mode 0644
+05                                #   size 5, sha256:
+11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+00                                # exit code 0
+00                                # stdout: size 0, the SHA-256 of nothing
+e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24
+27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55
+03                                # stderr: size 3, sha256:
+22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22
+22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22
+dc 0b                             # duration: 1500 microseconds

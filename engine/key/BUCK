@@ -3,8 +3,10 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # The analysis a key is made from, the configured node and the values it holds, the cells a path is read in, and the tree it reads.
+    # The analysis a key is made from, the configured node and the values it holds, the cells a path is read in, and the tree it reads;
+    # and the action records the action key is made from.
     deps = [
+        "//engine/actions:actions",
         "//engine/analysis:analysis",
         "//engine/analyze:analyze",
         "//engine/attrs:attrs",
@@ -14,18 +16,26 @@ engine_module(
         "//engine/tree:tree",
     ],
     srcs = [
+        "action_key.zig",
         "gather.zig",
         "target_key.zig",
         "validity.zig",
     ],
+    # The golden files of the action key (docs/action-cache.md, "Golden files") are embedded by action_key_golden_test.zig.
     test_srcs = [
+        "action_key_golden_test.zig",
+        "action_key_test.zig",
+        "checkout_test.zig",
         "encoding_test.zig",
         "gather_test.zig",
         "kit_test.zig",
+        "testdata/akey1_download.hex",
+        "testdata/akey1_run.hex",
         "validity_test.zig",
     ],
-    # What the tests configure and analyse their targets with (kit_test.zig).
+    # What the tests configure and analyse their targets with (kit_test.zig, checkout_test.zig).
     test_deps = [
         "//engine/rules_toml:rules_toml",
+        "//starlark/eval:starlark_eval",
     ],
 )

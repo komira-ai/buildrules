@@ -1,0 +1,18 @@
+# The action key, version 1 (docs/action-cache.md): the bytes of a download pinned by its SHA-256 and its size. Its URL is not in
+# the key. The key is the SHA-256 of these bytes.
+# Each line: bytes in hex, then what they are after a '#'. action_key_golden_test.zig reads them and checks them.
+41 4b 45 59 01                    # magic AKEY, version 1
+06                                # kind: download_file
+00                                # argv: 0
+00                                # env: 0
+00                                # inputs: 0
+00                                # tools: 0
+01                                # outputs: 1
+09 6f 75 74 2f 78 2e 74 67 7a 01  #   out/x.tgz, a file
+00                                # platform: 0
+01                                # pins: 1
+02 20                             #   sha256, a digest of 32 bytes:
+44 44 44 44 44 44 44 44 44 44 44 44 44 44 44 44
+44 44 44 44 44 44 44 44 44 44 44 44 44 44 44 44
+01 d2 09                          # size: 1234
+00                                # not executable

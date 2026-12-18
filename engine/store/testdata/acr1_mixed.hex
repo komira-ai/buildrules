@@ -1,0 +1,26 @@
+# The action cache record, version 1 (engine/key/docs/action-cache.md): a run that wrote a symlink, a directory and an empty
+# executable file, sorted by path, and 128 bytes to stdout.
+# Each line: bytes in hex, then what they are after a '#'. ac_record_golden_test.zig reads them and checks them both ways.
+41 43 52 01                       # magic ACR, version 1
+dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd  # the key it answers
+dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd
+03                                # outputs: 3
+07 6f 75 74 2f 62 69 6e           #   out/bin
+03 04 74 6f 6f 6c                 #   a symlink to "tool"
+07 6f 75 74 2f 6c 69 62           #   out/lib
+02                                #   a directory, the digest of its root's folder record:
+66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66
+66 66 66 66 66 66 66 66 66 66 66 66 66 66 66 66
+08 6f 75 74 2f 74 6f 6f 6c        #   out/tool
+01 01 ed                          #   a file, mode 0755
+00                                #   size 0, the SHA-256 of nothing
+e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24
+27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55
+00                                # exit code 0
+80 01                             # stdout: size 128, sha256:
+77 77 77 77 77 77 77 77 77 77 77 77 77 77 77 77
+77 77 77 77 77 77 77 77 77 77 77 77 77 77 77 77
+00                                # stderr: size 0, the SHA-256 of nothing
+e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24
+27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55
+01                                # duration: 1 microsecond
