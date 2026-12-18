@@ -2,4 +2,30 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    # The analysis a key is made from, the configured node and the values it holds, the cells a path is read in, and the tree it reads.
+    deps = [
+        "//engine/analysis:analysis",
+        "//engine/analyze:analyze",
+        "//engine/attrs:attrs",
+        "//engine/config:config",
+        "//engine/labels:labels",
+        "//engine/rule:rule",
+        "//engine/tree:tree",
+    ],
+    srcs = [
+        "gather.zig",
+        "target_key.zig",
+        "validity.zig",
+    ],
+    test_srcs = [
+        "encoding_test.zig",
+        "gather_test.zig",
+        "kit_test.zig",
+        "validity_test.zig",
+    ],
+    # What the tests configure and analyse their targets with (kit_test.zig).
+    test_deps = [
+        "//engine/rules_toml:rules_toml",
+    ],
+)
