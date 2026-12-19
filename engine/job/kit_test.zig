@@ -163,6 +163,13 @@ pub fn echo(_: *Fake, a: Allocator, req: executor.Request) anyerror!executor.Fin
     return .{ .status = .{ .exited = 0 }, .stdout = "echoed\n", .duration_us = 7, .outputs = outs };
 }
 
+/// `echo`, with a warning on stderr.
+pub fn echoWarns(f: *Fake, a: Allocator, req: executor.Request) anyerror!executor.Finished {
+    var done = try echo(f, a, req);
+    done.stderr = "warn\n";
+    return done;
+}
+
 /// A command that writes the time: each output a file holding the fake clock, except an output named `out/same.txt`, which holds the same
 /// bytes every time.
 pub fn stamp(f: *Fake, a: Allocator, req: executor.Request) anyerror!executor.Finished {

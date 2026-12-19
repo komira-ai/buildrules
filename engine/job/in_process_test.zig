@@ -67,7 +67,7 @@ test "in-process: write_macros_to_file writes each content to its output, the re
     try t.expectEqualDeep(kit.blobOf("second"), outs[1].what.file.blob);
 }
 
-test "in-process: a write_macros_to_file without one content for each output, and a write without one output, are refused" {
+test "in-process: a write_macros_to_file without one content for each output, a write without one output, and a write to a directory output are refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -78,6 +78,12 @@ test "in-process: a write_macros_to_file without one content for each output, an
     try t.expectError(error.OutputsMismatch, exec(a, &m, macros, &failure));
     const two = try kindAction(a, .{ .write = .{ .content = "x" } }, &.{}, &.{ kit.out("out/a", .file), kit.out("out/b", .file) });
     try t.expectError(error.OutputsMismatch, exec(a, &m, two, &failure));
+    const json = try kindAction(a, .{ .write_json = .{ .content = "{}" } }, &.{}, &.{ kit.out("out/a", .file), kit.out("out/b", .file) });
+    try t.expectError(error.OutputsMismatch, exec(a, &m, json, &failure));
+    // A write's output is a file.
+    const to_dir = try kindAction(a, .{ .write = .{ .content = "x" } }, &.{}, &.{kit.out("out/dir", .directory)});
+    try t.expectError(error.OutputWrongKind, exec(a, &m, to_dir, &failure));
+    try t.expectEqualStrings("out/dir", failure.path);
     try t.expect(!m.holdsAny("ns/"));
 }
 
@@ -128,7 +134,7 @@ test "in-process: a copy in symlink mode is a link that climbs from the output's
     try t.expectEqualDeep(ac.What{ .symlink = "../../src/a" }, (try ran(a, &m, act))[0].what);
 }
 
-test "in-process: a copy with no input, or of a directory to a file output, is refused" {
+test "in-process: a copy with no input, with two outputs, or of a directory to a file output, is refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -136,6 +142,9 @@ test "in-process: a copy with no input, or of a directory to a file output, is r
     var failure: executor.Failure = .{};
     const none = try kindAction(a, .{ .copy = .{ .mode = .copy } }, &.{}, &.{kit.out("out/f", .file)});
     try t.expectError(error.InputsMismatch, exec(a, &m, none, &failure));
+    const src = try kit.fileInput(m.store(), "src/0", 0o644, "a");
+    const two = try kindAction(a, .{ .copy = .{ .mode = .copy } }, &.{src}, &.{ kit.out("out/f", .file), kit.out("out/g", .file) });
+    try t.expectError(error.OutputsMismatch, exec(a, &m, two, &failure));
 
     const rec = try kit.folder(a, 0o755, &.{});
     const key = store.tstr.keyOf(kit.sha(rec));
@@ -151,7 +160,7 @@ fn entries(a: Allocator, xs: []const record.Entry) ![]const record.Entry {
     return a.dupe(record.Entry, xs);
 }
 
-test "in-process: symlinked_dir in copy mode is a directory of its entries, the directories on their paths made" {
+test "in-process: symlinked_dir in copy mode is a directory of its entries, the directories on their paths made once" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -164,10 +173,10 @@ test "in-process: symlinked_dir in copy mode is a directory of its entries, the 
         try kit.fileInput(m.store(), "src/b", 0o755, "B"),
         .{ .path = "src/t", .mode = 0o700, .what = .{ .directory = kit.sha(tree_rec) } },
     };
-    const es = try entries(a, &.{ .{ .path = "tree", .input = 2 }, .{ .path = "sub/b.txt", .input = 1 }, .{ .path = "a.txt", .input = 0 } });
+    const es = try entries(a, &.{ .{ .path = "tree", .input = 2 }, .{ .path = "sub/b.txt", .input = 1 }, .{ .path = "a.txt", .input = 0 }, .{ .path = "sub/c.txt", .input = 0 } });
     const act = try kindAction(a, .{ .symlinked_dir = .{ .mode = .copy, .entries = es } }, &inputs, &.{kit.out("out/d", .directory)});
 
-    const sub = try kit.folder(a, 0o755, &.{.{ .file = .{ .name = "b.txt", .mode = 0o755, .bytes = "B" } }});
+    const sub = try kit.folder(a, 0o755, &.{ .{ .file = .{ .name = "b.txt", .mode = 0o755, .bytes = "B" } }, .{ .file = .{ .name = "c.txt", .mode = 0o644, .bytes = "A" } } });
     const root = try kit.folder(a, 0o755, &.{
         .{ .file = .{ .name = "a.txt", .mode = 0o644, .bytes = "A" } },
         .{ .dir = .{ .name = "sub", .digest = kit.sha(sub) } },

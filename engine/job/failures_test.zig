@@ -194,6 +194,32 @@ test "failures: an error of the sandbox is given unchanged, at the first run and
     try t.expect(!m.holdsAny("ns/"));
 }
 
+test "failures: an output path not below the project's root, or one two outputs have, is refused by its path before anything runs" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var f: kit.Fake = .{ .behave = kit.echo };
+    const cases = [_]struct { paths: []const []const u8, refused: []const u8 }{
+        .{ .paths = &.{""}, .refused = "" },
+        .{ .paths = &.{"/abs/x"}, .refused = "/abs/x" },
+        .{ .paths = &.{"out//a"}, .refused = "out//a" },
+        .{ .paths = &.{"out/./a"}, .refused = "out/./a" },
+        .{ .paths = &.{"out/../a"}, .refused = "out/../a" },
+        .{ .paths = &.{ "out/a", "out/b", "out/a" }, .refused = "out/a" },
+    };
+    for (cases) |c| {
+        const outs = try a.alloc(record.Output, c.paths.len);
+        for (outs, c.paths) |*o, p| o.* = kit.out(p, .file);
+        const act: executor.Action = .{ .record = try kit.runRecord(a, "genrule", null, try a.dupe([]const u8, &.{"/bin/gen"}), 0, outs), .inputs = &.{} };
+        var failure: executor.Failure = .{ .path = "unset" };
+        try t.expectError(error.BadOutputPath, executor.execute(a, act, m.store(), .shared, f.sandbox(), .{}, &failure));
+        try t.expectEqualStrings(c.refused, failure.path);
+    }
+    try t.expectEqual(@as(usize, 0), f.runs);
+    try t.expectEqual(@as(usize, 0), m.objects.count());
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Sweeps.
 
@@ -240,9 +266,9 @@ fn badPath(a: Allocator) anyerror!executor.Action {
     return act;
 }
 
-/// A `symlinked_dir` at `out/d` in `mode`: entries `x/a` (the file `src/a`, "A") and `t` (the directory `src/t`, holding `f`, "F").
+/// A `symlinked_dir` at `out/d` in `mode`: entries `x/a` and `x/b` (the file `src/a`, "A") and `t` (the directory `src/t`, holding `f`, "F").
 fn dirOf(a: Allocator, mode: record.Mode) anyerror!executor.Action {
-    const es = try a.dupe(record.Entry, &.{ .{ .path = "x/a", .input = 0 }, .{ .path = "t", .input = 1 } });
+    const es = try a.dupe(record.Entry, &.{ .{ .path = "x/a", .input = 0 }, .{ .path = "x/b", .input = 0 }, .{ .path = "t", .input = 1 } });
     const inputs = try a.dupe(executor.Input, &.{
         .{ .path = "src/a", .mode = 0o644, .what = .{ .file = kit.blobOf("A") } },
         .{ .path = "src/t", .mode = 0o755, .what = .{ .directory = kit.sha(try kit.folder(a, 0o755, &.{.{ .file = .{ .name = "f", .mode = 0o644, .bytes = "F" } }})) } },
@@ -282,6 +308,33 @@ fn stampTwo(a: Allocator) anyerror!executor.Action {
     return .{ .record = try kit.runRecord(a, "genrule", "stamp", try a.dupe([]const u8, &.{"/bin/date"}), 0, &.{ kit.out("out/same.txt", .file), kit.out("out/t", .file) }), .inputs = &.{} };
 }
 
+fn writeExec(a: Allocator) anyerror!executor.Action {
+    return .{ .record = try kit.kindRecord(a, .{ .write = .{ .content = "#!x", .is_executable = true } }, 0, &.{kit.out("out/w", .file)}), .inputs = &.{} };
+}
+
+fn writeJson(a: Allocator) anyerror!executor.Action {
+    return .{ .record = try kit.kindRecord(a, .{ .write_json = .{ .content = "[]" } }, 0, &.{kit.out("out/j", .file)}), .inputs = &.{} };
+}
+
+/// A `copy` of the file `src/a` ("A") to `out/x/c` in `mode`.
+fn copyOf(a: Allocator, mode: record.Mode) anyerror!executor.Action {
+    const inputs = try a.dupe(executor.Input, &.{.{ .path = "src/a", .mode = 0o644, .what = .{ .file = kit.blobOf("A") } }});
+    return .{ .record = try kit.kindRecord(a, .{ .copy = .{ .mode = mode, .executable = true } }, 1, &.{kit.out("out/x/c", .file)}), .inputs = inputs };
+}
+
+fn copyFile(a: Allocator) anyerror!executor.Action {
+    return copyOf(a, .copy);
+}
+
+fn linkFile(a: Allocator) anyerror!executor.Action {
+    return copyOf(a, .symlink);
+}
+
+/// A `run` whose two outputs have one path.
+fn twoPaths(a: Allocator) anyerror!executor.Action {
+    return .{ .record = try kit.runRecord(a, "genrule", null, try a.dupe([]const u8, &.{"/bin/gen"}), 0, &.{ kit.out("out/a", .file), kit.out("out/a", .file) }), .inputs = &.{} };
+}
+
 fn badEntry(a: Allocator) anyerror!executor.Action {
     return oneOutput(a, kit.out("out/d", .directory));
 }
@@ -299,6 +352,12 @@ const scenarios = [_]Scenario{
     .{ .act = stampTwo, .behave = kit.stamp, .opts = .{ .verify_repeat = true }, .want = .{ .err = error.NotRepeatable } },
     .{ .act = badPath, .want = .{ .err = error.BadInputPath } },
     .{ .act = runWithInput, .want = .{ .err = error.InputMissing } },
+    .{ .act = runWithInput, .stock = stockInput, .behave = kit.echoWarns, .want = .{ .outcome = .ran } },
+    .{ .act = writeExec, .want = .{ .outcome = .ran } },
+    .{ .act = writeJson, .want = .{ .outcome = .ran } },
+    .{ .act = copyFile, .stock = stockDir, .want = .{ .outcome = .ran } },
+    .{ .act = linkFile, .stock = stockDir, .want = .{ .outcome = .ran } },
+    .{ .act = twoPaths, .want = .{ .err = error.BadOutputPath } },
 };
 
 test "failures: every allocation failing in turn gives OutOfMemory, in each scenario, and the last run gives what the scenario wants" {

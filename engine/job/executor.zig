@@ -5,9 +5,11 @@
 //! runs no process.
 //!
 //! A `run` action runs in a `Sandbox`: an interface the job hands in, since this module reaches no file system and no process. Each call of
-//! `Sandbox.run` is one fresh sandbox: it lays out the request's inputs from the store by their digests, runs the command, and hands back
-//! what it found at each declared output (`Produced`). The sandbox is given no store: what a command writes is an output of the action and
-//! nothing else, whatever its name, so a command cannot write a record of the cache.
+//! `Sandbox.run` is one fresh sandbox: it is handed the inputs by their digests (this module checks only that the store holds each), runs
+//! the command, and hands back what it found at each declared output (`Produced`). The interface holds no store: whatever adapts a sandbox
+//! to it lays the inputs out without handing the command the store, so what a command writes is an output of the action and nothing else,
+//! whatever its name, and a command cannot write a record of the cache. A run's timeout is handed to the sandbox and is not in the key: a
+//! run that times out stores no record.
 //!
 //! The other kinds run here, in-process, and are cached the same way: `write`, `write_json` and `write_macros_to_file` store their bytes;
 //! `copy` gives its input's digest at the output's path (or, in symlink mode, a link to the input); `symlinked_dir` builds a directory of its
@@ -195,6 +197,9 @@ pub const Error = error{
     FetchAction,
     /// The sandbox gave not one output for each declared output, or a `write_macros_to_file` has not one content for each output.
     OutputsMismatch,
+    /// A declared output whose path is not below the project's root (empty, absolute, or a name of it empty, `.` or `..`), or a path two
+    /// outputs have: `Failure.path`. Refused before anything runs.
+    BadOutputPath,
     /// The command exited 0 and left a declared output unwritten: `Failure.path`.
     OutputMissing,
     /// A file where a directory was declared, or the other way round: `Failure.path`.
@@ -231,6 +236,8 @@ pub fn execute(a: Allocator, act: Action, s: ObjectStore, ns: Namespace, sandbox
     const r = act.record;
     failure.* = .{ .action = if (r.identifier) |id| try std.fmt.allocPrint(a, "{s} {s}", .{ r.category, id }) else r.category };
     const k = try keyOf(a, act, failure);
+    try checkOutputPaths(r.outputs, failure);
+    failure.path = "";
     if (try records.get_ac(a, s, ns, k)) |hit| return .{ .hit = .{ .key = k, .outputs = hit.record.outputs, .namespace = hit.namespace } };
     try checkInputs(a, s, act.inputs, failure);
 
@@ -270,6 +277,24 @@ pub fn execute(a: Allocator, act: Action, s: ObjectStore, ns: Namespace, sandbox
         .duration_us = log.duration_us,
     };
     return .{ .ran = .{ .key = k, .outputs = h.outputs.items, .put = try records.put_ac(a, s, ns, rec) } };
+}
+
+/// Whether each output's path is below the project's root and no two outputs have one: `error.BadOutputPath` naming the first that is not.
+fn checkOutputPaths(outputs: []const record.Output, failure: *Failure) Error!void {
+    for (outputs, 0..) |o, i| {
+        failure.path = o.path;
+        if (!belowRoot(o.path)) return error.BadOutputPath;
+        for (outputs[0..i]) |before| if (std.mem.eql(u8, before.path, o.path)) return error.BadOutputPath;
+    }
+}
+
+/// Whether `p` is a path below a root: no name of it empty (so not empty and not absolute), `.` or `..`.
+fn belowRoot(p: []const u8) bool {
+    var names = std.mem.splitScalar(u8, p, '/');
+    while (names.next()) |n| {
+        if (n.len == 0 or std.mem.eql(u8, n, ".") or std.mem.eql(u8, n, "..")) return false;
+    }
+    return true;
 }
 
 fn succeeded(st: Status) bool {

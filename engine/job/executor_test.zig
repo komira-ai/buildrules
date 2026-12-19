@@ -310,3 +310,18 @@ test "executor: an action's category and identifier are not in its key: the same
     try t.expect(try executor.execute(a, three, m.store(), .shared, f.sandbox(), .{}, &failure) == .ran);
     try t.expectEqual(@as(usize, 2), f.runs);
 }
+
+test "executor: a run that exits 0 keeps what it wrote to stderr in its record" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var m: kit.MemStore = .{ .a = a };
+    var f: kit.Fake = .{ .behave = kit.echoWarns };
+    const act = try stampAction(a, &.{kit.out("out/a", .file)});
+    var failure: executor.Failure = .{};
+
+    const o = try executor.execute(a, act, m.store(), .shared, f.sandbox(), .{}, &failure);
+    const r = (try records.get_ac(a, m.store(), .shared, o.ran.key)).?.record;
+    try t.expectEqualDeep(kit.blobOf("warn\n"), r.stderr);
+    try t.expectEqualStrings("warn\n", (try records.get_blob(a, m.store(), r.stderr)).?);
+}
