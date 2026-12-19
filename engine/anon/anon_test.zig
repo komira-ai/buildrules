@@ -13,4 +13,5 @@ test {
     _ = @import("promise_test.zig");
     _ = @import("registry_test.zig");
     _ = @import("step_request_test.zig");
+    _ = @import("stored_test.zig");
 }

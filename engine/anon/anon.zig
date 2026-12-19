@@ -9,7 +9,7 @@
 //! |---|---|
 //! | promise.zig | `Promise`: `map`, `join`, and its resolution |
 //! | attr.zig | an anon target's attributes: the name, the coercion of each value to its attribute's type, defaults, and the bytes its digest is taken of |
-//! | cache.zig | the anon targets of one job, each by its key, and the analysis of each, once |
+//! | cache.zig | the anon targets of one job, each by its key, and the analysis of each, once, or its stored result found |
 //! | registry.zig | `ctx.actions.anon_target`, `anon_targets`, `assert_short_path` and `assert_has_content_based_path`; `AnonTarget` and `AnonTargets`; running an analysis's promises |
 //!
 //! Promise artifacts themselves are engine/analysis's (artifact.zig): an `Artifact` to every action, fulfilled by the anon target's
@@ -20,8 +20,9 @@
 //! over the same cache, so that each dynamic step may ask for anon targets too, whose records follow the step's own. An anon target's
 //! attribute may be another's request, analysed first (attr.zig, cache.zig). The records of each anon target analysed follow the
 //! target's own in its action list; their outputs and actions are owned by the anon target (`anon//:name (anon: <digits>) (<cfg>)`), whose
-//! digest names its output directory. The engine's target key does not exist yet (engine/key): the digest enters it through those
-//! owners and paths, which the records carry.
+//! digest names its output directory. A job whose cache has `results` finds an anon target's stored result before it analyses it, and
+//! then does not (cache.zig): engine/job's anon_results.zig binds it to a store, under the key engine/key's anon_key.zig makes, which
+//! holds no anon target's name.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -38,6 +39,8 @@ pub const registry = @import("registry.zig");
 
 pub const Cache = cache.Cache;
 pub const Entry = cache.Entry;
+pub const Results = cache.Results;
+pub const Found = cache.Found;
 pub const Registry = registry.Registry;
 pub const Promise = promise.Promise;
 
