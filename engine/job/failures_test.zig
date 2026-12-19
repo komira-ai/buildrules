@@ -339,7 +339,95 @@ fn badEntry(a: Allocator) anyerror!executor.Action {
     return oneOutput(a, kit.out("out/d", .directory));
 }
 
+/// The tarball of `delta` at 1.0.0 the npm scenarios unpack: a directory, an executable file with a bin, a link, and a package.json.
+fn deltaTar(a: Allocator) ![]u8 {
+    return kit.packageTar(a, "delta", "1.0.0", &.{
+        .{ .path = "package/bin/d.js", .data = "#!d", .mode = 0o755 },
+        .{ .path = "package/soft", .kind = .symlink, .link = "bin" },
+        .{ .path = "package/node_modules/k/package.json", .data = "{}" },
+    });
+}
+
+fn stockTar(a: Allocator, s: ObjectStore) anyerror!void {
+    _ = try records.put_blob(s, try deltaTar(a));
+}
+
+fn unpackDelta(a: Allocator) anyerror!executor.Action {
+    const tarball = try deltaTar(a);
+    const input: executor.Input = .{ .path = "dl/delta.tgz", .mode = 0o644, .what = .{ .file = kit.blobOf(tarball) } };
+    return .{
+        .record = try kit.kindRecord(a, .{ .npm_unpack = .{ .name = "delta", .version = "1.0.0" } }, 1, &.{kit.out("out/delta", .directory)}),
+        .inputs = try a.dupe(executor.Input, &.{input}),
+    };
+}
+
+/// `unpackDelta` with the name another package's.
+fn unpackOther(a: Allocator) anyerror!executor.Action {
+    var act = try unpackDelta(a);
+    act.record.payload.npm_unpack.name = "other";
+    return act;
+}
+
+/// `unpackDelta` of a tarball that holds `bin/d.js` as a file and then as a directory.
+fn unpackConflict(a: Allocator) anyerror!executor.Action {
+    var act = try unpackDelta(a);
+    const tarball = try kit.packageTar(a, "delta", "1.0.0", &.{
+        .{ .path = "package/bin/d.js", .data = "#!d", .mode = 0o755 },
+        .{ .path = "package/bin/d.js/x", .data = "x", .mode = 0o644 },
+    });
+    act.inputs = try a.dupe(executor.Input, &.{.{ .path = "dl/delta.tgz", .mode = 0o644, .what = .{ .file = kit.blobOf(tarball) } }});
+    return act;
+}
+
+fn stockConflict(a: Allocator, s: ObjectStore) anyerror!void {
+    _ = try records.put_blob(s, try kit.packageTar(a, "delta", "1.0.0", &.{
+        .{ .path = "package/bin/d.js", .data = "#!d", .mode = 0o755 },
+        .{ .path = "package/bin/d.js/x", .data = "x", .mode = 0o644 },
+    }));
+}
+
+/// The `delta` unpacked, and `npm_tree` inputs made of it in a store of its own (the digests are the same in every store).
+fn deltaInput(a: Allocator, s: ObjectStore) anyerror!executor.Input {
+    return kit.unpacked(a, s, "delta", "1.0.0", &.{
+        .{ .path = "package/bin/d.js", .data = "#!d", .mode = 0o755 },
+        .{ .path = "package/node_modules/k/package.json", .data = "{}" },
+    });
+}
+
+fn stockDelta(a: Allocator, s: ObjectStore) anyerror!void {
+    _ = try deltaInput(a, s);
+}
+
+/// An `npm_tree` of `delta` at `node_modules/delta` with its bin, a copy of it nested in itself and the bundled `k` with a bin.
+fn treeOfDelta(a: Allocator) anyerror!executor.Action {
+    var scratch: kit.MemStore = .{ .a = a };
+    const input = try deltaInput(a, scratch.store());
+    const packages = try a.dupe(record.NpmPackage, &.{
+        .{ .path = "node_modules/delta", .input = 0, .bin = try a.dupe(record.Pair, &.{.{ .key = "d", .value = "bin/d.js" }}) },
+        .{ .path = "node_modules/delta/node_modules/delta", .input = 0, .bin = try a.dupe(record.Pair, &.{.{ .key = "d", .value = "bin/d.js" }}) },
+        .{ .path = "node_modules/delta/node_modules/k", .input = null, .bin = try a.dupe(record.Pair, &.{.{ .key = "k", .value = "package.json" }}) },
+    });
+    return kit.treeAction(a, packages, try a.dupe(executor.Input, &.{input}));
+}
+
+/// `treeOfDelta` with its bundled package missing from the tarball above it.
+fn treeLacksBundled(a: Allocator) anyerror!executor.Action {
+    var act = try treeOfDelta(a);
+    act.record.payload.npm_tree.packages = try a.dupe(record.NpmPackage, &.{
+        .{ .path = "node_modules/delta", .input = 0 },
+        .{ .path = "node_modules/delta/node_modules/z", .input = null },
+    });
+    return act;
+}
+
 const scenarios = [_]Scenario{
+    .{ .act = unpackDelta, .stock = stockTar, .want = .{ .outcome = .ran } },
+    .{ .act = unpackDelta, .stock = stockTar, .prime = true, .want = .{ .outcome = .hit } },
+    .{ .act = unpackOther, .stock = stockTar, .want = .{ .err = error.NpmRefused } },
+    .{ .act = unpackConflict, .stock = stockConflict, .want = .{ .err = error.NpmRefused } },
+    .{ .act = treeOfDelta, .stock = stockDelta, .want = .{ .outcome = .ran } },
+    .{ .act = treeOfDelta, .stock = stockDelta, .prime = true, .want = .{ .outcome = .hit } },
+    .{ .act = treeLacksBundled, .stock = stockDelta, .want = .{ .err = error.NpmRefused } },
     .{ .act = runWithInput, .stock = stockInput, .opts = .{ .verify_repeat = true }, .want = .{ .outcome = .ran } },
     .{ .act = runWithInput, .stock = stockInput, .prime = true, .want = .{ .outcome = .hit } },
     .{ .act = runWithInput, .stock = stockInput, .behave = kit.fails, .want = .{ .outcome = .failed } },

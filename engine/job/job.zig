@@ -7,6 +7,7 @@
 //! | file | what |
 //! |---|---|
 //! | executor.zig | `execute`: an action's key, the lookup of its cache record, the run, the hashing and storing of its outputs, and its record |
+//! | npm.zig | `unpack` and `tree`: the executor's `npm_unpack` (a tarball unpacked as npm does) and `npm_tree` (a node_modules tree laid out from unpacked directories) |
 //! | anon_results.zig | `AnonResults`: the `results` of a job's anon targets bound to a store, and `put`, an anon target's result written under its key |
 
 pub const executor = @import("executor.zig");

@@ -18,6 +18,7 @@ engine_module(
     srcs = [
         "anon_results.zig",
         "executor.zig",
+        "npm.zig",
     ],
     test_srcs = [
         "anon_kit_test.zig",
@@ -28,8 +29,25 @@ engine_module(
         "graph_test.zig",
         "in_process_test.zig",
         "kit_test.zig",
+        "npm_modules_test.zig",
+        "npm_tree_test.zig",
+        "npm_unpack_test.zig",
     ],
-    # What the tests of anon_results.zig evaluate, configure and analyse their targets with (anon_kit_test.zig).
+    # The fixture of npm_modules_test.zig: rules/npm's rule, a lockfile, the tarballs of its packages, and tree.txt, the tree
+    # `npm ci --ignore-scripts` made for it (written once; its header says how).
+    data = {
+        "npm/defs.bzl": "//rules/npm:defs.bzl",
+        "npm/package-lock.json": "testdata/npm/package-lock.json",
+        "npm/tarballs/alpha-1.0.0.tgz": "testdata/npm/tarballs/alpha-1.0.0.tgz",
+        "npm/tarballs/beta-1.0.0.tgz": "testdata/npm/tarballs/beta-1.0.0.tgz",
+        "npm/tarballs/beta-2.0.0.tgz": "testdata/npm/tarballs/beta-2.0.0.tgz",
+        "npm/tarballs/beta-2.0.1.tgz": "testdata/npm/tarballs/beta-2.0.1.tgz",
+        "npm/tarballs/delta-1.0.0.tgz": "testdata/npm/tarballs/delta-1.0.0.tgz",
+        "npm/tarballs/epsilon-1.0.0.tgz": "testdata/npm/tarballs/epsilon-1.0.0.tgz",
+        "npm/tarballs/eta-1.0.0.tgz": "testdata/npm/tarballs/eta-1.0.0.tgz",
+        "npm/tree.txt": "testdata/npm/tree.txt",
+    },
+    # What the tests of anon_results.zig and npm_modules_test.zig evaluate, configure and analyse their targets with (anon_kit_test.zig).
     test_deps = [
         "//engine/config:config",
         "//engine/labels:labels",

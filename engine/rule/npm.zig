@@ -14,10 +14,14 @@
 //! | `name`, `version` | strings; `""` where the entry has none |
 //! | `pin` | a registry package's pin, the hash of its `integrity` that is read (`sha512-...`, `sha384-...` or `sha256-...`); else `None` |
 //! | `tarball` | a registry package's tarball below the registry, `<name>/-/<base>-<version>.tgz`; else `None` |
+//! | `url` | a registry package's tarball at the registry RULES.toml's `[npm]` names (`registry`, engine/rules_toml), `<registry>/<tarball>`; else `None` |
 //! | `link` | a link's directory relative to the directory of the lockfile (`""` for that directory); else `None` |
 //! | `optional`, `has_install_script` | bools |
 //! | `os`, `cpu`, `libc`, `bundle_dependencies` | lists of strings |
 //! | `bin`, `dependencies`, `optional_dependencies`, `peer_dependencies`, `dev_dependencies` | dicts of strings, in the order of the file |
+//!
+//! The `url` is where the download of the package is declared from (`rules/npm`'s `npm_modules`); it is not part of the download's key, so
+//! a change of `registry` (a mirror) fetches nothing the store already holds (docs/design/npm-from-package-lock.md, section 6).
 //!
 //! It is a native of the build file only, as `glob()` is (a macro the build file calls runs in its context).
 
@@ -63,7 +67,7 @@ pub fn npmLockFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const l = try ev.arena.create(eval.value.List);
     l.* = .{};
     try l.items.ensureTotalCapacity(ev.arena, lock.entries.len);
-    for (lock.entries) |e| l.items.appendAssumeCapacity(try entry(ev, e));
+    for (lock.entries) |e| l.items.appendAssumeCapacity(try entry(ev, e, h.rules.npm.registry));
     return .{ .list = l };
 }
 
@@ -75,6 +79,7 @@ const fields = [_][]const u8{
     "version",
     "pin",
     "tarball",
+    "url",
     "link",
     "optional",
     "has_install_script",
@@ -89,8 +94,8 @@ const fields = [_][]const u8{
     "bundle_dependencies",
 };
 
-/// The struct of the entry `e`.
-fn entry(ev: *Eval, e: npm.Entry) Error!Value {
+/// The struct of the entry `e`, its `url` below `registry`.
+fn entry(ev: *Eval, e: npm.Entry, registry: []const u8) Error!Value {
     const values = try ev.arena.dupe(Value, &[_]Value{
         .{ .string = e.path },
         .{ .string = @tagName(e.kind) },
@@ -98,6 +103,7 @@ fn entry(ev: *Eval, e: npm.Entry) Error!Value {
         .{ .string = e.version },
         if (e.pin) |p| .{ .string = p.text } else .none,
         if (e.kind == .registry) .{ .string = e.tarball } else .none,
+        if (e.kind == .registry) .{ .string = try std.mem.concat(ev.arena, u8, &.{ registry, "/", e.tarball }) } else .none,
         if (e.kind == .link) .{ .string = e.link } else .none,
         .{ .bool = e.optional },
         .{ .bool = e.has_install_script },

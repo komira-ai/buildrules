@@ -1,7 +1,7 @@
 //! What the tests of the job module share: an object store in memory that can fail its calls from one on and lose an object; a fake sandbox
 //! that counts its runs and answers a request by a behaviour the test picks, with a clock that is a counter (no time is read); builders of
-//! action records and inputs; a writer of folder records by hand; and two sweeps, every allocation failing in turn and every store call
-//! failing in turn.
+//! action records and inputs; a writer of folder records by hand; tarballs written by hand and a listing of a stored directory, for the
+//! npm actions; and two sweeps, every allocation failing in turn and every store call failing in turn.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -36,6 +36,9 @@ pub const MemStore = struct {
     objects: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
     calls: usize = 0,
     fail_at: ?usize = null,
+    /// From the call of this number on, `get` finds no object whose key starts with `lose_prefix` (`get_range` still does).
+    lose_from: ?usize = null,
+    lose_prefix: []const u8 = "",
 
     pub fn store(m: *MemStore) graph.ObjectStore {
         return .{ .ctx = m, .vtable = &vtable };
@@ -54,7 +57,9 @@ pub const MemStore = struct {
 
     fn get(ctx: *anyopaque, gpa: Allocator, key: []const u8) anyerror![]u8 {
         const m = of(ctx);
+        const at = m.calls;
         try m.call();
+        if (m.lose_from) |n| if (at >= n and std.mem.startsWith(u8, key, m.lose_prefix)) return error.NotFound;
         return gpa.dupe(u8, m.objects.get(key) orelse return error.NotFound);
     }
 
@@ -291,6 +296,174 @@ pub fn folder(a: Allocator, mode: u16, kids: []const Kid) ![]u8 {
         },
     };
     return o.items;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The npm actions.
+
+/// An entry of a tarball written by `tarGz`.
+pub const TarEntry = struct {
+    /// The whole name in the archive.
+    path: []const u8,
+    kind: Kind = .file,
+    data: []const u8 = "",
+    /// The header's mode (a directory's too).
+    mode: u32 = 0o644,
+    /// A link's target.
+    link: []const u8 = "",
+
+    pub const Kind = enum {
+        file,
+        dir,
+        symlink,
+        /// A hard link, which std.tar.Writer cannot write: its header is made by hand.
+        hardlink,
+        /// A file whose header says 1000 bytes and which has none: the archive ends in it.
+        cut,
+    };
+};
+
+/// A gzip tar of `entries`, its deflate stream stored blocks (a reader inflates it like any other, and a test needs no compressor). Its
+/// writer fails only when an allocation does, and that is `error.OutOfMemory` again, as the allocation sweeps want it.
+pub fn tarGz(a: Allocator, entries: []const TarEntry) ![]u8 {
+    return tarGzWritten(a, entries) catch |e| switch (e) {
+        error.WriteFailed => error.OutOfMemory,
+        else => |x| x,
+    };
+}
+
+fn tarGzWritten(a: Allocator, entries: []const TarEntry) ![]u8 {
+    var buf = std.Io.Writer.Allocating.init(a);
+    var w: std.tar.Writer = .{ .underlying_writer = &buf.writer };
+    for (entries) |e| switch (e.kind) {
+        .file => try w.writeFileBytes(e.path, e.data, .{ .mode = e.mode, .mtime = 1 }),
+        .dir => try w.writeDir(e.path, .{ .mode = e.mode, .mtime = 1 }),
+        .symlink => try w.writeLink(e.path, e.link, .{ .mode = e.mode, .mtime = 1 }),
+        .hardlink, .cut => {
+            var h: std.tar.Writer.Header = .init(if (e.kind == .hardlink) .symbolic_link else .regular);
+            try h.setPath("", e.path);
+            try h.setMtime(1);
+            if (e.kind == .cut) try h.setSize(1000) else try h.setLinkname(e.link);
+            // The writer has no name for a hard link's type.
+            if (e.kind == .hardlink) std.mem.asBytes(&h)[156] = '1';
+            try h.write(&buf.writer);
+        },
+    };
+    return gzipStored(a, buf.written());
+}
+
+/// `data` as a gzip member of stored (uncompressed) deflate blocks.
+pub fn gzipStored(a: Allocator, data: []const u8) ![]u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    try buf.appendSlice(a, &.{ 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff });
+    var rest = data;
+    while (true) {
+        const n: u16 = @intCast(@min(rest.len, 0xffff));
+        const last = n == rest.len;
+        try buf.append(a, if (last) 1 else 0);
+        try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToLittle(u16, n)));
+        try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToLittle(u16, ~n)));
+        try buf.appendSlice(a, rest[0..n]);
+        rest = rest[n..];
+        if (last) break;
+    }
+    try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToLittle(u32, std.hash.Crc32.hash(data))));
+    try buf.appendSlice(a, &std.mem.toBytes(std.mem.nativeToLittle(u32, @as(u32, @truncate(data.len)))));
+    return buf.items;
+}
+
+/// The package.json of `name` at `version`.
+pub fn pkgJson(a: Allocator, name: []const u8, version: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "{{\"name\":\"{s}\",\"version\":\"{s}\"}}", .{ name, version });
+}
+
+/// A gzip tar of the package `name` at `version`: `package/` and its package.json, then `extra` (whose paths are whole).
+pub fn packageTar(a: Allocator, name: []const u8, version: []const u8, extra: []const TarEntry) ![]u8 {
+    const head: []const TarEntry = &.{
+        .{ .path = "package/", .kind = .dir, .mode = 0o755 },
+        .{ .path = "package/package.json", .data = try pkgJson(a, name, version) },
+    };
+    return tarGz(a, try std.mem.concat(a, TarEntry, &.{ head, extra }));
+}
+
+/// What `execute` is asked in these tests: `act`, with no sandbox (the npm actions run none) and the options the module's tests use.
+pub fn exec(a: Allocator, s: graph.ObjectStore, act: executor.Action, failure: *executor.Failure) anyerror!executor.Outcome {
+    var f: Fake = .{ .behave = echo };
+    return executor.execute(a, act, s, .shared, f.sandbox(), .{}, failure);
+}
+
+/// An `npm_unpack` of `name` at `version`, its one input the file `dl/<name>.tgz` of `tarball` (stored in `s`), its output the directory
+/// `path`.
+pub fn unpackAction(a: Allocator, s: graph.ObjectStore, name: []const u8, version: []const u8, tarball: []const u8, path: []const u8) !executor.Action {
+    const input = try fileInput(s, try std.fmt.allocPrint(a, "dl/{s}.tgz", .{name}), 0o644, tarball);
+    return .{
+        .record = try kindRecord(a, .{ .npm_unpack = .{ .name = name, .version = version } }, 1, &.{out(path, .directory)}),
+        .inputs = try a.dupe(executor.Input, &.{input}),
+    };
+}
+
+/// The input an `npm_tree` reads the unpacked package `name` at `version` as, at `out/<name>`: the output of an `npm_unpack` run in `s`
+/// of the tarball of `packageTar` with `extra`.
+pub fn unpacked(a: Allocator, s: graph.ObjectStore, name: []const u8, version: []const u8, extra: []const TarEntry) !executor.Input {
+    const tarball = try packageTar(a, name, version, extra);
+    var failure: executor.Failure = .{};
+    const path = try std.fmt.allocPrint(a, "out/{s}", .{name});
+    const got = try exec(a, s, try unpackAction(a, s, name, version, tarball, path), &failure);
+    return inputOf(got.ran.outputs[0]);
+}
+
+/// An `npm_tree` of `packages` over `inputs` (the record's inputs, in its order), its output the directory `out/tree`.
+pub fn treeAction(a: Allocator, packages: []const record.NpmPackage, inputs: []const executor.Input) !executor.Action {
+    return .{
+        .record = try kindRecord(a, .{ .npm_tree = .{ .packages = packages } }, inputs.len, &.{out("out/tree", .directory)}),
+        .inputs = inputs,
+    };
+}
+
+/// The directory output of a run that ran, its folder record's digest.
+pub fn directoryOf(got: executor.Outcome) Digest {
+    return got.ran.outputs[0].what.directory;
+}
+
+/// The tree of the directory `root` listed, one line each, depth first and by name: `<path>/ <mode>` for a directory, `<path> <mode>
+/// <bytes>` for a file, `<path> -> <text>` for a link. The root itself is not listed.
+pub fn dump(a: Allocator, s: graph.ObjectStore, root: Digest) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    try dumpDir(a, s, root, "", &o);
+    return o.items;
+}
+
+fn dumpDir(a: Allocator, s: graph.ObjectStore, digest: Digest, path: []const u8, o: *std.ArrayList(u8)) anyerror!void {
+    const rec = try folderAt(a, s, digest);
+    if (path.len != 0) try o.print(a, "{s}/ {o}\n", .{ path, rec.mode });
+    for (rec.children) |c| {
+        const at = if (path.len == 0) c.name() else try std.fmt.allocPrint(a, "{s}/{s}", .{ path, c.name() });
+        switch (c) {
+            .file => |f| try o.print(a, "{s} {o} {s}\n", .{ at, f.mode, (try engine_store.records.get_blob(a, s, .{ .size = f.size, .sha256 = f.sha256 })).? }),
+            .dir => |d| try dumpDir(a, s, d.digest, at, o),
+            .symlink => |l| try o.print(a, "{s} -> {s}\n", .{ at, l.target }),
+        }
+    }
+}
+
+fn folderAt(a: Allocator, s: graph.ObjectStore, digest: Digest) !engine_store.tstr.Record {
+    const key = engine_store.tstr.keyOf(digest);
+    return engine_store.tstr.parse(a, try s.get(a, &key));
+}
+
+/// The digest of the directory at `path` below the directory `root`.
+pub fn digestAt(a: Allocator, s: graph.ObjectStore, root: Digest, path: []const u8) !Digest {
+    var at = root;
+    var names = std.mem.splitScalar(u8, path, '/');
+    while (names.next()) |n| at = (try folderAt(a, s, at)).child(n).?.dir.digest;
+    return at;
+}
+
+/// Stores the folder record `bytes` and gives its digest.
+pub fn putFolder(s: graph.ObjectStore, bytes: []const u8) !Digest {
+    const key = engine_store.tstr.keyOf(sha(bytes));
+    try s.put_create_only(&key, bytes);
+    return sha(bytes);
 }
 
 /// A coverage build counts how often each block ran in one byte that wraps, so a block a sweep runs 256 times reads as one that did not

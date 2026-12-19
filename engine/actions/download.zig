@@ -5,14 +5,14 @@
 //!
 //! | method | output | action |
 //! |---|---|---|
-//! | `download_file(output, url, /, *, vpnless_url = None, sha1 = None, sha256 = None, sha512 = None, size_bytes = None, is_executable = False, is_deferrable = False, has_content_based_path = None)` | a file | `download_file`: the URL, each hash given, the size when given, whether the file is executable |
+//! | `download_file(output, url, /, *, vpnless_url = None, sha1 = None, sha256 = None, sha512 = None, sha384 = None, size_bytes = None, is_executable = False, is_deferrable = False, has_content_based_path = None)` | a file | `download_file`: the URL, each hash given, the size when given, whether the file is executable |
 //! | `cas_artifact(output, digest, use_case, /, *, expires_after_timestamp, is_executable = False, is_tree = False, is_directory = False, has_content_based_path = True)` | a file | `cas_artifact`: the blob of the store with that SHA-256 and size |
 //!
 //! Each action is identified by the path its output was declared with, and gives the artifact of its output, which carries nothing.
 //!
 //! **download_file.** The checks, in Buck2's order: the parameters' types (``Type of parameter `url` doesn't match, expected `str`,
 //! actual `...` ``; `size_bytes` an int of 64 bits without a sign, ``Integer value is too big to fit in u64: <n>`` otherwise); then the
-//! output (registry.zig, `output`), which is a file; then each hash in turn, `sha1`, `sha256`, `sha512`; then that one was given:
+//! output (registry.zig, `output`), which is a file; then each hash in turn, `sha1`, `sha256`, `sha512`, `sha384`; then that one was given:
 //!
 //! | case | message |
 //! |---|---|
@@ -23,7 +23,8 @@
 //! A hash is its hexadecimal, in either case (recorded in lowercase), or its SRI form (Subresource Integrity, as npm's lockfiles write
 //! `integrity`): `<kind>-` and the base64 of the digest, padded, e.g. `sha512-<88 characters>`. An SRI hash that is not that is refused
 //! (``Invalid digest for `<kind>` argument, expected `<kind>-` and the padded base64 of <digest bytes> bytes, digest `<hash>` ``). Buck2
-//! has neither `sha512` nor SRI; npm pins its packages by SHA-512, so the engine takes both. `is_deferrable`, which older Buck2 releases
+//! has neither `sha512`, `sha384` nor SRI; npm pins its packages by SHA-512, and an npm `integrity` may be a SHA-384 or a SHA-256, so the
+//! engine takes them all. `is_deferrable`, which older Buck2 releases
 //! take and which changes no byte of the file, is taken and not recorded. `vpnless_url` is refused unless None, as the parameters the
 //! engine does not implement are (registry.zig, `unsupported`).
 //!
@@ -60,7 +61,8 @@ const none_or_bool = typing.noneOr(&typing.bool);
 const none_or_str = typing.noneOr(&typing.str);
 const none_or_int = typing.noneOr(&typing.int);
 
-/// The parameters of `download_file`, in Buck2's order, with `sha512` after `sha256` and `is_deferrable` after `is_executable`.
+/// The parameters of `download_file`, in Buck2's order, with `sha512` and `sha384` after `sha256` and `is_deferrable` after
+/// `is_executable`.
 const download_params = [_]eval.args.Param{
     .{ .name = "output", .required = true, .positional_only = true },
     .{ .name = "url", .required = true, .positional_only = true },
@@ -68,14 +70,16 @@ const download_params = [_]eval.args.Param{
     .{ .name = "sha1", .named_only = true },
     .{ .name = "sha256", .named_only = true },
     .{ .name = "sha512", .named_only = true },
+    .{ .name = "sha384", .named_only = true },
     .{ .name = "size_bytes", .named_only = true },
     .{ .name = "is_executable", .named_only = true },
     .{ .name = "is_deferrable", .named_only = true },
     .{ .name = "has_content_based_path", .named_only = true },
 };
 
-/// The kinds of the hashes, as the parameters `sha1`, `sha256` and `sha512` give them.
-const hash_kinds = [_]record.HashKind{ .sha1, .sha256, .sha512 };
+/// The kinds of the hashes, as the parameters `sha1`, `sha256`, `sha512` and `sha384` give them: in the order of their numbers, the
+/// order of a download's pins.
+const hash_kinds = [_]record.HashKind{ .sha1, .sha256, .sha512, .sha384 };
 
 /// `ctx.actions.download_file` (see the file comment).
 pub fn downloadFile(ev: *Eval, this: ?Value, args: Args) Error!Value {
@@ -84,15 +88,15 @@ pub fn downloadFile(ev: *Eval, this: ?Value, args: Args) Error!Value {
     try eval.args.bind(ev, "download_file", args, &download_params, &given);
     try checkParam(ev, "output", &typing.output, given[0].?);
     try checkParam(ev, "url", &typing.str, given[1].?);
-    for (given[2..6], download_params[2..6]) |v, p| if (v) |s| try checkParam(ev, p.name, &none_or_str, s);
-    if (given[6]) |v| try checkParam(ev, "size_bytes", &none_or_int, v);
-    const size = try sizeBytes(ev, given[6]);
-    for (given[7..9], download_params[7..9]) |v, p| if (v) |b| try checkParam(ev, p.name, &typing.bool, b);
-    if (given[9]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
+    for (given[2..7], download_params[2..7]) |v, p| if (v) |s| try checkParam(ev, p.name, &none_or_str, s);
+    if (given[7]) |v| try checkParam(ev, "size_bytes", &none_or_int, v);
+    const size = try sizeBytes(ev, given[7]);
+    for (given[8..10], download_params[8..10]) |v, p| if (v) |b| try checkParam(ev, p.name, &typing.bool, b);
+    if (given[10]) |v| try checkParam(ev, "has_content_based_path", &none_or_bool, v);
     try registry.unsupported(ev, "download_file", "vpnless_url", given[2]);
-    const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[9]));
+    const out = try registry.output(ev, x, given[0].?, .file, registry.optBool(given[10]));
     var pins: std.ArrayList(record.Pin) = .empty;
-    for (given[3..6], hash_kinds) |v, k| {
+    for (given[3..7], hash_kinds) |v, k| {
         const s = (v orelse continue);
         if (s == .none) continue;
         try pins.append(ev.arena, try pinOf(ev, k, s.string));
@@ -103,7 +107,7 @@ pub fn downloadFile(ev: *Eval, this: ?Value, args: Args) Error!Value {
         .category = "download_file",
         .identifier = o.path,
         .outputs = try ev.arena.dupe(registry.Produced, &.{.{ .artifact = out, .type = registry.typeOf(o) }}),
-        .work = .{ .download_file = .{ .url = given[1].?.string, .pins = pins.items, .size = size, .is_executable = registry.flag(given[7]) } },
+        .work = .{ .download_file = .{ .url = given[1].?.string, .pins = pins.items, .size = size, .is_executable = registry.flag(given[8]) } },
     });
     return (try analysis.artifact.withAssociated(ev.arena, out, &.{})).toValue();
 }
