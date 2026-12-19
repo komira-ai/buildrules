@@ -13,8 +13,15 @@
 //!
 //! The other kinds run here, in-process, and are cached the same way: `write`, `write_json` and `write_macros_to_file` store their bytes;
 //! `copy` gives its input's digest at the output's path (or, in symlink mode, a link to the input); `symlinked_dir` builds a directory of its
-//! entries, each a copy of its input or a link to it. `download_file` and `cas_artifact` are refused (`error.FetchAction`): they read
-//! pinned bytes, which the `fetch` module checks against their pins.
+//! entries, each a copy of its input or a link to it.
+//!
+//! **Downloads.** A `download_file` is an ordinary action too: its key is made from its record like any other's, so from its pins, its size,
+//! its executable bit and its output, never its URL (key/docs/action-cache.md), and a mirror finds the record a first fetch wrote. On a miss
+//! the bytes are fetched by a `Fetcher` the job hands in (the `fetch` module's `Fetch`, which comes after this module): it downloads them,
+//! checks them against every pin and stores them create-only as a blob, and gives the blob; this module makes it the output, a file of
+//! mode 0o755 when the download is executable and 0o644 otherwise, and writes the record. Bytes that are not the pinned ones are the
+//! fetcher's error, given unchanged: nothing is stored and no record is written. With no fetcher a `download_file` is refused
+//! (`error.FetchAction`), and so is a `cas_artifact` always: it reads a blob of the store, which this module does not run yet.
 //!
 //! **Outputs.** A file output is its mode and the blob of its bytes (`cas/l/<sha256>`). A directory output is the digest of the folder
 //! record of its root (`trees/<sha256>`, engine/store/tstr.zig), made from its entries: each directory's entries sorted by name, each file
@@ -140,9 +147,27 @@ pub const Sandbox = struct {
     }
 };
 
+/// Where `download_file` actions are fetched (see the file comment). `download` fetches the bytes of `d` from its URL, checks them against
+/// each of its pins (and its size when it has one), stores them create-only as a blob of `s`, and gives the blob. Bytes that are not the
+/// pinned ones store nothing and are an error, which `execute` gives unchanged.
+pub const Fetcher = struct {
+    ctx: *anyopaque,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        download: *const fn (ctx: *anyopaque, a: Allocator, s: ObjectStore, d: record.Download) anyerror!Blob,
+    };
+
+    pub fn download(f: Fetcher, a: Allocator, s: ObjectStore, d: record.Download) anyerror!Blob {
+        return f.vtable.download(f.ctx, a, s, d);
+    }
+};
+
 pub const Options = struct {
     /// Run each `run` action twice and refuse outputs whose digests differ (`error.NotRepeatable`).
     verify_repeat: bool = false,
+    /// What fetches a `download_file` on a miss; with none it is refused (`error.FetchAction`).
+    fetcher: ?Fetcher = null,
 };
 
 /// An action whose record was found: nothing ran.
@@ -193,7 +218,7 @@ pub const Error = error{
     InputsMismatch,
     /// The store lacks an input's object: `Failure.path` is the input's path, or the path below a directory input.
     InputMissing,
-    /// A `download_file` or a `cas_artifact`, which the fetch module runs.
+    /// A `download_file` with no `Options.fetcher`, or a `cas_artifact`.
     FetchAction,
     /// The sandbox gave not one output for each declared output, or a `write_macros_to_file` has not one content for each output.
     OutputsMismatch,
@@ -253,7 +278,17 @@ pub fn execute(a: Allocator, act: Action, s: ObjectStore, ns: Namespace, sandbox
                 .stderr = try records.put_blob(s, log.stderr),
             } };
         },
-        .download_file, .cas_artifact => return error.FetchAction,
+        .download_file => |d| {
+            const f = opts.fetcher orelse return error.FetchAction;
+            const o = try single(r);
+            // Refused before anything is fetched or stored: a download gives a file.
+            failure.path = o.path;
+            if (o.type == .directory) return error.OutputWrongKind;
+            failure.path = d.url;
+            const b = try f.download(a, s, d);
+            try h.output(a, o, .{ .file = .{ .mode = if (d.is_executable) 0o755 else 0o644, .blob = b } }, failure);
+        },
+        .cas_artifact => return error.FetchAction,
         .write => |w| try h.output(a, try single(r), try h.blob(a, if (w.is_executable) 0o755 else 0o644, w.content), failure),
         .write_json => |w| try h.output(a, try single(r), try h.blob(a, 0o644, w.content), failure),
         .write_macros_to_file => |w| {

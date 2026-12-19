@@ -1,5 +1,5 @@
 //! The actions the executor runs in-process (executor.zig): the writes, `copy` and `symlinked_dir`, each cached as a run is, and the
-//! refusal of the kinds the fetch module runs.
+//! refusal of a download with no fetcher and of a blob of the store (`cas_artifact`).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const record = @import("actions").record;
@@ -237,7 +237,7 @@ test "in-process: a symlinked_dir entry whose path meets another entry's or is n
     try t.expect(!m.holdsAny("ns/"));
 }
 
-test "in-process: download_file and cas_artifact are refused, for the fetch module to run" {
+test "in-process: a download_file with no fetcher, and a cas_artifact, are refused" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();

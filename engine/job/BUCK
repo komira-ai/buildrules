@@ -29,6 +29,7 @@ engine_module(
         "action_inputs_test.zig",
         "executor_test.zig",
         "failures_test.zig",
+        "fetcher_test.zig",
         "graph_test.zig",
         "in_process_test.zig",
         "input_paths_test.zig",

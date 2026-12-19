@@ -1,7 +1,8 @@
 //! The `job` module of the build engine; engine/README.md says what it owns: the target job (`target_job`, target_job.zig), the job that
 //! builds one configured target, the stored result for its key if there is one, else its analysis, its actions and its result record; and
 //! the action executor (`executor`, executor.zig): one action record in, its outputs out, through the cache record of its key when there
-//! is one, else by running it (in a sandbox the job hands in, or in-process) and storing what it wrote and then its record.
+//! is one, else by running it (in a sandbox the job hands in, in-process, or for a download by the fetcher the job hands in) and storing
+//! what it wrote and then its record.
 //!
 //! | file | what |
 //! |---|---|
