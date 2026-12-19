@@ -1,5 +1,5 @@
 //! A data directory's `.buckconfig` as the RULES.toml the engine reads (README.md, "The translation"). The data directory is not changed:
-//! the harness writes RULES.toml beside the files it copies and gives each build file the name `BUCK` (`Translation.rename`).
+//! the harness writes RULES.toml beside the files it copies and copies each build file to `BUCK` (`Translation.rename`), keeping it at its own name.
 //!
 //! What is translated, and nothing else:
 //! - `[cells]` and `[repositories]`: each cell and its path. Buck2 reads a section's keys sorted, so of the cells that share a path the

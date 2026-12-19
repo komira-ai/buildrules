@@ -1,4 +1,4 @@
-//! A data directory's `.buckconfig` as RULES.toml: each section translated, the build file renamed, the prelude as `globals`, and the
+//! A data directory's `.buckconfig` as RULES.toml: each section translated, the build file read as `BUCK`, the prelude as `globals`, and the
 //! exact refusal of everything else.
 
 const std = @import("std");
@@ -50,7 +50,7 @@ test "a cell's own .buckconfig that repeats the root's [buildfile] name is trans
     try expectRefusedOwn(root, &.{ ".buckconfig", "special/deeper/.buckconfig" }, &.{.{ .path = "special/deeper/.buckconfig", .text = "" }}, &.{}, "special/deeper/.buckconfig: a .buckconfig below the root that is no cell's own has no RULES.toml translation");
 }
 
-test "the .buckconfig of most data directories: the root cell, and TARGETS.fixture named BUCK" {
+test "the .buckconfig of most data directories: the root cell, and TARGETS.fixture read as BUCK" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();

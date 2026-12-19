@@ -10,8 +10,9 @@
 //! Every file is read through a `tree.Tree`: the program (tools/buck2_cases) opens the directories, the tests give trees in memory.
 //!
 //! A case runs over a copy of its data directory in memory (a `tree.MemTree`): the files as they are, with the case's setup made (a file
-//! written or appended to), each build file also at its directory's `BUCK` (a rule may name the upstream build file as a source), the files of each bundled cell its `.buckconfig` names (buck2/bundled/NAME/) at
-//! the cell's path, and RULES.toml, the translation of the directory's `.buckconfig`. The engine reads nothing else.
+//! written or appended to), each build file also at its directory's `BUCK` (a rule may name the upstream build file as a source), the files
+//! of each bundled cell its `.buckconfig` names (buck2/bundled/NAME/) at the cell's path, and RULES.toml, the translation of the
+//! directory's `.buckconfig`. The engine reads nothing else.
 //!
 //! The report, one line each, in this order: `pass ID (SOURCE)` or `fail ID (SOURCE): WHY` for each case, in the order of cases.tsv;
 //! `excluded ID (SOURCE): REASON: WHY` for each exclusion; `excluded as REASON: K` for each reason of the closed list with K > 0, in the
