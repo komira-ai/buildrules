@@ -1,0 +1,69 @@
+# query_checks (README.md): the programs that read a query's output and print what the CI step of the BXL script they replace reads, and the
+# side-by-side check of the two (docs/bxl-replacements.md). A static Zig executable built by the pinned zig_next behind its unit tests.
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+# Zig 0.15 code (std.Io, ArrayList.empty): it builds with the pinned zig_next, as graph_index and the command line do.
+_ZIG = "buildrules//rules/pins:zig_next"
+_ZIG_VERSION = "buildrules//rules/pins:zig_next_version"
+
+# The library. query_checks_main.zig only forwards to it.
+_SRCS = [
+    "blackbox_candidate.zig",
+    "cli.zig",
+    "mojo_versions.zig",
+    "nodes.zig",
+    "side_by_side.zig",
+]
+
+# The test kit shared by the cases, and the exclusions list the side-by-side cases hold the program's lines to.
+_SUPPORT = [
+    "exclusions.txt",
+    "testkit.zig",
+]
+
+# One test target per scenario: name -> test file. Each file's header says what its tests prove.
+_TESTS = {
+    "blackbox_candidate_matches_the_script": "blackbox_candidate_test.zig",
+    "command_line_refused": "cli_test.zig",
+    "mojo_versions_matches_the_script": "mojo_versions_test.zig",
+    "query_output_and_selects": "nodes_test.zig",
+    "side_by_side_compares": "side_by_side_test.zig",
+}
+
+[
+    zig_test(
+        name = name,
+        src = src,
+        imports = _SRCS + _SUPPORT,
+        zig = _ZIG,
+    )
+    for name, src in _TESTS.items()
+]
+
+# Every test file in one program (all_test.zig says why): the coverage is measured on it.
+zig_test(
+    name = "all_unit",
+    src = "all_test.zig",
+    imports = _SRCS + _SUPPORT + _TESTS.values(),
+    zig = _ZIG,
+)
+
+# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to: the library's own sources, not the test kit.
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = ["tools/query_checks/" + f for f in _SRCS],
+)
+
+# The program, built only when the unit tests passed. The CI runs it beside the scripts (.github/workflows/ci.yml).
+zig_exe(
+    name = "query_checks",
+    src = "query_checks_main.zig",
+    imports = _SRCS,
+    unit_tests = [":" + name for name in _TESTS] + [":all_unit", _ZIG_VERSION],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()
