@@ -26,6 +26,7 @@ engine_module(
         "promise_test.zig",
         "registry_test.zig",
         "step_request_test.zig",
+        "stored_test.zig",
     ],
     test_deps = [
         "//engine/config:config",

@@ -95,13 +95,7 @@ pub fn of(a: Allocator, ctx: Context, node: *const config.configured.Node, analy
 
     // Each module once (the package's session loads a file once); sorted by path below.
     const loaded: []const []const u8 = if (analysed) |res| res.validity.modules else host.loaded.items;
-    const modules = try a.alloc(Read, loaded.len);
-    for (loaded, modules) |m, *out| {
-        var parts = std.mem.splitSequence(u8, m, "//");
-        const path = try projectPath(a, ctx.resolver, target, .{ .cell = parts.first(), .path = parts.rest() }, failure);
-        out.* = .{ .path = path, .seen = try validity.see(a, ctx.tree, path) };
-    }
-    std.mem.sort(Read, modules, {}, readLess);
+    const modules = try moduleReads(a, ctx, target, loaded, failure);
 
     var toolchains: []target_key.Toolchain = &.{};
     if (analysed) |res| {
@@ -205,8 +199,20 @@ pub fn projectPath(a: Allocator, resolver: *const labels.Resolver, target: []con
     };
 }
 
+/// The reads of the modules `loaded` (each `cell//path`, each once), sorted by path, in the key of `target`.
+pub fn moduleReads(a: Allocator, ctx: Context, target: []const u8, loaded: []const []const u8, failure: *Failure) Error![]Read {
+    const modules = try a.alloc(Read, loaded.len);
+    for (loaded, modules) |m, *out| {
+        var parts = std.mem.splitSequence(u8, m, "//");
+        const path = try projectPath(a, ctx.resolver, target, .{ .cell = parts.first(), .path = parts.rest() }, failure);
+        out.* = .{ .path = path, .seen = try validity.see(a, ctx.tree, path) };
+    }
+    std.mem.sort(Read, modules, {}, readLess);
+    return modules;
+}
+
 /// Appends to `out` the read of `path` and, for a directory, of every entry below it.
-fn readTree(a: Allocator, t: tree.Tree, path: []const u8, out: *std.ArrayList(Read)) Allocator.Error!void {
+pub fn readTree(a: Allocator, t: tree.Tree, path: []const u8, out: *std.ArrayList(Read)) Allocator.Error!void {
     const look = try validity.look(a, t, path);
     try out.append(a, .{ .path = path, .seen = look.seen });
     for (look.entries) |e| try readTree(a, t, try join(a, path, e.name), out);
@@ -218,7 +224,7 @@ fn join(a: Allocator, dir: []const u8, name: []const u8) Allocator.Error![]const
 }
 
 /// `rs` sorted by path, each path once: a prefix of `rs`, sorted in place. Two reads of one path in one tree see the same.
-fn dedupe(rs: []Read) []const Read {
+pub fn dedupe(rs: []Read) []const Read {
     std.mem.sort(Read, rs, {}, readLess);
     var n: usize = 0;
     for (rs) |x| {
