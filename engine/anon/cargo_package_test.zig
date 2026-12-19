@@ -1,12 +1,15 @@
 //! The derived form of `cargo_package` (rules/rust/derived.bzl; docs/design/cargo-units.md, sections 3.6 and 4, and section 5, task 7):
 //! `:lib`, `:bin`, `:debug` and `:release` of a member, each a dynamic step over units.json that asks for one anon `cargo_unit` per unit.
 //!
-//! The example workspaces (`examples/crates` and `examples/gitcrates`) are the tests' data (engine/anon/BUCK): each one's copy of the
-//! workspace as `<cell>//:sync` stages it (its manifests, the committed table, the glue's package third_party/buildrules and every
-//! member's files) and its units.json (`<cell>//:units`, made by the pinned cargo on the farm). Over them, in one repository in memory:
+//! The example workspaces (`examples/crates` and `examples/gitcrates`) are the tests' data (engine/anon/BUCK): of each, the committed
+//! table (buildrules.lock.bzl), the glue's package third_party/buildrules and every member's files, all sources. Over them, in one
+//! repository in memory:
 //!
 //! - the derived form: each member's package calls `cargo_package_derived` with the arguments of its `cargo_package()` line, the root
-//!   package declares `:cargo_members` and a `:units` that is units.json;
+//!   package declares `:cargo_members` and a `:units` that writes units.json from the table and the glue's `crate_src` records
+//!   (`units_bzl`). The units, packages and roots of the table are those of the units.json `<cell>//:units` makes in the build, which
+//!   `<cell>//:units_check` holds; units.json itself is not data, since making it needs the command line, which no target of engine/
+//!   may depend on;
 //! - the table form: the glue's package is the committed BUCK file of third_party/buildrules, evaluated as it is, and each member's
 //!   package declares its units from the table as `cargo_package` does (`table_form_bzl`), with `:table_<step>` holding the roots of each
 //!   step.
@@ -96,6 +99,55 @@ const testing_bzl =
     \\units_file = rule(impl = _units_file_impl, attrs = {"src": attrs.source()})
     \\
 ;
+
+/// units.json of an example workspace, written from its table and the `crate_src` calls of its glue (`GLUE`, `glueSources`) as
+/// `buildrules cargo units` writes it (cli/src/cargo_units.zig): a registry crate's source by `<crate>-<version>`, a git commit's by
+/// `<repo>@<rev>` with its archive's size and top directory.
+const units_bzl =
+    \\load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "RUSTC", "UNITS")
+    \\load("//:glue_sources.bzl", "GLUE")
+    \\
+    \\def _units_impl(ctx):
+    \\    glue = {g["name"]: g for g in GLUE}
+    \\    sources = {}
+    \\    for u in UNITS.values():
+    \\        if u["source"] == "registry":
+    \\            g = glue["src-{}-{}".format(u["crate"], u["version"])]
+    \\            sources[u["crate"] + "-" + u["version"]] = {"url": g["url"], "sha256": g["sha256"]}
+    \\        elif u["source"] == "git":
+    \\            parts = u["repo"].split("/")
+    \\            g = glue["git-{}_{}-{}".format(parts[-2], parts[-1], u["rev"])]
+    \\            sources[u["repo"] + "@" + u["rev"]] = {"url": g["url"], "sha256": g["sha256"], "size": g["size_bytes"], "top": g["top"]}
+    \\    members = {m: {v: {"roots": r["roots"]} for v, r in verbs.items()} for m, verbs in MEMBERS.items()}
+    \\    out = ctx.actions.write_json("units.json", {
+    \\        "schema": 1,
+    \\        "rustc": RUSTC,
+    \\        "packages": PACKAGES,
+    \\        "members": members,
+    \\        "units": UNITS,
+    \\        "refused": {},
+    \\        "sources": sources,
+    \\        "overrides": {},
+    \\    })
+    \\    return [DefaultInfo(default_output = out)]
+    \\
+    \\table_units = rule(impl = _units_impl, attrs = {})
+    \\
+;
+
+/// `GLUE = [dict(...), ...]`: each `crate_src(...)` call of the glue's build file `glue`, as the dict of its arguments.
+fn glueSources(a: Allocator, glue: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "GLUE = [\n");
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, glue, i, "\ncrate_src(\n")) |at| {
+        const end = std.mem.indexOfPos(u8, glue, at, "\n)\n") orelse return error.TestExpectedTheCallsEnd;
+        try out.print(a, "    dict(\n{s}\n    ),\n", .{glue[at + "\ncrate_src(\n".len .. end]});
+        i = end;
+    }
+    try out.appendSlice(a, "]\n");
+    return out.items;
+}
 
 /// The packages of the labels the rules name by default: the constraints of the Rust release and the ISA level a `select` of
 /// rules/rust/select.bzl and rules/isa.bzl reads, each pinned release's toolchain, and the tools.
@@ -262,12 +314,15 @@ fn common(a: Allocator, files: *std.ArrayList([2][]const u8)) !void {
     for (staged) |p| try files.append(a, .{ p, try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ w, p }), 1 << 20) });
 }
 
-/// The repository of the example `ex` (see the file comment), and its units.json.
-fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) ![]const u8 {
+/// The repository of the example `ex` (see the file comment).
+fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
     const w = try work(a);
     var files: std.ArrayList([2][]const u8) = .empty;
     try common(a, &files);
-    try addTree(a, &files, try std.fs.path.join(a, &.{ w, ex.cell, "workspace" }), "");
+    const lock = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ w, ex.cell, "buildrules.lock.bzl" }), 16 << 20);
+    try files.append(a, .{ "buildrules.lock.bzl", lock });
+    for (ex.members) |m| try addTree(a, &files, try std.fs.path.join(a, &.{ w, ex.cell, m.path }), m.path);
+    try addTree(a, &files, try std.fs.path.join(a, &.{ w, ex.cell, "third_party/buildrules" }), "third_party/buildrules");
     for (ex.outside) |p| {
         const at = try std.fs.path.join(a, &.{ w, ex.cell, p });
         if ((try std.fs.cwd().statFile(at)).kind == .directory) {
@@ -275,21 +330,21 @@ fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) ![]const u8 {
         } else try files.append(a, .{ p, try std.fs.cwd().readFileAlloc(a, at, 1 << 20) });
     }
     if (ex.outside_build[0].len != 0) try files.append(a, ex.outside_build);
-    // The glue's package, as Buck2 reads it.
-    for (files.items) |x| if (std.mem.eql(u8, x[0], "third_party/buildrules/BUCK")) {
-        try files.append(a, .{ "third_party/buildrules/RULES", x[1] });
-        break;
-    };
-    const units_json = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ w, ex.cell, "units.json" }), 64 << 20);
-    try files.append(a, .{ "units.json", units_json });
-    try files.append(a, .{ "table_form.bzl", table_form_bzl });
+    // The glue's package, as Buck2 reads it, and its sources for units.json.
+    const glue = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ w, ex.cell, "third_party/buildrules/BUCK" }), 16 << 20);
+    try files.appendSlice(a, &.{
+        .{ "third_party/buildrules/RULES", glue },
+        .{ "glue_sources.bzl", try glueSources(a, glue) },
+        .{ "units.bzl", units_bzl },
+        .{ "table_form.bzl", table_form_bzl },
+    });
     var paths: std.ArrayList(u8) = .empty;
     for (ex.members) |m| try paths.print(a, "\"{s}\", ", .{m.path});
     try files.append(a, .{ "RULES", try std.fmt.allocPrint(a,
         \\load("@buildrules//rules/rust:derived.bzl", "cargo_members")
-        \\load("//:testing.bzl", "units_file")
+        \\load("//:units.bzl", "table_units")
         \\
-        \\units_file(name = "units", src = "units.json", visibility = ["PUBLIC"])
+        \\table_units(name = "units", visibility = ["PUBLIC"])
         \\cargo_members(name = "cargo_members", ws = "", members = [{s}])
         \\
     , .{paths.items}) });
@@ -305,10 +360,10 @@ fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) ![]const u8 {
         , .{ m.head, sep, m.args, m.args }) });
     }
     try f.initRules(a, try rulesToml(a, "dynamic"), files.items, true);
-    return units_json;
 }
 
-/// The content of what a step reads, from the repository: a source by its path.
+/// The content of what a step reads: a source by its path, from the repository; an output, by its path, from what a write or a
+/// `write_json` of a job analysed so far wrote.
 const Sources = struct {
     f: *kit.Fixture,
 
@@ -319,6 +374,14 @@ const Sources = struct {
     fn get(ctx: *anyopaque, a: Allocator, in: record.Input) Allocator.Error!?[]const u8 {
         const s: *Sources = @ptrCast(@alignCast(ctx));
         return switch (in.base) {
+            .output => |x| {
+                for (s.f.done.items) |d| for (d.actions.records) |r| switch (r.payload) {
+                    .write => |y| if (std.mem.eql(u8, r.outputs[0].path, x.path)) return y.content,
+                    .write_json => |y| if (std.mem.eql(u8, r.outputs[0].path, x.path)) return y.content,
+                    else => {},
+                };
+                return null;
+            },
             .source => |x| {
                 var tf: @import("tree").Failure = .{};
                 return s.f.mem.tree().read(a, x.path, &tf) catch |e| switch (e) {
@@ -507,7 +570,7 @@ fn expectExample(ex: Example) !Seen {
     defer arena.deinit();
     const a = arena.allocator();
     var f: kit.Fixture = undefined;
-    _ = try exampleFixture(a, &f, ex);
+    try exampleFixture(a, &f, ex);
     defer f.deinit();
     var seen: Seen = .{};
     for (ex.members) |m| for (steps) |step| {
@@ -547,7 +610,7 @@ test "cargo_package derived: every member target depends on every member's :sour
     defer arena.deinit();
     const a = arena.allocator();
     var f: kit.Fixture = undefined;
-    _ = try exampleFixture(a, &f, crates);
+    try exampleFixture(a, &f, crates);
     defer f.deinit();
     for (crates.members) |m| for (steps) |step| {
         const d = try f.analyse(try std.fmt.allocPrint(a, "//{s}:{s}", .{ m.path, step }));

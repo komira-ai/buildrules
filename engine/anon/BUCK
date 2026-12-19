@@ -31,8 +31,8 @@ engine_module(
         "stored_test.zig",
     ],
     # rules/rust/cargo_unit.bzl, rules/rust/derived.bzl and the files they load, at their paths in a cell `buildrules` (cargo_unit_test.zig,
-    # cargo_package_test.zig); and each example workspace's copy as `<cell>//:sync` stages it, its units.json and the files outside its
-    # members that a member's line names (cargo_package_test.zig).
+    # cargo_package_test.zig); and of each example workspace, the committed table and glue, each member's files and the files outside its
+    # members that a member's line names (cargo_package_test.zig): sources only, so no target of the command line is a dependency.
     data = {
         "buildrules/rules/graph/graph.bzl": "//rules/graph:graph.bzl",
         "buildrules/rules/isa.bzl": "//rules:isa.bzl",
@@ -43,12 +43,23 @@ engine_module(
         "buildrules/rules/rust/select.bzl": "//rules/rust:select.bzl",
         "buildrules/rules/rust/test_run.bzl": "//rules/rust:test_run.bzl",
         "buildrules/rules/rust/unit_attrs.bzl": "//rules/rust:unit_attrs.bzl",
+        "crates/buildrules.lock.bzl": "crates//:buildrules.lock.bzl",
+        "crates/crates/covdemo": "crates//crates/covdemo:sources",
+        "crates/crates/hook": "crates//crates/hook:sources",
+        "crates/crates/linked": "crates//crates/linked:sources",
+        "crates/crates/linkuser": "crates//crates/linkuser:sources",
+        "crates/crates/macros": "crates//crates/macros:sources",
+        "crates/crates/pgdemo": "crates//crates/pgdemo:sources",
+        "crates/crates/protos": "crates//crates/protos:sources",
+        "crates/crates/selfdev": "crates//crates/selfdev:sources",
+        "crates/crates/stamped": "crates//crates/stamped:sources",
+        "crates/crates/zdemo": "crates//crates/zdemo:sources",
         "crates/shared/proto": "crates//shared:proto",
         "crates/shared/stamp.rs": "crates//shared:stamp.rs",
-        "crates/units.json": "crates//:units",
-        "crates/workspace": "crates//:sync[workspace]",
-        "gitcrates/units.json": "gitcrates//:units",
-        "gitcrates/workspace": "gitcrates//:sync[workspace]",
+        "crates/third_party/buildrules": "crates//third_party/buildrules:files",
+        "gitcrates/buildrules.lock.bzl": "gitcrates//:buildrules.lock.bzl",
+        "gitcrates/crates/gdemo": "gitcrates//crates/gdemo:sources",
+        "gitcrates/third_party/buildrules": "gitcrates//third_party/buildrules:files",
     },
     test_deps = [
         "//engine/config:config",
