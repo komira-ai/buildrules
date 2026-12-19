@@ -10,7 +10,7 @@ result record.
 | key | what | written by |
 |---|---|---|
 | `cas/l/<sha256>` | a blob: bytes named by their SHA-256, in lowercase hexadecimal | `put_blob`, and the capture of a working tree (engine/client/capture.zig) |
-| `trees/<sha256>` | a folder record of a tree (`tstr.zig`), named by the SHA-256 of its bytes | the capture of a working tree |
+| `trees/<sha256>` | a folder record of a tree (`tstr.zig`), named by the SHA-256 of its bytes | the capture of a working tree, and the action executor for a directory output (engine/job/executor.zig) |
 | `ns/shared/tr/<target key>` | the target result record of a final target key, in the shared namespace | `put_target_result` |
 | `ns/shared/ac/<action key>` | the action cache record of an action key (engine/key/docs/action-cache.md), in the shared namespace | `put_ac` |
 | `ns/private/<principal>/tr/<target key>` | the target result record of a final target key, in a principal's private namespace | `put_target_result` |
