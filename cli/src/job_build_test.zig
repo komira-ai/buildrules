@@ -146,8 +146,10 @@ test "job-build: builds a target of writes, then finds it, and says whether it i
     try t.expectEqualStrings("", built.err);
     try t.expectEqual(@as(u8, 0), built.code);
     try t.expect(std.mem.startsWith(u8, built.out, "built "));
-    try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 0\n"));
-    const digest = built.out["built ".len..][0..64];
+    // Its one action is a write, run in-process: one action ran.
+    try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 1\n"));
+    // A copy: the output is overwritten by the next run.
+    const digest = try h.a().dupe(u8, built.out["built ".len..][0..64]);
 
     const hit = h.run(try flags(h.a(), "//p:n", &k.hex, &.{ "--trunk", digest }));
     try t.expectEqual(@as(u8, 0), hit.code);
@@ -162,7 +164,7 @@ test "job-build: an untrusted job writes its principal's namespace, and says so"
     const k = try keyOf(h, "//p:n");
     const r = h.run(&.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "alice", "--class", "untrusted", "--key", &k.hex, "--trunk", zeros });
     try t.expectEqual(@as(u8, 0), r.code);
-    try t.expect(std.mem.endsWith(u8, r.out, " private/alice written ran 0\ncutoff no\n"));
+    try t.expect(std.mem.endsWith(u8, r.out, " private/alice written ran 1\ncutoff no\n"));
     try t.expect(h.has(try std.fmt.allocPrint(h.a(), "store/ns/private/alice/tr/{s}", .{&k.hex})));
     try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&k.hex})));
 }
@@ -227,7 +229,9 @@ test "job-build: a refused target, a dependency's providers, an action with no s
     const dyn = h.run(try flags(h.a(), "//p:d", &d.hex, &.{}));
     try t.expectEqual(@as(u8, 1), dyn.code);
     try t.expect(kit.contains(dyn.err, "buildrules: job-build: dynamic step 0 (root//p/defs.bzl f) has not run\n"));
-    try t.expect(kit.contains(dyn.err, "buildrules: job-build: action `copy` waits for a dynamic step\n"));
+    // The deferred action is named by its category and its identifier, which names its output.
+    try t.expect(kit.contains(dyn.err, "buildrules: job-build: action `copy "));
+    try t.expect(kit.contains(dyn.err, "copy.txt` waits for a dynamic step\n"));
     try t.expect(std.mem.endsWith(u8, dyn.err, "buildrules: job-build: the target's dynamic steps have not run: no result was stored\n"));
 }
 

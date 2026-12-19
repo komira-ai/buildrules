@@ -16,12 +16,13 @@ engine_module(
         "//engine/rules_toml:rules_toml",
         "//engine/store:store",
         "//engine/tree:tree",
-        "//graphstore:graph",
+        "//graphstore:buck2_graph",
     ],
     srcs = [
         "action_inputs.zig",
         "executor.zig",
         "input_paths.zig",
+        "store_watch.zig",
         "target_job.zig",
     ],
     test_srcs = [
@@ -33,6 +34,7 @@ engine_module(
         "input_paths_test.zig",
         "kit_test.zig",
         "repo_kit_test.zig",
+        "store_watch_test.zig",
         "target_job_failures_test.zig",
         "target_job_test.zig",
     ],

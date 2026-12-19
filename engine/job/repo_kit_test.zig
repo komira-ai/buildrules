@@ -101,10 +101,15 @@ pub const Table = struct {
         return .{ .ctx = tb, .read = read };
     }
 
-    fn read(ctx: *anyopaque, _: Allocator, _: labels.ConfiguredLabel, bytes: []const u8) Allocator.Error!?*const analysis.Collection {
+    /// The collection of the blob `bytes`, made in `a` as a reader of the provider format makes what it reads (a copy of the one kept).
+    fn read(ctx: *anyopaque, a: Allocator, _: labels.ConfiguredLabel, bytes: []const u8) Allocator.Error!?*const analysis.Collection {
         const tb: *Table = @ptrCast(@alignCast(ctx));
         const d = kit.sha(bytes);
-        for (tb.entries.items) |e| if (std.mem.eql(u8, &e.sha256, &d)) return e.collection;
+        for (tb.entries.items) |e| if (std.mem.eql(u8, &e.sha256, &d)) {
+            const c = try a.create(analysis.Collection);
+            c.* = e.collection.*;
+            return c;
+        };
         return null;
     }
 };

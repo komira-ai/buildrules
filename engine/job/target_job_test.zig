@@ -2,7 +2,7 @@
 //! refuses, its dependencies' records, the namespaces it writes, a failed command, and two jobs for one key.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const store = @import("store");
 const records = store.records;
 const target_job = @import("target_job.zig");

@@ -4,7 +4,7 @@
 //! two sweeps over a set of scenarios, every allocation of the job refused in turn and every call of the store failing in turn.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const store = @import("store");
 const records = store.records;
 const ac = store.ac_record;
@@ -281,6 +281,33 @@ test "target job failures: a target the package lacks, a platform the package la
     try t.expectEqual(@as(usize, 0), other.count("ns/"));
 }
 
+/// RULES.toml with the cell `aux` declared ahead of `root`.
+const two_cells_rules =
+    \\execution_platforms = ["exec"]
+    \\globals = "prelude/prelude.bzl"
+    \\
+    \\[cells]
+    \\aux = "aux"
+    \\root = "."
+    \\
+    \\[platforms]
+    \\exec = "root//cfg:exec"
+    \\linux = "root//cfg:linux"
+    \\
+;
+
+test "target job failures: a source of the root cell is read at its path when RULES.toml declares another cell first (defect: the first cell's directory taken for every cell's)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try r.init(a, try filesWith(a, &.{}, &.{.{ "RULES.toml", two_cells_rules }}));
+    const o = try r.run("//p:a", rk.trusted);
+    try t.expect(o == .built);
+    try t.expectEqual(@as(usize, 1), r.fake.runs);
+    try t.expectEqual(@as(usize, 1), r.count("/tr/"));
+}
+
 test "target job failures: a finalKey that is refused names the refusal and the step, and writes nothing (defect: a refusal answered as a key)" {
     var ar = arena();
     defer ar.deinit();
@@ -464,6 +491,19 @@ test "target job failures: a file where a directory output was declared refuses 
     try t.expectEqual(@as(usize, 0), r.count("/tr/"));
 }
 
+test "target job failures: a failed action with no identifier is named by its category alone (defect: an empty identifier printed after the category)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try initPackage(&r, a, directory_defs, bare_build);
+    r.fake.behave = kit.fails;
+    const o = try r.run("//p:a", rk.trusted);
+    try t.expect(o == .failed);
+    try t.expectEqualStrings("mk", o.failed.action);
+    try t.expectEqual(@as(usize, 0), r.count("/tr/"));
+}
+
 test "target job failures: a directory output with an entry that is no name refuses as action BadOutputEntry (defect: an entry named .. stored)" {
     var ar = arena();
     defer ar.deinit();
@@ -629,6 +669,12 @@ fn removeRecord(r: *rk.Repo) void {
         if (std.mem.indexOf(u8, k, "/tr/") != null) found = k;
     }
     r.m.remove(found.?);
+}
+
+/// Builds `//p:a` and `//p:b`, then loses both their result records: the keys a caller gives for them name no record.
+fn loseDepRecords(r: *rk.Repo) anyerror!void {
+    try buildDeps(r);
+    while (r.count("/tr/") != 0) removeRecord(r);
 }
 
 /// Builds `//p:a`, then loses its result record alone: its action's record stays.
@@ -919,7 +965,9 @@ const allocation_cases = [_]Case{
     .{ .name = "a target label that is not one", .target = "//p:", .right_key = false, .want = .{ .refused = .label } },
     .{ .name = "an unknown target", .target = "//p:nope", .right_key = false, .want = .{ .refused = .graph } },
     .{ .name = "a dependency with no key", .target = "//p:app", .right_key = false, .want = .{ .refused = .dep_key } },
+    .{ .name = "a dependency whose record the store lacks", .target = "//p:app", .prep = loseDepRecords, .right_key = false, .want = .{ .refused = .dep_record } },
     .{ .name = "providers that cannot be read back", .target = "//p:app", .prep = forgetProviders, .right_key = false, .want = .{ .refused = .dep_providers } },
+    .{ .name = "a source past another cell", .extra = &.{.{ "RULES.toml", two_cells_rules }}, .want = .built },
     .{ .name = "an analysis that fails", .extra = &.{ .{ "p/defs.bzl", failing_defs }, .{ "p/RULES", bare_build } }, .right_key = false, .want = .{ .refused = .analysis } },
     .{ .name = "providers a store cannot keep", .extra = &.{ .{ "p/defs.bzl", lambda_defs }, .{ "p/RULES", bare_build } }, .want = .{ .refused = .unstorable } },
     .{ .name = "a source that is a link", .extra = &.{.{ "p/RULES", link_build }}, .prep = linkSource, .want = .{ .refused = .input } },

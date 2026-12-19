@@ -19,7 +19,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const ObjectStore = graph.ObjectStore;
 const key = @import("key");
 const store = @import("store");
@@ -42,11 +42,12 @@ pub const Error = error{ExtraRefused};
 /// The paths and the extras of the job of a target whose key has the validity set `v`, its dependencies' result records having the
 /// outputs `deps` (the file comment). Made in `a`; folder records are read from `s`, and an error of the store is given unchanged.
 pub fn of(a: Allocator, s: ObjectStore, v: key.Validity, deps: []const []const ac.Output, refusal: *Refusal) anyerror!Paths {
-    var paths: std.ArrayList([]const u8) = .empty;
-    try paths.append(a, "RULES.toml");
-    for (v.package) |c| if (c.op == .read and c.seen == .digest) try paths.append(a, c.path);
+    // At most one path per call and per read, besides RULES.toml: the list is made once at that size.
+    var paths: std.ArrayList([]const u8) = try .initCapacity(a, 1 + v.package.len + v.reads.len);
+    paths.appendAssumeCapacity("RULES.toml");
+    for (v.package) |c| if (c.op == .read and c.seen == .digest) paths.appendAssumeCapacity(c.path);
     for (v.reads) |r| switch (r.seen) {
-        .file, .directory => try paths.append(a, r.path),
+        .file, .directory => paths.appendAssumeCapacity(r.path),
         .other, .failed => {},
     };
     std.mem.sort([]const u8, paths.items, {}, less);

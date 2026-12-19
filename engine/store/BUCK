@@ -14,7 +14,7 @@ engine_module(
         "//engine/rule:rule",
         "//engine/tree:tree",
         "//engine/tset:tset",
-        "//graphstore:graph",
+        "//graphstore:buck2_graph",
         "//starlark/eval:starlark_eval",
     ],
     srcs = [

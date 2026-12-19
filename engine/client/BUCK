@@ -7,7 +7,7 @@ engine_module(
     deps = [
         "//engine/store:store",
         "//engine/tree:tree",
-        "//graphstore:graph",
+        "//graphstore:buck2_graph",
     ],
     srcs = [
         "capture.zig",

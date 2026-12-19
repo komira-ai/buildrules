@@ -1,6 +1,8 @@
 //! The tests of the `job` module, one file each: the executor on `run` actions (executor_test.zig), on the actions it runs in-process
 //! (in_process_test.zig), a graph of actions over a local store (graph_test.zig), and its refusals and errors with the allocation and store
-//! sweeps (failures_test.zig); kit_test.zig holds what they share.
+//! sweeps (failures_test.zig); the target job (target_job_test.zig, and its refusals and sweeps in target_job_failures_test.zig, over the
+//! repository of repo_kit_test.zig), the store watch it runs the executor through (store_watch_test.zig), the inputs of a target's actions
+//! (action_inputs_test.zig) and the paths of its input tree (input_paths_test.zig); kit_test.zig holds what they share.
 const std = @import("std");
 const module = @import("job.zig");
 
@@ -11,6 +13,7 @@ test {
     _ = @import("failures_test.zig");
     _ = @import("target_job_test.zig");
     _ = @import("target_job_failures_test.zig");
+    _ = @import("store_watch_test.zig");
     _ = @import("action_inputs_test.zig");
     _ = @import("input_paths_test.zig");
 }

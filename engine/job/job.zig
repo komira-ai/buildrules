@@ -5,15 +5,16 @@
 //!
 //! | file | what |
 //! |---|---|
-//! | target_job.zig | `run`: the probe of the result record under the expected key, else the target loaded, its dependencies' records read, its analysis, its key checked, its actions run and its result record written, in the namespace of who runs it |
 //! | action_inputs.zig | the order a target's actions run in, and each input of an action as the executor takes it: a source stored from the tree, an output of the target or of a dependency |
-//! | input_paths.zig | the paths of a target's input tree and its dependencies' output files, for engine/store's `inputTree` |
 //! | executor.zig | `execute`: an action's key, the lookup of its cache record, the run, the hashing and storing of its outputs, and its record |
+//! | input_paths.zig | the paths of a target's input tree and its dependencies' output files, for engine/store's `inputTree` |
+//! | store_watch.zig | a store that passes each call on and remembers a failure of the store, so the job tells the store's errors from the executor's refusals |
+//! | target_job.zig | `run`: the probe of the result record under the expected key, else the target loaded, its dependencies' records read, its analysis, its key checked, its actions run and its result record written, in the namespace of who runs it |
 
-pub const executor = @import("executor.zig");
-pub const target_job = @import("target_job.zig");
 pub const action_inputs = @import("action_inputs.zig");
+pub const executor = @import("executor.zig");
 pub const input_paths = @import("input_paths.zig");
+pub const target_job = @import("target_job.zig");
 
 pub const execute = executor.execute;
 

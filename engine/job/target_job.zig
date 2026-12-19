@@ -33,7 +33,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const ObjectStore = graph.ObjectStore;
 const tree = @import("tree");
 const labels = @import("labels");
@@ -50,6 +50,7 @@ const tr = store.tr_record;
 const ac = store.ac_record;
 const executor = @import("executor.zig");
 const action_inputs = @import("action_inputs.zig");
+const store_watch = @import("store_watch.zig");
 
 pub const Digest = key.Digest;
 pub const Principal = records.Principal;
@@ -375,7 +376,7 @@ const Job = struct {
             .key = g.key.digest,
             .providers = try records.put_blob(j.in.store, bytes),
             .outputs = try outputsOf(a, done),
-            .actions = try sortedOnce(a, keys.items),
+            .actions = try sorted(a, keys.items),
             .tests = &.{},
             .validity = g.validity,
             .engine = j.in.engine,
@@ -494,7 +495,7 @@ const Job = struct {
     /// the store is given unchanged; any other error is the executor's refusal of the action, which refuses the job.
     fn execute(j: *Job, act: executor.Action) anyerror!executor.Outcome {
         var sandbox: Watch = .{ .inner = j.in.sandbox };
-        var s: StoreWatch = .{ .inner = j.in.store };
+        var s: store_watch.StoreWatch = .{ .inner = j.in.store };
         var ef: executor.Failure = .{};
         return executor.execute(j.a, act, s.store(), j.ns, sandbox.sandbox(), j.in.executor, &ef) catch |e| {
             if (e == error.OutOfMemory) return e;
@@ -505,47 +506,6 @@ const Job = struct {
             if (s.err != null) return e;
             return j.refuse(.action, "{s}: action `{s}`: {s} `{s}`", .{ j.target, ef.action, @errorName(e), ef.path });
         };
-    }
-};
-
-/// A store that remembers that its inner store failed a call with an error that is not an answer (`NotFound`, `Exists`).
-const StoreWatch = struct {
-    inner: ObjectStore,
-    err: ?anyerror = null,
-
-    fn store(w: *StoreWatch) ObjectStore {
-        return .{ .ctx = w, .vtable = &vtable };
-    }
-
-    const vtable = ObjectStore.VTable{ .get = get, .get_range = getRange, .put_create_only = put, .put_replace = putReplace };
-
-    fn of(ctx: *anyopaque) *StoreWatch {
-        return @ptrCast(@alignCast(ctx));
-    }
-
-    fn seen(w: *StoreWatch, e: anyerror) anyerror {
-        if (e != error.NotFound and e != error.Exists) w.err = e;
-        return e;
-    }
-
-    fn get(ctx: *anyopaque, a: Allocator, k: []const u8) anyerror![]u8 {
-        const w = of(ctx);
-        return w.inner.get(a, k) catch |e| w.seen(e);
-    }
-
-    fn getRange(ctx: *anyopaque, k: []const u8, offset: u64, buf: []u8) anyerror!void {
-        const w = of(ctx);
-        return w.inner.get_range(k, offset, buf) catch |e| w.seen(e);
-    }
-
-    fn put(ctx: *anyopaque, k: []const u8, bytes: []const u8) anyerror!void {
-        const w = of(ctx);
-        return w.inner.put_create_only(k, bytes) catch |e| w.seen(e);
-    }
-
-    fn putReplace(ctx: *anyopaque, k: []const u8, bytes: []const u8, tag: graph.object_store.Tag) anyerror!void {
-        const w = of(ctx);
-        return w.inner.put_replace(k, bytes, tag) catch |e| w.seen(e);
     }
 };
 
@@ -602,19 +562,14 @@ fn outputsOf(a: Allocator, done: []const ?[]const ac.Output) Allocator.Error![]c
     return all.items;
 }
 
-/// `ds` sorted bytewise, each once.
-fn sortedOnce(a: Allocator, ds: []const Digest) Allocator.Error![]const Digest {
+/// `ds` sorted bytewise. An action's key covers the paths of its outputs and no two actions of a target write one path, so no key is
+/// there twice.
+fn sorted(a: Allocator, ds: []const Digest) Allocator.Error![]const Digest {
     const out = try a.dupe(Digest, ds);
     std.mem.sort(Digest, out, {}, struct {
         fn less(_: void, x: Digest, y: Digest) bool {
             return std.mem.order(u8, &x, &y) == .lt;
         }
     }.less);
-    var n: usize = 0;
-    for (out) |d| {
-        if (n != 0 and std.mem.eql(u8, &out[n - 1], &d)) continue;
-        out[n] = d;
-        n += 1;
-    }
-    return out[0..n];
+    return out;
 }
