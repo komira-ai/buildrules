@@ -204,10 +204,10 @@ const refs_bzl =
     \\    "pair": attrs.one_of(attrs.tuple(attrs.dep(), attrs.int()), attrs.tuple(attrs.dep(), attrs.string())),
     \\    "q": attrs.dep(),
     \\    "s": attrs.source(),
-    \\})
+    \\}, artifact_promise_mappings = {})
     \\
     \\def _u_impl(ctx):
-    \\    return [DefaultInfo(default_output = ctx.actions.write("u.txt", "u"))]
+    \\    return [DefaultInfo(default_output = ctx.actions.write("u.txt", "u", has_content_based_path = False))]
     \\
     \\u = anon_rule(impl = _u_impl, attrs = {}, artifact_promise_mappings = {"out": lambda p: p[DefaultInfo].default_outputs[0]})
     \\
