@@ -108,6 +108,8 @@ pub const Fixture = struct {
     evaluated: std.ArrayList([]const u8) = .empty,
     /// Where each analysis writes its `ctx` (`Inputs.context`).
     context: ?*analysis.context.Context = null,
+    /// What each analysis calls once its implementation returned (`Inputs.promises`).
+    promises: ?analysis.context.Promises = null,
 
     /// A query the fake evaluator knows: the targets of its result (absolute labels, configured as `//cfg:linux`), or the refusal it gives.
     pub const FakeQuery = struct {
@@ -161,7 +163,7 @@ pub const Fixture = struct {
             for (n.deps) |d| _ = try f.analyseNode(d, true);
         }
         f.runs += 1;
-        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish, .context = f.context };
+        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish, .context = f.context, .promises = f.promises };
         if (f.queries != null) in.queries = .{ .ctx = f, .resolve = evaluateQuery };
         if (f.acting) {
             const o = try f.a.create(analysis.Outputs);
@@ -252,7 +254,11 @@ pub const Fixture = struct {
 /// then returned; `test_argv(x, root = None)`, the argument list of `x` with each path
 /// below `root` when given (render.zig, `argv`); `test_walk_json(content, lenient = False)`, the artifacts the JSON content reads
 /// (cmd_args.zig, `walkJson`); and `test_from_dynamic(x)`, the collection of the providers a dynamic step returned
-/// (collection.zig, `fromDynamic`).
+/// (collection.zig, `fromDynamic`); `test_promise(id, short_path = None, content_based = False)`, a promise artifact of a new promise
+/// `id`, made where it is called, asserting those (artifact.zig, `promiseValue`); `test_fulfil(p, artifact)`, the promise of `p`
+/// fulfilled with `artifact` (`fulfil`), then None; `test_check(p, short_path = None, content_based = False, source = False)`, the
+/// artifact the promise of `p` was fulfilled with checked (`check`), then None; and `test_anon(output, digits)`, the analysis that owns
+/// `output` made an anon target's, whose digits are `digits` (`Owner.anon`), then None.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -269,6 +275,10 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_walk_json", .value = .{ .builtin = &b_walk_json } },
         .{ .name = "test_json_projection", .value = .{ .builtin = &b_test_json_projection } },
         .{ .name = "test_projection", .value = .{ .builtin = &b_test_projection } },
+        .{ .name = "test_promise", .value = .{ .builtin = &b_test_promise } },
+        .{ .name = "test_fulfil", .value = .{ .builtin = &b_test_fulfil } },
+        .{ .name = "test_check", .value = .{ .builtin = &b_test_check } },
+        .{ .name = "test_anon", .value = .{ .builtin = &b_test_anon } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -447,6 +457,46 @@ fn testProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.
     const index: usize = if (given[1]) |i| @intCast(eval.int.toI64(i.int).?) else 0;
     x.* = .{ .p = .{ .set = set, .index = index, .values = TestProjection.values }, .held = given[0].?.list.items.items };
     return .{ .host = .{ .kind = &TestProjection.kind, .ptr = &x.p } };
+}
+
+const b_test_promise: eval.value.Builtin = .{ .name = "test_promise", .call = testPromise };
+const b_test_fulfil: eval.value.Builtin = .{ .name = "test_fulfil", .call = testFulfil };
+const b_test_check: eval.value.Builtin = .{ .name = "test_check", .call = testCheck };
+const b_test_anon: eval.value.Builtin = .{ .name = "test_anon", .call = testAnon };
+
+fn testAnon(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_anon", 2, 2);
+    @constCast(analysis.Artifact.fromValue(args.positional[0]).?.output().?.owner).anon = args.positional[1].string;
+    return .none;
+}
+
+fn testPromise(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [3]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_promise", args, &.{ .{ .name = "id", .required = true }, .{ .name = "short_path" }, .{ .name = "content_based" } }, &given);
+    const p = try ev.arena.create(analysis.artifact.Promise);
+    p.* = .{ .id = given[0].?.string };
+    return analysis.artifact.promiseValue(ev.arena, .{
+        .promise = p,
+        .declared_at = try analysis.out_path.callSite(ev),
+        .short_path = if (given[1]) |s| (if (s == .string) s.string else null) else null,
+        .content_based = if (given[2]) |c| c.bool else false,
+    });
+}
+
+fn testFulfil(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_fulfil", 2, 2);
+    const p = analysis.Artifact.fromValue(args.positional[0]).?.base.promise.promise;
+    try analysis.artifact.fulfil(ev.arena, p, analysis.Artifact.fromValue(args.positional[1]).?);
+    return .none;
+}
+
+fn testCheck(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [4]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_check", args, &.{ .{ .name = "p", .required = true }, .{ .name = "short_path" }, .{ .name = "content_based" }, .{ .name = "source" } }, &given);
+    const p = analysis.Artifact.fromValue(given[0].?).?.base.promise.promise;
+    const short: ?[]const u8 = if (given[1]) |s| (if (s == .string) s.string else null) else null;
+    try analysis.artifact.check(ev, p, short, if (given[2]) |c| c.bool else false, if (given[3]) |s| s.bool else false);
+    return .none;
 }
 
 const b_associate: eval.value.Builtin = .{ .name = "test_associate", .call = associate };

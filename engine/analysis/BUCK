@@ -42,6 +42,7 @@ engine_module(
         "macros_test.zig",
         "out_path_test.zig",
         "outputs_test.zig",
+        "promise_artifact_test.zig",
         "provider_test.zig",
         "query_test.zig",
         "render_test.zig",

@@ -1,0 +1,33 @@
+# The `anon` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
+# floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module(
+    deps = [
+        "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/attrs:attrs",
+        "//engine/labels:labels",
+        "//engine/rule:rule",
+        "//engine/tset:tset",
+        "//starlark/eval:starlark_eval",
+    ],
+    srcs = [
+        "attr.zig",
+        "cache.zig",
+        "promise.zig",
+        "registry.zig",
+    ],
+    test_srcs = [
+        "anon_target_test.zig",
+        "attr_test.zig",
+        "kit_test.zig",
+        "promise_test.zig",
+        "registry_test.zig",
+    ],
+    test_deps = [
+        "//engine/config:config",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+    ],
+)

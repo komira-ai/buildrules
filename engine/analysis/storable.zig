@@ -1,9 +1,9 @@
 //! Whether a value can be kept in a store: the flag each provider instance and each collection carries, which the provider store
 //! format reads. A value is storable when it is plain data (None, a bool, a number, a string, a range, an enum value, and a list,
-//! tuple, dict, set, struct or record of storable values), a label, an artifact or an output artifact (artifact.zig), a provider
-//! instance whose fields are storable, a collection or a dependency whose providers are, a `cmd_args` whose arguments and options are,
-//! the inputs of one, a `WriteJsonCliArgs` whose content is (cmd_args.zig), a `ValidationSpec` whose result is, a
-//! `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, or a host value of a kind the caller names (`Kind`: the
+//! tuple, dict, set, struct or record of storable values), a label, an artifact, an output artifact or a resolved promise artifact
+//! (artifact.zig), a provider instance whose fields are storable, a collection or a dependency whose providers are, a `cmd_args` whose
+//! arguments and options are, the inputs of one, a `WriteJsonCliArgs` whose content is (cmd_args.zig), a `ValidationSpec` whose result
+//! is, a `CommandExecutorConfig` whose fields are, a `RequiredTestLocalResource`, or a host value of a kind the caller names (`Kind`: the
 //! transitive sets of the modules after this one), when that kind's own test says so. A definition is storable too, kept by its module
 //! and name (engine/store/docs/provider-format.md, "function"): a function made by a `def` at the top level of a module that the
 //! module's global of its name holds (`topLevel`), and a rule (a package names every rule it makes). Any other function (a `lambda`,
@@ -99,6 +99,8 @@ fn host(v: Value, h: eval.value.Host, others: []const Kind, depth: usize) bool {
     }
     if (collection.Dependency.fromValue(v)) |d| return d.collection.storable;
     if (label.Label.fromValue(v) != null or h.kind == &label.cell_path_kind or h.kind == &test_info.resource_kind) return true;
+    // A store keeps a promise artifact as the artifact it resolved to: the analysis that made it resolves it before it is done.
+    if (h.kind == &artifact.promise_kind) return artifact.Artifact.fromValue(v).?.base.promise.promise.resolved != null;
     if (artifact.Artifact.fromValue(v)) |x| return within(x, depth);
     if (artifact.OutputArtifact.fromValue(v)) |x| return within(x.artifact, depth);
     if (cmd_args.Inputs.fromValue(v)) |x| {

@@ -58,6 +58,8 @@ const Instance = provider.Instance;
 /// A value of `attrs.arg` resolved: its parts, each literal as it is and each macro with what it resolved to.
 pub const Resolved = struct {
     parts: []const Part,
+    /// Buck2's `anon_target_compatible`: whether an anon target may be given it (engine/anon); from the attribute's type.
+    anon_target_compatible: bool = false,
 
     pub fn toValue(r: *const Resolved) Value {
         return .{ .host = .{ .kind = &kind, .ptr = r } };
@@ -239,6 +241,8 @@ pub const Deps = struct {
     all: *const fn (ctx: *const anyopaque, ev: *Eval) Error![]const *const collection.Collection,
     /// The result of the query `q` of the target: each result's configured label and providers, in result order, or a refusal.
     query: *const fn (ctx: *const anyopaque, ev: *Eval, q: *const attrs.node_value.Query) Error![]const QueryResult,
+    /// Whether the attribute it is of is an `attrs.arg(anon_target_compatible = True)`, which `Resolved` keeps.
+    anon_target_compatible: bool = false,
 };
 
 /// One target of a query's result, with the providers the analysis was given for it.
@@ -260,7 +264,7 @@ pub fn resolve(ev: *Eval, arg: *const Arg, deps: Deps) Error!Value {
         } },
     };
     const r = try ev.arena.create(Resolved);
-    r.* = .{ .parts = parts };
+    r.* = .{ .parts = parts, .anon_target_compatible = deps.anon_target_compatible };
     return r.toValue();
 }
 

@@ -81,7 +81,7 @@ pub const AttrType = union(enum) {
     /// `attrs.label`: a label, which is not a dependency.
     label,
     /// `attrs.arg`: a string read into its literals and `$(...)` macros (macros.zig).
-    arg,
+    arg: Arg,
     /// `attrs.query`: a query as written, its target literals read as labels (deps.zig).
     query,
     /// `attrs.plugin_dep`: the label of a target (no sub-target), a plugin of the kind.
@@ -115,6 +115,10 @@ pub const AttrType = union(enum) {
     };
 
     pub const Source = struct { allow_directory: bool };
+
+    /// `anon_target_compatible`: whether an anon target (engine/anon) may be given a value of it. Not shown in the type's text, as in
+    /// Buck2.
+    pub const Arg = struct { anon_target_compatible: bool = false };
 
     /// The type's text with no default (Buck2's `Display for AttrType`).
     pub fn format(t: AttrType, w: *Writer) Writer.Error!void {

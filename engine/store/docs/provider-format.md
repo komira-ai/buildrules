@@ -85,7 +85,8 @@ and `groups`; `WriteJsonCliArgs` has `artifact` and `content`.
   dynamic step), and its tree's digest (optional, 32 bytes);
 
 then the path projected below it (string, empty for none), the parts of that path its short path leaves out (varint), and its
-associated artifacts (count, artifacts).
+associated artifacts (count, artifacts). A promise artifact (an anon target's, engine/anon) is written as the artifact it
+resolved to.
 
 **command line**: its items (count, values), its hidden values (count, values), and its options (optional): `relative_to` (optional
 value), the parent of `relative_to` (varint), `absolute_prefix` and `absolute_suffix` (optional strings), `parent` (varint),
@@ -133,7 +134,7 @@ the rule `r` of `root//pkg/defs.bzl` returned providers a store cannot keep: `pr
 A function is kept by its module and name: a function made by a `def` at the top level of its module, when the module's global of
 that name holds it; a rule (a package names every rule it makes); a transitive set definition a global named. A lambda, a function defined inside another
 (a closure), a function no global holds any more, a builtin function, a bound method, a `partial`, a type, a namespace, a transitive
-set definition no global named, a value nested 1000 deep (an artifact's associated artifacts too) and a dependency whose own providers a store cannot keep are refused, each by
+set definition no global named, a promise artifact no anon target resolved, a value nested 1000 deep (an artifact's associated artifacts too) and a dependency whose own providers a store cannot keep are refused, each by
 what it is. A value inside a set is named by its path through the sets above it: `providers[OutInfo].out.children[1].value[0]`.
 
 ## Golden files

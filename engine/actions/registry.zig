@@ -209,12 +209,12 @@ fn finish(ctx: *anyopaque, ev: *Eval) Error!void {
 fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
     const a = ev.arena;
     const read = try a.alloc(record.Input, p.inputs.len);
-    for (p.inputs, read) |in, *r| r.* = try inputOf(a, in);
+    for (p.inputs, read) |in, *r| r.* = try inputOf(a, try analysis.artifact.expanded(ev, in));
     var inputs: []const record.Input = read;
     const outputs = try a.alloc(record.Output, p.outputs.len);
     for (p.outputs, outputs) |o, *r| {
         const out = o.artifact.output().?;
-        r.* = .{ .path = try out_path.output(a, out.owner.label, out.path), .type = o.type, .content_based = out.content_based };
+        r.* = .{ .path = try analysis.artifact.outputPath(a, out.owner, out.path), .type = o.type, .content_based = out.content_based };
     }
     const opt = x.options;
     const payload: record.Payload = switch (p.work) {
@@ -243,14 +243,16 @@ fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
     return .{ .category = p.category, .identifier = p.identifier, .inputs = inputs, .outputs = outputs, .payload = payload };
 }
 
-/// The input of the artifact `in`: a source by its cell and path, an output by its owner, its action and its path; with the edge to
-/// the directory output it is, or is below.
-pub fn inputOf(a: Allocator, in: *const Artifact) Allocator.Error!record.Input {
+/// The input of the artifact `x`: a source by its cell and path, an output by its owner, its action and its path; with the edge to
+/// the directory output it is, or is below. A promise artifact is the artifact it resolved to, which it has once the analysis that made
+/// it is done (analysis's artifact.zig).
+pub fn inputOf(a: Allocator, x: *const Artifact) Allocator.Error!record.Input {
+    const in = analysis.artifact.resolvedOf(x).?;
     switch (try analysis.artifact.location(a, in)) {
         .source => |s| return .{ .base = .{ .source = .{ .cell = s.cell, .path = s.path } } },
         .output => |p| {
             const o = in.output().?;
-            const tree = if (o.dir) try out_path.output(a, o.owner.label, o.path) else null;
+            const tree = if (o.dir) try analysis.artifact.outputPath(a, o.owner, o.path) else null;
             // Produced by a dynamic step: bound to it in the analysis that declared it, or one of the step's own outputs.
             if (o.dynamic) |step| return .{ .base = .{ .dynamic = .{ .owner = o.owner.text, .step = step, .action = null, .path = p } }, .tree = tree };
             if (o.owner.dynamic) |step| return .{ .base = .{ .dynamic = .{ .owner = o.owner.text, .step = step, .action = o.action.?, .path = p } }, .tree = tree };
@@ -264,7 +266,7 @@ fn paths(a: Allocator, files: []const *const Artifact) Allocator.Error![]const [
     const out = try a.alloc([]const u8, files.len);
     for (files, out) |f, *p| {
         const o = f.output().?;
-        p.* = try out_path.output(a, o.owner.label, o.path);
+        p.* = try analysis.artifact.outputPath(a, o.owner, o.path);
     }
     return out;
 }

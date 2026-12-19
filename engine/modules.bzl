@@ -17,6 +17,7 @@ ENGINE_MODULES = [
     "actions",
     "tset",
     "dynamic",
+    "anon",
     "analyze",
     "key",
     "store",

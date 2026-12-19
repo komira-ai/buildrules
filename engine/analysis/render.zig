@@ -54,7 +54,8 @@ const OutputArtifact = artifact.OutputArtifact;
 /// Where the artifacts and cells of a command are in the action's sandbox.
 pub const Resolver = struct {
     ctx: *anyopaque,
-    /// The path of the artifact `x`, relative to the sandbox's root.
+    /// The path of the artifact `x`, relative to the sandbox's root. A promise artifact is given as the artifact it resolved to
+    /// (artifact.zig, `expanded`).
     artifact: *const fn (ctx: *anyopaque, a: Allocator, x: *const Artifact) Allocator.Error![]const u8,
     /// The path of the root of the cell `cell`, relative to the sandbox's root (empty for the sandbox's root).
     cell: *const fn (ctx: *anyopaque, cell: []const u8) []const u8,
@@ -129,7 +130,8 @@ pub fn render(ev: *Eval, args: Value, env: []const EnvArg, r: Resolver) Error!Re
     var inputs: std.ArrayList(Input) = .empty;
     var hidden: std.ArrayList(Input) = .empty;
     for (collected.inputs.items) |m| {
-        const in: Input = .{ .artifact = m.artifact, .path = try r.artifact(r.ctx, ev.arena, m.artifact), .requires = m.requires };
+        const x = try artifact.expanded(ev, m.artifact);
+        const in: Input = .{ .artifact = x, .path = try r.artifact(r.ctx, ev.arena, x), .requires = m.requires };
         try inputs.append(ev.arena, in);
         if (m.hidden) try hidden.append(ev.arena, in);
     }
@@ -191,7 +193,7 @@ const Builder = struct {
         if (v == .string) return b.writeStr(v.string);
         if (Artifact.fromValue(v)) |x| {
             _ = try artifact.input(ev, v);
-            return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, x));
+            return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, try artifact.expanded(ev, x)));
         }
         if (OutputArtifact.fromValue(v)) |o| return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, o.artifact));
         if (label.Label.fromValue(v)) |l| return b.writeStr(l.text);
@@ -282,7 +284,7 @@ const Builder = struct {
         if (o.relative_to) |rel| {
             const base = if (Artifact.fromValue(rel)) |x| blk: {
                 _ = try artifact.input(ev, rel);
-                break :blk try b.r.artifact(b.r.ctx, ev.arena, x);
+                break :blk try b.r.artifact(b.r.ctx, ev.arena, try artifact.expanded(ev, x));
             } else try b.r.artifact(b.r.ctx, ev.arena, OutputArtifact.fromValue(rel).?.artifact);
             path = try relative(ev.arena, try up(ev, base, o.relative_parent), path);
             root = null;

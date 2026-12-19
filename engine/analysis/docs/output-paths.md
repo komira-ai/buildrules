@@ -22,6 +22,12 @@ the declared name, `<n>` the step's number in its target: `declare_output("o.txt
 `out/root/pkg/sub/t__0123456789abcdef/__dynamic_0__/o.txt`. An output the target gave the step keeps its path: the step binds the same
 path.
 
+An output an anon target declares (engine/anon) is at the path of its name's target, with the 16 hexadecimal digits of the anon target's
+key in place of the configuration hash: `declare_output("o.txt")` in the anon target named `anon//:a` (the default name of the anon rule
+`a`) whose key's digits are `0123456789abcdef` is at `out/anon/a__0123456789abcdef/o.txt`. The digits are the first 8 bytes of the
+SHA-256 of the key, which names the rule, the name, the execution configuration and every attribute's value: two anon targets have one
+directory only when they are one anon target.
+
 For example, `root//pkg/sub:t` configured for a platform whose configuration hash is `0123456789abcdef` declares `p/o.txt`
 (`declare_output("p", "o.txt")`) at `out/root/pkg/sub/t__0123456789abcdef/p/o.txt`. A projection `a.project("x/y")` of an output is the
 path below it: `out/root/pkg/sub/t__0123456789abcdef/p/o.txt/x/y`.

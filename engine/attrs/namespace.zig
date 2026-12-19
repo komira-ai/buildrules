@@ -5,7 +5,7 @@
 //! | constructor | parameters | makes |
 //! |---|---|---|
 //! | `any` | `*, doc="", default` | `attrs.any()` |
-//! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` and `anon_target_compatible` are checked and not used) |
+//! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` is checked and not used, `anon_target_compatible` kept in the type for engine/anon) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
 //! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.tuple(attrs.dep(), attrs.label())`: a pair `(dep, platform)`, the dependency built for the platform (Buck2 coerces the same pair of strings) |
 //! | `default_only` | `inner, /, *, doc=""` | `inner` with its default, which a target may not set |
@@ -435,8 +435,8 @@ fn argFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     try eval.args.bind(ev, "attrs.arg", args, &.{ .{ .name = "json", .named_only = true }, default_param, doc_param, .{ .name = "anon_target_compatible", .named_only = true } }, &out);
     _ = try boolOf(ev, "json", out[0]);
     const doc = try docOf(ev, out[2]);
-    _ = try boolOf(ev, "anon_target_compatible", out[3]);
-    return make(ev, envOf(self), .arg, out[1], doc);
+    const compatible = try boolOf(ev, "anon_target_compatible", out[3]);
+    return make(ev, envOf(self), .{ .arg = .{ .anon_target_compatible = compatible } }, out[1], doc);
 }
 
 fn queryFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
