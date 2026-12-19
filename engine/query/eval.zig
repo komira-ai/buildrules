@@ -20,10 +20,10 @@
 const std = @import("std");
 const labels = @import("labels");
 const graph = @import("graph.zig");
-const syntax = @import("syntax.zig");
+const syntax = @import("query_syntax").syntax;
 const functions = @import("functions.zig");
 const Allocator = std.mem.Allocator;
-const Label = labels.Label;
+const Id = graph.Id;
 const CellPath = labels.CellPath;
 const Node = graph.Node;
 const Expr = syntax.Expr;
@@ -35,7 +35,7 @@ pub const TargetSet = struct {
     map: std.StringArrayHashMapUnmanaged(*const Node) = .empty,
 
     pub fn add(self: *TargetSet, a: Allocator, n: *const Node) Allocator.Error!void {
-        const key = try n.label.text(a);
+        const key = try n.id().text(a);
         const slot = try self.map.getOrPut(a, key);
         if (!slot.found_existing) slot.value_ptr.* = n;
     }
@@ -82,6 +82,11 @@ pub const Value = union(enum) {
     }
 };
 
+/// The query environment a query is evaluated in, which decides what a few functions answer: `uquery` over a graph of targets, `cquery`
+/// over a configured graph (Buck2's `CqueryEnvironment`), `analysis` over the graph of the dependencies a target's query attribute
+/// reads (Buck2's `ConfiguredGraphQueryEnvironment`, app/buck2_query_impls/src/analysis/environment.rs).
+pub const Environment = enum { uquery, cquery, analysis };
+
 /// Where the failure being raised stands in its chain: just raised by the query language (`query`) or by a literal, a regular
 /// expression or the graph (`env`), or already placed at an expression (`spanned`).
 const State = enum { query, env, spanned };
@@ -98,9 +103,11 @@ pub const Evaluator = struct {
     /// The absolute path of the root of the project, which an absolute file literal is relative to.
     project_root: []const u8,
     failure: *Failure,
+    environment: Environment = .uquery,
     state: State = .query,
     /// The target the expression of a traversal is evaluated for; null outside one, where the functions that read it refuse.
     filter_node: ?*const Node = null,
+    /// The nodes read from the view, by the text of their `Id`.
     nodes: std.StringHashMapUnmanaged(*const Node) = .empty,
 
     /// Fails with a message of the query language (`QueryError`).
@@ -161,11 +168,11 @@ pub const Evaluator = struct {
         return err;
     }
 
-    /// The node of `label`, read from the view once.
-    pub fn node(e: *Evaluator, label: Label) Error!*const Node {
-        const key = try label.text(e.a);
+    /// The node of `id`, read from the view once.
+    pub fn node(e: *Evaluator, id: Id) Error!*const Node {
+        const key = try id.text(e.a);
         if (e.nodes.get(key)) |n| return n;
-        const n = e.view.node(e.a, label, e.failure) catch |err| return e.viewFailed(err);
+        const n = e.view.node(e.a, id, e.failure) catch |err| return e.viewFailed(err);
         try e.nodes.put(e.a, key, n);
         return n;
     }
@@ -218,7 +225,11 @@ pub const Evaluator = struct {
     }
 
     /// The file of the file literal `text`: `alias//path`, an absolute path in the project, or a path relative to the working directory.
+    ///
+    /// An analysis query has no files: Buck2's `eval_file_literal` of its environment refuses every literal.
     pub fn fileLiteral(e: *Evaluator, text: []const u8) Error!CellPath {
+        if (e.environment == .analysis)
+            return e.failEnv(.literal, &.{try std.mem.concat(e.a, u8, &.{ "file literals aren't supported in query attributes (got `", text, "`)" })});
         var lf: labels.Failure = .{};
         if (std.mem.indexOf(u8, text, "//")) |i| {
             const cell = e.resolver.cellOf(e.a, text[0..i], e.ctx, text, &lf) catch |err| return e.literalFailed(err, lf);

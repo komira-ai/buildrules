@@ -193,15 +193,16 @@ test "a dependency value coerced with no labels is refused, and so is a source" 
     , "Error coercing \"a.c\": Coercing `a.c` as a source: A label is read only where its cell is known, and this coercion has none");
 }
 
-test "the values of attrs.query and attrs.plugin_dep are recorded and refused for analysis as not implemented in this task, at any depth" {
+test "the value of attrs.plugin_dep is recorded and refused for analysis as not implemented in this task, at any depth; a query is not" {
     try kit.expectRuns(
-        \\q = "`attrs.query` is not implemented in this task: its value is recorded, and analysis cannot use it"
         \\p = "`attrs.plugin_dep` is not implemented in this task: its value is recorded, and analysis cannot use it"
-        \\assert_eq(unimplemented(attrs.query(), "deps(:x)"), q)
+        \\assert_eq(unimplemented(attrs.query(), "deps(:x)"), None)
+        \\assert_eq(unimplemented(attrs.arg(), "$(query_targets deps(:x))"), None)
+        \\assert_eq(unimplemented(attrs.list(attrs.query()), [":a", ":b"]), None)
         \\assert_eq(unimplemented(attrs.plugin_dep(kind = RustProcMacro), ":m"), p)
-        \\assert_eq(unimplemented(attrs.list(attrs.query()), ["a", "b"]), q)
-        \\assert_eq(unimplemented(attrs.tuple(attrs.int(), attrs.query()), (1, "a")), q)
-        \\assert_eq(unimplemented(attrs.dict(attrs.string(), attrs.query()), {"k": "a"}), q)
+        \\assert_eq(unimplemented(attrs.list(attrs.plugin_dep(kind = RustProcMacro)), [":m"]), p)
+        \\assert_eq(unimplemented(attrs.tuple(attrs.int(), attrs.plugin_dep(kind = RustProcMacro)), (1, ":m")), p)
+        \\assert_eq(unimplemented(attrs.dict(attrs.string(), attrs.plugin_dep(kind = RustProcMacro)), {"k": ":m"}), p)
         \\assert_eq(unimplemented(attrs.dict(attrs.string(), attrs.int()), {"k": 1}), None)
         \\assert_eq(unimplemented(attrs.one_of(attrs.int(), attrs.plugin_dep(kind = RustProcMacro)), ":m"), p)
         \\assert_eq(unimplemented(attrs.list(attrs.dep()), [":a"]), None)
@@ -226,8 +227,8 @@ test "equal dependency values hash alike, and values of different kinds or parts
         \\assert_eq(same(attrs.label(), ":x", attrs.label(), ":y"), False)
         \\assert_eq(same(attrs.plugin_dep(kind = RustProcMacro), ":m", attrs.plugin_dep(kind = RustProcMacro), "//foo:m"), True)
         \\assert_eq(same(attrs.arg(), "a", attrs.arg(), "a"), True)
-        \\assert_eq(same(attrs.arg(), "a", attrs.query(), "a"), False)
-        \\assert_eq(same(attrs.query(), "a", attrs.query(), "b"), False)
+        \\assert_eq(same(attrs.arg(), ":a", attrs.query(), ":a"), False)
+        \\assert_eq(same(attrs.query(), ":a", attrs.query(), ":b"), False)
         \\t = attrs.transition_dep()
         \\assert_eq(same(t, (":a", ":t"), t, ("//foo:a", "//foo:t")), True)
         \\assert_eq(same(t, (":a", ":t"), t, (":a", ":u")), False)

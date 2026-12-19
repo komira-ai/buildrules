@@ -92,6 +92,8 @@ pub const Options = struct {
     /// engine/config makes one for a rule's incoming transition (its values and its one dependency the target for `//cfg:linux`).
     forward_from: ?[]const u8 = null,
     limits: analyze.Limits = .{},
+    /// What evaluates the queries of each target analysed (`Inputs.queries`); null: none is given.
+    queries: ?analysis.context.Queries = null,
 };
 
 /// A graph over a repository in memory, evaluated with the module's natives and `count()`, which counts its calls in `calls`; its
@@ -205,6 +207,7 @@ pub const Fixture = struct {
             .deps = .{ .ctx = f, .get = get },
             .actions = .{ .resolver = resolver, .project_root = "/project" },
             .limits = f.options.limits,
+            .queries = f.options.queries,
         }, &f.failure);
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(try r.bytes(f.a), &digest, .{});

@@ -122,6 +122,19 @@ test "cases.tsv rows: the command split into words, the setup, exit, stream and 
     try t.expectEqualStrings("", cs[6].setup.?.text);
 }
 
+test "cases.tsv: `\\s` is a space inside one word of the command, one word of a setup text and one word of an escaped text" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var d: tables.Diag = .{ .a = arena.allocator() };
+    const text = "a\td\tcquery attrfilter(text,\\shello,\\sroot//:plain) --json\tf=a\\sb\t0\tstdout\tcontains\tx\\sy\\\\s\tf.rs:1\n";
+    const cs = try tables.cases(arena.allocator(), text, &d);
+    try t.expectEqual(@as(usize, 3), cs[0].argv.len);
+    try t.expectEqualStrings("attrfilter(text, hello, root//:plain)", cs[0].argv[1]);
+    try t.expectEqualStrings("--json", cs[0].argv[2]);
+    try t.expectEqualStrings("a b", cs[0].setup.?.text);
+    try t.expectEqualStrings("x y\\s", cs[0].text);
+}
+
 test "cases.tsv refuses each malformed row with its line" {
     const ok = "\t-\t0\tstdout\tcontains\tx\tf.rs:1\n";
     const cases = [_][2][]const u8{
@@ -134,15 +147,17 @@ test "cases.tsv refuses each malformed row with its line" {
         .{ "a\td\tbuild\t=x\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the setup `=x` writes ``, which is not a path under the data directory" },
         .{ "a\td\tbuild\t+=x\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the setup `+=x` writes ``, which is not a path under the data directory" },
         .{ "a\td\tbuild\t../x+=y\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the setup `../x+=y` writes `../x`, which is not a path under the data directory" },
-        .{ "a\td\tbuild\tx=\\q\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: `\\q` holds a backslash that is not \\n, \\t or \\\\" },
+        .{ "a\td\tbuild\tx=\\q\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: `\\q` holds a backslash that is not \\n, \\t, \\s or \\\\" },
+        .{ "a\td\tcquery a\\q\t-\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: `a\\q` holds a backslash that is not \\n, \\t, \\s or \\\\" },
+        .{ "a\td\tcquery a\\\t-\t0\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: `a\\` holds a backslash that is not \\n, \\t, \\s or \\\\" },
         .{ "a\td\tbuild\t-\t256\tstdout\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the exit `256` is not 0 to 255 or `nonzero`" },
         .{ "a\td\tbuild\t-\t0\tstdin\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `stdin` is not stdout or stderr" },
         .{ "a\td\tbuild\t-\t0\t-\tcontains\tx\tf.rs:1\n", "cases.tsv:1: the stream `-` is not stdout or stderr" },
         .{ "a\td\tbuild\t-\t0\tstdout\tmatches\tx\tf.rs:1\n", "cases.tsv:1: the match `matches` is not contains, lacks, exact, hashed, golden, json, labels or exit" },
         .{ "a\td\tbuild\t-\t0\tstdout\texit\t-\tf.rs:1\n", "cases.tsv:1: the match exit reads no stream, and the stream is `stdout`, not -" },
         .{ "a\td\tbuild\t-\t0\t-\texit\tx\tf.rs:1\n", "cases.tsv:1: the match exit reads no text, and the text is `x`, not -" },
-        .{ "a\td\tbuild\t-\t0\tstdout\tcontains\tx\\q\tf.rs:1\n", "cases.tsv:1: `x\\q` holds a backslash that is not \\n, \\t or \\\\" },
-        .{ "a\td\tbuild\t-\t0\tstdout\tcontains\tx\\\tf.rs:1\n", "cases.tsv:1: `x\\` holds a backslash that is not \\n, \\t or \\\\" },
+        .{ "a\td\tbuild\t-\t0\tstdout\tcontains\tx\\q\tf.rs:1\n", "cases.tsv:1: `x\\q` holds a backslash that is not \\n, \\t, \\s or \\\\" },
+        .{ "a\td\tbuild\t-\t0\tstdout\tcontains\tx\\\tf.rs:1\n", "cases.tsv:1: `x\\` holds a backslash that is not \\n, \\t, \\s or \\\\" },
         .{ "a\td\tbuild\t-\t0\tstdout\tgolden\tout.json\tf.rs:1\n", "cases.tsv:1: the golden `out.json` is not a path under the data directory holding `golden`" },
         .{ "a\td\tbuild\t-\t0\tstdout\tgolden\t/golden.json\tf.rs:1\n", "cases.tsv:1: the golden `/golden.json` is not a path under the data directory holding `golden`" },
         .{ "a\td\tbuild\t-\t0\tstdout\tlabels\troot//a:a  root//b:b\tf.rs:1\n", "cases.tsv:1: `root//a:a  root//b:b` is not labels (cell//package:name) separated by one space" },

@@ -17,7 +17,7 @@
 //!
 //! The kinds of the dependency attributes (deps.zig makes them) display as Buck2 does: a label in double quotes (`"root//foo:bar[sub]"`),
 //! a source file as its package and path (`"root//foo/a.c"`, and `"root///a.c"` in the root package, as Buck2 writes it), an arg as
-//! Buck2's text of it in double quotes (its macros with their labels in full: macros.zig), a query as its text in double quotes, and a
+//! Buck2's text of it in double quotes (its macros with their labels in full: macros.zig), a query as its text in double quotes (its literals are kept beside the text, and read by neither), and a
 //! transition dependency as its label with no quotes. The canonical text names the kind, so a dependency is never equal to a label of the
 //! same text: `dep("root//foo:bar")`, `exec_dep(...)` and `toolchain_dep(...)` with `providers = [...]` when it requires any,
 //! `transition_dep(<label>, <transition label or None>, providers = [...])`, `label(...)`, `source_label(...)`, `source(<package>,
@@ -64,16 +64,15 @@ pub const NodeValue = union(enum) {
     source_file: *const SourceFile,
     /// A value of `attrs.arg`: its literals and macros (macros.zig).
     arg: *const macros.Arg,
-    /// A value of `attrs.query`, as written.
-    query: []const u8,
+    /// A value of `attrs.query`: the query as written, and its target literals.
+    query: *const Query,
     /// A value of `attrs.plugin_dep`: the label of a target, with no sub-target.
     plugin_dep: *const LabelValue,
 
-    /// Why a later part of the engine cannot read `v` yet, or null when it can: a value of `attrs.query` or `attrs.plugin_dep`, at any
-    /// depth, is recorded but not implemented in this task.
+    /// Why a later part of the engine cannot read `v` yet, or null when it can: a value of `attrs.plugin_dep`, at any depth, is recorded
+    /// but not implemented in this task.
     pub fn unimplemented(v: NodeValue) ?[]const u8 {
         return switch (v) {
-            .query => "`attrs.query` is not implemented in this task: its value is recorded, and analysis cannot use it",
             .plugin_dep => "`attrs.plugin_dep` is not implemented in this task: its value is recorded, and analysis cannot use it",
             .list, .tuple, .concat => |xs| for (xs) |x| {
                 if (x.unimplemented()) |why| break why;
@@ -127,7 +126,7 @@ pub const NodeValue = union(enum) {
             .plugin_dep => |x| x.eql(b.plugin_dep.*),
             .source_file => |x| x.eql(b.source_file.*),
             .arg => |x| x.eql(b.arg),
-            .query => |x| std.mem.eql(u8, x, b.query),
+            .query => |x| std.mem.eql(u8, x.text, b.query.text),
         };
     }
 
@@ -144,7 +143,8 @@ pub const NodeValue = union(enum) {
             .none => {},
             .bool => |x| h.update(&.{@intFromBool(x)}),
             .int => |x| h.update(std.mem.asBytes(&x)),
-            .string, .enum_variant, .select_fail, .select_incompatible, .query => |s| feedBytes(h, s),
+            .string, .enum_variant, .select_fail, .select_incompatible => |s| feedBytes(h, s),
+            .query => |q| feedBytes(h, q.text),
             // Equal args have one text.
             .arg => |x| feedBytes(h, x.text),
             .dep => |d| {
@@ -306,11 +306,11 @@ pub const NodeValue = union(enum) {
                 try w.writeByte(')');
             } else try w.print("\"{s}//{s}/{s}\"", .{ s.package.cell, s.package.path, s.path }),
             .arg => |x| if (form == .canonical) try x.writeCanonical(w) else try writeString(w, x.text, form),
-            .query => |s| if (form == .canonical) {
+            .query => |q| if (form == .canonical) {
                 try w.writeAll("query(");
-                try writeString(w, s, form);
+                try writeString(w, q.text, form);
                 try w.writeByte(')');
-            } else try writeString(w, s, form),
+            } else try writeString(w, q.text, form),
         }
     }
 };
@@ -323,6 +323,22 @@ pub const LabelValue = struct {
     pub fn eql(a: LabelValue, b: LabelValue) bool {
         return std.mem.eql(u8, a.text, b.text);
     }
+};
+
+/// A query as written, and the target literals it holds: what `attrs.query` and a query macro (macros.zig) keep. Equality, the hash and
+/// both texts of a value read the text alone.
+pub const Query = struct {
+    text: []const u8,
+    /// Each text once, sorted by text, as Buck2's `ResolvedQueryLiterals` keeps them.
+    literals: []const QueryLiteral = &.{},
+};
+
+/// A target literal of a query: its byte range in the query's text (`end` excluded), and the label it reads as, relative to the package
+/// the query was written in. Once configured, the label's text is the configured label's.
+pub const QueryLiteral = struct {
+    start: usize,
+    end: usize,
+    target: LabelValue,
 };
 
 /// A value of `attrs.dep`, `attrs.exec_dep` or `attrs.toolchain_dep`: the label, the kind of the attribute, and the providers it

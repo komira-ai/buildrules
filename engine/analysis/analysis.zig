@@ -17,7 +17,7 @@
 //! - out_path.zig: the paths of artifacts, Buck2's check of a path, and the path of an output below the project's root
 //!   (docs/output-paths.md);
 //! - macros.zig: an `attrs.arg` value resolved, each of its macros from the providers of the target it names: a
-//!   `ResolvedStringWithMacros`;
+//!   `ResolvedStringWithMacros`, the query macros from the result of the query `Inputs.queries` evaluates (context.zig);
 //! - render.zig: a command line made into what an action runs: its argument list, environment, and sorted inputs, outputs and
 //!   hidden inputs;
 //! - storable.zig: whether a provider holds only what a store can keep;

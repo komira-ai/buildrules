@@ -4,7 +4,8 @@
 //!
 //! The prelude (`prelude/prelude.bzl`, RULES.toml's `globals`) declares the configuration rules as Buck2's nano prelude does
 //! (tests/e2e_util/nano_prelude/cfg_rules.bzl); `stub`, a rule of every kind of attribute a select is tested in; and `tool_user` and
-//! `toolchain_rule` (a toolchain rule), with dependencies of each kind in each kind of container.
+//! `toolchain_rule` (a toolchain rule), with dependencies of each kind in each kind of container; and `querier`, with a query, an arg and a dependency of
+//! each kind.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -77,6 +78,13 @@ pub const prelude_bzl =
     \\    "keyed": attrs.dict(attrs.dep(), attrs.string(), default = {}),
     \\    "either": attrs.one_of(attrs.dep(), attrs.int(), default = 0),
     \\    "pair": attrs.option(attrs.tuple(attrs.exec_dep(), attrs.string()), default = None),
+    \\})
+    \\querier = rule(impl = _impl, attrs = {
+    \\    "deps": attrs.list(attrs.dep(), default = []),
+    \\    "q": attrs.option(attrs.query(), default = None),
+    \\    "cmd": attrs.arg(default = ""),
+    \\    "exec_deps": attrs.list(attrs.exec_dep(), default = []),
+    \\    "toolchain": attrs.option(attrs.toolchain_dep(), default = None),
     \\})
     \\toolchain_rule = rule(impl = _impl, is_toolchain_rule = True, attrs = {
     \\    "deps": attrs.list(attrs.dep(), default = []),

@@ -1,7 +1,7 @@
 //! The output of a query result as `buck2 uquery` prints it (app/buck2_cmd_query_server/src/query/printer.rs and dot.rs at the commit
 //! query.zig names):
 //!
-//! - `lines` (the default): one label per line; for files, one path per line, relative to the root of the project.
+//! - `lines` (the default): one label per line (a configured node's label has its configuration after it); for files, one path per line, relative to the root of the project.
 //! - `json` (`--json`): a pretty-printed JSON array of the labels or paths; with attributes, an object from each label to the object of
 //!   its attributes the attribute regexes select, in the order Buck2 lists them (the special attributes, then the rule's).
 //! - `dot`, `dot_compact`: a Graphviz digraph of the targets and their dependency edges among them; `dot_compact` numbers the targets.
@@ -75,7 +75,7 @@ pub fn write(a: Allocator, w: *Writer, result: Result, options: Options, resolve
         .targets => |nodes| {
             const p: Printer = .{ .a = a, .w = w, .res = res.items, .failure = failure };
             switch (format) {
-                .lines => for (nodes) |n| try w.print("{s}\n", .{try n.label.text(a)}),
+                .lines => for (nodes) |n| try w.print("{s}\n", .{try n.id().text(a)}),
                 .json => try p.json(nodes),
                 .dot, .dot_compact => try p.dot(nodes, format == .dot_compact),
             }
@@ -100,7 +100,7 @@ const Printer = struct {
     /// The attributes of `n` the regexes select, in Buck2's order, each with its value.
     fn attrs(p: Printer, n: *const Node) Error![]const graph.Attr {
         var out: std.ArrayList(graph.Attr) = .empty;
-        for (graph.special_attrs) |name| {
+        for (graph.specialNames(n)) |name| {
             if (try p.selected(name)) try out.append(p.a, .{ .name = name, .value = (try graph.specialAttr(p.a, n, name)).? });
         }
         for (n.attrs) |attr| {
@@ -125,13 +125,13 @@ const Printer = struct {
             try j.open('[');
             for (nodes) |n| {
                 try j.item();
-                try j.string(try n.label.text(p.a));
+                try j.string(try n.id().text(p.a));
             }
             try j.close(']');
         } else {
             try j.open('{');
             for (nodes) |n| {
-                try j.key(try n.label.text(p.a));
+                try j.key(try n.id().text(p.a));
                 try j.open('{');
                 for (try p.attrs(n)) |attr| {
                     try j.key(attr.name);
@@ -146,11 +146,11 @@ const Printer = struct {
 
     fn dot(p: Printer, nodes: []const *const Node, compact: bool) Error!void {
         var in: std.StringHashMapUnmanaged(void) = .empty;
-        for (nodes) |n| try in.put(p.a, try n.label.text(p.a), {});
+        for (nodes) |n| try in.put(p.a, try n.id().text(p.a), {});
         var ids: std.StringArrayHashMapUnmanaged(void) = .empty;
         try p.w.writeAll("digraph result_graph {\n");
         for (nodes) |n| {
-            const label = try escape(p.a, try n.label.text(p.a));
+            const label = try escape(p.a, try n.id().text(p.a));
             var line: std.ArrayList(u8) = .empty;
             try line.appendSlice(p.a, "style=filled,color=\"#DFECDF\"");
             if (p.res.len > 0) {

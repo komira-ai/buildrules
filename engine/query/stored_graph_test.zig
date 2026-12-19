@@ -178,7 +178,7 @@ const chain2 = [_]Node{
     fx.chain[1],
     .{ .label = fx.label("chain", "n2"), .rule_type = "genrule", .buildfile = "BUCK" },
 };
-const lib2 = fx.lib ++ [_]Node{.{ .label = fx.label("lib", "d"), .rule_type = "cxx_library", .buildfile = "BUCK", .deps = &.{fx.label("lib", "c")} }};
+const lib2 = fx.lib ++ [_]Node{.{ .label = fx.label("lib", "d"), .rule_type = "cxx_library", .buildfile = "BUCK", .deps = &.{fx.id("lib", "c")} }};
 const packages2 = [_]query.memory.Package{
     .{ .dir = .{ .cell = "root", .path = "lib" }, .nodes = &lib2 },
     fx.packages[1],
@@ -589,12 +589,12 @@ test "stored_deps_view: deps answers the dependencies of a node row in its order
     var s = try f.open(a, .head);
     defer s.deinit();
     var failure: query.Failure = .{};
-    const got = try s.view().deps(a, fx.label("app", "bin"), &failure);
+    const got = try s.view().deps(a, fx.id("app", "bin"), &failure);
     try t.expectEqual(@as(usize, 2), got.len);
-    try t.expect(got[0].eql(fx.label("lib", "a")));
-    try t.expect(got[1].eql(fx.label("lib", "b")));
-    try t.expectEqual(@as(usize, 0), (try s.view().deps(a, fx.label("lib", "c"), &failure)).len);
-    try t.expectError(error.QueryFailed, s.view().deps(a, fx.label("app", "nothere"), &failure));
+    try t.expect(got[0].eql(fx.id("lib", "a")));
+    try t.expect(got[1].eql(fx.id("lib", "b")));
+    try t.expectEqual(@as(usize, 0), (try s.view().deps(a, fx.id("lib", "c"), &failure)).len);
+    try t.expectError(error.QueryFailed, s.view().deps(a, fx.id("app", "nothere"), &failure));
     try t.expectEqual(query.Class.missing, failure.class);
     try t.expectEqualStrings("Unknown target `nothere` from package `root//app`.", failure.chain[0]);
 }
@@ -622,7 +622,7 @@ test "stored_bad_rows_fail_by_table: a name that is not a label in any list of a
         var s = try query.Stored.open(t.allocator, a, ms.store(), K.space, .{ .manifest = d }, &fx.resolver, &why);
         defer s.deinit();
         var failure: query.Failure = .{};
-        try t.expectError(error.QueryFailed, s.view().node(a, fx.label("lib", "a"), &failure));
+        try t.expectError(error.QueryFailed, s.view().node(a, fx.id("lib", "a"), &failure));
         try t.expectEqual(query.Class.graph, failure.class);
         try t.expectEqualStrings("`nolabel` in the graph is not a label", failure.chain[0]);
     }
@@ -645,7 +645,7 @@ test "stored_bad_rows_fail_by_table: the row of a target with no name, which is 
     var s = try query.Stored.open(t.allocator, a, ms.store(), K.space, .{ .manifest = d }, &fx.resolver, &why);
     defer s.deinit();
     var failure: query.Failure = .{};
-    try t.expectError(error.QueryFailed, s.view().node(a, .{ .cell = "root", .package = "lib", .name = "" }, &failure));
+    try t.expectError(error.QueryFailed, s.view().node(a, .{ .label = .{ .cell = "root", .package = "lib", .name = "" } }, &failure));
     try t.expectEqual(query.Class.graph, failure.class);
     try t.expectEqualStrings("`root//lib:` in the graph is not a label", failure.chain[0]);
 }
@@ -677,9 +677,9 @@ fn bigGraph(a: Allocator) !fb.Graph {
 
 const ScanKind = enum { rdeps, recursive };
 
-fn scanCall(view: query.GraphView, a: Allocator, which: ScanKind, f: *query.Failure) query.Error![]const labels.Label {
+fn scanCall(view: query.GraphView, a: Allocator, which: ScanKind, f: *query.Failure) query.Error![]const query.Id {
     return switch (which) {
-        .rdeps => view.rdeps(a, fx.label("lib", "c"), f),
+        .rdeps => view.rdeps(a, fx.id("lib", "c"), f),
         .recursive => view.byPattern(a, .{ .recursive = .{ .cell = "root", .path = "big" } }, f),
     };
 }
@@ -807,7 +807,7 @@ test "stored_failures_propagate: a dict whose key and value are lists is read ba
     defer s.deinit();
     const label = deep_nodes[0].label;
     var failure: query.Failure = .{};
-    const n = try s.view().node(a, label, &failure);
+    const n = try s.view().node(a, .{ .label = label }, &failure);
     try t.expectEqual(@as(usize, 1), n.attrs.len);
     try t.expectEqualStrings("table", n.attrs[0].name);
     const entries = n.attrs[0].value.dict;
@@ -819,7 +819,7 @@ test "stored_failures_propagate: a dict whose key and value are lists is read ba
         var inner: std.heap.ArenaAllocator = .init(t.allocator);
         defer inner.deinit();
         var failing = std.testing.FailingAllocator.init(inner.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
-        _ = s.view().node(failing.allocator(), label, &failure) catch |err| {
+        _ = s.view().node(failing.allocator(), .{ .label = label }, &failure) catch |err| {
             try t.expectEqual(error.OutOfMemory, err);
             continue;
         };

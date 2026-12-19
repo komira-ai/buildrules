@@ -24,7 +24,7 @@
 //!
 //! The dependency kinds (`dep`, `transition_dep`, `source`, `label`, `query`, `plugin_dep`) are coerced by deps.zig, and `arg` by
 //! macros.zig, with the context's `labels`: where the value is read (its cell, and for a build file its package and the tree of the
-//! package's files).
+//! package's files). A `query` is parsed, and its target literals read as labels there too.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -176,7 +176,7 @@ fn coerceItem(ctx: *Ctx, ty: *const AttrType, v: Value) Error!NodeValue {
         .label => .{ .label = try deps.labelValue(ctx, try deps.str(ctx, v)) },
         .plugin_dep => .{ .plugin_dep = try deps.targetLabel(ctx, try deps.str(ctx, v)) },
         .arg => .{ .arg = try macros.coerce(ctx, try ctx.arena.dupe(u8, try deps.str(ctx, v))) },
-        .query => .{ .query = try ctx.arena.dupe(u8, try deps.str(ctx, v)) },
+        .query => .{ .query = try deps.query(ctx, try deps.str(ctx, v)) },
     };
 }
 
