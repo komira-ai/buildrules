@@ -147,6 +147,23 @@ test "tr record: bytes that are not the canonical form of a record are refused, 
     }
 }
 
+test "tr record: every proper prefix of a record's bytes is refused as Truncated, wherever it ends" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // records[1] holds a field of each kind, so its prefixes end inside each: the key, a blob, an output of each kind, a digest list, a
+    // call and a read of each kind (a digest, a class's name), the engine's version.
+    for (records) |r| {
+        const bytes = try tr.encode(a, r);
+        for (0..bytes.len) |n| {
+            t.expectError(error.Truncated, tr.decode(a, bytes[0..n])) catch |e| {
+                std.debug.print("prefix of {d} bytes\n", .{n});
+                return e;
+            };
+        }
+    }
+}
+
 test "tr record: the same lists in order decode, so the refusals above are of their order alone" {
     const d1 = "\x01" ** 32;
     const d2 = "\x02" ** 32;
