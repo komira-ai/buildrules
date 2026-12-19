@@ -70,6 +70,7 @@
 //! **Category and identifier**: as given; two actions of one analysis under one name are refused once it is done (record.zig, `Names`).
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");
 const registry = @import("registry.zig");
