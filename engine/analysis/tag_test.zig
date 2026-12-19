@@ -1,0 +1,90 @@
+//! Artifact tags and the values they tag (tag.zig), as `test_tag(n)` makes them, and what a walk and a rendering of a command line
+//! give each input and output of them (cmd_args.zig, render.zig).
+
+const std = @import("std");
+const kit = @import("kit_test.zig");
+const pt = @import("provider_test.zig");
+const typing = @import("typing.zig");
+
+const default_info = pt.default_info;
+
+/// `//pkg:t`, whose implementation runs `body` (with `a` and `b` source artifacts, `t0` and `t1` tags, and `o` an output that `body`
+/// binds) and returns `OutInfo(out = got)`; each `ctx.actions` an `Acting` (kit).
+fn files(comptime body: []const u8) [2][2][]const u8 {
+    return pt.files(
+        \\OutInfo = provider(fields = ["out"])
+        \\def _t(ctx):
+        \\    a = test_artifact("a.c")
+        \\    b = test_artifact("b.c")
+        \\    t0 = test_tag(0)
+        \\    t1 = test_tag(1)
+        \\    o = ctx.actions.declare_output("o")
+        \\
+    ++ body ++
+        \\    return [DefaultInfo(), OutInfo(out = got)]
+        \\r = rule(impl = _t, attrs = {})
+        \\
+    ,
+        \\load("//pkg:defs.bzl", "r")
+        \\r(name = "t")
+        \\
+    );
+}
+
+fn expectGot(comptime body: []const u8, comptime want: []const u8) !void {
+    const fs = comptime files(body);
+    try kit.expectOutcomeOf(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])", true);
+}
+
+fn expectGotUnstorable(comptime body: []const u8, comptime want: []const u8) !void {
+    const fs = comptime files(body);
+    try kit.expectOutcomeOf(&fs, "//pkg:t", "storable false: Providers([" ++ default_info ++ ", OutInfo(out=" ++ want ++ ")])", true);
+}
+
+test "tag: a tag and a tagged value are frozen with what the analysis returns, and a store keeps neither" {
+    try expectGotUnstorable(bind ++ "    l = [a]\n    got = [t0, t0.tag_artifacts(l), t1.tag_inputs(cmd_args(l))]\n",
+        \\[ArtifactTag(...), TaggedValue([<source artifact a.c>], tagged ArtifactTag(...)), StarlarkTaggedCommandLine(TaggedValue(cmd_args(<source artifact a.c>), tagged ArtifactTag(...)))]
+    );
+    try expectFails(bind ++ "    l = [a]\n    got = test_freeze(t0.tag_artifacts(l))\n    l.append(b)\n", "cannot append to frozen list");
+}
+
+fn expectFails(comptime body: []const u8, message: []const u8) !void {
+    const fs = comptime files(body);
+    try kit.expectRefusedOf(&fs, "//pkg:t", message, true);
+}
+
+const bind = "    ctx.actions.run(inputs = [], outputs = [o])\n";
+
+test "tag: an ArtifactTag is written ArtifactTag(...), equal to itself alone, a key of a dict, with two methods" {
+    try expectGot(bind ++ "    got = [repr(t0), type(t0), t0 == t0, t0 == t1, t0 == test_tag(0), len({t0: 1, t1: 2, test_tag(0): 3}), dir(t0)]\n",
+        \\["ArtifactTag(...)", "ArtifactTag", True, False, True, 2, ["tag_artifacts", "tag_inputs"]]
+    );
+    try expectFails(bind ++ "    got = t0.tag_inputs()\n", "tag_inputs: missing argument");
+    try expectFails(bind ++ "    got = t0.tag_artifacts(a, b)\n", "tag_artifacts: got 2 arguments, want at most 1");
+}
+
+test "tag: a command-line argument tagged is a TaggedCommandLine, rendered as the argument; any other value a TaggedValue" {
+    try expectGot(bind ++ "    got = [repr(t0.tag_artifacts(a)), type(t0.tag_inputs(a)), repr(t0.tag_artifacts([a])), type(t1.tag_inputs({\"k\": a}))]\n",
+        \\["StarlarkTaggedCommandLine(TaggedValue(<source artifact a.c>, tagged ArtifactTag(...)))", "TaggedCommandLine", "TaggedValue([<source artifact a.c>], tagged ArtifactTag(...))", "TaggedValue"]
+    );
+    try expectGot(bind ++ "    got = [get_args(cmd_args(\"x\", t0.tag_inputs(cmd_args(a, b)), t1.tag_artifacts(\"s\"))), check_written(t0.tag_artifacts([a]))]\n",
+        \\[["x", "a.c", "b.c", "s"], "TaggedValue([<source artifact a.c>], tagged ArtifactTag(...))"]
+    );
+    // A TaggedValue is no argument of a command line.
+    try expectFails(bind ++ "    got = cmd_args(t0.tag_artifacts([a]))\n", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (TaggedValue([<source artifact a.c>], tagged ArtifactTag(...)),))`");
+}
+
+test "tag: each input has the tags of every tagged value it was met in, each output those of tag_artifacts only (defect: tag_inputs tags outputs)" {
+    try expectGot("    got = test_tags(cmd_args(t0.tag_inputs(cmd_args(a, o.as_output())), t1.tag_artifacts(cmd_args(a, b, o.as_output())), t0.tag_artifacts(t0.tag_inputs(b))))\n" ++ bind,
+        \\["in a.c: 0 1", "in b.c: 1 0", "out out/t/o: 1"]
+    );
+    try expectGot("    got = test_tags(cmd_args(a, hidden = [t1.tag_inputs(b)]))\n" ++ bind,
+        \\["in a.c:", "in b.c: 1"]
+    );
+}
+
+test "tag: the walk of JSON content goes through a tagged value to what it holds" {
+    try expectGot("    got = test_walk_json({\"k\": t0.tag_artifacts([a]), \"l\": t1.tag_inputs(b)})\n" ++ bind,
+        \\[<source artifact a.c>, <source artifact b.c>]
+    );
+}

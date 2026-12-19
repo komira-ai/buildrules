@@ -69,12 +69,11 @@ pub const NodeValue = union(enum) {
     /// A value of `attrs.plugin_dep`: the label of a target, with no sub-target.
     plugin_dep: *const LabelValue,
 
-    /// Why a later part of the engine cannot read `v` yet, or null when it can: a value of `attrs.query` or `attrs.plugin_dep`, at any
-    /// depth, is recorded but not implemented in this task.
+    /// Why a later part of the engine cannot read `v` yet, or null when it can: a value of `attrs.query`, at any depth, is recorded but
+    /// not implemented in this task.
     pub fn unimplemented(v: NodeValue) ?[]const u8 {
         return switch (v) {
             .query => "`attrs.query` is not implemented in this task: its value is recorded, and analysis cannot use it",
-            .plugin_dep => "`attrs.plugin_dep` is not implemented in this task: its value is recorded, and analysis cannot use it",
             .list, .tuple, .concat => |xs| for (xs) |x| {
                 if (x.unimplemented()) |why| break why;
             } else null,

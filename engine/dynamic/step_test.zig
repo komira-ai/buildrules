@@ -249,3 +249,19 @@ test "step: the value a step's run calls its function through is written as a dy
     var job: u8 = 0;
     try kit.expectWritten(.{ .host = .{ .kind = &dynamic.steps.job_kind, .ptr = &job } }, "<dynamic step>");
 }
+
+test "dynamic_output: a step makes artifact tags of its own through its ctx.actions, as the analysis does" {
+    try kit.expectBody("",
+        \\    out = ctx.actions.declare_output("out.txt")
+        \\    def f(ctx, artifacts, outputs):
+        \\        t = ctx.actions.artifact_tag()
+        \\        u = ctx.actions.artifact_tag()
+        \\        ctx.actions.write(outputs[out].as_output(), "%s %s" % (repr(t), t == u))
+        \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
+    , &.{},
+        \\<build artifact out.txt bound to root//:t ({L})>
+        \\dynamic 0 f of root//defs.bzl reads [] waits [] binds [{t}/out.txt] captures [out]
+        \\step 0:
+        \\  write out.txt [] -> [{t}/out.txt]: "ArtifactTag(...) False"
+    );
+}

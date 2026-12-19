@@ -192,7 +192,7 @@ pub fn isJson(v: Value) bool {
     return switch (v) {
         .none, .bool, .int, .string, .list, .tuple, .dict, .record, .enum_value => true,
         .structure => |s| s.kind == .structure,
-        .host => isArg(v) or isHost(v, "TransitiveSetJsonProjection") or @import("provider.zig").Instance.fromValue(v) != null,
+        .host => isArg(v) or isHost(v, "TaggedValue") or isHost(v, "TransitiveSetJsonProjection") or @import("provider.zig").Instance.fromValue(v) != null,
         else => false,
     };
 }

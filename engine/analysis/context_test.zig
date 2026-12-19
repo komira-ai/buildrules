@@ -20,10 +20,11 @@ fn expectShowsRefused(comptime expr: []const u8, message: []const u8) !void {
     try kit.expectRefused(&fs, "//pkg:t", message);
 }
 
-test "ctx: its label, attrs, actions and plugins, each written as Buck2 writes it; ctx.actions declares outputs; no plugin kind is declared" {
+test "ctx: its label, attrs, actions and plugins, each written as Buck2 writes it; ctx.actions declares outputs; ctx.plugins takes only a plugin kind" {
     try expectShows("[repr(ctx), type(ctx), dir(ctx), hasattr(ctx, \"runtime\")]", "[\"<ctx label=\\\"root//pkg:t ({L})\\\" attrs=... actions=...>\", \"AnalysisContext\", [\"actions\", \"attrs\", \"label\", \"plugins\"], False]");
-    try expectShows("[repr(ctx.actions), type(ctx.actions), dir(ctx.actions), repr(ctx.plugins), type(ctx.plugins), 1 in ctx.plugins]", "[\"<ctx.actions>\", \"AnalysisActions\", [\"declare_output\"], \"<ctx.plugins>\", \"AnalysisPlugins\", False]");
-    try expectShowsRefused("ctx.plugins[\"kind\"]", "The rule did not declare that it uses plugins of kind \"kind\"");
+    try expectShows("[repr(ctx.actions), type(ctx.actions), dir(ctx.actions), repr(ctx.plugins), type(ctx.plugins)]", "[\"<ctx.actions>\", \"AnalysisActions\", [\"declare_output\"], \"<ctx.plugins>\", \"AnalysisPlugins\"]");
+    try expectShowsRefused("ctx.plugins[\"kind\"]", "Expected a plugin kind, got a \"kind\"");
+    try expectShowsRefused("1 in ctx.plugins", "Expected a plugin kind, got a 1");
 }
 
 test "ctx: ctx.label is the target's label: its name, package, cell, sub-target and path, raw and configured" {

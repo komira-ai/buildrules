@@ -377,6 +377,11 @@ fn describeRun(w: *std.Io.Writer, x: record.Run) !void {
         for (x.outputs_for_error_handler) |i| try w.print(" #{d}", .{i});
     }
     if (x.expect_eligible_for_dedupe) |b| try w.print(" expect_eligible_for_dedupe {}", .{b});
+    for (x.dep_files) |d| {
+        try w.print(" dep_file {s} #{d} [", .{ d.key, d.output });
+        for (d.inputs, 0..) |i, k| try w.print("{s}{d}", .{ if (k == 0) "" else " ", i });
+        try w.writeAll("]");
+    }
 }
 
 fn strings(w: *std.Io.Writer, xs: []const []const u8) !void {

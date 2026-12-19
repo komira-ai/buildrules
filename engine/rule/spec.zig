@@ -28,7 +28,9 @@
 //!
 //! `cfg` is a transition object (transition.zig) a global names, the rule's incoming transition (Buck2's `RuleIncomingTransition::Fixed`),
 //! which engine/config applies to each target of the rule; another value is refused (``cfg parameter is not a transition object: 1``)
-//! when the arguments are bound. `supports_incoming_transition` and `uses_plugins` are recorded and read by nothing yet. A rule is called
+//! when the arguments are bound. `supports_incoming_transition` is recorded and read by nothing yet; `uses_plugins`, a list or a tuple of
+//! plugin kinds (plugins.zig), is what engine/config gives the rule's targets as execution dependencies and engine/analysis as
+//! `ctx.plugins`. A rule is called
 //! by package.zig (`call`).
 //!
 //! `anon_rule(*, impl, attrs, doc = "", artifact_promise_mappings)` (Buck2's `anon_rule`) makes a rule for `anon_target` (engine/anon):
@@ -386,7 +388,7 @@ fn pluginKinds(ev: *Eval, host: *package.Host, v: ?Value) Error![]const attrs.ty
         else => return paramType(ev, "uses_plugins", want, given),
     };
     const out = try ev.arena.alloc(attrs.types.PluginKind, items.len);
-    for (out, items) |*o, x| o.* = host.env.plugin_kind(x) orelse return paramType(ev, "uses_plugins", want, given);
+    for (out, items) |*o, x| o.* = try host.env.plugin_kind(ev, x) orelse return paramType(ev, "uses_plugins", want, given);
     return out;
 }
 

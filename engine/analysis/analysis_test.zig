@@ -19,11 +19,13 @@ test {
     _ = @import("macros_test.zig");
     _ = @import("out_path_test.zig");
     _ = @import("outputs_test.zig");
+    _ = @import("plugins_test.zig");
     _ = @import("promise_artifact_test.zig");
     _ = @import("provider_test.zig");
     _ = @import("render_test.zig");
     _ = @import("storable_test.zig");
     _ = @import("subtarget_test.zig");
+    _ = @import("tag_test.zig");
     _ = @import("test_info_test.zig");
     _ = @import("writers_test.zig");
 }

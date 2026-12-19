@@ -45,6 +45,7 @@ const typing = @import("typing.zig");
 const builtin = @import("builtin.zig");
 const out_path = @import("out_path.zig");
 const macros = @import("macros.zig");
+const tag = @import("tag.zig");
 const Value = eval.value.Value;
 const Eval = eval.interp.Eval;
 const Error = eval.interp.Error;
@@ -71,11 +72,15 @@ pub const Input = struct {
     artifact: *const Artifact,
     path: []const u8,
     requires: cmd_args.Requires,
+    /// The tags of the tagged values it was met in (tag.zig).
+    tags: []const *const tag.Tag = &.{},
 };
 
 pub const Output = struct {
     artifact: *const OutputArtifact,
     path: []const u8,
+    /// The tags of the `tag_artifacts` values it was met in (tag.zig).
+    tags: []const *const tag.Tag = &.{},
 };
 
 /// What an action runs: its arguments and environment, and what it reads (`inputs`, the hidden ones too, each once with what the
@@ -131,14 +136,14 @@ pub fn render(ev: *Eval, args: Value, env: []const EnvArg, r: Resolver) Error!Re
     var hidden: std.ArrayList(Input) = .empty;
     for (collected.inputs.items) |m| {
         const x = try artifact.expanded(ev, m.artifact);
-        const in: Input = .{ .artifact = x, .path = try r.artifact(r.ctx, ev.arena, x), .requires = m.requires };
+        const in: Input = .{ .artifact = x, .path = try r.artifact(r.ctx, ev.arena, x), .requires = m.requires, .tags = m.tags };
         try inputs.append(ev.arena, in);
         if (m.hidden) try hidden.append(ev.arena, in);
     }
     std.mem.sort(Input, inputs.items, {}, byInputPath);
     std.mem.sort(Input, hidden.items, {}, byInputPath);
     const outputs = try ev.arena.alloc(Output, collected.outputs.items.len);
-    for (collected.outputs.items, outputs) |o, *x| x.* = .{ .artifact = o, .path = try r.artifact(r.ctx, ev.arena, o.artifact) };
+    for (collected.outputs.items, collected.output_tags.items, outputs) |o, tags, *x| x.* = .{ .artifact = o, .path = try r.artifact(r.ctx, ev.arena, o.artifact), .tags = tags };
     std.mem.sort(Output, outputs, {}, byOutputPath);
     return .{ .argv = list.items, .env = vars, .inputs = inputs.items, .outputs = outputs, .hidden = hidden.items };
 }
@@ -204,6 +209,7 @@ const Builder = struct {
             return;
         }
         if (cmd_args.JsonArgs.fromValue(v)) |j| return b.add(j.artifact, depth + 1);
+        if (tag.Tagged.fromLine(v)) |t| return b.add(t.inner, depth + 1);
         if (macros.Resolved.fromValue(v)) |r| return b.resolved(r, depth);
         const c = cmd_args.CmdArgs.fromValue(v).?;
         const scoped = if (c.options) |o| o.changesWriting() else false;

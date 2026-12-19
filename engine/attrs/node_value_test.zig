@@ -255,7 +255,7 @@ test "the parts of a dependency value: a file is not a directory at the same pat
     try t.expectEqual(to_b.hash(), to_b_again.hash());
 }
 
-test "unimplemented finds a query or a plugin dependency in every branch and the default of a select, in a concat and a dict's key" {
+test "unimplemented finds a query in every branch and the default of a select, in a concat and a dict's key" {
     const q: NodeValue = .{ .query = "deps(:x)" };
     const why = q.unimplemented().?;
     const in_branch: node_value.Select = .{ .branches = &.{ .{ .condition = "//c:a", .value = one }, .{ .condition = "//c:b", .value = q } }, .default = null };
