@@ -1,0 +1,8 @@
+# The differences between what a script prints and what the program that replaces it prints that are accepted, each with its reason
+# (side_by_side.zig gives the format; docs/bxl-replacements.md the scripts). The side-by-side step of .github/workflows/ci.yml reads it, and
+# an entry no pair uses fails that step.
+
+mojo_versions
+    old: ok: examples/mojo/versions is built at each Mojo version with its graph and toolchain, and so is the package it imports; 8 packages of one version build as before
+    new: ok: at each Mojo version, examples/mojo/versions/app and the package it imports are given that version's toolchain, unit and graph, and the registry package that version's archive, unit and natives (the unconfigured half of ci/mojo_versions.bxl)
+    why: the program holds the part of the script the unconfigured graph answers and its line says so; the configured part (where each version's outputs go, the name of :conda, the configuration of the library app imports, the mojo_at cells, that each library analyses, the archive's pin against the table and the default outputs of the golden packages) is held by the script alone (docs/bxl-replacements.md)

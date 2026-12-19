@@ -38,6 +38,11 @@ pages = ["docs/cxx_defects.md"]
 name = "Measurements"
 pages = ["docs/measurements/2026-12-15-rules-build-cost.md"]
 
+# How the BXL scripts of the CI are replaced by queries of the stored graph, and the side-by-side check that holds each replacement to its script.
+[[section]]
+name = "BXL replacements"
+pages = ["docs/bxl-replacements.md"]
+
 [[binding]]
 name = "buildrules"
 kind = "command"
