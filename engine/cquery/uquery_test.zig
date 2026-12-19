@@ -64,6 +64,40 @@ fn expectSwept(fs: []const [2][]const u8, argv: []const []const u8, want: []cons
 
 const run_ = run;
 
+/// The error chain the evaluator prints for `expr`, a whole query that failed with `message`: the expression, a caret line under it, a
+/// blank line and the message.
+inline fn chain(comptime expr: []const u8, comptime message: []const u8) []const u8 {
+    return "Error evaluating expression:\n    " ++ expr ++ "\n    ^" ++ "-" ** (expr.len - 2) ++ "^\n\n" ++ message ++ "\n";
+}
+
+/// Expects `uquery` over `fs` with `argv` to exit 0 over either graph, printing the targets `want` in any order (`want` sorted, one to a
+/// line): what the traversal's order is, engine/query's tests hold.
+fn expectMembers(fs: []const [2][]const u8, argv: []const []const u8, want: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]uquery.Over{ .memory, .stored }) |over| {
+        const got = try run(a, fs, argv, over);
+        try t.expect(std.mem.startsWith(u8, got, "exit 0\nout:\n"));
+        const end = std.mem.indexOf(u8, got, "err:\n").?;
+        try t.expectEqualStrings("err:\n", got[end..]);
+        var lines: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.tokenizeScalar(u8, got["exit 0\nout:\n".len..end], '\n');
+        while (it.next()) |l| try lines.append(a, l);
+        std.mem.sort([]const u8, lines.items, {}, struct {
+            fn less(_: void, x: []const u8, y: []const u8) bool {
+                return std.mem.lessThan(u8, x, y);
+            }
+        }.less);
+        var joined: std.ArrayList(u8) = .empty;
+        for (lines.items) |l| {
+            try joined.appendSlice(a, l);
+            try joined.append(a, '\n');
+        }
+        try t.expectEqualStrings(want, joined.items);
+    }
+}
+
 test "uquery: a query's targets one to a line, the same over the graph in memory and the stored graph" {
     try expectSwept(&files, &.{"deps(//pkg:b)"}, "exit 0\nout:\nroot//pkg:a\nroot//pkg:b\nerr:\n");
     try expectBoth(&files, &.{"set(//pkg:t //pkg:a)"}, "exit 0\nout:\nroot//pkg:t\nroot//pkg:a\nerr:\n");
@@ -72,17 +106,17 @@ test "uquery: a query's targets one to a line, the same over the graph in memory
 }
 
 test "uquery: every kind of dependency of an unconfigured target, a select's every branch among them" {
-    try expectBoth(&files, &.{"deps(//pkg:t, 1) - //pkg:t"}, "exit 0\nout:\nroot//pkg:b\nroot//pkg:a\nroot//pkg:e\nroot//pkg:tc\nerr:\n");
-    try expectBoth(&files, &.{"exec_deps(//pkg:t)"}, "exit 0\nout:\nroot//pkg:e\nerr:\n");
-    try expectBoth(&files, &.{"toolchain_deps(//pkg:t)"}, "exit 0\nout:\nroot//pkg:tc\nerr:\n");
-    try expectBoth(&files, &.{"target_deps(//pkg:t)"}, "exit 0\nout:\nroot//pkg:b\nroot//pkg:a\nerr:\n");
-    try expectBoth(&files, &.{"configuration_deps(//pkg:t)"}, "exit 0\nout:\nroot//cfg:linux_os\nroot//cfg:is_linux\nerr:\n");
+    // The kinds are the filters of deps()'s third argument, each read on the target being traversed.
+    try expectMembers(&files, &.{"deps(//pkg:t, 1, target_deps())"}, "root//pkg:a\nroot//pkg:b\nroot//pkg:t\n");
+    try expectMembers(&files, &.{"deps(//pkg:t, 1, exec_deps())"}, "root//pkg:e\nroot//pkg:t\n");
+    try expectMembers(&files, &.{"deps(//pkg:t, 1, toolchain_deps())"}, "root//pkg:t\nroot//pkg:tc\n");
+    try expectMembers(&files, &.{"deps(//pkg:t, 1, configuration_deps())"}, "root//cfg:is_linux\nroot//cfg:linux_os\nroot//pkg:t\n");
     try expectBoth(&files, &.{"testsof(//pkg:t)"}, "exit 0\nout:\nroot//pkg:b\nerr:\n");
     try expectBoth(&files, &.{"kind(tool, //pkg:)"}, "exit 0\nout:\nroot//pkg:tc\nerr:\n");
 }
 
 test "uquery: rdeps reads the parents among the packages its universe evaluated, owner the targets whose inputs hold a file" {
-    try expectSwept(&files, &.{"rdeps(//pkg/..., //pkg:a)"}, "exit 0\nout:\nroot//pkg:a\nroot//pkg:b\nroot//pkg:t\nroot//pkg/sub:s\nerr:\n");
+    try expectSwept(&files, &.{"rdeps(//pkg/..., //pkg:a)"}, "exit 0\nout:\nroot//pkg/sub:s\nroot//pkg:t\nroot//pkg:b\nroot//pkg:a\nerr:\n");
     try expectBoth(&files, &.{"owner(pkg/a.txt)"}, "exit 0\nout:\nroot//pkg:a\nerr:\n");
     // A file below no build file has no owner; a file of a package no target reads has none either.
     try expectBoth(&files, &.{"owner(loose/x.txt)"}, "exit 0\nout:\nerr:\n");
@@ -92,18 +126,19 @@ test "uquery: rdeps reads the parents among the packages its universe evaluated,
 test "uquery: a recursive pattern names the packages at or below its directory sorted by path; a directory that is none is refused" {
     try expectSwept(&files, &.{"//pkg/..."}, "exit 0\nout:\nroot//pkg:a\nroot//pkg:b\nroot//pkg:e\nroot//pkg:tc\nroot//pkg:t\nroot//pkg/sub:s\nerr:\n");
     try expectBoth(&files, &.{"//pkg/sub:"}, "exit 0\nout:\nroot//pkg/sub:s\nerr:\n");
-    try expectBoth(&files, &.{"//nowhere/..."}, "exit 1\nout:\nerr:\nError parsing target pattern `//nowhere/...`: Directory `root//nowhere` does not exist\n");
-    try expectBoth(&files, &.{"//pkg/readme.txt/..."}, "exit 1\nout:\nerr:\nError parsing target pattern `//pkg/readme.txt/...`: Path `root//pkg/readme.txt` is `file`, not a directory\n");
+    try expectBoth(&files, &.{"//nowhere/..."}, "exit 1\nout:\nerr:\n" ++ chain("//nowhere/...", "Directory `root//nowhere` does not exist"));
+    try expectBoth(&files, &.{"//pkg/readme.txt/..."}, "exit 1\nout:\nerr:\n" ++ chain("//pkg/readme.txt/...", "Path `root//pkg/readme.txt` is `file`, not a directory"));
 }
 
 test "uquery: an unknown target is Buck2's message, and a build file that fails to evaluate fails the query with the evaluator's" {
-    try expectBoth(&files, &.{"//pkg:nope"}, "exit 1\nout:\nerr:\nUnknown target `nope` from package `root//pkg`.\n");
+    try expectBoth(&files, &.{"//pkg:nope"}, "exit 1\nout:\nerr:\n" ++ chain("//pkg:nope", "Unknown target `nope` from package `root//pkg`."));
     const bad = [_][2][]const u8{ .{ "pkg/RULES", "node(name = \"a\")\nfail(\"no\")\n" }, .{ "ok/RULES", "node(name = \"o\")\n" } };
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const memory = try run(a, &bad, &.{"//ok: + //pkg:a"}, .memory);
-    try t.expect(std.mem.startsWith(u8, memory, "exit 1\nout:\nerr:\nError evaluating build file: "));
+    try t.expect(std.mem.startsWith(u8, memory, "exit 1\nout:\nerr:\nError evaluating expression:\n"));
+    try t.expect(std.mem.indexOf(u8, memory, "\nError evaluating build file: ") != null);
     // The stored graph has nothing for a package that failed: the run answers what the run in memory answered.
     try t.expectEqualStrings(memory, try run(a, &bad, &.{"//ok: + //pkg:a"}, .stored));
 }
@@ -150,16 +185,22 @@ test "uquery: -a, -A and -B select the attributes of each target, as JSON, the s
         \\err:
         \\
     );
-    try expectBoth(&files, &.{ "//pkg:e", "-B" }, "exit 0\nout:\n{\n  \"root//pkg:e\": {\n    \"buck.type\": \"node\",\n    \"buck.package\": \"root//pkg:RULES\"\n  }\n}\nerr:\n");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    // -B is the rule type, the package and the attributes a user can set, as Buck2's --output-basic-attributes; none of the other
+    // special attributes.
+    const basic = try run(a, &files, &.{ "//pkg:e", "-B" }, .memory);
+    try t.expect(std.mem.startsWith(u8, basic, "exit 0\nout:\n{\n  \"root//pkg:e\": {\n    \"buck.type\": \"node\",\n    \"buck.package\": \"root//pkg:RULES\",\n    \"name\": \"e\",\n"));
+    try t.expect(std.mem.indexOf(u8, basic, "\"srcs\": []") != null);
+    try t.expect(std.mem.indexOf(u8, basic, "buck.deps") == null);
+    try expectBoth(&files, &.{ "//pkg:e", "--output-basic-attributes" }, basic);
+    try expectBoth(&files, &.{ "//pkg:e", "-B" }, basic);
     for ([_][]const u8{ "-A", "--output-all-attributes" }) |flag| {
         const memory = try run(a, &files, &.{ "//pkg:t", flag }, .memory);
         try t.expectEqualStrings(memory, try run(a, &files, &.{ "//pkg:t", flag }, .stored));
         for ([_][]const u8{ "\"buck.deps\": [", "\"exec_deps\": [", "\"tests\": [", "\"srcs\": []" }) |part| try t.expect(std.mem.indexOf(u8, memory, part) != null);
     }
-    try expectBoth(&files, &.{ "//pkg:e", "--output-basic-attributes" }, "exit 0\nout:\n{\n  \"root//pkg:e\": {\n    \"buck.type\": \"node\",\n    \"buck.package\": \"root//pkg:RULES\"\n  }\n}\nerr:\n");
 }
 
 test "uquery: an output the writer refuses fails the query in the class of the output" {
@@ -172,7 +213,7 @@ test "uquery: %s makes one query of each argument, their results merged, each ta
     try expectBoth(&files, &.{ "inputs(%s)", "//pkg:a", "//pkg:b" }, "exit 0\nout:\npkg/a.txt\nerr:\n");
     try expectBoth(&files, &.{ "%s", "inputs(//pkg:a)", "//pkg:a" }, "exit 1\nout:\nerr:\ncan only merge results of one kind\n");
     try expectBoth(&files, &.{ "%s", "//pkg:a", "inputs(//pkg:a)" }, "exit 1\nout:\nerr:\ncan only merge results of one kind\n");
-    try expectBoth(&files, &.{ "%s", "//pkg:a", "//pkg:nope" }, "exit 1\nout:\nerr:\nUnknown target `nope` from package `root//pkg`.\n");
+    try expectBoth(&files, &.{ "%s", "//pkg:a", "//pkg:nope" }, "exit 1\nout:\nerr:\n" ++ chain("//pkg:nope", "Unknown target `nope` from package `root//pkg`."));
     // With attributes the merged targets' attributes are printed.
     try expectBoth(&files, &.{ "%s", "//pkg:a", "//pkg:e", "-a", "name" }, "exit 0\nout:\n{\n  \"root//pkg:a\": {\n    \"name\": \"a\"\n  },\n  \"root//pkg:e\": {\n    \"name\": \"e\"\n  }\n}\nerr:\n");
 }
@@ -190,11 +231,11 @@ test "uquery: %Ss is one query of set(ARG ...); with no argument a query is take
 }
 
 test "uquery: a multi-query with --json is an object from each argument to its result, or to the error of one that failed" {
-    try expectSwept(&files, &.{ "deps(%s)", "--json", "//pkg:b", "inputs(//pkg:a)" },
+    try expectSwept(&files, &.{ "%s", "--json", "deps(//pkg:b)", "inputs(//pkg:a)" },
         \\exit 0
         \\out:
         \\{
-        \\  "//pkg:b": [
+        \\  "deps(//pkg:b)": [
         \\    "root//pkg:a",
         \\    "root//pkg:b"
         \\  ],
@@ -205,21 +246,10 @@ test "uquery: a multi-query with --json is an object from each argument to its r
         \\err:
         \\
     );
-    try expectBoth(&files, &.{ "%s", "--json", "//pkg:nope", "//pkg:a" },
-        \\exit 1
-        \\out:
-        \\{
-        \\  "//pkg:nope": {
-        \\    "$error": "Unknown target `nope` from package `root//pkg`."
-        \\  },
-        \\  "//pkg:a": [
-        \\    "root//pkg:a"
-        \\  ]
-        \\}
-        \\err:
-        \\Unknown target `nope` from package `root//pkg`.
-        \\
-    );
+    // The error is the chain the run prints, its messages joined by a newline.
+    try expectBoth(&files, &.{ "%s", "--json", "//pkg:nope", "//pkg:a" }, "exit 1\nout:\n{\n  \"//pkg:nope\": {\n" ++
+        "    \"$error\": \"Error evaluating expression:\\n    //pkg:nope\\n    ^--------^\\n\\nUnknown target `nope` from package `root//pkg`.\"\n" ++
+        "  },\n  \"//pkg:a\": [\n    \"root//pkg:a\"\n  ]\n}\nerr:\n" ++ chain("//pkg:nope", "Unknown target `nope` from package `root//pkg`."));
 }
 
 test "uquery: every misuse is refused with its message and the usage text, exit 2" {
@@ -276,7 +306,7 @@ test "uquery: a directory the repository cannot list fails a recursive pattern a
         var err: std.Io.Writer.Allocating = .init(a);
         const code = try uquery.runIn(a, .{ .gpa = a, .out = &out.writer, .err = &err.writer, .tree = failing.asTree() }, &.{q}, .memory);
         try t.expectEqual(@as(u8, 1), code);
-        try t.expect(std.mem.startsWith(u8, err.written(), "cannot list `"));
+        try t.expect(std.mem.indexOf(u8, err.written(), "the directory cannot be listed") != null);
     }
 }
 
@@ -300,4 +330,34 @@ test "uquery: run frees what it took, and a writer that fails ends the run with 
     try t.expectEqualStrings("cannot evaluate the query: WriteFailed\n", err3.written());
     // An error stream that cannot be written to changes nothing of the exit code.
     try t.expectEqual(@as(u8, 2), uquery.run(.{ .gpa = t.allocator, .out = &out.writer, .err = &refusing, .tree = r.mem.tree() }, &.{}, .memory));
+}
+
+test "uquery: a package's modifiers are buck.tree_modifiers, a string as itself and any other value as its type's name" {
+    const mods = [_][2][]const u8{
+        .{ "listed/RULES", "node(name = \"l\")\n" },
+        .{ "listed/RULES.defaults", "set_modifiers([\"root//cfg:linux_os\", {\"k\": \"v\"}])\n" },
+        .{ "bare/RULES", "node(name = \"b\")\n" },
+        .{ "bare/RULES.defaults", "set_modifiers(\"root//cfg:macos_os\")\n" },
+        .{ "none/RULES", "node(name = \"n\")\n" },
+    };
+    try expectBoth(&mods, &.{ "//bare:b + //listed:l + //none:n", "-a", "buck.tree_modifiers" },
+        \\exit 0
+        \\out:
+        \\{
+        \\  "root//bare:b": {
+        \\    "buck.tree_modifiers": "root//cfg:macos_os"
+        \\  },
+        \\  "root//listed:l": {
+        \\    "buck.tree_modifiers": [
+        \\      "root//cfg:linux_os",
+        \\      "dict"
+        \\    ]
+        \\  },
+        \\  "root//none:n": {
+        \\    "buck.tree_modifiers": null
+        \\  }
+        \\}
+        \\err:
+        \\
+    );
 }

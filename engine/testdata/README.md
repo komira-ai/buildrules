@@ -84,7 +84,8 @@ is passed as written, and the engine refuses a flag it does not have. Buck2's `c
 `ctargets ARGS` the engine's `ctargets ARGS` (engine/config: the text form of `buck2 ctargets`, with `--target-platforms` and no other
 flag). Buck2's `uquery ARGS`, and `query ARGS` (its other name for the command), is engine/cquery's `uquery ARGS`, run twice: over the
 graph in memory, each package evaluated when the query first reads it, and over the stored graph, the packages that run read written as
-the build graph tables of an object store in memory and the query evaluated again over engine/query's view of that store. The case
+the build graph tables of an object store in memory and the query evaluated again over engine/query's view of that store. A query that failed over the tree (a directory that is none, a build file that fails) keeps the first run's answer: the stored graph has no
+tree. The case
 passes only when both runs are what it expects; a failure names the graph (`over the graph stored: ...`). Any other command of Buck2
 (`build`, `audit`, ...) has no engine command over a tree yet. It is refused, and the case fails with that reason.
 

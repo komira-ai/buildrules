@@ -112,13 +112,21 @@ fn testsOf(a: Allocator, out: *std.ArrayList(Id), v: NodeValue) Allocator.Error!
     }
 }
 
-/// The configuration modifiers of `p`'s package files as a query value: a list, each string as a string and any other modifier as its
-/// type's name (a modifier is a label's text); null when the package files set none.
+/// The configuration modifiers of `p`'s package files as a query value (null when they set none): a string as itself, a list member by
+/// member, any other value as its type's name (Buck2's modifiers are a list of labels' texts).
 fn modifiers(a: Allocator, p: *const rule.Package) Allocator.Error!?graph.Value {
-    const v = p.super.get(rule.package_file.modifiers_key) orelse return null;
-    if (v != .list) return .{ .string = v.typeName() };
-    const items = v.list.items.items;
-    const out = try a.alloc(graph.Value, items.len);
-    for (items, out) |x, *o| o.* = .{ .string = if (x == .string) x.string else x.typeName() };
-    return .{ .list = out };
+    return try modifierValue(a, p.super.get(rule.package_file.modifiers_key) orelse return null);
+}
+
+fn modifierValue(a: Allocator, v: anytype) Allocator.Error!graph.Value {
+    switch (v) {
+        .string => |text| return .{ .string = text },
+        .list => |l| {
+            const items = l.items.items;
+            const out = try a.alloc(graph.Value, items.len);
+            for (items, out) |x, *o| o.* = try modifierValue(a, x);
+            return .{ .list = out };
+        },
+        else => return .{ .string = v.typeName() },
+    }
 }

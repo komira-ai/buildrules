@@ -9,7 +9,8 @@
 //! - `stored`: the packages the query read in memory, written as the build graph tables of an object store held in memory (engine/query's
 //!   write_graph.zig, through graphstore's producer), and the query evaluated again over engine/query's `Stored` view of that store, as
 //!   `buildrules uquery` evaluates one over a graph store. A package that failed to evaluate has no rows a producer could write: a run
-//!   where one did answers what the memory run answered.
+//!   where one did answers what the memory run answered. A query that failed over the tree keeps the memory run's answer too: the stored
+//!   graph has no tree to find a directory missing in. Every query that answered over the tree is answered again over the stored graph.
 //!
 //! The flags, as Buck2's: `--json`; `--dot`, `--dot-compact`, `--output-format` (`json`, `dot`, `dot_compact`; any other value, Buck2's
 //! `starlark` and `html` among them, is refused as a usage error); `-a`/`--output-attribute REGEX` (repeatable; with any, the output is JSON), `-A`/`--output-all-attributes`,
@@ -210,7 +211,13 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8, over: Over) RunErro
         var why: []const u8 = "";
         var view = query.Stored.open(io.gpa, a, ms.store(), space, .head, resolver, &why) catch |e| return stored(io, "open", e, why);
         defer view.deinit();
-        outcomes = try evaluateAll(a, view.view(), resolver, queries);
+        const again = try evaluateAll(a, view.view(), resolver, queries);
+        // A query that failed over the tree failed for what the tree holds (a directory that is none, a target its package lacks):
+        // the stored graph has no tree, so that query's answer is the memory run's.
+        for (outcomes, again) |m, *s_| {
+            if (m == .failed) s_.* = m;
+        }
+        outcomes = again;
     }
     return print(a, io, resolver, args, queries, outcomes);
 }
@@ -222,7 +229,7 @@ fn stored(io: Io, what: []const u8, e: anyerror, why: []const u8) u8 {
     return exit_fail;
 }
 
-fn evaluateAll(a: Allocator, view: graph.GraphView, resolver: *const labels.Resolver, queries: []const Query) Allocator.Error![]const Outcome {
+fn evaluateAll(a: Allocator, view: graph.GraphView, resolver: *const labels.Resolver, queries: []const Query) Allocator.Error![]Outcome {
     const out = try a.alloc(Outcome, queries.len);
     for (queries, out) |q, *o| {
         var failure: query.Failure = .{};
