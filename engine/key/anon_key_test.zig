@@ -70,7 +70,7 @@ const World = struct {
         return .{ .ctx = w, .get = get };
     }
 
-    fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?key.Digest {
+    fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) ?key.Digest {
         const w: *World = @ptrCast(@alignCast(ctx));
         for (w.deps) |d| if (std.mem.eql(u8, d.label, l.label.name)) return d.digest;
         return null;
@@ -315,11 +315,26 @@ test "anon key: with each allocation refused in turn, the key fails with OutOfMe
             var promise: analysis.artifact.Promise = .{ .id = "p#0" };
             req.promises = try a.dupe(*analysis.artifact.Promise, &.{&promise});
             const promised: analysis.artifact.Promised = .{ .promise = &promise, .declared_at = null };
+            w.deps = &.{.{ .label = "tool", .digest = [_]u8{2} ** 32 }};
+            const unstored = try w.entry("later", "", &.{}, exec_cfg);
+            var later: analysis.artifact.Promise = .{ .id = "q#0" };
+            unstored.promises = try a.dupe(*analysis.artifact.Promise, &.{&later});
+            const later_promised: analysis.artifact.Promised = .{ .promise = &later, .declared_at = null };
+            var stray: analysis.artifact.Promise = .{ .id = "gone#0" };
+            const unpromised: analysis.artifact.Promised = .{ .promise = &stray, .declared_at = null };
+            const tool = try dependency(a, "tool");
+            const other = try dependency(a, "other");
+            // Each kind of reference, written by its content, then each written by its name in the job.
             const b = try build(a, &.{
                 .{ .ref = .{ .name = &req.digest, .what = .{ .request = req } } },
+                .{ .ref = .{ .name = tool.label.text, .what = .{ .dependency = tool } } },
                 .{ .ref = .{ .name = "src root//p/a.c", .what = .{ .artifact = try source(a, "root", "a.c") } } },
                 .{ .ref = .{ .name = promise.id, .what = .{ .promise = &promised } } },
+                .{ .ref = .{ .name = &unstored.digest, .what = .{ .request = unstored } } },
+                .{ .ref = .{ .name = other.label.text, .what = .{ .dependency = other } } },
                 .{ .ref = .{ .name = "out", .what = .{ .artifact = try output(a, "out") } } },
+                .{ .ref = .{ .name = later.id, .what = .{ .promise = &later_promised } } },
+                .{ .ref = .{ .name = stray.id, .what = .{ .promise = &unpromised } } },
             });
             const k = try w.keyOf(try w.entry("n", b.encoding, b.refs, exec_cfg));
             if (!refused) try t.expect(!k.key.final);

@@ -195,7 +195,7 @@ pub const World = struct {
     config_keys: key.Digest = [_]u8{6} ** 32,
     /// Set: every read of `World.read` fails with `error.Unreadable`.
     unreadable: bool = false,
-    /// Set: the store answers a whole read of a blob as missing, though it still answers a read of its last byte (`store`).
+    /// Set: the store answers a whole read of a blob as missing, though it still answers a read of its last byte (`objectStore`).
     forget_blobs: bool = false,
 
     pub const Kept = struct { blob: key.Digest, collection: *const analysis.Collection };
@@ -219,7 +219,7 @@ pub const World = struct {
 
     /// The store of the jobs: `mem`, but with `forget_blobs` a blob whose last byte it gives is missing when read whole, as a store that
     /// lost it between the two reads would answer.
-    pub fn store(w: *World) graph.ObjectStore {
+    pub fn objectStore(w: *World) graph.ObjectStore {
         return .{ .ctx = w, .vtable = &vtable };
     }
 
@@ -252,7 +252,7 @@ pub const World = struct {
         return .{ .ctx = w, .get = depGet };
     }
 
-    fn depGet(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?key.Digest {
+    fn depGet(ctx: *anyopaque, l: labels.ConfiguredLabel) ?key.Digest {
         const w: *World = @ptrCast(@alignCast(ctx));
         for (w.deps) |d| if (std.mem.eql(u8, d.name, l.label.name)) return d.digest;
         return null;
@@ -268,7 +268,7 @@ pub const World = struct {
         cache.* = .{ .options = options, .storable_kinds = tset.storable_kinds };
         const results = try a.create(anon_results.AnonResults);
         results.* = .{
-            .store = w.store(),
+            .store = w.objectStore(),
             .namespace = w.namespace,
             .context = context orelse .{ .tree = repo.mem.tree(), .resolver = repo.resolver, .config_keys = w.config_keys, .engine = "engine 1" },
             .cache = cache,
@@ -354,7 +354,7 @@ pub const Job = struct {
         var sandbox: kit.Fake = .{ .behave = kit.echo };
         for (e.actions.?.records) |rec| {
             var ef: executor.Failure = .{};
-            switch (try executor.execute(a, .{ .record = rec, .inputs = &.{} }, j.world.store(), j.world.namespace, sandbox.sandbox(), .{}, &ef)) {
+            switch (try executor.execute(a, .{ .record = rec, .inputs = &.{} }, j.world.objectStore(), j.world.namespace, sandbox.sandbox(), .{}, &ef)) {
                 .ran => |x| {
                     try outputs.appendSlice(a, x.outputs);
                     try keys.append(a, x.key.digest);

@@ -47,7 +47,7 @@ pub const format = "buildrules-anon-key-1";
 pub const DepResults = struct {
     ctx: *anyopaque,
     /// The digest for the configured target `l`, or null when there is none.
-    get: *const fn (ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?Digest,
+    get: *const fn (ctx: *anyopaque, l: labels.ConfiguredLabel) ?Digest,
 };
 
 /// A key with what it was made from and what it read.
@@ -75,14 +75,7 @@ pub fn of(a: Allocator, ctx: gather.Context, cache: *const anon.Cache, e: *const
     const attributes = try std.mem.concat(a, u8, pieces.items);
     const sources = gather.dedupe(w.sources.items);
 
-    const loaded = e.rule.host.loaded.items;
-    const modules = try a.alloc(Read, loaded.len);
-    for (loaded, modules) |m, *out| {
-        var parts = std.mem.splitSequence(u8, m, "//");
-        const path = try gather.projectPath(a, ctx.resolver, e.text, .{ .cell = parts.first(), .path = parts.rest() }, failure);
-        out.* = .{ .path = path, .seen = try validity.see(a, ctx.tree, path) };
-    }
-    const sorted_modules = gather.dedupe(modules);
+    const sorted_modules = try gather.moduleReads(a, ctx, e.text, e.rule.host.loaded.items, failure);
 
     const in: Inputs = .{
         .rule = try std.fmt.allocPrint(a, "{s}:{s}", .{ e.rule.path, e.rule.name.? }),
@@ -155,7 +148,7 @@ const Refs = struct {
         const a = w.a;
         const said = switch (what) {
             .request => |e| if (e.result) |r| try resultText(a, r, "") else try w.named(&e.digest),
-            .dependency => |d| if (try w.deps.get(w.deps.ctx, d.label.of)) |r| try resultText(a, r, "") else try w.named(d.label.text),
+            .dependency => |d| if (w.deps.get(w.deps.ctx, d.label.of)) |r| try resultText(a, r, "") else try w.named(d.label.text),
             // attr.zig gives a promise artifact its own reference: an artifact here is a source or a bound output.
             .artifact => |x| switch (x.base) {
                 .source => |s| src: {

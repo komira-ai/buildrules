@@ -261,8 +261,9 @@ test "anon results: a stored record that is not one fails the analysis that find
     try w.mem.objects.put(a, object, "not a record");
     try t.expectError(error.AnalysisFailed, w.job(a, &repo, "//:b", null, &failure));
     const hex = object["ns/shared/tr/".len..];
-    try t.expect(std.mem.indexOf(u8, failure.message, try std.fmt.allocPrint(a, ": its stored result `{s}` could not be read: BadMagic", .{hex})) != null);
-    try t.expect(std.mem.indexOf(u8, failure.message, "anon target `//:serde-1.0.0-build-target (anon: ") != null);
+    // //:b asks for the unit //:a asked for, so the anon target is the one the first job analysed.
+    const named = try std.fmt.allocPrint(a, "anon target `{s}`: its stored result `{s}` could not be read: BadMagic", .{ first.cache.analysed.items[0].text, hex });
+    try t.expect(std.mem.indexOf(u8, failure.message, named) != null);
 }
 
 test "anon results: a stored result whose providers' blob the store lost is a miss, and the unit is analysed" {
