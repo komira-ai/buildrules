@@ -66,6 +66,20 @@ jobs:
       - name: Every target of the tree is covered
         run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
 
+      # The coverage check of the step above answered twice, by the BXL script and by tools/guards from the graph a query printed, read by the
+      # engine's query module (docs/design/bxl-replacements.md): on the tree, the two must give the same problem lines (less the accepted
+      # differences of tools/guards/exclusions.tsv), and on the fixture ci/guards_fixture, also exactly those of its problems.txt.
+      - name: The coverage problems by the BXL script
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems > "$RUNNER_TEMP/completeness_bxl.txt"
+      - name: The coverage problems of the fixture by the BXL script
+        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > "$RUNNER_TEMP/fixture_bxl.txt"
+      - name: The graph of the tree, as uquery prints it
+        run: ./buck2 uquery -c buildrules_re.mode=local "deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)" --output-all-attributes --json > "$RUNNER_TEMP/graph.json"
+      - name: The query gives the coverage problems the BXL script gives
+        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --old "$RUNNER_TEMP/completeness_bxl.txt" --exclusions tools/guards/exclusions.tsv
+      - name: The query gives the coverage problems of the fixture the BXL script gives, and those it holds
+        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --data //ci/guards_fixture:data --old "$RUNNER_TEMP/fixture_bxl.txt" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt
+
       # The selection script as the build step below runs it (ci/pr_targets.bxl, through ci/pr_targets.args), on changes and events written
       # in ci/: each fails when its labels are not those its expectations name (ci/pr_targets_engine.expect, ci/pr_targets_whole.expect).
       - name: An engine change in a pull request selects engine's targets

@@ -11,9 +11,16 @@
 # It also holds that every library rule has a `[graph]` sub-target made by one `graph_index` action that names its inputs by flags, and builds the comparison of
 # the BXL fallback's outputs with the sub-target's for a few libraries (ci/graph.bzl).
 # It also fails for a package that neither the scrub nor the no-shell lint (//ci:no_shell) is given, unless NO_SHELL_EXCLUDED (ci/no_shell.bzl) lists it with a reason.
+#
+# `problems` prints the problem lines of the coverage part alone (the packages, the exclusions, the targets), one a line, and fails on none, for
+# the side-by-side check of tools/guards, which answers the same question from a query's graph (docs/design/bxl-replacements.md):
+#
+#   buck2 bxl //ci:completeness.bxl:problems [-- --data LABEL]
+#
+# Its lists are the `values` of the target LABEL (default //ci:completeness_data, which ci/BUCK makes from the constants `check` reads).
 
 load("@buildrules//ci:affected.bzl", "affected_problems")
-load("@buildrules//ci:all.bzl", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS")
+load("@buildrules//ci:all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE")
 load("@buildrules//ci:graph.bzl", "fallback_same", "graph_problems")
 load("@buildrules//ci:negative.bzl", "negative_problems")
 load("@buildrules//ci:negative.bzl", "farm_only_note")
@@ -28,50 +35,67 @@ def _targets(q, expr):
 def _pkg(label):
     return "{}//{}".format(label.cell, label.package)
 
-def _package_problems(q):
+def _package_problems(q, d):
     problems = []
     packages = {}
-    for t in q.eval("//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//..."):
+    for t in q.eval(d.package_tree):
         packages[_pkg(t.label)] = True
     both = {}
-    for name, owner in [("//ci:no_shell", "ci/BUCK"), ("//tools/scrub:scrub", "tools/scrub/BUCK")]:
+    for name, owner in d.package_lists:
         listed = {}
         for t in q.eval("deps({}, 1)".format(name)):
             if t.label.name == "scrub_files":
                 listed[_pkg(t.label)] = True
                 both[_pkg(t.label)] = True
         for p in sorted(packages.keys()):
-            if p not in listed and p not in NO_SHELL_EXCLUDED:
+            if p not in listed and p not in d.no_shell_excluded:
                 problems.append("the package {} is not in the packages of {} ({}): add `scrub_files()` to its BUCK file and its label to the list, or list it in NO_SHELL_EXCLUDED in ci/no_shell.bzl with a reason".format(p, name, owner))
-    for p in NO_SHELL_EXCLUDED:
+    for p in d.no_shell_excluded:
         if p not in packages:
             problems.append("NO_SHELL_EXCLUDED lists {}, which is no package (remove it)".format(p))
         if p in both:
             problems.append("NO_SHELL_EXCLUDED lists {}, which a list reads (remove the entry)".format(p))
     return problems
 
-def _impl(ctx):
-    q = ctx.uquery()
-    tree = "(//... + crates//... + gitcrates//... + docs_consumer//...)"
-    problems = _package_problems(q)
-
-    for pattern in EXCLUDED:
+# The coverage problems of the lists `d`: the packages, then each exclusion that matches nothing, each excluded target the aggregate builds,
+# and each target of the tree that is covered by neither closure, not of a configuration kind and not excluded (tools/guards gives the same
+# lines from a query's graph).
+def _coverage_problems(q, d):
+    problems = _package_problems(q, d)
+    for pattern in d.excluded:
         if not _targets(q, pattern):
             problems.append("the exclusion {} matches no target (remove it)".format(pattern))
-    excluded = "(" + " + ".join(EXCLUDED.keys()) + ")"
+    excluded = "(" + " + ".join(d.excluded) + ")"
 
-    built = "deps(//ci:all + {})".format(MIRROR_ONLY)
-    for t in _targets(q, "deps(//ci:all) ^ " + excluded):
-        problems.append("{} is excluded in ci/all.bzl and is built by //ci:all".format(t))
+    built = "deps({} + {})".format(d.aggregate, d.mirror_only)
+    for t in _targets(q, "deps({}) ^ ".format(d.aggregate) + excluded):
+        problems.append("{} is excluded in ci/all.bzl and is built by {}".format(t, d.aggregate))
 
     uncovered = _targets(q, "{tree} - {built} - kind('^({kinds})$', {tree}) - {excluded}".format(
-        tree = tree,
+        tree = d.tree,
         built = built,
-        kinds = NOT_BUILT_KINDS,
+        kinds = d.not_built_kinds,
         excluded = excluded,
     ))
     for t in sorted(uncovered):
-        problems.append("{} is built by neither //ci:all nor //ci:mojo and is not excluded".format(t))
+        problems.append("{} is built by neither {} nor {} and is not excluded".format(t, d.aggregate, d.mirror_only))
+    return problems
+
+# The lists of ci/all.bzl and ci/no_shell.bzl.
+_DATA = struct(
+    package_tree = PACKAGE_TREE,
+    tree = TREE,
+    aggregate = AGGREGATE,
+    mirror_only = MIRROR_ONLY,
+    not_built_kinds = NOT_BUILT_KINDS,
+    excluded = EXCLUDED.keys(),
+    no_shell_excluded = NO_SHELL_EXCLUDED.keys(),
+    package_lists = PACKAGE_LISTS,
+)
+
+def _impl(ctx):
+    q = ctx.uquery()
+    problems = _coverage_problems(q, _DATA)
 
     # The known defect of ci/negative, which no wildcard build reaches, is still red for the reason it carries (ci/negative.bzl).
     negative = negative_problems(ctx)
@@ -111,4 +135,39 @@ def _impl(ctx):
 check = bxl_main(
     impl = _impl,
     cli_args = {},
+)
+
+# The lists of the `guard_data` target `label` (tools/guards/defs.bzl), the shape of _DATA.
+def _data_of(q, label):
+    nodes = list(q.eval(label))
+    if len(nodes) != 1:
+        fail("{} names {} targets, not one".format(label, len(nodes)))
+    v = nodes[0].get_attr("values")
+
+    def one(key):
+        if len(v[key]) != 1:
+            fail("the `values` of {} hold {} not as one string".format(label, key))
+        return v[key][0]
+
+    return struct(
+        package_tree = one("package_tree"),
+        tree = one("tree"),
+        aggregate = one("aggregate"),
+        mirror_only = one("mirror_only"),
+        not_built_kinds = one("not_built_kinds"),
+        excluded = v["excluded"],
+        no_shell_excluded = v["no_shell_excluded"],
+        package_lists = zip(v["package_lists"], v["package_list_owners"]),
+    )
+
+def _problems_impl(ctx):
+    q = ctx.uquery()
+    for line in _coverage_problems(q, _data_of(q, ctx.cli_args.data)):
+        ctx.output.print(line)
+
+problems = bxl_main(
+    impl = _problems_impl,
+    cli_args = {
+        "data": cli_args.string(default = "//ci:completeness_data"),
+    },
 )

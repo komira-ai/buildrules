@@ -1,0 +1,75 @@
+# The checks that answer the question of a CI BXL script from the graph a query printed (docs/design/bxl-replacements.md): `guards completeness`
+# is ci/completeness.bxl's coverage check, over the graph of `buck2 uquery 'deps(PACKAGE_TREE)' --output-all-attributes --json` read by the
+# engine's query module (engine/query/json_graph.zig), and with `--old` the side-by-side comparison with the script's own lines, which
+# .github/workflows/ci.yml runs on the tree and on the fixture ci/guards_fixture.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
+load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+_SRCS = [
+    "cli.zig",
+    "compare.zig",
+    "completeness.zig",
+    "lines.zig",
+]
+
+# The test files, which all_test.zig imports, and the graph they read.
+_TEST_SRCS = [
+    "cli_test.zig",
+    "compare_test.zig",
+    "completeness_test.zig",
+    "kit_test.zig",
+]
+
+_DEPS = ["//engine/query:query"]
+
+# Zig 0.15, as the engine's modules, whose block counters give the branch figure of the coverage.
+_ZIG = "buildrules//rules/pins:zig_next"
+
+# One test target per file of tests, and all of them in one program, whose coverage is measured.
+[
+    zig_test(
+        name = name + "_unit",
+        exec_compatible_with = LINUX_X86_64,
+        src = name + "_test.zig",
+        imports = _SRCS + [f for f in _TEST_SRCS if f != name + "_test.zig"],
+        deps = _DEPS,
+        zig = _ZIG,
+    )
+    for name in [
+        "all",
+        "cli",
+        "compare",
+        "completeness",
+    ]
+]
+
+# The package's coverage (rules/coverage/README.md, "Zig coverage") and the floor it is held to. main.zig only forwards to cli.zig.
+zig_coverage(
+    test_targets = [":all_unit"],
+    expect = [
+        "tools/guards/cli.zig",
+        "tools/guards/compare.zig",
+        "tools/guards/completeness.zig",
+        "tools/guards/lines.zig",
+    ],
+)
+
+zig_exe(
+    name = "guards",
+    exec_compatible_with = LINUX_X86_64,
+    src = "main.zig",
+    imports = _SRCS,
+    deps = _DEPS,
+    zig = _ZIG,
+    unit_tests = [
+        ":all_unit",
+        ":cli_unit",
+        ":compare_unit",
+        ":completeness_unit",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+scrub_files()

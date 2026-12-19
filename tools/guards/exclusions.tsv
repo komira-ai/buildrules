@@ -1,0 +1,4 @@
+# The differences between a CI BXL script and its replacement that are accepted, each with its reason (tools/guards/compare.zig,
+# docs/design/bxl-replacements.md): the script's name, the problem line only one side gives, and why, separated by tabs. A row is added only
+# when the difference is ruled acceptable, never to turn the side-by-side check green; a row that accepts no difference fails the check.
+# script	line	reason
