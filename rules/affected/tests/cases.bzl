@@ -46,6 +46,9 @@ def _reverse_closure(dependents, seeds):
 #   src/b/b.mojo  -> owned by b:b        b:b depends on a:a; c:c depends on b:b
 #   src/lib.bzl   -> loaded by src/a/BUCK and src/b/BUCK
 #   src/data.bzl  -> loaded by src/b/BUCK, and listed as a source by docs:doc_tree
+#   src/b/vendored.bzl -> loaded by no BUCK file, held as data by b:b (a copied file, as vendored test data is)
+#   ci/unloaded.bzl    -> loaded by no BUCK file, held by the aggregate (ci:pr)
+#   orphan.bzl    -> loaded by no BUCK file and held by no target
 #   docs/x.md     -> owned by docs:doc_tree
 #   .hidden       -> owned by nothing
 #   ci/BUCK, ci/targets.bzl, ci/targets/shard_3.bzl -> the aggregate's package (ci:pr)
@@ -63,7 +66,9 @@ _FILES = {
     "ci/BUCK": True,
     "ci/targets.bzl": True,
     "ci/targets/shard_3.bzl": True,
+    "ci/unloaded.bzl": True,
     "orphan.bzl": True,
+    "src/b/vendored.bzl": True,
     "src/data.bzl": True,
 }
 _OWNERS = {
@@ -71,6 +76,8 @@ _OWNERS = {
     "src/b/b.mojo": ["t//src/b:b"],
     "docs/x.md": ["t//docs:doc_tree"],
     "ci/targets.bzl": ["t//ci:pr"],
+    "ci/unloaded.bzl": ["t//ci:pr"],
+    "src/b/vendored.bzl": ["t//src/b:b"],
     "src/data.bzl": ["t//docs:doc_tree"],
 }
 _PACKAGES = {
@@ -133,7 +140,11 @@ def _table_cases():
     # BUCK seeds the package, .bzl the loaders
     out += _table_case("BUCK change selects the package and dependents", ["src/b/BUCK"], AFFECTED, ["t//src/b:b", "t//src/c:c"])
     out += _table_case("bzl change selects every loader and dependents", ["src/lib.bzl"], AFFECTED, _A_AND_DEPENDENTS)
-    out += _table_case("a bzl no BUCK loads widens", ["orphan.bzl"], WIDENED, reason = "loaded by no BUCK file")
+    out += _table_case("a bzl no BUCK loads and no target owns widens", ["orphan.bzl"], WIDENED, reason = "'orphan.bzl' is loaded by no BUCK file and no target owns it")
+    out += _table_case("a bzl no BUCK loads seeds the targets that own it and their dependents", ["src/b/vendored.bzl"], AFFECTED, ["t//src/b:b", "t//src/c:c"])
+    out += _table_case("an owned bzl no BUCK loads beside a leaf change selects both chains", ["src/b/vendored.bzl", "src/a/a.mojo"], AFFECTED, _A_AND_DEPENDENTS)
+    out += _table_case("an owned bzl no BUCK loads beside an unowned one widens", ["src/b/vendored.bzl", "orphan.bzl"], WIDENED, reason = "'orphan.bzl' is loaded by no BUCK file and no target owns it")
+    out += _table_case("a bzl no BUCK loads that the aggregate owns widens", ["ci/unloaded.bzl"], WIDENED, reason = "aggregate's own package")
     out += _table_case("a bzl also selects the targets that list it", ["src/data.bzl"], AFFECTED, ["t//docs:doc_tree", "t//src/b:b", "t//src/c:c"])
 
     # a widen row widens, whatever else is in the change

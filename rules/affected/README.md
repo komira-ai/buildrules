@@ -75,7 +75,7 @@ For each changed file (paths relative to the cell root, as `git diff --name-only
 1. it matches a `widen` row: WIDENED at once;
 2. it is gone at the head: a deleted `BUCK` widens (its package is gone); otherwise it seeds every target of the nearest package above it, or widens when no package holds it and no `inert` row names it;
 3. a `BUCK` file seeds every target of its package;
-4. a `.bzl` file seeds every target of every package whose `BUCK` file loads it, directly or through another `.bzl`, and the targets that list it; a `.bzl` no `BUCK` file loads widens;
+4. a `.bzl` file seeds every target of every package whose `BUCK` file loads it, directly or through another `.bzl`, and the targets that list it; a `.bzl` no `BUCK` file loads seeds the targets that own it (a source, a resource or data: vendored test data copied byte for byte is such a file), and widens only when no target owns it either. An owner that holds every file of its package (a scrub or a lint) counts, so a `.bzl` that only a BXL script loads selects that owner and not the whole set: a repository whose check runs such a script only when it is selected names the `.bzl` in a `widen` row;
 5. any other file seeds the targets that own it; a file no target owns widens, unless an `inert` row names it.
 
 No file is EMPTY. Files that seed nothing are VACUOUS. A seed in the aggregate's own package widens. A reverse-dependency query that answers nothing widens.
