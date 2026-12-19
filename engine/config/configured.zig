@@ -322,7 +322,8 @@ pub const Targets = struct {
             .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
         };
         for (deps.nodes.items) |d| try checkVisible(g, n, d.node);
-        // The plugins of each kind the rule uses, each an `exec_dep` after the dependencies, once (Buck2 checks no plugin's visibility).
+        // The plugins of each kind the rule uses, each an `exec_dep` after the dependencies, once; not checked for visibility here, as
+        // Buck2 adds them with `CheckVisibility::No` (a direct plugin dependency was checked above).
         const uses = try a.alloc(Node.Used, n.rule.uses_plugins.len);
         for (n.rule.uses_plugins, uses) |k, *u| {
             const entries = plugins.of(lists, k);
