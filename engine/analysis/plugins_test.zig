@@ -2,8 +2,12 @@
 //! as an execution dependency; and an `attrs.plugin_dep` value in `ctx.attrs`.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const kit = @import("kit_test.zig");
 const pt = @import("provider_test.zig");
+const analysis = @import("analysis.zig");
+const labels = @import("labels");
+const t = std.testing;
 
 const default_info = pt.default_info;
 
@@ -70,4 +74,38 @@ test "ctx.plugins: a kind no global names is refused as no kind, and so is any o
 
 test "ctx.attrs: a plugin_dep is the TargetLabel of its target" {
     try expectOut("sp", "[repr(ctx.attrs.actual), type(ctx.attrs.actual)]", "[\"root//pkg:impl\", \"TargetLabel\"]");
+}
+
+test "ctx.plugins: freezing what an analysis returns freezes the dependencies of its plugins" {
+    try expectOutRefused("t", "[test_freeze(ctx.plugins), ctx.plugins[K].append(1)]", "cannot append to frozen list");
+}
+
+/// The table of `f` without the plugins `impl` and `impl2`.
+const Hiding = struct {
+    f: *kit.Fixture,
+
+    fn get(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const analysis.Collection {
+        const h: *Hiding = @ptrCast(@alignCast(ctx));
+        if (std.mem.startsWith(u8, l.label.name, "impl")) return null;
+        const d = h.f.depProviders();
+        return d.get(d.ctx, l);
+    }
+};
+
+/// `//pkg:t` analysed with the providers of its plugins missing from the table.
+fn hiddenRun(_: void, a: Allocator, refused: bool) !void {
+    const fs = comptime files("ctx.plugins[K]");
+    var f: kit.Fixture = undefined;
+    f.init(a, &fs) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    _ = f.analyse("//pkg:t") catch |e| return if (refused and (e == error.AnalysisFailed or e == error.Refused)) error.OutOfMemory else e;
+    var h: Hiding = .{ .f = &f };
+    const run = analysis.run(a, .{ .node = try f.node("//pkg:t"), .deps = .{ .ctx = &h, .get = Hiding.get } }, &f.failure);
+    if (run) |_| return error.TestUnexpectedResult else |e| if (e != error.AnalysisFailed) return e;
+    if (refused and !std.mem.startsWith(u8, f.failure.message, "required")) return error.OutOfMemory;
+    try t.expectEqualStrings("required dependency `root//pkg:impl ({E})` was not found", try f.plain(f.failure.message));
+}
+
+test "ctx.plugins: a plugin with no providers in the table is refused naming it" {
+    try kit.sweepRuns({}, hiddenRun);
 }

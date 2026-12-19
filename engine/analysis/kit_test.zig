@@ -260,7 +260,9 @@ pub const Fixture = struct {
 /// artifact the promise of `p` was fulfilled with checked (`check`), then None; and `test_anon(output, digits)`, the analysis that owns
 /// `output` made an anon target's, whose digits are `digits` (`Owner.anon`), then None; `test_tag(n)`, the artifact tag number `n` of
 /// `root//pkg:t` (tag.zig, `make`); and `test_tags(x)`, the tags render.zig gives each input and output of `x`, a list of strings
-/// `in <path>: <n> ...` for the inputs, then `out <path>: <n> ...` for the outputs, each tag written by its number.
+/// `in <path>: <n> ...` for the inputs, then `out <path>: <n> ...` for the outputs, each tag written by its number; and
+/// `test_clash(x, watch)`, a walk of `x` that watches the tags of the list `watch` as a run's dep files do (cmd_args.zig, `clashOf`):
+/// None, or `[<the input>, "<n>", "<n>"]` for the first input met with two of them at once, with the numbers of those two.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -283,6 +285,7 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_anon", .value = .{ .builtin = &b_test_anon } },
         .{ .name = "test_tag", .value = .{ .builtin = &b_test_tag } },
         .{ .name = "test_tags", .value = .{ .builtin = &b_test_tags } },
+        .{ .name = "test_clash", .value = .{ .builtin = &b_test_clash } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -624,6 +627,21 @@ fn renderArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args
 
 const b_test_tag: eval.value.Builtin = .{ .name = "test_tag", .call = testTag };
 const b_test_tags: eval.value.Builtin = .{ .name = "test_tags", .call = testTags };
+const b_test_clash: eval.value.Builtin = .{ .name = "test_clash", .call = testClash };
+
+fn testClash(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_clash", 2, 2);
+    const items = args.positional[1].list.items.items;
+    const watch = try ev.arena.alloc(*const analysis.tag.Tag, items.len);
+    for (items, watch) |v, *w| w.* = analysis.tag.Tag.fromValue(v) orelse return ev.fail("test_clash: {} is no tag", &.{.{ .v = v }});
+    var c: analysis.cmd_args.Collected = .{ .watch = watch };
+    try analysis.cmd_args.walk(ev, args.positional[0], &c);
+    const clash = c.clash orelse return .none;
+    const l = try eval.ops.newList(ev, 3);
+    l.items.appendAssumeCapacity(clash.artifact.toValue());
+    for (clash.tags) |g| l.items.appendAssumeCapacity(.{ .string = try std.fmt.allocPrint(ev.arena, "{d}", .{g.index}) });
+    return .{ .list = l };
+}
 
 fn testTag(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "test_tag", 1, 1);

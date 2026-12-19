@@ -90,3 +90,27 @@ test "tag: the walk of JSON content goes through a tagged value to what it holds
         \\[<source artifact a.c>, <source artifact b.c>]
     );
 }
+
+test "tag: a method an ArtifactTag has not is no attribute of it" {
+    try expectGot(bind ++ "    got = [hasattr(t0, \"tag_inputs\"), hasattr(t0, \"tag_artifact\")]\n", "[True, False]");
+}
+
+test "tag: an input met with two tags a run watches is a clash of the first two of them, innermost first, a tag met twice counted twice" {
+    const nested = "t0.tag_inputs(t1.tag_inputs(a))";
+    try expectGot(bind ++ "    got = test_clash(cmd_args(" ++ nested ++ "), [t0, t1])\n", "[<source artifact a.c>, \"1\", \"0\"]");
+    try expectGot(bind ++ "    got = test_clash(cmd_args(t0.tag_artifacts(t0.tag_inputs(a))), [t0])\n", "[<source artifact a.c>, \"0\", \"0\"]");
+    // The first of two clashing inputs is the one noted, whatever follows it.
+    try expectGot(bind ++ "    got = test_clash(cmd_args(" ++ nested ++ ", t1.tag_inputs(t0.tag_inputs(b))), [t0, t1])\n", "[<source artifact a.c>, \"1\", \"0\"]");
+    // Of three tags the first two are noted; a tag the run does not watch is not counted.
+    try expectGot(bind ++ "    got = test_clash(cmd_args(t0.tag_inputs(test_tag(2).tag_inputs(t1.tag_inputs(a)))), [t0, t1])\n", "[<source artifact a.c>, \"1\", \"0\"]");
+}
+
+test "tag: an input met with fewer than two tags a run watches is no clash" {
+    const nested = "t0.tag_inputs(t1.tag_inputs(a))";
+    try expectGot(bind ++ "    got = [test_clash(cmd_args(" ++ nested ++ "), [t0]), test_clash(cmd_args(t0.tag_inputs(a), t1.tag_inputs(b)), [t0, t1]), test_clash(cmd_args(a), [t0]), test_clash(cmd_args(t1.tag_inputs(a)), [])]\n", "[None, None, None, None]");
+}
+
+test "tag: what a run watches must be tags" {
+    try expectFails(bind ++ "    got = test_clash(cmd_args(a), [1])\n", "test_clash: 1 is no tag");
+    try expectFails(bind ++ "    got = test_clash(cmd_args(a), [a])\n", "test_clash: <source artifact a.c> is no tag");
+}
