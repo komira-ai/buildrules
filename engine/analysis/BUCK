@@ -44,6 +44,7 @@ engine_module(
         "outputs_test.zig",
         "promise_artifact_test.zig",
         "provider_test.zig",
+        "query_test.zig",
         "render_test.zig",
         "storable_test.zig",
         "subtarget_test.zig",

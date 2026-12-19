@@ -1,13 +1,15 @@
 //! The `query` module of the build engine (engine/README.md): Buck2's query language, the functions and operators of `buck2 uquery`,
 //! evaluated over a graph of target nodes read through `GraphView`, and its results written as `buck2 uquery` prints them.
 //!
-//! - graph.zig: `Node` and `Value`, what a query reads of a target; `GraphView`, the interface a graph is read through; `Failure`.
+//! - graph.zig: `Node` and `Value`, what a query reads of a target, and `Id`, what names a node (a label, with its configuration in a
+//!   configured graph); `GraphView`, the interface a graph is read through; `Failure`.
 //! - memory.zig: `Memory`, a `GraphView` over packages held in memory.
 //! - stored_graph.zig: `Stored`, a `GraphView` over the build graph tables of an object store at one trunk (graphstore's `buck2_graph`).
 //! - command.zig: the commands `buildrules deps`, `rdeps`, `owners`, `targets` and `uquery`, each a query over a `Stored` view, and
 //!   `buildrules affected`.
 //! - affected.zig: the targets an edit of a set of paths affects on a `Stored` view, in dependency waves with their tests.
-//! - syntax.zig: the grammar, read into an `Expr` with the span of every expression.
+//! - the `query_syntax` module (engine/query_syntax), re-exported here as `syntax` for its grammar: the query read into an `Expr` with the
+//!   span of every expression; it holds the signatures of the functions and `Failure` too.
 //! - eval.zig: values, sets, literals, operators, the check before evaluation and the error chain.
 //! - functions.zig: the functions. traverse.zig: the traversals of `deps`, `rdeps`, `allpaths` and `somepath`.
 //! - the `regex` module (engine/regex), re-exported here as `regex`: the regular expressions of `kind`, `filter`, `attrregexfilter` and the attribute options, Rust's syntax.
@@ -15,7 +17,9 @@
 //!
 //! Upstream: the grammar, the functions, the orders and every message quoted as Buck2's are those of facebook/buck2 at commit
 //! 6507dd157a6f81a810c48583edf1758dd0c337c5 (app/buck2_query_parser, app/buck2_query, app/buck2_cmd_query_server). What this does not
-//! do as Buck2 does, it refuses by name: the module comment of each file says what.
+//! do as Buck2 does, it refuses by name: the module comment of each file says what. What is particular to the configured graph and to the
+//! environments (`Options.environment`) is Buck2's at commit 5b3b13d3eacefe325bf971369197e33c5f4b3968 (app/buck2_node/src/nodes/configured.rs,
+//! app/buck2_query_impls/src/cquery and analysis).
 //!
 //! Everything a query allocates is allocated from the allocator it is handed, meant to be an arena freed as a whole.
 
@@ -30,13 +34,16 @@ pub const command = @import("command.zig");
 pub const affected = @import("affected.zig");
 /// The engine's file tree (engine/tree), which `affected` asks whether each edited path is there; the program opens a `DirTree` of it.
 pub const tree = @import("tree");
-pub const syntax = @import("syntax.zig");
+/// The grammar, the function signatures and the failure types (engine/query_syntax), which this module reads.
+pub const query_syntax = @import("query_syntax");
+pub const syntax = query_syntax.syntax;
 pub const eval = @import("eval.zig");
 pub const functions = @import("functions.zig");
 pub const traverse = @import("traverse.zig");
 pub const regex = @import("regex");
 pub const output = @import("output.zig");
 
+pub const Id = graph.Id;
 pub const Node = graph.Node;
 pub const Value = graph.Value;
 pub const GraphView = graph.GraphView;
@@ -56,6 +63,10 @@ pub const Options = struct {
     working_dir: []const u8 = "",
     /// The absolute path of the root of the project, which an absolute file literal is relative to.
     project_root: []const u8 = "/",
+    /// The environment the query is evaluated in; see `eval.Environment`.
+    environment: eval.Environment = .uquery,
+    /// The cell and package a relative target literal is read in; when null, those of `working_dir`.
+    context: ?labels.cells.Context = null,
 };
 
 /// Evaluates `query`: the check of its function names and argument counts, then the expression, whose value must be a set of targets
@@ -67,13 +78,14 @@ pub fn evaluate(a: Allocator, query: []const u8, options: Options, failure: *Fai
         .query = query,
         .view = options.view,
         .resolver = options.resolver,
-        .ctx = blk: {
+        .ctx = options.context orelse blk: {
             const at = options.resolver.locate(options.working_dir);
             break :blk .{ .cell = at.cell, .package = at.path };
         },
         .working_dir = options.working_dir,
         .project_root = options.project_root,
         .failure = failure,
+        .environment = options.environment,
     };
     try e.check(&top);
     const v = try e.eval(&top);

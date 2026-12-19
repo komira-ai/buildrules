@@ -6,6 +6,9 @@ const Allocator = std.mem.Allocator;
 const kit = @import("kit_test.zig");
 const analyze = @import("analyze.zig");
 const tree = @import("tree");
+const labels = @import("labels");
+const config = @import("config");
+const attrs = @import("attrs");
 const t = std.testing;
 
 const default_info = "DefaultInfo(sub_targets={}, default_outputs=[], other_outputs=[])";
@@ -420,4 +423,58 @@ test "analyze: a forward node runs no implementation; its providers are those of
         \\module root//prelude/prelude.bzl
         \\
     );
+}
+
+/// `//:t` holds an `attrs.query` whose literal `:d` makes `//:d` a dependency; its implementation reads the providers of the query's
+/// result.
+const with_query = kit.pkg(
+    \\P = provider(fields = ["x"])
+    \\OutInfo = provider(fields = ["out"])
+    \\def _dep(ctx):
+    \\    return [DefaultInfo(), P(x = "made")]
+    \\dep = rule(impl = _dep, attrs = {})
+    \\def _r(ctx):
+    \\    return [DefaultInfo(), OutInfo(out = [d[P].x for d in ctx.attrs.q])]
+    \\r = rule(impl = _r, attrs = {"q": attrs.query()})
+    \\
+,
+    \\load(":defs.bzl", "dep")
+    \\r(name = "t", q = "deps(:d)")
+    \\dep(name = "d")
+    \\
+);
+
+/// A `Queries` whose every query has the one result `label`, and that keeps the text of each query it is asked.
+const OneResult = struct {
+    label: labels.ConfiguredLabel,
+    asked: ?[]const u8 = null,
+
+    fn resolve(ctx: *anyopaque, a: Allocator, _: *const config.configured.Node, q: *const attrs.node_value.Query, _: *[]const u8) error{ OutOfMemory, Refused }![]const labels.ConfiguredLabel {
+        const o: *OneResult = @ptrCast(@alignCast(ctx));
+        o.asked = q.text;
+        const out = try a.alloc(labels.ConfiguredLabel, 1);
+        out[0] = o.label;
+        return out;
+    }
+};
+
+test "analyze: a query attribute is resolved through the Queries the job gives, with the stored providers of each result (defect: the interface dropped)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &with_query, .{});
+    defer f.deinit();
+    var one: OneResult = .{ .label = (try f.node("//:d")).label };
+    f.options.queries = .{ .ctx = &one, .resolve = OneResult.resolve };
+    const shown = try f.shown(try f.analyse("//:t"));
+    try t.expect(std.mem.indexOf(u8, shown, "OutInfo(out=[\"made\"])") != null);
+    try t.expectEqualStrings("deps(:d)", one.asked.?);
+}
+
+test "analyze: a query attribute with no Queries given fails naming the attribute and the target (defect: a crash or an empty result)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try counted(arena.allocator(), &with_query, "//:t", .{});
+    try t.expect(std.mem.indexOf(u8, got[0], "attribute `q` of `root//:t ({L})` holds a query, and the analysis is given no way to evaluate queries") != null);
 }

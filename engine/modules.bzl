@@ -6,6 +6,7 @@ ENGINE_MODULES = [
     "regex",
     "rules_toml",
     "labels",
+    "query_syntax",
     "tree",
     "attrs",
     "npm_lock",
@@ -25,6 +26,7 @@ ENGINE_MODULES = [
     "fetch",
     "test",
     "query",
+    "cquery",
     "graph_use",
     "client",
 ]

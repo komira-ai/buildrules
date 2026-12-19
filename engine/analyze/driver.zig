@@ -70,6 +70,9 @@ pub const Inputs = struct {
     /// Where artifacts are, for the records of its actions.
     actions: actions.Options,
     limits: Limits = .{},
+    /// What evaluates the queries of the target (its `attrs.query` values and query macros), engine/analysis's `Inputs.queries`; null:
+    /// a target that holds one is refused.
+    queries: ?analysis.context.Queries = null,
 };
 
 pub const Result = struct {
@@ -219,6 +222,7 @@ pub fn analyze(a: Allocator, in: Inputs, failure: *Failure) Error!Result {
         .finish = r.finishHook(),
         .context = &r.context,
         .storable_kinds = &storable_kinds,
+        .queries = in.queries,
     }, &af) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.AnalysisFailed => return failed(a, session, in, target, af, failure),

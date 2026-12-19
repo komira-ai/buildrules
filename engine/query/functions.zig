@@ -19,11 +19,20 @@
 //! Refused by name: `labels`, which Buck2 does not implement either (`function `labels` is not implemented yet`), `allbuildfiles`
 //! and `rbuildfiles`, which read the load graph of the build files, which a `GraphView` does not give, and `target_deps()`, `exec_deps()`
 //! and `toolchain_deps()` for a target whose graph does not tell the kinds of its dependencies apart (`Node.dep_kinds`).
+//!
+//! The environment (`Evaluator.environment`) decides what a few functions answer, as Buck2's environments do (app/buck2_query_impls/src/
+//! cquery/environment.rs and analysis/environment.rs, and app/buck2_query/src/query/environment.rs, at commit
+//! 5b3b13d3eacefe325bf971369197e33c5f4b3968). cquery: `targets_in_buildfile` is
+//! ``function `targets_in_buildfile` is not implemented yet``. analysis: `owner` and `targets_in_buildfile` are refused likewise, and
+//! `allbuildfiles` and `rbuildfiles` with the words of `QueryEnvironment`'s defaults (``function `allbuildfiles() is implemented only for
+//! uquery and cquery.` is not implemented yet``); a file literal is refused by the evaluator (eval.zig).
 
 const std = @import("std");
 const labels = @import("labels");
 const graph = @import("graph.zig");
-const syntax = @import("syntax.zig");
+const query_syntax = @import("query_syntax");
+const syntax = query_syntax.syntax;
+const signatures = query_syntax.signatures;
 const eval = @import("eval.zig");
 const regex = @import("regex");
 const traverse = @import("traverse.zig");
@@ -36,31 +45,11 @@ const TargetSet = eval.TargetSet;
 const FileSet = eval.FileSet;
 const Value = eval.Value;
 
-pub const ArgType = enum {
-    string,
-    integer,
-    targets,
-    files,
-    set,
-    query,
-
-    /// The type Buck2 names in its message about a None argument.
-    fn text(t: ArgType) []const u8 {
-        return switch (t) {
-            .string => "*string*",
-            .integer => "*integer*",
-            .targets => "*target expression*",
-            .files => "*file expression*",
-            .set => "*target or file expression*",
-            .query => "*query expression*",
-        };
-    }
-};
-
-pub const Arg = struct { name: []const u8, type: ArgType, optional: bool = false };
+const Arg = signatures.Arg;
 
 pub const Function = struct {
     name: []const u8,
+    /// The arguments, read from query_syntax's signature of the function.
     args: []const Arg,
     run: *const fn (e: *Evaluator, call: Call) Error!Value,
 };
@@ -77,36 +66,47 @@ pub const Call = struct {
     }
 };
 
-const targets_arg: Arg = .{ .name = "targets", .type = .targets };
-const depth_arg: Arg = .{ .name = "depth", .type = .integer, .optional = true };
-const captured_arg: Arg = .{ .name = "captured_expr", .type = .query, .optional = true };
-const attr_args = [_]Arg{ .{ .name = "attr", .type = .string }, .{ .name = "value", .type = .string }, targets_arg };
-const paths_args = [_]Arg{ .{ .name = "from", .type = .targets }, .{ .name = "to", .type = .targets }, captured_arg };
+const Run = struct { name: []const u8, run: *const fn (e: *Evaluator, call: Call) Error!Value };
 
-/// Every function, by name.
-pub const table = [_]Function{
-    .{ .name = "allbuildfiles", .args = &.{.{ .name = "universe", .type = .targets }}, .run = loadGraph },
-    .{ .name = "allpaths", .args = &paths_args, .run = allpaths },
-    .{ .name = "attrfilter", .args = &attr_args, .run = attrfilter },
-    .{ .name = "attrregexfilter", .args = &attr_args, .run = attrregexfilter },
-    .{ .name = "buildfile", .args = &.{targets_arg}, .run = buildfile },
-    .{ .name = "configuration_deps", .args = &.{}, .run = depsOfKind },
-    .{ .name = "deps", .args = &.{ targets_arg, depth_arg, captured_arg }, .run = deps },
-    .{ .name = "exec_deps", .args = &.{}, .run = depsOfKind },
-    .{ .name = "filter", .args = &.{ .{ .name = "regex", .type = .string }, .{ .name = "set", .type = .set } }, .run = filter },
-    .{ .name = "first_order_deps", .args = &.{}, .run = depsOfKind },
-    .{ .name = "inputs", .args = &.{targets_arg}, .run = inputs },
-    .{ .name = "kind", .args = &.{ .{ .name = "regex", .type = .string }, targets_arg }, .run = kind },
-    .{ .name = "labels", .args = &.{ .{ .name = "attr", .type = .string }, targets_arg }, .run = unimplemented },
-    .{ .name = "nattrfilter", .args = &attr_args, .run = nattrfilter },
-    .{ .name = "owner", .args = &.{.{ .name = "files", .type = .files }}, .run = owner },
-    .{ .name = "rbuildfiles", .args = &.{ .{ .name = "universe", .type = .files }, .{ .name = "argset", .type = .files } }, .run = loadGraph },
-    .{ .name = "rdeps", .args = &.{ .{ .name = "universe", .type = .targets }, targets_arg, depth_arg, captured_arg }, .run = rdeps },
-    .{ .name = "somepath", .args = &paths_args, .run = somepath },
-    .{ .name = "target_deps", .args = &.{}, .run = depsOfKind },
-    .{ .name = "targets_in_buildfile", .args = &.{.{ .name = "files", .type = .files }}, .run = targetsInBuildfile },
-    .{ .name = "testsof", .args = &.{targets_arg}, .run = testsof },
-    .{ .name = "toolchain_deps", .args = &.{}, .run = depsOfKind },
+/// The work of each function, by name; its arguments are query_syntax's signature of the same name.
+const runs = [_]Run{
+    .{ .name = "allbuildfiles", .run = loadGraph },
+    .{ .name = "allpaths", .run = allpaths },
+    .{ .name = "attrfilter", .run = attrfilter },
+    .{ .name = "attrregexfilter", .run = attrregexfilter },
+    .{ .name = "buildfile", .run = buildfile },
+    .{ .name = "configuration_deps", .run = depsOfKind },
+    .{ .name = "deps", .run = deps },
+    .{ .name = "exec_deps", .run = depsOfKind },
+    .{ .name = "filter", .run = filter },
+    .{ .name = "first_order_deps", .run = depsOfKind },
+    .{ .name = "inputs", .run = inputs },
+    .{ .name = "kind", .run = kind },
+    .{ .name = "labels", .run = unimplemented },
+    .{ .name = "nattrfilter", .run = nattrfilter },
+    .{ .name = "owner", .run = owner },
+    .{ .name = "rbuildfiles", .run = loadGraph },
+    .{ .name = "rdeps", .run = rdeps },
+    .{ .name = "somepath", .run = somepath },
+    .{ .name = "target_deps", .run = depsOfKind },
+    .{ .name = "targets_in_buildfile", .run = targetsInBuildfile },
+    .{ .name = "testsof", .run = testsof },
+    .{ .name = "toolchain_deps", .run = depsOfKind },
+};
+
+/// The work of the function `name`; a name no entry of `runs` has is a compile error, as is a function of `runs` with no signature.
+fn runOf(comptime name: []const u8) *const fn (e: *Evaluator, call: Call) Error!Value {
+    for (runs) |r| {
+        if (std.mem.eql(u8, r.name, name)) return r.run;
+    }
+    @compileError("function `" ++ name ++ "` has a signature and no run");
+}
+
+/// Every function, by name: each signature of query_syntax with its work.
+pub const table = blk: {
+    var out: [signatures.table.len]Function = undefined;
+    for (signatures.table, &out) |s, *f| f.* = .{ .name = s.name, .args = s.args, .run = runOf(s.name) };
+    break :blk out;
 };
 
 pub fn find(name: []const u8) ?*const Function {
@@ -221,7 +221,7 @@ fn depsOfKind(e: *Evaluator, c: Call) Error!Value {
     };
     const by_kind = std.mem.eql(u8, name, "target_deps") or std.mem.eql(u8, name, "exec_deps") or std.mem.eql(u8, name, "toolchain_deps");
     if (by_kind and !n.dep_kinds) {
-        const l = try n.label.text(e.a);
+        const l = try n.id().text(e.a);
         return e.fail(.unsupported, &.{ "query function ", name, " needs the kinds of the dependencies of ", l, ", which this graph does not hold" });
     }
     const list = if (std.mem.eql(u8, name, "first_order_deps"))
@@ -269,6 +269,7 @@ fn filter(e: *Evaluator, c: Call) Error!Value {
         return .{ .files = out };
     };
     var out: TargetSet = .{};
+    // The unconfigured label, as Buck2's `label_for_filter`, whatever the node's configuration.
     for (set.nodes()) |n| {
         if (try matches(e, re, try n.label.text(e.a))) try out.add(e.a, n);
     }
@@ -366,6 +367,7 @@ fn inputs(e: *Evaluator, c: Call) Error!Value {
 }
 
 fn owner(e: *Evaluator, c: Call) Error!Value {
+    if (e.environment == .analysis) return unimplemented(e, c);
     const files = try filesAt(e, c, 0);
     var out: TargetSet = .{};
     for (files.paths()) |p| {
@@ -376,8 +378,9 @@ fn owner(e: *Evaluator, c: Call) Error!Value {
 }
 
 /// The targets of each file that is the build file of its directory's package; a file of a directory with no package, or of another
-/// name, adds none.
+/// name, adds none. Buck2's cquery and analysis environments refuse it.
 fn targetsInBuildfile(e: *Evaluator, c: Call) Error!Value {
+    if (e.environment != .uquery) return unimplemented(e, c);
     const files = try filesAt(e, c, 0);
     var out: TargetSet = .{};
     for (files.paths()) |p| {
@@ -402,7 +405,7 @@ fn testsof(e: *Evaluator, c: Call) Error!Value {
     for (set.nodes()) |n| {
         for (n.tests) |l| {
             const t = e.node(l) catch |err|
-                return e.prepend(err, try std.mem.concat(e.a, u8, &.{ "Error getting test of target ", try n.label.text(e.a) }));
+                return e.prepend(err, try std.mem.concat(e.a, u8, &.{ "Error getting test of target ", try n.id().text(e.a) }));
             try out.add(e.a, t);
         }
     }
@@ -425,5 +428,7 @@ fn unimplemented(e: *Evaluator, c: Call) Error!Value {
 
 fn loadGraph(e: *Evaluator, c: Call) Error!Value {
     try evalArgs(e, c);
+    if (e.environment == .analysis)
+        return e.fail(.unsupported, &.{ "function `", c.def.name, "() is implemented only for uquery and cquery.` is not implemented yet" });
     return e.fail(.unsupported, &.{ "function `", c.def.name, "` reads the load graph of the build files, which a GraphView does not give" });
 }

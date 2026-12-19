@@ -20,7 +20,7 @@
 //! | `one_of` | `*args, default, doc=""` | `attrs.one_of(args...)` |
 //! | `option` | `inner, /, *, default, doc=""` | `attrs.option(inner)`; its default must be `None` |
 //! | `plugin_dep` | `*, kind, default, doc=""` | `attrs.plugin_dep()`: the label of a target, a plugin of the kind |
-//! | `query` | `*, doc=""` | `attrs.query()`: a query kept as written |
+//! | `query` | `*, doc=""` | `attrs.query()`: a query, its target literals read as labels |
 //! | `regex` | `*, default, doc=""` | `attrs.string()` |
 //! | `set` | `value_type, /, *, sorted=False, default, doc=""` | `attrs.list(value_type)` (`sorted` is checked and not used) |
 //! | `source` | `*, allow_directory=False, default, doc=""` | `attrs.source()`: a file of the package, or a label |

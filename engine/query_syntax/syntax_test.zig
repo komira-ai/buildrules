@@ -2,19 +2,19 @@
 
 const std = @import("std");
 const syntax = @import("syntax.zig");
-const graph = @import("graph.zig");
+const failures = @import("failure.zig");
 const t = std.testing;
 
 fn expectRefused(q: []const u8, at: usize, expected: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var f: graph.Failure = .{};
+    var f: failures.Failure = .{};
     if (syntax.parse(a, q, &f)) |_| {
         std.debug.print("`{s}` parsed\n", .{q});
         return error.TestUnexpectedResult;
     } else |err| try t.expectEqual(error.QueryFailed, err);
-    try t.expectEqual(graph.Class.syntax, f.class);
+    try t.expectEqual(failures.Class.syntax, f.class);
     try t.expectEqual(at, f.span.?.start);
     const pad = try a.alloc(u8, at);
     @memset(pad, ' ');
@@ -54,7 +54,7 @@ test "syntax: the tree of a query, the span of each expression and the words of 
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var f: graph.Failure = .{};
+    var f: failures.Failure = .{};
 
     const q = "  deps( //a:b , 2 ,None) - (x ^ 'y z')  ";
     const e = try syntax.parse(a, q, &f);
@@ -105,7 +105,7 @@ test "syntax: each allocation failing in turn gives error.OutOfMemory, then the 
         // The outcome with no allocation failing: the tree, or the failure.
         var ref_arena: std.heap.ArenaAllocator = .init(t.allocator);
         defer ref_arena.deinit();
-        var ref_failure: graph.Failure = .{};
+        var ref_failure: failures.Failure = .{};
         const ref = syntax.parse(ref_arena.allocator(), c.q, &ref_failure);
         if (c.parses) _ = try ref else try t.expectError(error.QueryFailed, ref);
         var i: usize = 0;
@@ -113,7 +113,7 @@ test "syntax: each allocation failing in turn gives error.OutOfMemory, then the 
             var arena: std.heap.ArenaAllocator = .init(t.allocator);
             defer arena.deinit();
             var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i, .resize_fail_index = 0 });
-            var f: graph.Failure = .{};
+            var f: failures.Failure = .{};
             if (syntax.parse(failing.allocator(), c.q, &f)) |tree| {
                 try t.expect(c.parses);
                 try t.expectEqualDeep(try ref, tree);
@@ -131,4 +131,49 @@ test "syntax: each allocation failing in turn gives error.OutOfMemory, then the 
         // Every allocation the parse makes was failed once on the way.
         try t.expect(i > 0);
     }
+}
+
+fn expectContext(a: std.mem.Allocator, q: []const u8, span: failures.Span, shown: []const u8) !void {
+    const pad = try a.alloc(u8, span.start);
+    @memset(pad, ' ');
+    const dashes = try a.alloc(u8, shown.len - 2);
+    @memset(dashes, '-');
+    const want = try std.fmt.allocPrint(a, "\n    {s}{s}{s}\n    {s}^{s}^\n", .{ q[0..span.start], shown, q[span.end..], pad, dashes });
+    try t.expectEqualStrings(want, try syntax.context(a, q, span));
+}
+
+test "syntax: context cuts a span of more than 80 bytes in the middle to 80 as Buck2 does, and points at what is shown" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const eighty = "a" ** 80;
+    try expectContext(a, eighty, .{ .start = 0, .end = 80 }, eighty);
+    const ninety_nine = "a" ** 99;
+    try expectContext(a, "f(" ++ ninety_nine ++ ")", .{ .start = 2, .end = 101 }, ("a" ** 34) ++ "<<omitted>>" ++ ("a" ** 34));
+}
+
+test "syntax: context cuts a span on character boundaries, the head rounded up and the tail rounded down" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const q = "a" ++ ("\u{e9}" ** 49) ++ "a";
+    try t.expectEqual(@as(usize, 100), q.len);
+    try expectContext(arena.allocator(), q, .{ .start = 0, .end = 100 }, "a" ++ ("\u{e9}" ** 17) ++ "<<omitted>>" ++ ("\u{e9}" ** 17) ++ "a");
+}
+
+test "syntax: context of a span shorter than three bytes is a single caret, and each allocation failing in turn is OutOfMemory" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    try t.expectEqualStrings("\n    ab\n    ^\n", try syntax.context(arena.allocator(), "ab", .{ .start = 0, .end = 0 }));
+    try t.expectEqualStrings("\n    ab\n     ^\n", try syntax.context(arena.allocator(), "ab", .{ .start = 1, .end = 2 }));
+    const long = "a" ** 100;
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = i });
+        _ = syntax.context(failing.allocator(), long, .{ .start = 0, .end = 100 }) catch |err| {
+            try t.expectEqual(error.OutOfMemory, err);
+            continue;
+        };
+        break;
+    }
+    try t.expect(i > 0);
 }

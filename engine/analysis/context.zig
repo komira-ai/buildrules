@@ -10,8 +10,10 @@
 //!   (`dep`, `exec_dep`, `toolchain_dep`) a `Dependency` holding the providers `DepProviders` gives for its configured label; an
 //!   `attrs.label` value a `Label` of the target's configuration; an `attrs.source` file or directory of the package a source
 //!   `Artifact` (artifact.zig); an `attrs.arg` a `ResolvedStringWithMacros`, each of its macros resolved from the providers of the
-//!   target it names (macros.zig). A value of a kind the analysis does not resolve yet (a source naming a target, a `transition_dep`, a
-//!   query, a plugin dependency) is refused naming the attribute, the target and the kind.
+//!   target it names (macros.zig); an `attrs.query` value a list of `Dependency`, one per target of the query's result in result order, each with the
+//!   providers `DepProviders` gives for it, the result `Inputs.queries` gives (without it the attribute is refused, and so is a result
+//!   `DepProviders` has no providers for). A value of a kind the analysis does not resolve yet (a source naming a target, a
+//!   `transition_dep`, a plugin dependency) is refused naming the attribute, the target and the kind.
 //! - `ctx.label`: the target's `Label`.
 //! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
 //!   whose one attribute is `declare_output` (outputs.zig).
@@ -59,11 +61,23 @@ pub const DepProviders = struct {
     get: *const fn (ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const Collection,
 };
 
+/// The interface through which the analysis evaluates the queries of a node (engine/cquery/closure.zig implements it over the
+/// configured closure of the node's dependencies), Buck2's `AttrResolutionContext::resolve_query` (app/buck2_analysis/src/attrs/resolve/ctx.rs at
+/// the commit analysis.zig names). `resolve` gives the configured label of each target of the result of `query` for `node`, in result
+/// order, allocated in `a`, or `error.Refused` with `refusal` set to the message (a function the query does not support, a target the
+/// evaluator cannot reach).
+pub const Queries = struct {
+    ctx: *anyopaque,
+    resolve: *const fn (ctx: *anyopaque, a: Allocator, node: *const config.configured.Node, query: *const attrs.node_value.Query, refusal: *[]const u8) error{ OutOfMemory, Refused }![]const labels.ConfiguredLabel,
+};
+
 /// What one analysis reads.
 pub const Inputs = struct {
     /// The target, configured with its dependencies; its rule's implementation runs in the session that evaluated its package.
     node: *const config.configured.Node,
     deps: DepProviders,
+    /// What evaluates the queries of `node` (`attrs.query` values and query macros); null: an analysis that holds one is refused.
+    queries: ?Queries = null,
     /// `ctx.actions`; null: an `AnalysisActions` that declares outputs into `outputs`.
     actions: ?Value = null,
     /// The outputs the analysis declares (outputs.zig), which a caller that gives `actions` gives its handle too; null: `run` makes
@@ -291,9 +305,46 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, compatible: bool, v: NodeVal
         .dep => |d| return dependency(ev, in, d),
         .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
         .source_file => |s| return artifact.source(ev.arena, s.*),
-        .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps, .anon_target_compatible = compatible }),
+        .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps, .query = macroQuery, .anon_target_compatible = compatible }),
+        .query => |q| return queryAttr(ev, in, name, q),
         else => return ev.fail("attribute `{}` of `{}` holds a value of kind `{}`, which the analysis does not resolve yet", &.{ .{ .s = name }, .{ .s = try in.node.label.text(ev.arena) }, .{ .s = @tagName(v) } }),
     }
+}
+
+/// An `attrs.query` value (Buck2's `ConfiguredQueryAttrExt::resolve`): a list of `Dependency`, one per target of the result in result order,
+/// each the providers of the target's default sub-target.
+fn queryAttr(ev: *Eval, in: Inputs, name: []const u8, q: *const attrs.node_value.Query) Error!Value {
+    const results = try evaluate(ev, in, name, q);
+    const l = try eval.ops.newList(ev, results.len);
+    for (results) |r| l.items.appendAssumeCapacity(try collection.dependency(ev.arena, r.label, r.collection));
+    return .{ .list = l };
+}
+
+/// The result of the query `q` of `in.node` with the providers of each target: from `in.queries`, whose refusal fails the analysis with
+/// its message. `name` is the attribute holding the query (null for a macro, which the failure then does not name).
+fn evaluate(ev: *Eval, in: Inputs, name: ?[]const u8, q: *const attrs.node_value.Query) Error![]const macros.QueryResult {
+    const target = try in.node.label.text(ev.arena);
+    const qs = in.queries orelse {
+        if (name) |n| return ev.fail("attribute `{}` of `{}` holds a query, and the analysis is given no way to evaluate queries", &.{ .{ .s = n }, .{ .s = target } });
+        return ev.fail("the query of `{}` is not evaluated: the analysis is given no way to evaluate queries", &.{.{ .s = target }});
+    };
+    var refusal: []const u8 = "";
+    const ls = qs.resolve(qs.ctx, ev.arena, in.node, q, &refusal) catch |e| switch (e) {
+        error.OutOfMemory => return ev.oom(),
+        error.Refused => return ev.fail("{}", &.{.{ .s = refusal }}),
+    };
+    const out = try ev.arena.alloc(macros.QueryResult, ls.len);
+    for (ls, out) |l, *o| {
+        const c = try in.deps.get(in.deps.ctx, l) orelse return ev.fail("the query `{}` of `{}` gives `{}`, whose providers the analysis is not given", &.{ .{ .s = q.text }, .{ .s = target }, .{ .s = try l.text(ev.arena) } });
+        o.* = .{ .label = l, .collection = c };
+    }
+    return out;
+}
+
+/// The result of a query macro of the target (macros.zig, `Deps.query`).
+fn macroQuery(ctx: *const anyopaque, ev: *Eval, q: *const attrs.node_value.Query) Error![]const macros.QueryResult {
+    const in: *const Inputs = @ptrCast(@alignCast(ctx));
+    return evaluate(ev, in.*, null, q);
 }
 
 /// The `Dependency` of the dependency `d` of `in.node` (`found`).
