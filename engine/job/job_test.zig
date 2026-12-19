@@ -9,6 +9,10 @@ test {
     _ = @import("in_process_test.zig");
     _ = @import("graph_test.zig");
     _ = @import("failures_test.zig");
+    _ = @import("target_job_test.zig");
+    _ = @import("target_job_failures_test.zig");
+    _ = @import("action_inputs_test.zig");
+    _ = @import("input_paths_test.zig");
 }
 
 test "job: the module answers to the name engine/modules.bzl lists it by" {

@@ -11,6 +11,7 @@ const graph_cmd = @import("buck2_graph").cmd;
 const query_command = @import("query").command;
 const ctxm = @import("ctx.zig");
 const init = @import("init.zig");
+const job_build = @import("job_build.zig");
 const npm_cmd = @import("npm_cmd.zig");
 const query_cmd = @import("query_cmd.zig");
 const mojo_cmd = @import("mojo_cmd.zig");
@@ -46,6 +47,7 @@ pub const usage_text =
     \\  uquery   any expression of the uquery language over a graph store
     \\  affected  the targets an edit of paths affects, in dependency waves with their tests, from a graph store
     \\  mojo    `mojo sync` / `mojo check`: mopm's unit graph of each Mojo package to buildrules.mojo.lock.bzl, and the offline gate
+    \\  job-build  build one target at a tree into a store, or find its result there (for a runner, not for people)
     \\  autopin  `autopin compute`: regenerate the pin tables of a Dependabot pull request from its package-lock.json (for CI, not for people)
     \\  rust-project  `rust-project develop`: build what rust-analyzer needs on the farm and write rust-project.json;
     \\          `rust-project check TARGET`: a member's diagnostics as JSON lines, rust-analyzer's check on save
@@ -76,7 +78,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
         return ctxm.exit_ok;
     }
     if (rest.len == 1 and (std.mem.eql(u8, rest[0], "--help") or std.mem.eql(u8, rest[0], "-h"))) {
-        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (isQuery(cmd)) query_command.usage_text else null;
+        const text: ?[]const u8 = if (std.mem.eql(u8, cmd, "init")) init.usage_text else if (std.mem.eql(u8, cmd, "cargo")) cargo_cmd.usage_text else if (std.mem.eql(u8, cmd, "sync")) sync.usage_text else if (std.mem.eql(u8, cmd, "check")) check.usage_text else if (std.mem.eql(u8, cmd, "graph")) graph_cmd.usage_text else if (std.mem.eql(u8, cmd, "npm")) npm_cmd.usage_text else if (std.mem.eql(u8, cmd, "mojo")) mojo_cmd.usage_text else if (std.mem.eql(u8, cmd, "autopin")) autopin.usage_text else if (std.mem.eql(u8, cmd, "rust-project")) rust_project.usage_text else if (std.mem.eql(u8, cmd, "job-build")) job_build.usage_text else if (isQuery(cmd)) query_command.usage_text else null;
         if (text) |t| {
             ctx.say("{s}", .{t});
             return ctxm.exit_ok;
@@ -92,6 +94,7 @@ pub fn run(ctx: *Ctx, argv: []const []const u8) u8 {
     if (std.mem.eql(u8, cmd, "mojo")) return mojo_cmd.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "autopin")) return autopin.run(ctx, rest);
     if (std.mem.eql(u8, cmd, "rust-project")) return rust_project.run(ctx, rest);
+    if (std.mem.eql(u8, cmd, "job-build")) return job_build.run(ctx, rest, version);
     return ctx.usage("unknown command {s}\n{s}", .{ cmd, usage_text });
 }
 

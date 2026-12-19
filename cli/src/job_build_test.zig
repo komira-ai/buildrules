@@ -1,0 +1,298 @@
+//! job-build: `buildrules job-build` runs the target job (engine/job/target_job.zig, whose own tests hold what the job does) over a tree
+//! and a store directory: the usage lists it; a target of writes is built (exit 0, `built`), then found (`hit`), with the cutoff against a
+//! trunk's digest; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, a dynamic step not run, a
+//! failed command (its log's digests printed) and an action with no sandbox are exit 1; an error of the store is exit 3.
+
+const std = @import("std");
+const kit = @import("testkit.zig");
+const main = @import("main.zig");
+const job_build = @import("job_build.zig");
+const job = @import("job");
+const tree = @import("query").tree;
+const t = std.testing;
+
+const rules_toml =
+    \\execution_platforms = ["exec"]
+    \\globals = "prelude/prelude.bzl"
+    \\
+    \\[cells]
+    \\root = "."
+    \\
+    \\[platforms]
+    \\exec = "root//cfg:exec"
+    \\linux = "root//cfg:linux"
+    \\
+;
+
+const prelude_bzl =
+    \\def _impl(ctx):
+    \\    return [DefaultInfo()]
+    \\
+    \\constraint_setting = rule(impl = _impl, is_configuration_rule = True, attrs = {})
+    \\constraint_value = rule(impl = _impl, is_configuration_rule = True, attrs = {
+    \\    "constraint_setting": attrs.dep(providers = [ConstraintSettingInfo]),
+    \\})
+    \\platform = rule(impl = _impl, is_configuration_rule = True, attrs = {
+    \\    "constraint_values": attrs.list(attrs.dep(providers = [ConfigurationInfo]), default = []),
+    \\})
+    \\
+;
+
+const cfg_build =
+    \\constraint_setting(name = "os")
+    \\constraint_value(name = "linux_os", constraint_setting = ":os")
+    \\constraint_value(name = "exec_os", constraint_setting = ":os")
+    \\platform(name = "linux", constraint_values = [":linux_os"])
+    \\platform(name = "exec", constraint_values = [":exec_os"])
+    \\
+;
+
+/// `note` writes a file; `use` writes a file and depends on its `deps`; `cc` runs a command; `dyn` writes a file a dynamic step reads.
+const defs_bzl =
+    \\def _note(ctx):
+    \\    return [DefaultInfo(default_output = ctx.actions.write(ctx.label.name + ".txt", "note " + ctx.label.name))]
+    \\note = rule(impl = _note, attrs = {})
+    \\def _use(ctx):
+    \\    return [DefaultInfo(default_output = ctx.actions.write("use.txt", "use"))]
+    \\use = rule(impl = _use, attrs = {"deps": attrs.list(attrs.dep())})
+    \\def _cc(ctx):
+    \\    out = ctx.actions.declare_output("a.o")
+    \\    ctx.actions.run(cmd_args("cc", "-o", out.as_output()), category = "cc")
+    \\    return [DefaultInfo(default_output = out)]
+    \\cc = rule(impl = _cc, attrs = {})
+    \\def _dyn(ctx):
+    \\    mid = ctx.actions.write("mid.txt", "m")
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[out].as_output(), artifacts[mid].read_string())
+    \\    ctx.actions.dynamic_output(dynamic = [mid], outputs = [out.as_output()], f = f)
+    \\    ctx.actions.copy_file("copy.txt", out)
+    \\    return [DefaultInfo(default_output = out)]
+    \\dyn = rule(impl = _dyn, attrs = {})
+    \\
+;
+
+const p_build =
+    \\load("//p:defs.bzl", "note", "use", "cc", "dyn")
+    \\note(name = "n")
+    \\use(name = "u", deps = [":n"])
+    \\cc(name = "c")
+    \\dyn(name = "d")
+    \\
+;
+
+/// A harness whose directory holds the repository at `repo/` and an empty store at `store/`.
+fn harness() !*kit.Harness {
+    const h = try kit.Harness.create();
+    try h.put("repo/RULES.toml", rules_toml);
+    try h.put("repo/prelude/prelude.bzl", prelude_bzl);
+    try h.put("repo/cfg/RULES", cfg_build);
+    try h.put("repo/p/defs.bzl", defs_bzl);
+    try h.put("repo/p/RULES", p_build);
+    try h.tmp.dir.makePath("store");
+    return h;
+}
+
+const Keyed = struct { label: []const u8, hex: [64]u8 };
+
+/// The key of `target` at the harness's repository, as a caller makes it: the configured label and the key's hexadecimal.
+fn keyOf(h: *kit.Harness, target: []const u8) !Keyed {
+    var dir = try h.tmp.dir.openDir("repo", .{});
+    defer dir.close();
+    var files = tree.DirTree.init(dir);
+    var store_dir = try h.tmp.dir.openDir("store", .{});
+    defer store_dir.close();
+    var ds = @import("buck2_graph").graph.DirStore.init(h.a(), store_dir);
+    var no_ctx: u8 = 0;
+    var failure: job.target_job.Failure = .{};
+    const k = try job.target_job.finalKey(h.a(), .{
+        .tree = files.tree(),
+        .store = ds.store(),
+        .target = target,
+        .platform = "//cfg:linux",
+        .who = .{ .principal = .{ .name = "ci" }, .class = .trusted },
+        .expected = undefined,
+        .engine = main.version,
+        .project_root = "/project",
+        .sandbox = .{ .ctx = &no_ctx, .vtable = &.{ .run = undefined } },
+        .providers = .{ .ctx = &no_ctx, .read = undefined },
+    }, &failure);
+    return .{ .label = k.key.label, .hex = std.fmt.bytesToHex(k.key.digest, .lower) };
+}
+
+/// The flags of a job of `target` with the key `hex`, then `more`.
+fn flags(a: std.mem.Allocator, target: []const u8, hex: []const u8, more: []const []const u8) ![]const []const u8 {
+    const base = [_][]const u8{ "job-build", "--tree", "repo", "--store", "store", "--target", target, "--platform", "//cfg:linux", "--principal", "ci", "--class", "trusted", "--key", hex };
+    return std.mem.concat(a, []const u8, &.{ &base, more });
+}
+
+const zeros = "0" ** 64;
+
+test "job-build: listed in the usage, and its own help" {
+    const h = try kit.Harness.create();
+    defer h.destroy();
+    const top = h.run(&.{"--help"});
+    try t.expect(kit.contains(top.out, "\n  job-build  build one target at a tree into a store, or find its result there"));
+    const help = h.run(&.{ "job-build", "--help" });
+    try t.expectEqual(@as(u8, 0), help.code);
+    try t.expectEqualStrings(job_build.usage_text ++ "\n", help.out);
+}
+
+test "job-build: builds a target of writes, then finds it, and says whether it is the trunk's" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    const built = h.run(try flags(h.a(), "//p:n", &k.hex, &.{}));
+    try t.expectEqualStrings("", built.err);
+    try t.expectEqual(@as(u8, 0), built.code);
+    try t.expect(std.mem.startsWith(u8, built.out, "built "));
+    try t.expect(std.mem.endsWith(u8, built.out, " shared written ran 0\n"));
+    const digest = built.out["built ".len..][0..64];
+
+    const hit = h.run(try flags(h.a(), "//p:n", &k.hex, &.{ "--trunk", digest }));
+    try t.expectEqual(@as(u8, 0), hit.code);
+    try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "hit {s} shared\ncutoff yes\n", .{digest}), hit.out);
+    const other = h.run(try flags(h.a(), "//p:n", &k.hex, &.{ "--trunk", zeros }));
+    try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "hit {s} shared\ncutoff no\n", .{digest}), other.out);
+}
+
+test "job-build: an untrusted job writes its principal's namespace, and says so" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    const r = h.run(&.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "alice", "--class", "untrusted", "--key", &k.hex, "--trunk", zeros });
+    try t.expectEqual(@as(u8, 0), r.code);
+    try t.expect(std.mem.endsWith(u8, r.out, " private/alice written ran 0\ncutoff no\n"));
+    try t.expect(h.has(try std.fmt.allocPrint(h.a(), "store/ns/private/alice/tr/{s}", .{&k.hex})));
+    try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&k.hex})));
+}
+
+test "job-build: each flag's refusal is a usage error" {
+    const h = try harness();
+    defer h.destroy();
+    const cases = [_]struct { argv: []const []const u8, says: []const u8 }{
+        .{ .argv = &.{ "job-build", "--tree" }, .says = "--tree needs a value" },
+        .{ .argv = &.{ "job-build", "--frob", "x" }, .says = "unknown argument --frob" },
+        .{ .argv = &.{ "job-build", "--tree", "a", "--tree", "b" }, .says = "--tree given twice" },
+        .{ .argv = &.{ "job-build", "--tree", "repo" }, .says = "--store is required" },
+        .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--dep", "nolabel" }), .says = "--dep nolabel: give LABEL=HEX" },
+        .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--dep", "x=12" }), .says = "--dep x=12: the key is not 64 hexadecimal digits" },
+        .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--trunk", "zz" }), .says = "--trunk zz: not 64 hexadecimal digits" },
+        .{ .argv = try flags(h.a(), "//p:n", "12", &.{}), .says = "--key 12: not 64 hexadecimal digits" },
+        .{ .argv = &.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "friend", "--key", zeros }, .says = "--class friend: trusted or untrusted" },
+        .{ .argv = &.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "Ci", "--class", "trusted", "--key", zeros }, .says = "--principal Ci: lowercase letters" },
+    };
+    for (cases) |c| {
+        const r = h.run(c.argv);
+        try t.expectEqual(@as(u8, 2), r.code);
+        try t.expect(std.mem.startsWith(u8, r.err, "buildrules: job-build: "));
+        if (!kit.contains(r.err, c.says)) {
+            std.debug.print("`{s}` does not say `{s}`\n", .{ r.err, c.says });
+            return error.TestExpectedEqual;
+        }
+        try t.expect(kit.contains(r.err, job_build.usage_text));
+    }
+}
+
+test "job-build: a key that is not the target's is a usage error, and nothing is stored" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    const r = h.run(try flags(h.a(), "//p:n", zeros, &.{}));
+    try t.expectEqual(@as(u8, 2), r.code);
+    try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "buildrules: job-build: {s}: its key at this tree is {s}, not the expected {s}\n", .{ k.label, &k.hex, zeros }), r.err);
+    try t.expect(!h.has("store/ns"));
+}
+
+test "job-build: a refused target, a dependency's providers, an action with no sandbox and a dynamic step not run are exit 1" {
+    const h = try harness();
+    defer h.destroy();
+    const missing = h.run(try flags(h.a(), "//p:nope", zeros, &.{}));
+    try t.expectEqual(@as(u8, 1), missing.code);
+    try t.expect(kit.contains(missing.err, "Unknown target `nope` from package `root//p`."));
+
+    const n = try keyOf(h, "//p:n");
+    try t.expectEqual(@as(u8, 0), h.run(try flags(h.a(), "//p:n", &n.hex, &.{})).code);
+    const dep = try std.fmt.allocPrint(h.a(), "{s}={s}", .{ n.label, &n.hex });
+    const use = h.run(try flags(h.a(), "//p:u", zeros, &.{ "--dep", dep }));
+    try t.expectEqual(@as(u8, 1), use.code);
+    try t.expect(kit.contains(use.err, try std.fmt.allocPrint(h.a(), ": the stored providers of its dependency `{s}` cannot be read back\n", .{n.label})));
+
+    const c = try keyOf(h, "//p:c");
+    const cc = h.run(try flags(h.a(), "//p:c", &c.hex, &.{}));
+    try t.expectEqual(@as(u8, 1), cc.code);
+    try t.expectEqualStrings("buildrules: job-build: action `cc` runs a process, and this command has no sandbox to run it in\n", cc.err);
+
+    const d = try keyOf(h, "//p:d");
+    const dyn = h.run(try flags(h.a(), "//p:d", &d.hex, &.{}));
+    try t.expectEqual(@as(u8, 1), dyn.code);
+    try t.expect(kit.contains(dyn.err, "buildrules: job-build: dynamic step 0 (root//p/defs.bzl f) has not run\n"));
+    try t.expect(kit.contains(dyn.err, "buildrules: job-build: action `copy` waits for a dynamic step\n"));
+    try t.expect(std.mem.endsWith(u8, dyn.err, "buildrules: job-build: the target's dynamic steps have not run: no result was stored\n"));
+}
+
+/// A sandbox whose command ends as `status` says, having written to stdout and stderr.
+const Ends = struct {
+    status: job.executor.Status,
+
+    fn sandbox(e: *Ends) job.executor.Sandbox {
+        return .{ .ctx = e, .vtable = &.{ .run = run } };
+    }
+
+    fn run(ctx: *anyopaque, a: std.mem.Allocator, req: job.executor.Request) anyerror!job.executor.Finished {
+        const e: *Ends = @ptrCast(@alignCast(ctx));
+        const outs = try a.alloc(job.executor.Produced, req.outputs.len);
+        @memset(outs, .missing);
+        return .{ .status = e.status, .stdout = "out\n", .stderr = "err\n", .outputs = outs };
+    }
+};
+
+test "job-build: a command that fails is exit 1, and its log's digests are printed" {
+    const h = try harness();
+    defer h.destroy();
+    const c = try keyOf(h, "//p:c");
+    const argv = (try flags(h.a(), "//p:c", &c.hex, &.{}))[1..];
+    const cases = [_]struct { status: job.executor.Status, says: []const u8 }{
+        .{ .status = .{ .exited = 3 }, .says = "action `cc` exited 3; its log: stdout " },
+        .{ .status = .{ .signaled = 9 }, .says = "action `cc` was killed by signal 9; its log: stdout " },
+        .{ .status = .timed_out, .says = "action `cc` ran out of time; its log: stdout " },
+    };
+    for (cases) |x| {
+        var ends: Ends = .{ .status = x.status };
+        h.out.clearRetainingCapacity();
+        h.err.clearRetainingCapacity();
+        const code = job_build.runWith(&h.ctx, argv, main.version, ends.sandbox());
+        try t.expectEqual(@as(u8, 1), code);
+        const err = h.err.written();
+        try t.expect(kit.contains(err, x.says));
+        try t.expect(kit.contains(err, try std.fmt.allocPrint(h.a(), "stdout {s} (4 bytes), stderr {s} (4 bytes)\n", .{ &sha("out\n"), &sha("err\n") })));
+    }
+    try t.expect(!h.has("store/ns/shared/tr"));
+}
+
+fn sha(bytes: []const u8) [64]u8 {
+    var d: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &d, .{});
+    return std.fmt.bytesToHex(d, .lower);
+}
+
+test "job-build: an error of the store is exit 3, so a caller retries it alone" {
+    const h = try harness();
+    defer h.destroy();
+    try h.put("file", "not a directory");
+    const k = try keyOf(h, "//p:n");
+    const argv = [_][]const u8{ "job-build", "--tree", "repo", "--store", "file", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "trusted", "--key", &k.hex };
+    const open = h.run(&argv);
+    try t.expectEqual(@as(u8, 3), open.code);
+    try t.expect(std.mem.startsWith(u8, open.err, "buildrules: job-build: cannot open the store file: "));
+
+    // A record under the key that is not one: the store's object is damaged.
+    try h.put(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&k.hex}), "garbage");
+    const damaged = h.run(try flags(h.a(), "//p:n", &k.hex, &.{}));
+    try t.expectEqual(@as(u8, 3), damaged.code);
+    try t.expectEqualStrings("buildrules: job-build: the store failed (BadMagic), at the step probe\n", damaged.err);
+
+    const no_tree = h.run(&.{ "job-build", "--tree", "none", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "trusted", "--key", &k.hex });
+    try t.expectEqual(@as(u8, 1), no_tree.code);
+    try t.expect(std.mem.startsWith(u8, no_tree.err, "buildrules: job-build: cannot open the tree none: "));
+}
