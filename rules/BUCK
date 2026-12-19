@@ -1,3 +1,10 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
+# Read by the tests of engine/anon that ask for the rules of rules/rust as anon targets (cargo_unit_test.zig): rules/rust/cargo_unit.bzl loads it.
+export_file(
+    name = "isa.bzl",
+    src = "isa.bzl",
+    visibility = ["//engine/anon:"],
+)
+
 scrub_files()

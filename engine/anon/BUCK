@@ -22,11 +22,22 @@ engine_module(
     test_srcs = [
         "anon_target_test.zig",
         "attr_test.zig",
+        "cargo_unit_test.zig",
         "kit_test.zig",
         "promise_test.zig",
         "registry_test.zig",
         "step_request_test.zig",
     ],
+    # rules/rust/cargo_unit.bzl and the files it loads, at their paths in a cell `buildrules` (cargo_unit_test.zig).
+    data = {
+        "buildrules/rules/graph/graph.bzl": "//rules/graph:graph.bzl",
+        "buildrules/rules/isa.bzl": "//rules:isa.bzl",
+        "buildrules/rules/rust/cargo_unit.bzl": "//rules/rust:cargo_unit.bzl",
+        "buildrules/rules/rust/pins.bzl": "//rules/rust:pins.bzl",
+        "buildrules/rules/rust/providers.bzl": "//rules/rust:providers.bzl",
+        "buildrules/rules/rust/select.bzl": "//rules/rust:select.bzl",
+        "buildrules/rules/rust/test_run.bzl": "//rules/rust:test_run.bzl",
+    },
     test_deps = [
         "//engine/config:config",
         "//engine/rules_toml:rules_toml",
