@@ -17,6 +17,7 @@ engine_module(
     test_srcs = [
         "executor_test.zig",
         "failures_test.zig",
+        "fetcher_test.zig",
         "graph_test.zig",
         "in_process_test.zig",
         "kit_test.zig",
