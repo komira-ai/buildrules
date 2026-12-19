@@ -1,0 +1,222 @@
+//! `buildrules job-build`: the target job (engine/job/target_job.zig) as a command. It builds one configured target at a tree into a
+//! store, or finds its result there, and says which on stdout; a caller (a runner here, or the farm's job service) runs one per target.
+//!
+//! The command runs the actions that run in-process (writes, copies, directories of links); it has no process sandbox yet, so a target
+//! with a `run` action to run (not found in the action cache) stops with exit 1, naming the action. It reads no dependency's providers
+//! back from their stored blob yet, so a target with a dependency is refused with exit 1, naming the dependency.
+
+const std = @import("std");
+const ctxm = @import("ctx.zig");
+const job = @import("job");
+const tree = @import("query").tree;
+const graph = @import("buck2_graph").graph;
+const target_job = job.target_job;
+const Ctx = ctxm.Ctx;
+
+/// The exit code of an error of the store: a caller retries the job on this code alone.
+pub const exit_store: u8 = 3;
+
+pub const usage_text =
+    \\usage: buildrules job-build --tree DIR --store DIR --target LABEL --platform LABEL
+    \\                            --principal NAME --class trusted|untrusted --key HEX
+    \\                            [--dep 'LABEL=HEX']... [--trunk HEX] [--engine VERSION]
+    \\
+    \\Builds the target LABEL, configured for the platform, at the tree DIR (RULES.toml at its root) into the store DIR,
+    \\or finds its result there: the result record under the key HEX, which the caller made for it. Prints one line:
+    \\  hit HEX NAMESPACE      the record was there: nothing was evaluated or run
+    \\  built HEX NAMESPACE written|existed ran N
+    \\                         the target was built; HEX is the digest of its record (existed: another job stored
+    \\                         the record first, and that one is the answer); N actions ran
+    \\and, with --trunk (the digest of the target's record at the trunk's base), `cutoff yes` or `cutoff no`: whether
+    \\the record is the same bytes, so the targets that depend on it keep their keys.
+    \\
+    \\  --tree DIR          the repository at the tree to build
+    \\  --store DIR         the store: a directory with the store's layout
+    \\  --target LABEL      the target to build, e.g. //pkg:name
+    \\  --platform LABEL    the platform it is configured for
+    \\  --principal NAME    who asked for the job (lowercase letters, digits, - _ .)
+    \\  --class CLASS       trusted: read and write the shared namespace; untrusted: write the principal's private
+    \\                      namespace and read it, then the shared one
+    \\  --key HEX           the target's key (64 hexadecimal digits); the job refuses another
+    \\  --dep 'LABEL=HEX'   the key of a dependency, by its configured label; one for each dependency
+    \\  --trunk HEX         the digest of the target's record at the trunk's base
+    \\  --engine VERSION    the engine's version in the key (default: this program's)
+    \\
+    \\Exit codes: 0 built or found, 1 the build failed (a failed action's log digests are printed) or was refused,
+    \\2 usage (a key that is not the target's too), 3 an error of the store (retry).
+;
+
+/// The flags, as given.
+const Flags = struct {
+    tree: ?[]const u8 = null,
+    store: ?[]const u8 = null,
+    target: ?[]const u8 = null,
+    platform: ?[]const u8 = null,
+    principal: ?[]const u8 = null,
+    class: ?[]const u8 = null,
+    key: ?[]const u8 = null,
+    trunk: ?[]const u8 = null,
+    engine: ?[]const u8 = null,
+    deps: std.ArrayList(target_job.DepKey) = .empty,
+};
+
+pub fn run(ctx: *Ctx, argv: []const []const u8, version: []const u8) u8 {
+    var no_ctx: u8 = 0;
+    return runWith(ctx, argv, version, .{ .ctx = &no_ctx, .vtable = &no_sandbox });
+}
+
+/// `run` with the sandbox `sandbox`, which the tests give.
+pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox: job.executor.Sandbox) u8 {
+    var ar = std.heap.ArenaAllocator.init(ctx.a);
+    defer ar.deinit();
+    const a = ar.allocator();
+    var f: Flags = .{};
+    const slots = [_]Slot{
+        .{ "--tree", &f.tree },         .{ "--store", &f.store },         .{ "--target", &f.target },
+        .{ "--platform", &f.platform }, .{ "--principal", &f.principal }, .{ "--class", &f.class },
+        .{ "--key", &f.key },           .{ "--trunk", &f.trunk },         .{ "--engine", &f.engine },
+    };
+    var i: usize = 0;
+    args: while (i < argv.len) : (i += 1) {
+        const arg = argv[i];
+        const is_dep = std.mem.eql(u8, arg, "--dep");
+        if (!is_dep and !known(&slots, arg)) return usage(ctx, "unknown argument {s}", .{arg});
+        if (i + 1 == argv.len) return usage(ctx, "{s} needs a value", .{arg});
+        i += 1;
+        if (is_dep) {
+            const value = argv[i];
+            const eq = std.mem.lastIndexOfScalar(u8, value, '=') orelse return usage(ctx, "--dep {s}: give LABEL=HEX", .{value});
+            const k = hexKey(value[eq + 1 ..]) orelse return usage(ctx, "--dep {s}: the key is not 64 hexadecimal digits", .{value});
+            f.deps.append(a, .{ .label = value[0..eq], .key = k }) catch return outOfMemory(ctx);
+            continue :args;
+        }
+        for (slots) |s| {
+            if (!std.mem.eql(u8, arg, s[0])) continue;
+            if (s[1].* != null) return usage(ctx, "{s} given twice", .{arg});
+            s[1].* = argv[i];
+        }
+    }
+    for (slots[0..7]) |s| if (s[1].* == null) return usage(ctx, "{s} is required", .{s[0]});
+    const class = std.meta.stringToEnum(target_job.Class, f.class.?) orelse return usage(ctx, "--class {s}: trusted or untrusted", .{f.class.?});
+    const principal = target_job.Principal.init(f.principal.?) catch return usage(ctx, "--principal {s}: lowercase letters, digits, -, _ and ., not first .", .{f.principal.?});
+    const expected = hexKey(f.key.?) orelse return usage(ctx, "--key {s}: not 64 hexadecimal digits", .{f.key.?});
+    const trunk: ?target_job.Digest = if (f.trunk) |x| hexKey(x) orelse return usage(ctx, "--trunk {s}: not 64 hexadecimal digits", .{x}) else null;
+
+    var tree_dir = ctx.dir.openDir(f.tree.?, .{}) catch |e| return ctx.fail("job-build: cannot open the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
+    defer tree_dir.close();
+    const root = tree_dir.realpathAlloc(a, ".") catch |e| return ctx.fail("job-build: cannot resolve the tree {s}: {s}", .{ f.tree.?, @errorName(e) });
+    var store_dir = ctx.dir.openDir(f.store.?, .{}) catch |e| {
+        ctx.err.print("buildrules: job-build: cannot open the store {s}: {s}\n", .{ f.store.?, @errorName(e) }) catch {};
+        return exit_store;
+    };
+    defer store_dir.close();
+    var files = tree.DirTree.init(tree_dir);
+    var ds = graph.DirStore.init(a, store_dir);
+    var no_ctx: u8 = 0;
+    const in: target_job.Inputs = .{
+        .tree = files.tree(),
+        .store = ds.store(),
+        .target = f.target.?,
+        .platform = f.platform.?,
+        .who = .{ .principal = principal, .class = class },
+        .expected = expected,
+        .deps = f.deps.items,
+        .trunk = trunk,
+        .engine = f.engine orelse version,
+        .project_root = root,
+        .sandbox = sandbox,
+        .providers = .{ .ctx = &no_ctx, .read = noProviders },
+    };
+    var failure: target_job.Failure = .{};
+    const outcome = target_job.run(a, in, &failure) catch |e| switch (e) {
+        error.OutOfMemory => return outOfMemory(ctx),
+        error.SandboxFailed => return ctx.fail("job-build: action `{s}` runs a process, and this command has no sandbox to run it in", .{failure.action}),
+        else => {
+            ctx.err.print("buildrules: job-build: the store failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
+            return exit_store;
+        },
+    };
+    switch (outcome) {
+        .hit => |h| {
+            ctx.say("hit {s} {s}", .{ &std.fmt.bytesToHex(h.digest, .lower), namespaceText(a, h.namespace) });
+            sayCutoff(ctx, h.cutoff);
+            return ctxm.exit_ok;
+        },
+        .built => |b| {
+            ctx.say("built {s} {s} {s} ran {d}", .{ &std.fmt.bytesToHex(b.digest, .lower), namespaceText(a, b.namespace), @tagName(b.put), b.ran });
+            sayCutoff(ctx, b.cutoff);
+            return ctxm.exit_ok;
+        },
+        .failed => |x| {
+            const status = switch (x.status) {
+                .exited => |c| std.fmt.allocPrint(a, "exited {d}", .{c}),
+                .signaled => |s| std.fmt.allocPrint(a, "was killed by signal {d}", .{s}),
+                .timed_out => std.fmt.allocPrint(a, "ran out of time", .{}),
+            } catch return outOfMemory(ctx);
+            return ctx.fail("job-build: action `{s}` {s}; its log: stdout {s} ({d} bytes), stderr {s} ({d} bytes)", .{
+                x.action,                                   status,        &std.fmt.bytesToHex(x.stdout.sha256, .lower), x.stdout.size,
+                &std.fmt.bytesToHex(x.stderr.sha256, .lower), x.stderr.size,
+            });
+        },
+        .pending => |p| {
+            for (p.steps) |s| ctx.err.print("buildrules: job-build: dynamic step {d} ({s} {s}) has not run\n", .{ s.index, s.module, s.function }) catch {};
+            for (p.deferred) |x| ctx.err.print("buildrules: job-build: action `{s}` waits for a dynamic step\n", .{x}) catch {};
+            return ctx.fail("job-build: the target's dynamic steps have not run: no result was stored", .{});
+        },
+        .refused => |r| {
+            if (r.kind == .key_mismatch) return ctx.usage("job-build: {s}", .{r.message});
+            return ctx.fail("job-build: {s}", .{r.message});
+        },
+    }
+}
+
+/// A flag that takes one value: its name, and where the value goes.
+const Slot = struct { []const u8, *?[]const u8 };
+
+fn known(slots: []const Slot, arg: []const u8) bool {
+    for (slots) |s| if (std.mem.eql(u8, arg, s[0])) return true;
+    return false;
+}
+
+fn usage(ctx: *Ctx, comptime fmt: []const u8, args: anytype) u8 {
+    ctx.err.print("buildrules: job-build: " ++ fmt ++ "\n{s}\n", args ++ .{usage_text}) catch {};
+    return ctxm.exit_usage;
+}
+
+fn outOfMemory(ctx: *Ctx) u8 {
+    return ctx.fail("job-build: out of memory", .{});
+}
+
+fn sayCutoff(ctx: *Ctx, cutoff: ?bool) void {
+    const c = cutoff orelse return;
+    ctx.say("cutoff {s}", .{if (c) "yes" else "no"});
+}
+
+/// `shared`, or `private/<principal>`.
+fn namespaceText(a: std.mem.Allocator, ns: target_job.Namespace) []const u8 {
+    return switch (ns) {
+        .shared => "shared",
+        .private => |p| std.fmt.allocPrint(a, "private/{s}", .{p.name}) catch "private",
+    };
+}
+
+/// The 32 bytes of 64 hexadecimal digits, or null.
+fn hexKey(text: []const u8) ?target_job.Digest {
+    var d: target_job.Digest = undefined;
+    if (text.len != 2 * d.len) return null;
+    _ = std.fmt.hexToBytes(&d, text) catch return null;
+    return d;
+}
+
+/// The sandbox this command has: none. A `run` action that must run fails with `error.NoSandbox`, which the job gives as
+/// `error.SandboxFailed`.
+const no_sandbox = job.executor.Sandbox.VTable{ .run = noRun };
+
+fn noRun(_: *anyopaque, _: std.mem.Allocator, _: job.executor.Request) anyerror!job.executor.Finished {
+    return error.NoSandbox;
+}
+
+/// This command reads no stored providers back yet: a dependency's are refused by name.
+fn noProviders(_: *anyopaque, _: std.mem.Allocator, _: target_job.ConfiguredLabel, _: []const u8) std.mem.Allocator.Error!?*const target_job.Collection {
+    return null;
+}
