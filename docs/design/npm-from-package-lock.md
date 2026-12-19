@@ -1,10 +1,12 @@
 # npm from package-lock.json
 
-Status: design, being built. Steps 1 to 3 and 5 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
+Status: design, being built. Steps 1 to 5 of section 10 are built: `engine/npm_lock` reads package-lock.json and refuses
 every shape of section 3, holds package.json to it (section 7, check 1), and chooses the entries of a target platform (section 4,
-Platforms); and `npm_lock(path)`, a native of the build file in `engine/rule` (`npm.zig`), reads a package's lockfile through its
-recorded tree at load time and gives its entries. Until step 4 gives the registry setting, an entry gives the path of its tarball
-below the registry (`tarball`), not a URL. The other steps are not code yet.
+Platforms); `engine/fetch` reads an SRI string into a pin (`sriPin`) and hashes a download with SHA-256 and the pin's kind in one
+pass (section 6); `engine/rules_toml` reads `[npm]` (section 1, The settings); and `npm_lock(path)`, a native of the build file in
+`engine/rule` (`npm.zig`), reads a package's lockfile through its recorded tree at load time and gives its entries. An entry gives the
+path of its tarball below the registry (`tarball`), not a URL: the URL is made from the `registry` setting where the download is
+declared (step 6). The other steps are not code yet.
 
 The build engine reads `package-lock.json` directly. Each package's pin is the lockfile's own `integrity`. No tool
 computes a SHA-256 ahead of time, and no pin list is generated or checked in. The rules on this page are the
@@ -369,8 +371,8 @@ cap is about seven times that. The cap is there to stop a server that never stop
 object store takes an object's bytes whole, so the `fetch` module holds a download in memory until it is stored: the
 cap bounds the bytes fetched, stored and held. A repository that needs a larger package raises it.
 
-The download action, its record and the `fetch` module are built separately (section 10, step 0). Step 4 adds the
-pin kinds and the pin with no size to them, and the cap.
+The download action, its record and the `fetch` module are built separately (section 10, step 0). Step 4 added the
+SHA-384 pin kind, the SRI string read into a pin (`sriPin`), the one-pass hash and the `max_download_bytes` setting to them.
 
 ## 7. The checks the engine makes
 

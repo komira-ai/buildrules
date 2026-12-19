@@ -23,6 +23,7 @@ const ExternalCell = rt.ExternalCell;
 const Named = rt.Named;
 const ConfigKey = rt.ConfigKey;
 const PlatformDetector = rt.PlatformDetector;
+const Npm = rt.Npm;
 
 /// Parses `src`, the text of the file `file`, and reads it into `Rules`, all allocated from `arena`. A fault fails with
 /// `error.InvalidRules` and fills `refusal`.
@@ -63,6 +64,7 @@ const Section = enum {
     platforms,
     toolchains,
     config,
+    npm,
     platform_detectors,
 };
 
@@ -92,6 +94,7 @@ const moved = [_]struct { []const u8, []const u8 }{
 const external_fields = [_][]const u8{ "git", "commit", "sha256", "subdir" };
 const config_fields = [_][]const u8{ "type", "default", "doc" };
 const detector_fields = [_][]const u8{ "path", "platform" };
+const npm_fields = [_][]const u8{ "registry", "max_download_bytes" };
 
 /// A value of a table and the line of its key.
 const Found = struct { v: toml.Value, line: u32 };
@@ -118,6 +121,16 @@ fn isPath(s: []const u8) bool {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
     return true;
+}
+
+/// Whether `s` is an https URL: `https://`, a host, an optional port, and an optional path, with no user, query or fragment, and no byte
+/// that is a space, a control or not ASCII. (A password comes only after a user, and a host the parser gives is never empty.)
+fn isRegistry(s: []const u8) bool {
+    if (!std.mem.startsWith(u8, s, "https://")) return false;
+    for (s) |c| if (c <= ' ' or c >= 0x7f) return false;
+    const uri = std.Uri.parse(s) catch return false;
+    if (uri.host == null) return false;
+    return uri.user == null and uri.query == null and uri.fragment == null;
 }
 
 fn isHex(s: []const u8, len: usize) bool {
@@ -268,6 +281,7 @@ const Loader = struct {
         if (found.get(.execution_platforms)) |f| r.execution_platforms = try l.executionPlatforms(f.v, f.line, r.platforms);
         if (found.get(.toolchains)) |f| r.toolchains = try l.namedTargets(f.v, f.line, "toolchains");
         if (found.get(.config)) |f| r.config = try l.config(f.v, f.line);
+        if (found.get(.npm)) |f| r.npm = try l.npm(f.v, f.line);
         if (found.get(.platform_detectors)) |f| r.platform_detectors = try l.detectors(f.v, f.line, r.platforms);
         return r;
     }
@@ -455,6 +469,28 @@ const Loader = struct {
             },
         }
         return l.mismatch(declared, v, def.line, def.key);
+    }
+
+    /// `[npm]`: `registry`, an https URL (`isRegistry`), and `max_download_bytes`, at least 1; each absent key keeps its default.
+    fn npm(l: *Loader, v: toml.Value, line: u32) Error!Npm {
+        const t = try l.table(v, line, "npm");
+        try l.onlyFields(t, "npm", &npm_fields, comptime listOf(npm_fields));
+        var out: Npm = .{};
+        if (find(t, "registry")) |f| {
+            const s = try l.string(f.v, f.line, "npm.registry");
+            if (!isRegistry(s)) return l.fail(.bad_value, f.line, &.{"npm.registry"}, &.{ "`", s, "` is not an https URL: one is `https://`, a host and its port if any, and a path if any, with no user, query or fragment, in visible ASCII" });
+            if (std.mem.endsWith(u8, s, "/")) return l.fail(.bad_value, f.line, &.{"npm.registry"}, &.{ "`", s, "` ends with `/`: write it without, as each package's path is joined to it with a `/`" });
+            out.registry = s;
+        }
+        if (find(t, "max_download_bytes")) |f| {
+            const n = switch (f.v) {
+                .integer => |i| i,
+                else => return l.wrongType(f.v, f.line, "npm.max_download_bytes", "an integer"),
+            };
+            if (n < 1) return l.fail(.bad_value, f.line, &.{"npm.max_download_bytes"}, &.{ "`", try std.fmt.allocPrint(l.a, "{d}", .{n}), "` is not a number of bytes a download may have: it is 1 or more" });
+            out.max_download_bytes = @intCast(n);
+        }
+        return out;
     }
 
     fn detectors(l: *Loader, v: toml.Value, line: u32, platforms: []const Named) Error![]const PlatformDetector {
