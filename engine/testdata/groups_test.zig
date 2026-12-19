@@ -67,27 +67,38 @@ fn runGroup(a: Allocator, group: []const u8, s: Staged, eng: runner.engine.Engin
     return .{ .summary = summary, .report = report.written(), .refusal = "" };
 }
 
+/// Expects every case of `group` to pass on the engine, every exclusion to be reported, and each reason and the totals counted.
+fn expectGroupPasses(group: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s = try staged(a, group);
+    const r = try runGroup(a, group, s, runner.engine.real());
+    if (r.summary.?.passed != r.summary.?.cases) std.debug.print("{s}:\n{s}", .{ group, r.report });
+    try t.expectEqual(runner.Summary{ .passed = s.cases.len, .cases = s.cases.len, .excluded = s.exclusions.len }, r.summary.?);
+    var counts: [runner.tables.Reason.all.len]usize = @splat(0);
+    for (s.exclusions) |x| counts[x.reason.index()] += 1;
+    var tail: std.ArrayList(u8) = .empty;
+    for (runner.tables.Reason.all, counts) |reason, k| {
+        if (k > 0) try tail.print(a, "excluded as {s}: {d}\n", .{ reason.text(), k });
+    }
+    try tail.print(a, "cases {d}/{d} excluded {d}\n", .{ s.cases.len, s.cases.len, s.exclusions.len });
+    try t.expect(std.mem.endsWith(u8, r.report, tail.items));
+    for (s.cases) |c| try t.expect(std.mem.indexOf(u8, r.report, try std.fmt.allocPrint(a, "pass {s} ({s})\n", .{ c.id, c.source })) != null);
+}
+
 test "every case of each group passes on the engine, every exclusion is reported, and each reason and the totals are counted" {
     var list_arena = std.heap.ArenaAllocator.init(t.allocator);
     defer list_arena.deinit();
+    // Every group is run, and each that fails prints its report, before the test fails.
+    var failed: usize = 0;
     for (try groupsOf(list_arena.allocator())) |group| {
-        var arena = std.heap.ArenaAllocator.init(t.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const s = try staged(a, group);
-        const r = try runGroup(a, group, s, runner.engine.real());
-        if (r.summary.?.passed != r.summary.?.cases) std.debug.print("{s}:\n{s}", .{ group, r.report });
-        try t.expectEqual(runner.Summary{ .passed = s.cases.len, .cases = s.cases.len, .excluded = s.exclusions.len }, r.summary.?);
-        var counts: [runner.tables.Reason.all.len]usize = @splat(0);
-        for (s.exclusions) |x| counts[x.reason.index()] += 1;
-        var tail: std.ArrayList(u8) = .empty;
-        for (runner.tables.Reason.all, counts) |reason, k| {
-            if (k > 0) try tail.print(a, "excluded as {s}: {d}\n", .{ reason.text(), k });
-        }
-        try tail.print(a, "cases {d}/{d} excluded {d}\n", .{ s.cases.len, s.cases.len, s.exclusions.len });
-        try t.expect(std.mem.endsWith(u8, r.report, tail.items));
-        for (s.cases) |c| try t.expect(std.mem.indexOf(u8, r.report, try std.fmt.allocPrint(a, "pass {s} ({s})\n", .{ c.id, c.source })) != null);
+        expectGroupPasses(group) catch |e| {
+            std.debug.print("the group {s} failed: {s}\n", .{ group, @errorName(e) });
+            failed += 1;
+        };
     }
+    try t.expectEqual(@as(usize, 0), failed);
 }
 
 test "a stub engine that exits 1 passes no case of any group that wants exit 0" {
@@ -115,7 +126,12 @@ test "a stub engine that exits 1 passes no case of any group that wants exit 0" 
             }
         }
         try t.expect(r.summary.?.passed <= want_failure);
-        try t.expectEqual(s.cases.len, stub.runs);
+        // Each case runs once, and a uquery case a second time, over the stored graph, when its first run is what it expects.
+        var uqueries: usize = 0;
+        for (s.cases) |c| {
+            if (std.mem.eql(u8, c.argv[0], "uquery") or std.mem.eql(u8, c.argv[0], "query")) uqueries += 1;
+        }
+        try t.expect(stub.runs >= s.cases.len and stub.runs <= s.cases.len + uqueries);
     }
 }
 

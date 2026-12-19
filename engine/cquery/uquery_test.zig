@@ -6,6 +6,8 @@ const Allocator = std.mem.Allocator;
 const kit = @import("kit_test.zig");
 const cquery = @import("cquery.zig");
 const uquery = cquery.uquery;
+const config = @import("config");
+const query = @import("query");
 const t = std.testing;
 
 /// `t` depends on `b` (and on `a` by a select), on the execution dependency `e` and the toolchain `tc`, is tested by `b` and is
@@ -340,7 +342,7 @@ test "uquery: a package's modifiers are buck.tree_modifiers, a string as itself 
         .{ "bare/RULES.defaults", "set_modifiers(\"root//cfg:macos_os\")\n" },
         .{ "none/RULES", "node(name = \"n\")\n" },
     };
-    try expectBoth(&mods, &.{ "//bare:b + //listed:l + //none:n", "-a", "buck.tree_modifiers" },
+    try expectSwept(&mods, &.{ "//bare:b + //listed:l + //none:n", "-a", "buck.tree_modifiers" },
         \\exit 0
         \\out:
         \\{
@@ -360,4 +362,107 @@ test "uquery: a package's modifiers are buck.tree_modifiers, a string as itself 
         \\err:
         \\
     );
+}
+
+/// `expectSwept` with what the run over the graph in memory gives as `want`.
+fn expectSweptSame(fs: []const [2][]const u8, argv: []const []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try expectSwept(fs, argv, try run(arena.allocator(), fs, argv, .memory));
+}
+
+/// Two targets of the package `two` with a source in common, and a target of `sel` whose select has a default.
+const more_files = files ++ [_][2][]const u8{
+    .{ "two/RULES", "node(name = \"f\", srcs = [\"x.txt\", \"y.txt\"])\nnode(name = \"g\", srcs = [\"y.txt\", \"z.txt\"])\n" },
+    .{ "two/x.txt", "x" },
+    .{ "two/y.txt", "y" },
+    .{ "two/z.txt", "z" },
+    .{ "sel/RULES", "node(name = \"e\")\nnode(name = \"d\", deps = select({\"//cfg:is_linux\": [\":e\"], \"DEFAULT\": [\":e\"]}))\n" },
+};
+
+test "uquery: the files of a multi-query merged, each once in the order met; a select's default is read for its condition" {
+    try expectSwept(&more_files, &.{ "inputs(%s)", "//two:f", "//two:g" }, "exit 0\nout:\ntwo/x.txt\ntwo/y.txt\ntwo/z.txt\nerr:\n");
+    try expectSwept(&more_files, &.{ "//sel:d", "-a", "buck.configuration_deps" }, "exit 0\nout:\n{\n  \"root//sel:d\": {\n    \"buck.configuration_deps\": [\n      \"root//cfg:is_linux\"\n    ]\n  }\n}\nerr:\n");
+}
+
+test "uquery: each allocation of each flag, refusal, multi-query and read of the tree can be refused, and the run is OutOfMemory or what it answers" {
+    const argvs = [_][]const []const u8{
+        &.{ "//pkg:e", "-A" },
+        &.{ "//pkg:e", "-B" },
+        &.{ "//pkg:a", "-a" },
+        &.{ "//pkg:a", "--output-format=starlark" },
+        &.{ "//pkg:a", "-x" },
+        &.{ "deps(%Ss, 0)", "//pkg:e", "//pkg:a" },
+        &.{ "%s", "//pkg:a", "//pkg:e", "//pkg:a" },
+        &.{ "%s", "--json", "//pkg:nope", "//pkg:a" },
+        &.{"//pkg:nope"},
+        &.{"owner(pkg/a.txt)"},
+        &.{"//pkg/sub:"},
+        &.{"//nowhere/..."},
+        &.{"//pkg/... + owner(pkg/a.txt)"},
+    };
+    for (argvs) |argv| try expectSweptSame(&files, argv);
+}
+
+test "uquery: each byte of the output can be the one the writer refuses, and the run ends with the reason, exit 1" {
+    const argvs = [_][]const []const u8{
+        &.{"deps(//pkg:b)"},
+        &.{ "%s", "--json", "//pkg:nope", "//pkg:a" },
+        &.{ "%s", "--json", "//pkg:a", "//pkg:b" },
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    var buffer: [512]u8 = undefined;
+    for (argvs) |argv| {
+        const whole = try run(a, &files, argv, .memory);
+        const out_len = std.mem.indexOf(u8, whole, "err:\n").? - "exit 0\nout:\n".len;
+        for (0..out_len + 1) |n| {
+            var refusing = kit.failingWriter(buffer[0..n]);
+            var err: std.Io.Writer.Allocating = .init(a);
+            try t.expectEqual(@as(u8, 1), uquery.run(.{ .gpa = t.allocator, .out = &refusing, .err = &err.writer, .tree = repo.mem.tree() }, argv, .memory));
+            try t.expectEqualStrings("cannot evaluate the query: WriteFailed\n", err.written());
+        }
+    }
+}
+
+test "uquery: an error stream that refuses at any byte changes nothing of a usage error's exit code" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    var out: std.Io.Writer.Allocating = .init(a);
+    var buffer: [256]u8 = undefined;
+    for (0..("give a query\n" ++ uquery.usage_text).len + 1) |n| {
+        var refusing = kit.failingWriter(buffer[0..n]);
+        try t.expectEqual(@as(u8, 2), uquery.run(.{ .gpa = t.allocator, .out = &out.writer, .err = &refusing, .tree = repo.mem.tree() }, &.{}, .memory));
+    }
+}
+
+test "tree_graph: the view answers a target's node and dependencies, refuses a name its package lacks, and evaluates a package once; each allocation can be refused" {
+    const Run = struct {
+        fn run(_: @This(), a: Allocator, refused: bool) !void {
+            var repo = kit.Repo.init(a, &files, kit.rules_src) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+            var g = config.Graph.init(a, .{ .gpa = a, .rules = repo.rules, .resolver = repo.resolver, .repository = repo.mem.tree(), .natives = try cquery.command.buildFileNatives(a) });
+            defer g.deinit();
+            var tg = cquery.tree_graph.TreeGraph.init(a, &g, repo.mem.tree());
+            const v = tg.view();
+            var failure: query.graph.Failure = .{};
+            const b: query.graph.Id = .{ .label = .{ .cell = "root", .package = "pkg", .name = "b" } };
+            const deps = v.deps(a, b, &failure) catch |e| return if (e == error.QueryFailed) error.OutOfMemory else e;
+            const n = v.node(a, b, &failure) catch |e| return if (e == error.QueryFailed) error.OutOfMemory else e;
+            const nope: query.graph.Id = .{ .label = .{ .cell = "root", .package = "pkg", .name = "nope" } };
+            if (v.node(a, nope, &failure)) |_| return error.TestExpectedRefusal else |e| if (e == error.OutOfMemory) return e;
+            if (refused) return;
+            try t.expectEqual(@as(usize, 1), deps.len);
+            try t.expectEqualStrings("a", deps[0].label.name);
+            try t.expectEqualStrings("node", n.rule_type);
+            try t.expectEqualStrings("Unknown target `nope` from package `root//pkg`.", failure.chain[failure.chain.len - 1]);
+            // The package was evaluated once, for all three reads.
+            try t.expectEqual(@as(usize, 1), tg.packages.items.len);
+            try t.expect(!tg.failed);
+        }
+    };
+    try kit.sweepRuns(Run{}, Run.run);
 }

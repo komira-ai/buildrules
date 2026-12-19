@@ -2,4 +2,3 @@
 # by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those of
 # ../interpreter/cases.tsv; the data directories are under ../buck2/cells/.
 # id	dir	argv	setup	exit	stream	match	text	source
-test_empty_buckconfig::test_empty_buckconfig	test_empty_buckconfig_data	uquery //...	-	nonzero	stderr	contains	No cell name for the root path	test_empty_buckconfig.rs:14
