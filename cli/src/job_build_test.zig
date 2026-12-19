@@ -1,7 +1,8 @@
 //! job-build: `buildrules job-build` runs the target job (engine/job/target_job.zig, whose own tests hold what the job does) over a tree
 //! and a store directory: the usage lists it; a target of writes is built (exit 0, `built`), then found (`hit`), with the cutoff against a
 //! trunk's digest; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, a dynamic step not run, a
-//! failed command (its log's digests printed) and an action with no sandbox are exit 1; an error of the store is exit 3.
+//! failed command (its log's digests printed) and an action with no sandbox are exit 1; a call of the store that failed is exit 3, and an
+//! object the store gave that is not one is exit 4.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
@@ -280,6 +281,17 @@ fn sha(bytes: []const u8) [64]u8 {
     return std.fmt.bytesToHex(d, .lower);
 }
 
+test "job-build: an object the store gave that is not one is exit 4, not the store's exit 3, as a retry does not mend it" {
+    const h = try harness();
+    defer h.destroy();
+    const k = try keyOf(h, "//p:n");
+    // A record under the key that is not one: the store answered, with bytes the job cannot read.
+    try h.put(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&k.hex}), "garbage");
+    const damaged = h.run(try flags(h.a(), "//p:n", &k.hex, &.{}));
+    try t.expectEqual(@as(u8, 4), damaged.code);
+    try t.expectEqualStrings("buildrules: job-build: the job failed (BadMagic), at the step probe\n", damaged.err);
+}
+
 test "job-build: an error of the store is exit 3, so a caller retries it alone" {
     const h = try harness();
     defer h.destroy();
@@ -290,11 +302,12 @@ test "job-build: an error of the store is exit 3, so a caller retries it alone" 
     try t.expectEqual(@as(u8, 3), open.code);
     try t.expect(std.mem.startsWith(u8, open.err, "buildrules: job-build: cannot open the store file: "));
 
-    // A record under the key that is not one: the store's object is damaged.
-    try h.put(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&k.hex}), "garbage");
-    const damaged = h.run(try flags(h.a(), "//p:n", &k.hex, &.{}));
-    try t.expectEqual(@as(u8, 3), damaged.code);
-    try t.expectEqualStrings("buildrules: job-build: the store failed (BadMagic), at the step probe\n", damaged.err);
+    // A directory where the record's object would be: the store's read of it fails.
+    try h.put(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}/x", .{&k.hex}), "");
+    const failed = h.run(try flags(h.a(), "//p:n", &k.hex, &.{}));
+    try t.expectEqual(@as(u8, 3), failed.code);
+    try t.expect(std.mem.startsWith(u8, failed.err, "buildrules: job-build: the store failed ("));
+    try t.expect(std.mem.endsWith(u8, failed.err, "), at the step probe\n"));
 
     const no_tree = h.run(&.{ "job-build", "--tree", "none", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "trusted", "--key", &k.hex });
     try t.expectEqual(@as(u8, 1), no_tree.code);

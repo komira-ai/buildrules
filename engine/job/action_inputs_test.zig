@@ -520,8 +520,8 @@ test "action inputs: a source that is a link, in the tree or in a directory, or 
     try fx.refused(srcIn("root", "l"), "`l` is a symlink" ++ tail);
     try fx.refused(srcIn("root", "d"), "`d/l` is a symlink" ++ tail);
     fx.w.odd.device = "e/dev";
-    try fx.refused(srcIn("root", "e"), "`e/dev` is a other" ++ tail);
-    try fx.refused(srcIn("root", "e/dev"), "`e/dev` is a other" ++ tail);
+    try fx.refused(srcIn("root", "e"), "`e/dev` is a special file" ++ tail);
+    try fx.refused(srcIn("root", "e/dev"), "`e/dev` is a special file" ++ tail);
 }
 
 test "action inputs: a source in a cell RULES.toml does not declare is refused naming the cells there are (defect: the unknown cell read as the root cell)" {
@@ -745,7 +745,7 @@ const scenarios = [_]Scenario{
         .nodes = &.{ .{ .path = "d/f", .bytes = "f" }, .{ .path = "d/dev", .bytes = "" } },
         .device = "d/dev",
         .inputs = &.{srcIn("root", "d")},
-        .want = "`d/dev` is a other" ++ tail,
+        .want = "`d/dev` is a special file" ++ tail,
     },
     .{
         .nodes = &.{ .{ .path = "d/a", .bytes = "1" }, .{ .path = "d/\xff", .bytes = "2" } },

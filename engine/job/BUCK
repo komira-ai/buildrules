@@ -43,6 +43,7 @@ engine_module(
         "repo_kit_test.zig",
         "store_watch_test.zig",
         "target_job_failures_test.zig",
+        "target_job_sweep_test.zig",
         "target_job_test.zig",
     ],
     # What the tests of anon_results.zig evaluate, configure and analyse their targets with (anon_kit_test.zig), besides the modules above.

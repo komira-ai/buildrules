@@ -18,6 +18,7 @@ pub const action_inputs = @import("action_inputs.zig");
 pub const anon_results = @import("anon_results.zig");
 pub const executor = @import("executor.zig");
 pub const input_paths = @import("input_paths.zig");
+pub const store_watch = @import("store_watch.zig");
 pub const target_job = @import("target_job.zig");
 
 pub const execute = executor.execute;

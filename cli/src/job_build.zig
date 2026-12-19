@@ -15,6 +15,8 @@ const Ctx = ctxm.Ctx;
 
 /// The exit code of an error of the store: a caller retries the job on this code alone.
 pub const exit_store: u8 = 3;
+/// The exit code of an error that is neither the build's nor the store's: an object the store gave that is not one, or a defect.
+pub const exit_job: u8 = 4;
 
 pub const usage_text =
     \\usage: buildrules job-build --tree DIR --store DIR --target LABEL --platform LABEL
@@ -43,7 +45,8 @@ pub const usage_text =
     \\  --engine VERSION    the engine's version in the key (default: this program's)
     \\
     \\Exit codes: 0 built or found, 1 the build failed (a failed action's log digests are printed) or was refused,
-    \\2 usage (a key that is not the target's too), 3 an error of the store (retry).
+    \\2 usage (a key that is not the target's too), 3 a call of the store failed (retry), 4 any other error, such as an
+    \\object the store gave that is not one (not a retry).
 ;
 
 /// The flags, as given.
@@ -112,10 +115,12 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
     defer store_dir.close();
     var files = tree.DirTree.init(tree_dir);
     var ds = graph.DirStore.init(a, store_dir);
+    // The job's store errors are told apart from its other errors by whether a call of the store failed.
+    var watch: job.store_watch.StoreWatch = .{ .inner = ds.store() };
     var no_ctx: u8 = 0;
     const in: target_job.Inputs = .{
         .tree = files.tree(),
-        .store = ds.store(),
+        .store = watch.store(),
         .target = f.target.?,
         .platform = f.platform.?,
         .who = .{ .principal = principal, .class = class },
@@ -132,8 +137,12 @@ pub fn runWith(ctx: *Ctx, argv: []const []const u8, version: []const u8, sandbox
         error.OutOfMemory => return outOfMemory(ctx),
         error.SandboxFailed => return ctx.fail("job-build: action `{s}` runs a process, and this command has no sandbox to run it in", .{failure.action}),
         else => {
-            ctx.err.print("buildrules: job-build: the store failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
-            return exit_store;
+            if (watch.err != null) {
+                ctx.err.print("buildrules: job-build: the store failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
+                return exit_store;
+            }
+            ctx.err.print("buildrules: job-build: the job failed ({s}), at the step {s}\n", .{ @errorName(e), failure.step }) catch {};
+            return exit_job;
         },
     };
     switch (outcome) {

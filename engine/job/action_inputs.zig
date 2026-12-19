@@ -124,6 +124,11 @@ pub fn resolve(a: Allocator, src: Sources, r: record.Record, refusal: *Refusal) 
     return out;
 }
 
+/// The kind of an entry the job does not read, as its refusal names it: a link, or a FIFO, a socket or a device.
+fn kindName(k: tree.Kind) []const u8 {
+    return if (k == .symlink) "symlink" else "special file";
+}
+
 fn refuse(a: Allocator, refusal: *Refusal, comptime fmt: []const u8, args: anytype) (Allocator.Error || Error) {
     refusal.message = try std.fmt.allocPrint(a, fmt, args);
     return error.InputRefused;
@@ -206,7 +211,7 @@ fn source(a: Allocator, src: Sources, cp: labels.CellPath, refusal: *Refusal) an
     return switch (st.kind) {
         .file => .{ .path = path, .mode = 0o644, .what = .{ .file = try storeFile(a, src, path, refusal) } },
         .directory => .{ .path = path, .mode = tstr.dir_mode, .what = .{ .directory = try storeDir(a, src, path, refusal) } },
-        .symlink, .other => refuse(a, refusal, "`{s}` is a {s}, which the job does not read through its tree", .{ path, @tagName(st.kind) }),
+        .symlink, .other => refuse(a, refusal, "`{s}` is a {s}, which the job does not read through its tree", .{ path, kindName(st.kind) }),
     };
 }
 
@@ -241,7 +246,7 @@ fn storeDir(a: Allocator, src: Sources, path: []const u8, refusal: *Refusal) any
                 break :blk .{ .file = .{ .name = e.name, .mode = 0o644, .size = b.size, .sha256 = b.sha256 } };
             },
             .directory => .{ .dir = .{ .name = e.name, .digest = try storeDir(a, src, at, refusal) } },
-            .symlink, .other => return refuse(a, refusal, "`{s}` is a {s}, which the job does not read through its tree", .{ at, @tagName(e.kind) }),
+            .symlink, .other => return refuse(a, refusal, "`{s}` is a {s}, which the job does not read through its tree", .{ at, kindName(e.kind) }),
         };
     }
     var fault: tstr.Fault = .{};
