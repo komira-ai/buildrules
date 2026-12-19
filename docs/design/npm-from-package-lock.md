@@ -365,9 +365,9 @@ So:
 - a change of `registry` (a mirror) does not fetch again what the store holds.
 
 The default cap is 256 MiB. The largest tarball in the repository's lockfiles is about 36 MiB (`infra/site`), so the
-cap is about seven times that. The cap is there to stop a server that never stops sending, not to judge packages: a
-download streams to disk, so the cap bounds the bytes fetched and stored, not memory. A repository that needs a
-larger package raises it.
+cap is about seven times that. The cap is there to stop a server that never stops sending, not to judge packages. The
+object store takes an object's bytes whole, so the `fetch` module holds a download in memory until it is stored: the
+cap bounds the bytes fetched, stored and held. A repository that needs a larger package raises it.
 
 The download action, its record and the `fetch` module are built separately (section 10, step 0). Step 4 adds the
 pin kinds and the pin with no size to them, and the cap.
