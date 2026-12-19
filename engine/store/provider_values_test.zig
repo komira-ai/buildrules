@@ -1,11 +1,13 @@
 //! What analyses give in the provider format (provider_values.zig), each analysed by the kit's fixture (provider_kit_test.zig) and
 //! written: every builtin provider read back with each of its fields; Buck2's values of data, transitive sets, projections, dynamic
 //! values and definitions as the reader reads them; a diamond's shared node written once; two writes of one analysis equal; a dict's
-//! order kept; a chain of ten thousand sets on a small stack; each value a store cannot keep refused with its path and the rule to
-//! change, exactly when the analysis marked the providers not storable; and every allocation refused in turn.
+//! order kept; a chain of ten thousand sets on a small stack; a promise artifact kept as the artifact it resolved to; each value a
+//! store cannot keep refused with its path and the rule to change, exactly when the analysis marked the providers not storable; and
+//! every allocation refused in turn.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const Value = eval.value.Value;
 const analysis = @import("analysis");
 const eval = @import("starlark_eval");
 const format = @import("provider_format.zig");
@@ -625,4 +627,77 @@ test "provider values: every allocation of a write refused in turn gives out of 
         }
     };
     try kit.everyAllocationFails(Run{ .in = (try f.analyse("//pkg:t")).in() });
+}
+
+/// What `//pkg:t` of `kit.one("", "    out = test_artifact(\"x\")")` writes with `out` holding what `make` gives for its artifact, or the
+/// refusal, and whether the analysis marked it storable.
+fn writtenHolding(a: Allocator, make: *const fn (Allocator, *const analysis.Artifact) anyerror!Value) !struct { bytes: ?[]const u8, refusal: []const u8, storable: bool } {
+    var f: kit.Fixture = undefined;
+    const files = kit.one("", "    out = test_artifact(\"x\")");
+    try f.init(a, &files);
+    defer f.deinit();
+    const d = try f.analyse("//pkg:t");
+    const out = d.collection.providers[1];
+    var held = out.*;
+    held.values = try a.dupe(Value, &.{try make(a, analysis.Artifact.fromValue(out.values[0]).?)});
+    var c = d.collection.*;
+    c.providers = try a.dupe(*analysis.Instance, &.{ d.collection.providers[0], &held });
+    analysis.storable.mark(&c, &.{});
+    var in = d.in();
+    in.providers = &c;
+    var refusal: values.Refusal = .{};
+    const bytes = values.write(a, in, &refusal) catch |e| switch (e) {
+        error.Unstorable => null,
+        else => return e,
+    };
+    return .{ .bytes = bytes, .refusal = refusal.message, .storable = c.storable };
+}
+
+fn promised(a: Allocator, to: ?*const analysis.Artifact) !Value {
+    const p = try a.create(analysis.artifact.Promise);
+    p.* = .{ .id = "anon//:a (anon: 0123456789abcdef) (<unspecified>)#0", .resolved = to };
+    return analysis.artifact.promiseValue(a, .{ .promise = p, .declared_at = null });
+}
+
+test "provider values: a resolved promise artifact is written as the artifact it resolved to, held or associated (defect: refused)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Make = struct {
+        fn itself(_: Allocator, x: *const analysis.Artifact) anyerror!Value {
+            return x.toValue();
+        }
+        fn promise(b: Allocator, x: *const analysis.Artifact) anyerror!Value {
+            return promised(b, x);
+        }
+        fn carrying(b: Allocator, x: *const analysis.Artifact) anyerror!Value {
+            return (try analysis.artifact.withAssociated(b, x, try b.dupe(*const analysis.Artifact, &.{x}))).toValue();
+        }
+        fn carryingPromise(b: Allocator, x: *const analysis.Artifact) anyerror!Value {
+            return (try analysis.artifact.withAssociated(b, x, try b.dupe(*const analysis.Artifact, &.{analysis.Artifact.fromValue(try promised(b, x)).?}))).toValue();
+        }
+    };
+    const plain = try writtenHolding(a, Make.itself);
+    const via = try writtenHolding(a, Make.promise);
+    try t.expect(via.storable);
+    try t.expectEqualSlices(u8, plain.bytes.?, via.bytes.?);
+    const carrying = try writtenHolding(a, Make.carrying);
+    const carrying_promise = try writtenHolding(a, Make.carryingPromise);
+    try t.expect(carrying_promise.storable);
+    try t.expectEqualSlices(u8, carrying.bytes.?, carrying_promise.bytes.?);
+}
+
+test "provider values: a promise artifact no anon target resolved is refused by its id, as the analysis marks it (defect: written)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Make = struct {
+        fn unresolved(b: Allocator, _: *const analysis.Artifact) anyerror!Value {
+            return promised(b, null);
+        }
+    };
+    const r = try writtenHolding(a, Make.unresolved);
+    try t.expect(!r.storable);
+    try t.expect(r.bytes == null);
+    try t.expectEqualStrings(message("providers[OutInfo].out", "the promise artifact `anon//:a (anon: 0123456789abcdef) (<unspecified>)#0`, which no anon target resolved"), r.refusal);
 }

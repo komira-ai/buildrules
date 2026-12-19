@@ -284,7 +284,7 @@ const types_samples = [_]struct { ty: AttrType, default: ?NodeValue, text: []con
     .{ .ty = .{ .transition_dep = .{ .cfg = lv_b.label } }, .default = .{ .transition_dep = &transition_a }, .text = "attrs.transition_dep(default=root//foo:a)" },
     .{ .ty = .{ .source = .{ .allow_directory = true } }, .default = null, .text = "attrs.source()" },
     .{ .ty = .label, .default = .{ .label = &lv_a }, .text = "attrs.label(default=\"root//foo:a\")" },
-    .{ .ty = .arg, .default = .{ .arg = &arg_x }, .text = "attrs.arg(default=\"x\")" },
+    .{ .ty = .{ .arg = .{} }, .default = .{ .arg = &arg_x }, .text = "attrs.arg(default=\"x\")" },
     .{ .ty = .query, .default = null, .text = "attrs.query()" },
     .{ .ty = .{ .plugin_dep = .{ .name = "K" } }, .default = null, .text = "attrs.plugin_dep()" },
 };

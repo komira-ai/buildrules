@@ -2,13 +2,14 @@
 //! transitive set nodes they hold, each once, and its action records. `write` converts each value the providers hold, at any depth,
 //! into the format's values, and refuses one a store cannot keep, naming where it is and the rule to change.
 //!
-//! **What a store keeps** is what engine/analysis/storable.zig says is storable: plain data, labels, artifacts, providers, `cmd_args`
-//! and Buck2's other values of data, transitive sets, and definitions, kept by their module and name (a function made by a `def` at
-//! the top level of its module and held by its global there, a rule, a transitive set definition). A lambda, a closure (a function
-//! defined inside another function), a builtin, a bound method, a `partial`, a type, a namespace, a transitive set definition no global
-//! named, and any other value of the host are not; nor is a value nested past `provider_format.max_depth`, nor a dependency whose own
-//! providers are not storable. The refusal names the value by its path from the collection, written as Starlark reads it, a set's
-//! nodes by their place below it:
+//! **What a store keeps** is what engine/analysis/storable.zig says is storable: plain data, labels, artifacts (a promise artifact as
+//! the artifact it resolved to), providers, `cmd_args` and Buck2's other values of data, transitive sets, and definitions, kept by
+//! their module and name (a function made by a `def` at the top level of its module and held by its global there, a rule, a transitive
+//! set definition). A lambda, a closure (a function defined inside another function), a builtin, a bound method, a `partial`, a type, a
+//! namespace, a transitive set definition no global named, a promise artifact no anon target resolved, and any other value of the host
+//! are not; nor is a value nested past `provider_format.max_depth`, nor a dependency whose own providers are not storable.
+//! The refusal names the value by its path from the collection, written as Starlark reads it, a set's nodes by their place
+//! below it:
 //!
 //!     the rule `r` of `root//pkg/defs.bzl` returned providers a store cannot keep: `providers[MyInfo].field.callback` holds a lambda of
 //!     `root//pkg/defs.bzl`. Change `r` so that its providers hold data, or a function defined at the top level of a module, in its place
@@ -101,6 +102,7 @@ const Bad = union(enum) {
     unnamed_definition,
     dependency: []const u8,
     deep,
+    unresolved: []const u8,
     other: []const u8,
 
     const Named = struct { name: []const u8, module: []const u8 };
@@ -325,8 +327,10 @@ const Conv = struct {
     /// The artifact `x`, at `nesting` as storable.zig and the reader count, met at `segs[0..depth]`: refused when its associated
     /// artifacts nest as deep as a reader reads (storable.zig, `within`).
     fn artifact(c: *Conv, x: *const analysis.Artifact, nesting: usize, depth: usize) ConvError!*const format.Artifact {
-        if (!analysis.storable.within(x, nesting)) return c.refuse(.deep, depth);
-        return boxed(c.a, x);
+        // A promise artifact is kept as the artifact it resolved to; one no anon target resolved, a store cannot keep.
+        const y = analysis.artifact.resolvedOf(x) orelse return c.refuse(.{ .unresolved = x.base.promise.promise.id }, depth);
+        if (!analysis.storable.within(y, nesting)) return c.refuse(.deep, depth);
+        return boxed(c.a, y);
     }
 
     /// One of Buck2's other values (`format.Object`), its fields named `names`.
@@ -416,6 +420,7 @@ fn badText(a: Allocator, bad: Bad) Allocator.Error![]const u8 {
         .unnamed_definition => "a transitive set definition no global named",
         .dependency => |l| std.fmt.allocPrint(a, "the dependency `{s}`, whose providers a store cannot keep", .{l}),
         .deep => std.fmt.allocPrint(a, "a value nested deeper than {d}", .{format.max_depth}),
+        .unresolved => |id| std.fmt.allocPrint(a, "the promise artifact `{s}`, which no anon target resolved", .{id}),
         .other => |t| std.fmt.allocPrint(a, "a value of type `{s}`", .{t}),
     };
 }
@@ -465,6 +470,8 @@ fn artifact(a: Allocator, x: *const analysis.Artifact) Allocator.Error!format.Ar
                 .tree = o.tree,
             },
         },
+        // An associated promise artifact was resolved with every other promise of the analysis, before the analysis was done.
+        .promise => |p| return artifact(a, p.promise.resolved.?),
     };
     return .{ .base = base, .projected = x.projected, .hidden = @intCast(x.hidden), .associated = associated };
 }

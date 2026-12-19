@@ -68,6 +68,7 @@ scrub_test(
     "//engine/actions:scrub_files",
     "//engine/analysis:scrub_files",
     "//engine/analyze:scrub_files",
+    "//engine/anon:scrub_files",
     "//engine/attrs:scrub_files",
     "//engine/client:scrub_files",
     "//engine/config:scrub_files",
