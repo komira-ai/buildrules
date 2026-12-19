@@ -8,8 +8,8 @@ const kit = @import("kit_test.zig");
 
 /// An anon rule `u`: `v` a string, `deps` a dict of dependencies, `src` an optional dependency. It writes `<v>.txt` holding `v`, `<-`
 /// and the `x` of each dependency, and gives `P(x = "<v>(<name>=<x>,...)")`; `v = "bad"` fails its analysis. Its mapping `out` is that
-/// output. With it, the callable `N`, whose step asks for `u` with `v = "two"` and writes its output from the providers of that.
-const top =
+/// output.
+const rule_u =
     \\def _u_impl(ctx):
     \\    if ctx.attrs.v == "bad":
     \\        fail("u: bad")
@@ -24,6 +24,11 @@ const top =
     \\    "src": attrs.option(attrs.dep(), default = None),
     \\}, artifact_promise_mappings = {"out": lambda p: p[DefaultInfo].default_outputs[0]})
     \\
+;
+
+/// `rule_u`, and the callable `N` (engine/dynamic's `dynamic_actions`), whose step asks for `u` with `v = "two"` and writes its output
+/// from the providers of that.
+const top = rule_u ++
     \\def _n(actions, out):
     \\    def done(p):
     \\        actions.write(out, p[P].x)
@@ -147,7 +152,7 @@ test "step: an attribute that is another request resolves in dependency order in
         \\  write c.txt [] -> [out/anon/u__{#2}/c.txt]: "c<-b=b(a=a()) src=a()"
     , &.{});
     // The same from the target's own analysis, with no step.
-    try kit.expectBody(top,
+    try kit.expectBody(rule_u,
         \\    a = ctx.actions.anon_target(u, {"v": "a"})
         \\    b = ctx.actions.anon_target(u, {"v": "b", "deps": {"a": a}})
         \\    return b.promise.map(lambda p: [DefaultInfo(), OutInfo(out = p[P].x)])
