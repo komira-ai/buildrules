@@ -99,13 +99,23 @@ const build =
     \\twice(name = "stronger", a = [":a"], b = [":b"])
     \\alias_l(name = "lpm_impl", actual = ":impl")
     \\bin(name = "two_kinds", deps = [":pm", ":lpm_impl"])
+    \\alias_k(name = "hidden_pm", actual = "//vis:private")
+    \\lib(name = "pulls_hidden", deps = ["//vis:pub_pm"])
+    \\
+;
+
+/// Another package: `private`, visible to its own package alone, and `pub_pm`, a public plugin dependency of `K` on it.
+const vis_build =
+    \\load("//pkg:defs.bzl", "alias_k")
+    \\stub(name = "private")
+    \\alias_k(name = "pub_pm", actual = ":private", visibility = ["PUBLIC"])
     \\
 ;
 
 /// The target `target` configured on Linux, as text: a line `plugins <kind>: <target> <how>, ...` for each kind of its lists, a line
 /// `uses <kind>: <configured label>, ...` for each kind its rule uses, and `deps: <configured label>, ...`; or `error: <message>`.
 fn describe(a: Allocator, target: []const u8) ![]const u8 {
-    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs_bzl }, .{ "pkg/RULES", build } };
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs_bzl }, .{ "pkg/RULES", build }, .{ "vis/RULES", vis_build } };
     var repo = try kit.Repo.init(a, &files, rules_text);
     var g = try repo.graph(a, a);
     defer g.deinit();
@@ -272,6 +282,30 @@ test "plugins: a plugin of two kinds the rule uses is one dependency" {
     );
 }
 
+test "plugins: a plugin dependency the target cannot see is refused with Buck2's text, whatever kinds its rule uses; one pulled from a dependency is not checked (defect: plugin dependencies left out of the visibility check)" {
+    try expect("//pkg:hidden_pm", "error: `root//vis:private` is not visible to `root//pkg:hidden_pm` (run `buck2 uquery --output-attribute visibility root//vis:private` to check the visibility)");
+    try expect("//pkg:pulls_hidden",
+        \\plugins K: root//vis:private propagate
+        \\uses K: root//vis:private ({L})
+        \\deps: root//vis:pub_pm ({L}), root//vis:private ({L})
+    );
+}
+
+test "plugins: a plugin of a kind the rule uses is an exec_dep among the kinds of its dependencies, once (defect: a plugin given no kind)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs_bzl }, .{ "pkg/RULES", build }, .{ "vis/RULES", vis_build } };
+    var repo = try kit.Repo.init(a, &files, rules_text);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    const two = try configure(&repo, &g, a, "//pkg:two_kinds");
+    const DepKind = std.meta.Elem(@TypeOf(two.dep_kinds));
+    try t.expectEqualSlices(DepKind, &.{ .dep, .dep, .exec_dep }, two.dep_kinds);
+    try t.expectEqual(two.deps.len, two.dep_kinds.len);
+    try t.expectEqualSlices(DepKind, &.{ .dep, .exec_dep }, (try configure(&repo, &g, a, "//pkg:tool_too")).dep_kinds);
+}
+
 /// Expects `describe(target)` to be an error holding `part`.
 fn expectRefusedWith(target: []const u8, part: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -295,7 +329,7 @@ test "plugins: a forward node has the plugin lists of the target it stands for a
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs_bzl }, .{ "pkg/RULES", build } };
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs_bzl }, .{ "pkg/RULES", build }, .{ "vis/RULES", vis_build } };
     var repo = try kit.Repo.init(a, &files, rules_text);
     var g = try repo.graph(a, a);
     defer g.deinit();

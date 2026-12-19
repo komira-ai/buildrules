@@ -2,4 +2,24 @@
 # floor, and its files (engine/defs.bzl).
 load("@buildrules//engine:defs.bzl", "engine_module")
 
-engine_module()
+engine_module(
+    # The action records the executor runs, the action key it looks them up by, the store's records, blobs and folder records it reads and
+    # writes, and the object store interface they go through.
+    deps = [
+        "//engine/actions:actions",
+        "//engine/key:key",
+        "//engine/store:store",
+        "//graphstore:graph",
+    ],
+    srcs = [
+        "executor.zig",
+    ],
+    test_srcs = [
+        "executor_test.zig",
+        "failures_test.zig",
+        "fetcher_test.zig",
+        "graph_test.zig",
+        "in_process_test.zig",
+        "kit_test.zig",
+    ],
+)

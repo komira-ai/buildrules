@@ -2,8 +2,9 @@
 
 The action key names what an action does and what it reads once its inputs are laid out. The action cache record is what one run
 of the action gave: its outputs' digests, its exit code, its stdout and stderr, how long it ran. The record of a key is the object
-`ac/<key>` of the store, the key in lowercase hexadecimal. A job that is about to run an action makes its key and reads
-`ac/<key>`: a record there, whose blobs the store holds, is the action's result, and nothing runs.
+`ac/<key>` of a namespace of the store, the key in lowercase hexadecimal (`ns/shared/ac/<key>`, or `ns/private/<principal>/ac/<key>`:
+engine/store/docs/store-layout.md). A job that is about to run an action makes its key and looks up `ac/<key>`: a record there, whose
+blobs the store holds, is the action's result, and nothing runs.
 
 `action_key.zig` (module `key`) makes the key; `ac_record.zig` (module `store`) writes and reads the record.
 
@@ -134,8 +135,8 @@ its shortest form. `decode` refuses what is not that form, each by name (`BadMag
 
 ### Reading a record
 
-`load` reads `ac/<key>`: no object is no record (the action has not run); bytes that are not a record are refused as `decode`
-refuses them; and a record whose own key is not the key it was read under is refused (`KeyMismatch`). That record answers another
+`load` reads `ac/<key>`, and `loadAt` the same record from another object (records.zig reads a namespace's with it): no object
+is no record (the action has not run); bytes that are not a record are refused as `decode` refuses them; and a record whose own key is not the key it was read under is refused (`KeyMismatch`). That record answers another
 action: one stored under a wrong key would give an action another's outputs.
 
 `blobs_missing` names each object a record needs and the store does not hold, so a job does not take a result whose bytes are gone:

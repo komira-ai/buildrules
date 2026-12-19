@@ -17,5 +17,6 @@ pages = [
     "engine/key/docs/action-cache.md",
     "engine/key/docs/target-key.md",
     "engine/store/docs/provider-format.md",
+    "engine/store/docs/store-layout.md",
     "engine/testdata/README.md",
 ]

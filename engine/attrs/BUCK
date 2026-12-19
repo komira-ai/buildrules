@@ -5,6 +5,7 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 engine_module(
     deps = [
         "//engine/labels:labels",
+        "//engine/query_syntax:query_syntax",
         "//engine/tree:tree",
         "//starlark/eval:starlark_eval",
     ],
@@ -26,6 +27,7 @@ engine_module(
         "kit_test.zig",
         "macros_test.zig",
         "node_value_test.zig",
+        "query_test.zig",
         "transition_test.zig",
     ],
     test_deps = [

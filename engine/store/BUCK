@@ -5,13 +5,14 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 engine_module(
     # The object store interface the records are read through; the modules whose values the provider format keeps (the providers of an
     # analysis, its action records, its transitive sets and dynamic values, the rules it names) and the evaluator they are values of;
-    # the action key a cache record answers.
+    # the action key a cache record answers, the target key a result record answers, and the tree whose calls its validity set holds.
     deps = [
         "//engine/actions:actions",
         "//engine/analysis:analysis",
         "//engine/dynamic:dynamic",
         "//engine/key:key",
         "//engine/rule:rule",
+        "//engine/tree:tree",
         "//engine/tset:tset",
         "//graphstore:graph",
         "//starlark/eval:starlark_eval",
@@ -21,11 +22,14 @@ engine_module(
         "input_tree.zig",
         "provider_format.zig",
         "provider_values.zig",
+        "records.zig",
+        "tr_record.zig",
         "tstr.zig",
         "tstree.zig",
     ],
     # The golden files of the provider format (docs/provider-format.md, "Golden files") are embedded by provider_golden_test.zig, those
-    # of the action cache record (engine/key/docs/action-cache.md, "Golden files") by ac_record_golden_test.zig.
+    # of the action cache record (engine/key/docs/action-cache.md, "Golden files") by ac_record_golden_test.zig, those of the target result
+    # record (docs/store-layout.md, "Golden files") by tr_record_golden_test.zig.
     test_srcs = [
         "ac_record_golden_test.zig",
         "ac_record_test.zig",
@@ -35,6 +39,7 @@ engine_module(
         "provider_golden_test.zig",
         "provider_kit_test.zig",
         "provider_values_test.zig",
+        "records_test.zig",
         "testdata/acr1_directory.hex",
         "testdata/acr1_failed.hex",
         "testdata/acr1_file.hex",
@@ -45,6 +50,11 @@ engine_module(
         "testdata/prv1_plain_data.hex",
         "testdata/prv1_references.hex",
         "testdata/prv1_tset_diamond.hex",
+        "testdata/trr1_directory.hex",
+        "testdata/trr1_file.hex",
+        "testdata/trr1_validity.hex",
+        "tr_record_golden_test.zig",
+        "tr_record_test.zig",
         "tstr_test.zig",
         "tstree_test.zig",
         "vectors_test.zig",
@@ -60,6 +70,5 @@ engine_module(
         "//engine/config:config",
         "//engine/labels:labels",
         "//engine/rules_toml:rules_toml",
-        "//engine/tree:tree",
     ],
 )

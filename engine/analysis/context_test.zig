@@ -153,14 +153,15 @@ test "ctx: an attribute holding a value the analysis does not resolve yet is ref
     const fs = pt.files(
         \\def _impl(ctx):
         \\    return [DefaultInfo()]
-        \\r = rule(impl = _impl, attrs = {"c": attrs.query()})
+        \\r = rule(impl = _impl, attrs = {"c": attrs.option(attrs.source(), default = None)})
         \\
     ,
         \\load("//pkg:defs.bzl", "r")
-        \\r(name = "t", c = "deps(//pkg:t)")
+        \\r(name = "b")
+        \\r(name = "t", c = ":b")
         \\
     );
-    try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `query`, which the analysis does not resolve yet");
+    try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `source_label`, which the analysis does not resolve yet");
 }
 
 /// A rule whose implementation fails (`boom`), and one that runs a long loop (`loop`).

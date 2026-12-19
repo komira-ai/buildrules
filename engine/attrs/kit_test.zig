@@ -11,7 +11,8 @@
 //! - `target(attr, value)`: Buck2's text of a target's value for the attribute `x` (`coerceAttribute`) in the package `root//foo`, or
 //!   the refusal's text as the error;
 //! - `same(attr, value, attr2, value2)`: whether the two coerced values are equal, failing when equal values hash apart;
-//! - `unimplemented(attr, value)`: `NodeValue.unimplemented` of the coerced value, or None;
+//! - `literals(attr, value)`: the target literals of the coerced query (or of the first query macro of the coerced arg), each a tuple
+//!   `(start, end, label)`: its byte range in the query and the text of its label;
 //! - `plugins(attr)`: the plugin kinds an `attrs.dep` attribute records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a list of
 //!   `(file, name)`; `pulled(attr, kind)`: whether it pulls the plugins of `kind` (None, False: pulled only, True: pulled and pushed);
 //! - `records()`: each call the package's tree recorded, `<op> <path>` and ` failed <class>` when it failed;
@@ -175,16 +176,16 @@ const b_bare: eval.value.Builtin = .{ .name = "bare", .call = bareFn };
 const b_canonical: eval.value.Builtin = .{ .name = "canonical", .call = canonicalFn };
 const b_coerced: eval.value.Builtin = .{ .name = "coerced", .call = coercedFn };
 const b_each_refused: eval.value.Builtin = .{ .name = "each_refused", .call = eachRefused };
-fn isAll(v: Value) bool {
-    return v == .host and v.host.kind == &all_kind;
-}
-
+const b_literals: eval.value.Builtin = .{ .name = "literals", .call = literalsFn };
 const b_plugins: eval.value.Builtin = .{ .name = "plugins", .call = pluginsFn };
 const b_pulled: eval.value.Builtin = .{ .name = "pulled", .call = pulledFn };
 const b_records: eval.value.Builtin = .{ .name = "records", .call = recordsFn };
 const b_same: eval.value.Builtin = .{ .name = "same", .call = sameFn };
 const b_target: eval.value.Builtin = .{ .name = "target", .call = targetFn };
-const b_unimplemented: eval.value.Builtin = .{ .name = "unimplemented", .call = unimplementedFn };
+
+fn isAll(v: Value) bool {
+    return v == .host and v.host.kind == &all_kind;
+}
 
 /// The transitions the kit predeclares: `TO` and `SPLIT` (split), named by globals of `root//tr.bzl`, and `unassigned`, which no global
 /// names. None is ever called: their `impl` is `None`, and their module and session are never read.
@@ -203,7 +204,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "ALL", "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "Unbound", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "plugins", "pulled", "records", "same", "target", "unassigned", "unimplemented" };
+    const names: []const []const u8 = &.{ "ALL", "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "Unbound", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "literals", "plugins", "pulled", "records", "same", "target", "unassigned" };
     const values = try a.dupe(Value, &[_]Value{
         .{ .host = .{ .kind = &all_kind, .ptr = f } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
@@ -221,13 +222,13 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         try bound(a, receiver, &b_coerced),
         try bound(a, receiver, &b_each_refused),
         .{ .host = .{ .kind = &fake_kind, .ptr = f } },
+        try bound(a, receiver, &b_literals),
         .{ .builtin = &b_plugins },
         .{ .builtin = &b_pulled },
         try bound(a, receiver, &b_records),
         try bound(a, receiver, &b_same),
         try bound(a, receiver, &b_target),
         unassigned_transition.toValue(),
-        try bound(a, receiver, &b_unimplemented),
     });
     return .{ .names = names, .values = values };
 }
@@ -330,9 +331,26 @@ fn sameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     return .{ .bool = equal };
 }
 
-fn unimplementedFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+/// `literals(attr, value)`: the target literals of the query `value` is coerced to, or of the first query macro of the arg it is coerced
+/// to, each `(start, end, label text)`.
+fn literalsFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const v = try coerceIn(ev, fixtureOf(self), args, .display);
-    return if (v.unimplemented()) |why| .{ .string = why } else .none;
+    const found: []const attrs.node_value.QueryLiteral = switch (v) {
+        .query => |q| q.literals,
+        .arg => |x| for (x.parts) |p| {
+            if (p == .macro and p.macro.what == .query) break p.macro.what.query.literals;
+        } else return ev.fail("literals: the arg holds no query macro", &.{}),
+        else => return ev.fail("literals: not a query", &.{}),
+    };
+    const l = try eval.ops.newList(ev, found.len);
+    for (found) |lit| {
+        const triple = try ev.arena.alloc(Value, 3);
+        triple[0] = Value.of(@as(i64, @intCast(lit.start)));
+        triple[1] = Value.of(@as(i64, @intCast(lit.end)));
+        triple[2] = .{ .string = lit.target.text };
+        l.items.appendAssumeCapacity(.{ .tuple = triple });
+    }
+    return .{ .list = l };
 }
 
 /// `plugins(attr)`: the plugin kinds the `attrs.dep` attribute `attr` records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a

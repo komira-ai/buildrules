@@ -22,6 +22,7 @@ test {
     _ = @import("plugins_test.zig");
     _ = @import("promise_artifact_test.zig");
     _ = @import("provider_test.zig");
+    _ = @import("query_test.zig");
     _ = @import("render_test.zig");
     _ = @import("storable_test.zig");
     _ = @import("subtarget_test.zig");

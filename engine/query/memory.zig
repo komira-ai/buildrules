@@ -1,11 +1,12 @@
 //! `Memory`, a `GraphView` over packages held in memory: what the tests of this module evaluate queries on, and what a caller with a
-//! small graph at hand may use. Each package lists its targets in the order its build file declares them.
+//! small graph at hand may use. Each package lists its targets in the order its build file declares them. A configured graph lists a
+//! target once for each configuration it has (nodes with the same label and different `cfg` or `exec`); a pattern names all of them.
 
 const std = @import("std");
 const labels = @import("labels");
 const graph = @import("graph.zig");
 const Allocator = std.mem.Allocator;
-const Label = labels.Label;
+const Id = graph.Id;
 const CellPath = labels.CellPath;
 const Node = graph.Node;
 const Failure = graph.Failure;
@@ -38,31 +39,35 @@ pub const Memory = struct {
         return null;
     }
 
-    fn find(self: *const Memory, a: Allocator, label: Label, failure: *Failure) Error!*const Node {
-        const p = self.package(label.packagePath()) orelse return missingPackage(a, label.packagePath(), failure);
+    fn find(self: *const Memory, a: Allocator, id: Id, failure: *Failure) Error!*const Node {
+        const p = self.package(id.label.packagePath()) orelse return missingPackage(a, id.label.packagePath(), failure);
         for (p.nodes) |*n| {
-            if (std.mem.eql(u8, n.label.name, label.name)) return n;
+            if (std.mem.eql(u8, n.label.name, id.label.name) and n.id().eql(id)) return n;
         }
+        return unknownTarget(a, p, id.label.name, failure);
+    }
+
+    fn unknownTarget(a: Allocator, p: *const Package, name: []const u8, failure: *Failure) Error {
         const dir = try p.dir.text(a);
-        return graph.fail(a, failure, .missing, &.{ "Unknown target `", label.name, "` from package `", dir, "`." });
+        return graph.fail(a, failure, .missing, &.{ "Unknown target `", name, "` from package `", dir, "`." });
     }
 
-    fn node(ptr: *anyopaque, a: Allocator, label: Label, failure: *Failure) Error!*const Node {
-        return cast(ptr).find(a, label, failure);
+    fn node(ptr: *anyopaque, a: Allocator, id: Id, failure: *Failure) Error!*const Node {
+        return cast(ptr).find(a, id, failure);
     }
 
-    fn deps(ptr: *anyopaque, a: Allocator, label: Label, failure: *Failure) Error![]const Label {
-        return (try cast(ptr).find(a, label, failure)).deps;
+    fn deps(ptr: *anyopaque, a: Allocator, id: Id, failure: *Failure) Error![]const Id {
+        return (try cast(ptr).find(a, id, failure)).deps;
     }
 
-    fn rdeps(ptr: *anyopaque, a: Allocator, label: Label, _: *Failure) Error![]const Label {
+    fn rdeps(ptr: *anyopaque, a: Allocator, id: Id, _: *Failure) Error![]const Id {
         const self = cast(ptr);
-        var out: std.ArrayList(Label) = .empty;
+        var out: std.ArrayList(Id) = .empty;
         for (self.packages) |p| {
             for (p.nodes) |n| {
                 for (n.deps) |d| {
-                    if (!d.eql(label)) continue;
-                    try out.append(a, n.label);
+                    if (!d.eql(id)) continue;
+                    try out.append(a, n.id());
                     break;
                 }
             }
@@ -71,7 +76,7 @@ pub const Memory = struct {
     }
 
     /// The package of `path` is the deepest package of its cell above it; its targets whose inputs hold the path own it.
-    fn owner(ptr: *anyopaque, a: Allocator, path: CellPath, _: *Failure) Error![]const Label {
+    fn owner(ptr: *anyopaque, a: Allocator, path: CellPath, _: *Failure) Error![]const Id {
         const self = cast(ptr);
         var best: ?*const Package = null;
         var depth: usize = 0;
@@ -81,26 +86,32 @@ pub const Memory = struct {
             best = p;
             depth = p.dir.path.len;
         }
-        var out: std.ArrayList(Label) = .empty;
+        var out: std.ArrayList(Id) = .empty;
         const p = best orelse return out.items;
         for (p.nodes) |n| {
             for (n.inputs) |i| {
                 if (!i.eql(path)) continue;
-                try out.append(a, n.label);
+                try out.append(a, n.id());
                 break;
             }
         }
         return out.items;
     }
 
-    fn byPattern(ptr: *anyopaque, a: Allocator, pattern: labels.Pattern, failure: *Failure) Error![]const Label {
+    fn byPattern(ptr: *anyopaque, a: Allocator, pattern: labels.Pattern, failure: *Failure) Error![]const Id {
         const self = cast(ptr);
-        var out: std.ArrayList(Label) = .empty;
+        var out: std.ArrayList(Id) = .empty;
         switch (pattern) {
-            .target => |t| try out.append(a, (try self.find(a, t, failure)).label),
+            .target => |t| {
+                const p = self.package(t.packagePath()) orelse return missingPackage(a, t.packagePath(), failure);
+                for (p.nodes) |n| {
+                    if (std.mem.eql(u8, n.label.name, t.name)) try out.append(a, n.id());
+                }
+                if (out.items.len == 0) return unknownTarget(a, p, t.name, failure);
+            },
             .package => |dir| {
                 const p = self.package(dir) orelse return missingPackage(a, dir, failure);
-                for (p.nodes) |n| try out.append(a, n.label);
+                for (p.nodes) |n| try out.append(a, n.id());
             },
             .recursive => |dir| {
                 var under: std.ArrayList(*const Package) = .empty;
@@ -109,7 +120,7 @@ pub const Memory = struct {
                 }
                 std.mem.sort(*const Package, under.items, {}, byDir);
                 for (under.items) |p| {
-                    for (p.nodes) |n| try out.append(a, n.label);
+                    for (p.nodes) |n| try out.append(a, n.id());
                 }
             },
         }

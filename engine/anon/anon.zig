@@ -16,7 +16,9 @@
 //! analysis.
 //!
 //! A job makes one `Cache` and, for its target's analysis, a `Registry` over the analysis's `ctx.actions`, and gives the analysis the
-//! registry's `value` as its `ctx.actions`, its `promisesHook` and its `finishHook`. The records of each anon target analysed follow the
+//! registry's `value` as its `ctx.actions`, its `promisesHook` and its `finishHook`; and it gives engine/dynamic `registry.stepActions`
+//! over the same cache, so that each dynamic step may ask for anon targets too, whose records follow the step's own. An anon target's
+//! attribute may be another's request, analysed first (attr.zig, cache.zig). The records of each anon target analysed follow the
 //! target's own in its action list; their outputs and actions are owned by the anon target (`anon//:name (anon: <digits>) (<cfg>)`), whose
 //! digest names its output directory. The engine's target key does not exist yet (engine/key): the digest enters it through those
 //! owners and paths, which the records carry.

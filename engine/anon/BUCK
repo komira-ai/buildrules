@@ -7,6 +7,7 @@ engine_module(
         "//engine/actions:actions",
         "//engine/analysis:analysis",
         "//engine/attrs:attrs",
+        "//engine/dynamic:dynamic",
         "//engine/labels:labels",
         "//engine/rule:rule",
         "//engine/tset:tset",
@@ -24,6 +25,7 @@ engine_module(
         "kit_test.zig",
         "promise_test.zig",
         "registry_test.zig",
+        "step_request_test.zig",
     ],
     test_deps = [
         "//engine/config:config",

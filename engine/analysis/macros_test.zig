@@ -176,7 +176,7 @@ test "macros: a placeholder with a target is the value the target's TemplatePlac
     );
 }
 
-test "macros: a source is its artifact, read by the command; a query is refused until the analysis has queries" {
+test "macros: a source is its artifact, read by the command; a query is refused when the analysis is given no queries" {
     try expectOut("a = \"-c $(source a.c)\"", "[get_args(a), repr(a), render_args(cmd_args(a)).inputs]",
         \\[["-c pkg/a.c"], "\"-c $(source root//pkg/a.c)\"", ["pkg/a.c"]]
     );
@@ -184,7 +184,7 @@ test "macros: a source is its artifact, read by the command; a query is refused 
         \\Error resolving `$(query_targets deps(:two))`.
         \\
         \\Caused by:
-        \\    The query of `$(query_targets deps(:two))` is not evaluated: the analysis has no query yet
+        \\    the query of `root//pkg:t ({L})` is not evaluated: the analysis is given no way to evaluate queries
     );
 }
 

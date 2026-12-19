@@ -1,6 +1,7 @@
-//! The action cache record (`ACR`, version 1): what one run of an action gave, stored as the object `ac/<key>` of the store, the key
-//! the action key of the action (engine/key/action_key.zig). It names the key it answers, each output's digest, the exit code, the
-//! digests of what the command wrote to stdout and stderr, and how long it ran. engine/key/docs/action-cache.md says how a job uses it.
+//! The action cache record (`ACR`, version 1): what one run of an action gave, stored as the object `ac/<key>` of a namespace of the
+//! store (records.zig), the key the action key of the action (engine/key/action_key.zig). It names the key it answers, each output's
+//! digest, the exit code, the digests of what the command wrote to stdout and stderr, and how long it ran. engine/key/docs/action-cache.md
+//! says how a job uses it.
 //!
 //! The bytes:
 //!
@@ -93,21 +94,28 @@ pub fn encode(a: Allocator, r: Record) (Allocator.Error || error{NotCanonical})!
 
 /// Whether the outputs and blobs of `r` are in the form; the refusal `decode` gives when they are not.
 fn check(r: Record) Form!void {
-    for (r.outputs, 0..) |o, i| {
+    try checkOutputs(r.outputs);
+    try blobForm(r.stdout);
+    try blobForm(r.stderr);
+}
+
+/// Whether `outputs` are in the form: each path below a root, sorted bytewise, each once, and each file's blob in its form.
+pub fn checkOutputs(outputs: []const Output) Form!void {
+    for (outputs, 0..) |o, i| {
         if (!relative(o.path)) return error.BadPath;
-        if (i != 0 and std.mem.order(u8, r.outputs[i - 1].path, o.path) != .lt) return error.Unsorted;
+        if (i != 0 and std.mem.order(u8, outputs[i - 1].path, o.path) != .lt) return error.Unsorted;
         switch (o.what) {
             .file => |f| try blobForm(f.blob),
             .directory, .symlink => {},
         }
     }
-    try blobForm(r.stdout);
-    try blobForm(r.stderr);
 }
 
-const Form = error{ BadPath, Unsorted, NotEmptyDigest };
+/// The rules of the form a record's fields are held to; tr_record.zig holds its record to them too.
+pub const Form = error{ BadPath, Unsorted, NotEmptyDigest };
 
-fn blobForm(b: Blob) Form!void {
+/// A blob of size 0 has the SHA-256 of nothing.
+pub fn blobForm(b: Blob) Form!void {
     if (b.size == 0 and !std.mem.eql(u8, &b.sha256, &empty_sha256)) return error.NotEmptyDigest;
 }
 
@@ -126,7 +134,47 @@ fn emit(w: *Out, r: Record) void {
     w.byte(version);
     w.bytes(&r.key);
     w.uvarint(r.outputs.len);
-    for (r.outputs) |o| {
+    for (r.outputs) |o| w.output(o);
+    // Zigzag: 0, -1, 1, -2, ... are 0, 1, 2, 3, ...
+    const n: i64 = r.exit_code;
+    w.uvarint(@bitCast((n << 1) ^ (n >> 63)));
+    w.blob(r.stdout);
+    w.blob(r.stderr);
+    w.uvarint(r.duration_us);
+}
+
+/// Where `emit` writes: `buf`, or, while it is empty, nowhere (the length is measured). tr_record.zig writes with it too.
+pub const Out = struct {
+    buf: []u8 = &.{},
+    len: usize = 0,
+
+    pub fn byte(w: *Out, b: u8) void {
+        w.bytes(&.{b});
+    }
+
+    pub fn bytes(w: *Out, s: []const u8) void {
+        if (w.buf.len != 0) @memcpy(w.buf[w.len..][0..s.len], s);
+        w.len += s.len;
+    }
+
+    pub fn uvarint(w: *Out, n: u64) void {
+        var x = n;
+        while (x >= 0x80) : (x >>= 7) w.byte(@as(u8, @truncate(x)) | 0x80);
+        w.byte(@truncate(x));
+    }
+
+    pub fn str(w: *Out, s: []const u8) void {
+        w.uvarint(s.len);
+        w.bytes(s);
+    }
+
+    pub fn blob(w: *Out, b: Blob) void {
+        w.uvarint(b.size);
+        w.bytes(&b.sha256);
+    }
+
+    /// An output: its path, then its kind and what the kind says.
+    pub fn output(w: *Out, o: Output) void {
         w.str(o.path);
         switch (o.what) {
             .file => |f| {
@@ -144,43 +192,6 @@ fn emit(w: *Out, r: Record) void {
                 w.str(target);
             },
         }
-    }
-    // Zigzag: 0, -1, 1, -2, ... are 0, 1, 2, 3, ...
-    const n: i64 = r.exit_code;
-    w.uvarint(@bitCast((n << 1) ^ (n >> 63)));
-    w.blob(r.stdout);
-    w.blob(r.stderr);
-    w.uvarint(r.duration_us);
-}
-
-/// Where `emit` writes: `buf`, or, while it is empty, nowhere (the length is measured).
-const Out = struct {
-    buf: []u8 = &.{},
-    len: usize = 0,
-
-    fn byte(w: *Out, b: u8) void {
-        w.bytes(&.{b});
-    }
-
-    fn bytes(w: *Out, s: []const u8) void {
-        if (w.buf.len != 0) @memcpy(w.buf[w.len..][0..s.len], s);
-        w.len += s.len;
-    }
-
-    fn uvarint(w: *Out, n: u64) void {
-        var x = n;
-        while (x >= 0x80) : (x >>= 7) w.byte(@as(u8, @truncate(x)) | 0x80);
-        w.byte(@truncate(x));
-    }
-
-    fn str(w: *Out, s: []const u8) void {
-        w.uvarint(s.len);
-        w.bytes(s);
-    }
-
-    fn blob(w: *Out, b: Blob) void {
-        w.uvarint(b.size);
-        w.bytes(&b.sha256);
     }
 };
 
@@ -214,16 +225,7 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
     if (try r.byte() != version) return error.UnsupportedVersion;
     const key = (try r.take(32))[0..32].*;
     const outputs = try a.alloc(Output, try r.count());
-    for (outputs) |*o| {
-        const path = try r.str();
-        const what: What = switch (try r.byte()) {
-            1 => .{ .file = .{ .mode = try r.mode(), .blob = try r.blob() } },
-            2 => .{ .directory = (try r.take(32))[0..32].* },
-            3 => .{ .symlink = try r.str() },
-            else => return error.UnknownValue,
-        };
-        o.* = .{ .path = path, .what = what };
-    }
+    for (outputs) |*o| o.* = try r.output();
     const zigzag = try r.uvarint();
     const n: i64 = @bitCast((zigzag >> 1) ^ (0 -% (zigzag & 1)));
     const exit_code = std.math.cast(i32, n) orelse return error.VarintOverflow;
@@ -240,22 +242,23 @@ pub fn decode(a: Allocator, bytes: []const u8) DecodeError!Record {
     return rec;
 }
 
-const In = struct {
+/// What `decode` reads from: the bytes, and where it is. tr_record.zig reads with it too.
+pub const In = struct {
     bytes: []const u8,
     at: usize = 0,
 
-    fn take(r: *In, n: u64) DecodeError![]const u8 {
+    pub fn take(r: *In, n: u64) DecodeError![]const u8 {
         if (n > r.bytes.len - r.at) return error.Truncated;
         const s = r.bytes[r.at..][0..@intCast(n)];
         r.at += @intCast(n);
         return s;
     }
 
-    fn byte(r: *In) DecodeError!u8 {
+    pub fn byte(r: *In) DecodeError!u8 {
         return (try r.take(1))[0];
     }
 
-    fn uvarint(r: *In) DecodeError!u64 {
+    pub fn uvarint(r: *In) DecodeError!u64 {
         var n: u64 = 0;
         var shift: u7 = 0;
         while (true) : (shift += 7) {
@@ -270,26 +273,42 @@ const In = struct {
     }
 
     /// A count of outputs, each at least two bytes long: more than the bytes left is truncated before anything is allocated for them.
-    fn count(r: *In) DecodeError!usize {
+    pub fn count(r: *In) DecodeError!usize {
         const n = try r.uvarint();
         if (n > r.bytes.len - r.at) return error.Truncated;
         return @intCast(n);
     }
 
-    fn str(r: *In) DecodeError![]const u8 {
+    pub fn str(r: *In) DecodeError![]const u8 {
         return r.take(try r.uvarint());
     }
 
-    fn mode(r: *In) DecodeError!tstr.Mode {
+    pub fn mode(r: *In) DecodeError!tstr.Mode {
         const hi = try r.byte();
         const lo = try r.byte();
         const m = @as(u16, hi) << 8 | lo;
         return std.math.cast(tstr.Mode, m) orelse error.ModeTooLarge;
     }
 
-    fn blob(r: *In) DecodeError!Blob {
+    pub fn blob(r: *In) DecodeError!Blob {
         const size = try r.uvarint();
-        return .{ .size = size, .sha256 = (try r.take(32))[0..32].* };
+        return .{ .size = size, .sha256 = try r.digest() };
+    }
+
+    pub fn digest(r: *In) DecodeError!Digest {
+        return (try r.take(32))[0..32].*;
+    }
+
+    /// An output, as `Out.output` writes it.
+    pub fn output(r: *In) DecodeError!Output {
+        const path = try r.str();
+        const what: What = switch (try r.byte()) {
+            1 => .{ .file = .{ .mode = try r.mode(), .blob = try r.blob() } },
+            2 => .{ .directory = try r.digest() },
+            3 => .{ .symlink = try r.str() },
+            else => return error.UnknownValue,
+        };
+        return .{ .path = path, .what = what };
     }
 };
 
@@ -301,7 +320,12 @@ const In = struct {
 /// store is the store's, unchanged. The record's strings are borrowed from the bytes, which are made in `a` and kept there.
 pub fn load(a: Allocator, store: ObjectStore, key: action_key.Key) anyerror!?Record {
     const path = key.path();
-    const bytes = store.get(a, &path) catch |e| return if (e == error.NotFound) null else e;
+    return loadAt(a, store, &path, key);
+}
+
+/// `load`, from the object `object` of `store` in place of `ac/<key>`: records.zig reads a namespace's `ns/.../ac/<key>` with it.
+pub fn loadAt(a: Allocator, store: ObjectStore, object: []const u8, key: action_key.Key) anyerror!?Record {
+    const bytes = store.get(a, object) catch |e| return if (e == error.NotFound) null else e;
     const r = try decode(a, bytes);
     if (!std.mem.eql(u8, &r.key, &key.digest)) return error.KeyMismatch;
     return r;
@@ -335,25 +359,58 @@ pub const Missing = struct {
 /// `parse` refuses it.
 pub fn blobs_missing(a: Allocator, store: ObjectStore, r: Record) anyerror![]const Missing {
     var out: std.ArrayList(Missing) = .empty;
-    var seen: std.AutoHashMapUnmanaged(Digest, void) = .empty;
-    for (r.outputs) |o| switch (o.what) {
-        .file => |f| try checkBlob(a, store, &out, .file, o.path, f.blob),
-        .directory => |d| try checkTree(a, store, &out, &seen, o.path, d),
-        .symlink => {},
-    };
+    try appendOutputsMissing(a, store, &out, r.outputs);
     try checkBlob(a, store, &out, .stdout, "", r.stdout);
     try checkBlob(a, store, &out, .stderr, "", r.stderr);
     return out.items;
 }
 
-fn checkBlob(a: Allocator, store: ObjectStore, out: *std.ArrayList(Missing), need: Need, path: []const u8, b: Blob) anyerror!void {
-    if (b.size == 0) return;
-    const key = try std.fmt.allocPrint(a, "cas/l/{s}", .{std.fmt.bytesToHex(b.sha256, .lower)});
+/// `blobs_missing` of outputs alone: each object `outputs` need that `store` does not hold, in their order, made in `a`. A target's
+/// result record (tr_record.zig) has outputs of this form, and no stdout or stderr.
+pub fn outputs_missing(a: Allocator, store: ObjectStore, outputs: []const Output) anyerror![]const Missing {
+    var out: std.ArrayList(Missing) = .empty;
+    try appendOutputsMissing(a, store, &out, outputs);
+    return out.items;
+}
+
+fn appendOutputsMissing(a: Allocator, store: ObjectStore, out: *std.ArrayList(Missing), outputs: []const Output) anyerror!void {
+    var seen: std.AutoHashMapUnmanaged(Digest, void) = .empty;
+    for (outputs) |o| switch (o.what) {
+        .file => |f| try checkBlob(a, store, out, .file, o.path, f.blob),
+        .directory => |d| try checkTree(a, store, out, &seen, o.path, d),
+        .symlink => {},
+    };
+}
+
+/// The prefix of the object a blob's bytes are: `cas/l/<hex of its sha256>`.
+pub const blob_prefix = "cas/l/";
+
+/// The object of a blob: `cas/l/` and 64 lowercase hex digits.
+pub const BlobKey = [blob_prefix.len + 2 * Sha256.digest_length]u8;
+
+pub fn blobKey(sha256: Digest) BlobKey {
+    var k: BlobKey = undefined;
+    @memcpy(k[0..blob_prefix.len], blob_prefix);
+    k[blob_prefix.len..].* = std.fmt.bytesToHex(sha256, .lower);
+    return k;
+}
+
+/// Whether `store` holds the blob `b`: one of size 0 always (it has no object); another when its object is at least as long as its size,
+/// its last byte read, not the whole. An error of the store other than a missing object or a short read is the store's, unchanged.
+pub fn blob_held(store: ObjectStore, b: Blob) anyerror!bool {
+    if (b.size == 0) return true;
+    const key = blobKey(b.sha256);
     var last: [1]u8 = undefined;
-    store.get_range(key, b.size - 1, &last) catch |e| switch (e) {
-        error.NotFound, error.ShortRead => return out.append(a, .{ .need = need, .path = path, .key = key }),
+    store.get_range(&key, b.size - 1, &last) catch |e| switch (e) {
+        error.NotFound, error.ShortRead => return false,
         else => return e,
     };
+    return true;
+}
+
+fn checkBlob(a: Allocator, store: ObjectStore, out: *std.ArrayList(Missing), need: Need, path: []const u8, b: Blob) anyerror!void {
+    if (try blob_held(store, b)) return;
+    try out.append(a, .{ .need = need, .path = path, .key = try a.dupe(u8, &blobKey(b.sha256)) });
 }
 
 /// The directory `path` whose root's folder record is `digest`, and everything below it, without recursion.

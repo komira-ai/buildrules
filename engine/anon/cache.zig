@@ -2,7 +2,8 @@
 //! anon_targets.rs and anon_target_node.rs, at the commit engine/analysis/analysis.zig names).
 //!
 //! **The key.** An anon target is its rule (the file that defines it and its name), its name (attr.zig), its attributes coerced, and the
-//! execution configuration of the analysis that asked for it. Its digest is the SHA-256 of those (attr.zig writes the attributes);
+//! execution configuration of the analysis that asked for it. Its digest is the SHA-256 of those (attr.zig writes the attributes, an
+//! attribute that is another anon target's request by that one's digest);
 //! its first 16 hexadecimal digits name it, `<name> (anon: <digits>) (<execution configuration>)`, as Buck2 writes its key (Buck2 takes
 //! a Blake3 hash of the same parts, so the digits differ). Two requests of one key, in one job, are one `Entry`: its analysis runs once
 //! (`analyse`), and each request gets its providers.
@@ -10,18 +11,21 @@
 //! **The analysis** runs in the session of the analysis that asked for it, when that analysis's implementation has returned
 //! (registry.zig, `run`), as Buck2's does once the promises are run:
 //!
-//! 1. each promise artifact among its attributes, fulfilled already (the anon target that promised it was asked for earlier, so
+//! 1. each anon target whose request is among its attributes (attr.zig: a dependency), asked for before this one (its `AnonTarget`
+//!    exists only then), is analysed here if it was not yet, and that dependency given its providers: so within the one run of the
+//!    promises of the analysis that asked for them (registry.zig, `run`), a request is analysed before the anon target that names it;
+//! 2. each promise artifact among its attributes, fulfilled already (the anon target that promised it was asked for earlier, so
 //!    analysed earlier), is checked against what the value asserted (engine/analysis's artifact.zig, `check`);
-//! 2. its rule's implementation is called with a `ctx`: `label` its name in the configuration `<unspecified>`; `attrs` the attributes
+//! 3. its rule's implementation is called with a `ctx`: `label` its name in the configuration `<unspecified>`; `attrs` the attributes
 //!    that are not implicit, by name, in the rule's order (no `name`); `actions` engine/actions's, with `tset` (engine/tset) and this
 //!    module's methods (registry.zig), its outputs below `out/<cell>/<package>/<name>__<digits>/` (engine/analysis's
 //!    docs/output-paths.md); `plugins` none;
-//! 3. the anon targets it asked for are analysed and its promises run (registry.zig, `run`), and what it returned (a promise's value)
+//! 4. the anon targets it asked for are analysed and its promises run (registry.zig, `run`), and what it returned (a promise's value)
 //!    must be a list of providers with a `DefaultInfo`, frozen (engine/analysis's collection.zig, `fromImpl`);
-//! 4. each of its rule's `artifact_promise_mappings`, in order, is called with its providers: what it returns fulfils the promise of that
+//! 5. each of its rule's `artifact_promise_mappings`, in order, is called with its providers: what it returns fulfils the promise of that
 //!    mapping (`fulfil`), refused when it is no artifact (``Resolved promise of the artifact promise was not an artifact (was
 //!    `<repr>`)``), and when it is an output not bound;
-//! 5. each output it declared must be bound, and its actions become their records (engine/actions); its providers' storable flag is set.
+//! 6. each output it declared must be bound, and its actions become their records (engine/actions); its providers' storable flag is set.
 //!
 //! An anon target whose analysis asks, at any depth, for its own is refused: ``anon target `<key>` asks for its own analysis``. Buck2's
 //! graph refuses the cycle too, in its own words. A failure fails the analysis that asked for it.
@@ -69,12 +73,14 @@ pub const Cache = struct {
         for (c.entries.items) |e| if (std.mem.eql(u8, e.id, id.items)) return e;
         var d: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(id.items, &d, .{});
+        const digest = std.fmt.bytesToHex(d, .lower);
         const e = try a.create(Entry);
         e.* = .{
             .rule = rule,
             .coerced = coerced,
             .id = id.items,
-            .digits = std.fmt.bytesToHex(d[0..8].*, .lower),
+            .digest = digest,
+            .digits = digest[0..16].*,
             .text = undefined,
             .exec = exec,
         };
@@ -98,6 +104,12 @@ pub const Cache = struct {
             .waiting => {},
         }
         e.state = .running;
+        // Each request among its attributes was asked for before this one; it is analysed first, here if not yet, and gives its
+        // dependency its providers (attr.zig, `Request`).
+        for (e.coerced.requests) |q| {
+            try c.analyse(ev, q.entry);
+            q.dependency.collection = q.entry.collection.?;
+        }
         // Each promise artifact among its attributes is fulfilled by now: the anon target that promised it was asked for before this
         // one, so it was analysed first (registry.zig, `run`), or it is the promise of a dependency's analysis, done.
         for (e.coerced.promised) |p| try analysis.artifact.check(ev, p.promise, p.short_path, p.content_based, false);
@@ -148,7 +160,9 @@ pub const Entry = struct {
     coerced: attr.Coerced,
     /// The bytes that tell it from every other: its rule, name, execution configuration and attributes, each length-prefixed.
     id: []const u8,
-    /// The first 16 hexadecimal digits of the digest of `id`.
+    /// The digest of `id`, in hexadecimal: what an anon target whose attribute is this one's request holds of it (attr.zig).
+    digest: [64]u8,
+    /// The first 16 hexadecimal digits of `digest`.
     digits: [16]u8,
     /// `<name> (anon: <digits>) (<execution configuration>)`: the owner of its outputs and actions.
     text: []const u8,
