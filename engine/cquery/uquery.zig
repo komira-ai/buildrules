@@ -272,23 +272,23 @@ fn merge(a: Allocator, x: query.Result, y: query.Result) error{ OutOfMemory, Mix
     switch (x) {
         .targets => |xs| {
             if (y != .targets) return error.MixedKinds;
-            var out: std.ArrayList(*const graph.Node) = .empty;
-            try out.appendSlice(a, xs);
+            var out: std.ArrayList(*const graph.Node) = try .initCapacity(a, xs.len + y.targets.len);
+            out.appendSliceAssumeCapacity(xs);
             for (y.targets) |n| {
                 for (out.items) |m| {
                     if (m.id().eql(n.id())) break;
-                } else try out.append(a, n);
+                } else out.appendAssumeCapacity(n);
             }
             return .{ .targets = out.items };
         },
         .files => |xs| {
             if (y != .files) return error.MixedKinds;
-            var out: std.ArrayList(labels.CellPath) = .empty;
-            try out.appendSlice(a, xs);
+            var out: std.ArrayList(labels.CellPath) = try .initCapacity(a, xs.len + y.files.len);
+            out.appendSliceAssumeCapacity(xs);
             for (y.files) |f| {
                 for (out.items) |m| {
                     if (m.eql(f)) break;
-                } else try out.append(a, f);
+                } else out.appendAssumeCapacity(f);
             }
             return .{ .files = out.items };
         },

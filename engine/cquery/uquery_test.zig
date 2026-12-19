@@ -371,18 +371,21 @@ fn expectSweptSame(fs: []const [2][]const u8, argv: []const []const u8) !void {
     try expectSwept(fs, argv, try run(arena.allocator(), fs, argv, .memory));
 }
 
-/// Two targets of the package `two` with a source in common, and a target of `sel` whose select has a default.
+/// Two targets of the package `two` with a source in common; in `sel`, `e` has a select with no default, and `d` has selects with
+/// defaults, one of them in a configuration attribute, whose labels count.
 const more_files = files ++ [_][2][]const u8{
     .{ "two/RULES", "node(name = \"f\", srcs = [\"x.txt\", \"y.txt\"])\nnode(name = \"g\", srcs = [\"y.txt\", \"z.txt\"])\n" },
     .{ "two/x.txt", "x" },
     .{ "two/y.txt", "y" },
     .{ "two/z.txt", "z" },
-    .{ "sel/RULES", "node(name = \"e\")\nnode(name = \"d\", deps = select({\"//cfg:is_linux\": [\":e\"], \"DEFAULT\": [\":e\"]}))\n" },
+    .{ "sel/RULES", "node(name = \"e\", deps = select({\"//cfg:is_macos\": []}))\n" ++
+        "node(name = \"d\", deps = select({\"//cfg:is_linux\": [\":e\"], \"DEFAULT\": [\":e\"]}),\n" ++
+        "     target_compatible_with = select({\"//cfg:is_linux\": [\"//cfg:linux_os\"], \"DEFAULT\": [\"//cfg:linux_os\"]}))\n" },
 };
 
-test "uquery: the files of a multi-query merged, each once in the order met; a select's default is read for its condition" {
+test "uquery: the files of a multi-query merged, each once in the order met; a select's conditions, and the labels of one in a configuration attribute, are configuration dependencies" {
     try expectSwept(&more_files, &.{ "inputs(%s)", "//two:f", "//two:g" }, "exit 0\nout:\ntwo/x.txt\ntwo/y.txt\ntwo/z.txt\nerr:\n");
-    try expectSwept(&more_files, &.{ "//sel:d", "-a", "buck.configuration_deps" }, "exit 0\nout:\n{\n  \"root//sel:d\": {\n    \"buck.configuration_deps\": [\n      \"root//cfg:is_linux\"\n    ]\n  }\n}\nerr:\n");
+    try expectSwept(&more_files, &.{ "//sel:d + //sel:e", "-a", "buck.configuration_deps" }, "exit 0\nout:\n{\n  \"root//sel:d\": {\n    \"buck.configuration_deps\": [\n      \"root//cfg:is_linux\",\n      \"root//cfg:linux_os\"\n    ]\n  },\n  \"root//sel:e\": {\n    \"buck.configuration_deps\": [\n      \"root//cfg:is_macos\"\n    ]\n  }\n}\nerr:\n");
 }
 
 test "uquery: each allocation of each flag, refusal, multi-query and read of the tree can be refused, and the run is OutOfMemory or what it answers" {

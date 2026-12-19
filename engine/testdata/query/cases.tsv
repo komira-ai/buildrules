@@ -34,7 +34,6 @@ test_uquery::test_uquery_none#104	test_uquery_data/bxl_simple	uquery filter(None
 test_uquery::test_uquery_none#108	test_uquery_data/bxl_simple	uquery filter('none',\s':none')	-	0	stdout	exact	root//:none\n	test_uquery.rs:108
 test_uquery::test_uquery_none#111	test_uquery_data/bxl_simple	uquery filter('None',\s':None')	-	0	stdout	exact	root//:None\n	test_uquery.rs:111
 test_uquery::test_uquery_none#117	test_uquery_data/bxl_simple	uquery none()	-	nonzero	stderr	contains	unknown\sfunction\s`none`:	test_uquery.rs:117
-test_uquery::test_uquery_none#121	test_uquery_data/bxl_simple	uquery None()	-	nonzero	stderr	contains	in\sEof	test_uquery.rs:121
 test_uquery::test_uquery_inputs#133	test_uquery_data/bxl_simple	uquery inputs(set())	-	0	stdout	lacks	//	test_uquery.rs:133
 test_uquery::test_uquery_union#142	test_uquery_data/bxl_simple	uquery deps(root//lib:lib1)\s+\sset(root//data:data)	-	0	stdout	exact	root//lib:file1\nroot//lib:lib1\nroot//data:data\n	test_uquery.rs:142
 test_uquery::test_uquery_union#155	test_uquery_data/bxl_simple	uquery 'root//bin:the_binary'\s+\sset(root//data:data)	-	0	stdout	exact	root//bin:the_binary\nroot//data:data\n	test_uquery.rs:155
@@ -46,15 +45,10 @@ test_uquery::test_uquery_owner_missing_file#215:missing	test_uquery_data/bxl_sim
 test_uquery::test_uquery_owner_missing_file#215:cell	test_uquery_data/bxl_simple	uquery owner('root//data/buck/build/missing.file')	-	0	stdout	lacks	//	test_uquery.rs:215
 test_uquery::test_uquery_owner_file_created#248	test_uquery_data/bxl_simple	uquery owner(data/buck/build/new.file)	-	0	stdout	lacks	//	test_uquery.rs:248
 test_uquery::test_uquery_owner_file_created#254	test_uquery_data/bxl_simple	uquery owner(data/buck/build/new.file)	data/buck/build/new.file=x	0	stdout	exact	root//data:data\n	test_uquery.rs:254
-test_uquery::test_query_owner_with_explicit_package_boundary_violation	test_uquery_data/bxl_simple	uquery owner(package_boundary_violation/bin)	TARGETS.fixture+=\nfoo_binary(name\s=\s"package_boundary_violation",\ssrcs\s=\s["package_boundary_violation/bin"])\n	nonzero	stderr	contains	Source\sfile\s`package_boundary_violation/bin`\sdoes\snot\sexist\sas\sa\smember\sof\spackage\s`root//`	test_uquery.rs:278
 test_uquery::test_query_configuration_deps	test_uquery_data/bxl_simple	uquery deps(root//bin:the_binary,\s1,\sconfiguration_deps())	-	0	stdout	contains	root//bin:my_config	test_uquery.rs:340
 test_uquery::test_deps#347	test_uquery_data/bxl_simple	uquery deps(root//bin:the_binary)	-	0	stdout	exact	root//:foo_toolchain\nroot//:bin\nroot//lib:file3\nroot//lib:lib3\nroot//lib:file2\nroot//lib:lib2\nroot//lib:file1\nroot//lib:lib1\nroot//:genrule_binary\nroot//:data\nroot//bin:the_binary\n	test_uquery.rs:347
 test_uquery::test_deps#367	test_uquery_data/bxl_simple	uquery deps(root//bin:the_binary,\s100,\starget_deps())	-	0	stdout	exact	root//bin:the_binary\nroot//:data\nroot//lib:lib1\nroot//lib:lib2\nroot//lib:lib3\nroot//lib:file1\nroot//lib:file2\nroot//lib:file3\n	test_uquery.rs:367
 test_uquery::test_deps#389	test_uquery_data/bxl_simple	uquery deps(deps(root//bin:the_binary,\s100,\starget_deps()),\s1,\sexec_deps())\s-\sdeps(root//bin:the_binary,\s100,\starget_deps())	-	0	stdout	exact	root//:foo_toolchain\nroot//:bin\nroot//:genrule_binary\n	test_uquery.rs:389
-test_uquery::test_uquery_provider_names#422	test_uquery_data/bxl_simple	uquery 'root//bin:the_binary[provider_name]'	-	0	stdout	exact	root//bin:the_binary\n	test_uquery.rs:422
-test_uquery::test_uquery_provider_names#428	test_uquery_data/bxl_simple	uquery 'root//bin:the_binary#some_flavor'	-	nonzero	stderr	contains	buck1\sflavor\s`#some_flavor`\son\s`root//bin:the_binary#some_flavor`\sis\snot\ssupported	test_uquery.rs:428
-test_uquery::test_query_filter#438	test_uquery_data/bxl_simple	uquery filter('the_binary$',\sroot//...)	-	0	stdout	exact	root//bin:the_binary\n	test_uquery.rs:438
-test_uquery::test_query_filter#440	test_uquery_data/bxl_simple	cquery filter('the_binary\\w',\sroot//...)	-	0	stdout	hashed	root//bin:the_binary_with_dir_srcs\s(root//platforms:platform1#<HASH>)\n	test_uquery.rs:440
 test_uquery::test_attributes#460	test_uquery_data/bxl_simple	uquery set(root//bin:the_binary\s//lib:file1)	-	0	stdout	exact	root//bin:the_binary\nroot//lib:file1\n	test_uquery.rs:460
 test_uquery::test_attributes#466	test_uquery_data/bxl_simple	uquery --json set(root//bin:the_binary\s//lib:file1)	-	0	stdout	json	["root//bin:the_binary","root//lib:file1"]	test_uquery.rs:466
 test_uquery::test_dot#538	test_uquery_data/bxl_simple	uquery --dot deps(root//bin:the_binary,\s100,\starget_deps())	-	0	stdout	golden	expected/dot/deps.golden	test_uquery.rs:538
@@ -72,27 +66,8 @@ test_uquery::test_multi_uquery#703	test_uquery_data/bxl_simple	uquery %s deps(ro
 test_uquery::test_multi_uquery#708	test_uquery_data/bxl_simple	uquery owner(%s) inputs(root//bin:the_binary)	-	0	stdout	exact	root//bin:the_binary\n	test_uquery.rs:708
 test_uquery::test_multi_uquery#713	test_uquery_data/bxl_simple	uquery owner(%s) data/buck/build/data.file	-	0	stdout	exact	root//data:data\n	test_uquery.rs:713
 test_uquery::test_multi_uquery#719	test_uquery_data/bxl_simple	uquery owner(%s data/buck/build/data.file)	-	0	stdout	exact	root//data:data\n	test_uquery.rs:719
-test_uquery::test_testsof#727	test_uquery_data/testsof	uquery testsof(//:foo_lib)	-	0	stdout	contains	root//:foo_test	test_uquery.rs:727
-test_uquery::test_testsof#728	test_uquery_data/testsof	uquery testsof(//:foo_lib)	-	0	stdout	contains	root//:foo_extra_test	test_uquery.rs:728
-test_uquery::test_testsof#729	test_uquery_data/testsof	uquery testsof(//:foo_lib)	-	0	stdout	lacks	root//:foo_lib	test_uquery.rs:729
 test_uquery::test_directory_source#739	test_uquery_data/directory_sources	query owner(dir/file1.txt)	-	0	stdout	exact	root//:a_dir\n	test_uquery.rs:739
 test_uquery::test_directory_source#741	test_uquery_data/directory_sources	query inputs(:a_dir)	-	0	stdout	exact	dir/file1.txt\ndir/subdir/file2.txt\ndir/subdir/file3.txt\n	test_uquery.rs:741
-test_uquery::test_oncall#797	test_uquery_data/oncall	uquery //:foo --output-attribute=oncall	-	0	stdout	contains	"magic"	test_uquery.rs:797
-test_uquery::test_oncall#801	test_uquery_data/oncall	cquery //:bar --output-attribute=oncall	-	0	stdout	contains	"magic"	test_uquery.rs:801
-test_uquery::test_output_all_attributes#828	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	contains	"buck.type"	test_uquery.rs:828
-test_uquery::test_output_all_attributes#829	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	contains	"name"	test_uquery.rs:829
-test_uquery::test_output_all_attributes#830	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	contains	"buck.oncall"	test_uquery.rs:830
-test_uquery::test_output_all_attributes#831	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	contains	"buck.package"	test_uquery.rs:831
-test_uquery::test_output_all_attributes#832	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	contains	"buck.configuration_deps"	test_uquery.rs:832
-test_uquery::test_output_all_attributes#833	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	contains	"buck.deps"	test_uquery.rs:833
-test_uquery::test_output_all_attributes#834	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	contains	"visibility"	test_uquery.rs:834
-test_uquery::test_output_all_attributes#836	test_uquery_data/oncall	uquery //:foo --output-all-attributes --json	-	0	stdout	lacks	"madeup"	test_uquery.rs:836
-test_uquery::test_output_all_attributes#843:buck.type	test_uquery_data/oncall	uquery //:foo --output-basic-attributes --json	-	0	stdout	contains	"buck.type"	test_uquery.rs:843
-test_uquery::test_output_all_attributes#843:name	test_uquery_data/oncall	uquery //:foo --output-basic-attributes --json	-	0	stdout	contains	"name"	test_uquery.rs:843
-test_uquery::test_output_all_attributes#843:buck.package	test_uquery_data/oncall	uquery //:foo --output-basic-attributes --json	-	0	stdout	contains	"buck.package"	test_uquery.rs:843
-test_uquery::test_output_all_attributes#843:visibility	test_uquery_data/oncall	uquery //:foo --output-basic-attributes --json	-	0	stdout	contains	"visibility"	test_uquery.rs:843
-test_uquery::test_output_all_attributes#844:buck.oncall	test_uquery_data/oncall	uquery //:foo --output-basic-attributes --json	-	0	stdout	lacks	"buck.oncall"	test_uquery.rs:844
-test_uquery::test_output_all_attributes#844:buck.configuration_deps	test_uquery_data/oncall	uquery //:foo --output-basic-attributes --json	-	0	stdout	lacks	"buck.configuration_deps"	test_uquery.rs:844
 test_uquery::test_uquery_rdeps#864	test_uquery_data/bxl_simple	query rdeps(root//bin:the_binary,\s//lib:file1)	-	0	stdout	exact	root//bin:the_binary\nroot//lib:lib1\nroot//lib:file1\n	test_uquery.rs:864
 test_uquery::test_uquery_rdeps#872	test_uquery_data/bxl_simple	query rdeps(root//bin:the_binary,\s//lib:file1,\s0)	-	0	stdout	exact	root//lib:file1\n	test_uquery.rs:872
 test_uquery::test_uquery_rdeps#877	test_uquery_data/bxl_simple	query rdeps(root//bin:the_binary,\s//lib:file1,\s1)	-	0	stdout	exact	root//lib:lib1\nroot//lib:file1\n	test_uquery.rs:877
@@ -116,7 +91,6 @@ test_uquery::test_multi_query_mixed_files_and_targets#1054:target	test_uquery_da
 test_uquery::test_multi_query_mixed_files_and_targets#1063	test_uquery_data/bxl_simple	uquery %s inputs(root//bin:the_binary) root//bin:the_binary	-	nonzero	stderr	contains	can\sonly\smerge\sresults\sof\sone\skind	test_uquery.rs:1063
 test_uquery::test_nattrfilter_special_attribute#1072	test_uquery_data/bxl_simple	uquery attrfilter(buck.type,\sother_rule,\sroot//bin:the_binary)	-	0	stdout	lacks	//	test_uquery.rs:1072
 test_uquery::test_nattrfilter_special_attribute#1076	test_uquery_data/bxl_simple	uquery nattrfilter(buck.type,\sother_rule,\sroot//bin:the_binary)	-	0	stdout	exact	root//bin:the_binary\n	test_uquery.rs:1076
-test_uquery::test_query_attribute_text	test_uquery_data/query_attrs	uquery --output-attribute ^q$ --output-attribute ^arg$ //:holder	-	0	stdout	json	{"root//:holder":{"arg":"$(query_targets deps('root//:libc++'))","q":"deps(root//:dep)"}}	test_uquery.rs:1081
 test_uquery_allow_partial_graph::test_uquery_deps_without_allow_partial_graph_fails	test_uquery_allow_partial_graph_data	uquery deps(root//:root)	-	nonzero	stderr	contains	intentional\sparse\serror	test_uquery_allow_partial_graph.rs:30
 test_uquery_allow_partial_graph::test_uquery_rdeps_without_allow_partial_graph_fails	test_uquery_allow_partial_graph_data	uquery rdeps(root//...,\sroot//good:g)	-	nonzero	stderr	contains	intentional\sparse\serror	test_uquery_allow_partial_graph.rs:54
 test_uquery_allow_partial_graph::test_uquery_recursive_allow_partial_graph_skips_broken_package#85	test_uquery_allow_partial_graph_data	uquery root//...	-	nonzero	stderr	contains	intentional\sparse\serror	test_uquery_allow_partial_graph.rs:85

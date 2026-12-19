@@ -101,6 +101,11 @@ test "every case of each group passes on the engine, every exclusion is reported
     try t.expectEqual(@as(usize, 0), failed);
 }
 
+/// Whether `c` runs `uquery` (or `query`, its other name): the runner runs it over both graphs.
+fn isUquery(c: runner.tables.Case) bool {
+    return std.mem.eql(u8, c.argv[0], "uquery") or std.mem.eql(u8, c.argv[0], "query");
+}
+
 test "a stub engine that exits 1 passes no case of any group that wants exit 0" {
     var list_arena = std.heap.ArenaAllocator.init(t.allocator);
     defer list_arena.deinit();
@@ -120,7 +125,9 @@ test "a stub engine that exits 1 passes no case of any group that wants exit 0" 
                         want_failure += 1;
                         continue;
                     }
-                    const line = try std.fmt.allocPrint(a, "fail {s} ({s}): exit 1, want {d}\n", .{ c.id, c.source, code });
+                    // A uquery case's failure names the graph it ran over: the one in memory, first.
+                    const over = if (isUquery(c)) "over the graph memory: " else "";
+                    const line = try std.fmt.allocPrint(a, "fail {s} ({s}): {s}exit 1, want {d}\n", .{ c.id, c.source, over, code });
                     try t.expect(std.mem.indexOf(u8, r.report, line) != null);
                 },
             }
@@ -128,9 +135,7 @@ test "a stub engine that exits 1 passes no case of any group that wants exit 0" 
         try t.expect(r.summary.?.passed <= want_failure);
         // Each case runs once, and a uquery case a second time, over the stored graph, when its first run is what it expects.
         var uqueries: usize = 0;
-        for (s.cases) |c| {
-            if (std.mem.eql(u8, c.argv[0], "uquery") or std.mem.eql(u8, c.argv[0], "query")) uqueries += 1;
-        }
+        for (s.cases) |c| uqueries += @intFromBool(isUquery(c));
         try t.expect(stub.runs >= s.cases.len and stub.runs <= s.cases.len + uqueries);
     }
 }

@@ -5,7 +5,7 @@
 //! - `[cells]` and `[repositories]`: each cell and its path. Buck2 reads a section's keys sorted, so of the cells that share a path the
 //!   first name in byte order is the cell and the others are its aliases (`root = .` and `prelude = .` make the cell `prelude`);
 //! - `[cell_aliases]` and `[repository_aliases]`: each alias;
-//! - `[buildfile] name`: the build file, renamed `BUCK`; without it, Buck2's own default `BUCK`;
+//! - `[buildfile] name`: the build file, also copied to `BUCK` (runner.zig keeps both); without it, Buck2's own default `BUCK`;
 //! - `[project] ignore`: each of its comma-separated paths, RULES.toml's `ignore`;
 //! - `[external_cells]`: a cell (or an alias of one) that is `bundled` is served from the files of Buck2's bundled cell of that name
 //!   (buck2/bundled/NAME/, `Translation.bundled`), which the harness copies to the cell's path; one that is `disabled` is a cell as any;
@@ -41,7 +41,7 @@ pub const Translation = struct {
     /// The cells `[external_cells]` makes `bundled`, in the order of the section.
     bundled: []const Bundled = &.{},
 
-    /// `path` (a file of the data directory) as the harness copies it: a build file is `BUCK` in its directory.
+    /// `path` (a file of the data directory) at the copy's build file name: a build file is `BUCK` in its directory.
     pub fn rename(t: Translation, a: Allocator, path: []const u8) Allocator.Error![]const u8 {
         const slash = std.mem.lastIndexOfScalar(u8, path, '/');
         const base = if (slash) |s| path[s + 1 ..] else path;

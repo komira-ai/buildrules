@@ -2,6 +2,8 @@
 # each, written by hand from the Rust test. The group is the top-level test_*.rs of the directory; its transition/ subdirectory is the group
 # of ../transition/. The columns are those of ../interpreter/exclusions.tsv.
 # id	source	reason	why
+test_configuration_dep_uquery_correctness::test_configured_dep_platform#47	test_configuration_dep_uquery_correctness.rs:47	later:configurations	the engine's `buck.configuration_deps` lacks the platform of an `attrs.configured_dep()` value (`root//:base` of `configured_deps = [(":stub", ":base")]`), which Buck2 lists
+test_configuration_dep_uquery_correctness::test_transition_dep_refs#70:deps	test_configuration_dep_uquery_correctness.rs:70	later:configurations	the engine's `buck.configuration_deps` lacks the transition a rule's outgoing transition names (`root//:transition`), which Buck2 lists
 test_configuration_info::test_configuration_info_api	test_configuration_info.rs:14	later:build	the engine has no `bxl` over a tree
 test_configuration_info::test_select_resolves_constraint_setting_default	test_configuration_info.rs:20	later:build	analysis of a rule's implementation (the engine computes the providers of the configuration rules only)
 test_configuration_info::test_transition_can_insert_constraint_value	test_configuration_info.rs:33	later:query	the engine's `cquery` takes no query expression such as `deps(...)`

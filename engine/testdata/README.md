@@ -56,7 +56,7 @@ The tests that read the first two are listed in `exclusions.tsv`. The checks of 
 2. The tables are read. Each case's data directory must exist under `buck2/<group>/`, and each golden must be a file in it. An id cannot be
    in both tables. Tables with no row at all are refused; a group whose every test is excluded runs no case and passes.
 3. Each case runs over a copy of its data directory in memory: the files as they are, changed first as the case's setup says, each build
-   file renamed `BUCK`, a `RULES.toml` translated from the directory's `.buckconfig`, and the files of each bundled cell it names at the
+   file also copied to `BUCK` (a rule may name the build file as a source), a `RULES.toml` translated from the directory's `.buckconfig`, and the files of each bundled cell it names at the
    cell's path.
 4. The run is judged, and the report gets one line for each case, then one line for each exclusion, then the count of each reason.
 
@@ -94,7 +94,7 @@ passes only when both runs are what it expects; a failure names the graph (`over
 - `[cells]` and `[repositories]`: each cell and its path. Buck2 reads a section's names in byte order and keeps the first name of a path,
   so of `root = .` and `prelude = .` the cell is `prelude` and `root` is its alias.
 - `[cell_aliases]` and `[repository_aliases]`: each alias. An alias of a second name of a cell is an alias of that cell.
-- `[buildfile] name`: the build file. The copy names it `BUCK`. Without it, the build file is `BUCK`, Buck2's default.
+- `[buildfile] name`: the build file. The copy holds it at its own name and at `BUCK`. Without it, the build file is `BUCK`, Buck2's default.
 - a cell's own `.buckconfig` (one below the root, at a cell's path) that holds nothing but the root's `[buildfile] name`: it changes
   nothing, and is taken.
 - `[project] ignore`: the comma-separated paths, as RULES.toml's `ignore`.

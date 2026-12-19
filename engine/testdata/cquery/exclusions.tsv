@@ -2,7 +2,7 @@
 # (a test some of whose checks run has one row for each check it does not run, the id ending in `#LINE`), written by hand from the Rust
 # test. The columns are those of ../interpreter/exclusions.tsv.
 #
-# The harness names every build file `BUCK` (../README.md): the data directories of this group name theirs `TARGETS.fixture`, so a check
+# The engine reads every build file as `BUCK` (../README.md): the data directories of this group name theirs `TARGETS.fixture`, so a check
 # that prints the build file's name or reads it as a file of the package (`buck.package`, `inputs()`, `owner(bin/TARGETS.fixture)`) sees
 # `BUCK`. No reason of the closed list names that; `later:buckconfig` is the nearest, the translation of `[buildfile] name`.
 # The other tests of tests/core/query (its own, and those of its uquery/ and aquery/ directories) are the group query.
