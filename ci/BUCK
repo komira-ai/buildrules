@@ -766,7 +766,25 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
+)
+
+# The CPU check the public CI runs before it builds (ci/cpu_check.zig): the machine's /proc/cpuinfo names every x86-64-v3 flag the tests of
+# //ci:matrix need, or the run fails naming the missing ones. Its unit tests run as part of the executable's build.
+zig_test(
+    name = "cpu_check_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cpu_check.zig",
+)
+
+zig_exe(
+    name = "cpu_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cpu_check_main.zig",
+    imports = ["cpu_check.zig"],
+    unit_tests = [":cpu_check_unit"],
+    visibility = ["PUBLIC"],
 )
 
 # The release workflow (.github/workflows/release.yml, RELEASING.md): actionlint accepts it (above), and ci/release_check.zig holds it to its write
@@ -783,6 +801,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of workflow_check.zig, which this file imports, run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -802,6 +821,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -823,6 +843,7 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -843,6 +864,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -861,6 +883,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -881,6 +904,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -901,6 +925,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -920,6 +945,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -945,6 +971,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -970,6 +997,7 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -1312,6 +1340,7 @@ zig_test(
         "rules/mopm/pins.bzl": "//rules/mopm:pins.bzl",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
         # the tests of the two files this one imports run here too
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
@@ -1472,7 +1501,7 @@ guard_data(
     },
 )
 
-# Everything the public runner can build: the public CI builds this one target, and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
+# Everything the public runner can build: the public CI builds this one target, split into shards that build in parallel (ci/shards.bzl), and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
 # aws-lc, the gate and kpin tools, the Node toolchain, the type check of the hosting stack, the cargo units outside the matrix. ci/completeness.bxl
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [
@@ -1515,6 +1544,7 @@ group(name = "all", deps = [
     "//ci/faulty:archive_files_of_the_files_beside_a_link_in_the_middle",
     "//examples/mojo/copy_of_cshim:same_bytes",
     ":workflow",
+    ":cpu_check",
     ":mojo_tables",
     ":lock_hashes",
     ":no_typescript_site_files_remain",
@@ -1822,8 +1852,8 @@ export_file(
 # zig 0.12, which has no block counters, so the report is lines only; each file holds its tests, whose lines are counted with the rest.
 zig_coverage(
     blocks = False,
-    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check"],
-    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig"],
+    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check", ":cpu_check_unit"],
+    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig", "ci/cpu_check.zig"],
 )
 
 # AGENTS.md, the rules every change is written and reviewed against: its shared core (between the marker lines) is ci/shared_core.md byte for byte, that copy

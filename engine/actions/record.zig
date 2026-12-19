@@ -20,9 +20,10 @@
 //! write needs of an artifact, and a path is known without the artifact being built (analysis/docs/output-paths.md).
 //!
 //! **Pins.** A download is pinned by one hash or more: the bytes fetched from its URL must have each. A `cas_artifact` is a blob of the
-//! store, read by its SHA-256 and size, with no URL. A pin is written `<kind>:<hex>` (`Pin`): the kind `sha1`, `sha256` or `sha512`, a
-//! colon, and the digest in lowercase hexadecimal, as long as the kind's digest. A download's pins are in the order of their kinds, one
-//! of each kind at most; the last is the strongest.
+//! store, read by its SHA-256 and size, with no URL. A pin is written `<kind>:<hex>` (`Pin`): the kind `sha1`, `sha256`, `sha384` or
+//! `sha512`, a colon, and the digest in lowercase hexadecimal, as long as the kind's digest. A download's pins are in the order of their
+//! kinds' numbers (`HashKind`), one of each kind at most. `download_file` gives `sha1`, `sha256` and `sha512`; a `sha384` pin comes from
+//! an npm `integrity` (engine/fetch, `sriPin`).
 //!
 //! The bytes:
 //!
@@ -65,7 +66,7 @@
 //! Every varint is in its shortest form, every byte that holds a choice holds one of its values, every pin is in its form (above), and
 //! the counts agree with the kind (one output for each kind but `write_macros_to_file`, which has as many as its contents, and `run`,
 //! which has at least one; one input for `copy`; none for the writes and the reads of a download or a blob; an entry's input among the
-//! inputs; one pin at least for a download, of increasing kinds; a SHA-256 for a blob), and a run's values are the ones `run` accepts
+//! inputs; one pin at least for a download, of kinds of increasing numbers; a SHA-256 for a blob), and a run's values are the ones `run` accepts
 //! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
 //! each name once, each output for the error handler an output of the action, given once), so one record has one encoding. `decode`
 //! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
@@ -170,17 +171,20 @@ pub const Dir = struct {
     entries: []const Entry,
 };
 
-/// The kind of a hash, in increasing strength.
+/// The kind of a hash. Its number is its byte in an action key (engine/key/action_key.zig) and orders a download's pins; a number is never
+/// changed, so `sha384`, added after the others, has the last one.
 pub const HashKind = enum(u8) {
     sha1 = 1,
     sha256 = 2,
     sha512 = 3,
+    sha384 = 4,
 
     /// The length of its digest, in bytes.
     pub fn size(k: HashKind) usize {
         return switch (k) {
             .sha1 => 20,
             .sha256 => 32,
+            .sha384 => 48,
             .sha512 => 64,
         };
     }
@@ -231,7 +235,7 @@ fn lowerHex(c: u8) ?u8 {
 
 pub const Download = struct {
     url: []const u8,
-    /// One of each kind given at most, in the order of their kinds; one at least. The fetched bytes must have each.
+    /// One of each kind given at most, in the order of their kinds' numbers; one at least. The fetched bytes must have each.
     pins: []const Pin,
     /// The length of the file in bytes, when it was given.
     size: ?u64 = null,
@@ -532,7 +536,7 @@ fn consistent(r: Record) bool {
     };
 }
 
-/// Whether `pins` are one at least, each valid, of increasing kinds.
+/// Whether `pins` are one at least, each valid, of kinds of increasing numbers.
 fn increasing(pins: []const Pin) bool {
     if (pins.len == 0) return false;
     for (pins, 0..) |p, i| {

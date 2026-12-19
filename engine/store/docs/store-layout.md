@@ -63,7 +63,9 @@ the result.
 
 ## The target result record
 
-`tr_record.zig` writes and reads the record (`TRR`, version 1): what building one configured target gave.
+`tr_record.zig` writes and reads the record (`TRR`, version 1): what building one configured target gave. An anon target's result is the
+same record under the key of an anon target (engine/key/docs/target-key.md, "The key of an anon target"), written by engine/job's
+`anon_results.zig`: no test result keys, and a validity set of no calls.
 
 ```
 "TRR" version(1)

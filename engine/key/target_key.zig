@@ -104,8 +104,9 @@ pub fn key(a: Allocator, in: Inputs, analysed: bool) Allocator.Error!Key {
     return .{ .digest = d, .final = final };
 }
 
-/// The bytes of an encoding as it is made: with no `buf`, their number only (`at`); with one, written into it.
-const Out = struct {
+/// The bytes of an encoding as it is made: with no `buf`, their number only (`at`); with one, written into it. anon_key.zig writes the key
+/// of an anon target with it too.
+pub const Out = struct {
     buf: ?[]u8 = null,
     at: usize = 0,
 
@@ -142,31 +143,31 @@ const Out = struct {
         }
     }
 
-    fn bytes(o: *Out, b: []const u8) void {
+    pub fn bytes(o: *Out, b: []const u8) void {
         if (o.buf) |buf| @memcpy(buf[o.at..][0..b.len], b);
         o.at += b.len;
     }
 
     /// A number of items or of bytes: 8 bytes, little-endian.
-    fn count(o: *Out, n: usize) void {
+    pub fn count(o: *Out, n: usize) void {
         var b: [8]u8 = undefined;
         std.mem.writeInt(u64, &b, n, .little);
         o.bytes(&b);
     }
 
     /// A text: its length (`count`), then its bytes.
-    fn string(o: *Out, s: []const u8) void {
+    pub fn string(o: *Out, s: []const u8) void {
         o.count(s.len);
         o.bytes(s);
     }
 
-    fn configuration(o: *Out, c: Configuration) void {
+    pub fn configuration(o: *Out, c: Configuration) void {
         o.string(c.name);
         o.string(c.hash);
     }
 
     /// A list of reads: their number, then each one's path and what it saw: `f`, `d` or `o` and the digest, or `x` and the class's name.
-    fn reads(o: *Out, rs: []const Read) void {
+    pub fn reads(o: *Out, rs: []const Read) void {
         o.count(rs.len);
         for (rs) |r| {
             o.string(r.path);

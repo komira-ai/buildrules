@@ -1,6 +1,6 @@
 //! The `rules_toml` module of the build engine (engine/README.md): `RULES.toml`, the one file at the root of a repository that holds its
-//! cells, external cells, cell aliases, ignored paths, platforms, toolchains, globals, declared config keys and platform detectors.
-//! docs/rules-toml.md is its schema.
+//! cells, external cells, cell aliases, ignored paths, platforms, toolchains, globals, declared config keys, platform detectors and the
+//! settings of npm packages (`[npm]`). docs/rules-toml.md is its schema.
 //!
 //! - this file: what a load gives (`Rules` and the values it holds) and how it fails (`Refusal`, `Class`); `Rules.readConfig`, which
 //!   refuses a read of a key the file does not declare; `configKeysDigest`, the digest of the declared keys and their values that a target
@@ -111,6 +111,19 @@ pub const ConfigKey = struct {
 
 pub const PlatformDetector = struct { path: []const u8, platform: []const u8, line: u32 };
 
+/// The `[npm]` section (docs/design/npm-from-package-lock.md, section 1, "The settings"): where npm packages are downloaded from, and the
+/// cap of a download whose pin has no size. Each has its default when the section, or its key, is absent.
+pub const Npm = struct {
+    /// An `https` URL with no `/` at its end: a package's tarball is `<registry>/<name>/-/<base>-<version>.tgz`.
+    registry: []const u8 = default_registry,
+    /// At least 1.
+    max_download_bytes: u64 = default_max_download_bytes,
+
+    pub const default_registry = "https://registry.npmjs.org";
+    /// 256 MiB.
+    pub const default_max_download_bytes: u64 = 256 << 20;
+};
+
 /// Where a config key is read: a file and a line of it.
 pub const Site = struct { file: []const u8, line: u32 };
 
@@ -132,6 +145,7 @@ pub const Rules = struct {
     config: []const ConfigKey = &.{},
     /// The first that matches a package gives its platform.
     platform_detectors: []const PlatformDetector = &.{},
+    npm: Npm = .{},
 
     /// The value of the config key `key`, read at `site`. A key RULES.toml does not declare is refused (`undeclared_config_key`) with the
     /// file and line of the read; the message is allocated from `arena`.

@@ -4,10 +4,13 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
     # The download records it fetches, the executor that runs them as ordinary actions (their key, their record), the store's blobs, and
-    # the object store interface they go through.
+    # the object store interface they go through; the reader of an SRI string (npm_lock's `sri`) and the default of `max_download_bytes`
+    # (rules_toml's `Npm`).
     deps = [
         "//engine/actions:actions",
         "//engine/job:job",
+        "//engine/npm_lock:npm_lock",
+        "//engine/rules_toml:rules_toml",
         "//engine/store:store",
         "//graphstore:graph",
     ],
@@ -16,5 +19,6 @@ engine_module(
         "client_test.zig",
         "download_test.zig",
         "kit_test.zig",
+        "sri_test.zig",
     ],
 )

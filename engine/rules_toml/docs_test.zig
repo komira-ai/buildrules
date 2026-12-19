@@ -25,6 +25,7 @@ const section_names = [_][]const u8{
     "platforms",
     "toolchains",
     "config",
+    "npm",
     "platform_detectors",
 };
 
@@ -136,6 +137,7 @@ const good_page =
     \\p = "root//p:p"
     \\[toolchains]
     \\[config]
+    \\[npm]
     \\[[platform_detectors]]
     \\path = "."
     \\platform = "p"
@@ -180,6 +182,7 @@ test "faultsOf: a block of another kind, a block never closed, a page with no bl
             "page.md: no block shows `platforms`\n" ++
             "page.md: no block shows `toolchains`\n" ++
             "page.md: no block shows `config`\n" ++
+            "page.md: no block shows `npm`\n" ++
             "page.md: no block shows `platform_detectors`\n" ++
             "page.md: the tables of .buckconfig sections have no row for [buck2]\n" ++
             "page.md: the tables of .buckconfig sections have no row for [http]\n" ++

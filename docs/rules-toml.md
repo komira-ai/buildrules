@@ -28,6 +28,7 @@ The file has these keys at the top level. All of them are optional. The engine r
 | `platforms` | table | each platform: its name and its target |
 | `toolchains` | table | each toolchain: its name and its target |
 | `config` | table of tables | each configuration key: its type, its default and its documentation |
+| `npm` | table | where npm packages are downloaded from, and the cap of a download whose pin has no size |
 | `platform_detectors` | array of tables | which platform a package gets, by its path |
 
 Put all keys of the top level before the first table. For example, write `build_file_name`, `globals`, `ignore` and
@@ -89,6 +90,10 @@ doc = "Remove the debug symbols from release binaries."
 type = "list"
 default = ["-Wall", "-Wextra"]
 doc = "The warning flags of each C and C++ compile."
+
+[npm]
+registry = "https://registry.npmjs.org"
+max_download_bytes = 268435456
 
 [[platform_detectors]]
 path = "mobile/arm"
@@ -306,6 +311,24 @@ of these bytes:
 
 The order of the keys in the file does not change the digest. A change of a type or of a value changes the digest. The `doc` text is not
 part of the digest, so a change of a `doc` does not cause a new build.
+
+## npm
+
+`[npm]` holds the two settings of the npm packages the engine downloads (docs/design/npm-from-package-lock.md, section 1, "The
+settings"). Both keys are optional, and so is the section. The engine refuses any other key.
+
+- `registry`: a string, the URL every npm package is downloaded from, by its name and version:
+  `<registry>/<name>/-/<base>-<version>.tgz`. It is an `https` URL: `https://`, a host and its port if any, and a path if any, with no
+  user, query or fragment, in visible ASCII. It does not end with `/`. The default is `https://registry.npmjs.org`. Set it to use a
+  mirror: the pin of each package is its `integrity`, so a mirror cannot change the bytes, and the store keeps what it already holds.
+- `max_download_bytes`: an integer, 1 or more. A download whose pin has no size (an npm pin has none) stops after this many bytes and
+  stores nothing. The default is 268435456 (256 MiB).
+
+```toml
+[npm]
+registry = "https://npm.mirror.example/repository/npm"
+max_download_bytes = 536870912
+```
 
 ## platform_detectors
 

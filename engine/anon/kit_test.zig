@@ -90,6 +90,8 @@ pub const Fixture = struct {
     failure: analysis.Failure = .{},
     /// Whether each analysis has engine/dynamic's methods, each step it registers this module's (`registry.stepActions`).
     steps: bool = false,
+    /// The `results` each job's cache is given.
+    results: ?anon.Results = null,
 
     pub const Done = struct {
         node: *const config.configured.Node,
@@ -142,7 +144,7 @@ pub const Fixture = struct {
         o.* = try analysis.Outputs.init(f.a, n.label);
         const x = try actions.Actions.make(f.a, o, options);
         const cache = try f.a.create(anon.Cache);
-        cache.* = .{ .options = options, .storable_kinds = tset.storable_kinds };
+        cache.* = .{ .options = options, .storable_kinds = tset.storable_kinds, .results = f.results };
         try f.caches.append(f.a, cache);
         const exec: labels.Configuration = if (n.execution) |e| e.configuration.name() else .{ .name = "<unspecified>" };
         const dr: ?*dynamic.Registry = if (f.steps) try dynamic.Registry.make(f.a, x, .{

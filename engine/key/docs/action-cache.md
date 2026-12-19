@@ -90,7 +90,7 @@ by kind:
 | `write_macros_to_file` | count, the bytes of each output (strings) |
 | `copy` | mode (byte: 1 copy, 2 symlink), executable (optional bool) |
 | `symlinked_dir` | mode, executable (optional bool), count, then each entry's path in the directory and its input's sandbox path (strings) |
-| `download_file` | count, each pin (kind byte: 1 sha1, 2 sha256, 3 sha512; digest string), size (optional varint), executable (bool) |
+| `download_file` | count, each pin (kind byte: 1 sha1, 2 sha256, 3 sha512, 4 sha384; digest string), size (optional varint), executable (bool) |
 | `cas_artifact` | pin, size (varint), executable (bool) |
 
 A bool is a byte 0 or 1; an optional is a byte 0, or 1 and the value.
