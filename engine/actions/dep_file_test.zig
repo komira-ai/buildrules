@@ -23,6 +23,10 @@ test "artifact_tag: each call makes a new tag, written ArtifactTag(...); it take
     try kit.expectBodyRefused("    ctx.actions.artifact_tag(1)\n", "artifact_tag: got 1 arguments, want at most 0");
 }
 
+test "artifact_tag: a tag a dynamic step makes is its step's, keyed below its target's (defect: two steps' tags of one number equal)" {
+    try kit.expectBody("    a = ctx.actions.artifact_tag()\n    test_in_step(ctx.actions, 1)\n    b = ctx.actions.artifact_tag()\n    out = [test_tag_id(a).endswith(\"#0\"), \"/__dynamic_\" in test_tag_id(a), test_tag_id(b).endswith(\"/__dynamic_1__#1\"), test_tag_id(b).startswith(test_tag_id(a)[:-2])]\n", "[True, False, True, True]");
+}
+
 test "run: a dep file's record names the output its tag tags and the inputs it tags, by their indexes (defect: the dep file reads untagged inputs)" {
     try kit.expectBody(head ++
         \\    ctx.actions.run(cmd_args("cc", a, u.tag_inputs(h), t.tag_inputs(cmd_args(h, hidden = [a])), "-MF", t.tag_artifacts(d.as_output()), o.as_output()), category = "cc", dep_files = {"deps": t})
@@ -115,6 +119,24 @@ test "dep file: narrowing runs out of memory cleanly" {
             _ = try dep_file.narrow(a, run, &paths, &.{ "inc/a.h\nx", "gen" }, &refusal, &key);
             _ = try dep_file.narrow(a, run, &paths, &.{ "inc/a.h", null }, &refusal, &key);
             _ = try refusal.message(a, "k");
+        }
+    }.f);
+}
+
+/// A run's record with two dep files, one with inputs and one with none.
+const with_dep_files: record.Record = .{
+    .category = "run",
+    .identifier = null,
+    .inputs = &.{ .{ .base = .{ .source = .{ .cell = "root", .path = "a.h" } } }, .{ .base = .{ .source = .{ .cell = "root", .path = "b.h" } } } },
+    .outputs = &.{ .{ .path = "out/d", .type = .file, .content_based = true }, .{ .path = "out/o", .type = .file, .content_based = true } },
+    .payload = .{ .run = .{ .arguments = &.{"cc"}, .dep_files = &.{ .{ .key = "deps", .output = 1, .inputs = &.{ 0, 1 } }, .{ .key = "e", .output = 0, .inputs = &.{} } } } },
+};
+
+test "record: writing and reading a run's dep files runs out of memory cleanly" {
+    try kit.sweep({}, struct {
+        fn f(_: void, a: std.mem.Allocator) !void {
+            const back = try record.decode(a, try record.encode(a, with_dep_files));
+            try t.expectEqual(@as(usize, 2), back.payload.run.dep_files.len);
         }
     }.f);
 }

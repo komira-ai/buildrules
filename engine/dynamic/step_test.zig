@@ -127,7 +127,7 @@ test "dynamic_output: the callback must return None, and is called with ctx, the
         \\write in.txt [] -> [{t}/in.txt]: "i"
         \\dynamic 0 f of root//defs.bzl reads [{t}/in.txt] waits [] binds [{t}/out.txt] captures [out]
         \\step 0:
-        \\  write out.txt [] -> [{t}/out.txt]: "[root//:t ({L}), \"AnalysisContext\", [\"cas_artifact\", \"copied_dir\"], {<build artifact in.txt bound to root//:t ({L})>: <build artifact in.txt bound to root//:t ({L})>}, {<build artifact out.txt bound to root//:t ({L})>: <build artifact out.txt declared at root//defs.bzl:6:11-48>}]"
+        \\  write out.txt [] -> [{t}/out.txt]: "[root//:t ({L}), \"AnalysisContext\", [\"artifact_tag\", \"cas_artifact\"], {<build artifact in.txt bound to root//:t ({L})>: <build artifact in.txt bound to root//:t ({L})>}, {<build artifact out.txt bound to root//:t ({L})>: <build artifact out.txt declared at root//defs.bzl:6:11-48>}]"
     );
 }
 
