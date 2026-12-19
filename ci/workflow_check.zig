@@ -89,6 +89,7 @@ const side_by_side = [_][]const u8{
     // ci/blackbox_candidate.bxl and ci/mojo_versions.bxl and tools/query_checks, in the same job.
     "./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > \"$RUNNER_TEMP/mojo_versions.old\"",
     "./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks",
+    "./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64",
     "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > \"$RUNNER_TEMP/graph_absent.json\"",
     "./buck2 uquery -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > \"$RUNNER_TEMP/graph_given.json\"",
     "./ci-buildrules graph from-buck2 --uquery \"$RUNNER_TEMP/graph_absent.json\" --cell buildrules --trunk 1 --out \"$RUNNER_TEMP/graph\" --space absent",
@@ -982,6 +983,8 @@ const fixture_wf =
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > "$RUNNER_TEMP/mojo_versions.old"
     \\      - name: Side by side, step 2
     \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks
+    \\      - name: Side by side, the command line
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
     \\      - name: Side by side, step 3
     \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4

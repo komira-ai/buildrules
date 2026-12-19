@@ -152,6 +152,10 @@ jobs:
       - name: Build the query checks
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks
 
+      # The command line that stores and queries the graph: this job is not the shard that builds it (the `cli` shard), so it builds its own.
+      - name: Build the linux-x86_64 command line the query checks read the graph with
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
+
       - run: chmod +x ci-buildrules ci-query-checks
 
       - name: Buck2's graph of the packages the query checks read
