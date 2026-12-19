@@ -56,9 +56,11 @@ fn expectFails(comptime body: []const u8, message: []const u8) !void {
 const bind = "    ctx.actions.run(inputs = [], outputs = [o])\n";
 
 test "tag: an ArtifactTag is written ArtifactTag(...), equal to itself alone, a key of a dict, with two methods" {
-    try expectGot(bind ++ "    got = [repr(t0), type(t0), t0 == t0, t0 == t1, t0 == test_tag(0), len({t0: 1, t1: 2, test_tag(0): 3}), dir(t0)]\n",
-        \\["ArtifactTag(...)", "ArtifactTag", True, False, True, 2, ["tag_artifacts", "tag_inputs"]]
+    try expectGot(bind ++ "    d = {t0: 1, t1: 2}\n    d[test_tag(0)] = 3\n    got = [repr(t0), type(t0), t0 == t0, t0 == t1, t0 == test_tag(0), len(d), d[t0], dir(t0)]\n",
+        \\["ArtifactTag(...)", "ArtifactTag", True, False, True, 2, 3, ["tag_artifacts", "tag_inputs"]]
     );
+    // Two equal tags are one key: a dict written with both is refused, as any dict written with a key twice.
+    try expectFails(bind ++ "    got = {t0: 1, test_tag(0): 2}\n", "duplicate key: ArtifactTag(...)");
     try expectFails(bind ++ "    got = t0.tag_inputs()\n", "tag_inputs: missing argument");
     try expectFails(bind ++ "    got = t0.tag_artifacts(a, b)\n", "tag_artifacts: got 2 arguments, want at most 1");
 }
@@ -68,7 +70,7 @@ test "tag: a command-line argument tagged is a TaggedCommandLine, rendered as th
         \\["StarlarkTaggedCommandLine(TaggedValue(<source artifact a.c>, tagged ArtifactTag(...)))", "TaggedCommandLine", "TaggedValue([<source artifact a.c>], tagged ArtifactTag(...))", "TaggedValue"]
     );
     try expectGot(bind ++ "    got = [get_args(cmd_args(\"x\", t0.tag_inputs(cmd_args(a, b)), t1.tag_artifacts(\"s\"))), check_written(t0.tag_artifacts([a]))]\n",
-        \\[["x", "a.c", "b.c", "s"], "TaggedValue([<source artifact a.c>], tagged ArtifactTag(...))"]
+        \\[["x", "./a.c", "./b.c", "s"], "TaggedValue([<source artifact a.c>], tagged ArtifactTag(...))"]
     );
     // A TaggedValue is no argument of a command line.
     try expectFails(bind ++ "    got = cmd_args(t0.tag_artifacts([a]))\n", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (TaggedValue([<source artifact a.c>], tagged ArtifactTag(...)),))`");
