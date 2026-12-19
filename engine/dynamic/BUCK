@@ -23,6 +23,7 @@ engine_module(
         "kit_test.zig",
         "new_test.zig",
         "output_test.zig",
+        "step_actions_test.zig",
         "step_test.zig",
         "values_test.zig",
     ],

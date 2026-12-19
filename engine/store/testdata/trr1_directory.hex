@@ -1,0 +1,36 @@
+# The target result record, version 1 (engine/store/docs/store-layout.md): a symlink, a directory and an empty executable file, sorted by
+# name; two actions, one test result, and one call of the package's evaluation.
+# Each line: bytes in hex, then what they are after a '#'. tr_record_golden_test.zig reads them and checks them both ways.
+54 52 52 01                       # magic TRR, version 1
+bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb  # the target key it answers
+bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb
+c8 01                             # providers: size 200, sha256:
+12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12
+12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12
+03                                # outputs: 3
+03 62 69 6e                       #   bin
+03 04 74 6f 6f 6c                 #   a symlink to "tool"
+03 67 65 6e                       #   gen
+02                                #   a directory, the digest of its root's folder record:
+33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33
+33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33
+04 74 6f 6f 6c                    #   tool
+01 01 ed                          #   a file, mode 0755
+00                                #   size 0, the SHA-256 of nothing
+e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24
+27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55
+02                                # action keys: 2, sorted
+22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22
+22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22
+23 23 23 23 23 23 23 23 23 23 23 23 23 23 23 23
+23 23 23 23 23 23 23 23 23 23 23 23 23 23 23 23
+01                                # test result keys: 1
+31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 31
+31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 31
+01                                # the package's calls: 1
+01 04 42 55 43 4b                 #   read BUCK
+01                                #   saw the digest:
+41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41
+41 41 41 41 41 41 41 41 41 41 41 41 41 41 41 41
+00                                # the key's reads: 0
+05 31 2e 32 2e 33                 # engine: 1.2.3
