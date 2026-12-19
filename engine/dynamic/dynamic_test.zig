@@ -11,6 +11,7 @@ test {
     _ = @import("capture_test.zig");
     _ = @import("new_test.zig");
     _ = @import("output_test.zig");
+    _ = @import("step_actions_test.zig");
     _ = @import("step_test.zig");
     _ = @import("values_test.zig");
 }

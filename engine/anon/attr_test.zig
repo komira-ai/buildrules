@@ -384,3 +384,28 @@ test "anon attr: a select() default of any type is refused, naming the type and 
         );
     }
 }
+
+test "anon attr: a dep takes another anon target's request, given as a dependency on its providers (defect: a request refused, or given as the request)" {
+    try kit.expectBody(comptime echo("attrs.one_of(attrs.dep(), attrs.string())"),
+        \\    inner = ctx.actions.anon_target(echo, {"v": "inner"})
+        \\    return ctx.actions.anon_target(echo, {"v": inner}).promise.map(lambda p: [DefaultInfo(), OutInfo(out = [repr(p[P].x), type(p[P].x), p[P].x[P].x])])
+    , "[\"<dependency anon//:echo (<unspecified>)>\", \"Dependency\", \"inner\"]");
+}
+
+test "anon attr: a request given to a type that takes no dependency, or to a toolchain dependency, is refused, the attribute named (defect: taken as a plain value)" {
+    const plain =
+        \\def _plain_impl(ctx):
+        \\    return [DefaultInfo()]
+        \\
+        \\plain = anon_rule(impl = _plain_impl, attrs = {}, artifact_promise_mappings = {})
+        \\
+    ;
+    const body =
+        \\    ctx.actions.anon_target(echo, {"v": ctx.actions.anon_target(plain, {})})
+        \\    return [DefaultInfo()]
+    ;
+    const site = "ctx.actions.anon_target(plain, {})";
+    try kit.expectBodyAt(comptime echo("attrs.string()") ++ plain, body, "error: Error coercing attribute `v`\n\nCaused by:\n    Expected value of type `string`, got value with type `AnonTarget` (value was `<anon target declared at @>`)", &.{site});
+    try kit.expectBodyAt(comptime echo("attrs.any()") ++ plain, body, "error: Error coercing attribute `v`\n\nCaused by:\n    Cannot coerce value of type `AnonTarget` to any: `<anon target declared at @>`", &.{site});
+    try kit.expectBodyRefused(comptime echo("attrs.toolchain_dep()") ++ plain, body, "Error coercing attribute `v`\n\nCaused by:\n    `transition_dep`, and `toolchain_dep` are not supported. By design, anon targets do not support configurations/transitions.");
+}
