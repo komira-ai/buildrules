@@ -22,6 +22,7 @@ const bg = @import("buck2_graph");
 const graph = @import("graph.zig");
 const Allocator = std.mem.Allocator;
 const Label = labels.Label;
+const Id = graph.Id;
 const CellPath = labels.CellPath;
 const Node = graph.Node;
 const Value = graph.Value;
@@ -102,11 +103,9 @@ pub const Stored = struct {
     }
 
     /// The targets of the package `dir`, in its order; null when the graph has no package there.
-    pub fn packageTargets(self: *Stored, a: Allocator, dir: CellPath, failure: *Failure) Error!?[]const Label {
+    pub fn packageTargets(self: *Stored, a: Allocator, dir: CellPath, failure: *Failure) Error!?[]const Id {
         const p = try self.package(a, dir, failure) orelse return null;
-        var out: std.ArrayList(Label) = .empty;
-        try appendNames(a, &out, p);
-        return out.items;
+        return try namesOf(a, p);
     }
 
     pub fn view(self: *Stored) graph.GraphView {
@@ -132,7 +131,8 @@ pub const Stored = struct {
         return at.decodePackage(a, row) catch |err| return rowFailed(a, failure, "attrs", text, err);
     }
 
-    fn find(self: *Stored, a: Allocator, label: Label, failure: *Failure) Error!*const Node {
+    fn find(self: *Stored, a: Allocator, id: Id, failure: *Failure) Error!*const Node {
+        const label = id.label;
         const text = try (Label{ .cell = label.cell, .package = label.package, .name = label.name }).text(a);
         const h = h64(text);
         const row = try self.get(a, "attrs", &at.key(at.node_row, h), failure) orelse {
@@ -150,16 +150,16 @@ pub const Stored = struct {
             .label = try labelOf(a, n.label, failure),
             .rule_type = t.kind,
             .buildfile = n.buildfile,
-            .deps = try labelsOf(a, n.deps, failure),
-            .configuration_deps = try labelsOf(a, n.configuration_deps, failure),
-            .tests = try labelsOf(a, n.tests, failure),
+            .deps = try idsOf(a, n.deps, failure),
+            .configuration_deps = try idsOf(a, n.configuration_deps, failure),
+            .tests = try idsOf(a, n.tests, failure),
             .oncall = n.oncall,
             .tree_modifiers = if (n.tree_modifiers) |v| try valueOf(a, v) else null,
         };
         if (n.kinds) |k| {
-            out.target_deps = try labelsOf(a, k.target, failure);
-            out.exec_deps = try labelsOf(a, k.exec, failure);
-            out.toolchain_deps = try labelsOf(a, k.toolchain, failure);
+            out.target_deps = try idsOf(a, k.target, failure);
+            out.exec_deps = try idsOf(a, k.exec, failure);
+            out.toolchain_deps = try idsOf(a, k.toolchain, failure);
         } else out.dep_kinds = false;
         const inputs = try a.alloc(CellPath, n.inputs.len);
         for (n.inputs, inputs) |s, *p| p.* = try cellPathOf(a, s, failure);
@@ -170,33 +170,33 @@ pub const Stored = struct {
         return out;
     }
 
-    fn node(ptr: *anyopaque, a: Allocator, label: Label, failure: *Failure) Error!*const Node {
-        return cast(ptr).find(a, label, failure);
+    fn node(ptr: *anyopaque, a: Allocator, id: Id, failure: *Failure) Error!*const Node {
+        return cast(ptr).find(a, id, failure);
     }
 
-    fn deps(ptr: *anyopaque, a: Allocator, label: Label, failure: *Failure) Error![]const Label {
-        return (try cast(ptr).find(a, label, failure)).deps;
+    fn deps(ptr: *anyopaque, a: Allocator, id: Id, failure: *Failure) Error![]const Id {
+        return (try cast(ptr).find(a, id, failure)).deps;
     }
 
-    fn rdeps(ptr: *anyopaque, a: Allocator, label: Label, failure: *Failure) Error![]const Label {
+    fn rdeps(ptr: *anyopaque, a: Allocator, id: Id, failure: *Failure) Error![]const Id {
         const self = cast(ptr);
-        const text = try label.text(a);
+        const text = try id.label.text(a);
         const p = gt.edgePrefix(gt.edge_dep, h64(text));
         var buf: [gt.edge_prefix_len]u8 = undefined;
         var s = self.reader.scan("edges_rev", &p, gt.prefixEnd(&buf, &p)) catch |err| return readFailed(a, failure, "edges_rev", err);
         defer s.deinit();
-        var out: std.ArrayList(Label) = .empty;
+        var out: std.ArrayList(Id) = .empty;
         while (s.next() catch |err| return readFailed(a, failure, "edges_rev", err)) |e| {
             const other = gt.decodeEdge(e.value) catch |err| return rowFailed(a, failure, "edges_rev", text, err);
-            try out.append(a, try labelOf(a, try a.dupe(u8, other), failure));
+            try out.append(a, .{ .label = try labelOf(a, try a.dupe(u8, other), failure) });
         }
         return out.items;
     }
 
     /// The package of `path` is the deepest package of its cell above it; its targets that the path's `files` row names own it.
-    fn owner(ptr: *anyopaque, a: Allocator, path: CellPath, failure: *Failure) Error![]const Label {
+    fn owner(ptr: *anyopaque, a: Allocator, path: CellPath, failure: *Failure) Error![]const Id {
         const self = cast(ptr);
-        var out: std.ArrayList(Label) = .empty;
+        var out: std.ArrayList(Id) = .empty;
         var rest = path.path;
         const p = while (rest.len > 0) {
             rest = if (std.mem.lastIndexOfScalar(u8, rest, '/')) |i| rest[0..i] else "";
@@ -215,21 +215,21 @@ pub const Stored = struct {
             const text = try l.text(a);
             for (f.owners) |o| {
                 if (!std.mem.eql(u8, o, text)) continue;
-                try out.append(a, l);
+                try out.append(a, .{ .label = l });
                 break;
             }
         }
         return out.items;
     }
 
-    fn byPattern(ptr: *anyopaque, a: Allocator, pattern: labels.Pattern, failure: *Failure) Error![]const Label {
+    fn byPattern(ptr: *anyopaque, a: Allocator, pattern: labels.Pattern, failure: *Failure) Error![]const Id {
         const self = cast(ptr);
-        var out: std.ArrayList(Label) = .empty;
+        var out: std.ArrayList(Id) = .empty;
         switch (pattern) {
-            .target => |t| try out.append(a, (try self.find(a, t, failure)).label),
+            .target => |t| try out.append(a, .{ .label = (try self.find(a, .{ .label = t }, failure)).label }),
             .package => |dir| {
                 const p = try self.package(a, dir, failure) orelse return missingPackage(a, dir, failure);
-                try appendNames(a, &out, p);
+                return namesOf(a, p);
             },
             .recursive => |dir| {
                 const lo = [_]u8{at.package_row};
@@ -242,15 +242,17 @@ pub const Stored = struct {
                     if ((CellPath{ .cell = p.cell, .path = p.path }).startsWith(dir)) try under.append(a, p);
                 }
                 std.mem.sort(at.Package, under.items, {}, byDir);
-                for (under.items) |p| try appendNames(a, &out, p);
+                for (under.items) |p| try out.appendSlice(a, try namesOf(a, p));
             },
         }
         return out.items;
     }
 };
 
-fn appendNames(a: Allocator, out: *std.ArrayList(Label), p: at.Package) Allocator.Error!void {
-    for (p.names) |name| try out.append(a, .{ .cell = p.cell, .package = p.path, .name = name });
+fn namesOf(a: Allocator, p: at.Package) Allocator.Error![]const Id {
+    const out = try a.alloc(Id, p.names.len);
+    for (p.names, out) |name, *id| id.* = .{ .label = .{ .cell = p.cell, .package = p.path, .name = name } };
+    return out;
 }
 
 /// The packages under one directory are of one cell, so their directories order them.
@@ -281,9 +283,9 @@ fn labelOf(a: Allocator, s: []const u8, failure: *Failure) Error!Label {
     return .{ .cell = l.cell, .package = l.pkg, .name = l.name };
 }
 
-fn labelsOf(a: Allocator, items: []const []const u8, failure: *Failure) Error![]const Label {
-    const out = try a.alloc(Label, items.len);
-    for (items, out) |s, *l| l.* = try labelOf(a, s, failure);
+fn idsOf(a: Allocator, items: []const []const u8, failure: *Failure) Error![]const Id {
+    const out = try a.alloc(Id, items.len);
+    for (items, out) |s, *l| l.* = .{ .label = try labelOf(a, s, failure) };
     return out;
 }
 

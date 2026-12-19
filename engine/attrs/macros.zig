@@ -25,7 +25,7 @@
 //! | `exe t` | `exe` | `t`, an `exec_dep` |
 //! | `exe_target t` | `exe` | `t`, a `dep` |
 //! | `source path` | `source` | the file or directory of the package |
-//! | `query_targets q`, `query_outputs q`, `query_targets_and_outputs [sep] q` | `query` (kept as written: its evaluation comes with the query in analysis) | none yet |
+//! | `query_targets q`, `query_outputs q`, `query_targets_and_outputs [sep] q` | `query`: the query as written, with its target literals (deps.zig, `query`) | each literal of `q`, a `dep` |
 //! | `name` (no argument) | `unkeyed`, a user's placeholder a dependency's `TemplatePlaceholderInfo` names | none |
 //! | `name t` or `name t arg`, `name` not `classpath_abi`, `maven_coords`, `output` or `query_paths` | `keyed`, looked up in `t`'s `TemplatePlaceholderInfo` | `t`, a `dep` |
 //!
@@ -169,11 +169,13 @@ pub const Expansion = enum {
     }
 };
 
-/// A query macro: what it expands to, the separator of `query_targets_and_outputs` (null: a space), and the query as written.
+/// A query macro: what it expands to, the separator of `query_targets_and_outputs` (null: a space), the query as written, and its target
+/// literals (equality and the texts read the query alone).
 pub const Query = struct {
     expansion: Expansion,
     separator: ?[]const u8 = null,
     query: []const u8,
+    literals: []const node_value.QueryLiteral = &.{},
 };
 
 /// What a macro names (the module comment's table).
@@ -330,7 +332,8 @@ fn what(ctx: *Ctx, name: []const u8, args: []const []const u8) Error!What {
     for (std.enums.values(Expansion)) |e| {
         if (is(name, e.word())) {
             if (args.len == 0 or args.len > 2) return ctx.fail("Incorrect number of args to macro `{}` (had {} args)", &.{ .{ .s = name }, .{ .u = args.len } });
-            return .{ .query = .{ .expansion = e, .separator = if (args.len == 2 and e == .targets_and_outputs) args[0] else null, .query = args[args.len - 1] } };
+            const q = try deps.query(ctx, args[args.len - 1]);
+            return .{ .query = .{ .expansion = e, .separator = if (args.len == 2 and e == .targets_and_outputs) args[0] else null, .query = q.text, .literals = q.literals } };
         }
     }
     if (args.len == 0) return .{ .unkeyed = name };

@@ -1,0 +1,62 @@
+# The cases of Buck2's tests/core/query/cquery (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust tests; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/cquery/. A command's spaces inside one word are `\s` (tables.zig),
+# so Buck2's query text is kept as the test gives it.
+#
+# Buck2's tests reduce a result to labels, or compare it after `replace_hash`; the rows read the same text:
+# - `hashed` is `replace_hash(stdout)` compared whole, which is the one line (or the two lines) the test expects once each label is
+#   reduced to what the test's `assert_eq!` names. test_attrfilter reduces each line to the label before ` (` and compares a set; for a
+#   query with one target literal the set is that label or nothing, so the row is the whole line `LABEL (CFG#<HASH>)` (the configuration
+#   is the one the platform gives) or, for the empty set, the stream lacks `//`.
+# - A stdout that must be empty (`assert_eq!(stdout, "")`) is the match `lacks` with the text `//`: the tables have no empty text, and every
+#   line cquery prints is a label, which holds `//`. The row's exit is 0, so a failed command is not an empty result.
+# - The id of a row is `FILE::FUNCTION#LINE`, the line of the check: the query of the list item it runs (test_attrfilter, the owner loops),
+#   the assertion otherwise. A loop over a one-line list of labels has one row for each item, the id `...#LINE:ITEM`, and a second check
+#   on the same line is `...#LINE:WHAT`. The source is the file and the LINE of the id.
+# - Rows of a data directory with an untranslatable `.buckconfig` are not here; their tests are in exclusions.tsv.
+#
+# id	dir	argv	setup	exit	stream	match	text	source
+test_attrfilter::test_configured_attribute_filters#18	test_attrfilter_data	cquery attrfilter(text,\shello,\sroot//:plain) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:plain (root//:chosen#<HASH>)\n	test_attrfilter.rs:18
+test_attrfilter::test_configured_attribute_filters#20	test_attrfilter_data	cquery attrregexfilter(text,\s'^he.lo$',\sroot//:plain) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:plain (root//:chosen#<HASH>)\n	test_attrfilter.rs:20
+test_attrfilter::test_configured_attribute_filters#23	test_attrfilter_data	cquery attrfilter(strings,\slast,\sroot//:plain) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:plain (root//:chosen#<HASH>)\n	test_attrfilter.rs:23
+test_attrfilter::test_configured_attribute_filters#24	test_attrfilter_data	cquery attrfilter(strings,\smissing,\sroot//:plain) --target-platforms=root//:chosen	-	0	stdout	lacks	//	test_attrfilter.rs:24
+test_attrfilter::test_configured_attribute_filters#26	test_attrfilter_data	cquery attrfilter(text,\sfallback,\sroot//:defaults) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:defaults (root//:chosen#<HASH>)\n	test_attrfilter.rs:26
+test_attrfilter::test_configured_attribute_filters#29	test_attrfilter_data	cquery attrfilter(strings,\sanything,\sroot//:defaults) --target-platforms=root//:chosen	-	0	stdout	lacks	//	test_attrfilter.rs:29
+test_attrfilter::test_configured_attribute_filters#30	test_attrfilter_data	cquery attrfilter(missing_attribute,\sanything,\sroot//:plain) --target-platforms=root//:chosen	-	0	stdout	lacks	//	test_attrfilter.rs:30
+test_attrfilter::test_configured_attribute_filters#32	test_attrfilter_data	cquery attrfilter(strings,\sprefix,\sroot//:selected) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:selected (root//:chosen#<HASH>)\n	test_attrfilter.rs:32
+test_attrfilter::test_configured_attribute_filters#36	test_attrfilter_data	cquery attrfilter(strings,\sselected,\sroot//:selected) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:selected (root//:chosen#<HASH>)\n	test_attrfilter.rs:36
+test_attrfilter::test_configured_attribute_filters#39	test_attrfilter_data	cquery attrfilter(strings,\sunselected,\sroot//:selected) --target-platforms=root//:chosen	-	0	stdout	lacks	//	test_attrfilter.rs:39
+test_attrfilter::test_configured_attribute_filters#41	test_attrfilter_data	cquery attrfilter(text,\shelloworld,\sroot//:selected) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:selected (root//:chosen#<HASH>)\n	test_attrfilter.rs:41
+test_attrfilter::test_configured_attribute_filters#44	test_attrfilter_data	cquery attrfilter(text,\shello,\sroot//:selected) --target-platforms=root//:chosen	-	0	stdout	lacks	//	test_attrfilter.rs:44
+test_attrfilter::test_configured_attribute_filters#45	test_attrfilter_data	cquery attrfilter(mixed,\snested,\sroot//:mixed) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:mixed (root//:chosen#<HASH>)\n	test_attrfilter.rs:45
+test_attrfilter::test_configured_attribute_filters#46	test_attrfilter_data	cquery attrfilter(mixed,\s'17',\sroot//:mixed) --target-platforms=root//:chosen	-	0	stdout	hashed	root//:mixed (root//:chosen#<HASH>)\n	test_attrfilter.rs:46
+test_attrfilter::test_configured_attribute_filters#71	test_attrfilter_data	cquery attrfilter(strings,\sselected,\sroot//:selected) --target-platforms=root//:other	-	0	stdout	lacks	//	test_attrfilter.rs:71
+test_attrfilter::test_configured_attribute_filters#78	test_attrfilter_data	cquery attrfilter(strings,\sunselected,\sroot//:selected) --target-platforms=root//:other	-	0	stdout	contains	root//:selected (	test_attrfilter.rs:78
+test_compatible_with::test_compatible_with#15:pass	test_compatible_with_data	cquery root//:pass	-	0	stdout	hashed	root//:pass (root//:platform1#<HASH>)\n	test_compatible_with.rs:15
+test_compatible_with::test_compatible_with#15:pass2	test_compatible_with_data	cquery root//:pass2	-	0	stdout	hashed	root//:pass2 (root//:platform1#<HASH>)\n	test_compatible_with.rs:15
+test_compatible_with::test_compatible_with#26:fail	test_compatible_with_data	cquery root//:fail	-	0	stdout	lacks	//	test_compatible_with.rs:26
+test_compatible_with::test_compatible_with#26:fail2	test_compatible_with_data	cquery root//:fail2	-	0	stdout	lacks	//	test_compatible_with.rs:26
+test_filter::test_cquery_filter_should_not_include_configuration#18	test_filter_data	cquery //...	-	0	stdout	hashed	root//:aaaaa (<unbound>)\nroot//:bbbbb (root//:aaaaa#<HASH>)\n	test_filter.rs:18
+test_filter::test_cquery_filter_should_not_include_configuration#29	test_filter_data	cquery filter('^root//:bbbbb$',\s//...)	-	0	stdout	hashed	root//:bbbbb (root//:aaaaa#<HASH>)\n	test_filter.rs:29
+test_cquery::test_visibility#254	test_cquery_data/visibility	cquery self//:pass1	-	0	stdout	contains	self//:pass1	test_cquery.rs:254
+test_cquery::test_visibility#255	test_cquery_data/visibility	cquery self//:pass2	-	0	stdout	contains	self//:pass2	test_cquery.rs:255
+test_cquery::test_visibility#256	test_cquery_data/visibility	cquery self//:pass3	-	0	stdout	contains	self//:pass3	test_cquery.rs:256
+test_cquery::test_visibility#257	test_cquery_data/visibility	cquery self//:pass4	-	0	stdout	contains	self//:pass4	test_cquery.rs:257
+test_cquery::test_visibility#264	test_cquery_data/visibility	cquery self//:fail1	-	nonzero	stderr	contains	not visible to `self//:fail1`	test_cquery.rs:264
+test_cquery::test_visibility#265	test_cquery_data/visibility	cquery self//:fail2	-	nonzero	stderr	contains	not visible to `self//:fail2`	test_cquery.rs:265
+test_cquery::test_visibility#266	test_cquery_data/visibility	cquery self//:fail3	-	nonzero	stderr	contains	not visible to `self//:fail3`	test_cquery.rs:266
+test_cquery::test_visibility#267	test_cquery_data/visibility	cquery self//:fail4	-	nonzero	stderr	contains	not visible to `self//:fail4`	test_cquery.rs:267
+test_cquery::test_testsof#286	test_cquery_data/testsof	cquery testsof(//:foo_lib) --target-platforms //:platform_default_tests	-	0	stdout	contains	root//:foo_test	test_cquery.rs:286
+test_cquery::test_testsof#287	test_cquery_data/testsof	cquery testsof(//:foo_lib) --target-platforms //:platform_default_tests	-	0	stdout	lacks	root//:foo_extra_test	test_cquery.rs:287
+test_cquery::test_testsof#288	test_cquery_data/testsof	cquery testsof(//:foo_lib) --target-platforms //:platform_default_tests	-	0	stdout	lacks	root//:foo_lib	test_cquery.rs:288
+test_cquery::test_testsof#298	test_cquery_data/testsof	cquery testsof(//:foo_lib) --target-platforms //:platform_more_tests	-	0	stdout	contains	root//:foo_test	test_cquery.rs:298
+test_cquery::test_testsof#299	test_cquery_data/testsof	cquery testsof(//:foo_lib) --target-platforms //:platform_more_tests	-	0	stdout	contains	root//:foo_extra_test	test_cquery.rs:299
+test_cquery::test_testsof#300	test_cquery_data/testsof	cquery testsof(//:foo_lib) --target-platforms //:platform_more_tests	-	0	stdout	lacks	root//:foo_lib	test_cquery.rs:300
+test_cquery::test_declared_deps_query	test_cquery_data/deps_query	cquery root//:declared_deps	-	nonzero	stderr	contains	Error parsing target pattern `$declared_deps`	test_cquery.rs:329
+test_cquery_with_transition::test_attrfilter_preserves_forward_node_attributes#22	test_cquery_with_transition_data	cquery attrfilter(labels,\stransitioned-label,\sroot//:buck) --target-platforms=root//:p	-	0	stdout	hashed	root//:buck (transitioned-to-reindeer#<HASH>)\n	test_cquery_with_transition.rs:22
+test_cquery_with_transition::test_attrfilter_preserves_forward_node_attributes#33	test_cquery_with_transition_data	cquery attrregexfilter(actual,\s'root//:buck',\sroot//:buck) --target-platforms=root//:p	-	0	stdout	hashed	root//:buck (root//:p#<HASH>)\n	test_cquery_with_transition.rs:33
+test_cquery_with_transition::test_cquery_transition_without_target_universe#61	test_cquery_with_transition_data	cquery root//:buck --target-platforms=root//:p	-	0	stdout	hashed	root//:buck (root//:p#<HASH>)\nroot//:buck (transitioned-to-reindeer#<HASH>)\n	test_cquery_with_transition.rs:61
+test_cquery_with_transition::test_cquery_transition_with_target_universe#96	test_cquery_with_transition_data	cquery root//:buck --target-platforms=root//:p --target-universe root//:buck	-	0	stdout	hashed	root//:buck (root//:p#<HASH>)\nroot//:buck (transitioned-to-reindeer#<HASH>)\n	test_cquery_with_transition.rs:96
+test_owner::test_owner_without_universe_correct#17	test_owner_data/deprecated_correct	cquery owner(bin.sh)	-	0	stdout	lacks	//	test_owner.rs:17
+test_owner::test_owner_without_universe_correct#21	test_owner_data/deprecated_correct	cquery owner(bin.sh)	-	0	stderr	contains	Query has no target literals and `--target-universe` is not specified	test_owner.rs:21
+test_owner_isolated::test_cquery_owner_missing_file_without_explicit_universe#78	test_owner_isolated_data/simple	cquery owner(bin/missing.file)	-	0	stdout	lacks	//	test_owner_isolated.rs:78

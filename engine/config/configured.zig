@@ -11,12 +11,17 @@
 //!    `attrs.exec_dep`, built for the configuration of the target's execution platform; each `attrs.toolchain_dep`, the toolchain built
 //!    for `cfg` with the target's execution platform; the target of each macro of an `attrs.arg` as a dependency of the macro's kind
 //!    (`$(location t)` a `dep`, `$(exe t)` an `exec_dep`, `$(location_toolchain t)` a `toolchain_dep`: attrs' macros.zig), its label in
-//!    the value then configured. A `toolchain_dep` naming a target whose rule is not a toolchain rule
-//!    (`is_toolchain_rule = True`) is refused, ``Target `<label>` was used as a toolchain_dep, but is not a toolchain rule``; an
-//!    `attrs.dep` or an `attrs.exec_dep` naming one whose rule is, ``Target `<label>` was used not as a toolchain_dep, but is a toolchain
-//!    rule``;
+//!    the value then configured; each target literal of an `attrs.query` and of a query macro (attrs' deps.zig, `query`) a plain `dep`
+//!    built for `cfg` (Buck2's `QueryAttrBase::configure` configures each with the node's own configuration, as an `attrs.dep` with no
+//!    transition), its label in the value then configured. `Node.dep_kinds` keeps the kind each dependency was first met as. A
+//!    `toolchain_dep` naming a target whose rule is not a toolchain rule (`is_toolchain_rule = True`) is refused, ``Target `<label>` was
+//!    used as a toolchain_dep, but is not a toolchain rule``; an `attrs.dep` or an
+//!    `attrs.exec_dep` naming one whose rule is, ``Target `<label>` was used not as a toolchain_dep, but is a toolchain rule``;
 //! 3. its execution platform (below), when it has an `exec_dep` or a `toolchain_dep`, or its rule is a toolchain rule;
-//! 4. each dependency configured: one that is incompatible makes the target incompatible, the dependency's reason its cause.
+//! 4. each dependency configured: one that is incompatible makes the target incompatible, the dependency's reason its cause;
+//! 5. each dependency's `visibility` checked against the target (engine/rule's `visibility.checkEdge`): a dependency in another package
+//!    whose `visibility` does not hold the target is refused with Buck2's text, ``<dep> is not visible to <target> (run `buck2 uquery
+//!    --output-attribute visibility <dep>` to check the visibility)``.
 //!
 //! **Transitions** (transition.zig applies one). Each `attrs.transition_dep` whose attribute names a transition object is built for
 //! the configuration the transition gives for `cfg` and the attributes it reads; each `attrs.split_transition_dep`, for each
@@ -145,6 +150,9 @@ pub const Node = struct {
     execution: ?*const platform.Execution,
     /// Each dependency configured, once each, in the order first met.
     deps: []const *const Node,
+    /// The kind each of `deps` was first met as, beside it: `attrs.dep`, a transition dependency, a target literal of a query and a
+    /// macro of an `attrs.arg` of that kind are `dep`; a forward node's one dependency is a `dep`. Empty only with no `deps`.
+    dep_kinds: []const attrs.types.DepKind = &.{},
     /// A forward node (Buck2's): the target its rule's incoming transition moved to another configuration, which this node stands
     /// for in its own (its `values` are that target's, and it depends on it alone).
     forward: ?*const Node = null,
@@ -253,8 +261,10 @@ pub const Targets = struct {
         };
         const deps = try a.alloc(*const Node, 1);
         deps[0] = actual;
+        const kinds = try a.alloc(attrs.types.DepKind, 1);
+        kinds[0] = .dep;
         const node = try a.create(Node);
-        node.* = .{ .label = own, .node = n, .values = actual.values, .execution = null, .deps = deps, .forward = actual };
+        node.* = .{ .label = own, .node = n, .values = actual.values, .execution = null, .deps = deps, .dep_kinds = kinds, .forward = actual };
         return .{ .node = node };
     }
 
@@ -274,14 +284,21 @@ pub const Targets = struct {
         const toolchain = n.rule.kind == .toolchain;
         const needs = found.exec_deps.items.len + found.toolchain_deps.items.len != 0;
         const chosen = exec orelse if (needs or toolchain) try ts.execution(c, cfg, &found, needs) else null;
-        var deps: std.ArrayList(*const Node) = .empty;
+        var deps: Deps = .{};
         const values = try a.alloc(NodeValue, c.values.len);
         for (c.values, values) |v, *o| switch (try ts.rewrite(v, &c, cfg, chosen, &deps)) {
             .value => |x| o.* = x,
             .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
         };
+        for (deps.nodes.items) |d| {
+            var refusal: rule.visibility.Refusal = .{};
+            rule.visibility.checkEdge(a, n, d.node, &refusal) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.NotVisible => return g.refuse("{s}", &.{refusal.message}),
+            };
+        }
         const node = try a.create(Node);
-        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = deps.items };
+        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = deps.nodes.items, .dep_kinds = deps.kinds.items };
         if (toolchain) node.label.exec = if (chosen) |e| e.configuration.name() else data.Configuration.name(&unspecified_exec);
         return .{ .node = node };
     }
@@ -331,7 +348,7 @@ pub const Targets = struct {
     /// the attribute names a transition object, the dependency configured for the configuration the transition gives (each, split:
     /// a dict of each key to its dependency), each added to `deps` once; else `d` as it is (a transition a target gives through
     /// `TransitionInfo` comes from an analysis, which the engine does not run).
-    fn transitioned(ts: *Targets, d: *const attrs.node_value.TransitionDep, owner: *const resolve.Configured, cfg: *const data.Configuration, deps: *std.ArrayList(*const Node)) Error!Rewritten {
+    fn transitioned(ts: *Targets, d: *const attrs.node_value.TransitionDep, owner: *const resolve.Configured, cfg: *const data.Configuration, deps: *Deps) Error!Rewritten {
         const g = ts.g;
         const a = g.a;
         const tr = d.object orelse return .{ .value = .{ .transition_dep = d } };
@@ -356,16 +373,14 @@ pub const Targets = struct {
     }
 
     /// The dependency of `d` configured for `to`, as a value holding its configured label, added to `deps` once.
-    fn depIn(ts: *Targets, d: *const attrs.node_value.TransitionDep, to: *const data.Configuration, deps: *std.ArrayList(*const Node)) Error!Rewritten {
+    fn depIn(ts: *Targets, d: *const attrs.node_value.TransitionDep, to: *const data.Configuration, deps: *Deps) Error!Rewritten {
         const a = ts.g.a;
         _ = try ts.g.node(d.target.label);
         const node = switch (try ts.configure(d.target.label, to, null)) {
             .node => |x| x,
             .incompatible => |r| return .{ .incompatible = r },
         };
-        for (deps.items) |x| {
-            if (x == node) break;
-        } else try deps.append(a, node);
+        try deps.add(a, node, .dep);
         const held = try a.create(Dep);
         held.* = .{ .target = .{ .label = d.target.label, .text = try (labels.ConfiguredLabel{ .label = d.target.label, .cfg = node.label.cfg }).text(a) }, .kind = .dep, .providers = d.providers };
         return .{ .value = .{ .dep = held } };
@@ -374,7 +389,7 @@ pub const Targets = struct {
     /// The dependency `l` of the kind `kind` configured (the file comment says for which configuration), added to `deps` once: its label
     /// holding its configured text; or the reason it is incompatible. An exec_dep or a toolchain_dep makes the target need an execution
     /// platform: `compute` found one (`exec`) or refused.
-    fn dependency(ts: *Targets, l: labels.Label, kind: attrs.types.DepKind, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *std.ArrayList(*const Node)) Error!Configured {
+    fn dependency(ts: *Targets, l: labels.Label, kind: attrs.types.DepKind, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *Deps) Error!Configured {
         const a = ts.g.a;
         const o = switch (kind) {
             .dep => try ts.configure(l, cfg, null),
@@ -385,9 +400,7 @@ pub const Targets = struct {
             .node => |x| x,
             .incompatible => |r| return .{ .incompatible = r },
         };
-        for (deps.items) |x| {
-            if (x == node) break;
-        } else try deps.append(a, node);
+        try deps.add(a, node, kind);
         return .{ .label = .{ .label = l, .text = try (labels.ConfiguredLabel{ .label = l, .cfg = node.label.cfg }).text(a) } };
     }
 
@@ -396,9 +409,25 @@ pub const Targets = struct {
         incompatible: *const Reason,
     };
 
+    /// The target literals `ls` of a query, each configured as an `attrs.dep` is (for `cfg`, with no transition) and holding its
+    /// configured label, each added to `deps` once; or the reason of the first that is incompatible.
+    fn queryLiterals(ts: *Targets, ls: []const attrs.node_value.QueryLiteral, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *Deps) Error!QueryLiterals {
+        const out = try ts.g.a.dupe(attrs.node_value.QueryLiteral, ls);
+        for (out) |*l| switch (try ts.dependency(l.target.label, .dep, cfg, exec, deps)) {
+            .label => |held| l.target = held,
+            .incompatible => |r| return .{ .incompatible = r },
+        };
+        return .{ .literals = out };
+    }
+
+    const QueryLiterals = union(enum) {
+        literals: []const attrs.node_value.QueryLiteral,
+        incompatible: *const Reason,
+    };
+
     /// `v` with each dependency in it configured (the file comment says for which configuration) and holding its configured label, or
     /// the reason of the first dependency that is incompatible. Each dependency configured is added to `deps`, once.
-    fn rewrite(ts: *Targets, v: NodeValue, owner: *const resolve.Configured, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *std.ArrayList(*const Node)) Error!Rewritten {
+    fn rewrite(ts: *Targets, v: NodeValue, owner: *const resolve.Configured, cfg: *const data.Configuration, exec: ?*const platform.Execution, deps: *Deps) Error!Rewritten {
         const a = ts.g.a;
         switch (v) {
             .transition_dep => |d| return ts.transitioned(d, owner, cfg, deps),
@@ -411,12 +440,27 @@ pub const Targets = struct {
                 held.* = .{ .target = target, .kind = d.kind, .providers = d.providers };
                 return .{ .value = .{ .dep = held } };
             },
+            .query => |q| {
+                const literals = switch (try ts.queryLiterals(q.literals, cfg, exec, deps)) {
+                    .literals => |ls| ls,
+                    .incompatible => |r| return .{ .incompatible = r },
+                };
+                const held = try a.create(attrs.node_value.Query);
+                held.* = .{ .text = q.text, .literals = literals };
+                return .{ .value = .{ .query = held } };
+            },
             .arg => |x| {
-                // Each macro that names a target names it configured, as a dependency of the macro's kind (attrs' macros.zig).
+                // Each macro that names a target names it configured, as a dependency of the macro's kind, and each target literal of a
+                // query macro is a `dep` (attrs' macros.zig).
                 const parts = try a.dupe(attrs.macros.Part, x.parts);
                 for (parts) |*p| switch (p.*) {
                     .literal => {},
-                    .macro => |*m| if (m.what.dependency()) |d| switch (try ts.dependency(d.target.label, d.kind, cfg, exec, deps)) {
+                    .macro => |*m| if (m.what == .query) {
+                        switch (try ts.queryLiterals(m.what.query.literals, cfg, exec, deps)) {
+                            .literals => |ls| m.what.query.literals = ls,
+                            .incompatible => |r| return .{ .incompatible = r },
+                        }
+                    } else if (m.what.dependency()) |d| switch (try ts.dependency(d.target.label, d.kind, cfg, exec, deps)) {
                         .label => |l| m.what = m.what.withTarget(l),
                         .incompatible => |r| return .{ .incompatible = r },
                     },
@@ -486,6 +530,18 @@ fn display(a: Allocator, v: NodeValue) Allocator.Error![]const u8 {
     return out.written();
 }
 
+/// The dependencies of a target being configured, each once, with the kind it was first met as.
+const Deps = struct {
+    nodes: std.ArrayList(*const Node) = .empty,
+    kinds: std.ArrayList(attrs.types.DepKind) = .empty,
+
+    fn add(d: *Deps, a: Allocator, node: *const Node, kind: attrs.types.DepKind) Allocator.Error!void {
+        for (d.nodes.items) |x| if (x == node) return;
+        try d.nodes.append(a, node);
+        try d.kinds.append(a, kind);
+    }
+};
+
 const Rewritten = union(enum) {
     value: NodeValue,
     incompatible: *const Reason,
@@ -519,14 +575,18 @@ const Found = struct {
 
     const Item = struct { target: labels.Label, node: *const rule.Node };
 
-    /// Adds each `exec_dep` and `toolchain_dep` of `v`, the targets of the macros of an `attrs.arg` too (attrs' macros.zig); refuses a
-    /// dependency whose kind does not fit its target's rule (the file comment).
+    /// Adds each `exec_dep` and `toolchain_dep` of `v`, the targets of the macros of an `attrs.arg` too (attrs' macros.zig); reads the
+    /// rule of each target literal of a query, a `dep`; refuses a dependency whose kind does not fit its target's rule (the file
+    /// comment).
     fn collect(f: *Found, g: *Graph, v: NodeValue) Error!void {
         switch (v) {
             .dep => |d| try f.add(g, d.target.label, d.kind),
+            .query => |q| for (q.literals) |l| try f.add(g, l.target.label, .dep),
             .arg => |x| for (x.parts) |p| switch (p) {
                 .literal => {},
-                .macro => |m| if (m.what.dependency()) |d| try f.add(g, d.target.label, d.kind),
+                .macro => |m| if (m.what == .query) {
+                    for (m.what.query.literals) |l| try f.add(g, l.target.label, .dep);
+                } else if (m.what.dependency()) |d| try f.add(g, d.target.label, d.kind),
             },
             .list, .tuple => |xs| for (xs) |x| try f.collect(g, x),
             .dict => |es| for (es) |e| {

@@ -227,6 +227,7 @@ const Builder = struct {
                         try b.pop();
                     },
                     .source => |x| try b.add(x, depth + 1),
+                    .query => |q| try b.query(q, depth),
                     .arg => |x| {
                         try b.push(.{ .delimiter = " " });
                         try b.add(x, depth + 1);
@@ -236,6 +237,20 @@ const Builder = struct {
             },
         };
         return b.pop();
+    }
+
+    /// The result of a query macro, as Buck2's `ResolvedQueryMacro::add_to_arg` writes it: the labels, or the outputs, or each label before
+    /// each of its outputs, with a space (the macro's separator for the last) between one item and the next.
+    fn query(b: *Builder, q: *const macros.QueryValue, depth: usize) Error!void {
+        try b.push(.{ .delimiter = if (q.expansion == .targets_and_outputs) q.separator else " " });
+        for (q.targets, q.outputs) |t, outs| {
+            if (q.expansion == .targets) try b.writeStr(t);
+            for (outs) |x| {
+                if (q.expansion == .targets_and_outputs) try b.writeStr(t);
+                try b.add(x, depth + 1);
+            }
+        }
+        try b.pop();
     }
 
     fn push(b: *Builder, o: cmd_args.Options) Error!void {
