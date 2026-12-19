@@ -1,4 +1,4 @@
-//! The side-by-side check of a BXL script and its replacement (docs/design/bxl-replacements.md): the problem lines each gives for the same graph,
+//! The side-by-side check of a BXL script and its replacement (docs/bxl-replacements.md): the problem lines each gives for the same graph,
 //! compared as sets, less the differences the exclusions file accepts.
 //!
 //! The exclusions file (tools/guards/exclusions.tsv) holds one accepted difference a row: the script's name, the problem line, and the

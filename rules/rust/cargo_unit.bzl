@@ -29,6 +29,14 @@ Branch counters are an unstable option of the pinned stable rustc, so a compile 
 other flags, and every unit it depends on that is not instrumented, are those of the plain build. A test unit with it is run by
 `cov_run` (test_run.bzl), which keeps the profiles the run writes, instead of `test_run`.
 
+An anonymous target (`ctx.actions.anon_target(cargo_unit_rule(), attrs)` and `ctx.actions.anon_target(crate_src, attrs)`, the derived form of
+docs/design/cargo-units.md section 3.6) takes the same attributes, each a plain value, an artifact or a dependency: for `src`, `deps` and
+`link_deps` another anonymous target's request (`crate_src`'s, a unit's), for `stamp_env` and `native_deps` the requester's own
+dependencies. What the `cargo_unit` macro adds is the requester's to give: `toolchain` and `isa_flags` as values, not selects, and the
+`_` tools (`_rustc_diag`, `_graph_index`, `_graph_syntactic`; `crate_src`'s `_toolchain` and `_patch_tool`), whose defaults an anonymous
+target cannot take. A unit's request is named as the glue names its target, `<pkg>-<version>_<crate_hash>` (with the `_lint` and
+`_typecheck` of a twin), so its action identifiers and its build-script run's `unit` are the glue's, and its flags with them.
+
 The build-script contract (decision.md 6.1) is implemented by `bs_runner.zig`; this file builds its command line:
   env       built from nothing: CARGO_MANIFEST_DIR, CARGO_MANIFEST_LINKS, CARGO_PKG_*, CARGO_FEATURE_*, CARGO_CFG_* (from
             `rustc --print=cfg`), CARGO_ENCODED_RUSTFLAGS, TARGET, HOST, OPT_LEVEL, DEBUG, PROFILE, NUM_JOBS, OUT_DIR,
@@ -113,7 +121,9 @@ crate_src = rule(
         "patch": attrs.option(attrs.dict(attrs.string(), attrs.any()), default = None),
         "pkg": attrs.string(),
         "sha256": attrs.string(),
-        "size_bytes": attrs.int(),
+        # The archive's length in bytes, when it is known: a git archive's, from git_archives.tsv. A registry crate is downloaded by its sha256
+        # alone (None), as units.json gives it (docs/design/cargo-units.md, question 2).
+        "size_bytes": attrs.option(attrs.int(), default = None),
         # The archive's one top directory when it is not `<pkg>-<version>`: a GitHub archive of a commit (git_archives.tsv).
         "top": attrs.option(attrs.string(), default = None),
         "url": attrs.string(),
@@ -589,6 +599,12 @@ _cargo_unit = rule(
         "_rustc_diag": attrs.exec_dep(default = "buildrules//rules/rust:rustc_diag", providers = [RunInfo]),
     }, **GRAPH_ATTRS),
 )
+
+def cargo_unit_rule():
+    """The rule of `cargo_unit` (`_cargo_unit`), for `ctx.actions.anon_target` (see the module comment). It is given by a function, not a
+    second global: a later global assignment renames a rule (Buck2's `export_as`, as engine/rule/spec.zig has it), and rules/graph/checks.bzl
+    and ci/graph.bzl name this one's kind `_cargo_unit`."""
+    return _cargo_unit
 
 def cargo_unit(name, rustc = None, **kwargs):
     """One cargo unit as a target (the rule is `_cargo_unit`).

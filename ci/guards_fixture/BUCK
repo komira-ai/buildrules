@@ -1,4 +1,4 @@
-# The fixture of the side-by-side check of ci/completeness.bxl and tools/guards (docs/design/bxl-replacements.md): a small tree, its own aggregate and
+# The fixture of the side-by-side check of ci/completeness.bxl and tools/guards (docs/bxl-replacements.md): a small tree, its own aggregate and
 # lists, and one of each defect the coverage check reports. .github/workflows/ci.yml runs `buck2 bxl //ci:completeness.bxl:problems` and
 # `guards completeness` on it (the lists are the `values` of :data) and fails unless both give exactly the lines of problems.txt. Every target
 # here is a graph shape for that check and nothing builds it (ci/all.bzl, EXCLUDED), but the files of both packages are read by the scrub.

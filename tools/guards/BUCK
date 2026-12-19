@@ -1,4 +1,4 @@
-# The checks that answer the question of a CI BXL script from the graph a query printed (docs/design/bxl-replacements.md): `guards completeness`
+# The checks that answer the question of a CI BXL script from the graph a query printed (docs/bxl-replacements.md): `guards completeness`
 # is ci/completeness.bxl's coverage check, over the graph of `buck2 uquery 'deps(PACKAGE_TREE)' --output-all-attributes --json` read by the
 # engine's query module (engine/query/json_graph.zig), and with `--old` the side-by-side comparison with the script's own lines, which
 # .github/workflows/ci.yml runs on the tree and on the fixture ci/guards_fixture.

@@ -1243,6 +1243,7 @@ _PACKAGES = [
     "//tools/harness:scrub_files",
     "//tools/held:scrub_files",
     "//tools/install:scrub_files",
+    "//tools/query_checks:scrub_files",
     "//tools/release:scrub_files",
     "//tools/scrub:scrub_files",
     "//tools/stage:scrub_files",
@@ -1425,6 +1426,7 @@ group(name = "floors", deps = [
     "//tools/farm_probe:coverage_floor",
     "//tools/graph_index:coverage_floor",
     "//tools/guards:coverage_floor",
+    "//tools/query_checks:coverage_floor",
     "//tools/release:coverage_floor",
     "//tools/scrub:coverage_floor",
     "//tools/stage:coverage_floor",
@@ -1484,7 +1486,7 @@ group(name = "mojo_tables", deps = [
 ])
 
 # What ci/completeness.bxl's coverage check reads from ci/all.bzl and ci/no_shell.bzl, as the `values` of a target: tools/guards (the same
-# question answered from a query's graph, docs/design/bxl-replacements.md) reads them from the graph, and `buck2 bxl //ci:completeness.bxl:problems`
+# question answered from a query's graph, docs/bxl-replacements.md) reads them from the graph, and `buck2 bxl //ci:completeness.bxl:problems`
 # from the same target, so the side-by-side check of .github/workflows/ci.yml compares the two on one list.
 guard_data(
     name = "completeness_data",
@@ -1506,7 +1508,7 @@ guard_data(
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [
     ":matrix",
-    # What ci/completeness.bxl reads from ci/all.bzl, as the graph shows it to tools/guards (docs/design/bxl-replacements.md).
+    # What ci/completeness.bxl reads from ci/all.bzl, as the graph shows it to tools/guards (docs/bxl-replacements.md).
     ":completeness_data",
     "//ci/affected_fixture:all",
     "//ci/mojo_gate:consumer_of_green",
@@ -1627,6 +1629,7 @@ group(name = "all", deps = [
     "//tools/graph_index:graph_index",
     "//tools/graph_index:syntactic",
     "//tools/guards:guards",
+    "//tools/query_checks:query_checks",
     "//tools/deploy:apt_publish",
     "//tools/deploy:apt_publish_driver",
     "//tools/deploy:apt_rotation",

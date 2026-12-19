@@ -7,7 +7,8 @@
 //!  - a token with more than read access, or a trigger that runs fork code with secrets (`pull_request_target`);
 //!  - a CI that stops building what it promises (the targets ci/pr_targets.bxl selects from the files of the change: for a pull request those
 //!    the change can affect, for every other run, a merge group's among them, the whole set //ci:all), stops running the completeness check,
-//!    the selection on the changes ci/ knows its answer to, or the check of which package a black-box test runs (ci/blackbox_candidate.bxl),
+//!    the selection on the changes ci/ knows its answer to, the check of which package a black-box test runs (ci/blackbox_candidate.bxl), or
+//!    the side-by-side check of each BXL script that has a query-based replacement and the program that replaces it (docs/bxl-replacements.md),
 //!    runs in remote mode (every
 //!    `./buck2` command that loads the graph, which is every one but `kill` and `--version`, build and bxl and audit and query and test
 //!    alike, must pass `-c buildrules_re.mode=local`, because the execution platforms are analysed by all of them and fail without a mode;
@@ -66,10 +67,39 @@ const selection_runs = [_][]const u8{
     "./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request --shard engine @ci/pr_targets_shard_engine_change.expect",
 };
 
-/// The package a black-box test runs, through the real configuration, in both states (ci/blackbox_candidate.bxl).
+/// The package a black-box test runs, through the real configuration, in both states (ci/blackbox_candidate.bxl), each output kept for the
+/// side-by-side check.
 const blackbox_candidate = [_][]const u8{
-    "./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent",
-    "./buck2 bxl -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent > \"$RUNNER_TEMP/blackbox_candidate_absent.old\"",
+    "./buck2 bxl -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given > \"$RUNNER_TEMP/blackbox_candidate_given.old\"",
+};
+
+/// The side-by-side check of each BXL script that has a query-based replacement (docs/bxl-replacements.md): the script's output, the graph
+/// stored and queried, the program that replaces it, and the comparison of the two outputs. Each is a command as written; one missing is a
+/// replacement no run holds to its script.
+const side_by_side = [_][]const u8{
+    // The coverage check of ci/completeness.bxl and tools/guards, in the completeness job: the script's lines on the tree and on the
+    // fixture ci/guards_fixture, Buck2's graph of the tree, and the program's lines compared with each (on the fixture, also with its
+    // problems.txt).
+    "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems > \"$RUNNER_TEMP/completeness_bxl.txt\"",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > \"$RUNNER_TEMP/fixture_bxl.txt\"",
+    "./buck2 uquery -c buildrules_re.mode=local \"deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)\" --output-all-attributes --json > \"$RUNNER_TEMP/graph.json\"",
+    "./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --old \"$RUNNER_TEMP/completeness_bxl.txt\" --exclusions tools/guards/exclusions.tsv",
+    "./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --data //ci/guards_fixture:data --old \"$RUNNER_TEMP/fixture_bxl.txt\" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt",
+    // ci/blackbox_candidate.bxl and ci/mojo_versions.bxl and tools/query_checks, in the same job.
+    "./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > \"$RUNNER_TEMP/mojo_versions.old\"",
+    "./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks",
+    "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > \"$RUNNER_TEMP/graph_absent.json\"",
+    "./buck2 uquery -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > \"$RUNNER_TEMP/graph_given.json\"",
+    "./ci-buildrules graph from-buck2 --uquery \"$RUNNER_TEMP/graph_absent.json\" --cell buildrules --trunk 1 --out \"$RUNNER_TEMP/graph\" --space absent",
+    "./ci-buildrules graph from-buck2 --uquery \"$RUNNER_TEMP/graph_given.json\" --cell buildrules --trunk 1 --out \"$RUNNER_TEMP/graph\" --space given",
+    "./ci-buildrules uquery 'set(//ci/blackbox_candidate:released_package //ci/blackbox_candidate:released_package.package0)' --store \"$RUNNER_TEMP/graph\" --cell buildrules --space absent --json --output-attribute '^(pins|url)$' > \"$RUNNER_TEMP/blackbox_candidate_absent.json\"",
+    "./ci-buildrules uquery 'set(//ci/blackbox_candidate:released_package //ci/blackbox_candidate:released_package.package0)' --store \"$RUNNER_TEMP/graph\" --cell buildrules --space given --json --output-attribute '^(pins|url)$' > \"$RUNNER_TEMP/blackbox_candidate_given.json\"",
+    "./ci-buildrules uquery 'set(//examples/mojo/versions/app:lib_ungated //examples/mojo/versions/util:lib_ungated //examples/mojo/versions/reg:lib_ungated //examples/mojo/versions/reg:prebuilt_nsshim)' --store \"$RUNNER_TEMP/graph\" --cell buildrules --space absent --json --output-attribute '^(archive|closure_ids|deps|graph|mojo|natives|toolchain|unit_id)$' > \"$RUNNER_TEMP/mojo_versions.json\"",
+    "./ci-query-checks blackbox-candidate --state absent \"$RUNNER_TEMP/blackbox_candidate_absent.json\" > \"$RUNNER_TEMP/blackbox_candidate_absent.new\"",
+    "./ci-query-checks blackbox-candidate --state given \"$RUNNER_TEMP/blackbox_candidate_given.json\" > \"$RUNNER_TEMP/blackbox_candidate_given.new\"",
+    "./ci-query-checks mojo-versions \"$RUNNER_TEMP/mojo_versions.json\" > \"$RUNNER_TEMP/mojo_versions.new\"",
+    "./ci-query-checks side-by-side --exclusions tools/query_checks/exclusions.txt blackbox_candidate_absent \"$RUNNER_TEMP/blackbox_candidate_absent.old\" \"$RUNNER_TEMP/blackbox_candidate_absent.new\" blackbox_candidate_given \"$RUNNER_TEMP/blackbox_candidate_given.old\" \"$RUNNER_TEMP/blackbox_candidate_given.new\" mojo_versions \"$RUNNER_TEMP/mojo_versions.old\" \"$RUNNER_TEMP/mojo_versions.new\"",
 };
 
 pub const Findings = std.ArrayList([]const u8);
@@ -776,6 +806,7 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     var ran_candidate = [_]bool{false} ** blackbox_candidate.len;
     var ran_selection = [_]?usize{null} ** selection.len;
     var ran_selection_run = [_]bool{false} ** selection_runs.len;
+    var ran_side_by_side = [_]bool{false} ** side_by_side.len;
     for (try commands(a, workflow), 0..) |cmd, at| {
         for (blackbox_candidate, 0..) |want, k| {
             if (std.mem.endsWith(u8, cmd, want)) ran_candidate[k] = true;
@@ -785,6 +816,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
         }
         for (selection_runs, 0..) |want, k| {
             if (runs(cmd, want)) ran_selection_run[k] = true;
+        }
+        for (side_by_side, 0..) |want, k| {
+            if (runs(cmd, want)) ran_side_by_side[k] = true;
         }
         if (std.mem.indexOf(u8, cmd, completeness) != null) ran_completeness = true;
     }
@@ -801,6 +835,9 @@ pub fn check(a: std.mem.Allocator, workflow: []const u8, dotslash: []const u8, c
     }
     for (blackbox_candidate, ran_candidate) |want, ran| {
         if (!ran) try add(a, &f, "the workflow does not check which package a black-box test runs, `{s}`", .{want});
+    }
+    for (side_by_side, ran_side_by_side) |want, ran| {
+        if (!ran) try add(a, &f, "the workflow does not run the side-by-side check of a BXL script and the program that replaces it, `{s}`", .{want});
     }
     // The whole set exists in ci/BUCK.
     const want = try std.fmt.allocPrint(a, "name = \"{s}\"", .{aggregate["//ci:".len..]});
@@ -890,6 +927,16 @@ const fixture_wf =
     \\    steps:
     \\      - name: Every target of the tree is covered
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
+    \\      - name: Coverage side by side, step 1
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems > "$RUNNER_TEMP/completeness_bxl.txt"
+    \\      - name: Coverage side by side, step 2
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > "$RUNNER_TEMP/fixture_bxl.txt"
+    \\      - name: Coverage side by side, step 3
+    \\        run: ./buck2 uquery -c buildrules_re.mode=local "deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)" --output-all-attributes --json > "$RUNNER_TEMP/graph.json"
+    \\      - name: Coverage side by side, step 4
+    \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --old "$RUNNER_TEMP/completeness_bxl.txt" --exclusions tools/guards/exclusions.tsv
+    \\      - name: Coverage side by side, step 5
+    \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --data //ci/guards_fixture:data --old "$RUNNER_TEMP/fixture_bxl.txt" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
@@ -928,9 +975,35 @@ const fixture_wf =
     \\          ./buck2 build --console simple -c buildrules_re.mode=local \
     \\            @"$RUNNER_TEMP/targets.txt"
     \\      - name: The pinned package, with no candidate
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:blackbox_candidate.bxl:check -- --state absent > "$RUNNER_TEMP/blackbox_candidate_absent.old"
     \\      - name: The candidate
-    \\        run: ./buck2 bxl -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig //ci:blackbox_candidate.bxl:check -- --state given > "$RUNNER_TEMP/blackbox_candidate_given.old"
+    \\      - name: Side by side, step 1
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > "$RUNNER_TEMP/mojo_versions.old"
+    \\      - name: Side by side, step 2
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks
+    \\      - name: Side by side, step 3
+    \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
+    \\      - name: Side by side, step 4
+    \\        run: ./buck2 uquery -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > "$RUNNER_TEMP/graph_given.json"
+    \\      - name: Side by side, step 5
+    \\        run: ./ci-buildrules graph from-buck2 --uquery "$RUNNER_TEMP/graph_absent.json" --cell buildrules --trunk 1 --out "$RUNNER_TEMP/graph" --space absent
+    \\      - name: Side by side, step 6
+    \\        run: ./ci-buildrules graph from-buck2 --uquery "$RUNNER_TEMP/graph_given.json" --cell buildrules --trunk 1 --out "$RUNNER_TEMP/graph" --space given
+    \\      - name: Side by side, step 7
+    \\        run: ./ci-buildrules uquery 'set(//ci/blackbox_candidate:released_package //ci/blackbox_candidate:released_package.package0)' --store "$RUNNER_TEMP/graph" --cell buildrules --space absent --json --output-attribute '^(pins|url)$' > "$RUNNER_TEMP/blackbox_candidate_absent.json"
+    \\      - name: Side by side, step 8
+    \\        run: ./ci-buildrules uquery 'set(//ci/blackbox_candidate:released_package //ci/blackbox_candidate:released_package.package0)' --store "$RUNNER_TEMP/graph" --cell buildrules --space given --json --output-attribute '^(pins|url)$' > "$RUNNER_TEMP/blackbox_candidate_given.json"
+    \\      - name: Side by side, step 9
+    \\        run: ./ci-buildrules uquery 'set(//examples/mojo/versions/app:lib_ungated //examples/mojo/versions/util:lib_ungated //examples/mojo/versions/reg:lib_ungated //examples/mojo/versions/reg:prebuilt_nsshim)' --store "$RUNNER_TEMP/graph" --cell buildrules --space absent --json --output-attribute '^(archive|closure_ids|deps|graph|mojo|natives|toolchain|unit_id)$' > "$RUNNER_TEMP/mojo_versions.json"
+    \\      - name: Side by side, step 10
+    \\        run: ./ci-query-checks blackbox-candidate --state absent "$RUNNER_TEMP/blackbox_candidate_absent.json" > "$RUNNER_TEMP/blackbox_candidate_absent.new"
+    \\      - name: Side by side, step 11
+    \\        run: ./ci-query-checks blackbox-candidate --state given "$RUNNER_TEMP/blackbox_candidate_given.json" > "$RUNNER_TEMP/blackbox_candidate_given.new"
+    \\      - name: Side by side, step 12
+    \\        run: ./ci-query-checks mojo-versions "$RUNNER_TEMP/mojo_versions.json" > "$RUNNER_TEMP/mojo_versions.new"
+    \\      - name: Side by side, step 13
+    \\        run: ./ci-query-checks side-by-side --exclusions tools/query_checks/exclusions.txt blackbox_candidate_absent "$RUNNER_TEMP/blackbox_candidate_absent.old" "$RUNNER_TEMP/blackbox_candidate_absent.new" blackbox_candidate_given "$RUNNER_TEMP/blackbox_candidate_given.old" "$RUNNER_TEMP/blackbox_candidate_given.new" mojo_versions "$RUNNER_TEMP/mojo_versions.old" "$RUNNER_TEMP/mojo_versions.new"
     \\      - name: Stop buck2
     \\        if: always()
     \\        run: ./buck2 kill
@@ -1409,6 +1482,26 @@ test "the check of which package a black-box test runs must run, in both states"
     const r = try fx(a);
     try expectFinding(a, r, try mutate(a, r.wf, "//ci:blackbox_candidate.bxl:check -- --state absent", "//ci:blackbox_candidate.bxl:check -- --state given"), "which package a black-box test runs");
     try expectFinding(a, r, try mutate(a, r.wf, "--config-file ci/blackbox_candidate.buckconfig ", ""), "which package a black-box test runs");
+}
+
+test "the side-by-side check of each BXL script and its query program must run, each step as written" {
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const r = try fx(a);
+    const missing = "the workflow does not run the side-by-side check of a BXL script and the program that replaces it";
+    // each step dropped, one at a time: exactly that one is found
+    for (side_by_side) |want| {
+        const wf = try mutate(a, r.wf, try std.mem.concat(a, u8, &.{ "        run: ", want, "\n" }), "        run: true\n");
+        const got = try check(a, wf, r.ds, r.cb, r.sb);
+        try t.expectEqual(@as(usize, 1), got.items.len);
+        try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}, `{s}`", .{ missing, want }), got.items[0]);
+    }
+    // the comparison without the exclusions it is held to, or without a pair
+    try expectFinding(a, r, try mutate(a, r.wf, "side-by-side --exclusions tools/query_checks/exclusions.txt", "side-by-side --exclusions /dev/null"), missing);
+    try expectFinding(a, r, try mutate(a, r.wf, " mojo_versions \"$RUNNER_TEMP/mojo_versions.old\" \"$RUNNER_TEMP/mojo_versions.new\"", ""), missing);
+    // a program run on the other state's query
+    try expectFinding(a, r, try mutate(a, r.wf, "--state given \"$RUNNER_TEMP/blackbox_candidate_given.json\"", "--state given \"$RUNNER_TEMP/blackbox_candidate_absent.json\""), missing);
 }
 
 test "a selection or a build named only in a comment is not run" {

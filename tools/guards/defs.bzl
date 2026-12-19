@@ -1,4 +1,4 @@
-"""`guard_data`: the lists a CI check reads, as the attribute of a target (docs/design/bxl-replacements.md).
+"""`guard_data`: the lists a CI check reads, as the attribute of a target (docs/bxl-replacements.md).
 
 A check that replaces a BXL script reads a graph a query printed (`buck2 uquery ... --output-all-attributes --json`), and a program cannot read
 Starlark: the constants the script loaded from a `.bzl` file reach it as the `values` of a `guard_data` target, which the BUCK file makes

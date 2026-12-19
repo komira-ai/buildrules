@@ -13,7 +13,7 @@
 # It also fails for a package that neither the scrub nor the no-shell lint (//ci:no_shell) is given, unless NO_SHELL_EXCLUDED (ci/no_shell.bzl) lists it with a reason.
 #
 # `problems` prints the problem lines of the coverage part alone (the packages, the exclusions, the targets), one a line, and fails on none, for
-# the side-by-side check of tools/guards, which answers the same question from a query's graph (docs/design/bxl-replacements.md):
+# the side-by-side check of tools/guards, which answers the same question from a query's graph (docs/bxl-replacements.md):
 #
 #   buck2 bxl //ci:completeness.bxl:problems [-- --data LABEL]
 #

@@ -85,7 +85,7 @@ graphstore's build graph tables (`//graphstore:buck2_graph`), which `query` read
 (`//starlark/eval:starlark_eval`), whose values `attrs` and `select` make and read and in which `rule` evaluates a package.
 Outside engine/, these programs import a module: docblocks (`tools/docs/docblocks`) reads `docs.toml` through `toml`, the `buildrules` command (`cli/`) imports `query`
 for its commands `deps`, `rdeps`, `owners`, `targets`, `uquery` and `affected`, and `rule` for `targets --json` with no graph store, and the CI checks of
-`tools/guards` import `query` to evaluate a BXL script's queries over a graph a query printed (docs/design/bxl-replacements.md); `toml`,
+`tools/guards` import `query` to evaluate a BXL script's queries over a graph a query printed (docs/bxl-replacements.md); `toml`,
 `query` and `rule` name them in `engine_module(visibility = [...])`.
 
 **Buck2's test data.** `engine/testdata` is a package of engine/ that is not a module: the harness that runs the data directories of Buck2's

@@ -1,6 +1,6 @@
 //! `load`: the graph `buck2 uquery EXPR --output-all-attributes --json` prints, read into a `Memory` view and a `labels.Resolver` for it,
 //! so that a program holds a query's answer in memory and evaluates further queries over it with this module, as `buck2 uquery` would
-//! over the same targets. A check that ran as a BXL script (docs/design/bxl-replacements.md) reads its graph this way.
+//! over the same targets. A check that ran as a BXL script (docs/bxl-replacements.md) reads its graph this way.
 //!
 //! The input is one JSON object from each label (`cell//package:name`) to the object of its attributes. Every cell a label names is a cell
 //! of the resolver; the cell `root` names is the one `//` means. A node is read as graphstore's producer reads it (graphstore/from_buck2.zig),

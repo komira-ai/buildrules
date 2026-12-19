@@ -1,4 +1,4 @@
-//! The command line of `guards` (docs/design/bxl-replacements.md): each command answers the question of one CI BXL script from a graph the
+//! The command line of `guards` (docs/bxl-replacements.md): each command answers the question of one CI BXL script from a graph the
 //! query `buck2 uquery ... --output-all-attributes --json` printed, and with `--old` compares its answer with the script's.
 //!
 //!   guards completeness --graph FILE [--root CELL] [--data LABEL] [--old FILE --exclusions FILE] [--want FILE]
