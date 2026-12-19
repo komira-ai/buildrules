@@ -27,7 +27,7 @@
 //! | `dict` | a dict, its items in its order, or sorted by key when the type says `sorted` | a dict |
 //! | `one_of` | what the first alternative that takes it takes: else its error when there is one alternative, ``Used one_of with an empty list.`` for none, ``one_of fails, the errors against each alternative in turn were:\n<each>`` | that |
 //! | `option` | None, or what the inner type takes | that |
-//! | `dep`, `exec_dep` | a `Dependency` | it |
+//! | `dep`, `exec_dep` | a `Dependency`, or another anon target's request (an `AnonTarget` of the same job) | it; for a request, a `Dependency` on the providers of that anon target, labelled with its name in the configuration `<unspecified>`, which its analysis gives before this one's (cache.zig) |
 //! | `toolchain_dep` | nothing: ``\`transition_dep\`, and \`toolchain_dep\` are not supported. By design, anon targets do not support configurations/transitions.`` | |
 //! | `source` | a promise artifact (any assertion it carries kept), or a source or bound output artifact | it, without its associated artifacts (Buck2's `get_bound_artifact`) |
 //! | `arg` | a `ResolvedStringWithMacros` of an `attrs.arg(anon_target_compatible = True)` (else ``Arg attribute must have `anon_target_compatible` set to `True` ``), or a string | it |
@@ -42,7 +42,11 @@
 //! specify `<k>` explicitly``, the type being the innermost one refused.
 //!
 //! **The encoding** names each value by its kind and content, length-prefixed: equal attributes give equal bytes, and equal bytes give
-//! equal `ctx.attrs` (a dependency by its label, an artifact by its identity, an `arg` by its text). It holds each attribute's name.
+//! equal `ctx.attrs` (a dependency by its label, a request by the digest of its anon target's key, an artifact by its identity, an
+//! `arg` by its text). It holds each attribute's name.
+//!
+//! A request as an attribute is not in Buck2, whose anon target's attributes are plain values, labels and artifacts: a chain of
+//! requests there takes one `map` of a promise for each link, here none.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -58,6 +62,9 @@ const AttrType = attrs.AttrType;
 const NodeValue = attrs.NodeValue;
 const Artifact = analysis.Artifact;
 const Promised = analysis.artifact.Promised;
+const Dependency = analysis.collection.Dependency;
+const Entry = @import("cache.zig").Entry;
+const AnonTarget = @import("registry.zig").AnonTarget;
 
 /// The attributes of one anon target, coerced.
 pub const Coerced = struct {
@@ -71,7 +78,19 @@ pub const Coerced = struct {
     /// The promise artifacts given, at any depth, in order: the anon target's analysis checks each once the anon target that promised it
     /// is analysed.
     promised: []const *const Promised,
+    /// The requests given as dependencies, at any depth, in order: the anon target's analysis analyses each first (cache.zig).
+    requests: []const Request = &.{},
 };
+
+/// Another anon target's request given as a dependency: its entry, and the `Dependency` among the attributes, whose providers its
+/// analysis sets.
+pub const Request = struct {
+    entry: *Entry,
+    dependency: *Dependency,
+};
+
+/// The providers of a request's `Dependency` until its anon target is analysed: none.
+const unresolved: analysis.Collection = .{ .providers = &.{} };
 
 /// The attributes `given` (a dict) of an anon target of `rule`, checked and coerced (the file comment).
 pub fn coerceAll(ev: *Eval, rule: *const rule_mod.spec.Rule, given: *eval.value.Dict) Error!Coerced {
@@ -112,6 +131,7 @@ pub fn coerceAll(ev: *Eval, rule: *const rule_mod.spec.Rule, given: *eval.value.
         .values = values.items,
         .encoding = c.enc.items,
         .promised = c.promised.items,
+        .requests = c.requests.items,
     };
 }
 
@@ -167,6 +187,7 @@ const Coercer = struct {
     ev: *Eval,
     enc: std.ArrayList(u8) = .empty,
     promised: std.ArrayList(*const Promised) = .empty,
+    requests: std.ArrayList(Request) = .empty,
     /// Set once an append to `enc` was refused, after which `coerceAll` fails with `error.OutOfMemory`: `str` and `tag` cannot fail, so a
     /// refused append is one error arm (`put`) rather than one at each write.
     refused: bool = false,
@@ -246,11 +267,24 @@ const Coercer = struct {
                 if (v == .none) return c.plain(v);
                 return c.coerce(inner, v);
             },
-            .dep => |d| if (analysis.collection.Dependency.fromValue(v)) |dep| {
+            .dep => |d| {
+                const dep = Dependency.fromValue(v);
+                const request = AnonTarget.fromValue(v);
+                if (dep == null and request == null) return typeError(ev, "dependency", v);
                 if (d.kind == .toolchain_dep) return ev.fail("`transition_dep`, and `toolchain_dep` are not supported. By design, anon targets do not support configurations/transitions.", &.{});
-                c.tag('P', 0);
-                c.str(dep.label.text);
-                return v;
+                if (dep) |x| {
+                    c.tag('P', 0);
+                    c.str(x.label.text);
+                    return v;
+                }
+                const e = request.?.entry;
+                c.tag('Q', 0);
+                c.str(&e.digest);
+                const l = try analysis.label.make(ev.arena, .providers, .{ .label = e.coerced.name, .cfg = .{ .name = "<unspecified>" } });
+                const y = try ev.arena.create(Dependency);
+                y.* = .{ .label = analysis.label.Label.fromValue(l).?, .collection = &unresolved };
+                try c.requests.append(ev.arena, .{ .entry = e, .dependency = y });
+                return y.toValue();
             },
             .source => if (Artifact.fromValue(v)) |x| {
                 if (x.base == .promise) {
@@ -289,7 +323,6 @@ const Coercer = struct {
             .list => "list",
             .tuple => "tuple",
             .dict => "dict",
-            .dep => "dependency",
             .source => "artifact",
             .arg => "resolved_macro",
             else => "providers_label or target_label",
@@ -350,6 +383,7 @@ const Coercer = struct {
         const ev = c.ev;
         const written = c.enc.items.len;
         const given = c.promised.items.len;
+        const asked = c.requests.items.len;
         var errors: std.ArrayList([]const u8) = .empty;
         for (alternatives, 0..) |t, i| {
             c.tag('O', i);
@@ -357,6 +391,7 @@ const Coercer = struct {
             try errors.append(ev.arena, ev.failure.message);
             c.enc.shrinkRetainingCapacity(written);
             c.promised.shrinkRetainingCapacity(given);
+            c.requests.shrinkRetainingCapacity(asked);
         }
         if (errors.items.len == 0) return ev.fail("Used one_of with an empty list.", &.{});
         if (errors.items.len == 1) return ev.fail("{}", &.{.{ .s = errors.items[0] }});

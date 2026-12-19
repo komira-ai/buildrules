@@ -18,8 +18,13 @@
 //!   of the providers that step returned. It returns a list of providers, with no `DefaultInfo` required
 //!   (engine/analysis/collection.zig, `fromDynamic`).
 //!
+//! Its `ctx.actions` (and the `actions` of `dynamic_output_new`) carries what a module after this one adds (registry.zig,
+//! `Options.step_actions`; engine/anon adds its anon targets): what the function returned is given to that module (`Added.promises`), and
+//! what it gives is read in its place, after the check that a `dynamic_output` function returned None.
+//!
 //! Then every output the step's analysis declared must be bound (`Outputs.finish`), its actions become their records (engine/actions),
-//! and the steps it registered are checked (registry.zig). The outcome is `done`: the records, the steps it registered, and its
+//! the steps it registered are checked (registry.zig), and that module finishes (`Added.finish`: engine/anon adds the records of the
+//! anon targets the step asked for). The outcome is `done`: the records, the steps it registered, and its
 //! providers, which `p.result` keeps for the steps that read them. A failure is the analysis's (`error.AnalysisFailed`, `failure` set),
 //! with the message and the rendering engine/analysis gives one (`context.failed`).
 
@@ -133,12 +138,18 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     for (p.outputs, bound) |o, *b| b.* = Artifact.fromValue(try outs.redeclare(ev, o.output().?)).?;
     const x = try actions.Actions.make(a, outs, parent.actions.options);
     const r = try registry.Registry.makeShared(a, x, parent.options, parent.next);
+    // What a module after this one adds (registry.zig, `Options.step_actions`), or the step's own actions.
+    const added: registry.Added = if (parent.options.step_actions) |s| try s.make(s.ctx, ev, x, r.finishHook()) else .{
+        .actions = x.value(),
+        .promises = .{ .ctx = r, .call = asReturned },
+        .finish = r.finishHook(),
+    };
     const outer = parent.context;
     const step: Step = .{ .ev = ev, .job = job, .bound = bound };
     var providers: *const analysis.Collection = undefined;
     switch (p.form) {
         .output => {
-            r.context = .{ .label = outer.label, .attrs = outer.attrs, .actions = x.value(), .plugins = outer.plugins };
+            r.context = .{ .label = outer.label, .attrs = outer.attrs, .actions = added.actions, .plugins = outer.plugins };
             const artifacts = try eval.ops.newDict(ev);
             for (job.read) |read| try artifacts.put(ev, read.artifact.toValue(), try step.artifactValue(read));
             const outputs = try eval.ops.newDict(ev);
@@ -146,29 +157,35 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
             const ctx = try analysis.context.makeContext(a, r.context);
             const returned = try eval.call.callValue(ev, .{ .function = p.function }, .{ .positional = &.{ ctx, .{ .dict = artifacts }, .{ .dict = outputs } } });
             if (returned != .none) return ev.fail("dynamic_output lambda must return `None`, got: `{}`", &.{.{ .v = returned }});
+            _ = try added.promises.call(added.promises.ctx, ev, returned);
             const c = try a.create(analysis.Collection);
             c.* = .{ .providers = &.{} };
             providers = c;
         },
         .actions => |f| {
             // A step `dynamic_output_new` registered has no `ctx` of its own: a `dynamic_output` it registers is given no `attrs`.
-            r.context = .{ .label = outer.label, .attrs = .none, .actions = x.value(), .plugins = outer.plugins };
+            r.context = .{ .label = outer.label, .attrs = .none, .actions = added.actions, .plugins = outer.plugins };
             const named = try a.alloc(eval.value.Named, f.values.len + 1);
-            named[0] = .{ .name = "actions", .value = x.value() };
+            named[0] = .{ .name = "actions", .value = added.actions };
             for (f.callable.names, f.values, named[1..]) |n, v, *o| o.* = .{ .name = n, .value = try step.resolve(v) };
-            const returned = try eval.call.callValue(ev, .{ .function = p.function }, .{ .positional = &.{}, .named = named });
+            const called = try eval.call.callValue(ev, .{ .function = p.function }, .{ .positional = &.{}, .named = named });
+            const returned = try added.promises.call(added.promises.ctx, ev, called);
             eval.value.freeze(returned);
             providers = try analysis.collection.fromDynamic(ev, returned);
         },
     }
     try outs.finish(ev);
-    const hook = r.finishHook();
-    try hook.call(hook.ctx, ev);
+    try added.finish.call(added.finish.ctx, ev);
     const c = @constCast(providers);
     analysis.storable.mark(c, try registry.storableKinds(a, parent.options));
     p.result = providers;
     job.done = .{ .records = x.records, .pending = r.pending, .providers = providers };
     return .none;
+}
+
+/// The value a step with nothing added reads as what its function returned: that.
+fn asReturned(_: *anyopaque, _: *Eval, returned: Value) Error!Value {
+    return returned;
 }
 
 /// What a step's function is given of its pending record.

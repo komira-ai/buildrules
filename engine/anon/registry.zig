@@ -19,6 +19,9 @@
 //! parameter `artifact`), record that the analysis asserts the short path, or a content-based path, of the
 //! artifact it promises (a later assertion of a short path replacing an earlier one), and give the promise artifact with it asserted.
 //!
+//! **In a dynamic step** of engine/dynamic (`stepActions`): the step's `ctx.actions` has these methods too, over the job's cache, and
+//! the step's promises run once its function returned, as an analysis's do.
+//!
 //! **Running the promises** (`run`, Buck2's `run_promises`): once the implementation returned, each anon target asked for is analysed
 //! (cache.zig) and its promise resolved with its providers, in the order they were asked for; a function a promise's `map` calls may ask
 //! for more, analysed in turn. Then the artifact of each mapping of each anon target asked for is checked against what the analysis
@@ -44,6 +47,7 @@ const Artifact = analysis.Artifact;
 const Cache = cache_mod.Cache;
 const Entry = cache_mod.Entry;
 const Fulfilled = analysis.artifact.Promise;
+const dynamic = @import("dynamic");
 
 /// The anon targets and promise artifacts one analysis asked for.
 pub const Registry = struct {
@@ -52,6 +56,8 @@ pub const Registry = struct {
     inner: Value,
     /// The execution configuration of the analysis.
     exec: labels.Configuration,
+    /// How many anon targets of the cache were analysed when it was made: those after are the ones its analysis asked for.
+    start: usize,
     /// The promises to resolve, each with the anon target it waits for.
     pending: std.ArrayList(Pending) = .empty,
     /// The promise of each mapping of each anon target asked for, in order.
@@ -64,7 +70,7 @@ pub const Registry = struct {
     /// A registry over `inner`, the `ctx.actions` of an analysis whose execution configuration is `exec`, its anon targets in `cache`.
     pub fn make(a: Allocator, cache: *Cache, inner: Value, exec: labels.Configuration) Allocator.Error!*Registry {
         const r = try a.create(Registry);
-        r.* = .{ .cache = cache, .inner = inner, .exec = exec };
+        r.* = .{ .cache = cache, .inner = inner, .exec = exec, .start = cache.analysed.items.len };
         return r;
     }
 
@@ -79,8 +85,8 @@ pub const Registry = struct {
     }
 
     /// What the analysis calls once it is done (`Inputs.finish`): `then` (the hook of its actions `x`, or one that calls it); then the
-    /// records of each anon target analysed in the job are added to `x`'s, after its own, in the order their analyses ended. Made in
-    /// `a`.
+    /// records of each anon target analysed in the job since the registry was made are added to `x`'s, after its own, in the order their
+    /// analyses ended: an anon target the job analysed before, for its target or an earlier step, is not added again. Made in `a`.
     pub fn finishHook(r: *Registry, a: Allocator, then: analysis.Finish, x: *actions.Actions) Allocator.Error!analysis.Finish {
         const f = try a.create(Finish);
         f.* = .{ .registry = r, .then = then, .actions = x };
@@ -126,13 +132,32 @@ fn finish(ctx: *anyopaque, ev: *Eval) Error!void {
     try f.then.call(f.then.ctx, ev);
     var all: std.ArrayList(actions.Record) = .empty;
     try all.appendSlice(ev.arena, f.actions.records);
-    for (f.registry.cache.analysed.items) |e| try all.appendSlice(ev.arena, e.actions.?.records);
+    for (f.registry.cache.analysed.items[f.registry.start..]) |e| try all.appendSlice(ev.arena, e.actions.?.records);
     f.actions.records = all.items;
 }
 
 fn runHook(ctx: *anyopaque, ev: *Eval, returned: Value) Error!Value {
     const r: *Registry = @ptrCast(@alignCast(ctx));
     return r.run(ev, returned);
+}
+
+/// What engine/dynamic gives each step of an analysis whose anon targets are in `cache` and whose execution configuration is `exec`
+/// (its `Options.step_actions`), made in `a`: the step's `ctx.actions` has this module's methods, the anon targets it asks for are
+/// analysed once its function returned, in `cache` (one analysis for each key in the job, whether the target or a step asked first),
+/// and their records follow the step's own. Their outputs are theirs, below their own directories; the step's actions bind only what the
+/// step's do without them (engine/dynamic's step.zig). This goes beyond Buck2 (docs/design/cargo-units.md, section 3.6).
+pub fn stepActions(a: Allocator, cache: *Cache, exec: labels.Configuration) Allocator.Error!dynamic.StepActions {
+    const s = try a.create(ForSteps);
+    s.* = .{ .cache = cache, .exec = exec };
+    return .{ .ctx = s, .make = forStep };
+}
+
+const ForSteps = struct { cache: *Cache, exec: labels.Configuration };
+
+fn forStep(ctx: *anyopaque, ev: *Eval, x: *actions.Actions, then: analysis.Finish) Error!dynamic.Added {
+    const s: *ForSteps = @ptrCast(@alignCast(ctx));
+    const r = try Registry.make(ev.arena, s.cache, x.value(), s.exec);
+    return .{ .actions = r.value(), .promises = r.promisesHook(), .finish = try r.finishHook(ev.arena, then, x) };
 }
 
 /// A promise of the providers of one anon target.
@@ -308,11 +333,17 @@ fn assertContentBased(ev: *Eval, this: ?Value, args: Args) Error!Value {
 /// What `anon_target` gives (Buck2's `StarlarkAnonTarget`).
 pub const AnonTarget = struct {
     promise: *promise.Promise,
-    entry: *const Entry,
+    entry: *Entry,
     declared_at: []const u8,
 
     pub fn toValue(t: *const AnonTarget) Value {
         return .{ .host = .{ .kind = &target_kind, .ptr = t } };
+    }
+
+    /// The anon target `v` is, or null.
+    pub fn fromValue(v: Value) ?*const AnonTarget {
+        if (v != .host or v.host.kind != &target_kind) return null;
+        return @ptrCast(@alignCast(v.host.ptr));
     }
 };
 
@@ -323,7 +354,7 @@ pub const AnonTargets = struct {
     declared_at: []const u8,
 };
 
-fn target(ev: *Eval, p: *promise.Promise, e: *const Entry, at: []const u8) Error!*const AnonTarget {
+fn target(ev: *Eval, p: *promise.Promise, e: *Entry, at: []const u8) Error!*const AnonTarget {
     const t = try ev.arena.create(AnonTarget);
     t.* = .{ .promise = p, .entry = e, .declared_at = at };
     return t;
