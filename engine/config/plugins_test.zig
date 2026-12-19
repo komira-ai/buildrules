@@ -12,7 +12,9 @@ const rules_text = "execution_platforms = [\"linux\"]\n" ++ kit.rules_src ++ "\n
 
 /// The kinds `K` and `L`, and rules over them: `alias_k` and `alias_l` give a plugin dependency of each; `lib` pulls and pushes `K`
 /// and uses it; `bin` pulls `K` only and uses it; `blind` pulls and pushes `K` and uses no kind; `all` pulls and pushes every kind;
-/// `both` has a plugin dependency of `K` and pulls and pushes it; `with_tool` has an `exec_dep` and pulls `K`; `tc` is a toolchain rule.
+/// `both` has a plugin dependency of `K` and pulls and pushes it; `with_tool` has an `exec_dep` and pulls `K`; `tc` is a toolchain rule;
+/// `nest` holds plugin dependencies of `K` in a list, a tuple, a dict's keys and values and a `one_of`; `twice` names dependencies in
+/// three attributes, `a` and `c` pulling `K` only and `b` pulling and pushing it.
 const defs_bzl =
     \\K = plugins.kind()
     \\L = plugins.kind()
@@ -32,6 +34,18 @@ const defs_bzl =
     \\}, uses_plugins = [K])
     \\with_tool = rule(impl = _impl, attrs = {"tool": attrs.exec_dep(), "deps": attrs.list(attrs.dep(pulls_plugins = [K]))}, uses_plugins = [K])
     \\tc = rule(impl = _impl, attrs = {}, is_toolchain_rule = True)
+    \\nest = rule(impl = _impl, attrs = {
+    \\    "l": attrs.list(attrs.plugin_dep(kind = K), default = []),
+    \\    "t": attrs.option(attrs.tuple(attrs.plugin_dep(kind = K)), default = None),
+    \\    "dk": attrs.dict(attrs.plugin_dep(kind = K), attrs.string(), default = {}),
+    \\    "dv": attrs.dict(attrs.string(), attrs.plugin_dep(kind = K), default = {}),
+    \\    "o": attrs.option(attrs.one_of(attrs.int(), attrs.plugin_dep(kind = K)), default = None),
+    \\}, uses_plugins = [K])
+    \\twice = rule(impl = _impl, attrs = {
+    \\    "a": attrs.list(attrs.dep(pulls_plugins = [K]), default = []),
+    \\    "b": attrs.list(attrs.dep(pulls_and_pushes_plugins = [K]), default = []),
+    \\    "c": attrs.list(attrs.dep(pulls_plugins = [K]), default = []),
+    \\}, uses_plugins = [K])
     \\
     \\def _to_arm(platform, refs):
     \\    val = refs.value[ConstraintValueInfo]
@@ -46,7 +60,7 @@ const defs_bzl =
 ;
 
 const build =
-    \\load(":defs.bzl", "alias_k", "alias_l", "lib", "bin", "blind", "all", "both", "with_tool", "tc", "moved")
+    \\load(":defs.bzl", "alias_k", "alias_l", "lib", "bin", "blind", "all", "both", "with_tool", "tc", "moved", "nest", "twice")
     \\stub(name = "impl")
     \\stub(name = "other")
     \\stub(name = "l_impl")
@@ -75,6 +89,16 @@ const build =
     \\alias_k(name = "pm_bad", actual = ":bad_impl")
     \\lib(name = "uses_bad", deps = [":pm_bad"])
     \\moved(name = "moved", deps = [":a"])
+    \\nest(name = "in_list", l = [":impl", ":tcx"])
+    \\nest(name = "in_tuple", t = (":tcx",))
+    \\nest(name = "in_key", dk = {":tcx": "x"})
+    \\nest(name = "in_value", dv = {"x": ":tcx"})
+    \\nest(name = "in_one_of", o = ":tcx")
+    \\nest(name = "unknown", l = [":nowhere"])
+    \\twice(name = "thrice", a = [":a"], b = [":a"], c = [":a"])
+    \\twice(name = "stronger", a = [":a"], b = [":b"])
+    \\alias_l(name = "lpm_impl", actual = ":impl")
+    \\bin(name = "two_kinds", deps = [":pm", ":lpm_impl"])
     \\
 ;
 
@@ -86,10 +110,13 @@ fn describe(a: Allocator, target: []const u8) ![]const u8 {
     var g = try repo.graph(a, a);
     defer g.deinit();
     const node = configure(&repo, &g, a, target) catch |e| switch (e) {
-        error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{g.message}),
+        error.Refused => {
+            const message = try std.fmt.allocPrint(a, "error: {s}", .{g.message});
+            return std.mem.replaceOwned(u8, a, message, try linuxText(&repo, &g, a), "{L}");
+        },
         else => return e,
     };
-    const linux = try (try config.platform.configurationOf(&g, try kit.label(&repo, a, "//cfg:linux_x86_64"))).text(a);
+    const linux = try linuxText(&repo, &g, a);
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     for (node.plugins) |l| {
@@ -105,6 +132,11 @@ fn describe(a: Allocator, target: []const u8) ![]const u8 {
     try w.writeAll("deps:");
     for (node.deps, 0..) |d, i| try w.print("{s} {s}", .{ if (i == 0) "" else ",", try d.label.text(a) });
     return std.mem.replaceOwned(u8, a, out.written(), linux, "{L}");
+}
+
+/// The text of the Linux platform's configuration, which `describe` writes `{L}`.
+fn linuxText(repo: *kit.Repo, g: *config.Graph, a: Allocator) ![]const u8 {
+    return (try config.platform.configurationOf(g, try kit.label(repo, a, "//cfg:linux_x86_64"))).text(a);
 }
 
 fn configure(repo: *kit.Repo, g: *config.Graph, a: Allocator, target: []const u8) !*const config.configured.Node {
@@ -202,13 +234,42 @@ test "plugins: a plugin that is also an exec_dep of an attribute is one dependen
     try expect("//pkg:tool_too",
         \\plugins K: root//pkg:impl no_propagate
         \\uses K: root//pkg:impl ({L})
-        \\deps: root//pkg:impl ({L}), root//pkg:a ({L})
+        \\deps: root//pkg:a ({L}), root//pkg:impl ({L})
     );
 }
 
 test "plugins: a plugin dependency on a toolchain rule is refused, where it is given and wherever it would be pulled" {
     try expect("//pkg:bad", "error: Plugin dep `root//pkg:tcx` is a toolchain rule");
     try expect("//pkg:via_bad", "error: Plugin dep `root//pkg:tcx` is a toolchain rule");
+}
+
+test "plugins: a plugin dependency on a toolchain rule is refused in a list, a tuple, a dict's key and value and a one_of, and one on no target (defect: a plugin dependency in a container not read)" {
+    for ([_][]const u8{ "//pkg:in_list", "//pkg:in_tuple", "//pkg:in_key", "//pkg:in_value", "//pkg:in_one_of" }) |target|
+        try expect(target, "error: Plugin dep `root//pkg:tcx` is a toolchain rule");
+    try expect("//pkg:unknown", "error: Unknown target `nowhere` from package `root//pkg`.");
+}
+
+test "plugins: a dependency named by attributes that pull a kind only and one that pushes it pushes it, and a plugin pulled only and then pushed is pushed (defect: the first way a plugin came kept)" {
+    try expect("//pkg:thrice",
+        \\plugins K: root//pkg:impl propagate
+        \\uses K: root//pkg:impl ({L})
+        \\deps: root//pkg:a ({L}), root//pkg:impl ({L})
+    );
+    try expect("//pkg:stronger",
+        \\plugins K: root//pkg:impl propagate
+        \\uses K: root//pkg:impl ({L})
+        \\deps: root//pkg:a ({L}), root//pkg:b ({L}), root//pkg:impl ({L})
+    );
+}
+
+test "plugins: a plugin of two kinds the rule uses is one dependency" {
+    try expect("//pkg:two_kinds",
+        \\plugins K: root//pkg:impl no_propagate
+        \\plugins L: root//pkg:impl no_propagate
+        \\uses K: root//pkg:impl ({L})
+        \\uses L: root//pkg:impl ({L})
+        \\deps: root//pkg:pm ({L}), root//pkg:lpm_impl ({L}), root//pkg:impl ({L})
+    );
 }
 
 /// Expects `describe(target)` to be an error holding `part`.

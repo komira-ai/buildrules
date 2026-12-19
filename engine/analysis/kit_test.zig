@@ -608,7 +608,7 @@ fn testTags(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) 
         fn of(e: *eval.interp.Eval, lead: []const u8, path: []const u8, tags: []const *const analysis.tag.Tag) eval.interp.Error!eval.value.Value {
             var out: std.Io.Writer.Allocating = .init(e.arena);
             out.writer.print("{s} {s}:", .{ lead, path }) catch return error.OutOfMemory;
-            for (tags) |t| out.writer.print(" {d}", .{t.index}) catch return error.OutOfMemory;
+            for (tags) |g| out.writer.print(" {d}", .{g.index}) catch return error.OutOfMemory;
             return .{ .string = out.written() };
         }
     };

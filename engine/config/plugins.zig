@@ -21,6 +21,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const labels = @import("labels");
 const attrs = @import("attrs");
+const rule = @import("rule");
 const graph = @import("graph.zig");
 const Graph = graph.Graph;
 const Error = graph.Error;
@@ -35,9 +36,10 @@ pub const How = enum(u8) {
     direct,
 };
 
-/// One plugin of a kind: its target (unconfigured, no sub-target) and how it came.
+/// One plugin of a kind: its target (unconfigured, no sub-target), the target's node, and how it came.
 pub const Entry = struct {
     target: labels.Label,
+    node: *const rule.Node,
     how: How,
 };
 
@@ -76,35 +78,35 @@ pub const Gathered = struct {
 
     const Building = struct { kind: PluginKind, entries: std.ArrayList(Entry) = .empty };
 
-    /// Adds `target` to the plugins of `kind`, as `how` says, or makes it stronger when it is there.
-    pub fn insert(g: *Gathered, a: Allocator, kind: PluginKind, target: labels.Label, how: How) Allocator.Error!void {
+    /// Adds `plugin` to the plugins of `kind`, or makes it stronger when its target is there.
+    pub fn insert(g: *Gathered, a: Allocator, kind: PluginKind, plugin: Entry) Allocator.Error!void {
         const b = for (g.lists.items) |*x| {
             if (x.kind.eql(kind)) break x;
         } else blk: {
             try g.lists.append(a, .{ .kind = kind });
             break :blk &g.lists.items[g.lists.items.len - 1];
         };
-        for (b.entries.items) |*e| if (e.target.eql(target)) {
-            if (@intFromEnum(how) > @intFromEnum(e.how)) e.how = how;
+        for (b.entries.items) |*e| if (e.target.eql(plugin.target)) {
+            if (@intFromEnum(plugin.how) > @intFromEnum(e.how)) e.how = plugin.how;
             return;
         };
-        try b.entries.append(a, .{ .target = target, .how = how });
+        try b.entries.append(a, plugin);
     }
 
-    /// Reads the value `v` of the type `ty` (an attribute's, resolved for the target's configuration): each plugin dependency added as
-    /// direct, each `attrs.dep` that pulls plugins kept in `pulling`. Each plugin dependency's target is read from `gr`, and refused when
-    /// its rule is a toolchain rule.
+    /// Reads the value `v` of the type `ty` (an attribute's, resolved for the target's configuration, so a value of each type below is
+    /// of its kind): each plugin dependency added as direct, each `attrs.dep` that pulls plugins kept in `pulling`. Each plugin
+    /// dependency's target is read from `gr`, and refused when its rule is a toolchain rule.
     pub fn walk(g: *Gathered, gr: *Graph, ty: *const AttrType, v: NodeValue) Error!void {
         const a = gr.a;
         switch (ty.*) {
             .option => |inner| if (v != .none) try g.walk(gr, inner, v),
-            .plugin_dep => |k| if (v == .plugin_dep) {
+            .plugin_dep => |k| {
                 const target = v.plugin_dep.label;
                 const n = try gr.node(target);
                 if (n.rule.kind == .toolchain) return gr.refuse("Plugin dep `{s}` is a toolchain rule", &.{n.text});
-                try g.insert(a, k, target, .direct);
+                try g.insert(a, k, .{ .target = target, .node = n, .how = .direct });
             },
-            .dep => |*d| if (v == .dep and (d.pushes_all or d.pulls_plugins.len + d.pulls_and_pushes_plugins.len != 0)) {
+            .dep => |*d| if (d.pushes_all or d.pulls_plugins.len != 0 or d.pulls_and_pushes_plugins.len != 0) {
                 var target = v.dep.target.label;
                 target.sub = &.{};
                 const p = for (g.pulling.items) |*x| {
@@ -115,13 +117,13 @@ pub const Gathered = struct {
                 };
                 try p.types.append(a, d);
             },
-            .list => |inner| if (v == .list) for (v.list) |x| try g.walk(gr, inner, x),
-            .tuple => |ts| if (v == .tuple) for (ts, v.tuple) |t, x| try g.walk(gr, t, x),
-            .dict => |d| if (v == .dict) for (v.dict) |e| {
+            .list => |inner| for (v.list) |x| try g.walk(gr, inner, x),
+            .tuple => |ts| for (ts, v.tuple) |t, x| try g.walk(gr, t, x),
+            .dict => |d| for (v.dict) |e| {
                 try g.walk(gr, d.key, e.key);
                 try g.walk(gr, d.value, e.value);
             },
-            .one_of => |alts| if (v == .one_of) try g.walk(gr, alts[v.one_of.index], v.one_of.value.*),
+            .one_of => |alts| try g.walk(gr, alts[v.one_of.index], v.one_of.value.*),
             else => {},
         }
     }
@@ -132,7 +134,7 @@ pub const Gathered = struct {
             const push = p.pulls(l.kind) orelse continue;
             for (l.entries) |e| {
                 if (e.how == .no_propagate) continue;
-                try g.insert(a, l.kind, e.target, if (push) .propagate else .no_propagate);
+                try g.insert(a, l.kind, .{ .target = e.target, .node = e.node, .how = if (push) .propagate else .no_propagate });
             }
         }
     }

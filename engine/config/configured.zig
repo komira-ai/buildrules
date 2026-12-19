@@ -295,7 +295,7 @@ pub const Targets = struct {
         for (n.rule.uses_plugins) |k| for (plugins.of(lists, k)) |e| {
             for (found.exec_deps.items) |x| {
                 if (x.target.eql(e.target)) break;
-            } else try found.exec_deps.append(a, .{ .target = e.target, .node = try g.node(e.target) });
+            } else try found.exec_deps.append(a, .{ .target = e.target, .node = e.node });
         };
         const toolchain = n.rule.kind == .toolchain;
         const needs = found.exec_deps.items.len + found.toolchain_deps.items.len != 0;
@@ -306,6 +306,8 @@ pub const Targets = struct {
             .value => |x| o.* = x,
             .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
         };
+        // The plugins not among `deps` already, each once, added after them.
+        var more: std.ArrayList(*const Node) = .empty;
         const uses = try a.alloc(Node.Used, n.rule.uses_plugins.len);
         for (n.rule.uses_plugins, uses) |k, *u| {
             const entries = plugins.of(lists, k);
@@ -313,9 +315,8 @@ pub const Targets = struct {
             for (entries, nodes) |e, *o| switch (try ts.configure(e.target, try modifier.execDepConfiguration(g, e.target, &chosen.?.configuration), null)) {
                 .node => |x| {
                     o.* = x;
-                    for (deps.items) |d| {
-                        if (d == x) break;
-                    } else try deps.append(a, x);
+                    if (std.mem.indexOfScalar(*const Node, deps.items, x) == null and std.mem.indexOfScalar(*const Node, more.items, x) == null)
+                        try more.append(a, x);
                 },
                 // The execution platform was chosen with each of these configured for it (`skip`): one incompatible ruled it out.
                 .incompatible => unreachable,
@@ -323,7 +324,8 @@ pub const Targets = struct {
             u.* = .{ .kind = k, .deps = nodes };
         }
         const node = try a.create(Node);
-        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = deps.items, .plugins = lists, .uses = uses };
+        const all_deps = if (more.items.len == 0) deps.items else try std.mem.concat(a, *const Node, &.{ deps.items, more.items });
+        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = all_deps, .plugins = lists, .uses = uses };
         if (toolchain) node.label.exec = if (chosen) |e| e.configuration.name() else data.Configuration.name(&unspecified_exec);
         return .{ .node = node };
     }
