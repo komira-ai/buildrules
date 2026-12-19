@@ -228,6 +228,14 @@ const Ctx = struct {
         self.red("no '{s}=' expectation given", .{key});
     }
 
+    /// The value of `key` among the key=value arguments, or `default` when none is given.
+    fn wantOr(self: *Ctx, key: []const u8, default: []const u8) []const u8 {
+        for (self.want_args) |kv| {
+            if (kv.len > key.len and std.mem.startsWith(u8, kv, key) and kv[key.len] == '=') return kv[key.len + 1 ..];
+        }
+        return default;
+    }
+
     /// Runs `argv`; its stdout and stderr, in that order, are the log. Null
     /// when it exits non-zero (the status goes to `code`).
     fn run(self: *Ctx, argv: []const []const u8, code: ?*u32) ?[]const u8 {
@@ -472,9 +480,19 @@ fn accepts(c: *Ctx, file: []const u8, out: []const u8) ?[]const u8 {
     return c.print("llvm-profdata merge failed on {s} (raw version {d}): {s}", .{ file, av, head });
 }
 
+/// The files of a Mojo version's lld directory: `bin/lld`, the C++ runtime it loads, and `lib/<name>` for each name of the comma-separated
+/// `llvm_libs` (the LLVM libraries an lld that does not have LLVM linked in loads from `$ORIGIN/../lib`; empty for one that has).
+pub fn lldDirFiles(a: std.mem.Allocator, llvm_libs: []const u8) ![]const []const u8 {
+    var out = std.ArrayList([]const u8).empty;
+    try out.appendSlice(a, &.{ "bin/lld", "lib/libgcc_s.so.1", "lib/libstdc++.so.6" });
+    var it = std.mem.tokenizeScalar(u8, llvm_libs, ',');
+    while (it.next()) |name| try out.append(a, try std.mem.concat(a, u8, &.{ "lib/", name }));
+    return out.toOwnedSlice(a);
+}
+
 fn lldMode(c: *Ctx) void {
     const major = c.want("lld");
-    c.exactly(c.lld_dir, &.{ "bin/lld", "lib/libgcc_s.so.1", "lib/libstdc++.so.6" });
+    c.exactly(c.lld_dir, lldDirFiles(c.a, c.wantOr("llvm_libs", "")) catch @panic("oom"));
     const lld = c.join(&.{ c.lld_dir, "bin/lld" });
     if (!c.executable(lld)) c.red("bin/lld is not executable", .{});
     c.pass();

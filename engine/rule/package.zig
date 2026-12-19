@@ -9,13 +9,14 @@
 //!
 //! Every file the evaluation reads goes through one `Recording` of the repository's tree: the build file, each module a `load` names
 //! (the loader below, over engine/tree's `Loader`, reads `load` bytes with `Tree.read`), the `globals` file of RULES.toml, the listings of
-//! `glob()`, the stats of each source an attribute names, and each package file read or looked for. Those records are the package's
-//! validity set (`Package.validity`): the package holds at another tree when each call, made again there, sees what it saw (rule.zig,
-//! `holds`). The tree of an external cell is pinned by its digest and is not recorded.
+//! `glob()`, the stats of each source an attribute names, each package file read or looked for, and each lockfile `npm_lock()` reads
+//! and the npm-shrinkwrap.json it looks for beside it. Those records are the package's validity set (`Package.validity`): the package
+//! holds at another tree when each call, made again there, sees what it saw (rule.zig, `holds`). The tree of an external cell is pinned
+//! by its digest and is not recorded.
 //!
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
-//! - every file: the universe, `attrs` (engine/attrs), `rule` (spec.zig), `transition` (transition.zig), the natives below and those of package_file.zig, and
+//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `transition` (transition.zig), the natives below and those of package_file.zig, and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
 //!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
@@ -35,8 +36,9 @@
 //! | `get_base_path()` | `package_name()`, by Buck2's other name for it |
 //! | `get_cell_name()` | the package's cell |
 //! | `rule_exists(name)` | whether the package has a target of that name so far; build file only |
-//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none) |
+//! | `read_config(section, key, default=None)` | the value of the key `key` RULES.toml declares in `[config]`, of its declared type; a key it does not declare is refused with the file and line of the read (`section` is not part of the name: RULES.toml keys have none). Each key read is kept, in order (`Host.config_reads`), the package's own reads apart from those of an implementation of its rules |
 //! | `load_symbols(symbols)` | sets each entry of the dict as a symbol of the file being evaluated, which a `load` of it finds |
+//! | `npm_lock(path)` | the entries of the package-lock.json at `path` in the package, read through the recording (npm.zig); build file only |
 //! | `implicit_package_symbol(name, default=None)` | the symbol of the `globals` file, or `default`; build file only |
 //!
 //! A rule call (`call`) checks, in Buck2's order: that the rule's file was loaded (`The output of rule() may only be called after the
@@ -243,7 +245,8 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
 }
 
 /// The package `h` evaluated.
-fn result(h: *const Host) Package {
+fn result(h: *Host) Package {
+    h.package_config_reads = h.config_reads.items.len;
     return .{
         .path = h.package,
         .build_file = h.build_file,
@@ -312,6 +315,11 @@ pub const Host = struct {
     package_files: std.ArrayList([]const u8) = .empty,
     /// The refusal of the last load the tree could not answer, said after the interpreter's error.
     load_failure: ?[]const u8 = null,
+    /// Each config key `read_config` read, in the order of the reads (a key read twice is here twice): those of the package's evaluation,
+    /// then those of its rules' implementations that ran after it in its session (engine/analyze reads those of one analysis).
+    config_reads: std.ArrayList([]const u8) = .empty,
+    /// How many of `config_reads` the package's evaluation made: set when it is done.
+    package_config_reads: usize = 0,
 
     /// The type of the receiver of `rule` and of the natives (their `repr` names it: `<built-in method glob of package value>`).
     pub const receiver_kind: eval.value.HostKind = .{ .name = "package", .repr = writeHost };
@@ -374,7 +382,7 @@ pub const Host = struct {
         return .{ .text = got.bytes, .at = .{ .cell = got.file.cell, .path = got.file.path } };
     }
 
-    /// What every file sees besides the universe (the module comment): `attrs`, `native`, `rule` and the natives, sorted.
+    /// What every file sees besides the universe (the module comment): `anon_rule`, `attrs`, `native`, `rule`, `transition` and the natives, sorted.
     fn predeclared(h: *Host) Allocator.Error!eval.resolve.Predeclared {
         const a = h.a;
         const self = h.receiver();
@@ -388,9 +396,11 @@ pub const Host = struct {
         const ns = try a.create(eval.value.Struct);
         ns.* = .{ .names = ns_set.names, .values = ns_set.values, .kind = .namespace };
         const attrs_ns = try attrs.namespace.predeclared(a, &h.env);
+        const anon_rule_v = try bound(a, self, &b_anon_rule);
         const rule_v = try bound(a, self, &b_rule);
         const transition_v = try bound(a, self, &b_transition);
-        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 4 + members.items.len - 1);
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 5 + members.items.len - 1);
+        named.appendAssumeCapacity(.{ .name = "anon_rule", .value = anon_rule_v });
         named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
         named.appendAssumeCapacity(.{ .name = "native", .value = .{ .structure = ns } });
         named.appendAssumeCapacity(.{ .name = "rule", .value = rule_v });
@@ -457,6 +467,7 @@ fn bound(a: Allocator, self: Value, b: *const eval.value.Builtin) Allocator.Erro
     return .{ .bound = x };
 }
 
+const b_anon_rule: eval.value.Builtin = .{ .name = "anon_rule", .call = spec.anonRuleFn };
 const b_rule: eval.value.Builtin = .{ .name = "rule", .call = spec.ruleFn };
 const b_transition: eval.value.Builtin = .{ .name = "transition", .call = @import("transition.zig").transitionFn };
 
@@ -468,6 +479,7 @@ const native_builtins = [_]eval.value.Builtin{
     .{ .name = "glob", .call = globFn },
     .{ .name = "implicit_package_symbol", .call = implicitPackageSymbolFn },
     .{ .name = "load_symbols", .call = loadSymbolsFn },
+    .{ .name = "npm_lock", .call = @import("npm.zig").npmLockFn },
     .{ .name = "package", .call = package_file.packageFn },
     .{ .name = "package_name", .call = packageNameFn },
     .{ .name = "read_config", .call = readConfigFn },
@@ -481,7 +493,7 @@ const native_builtins = [_]eval.value.Builtin{
 };
 
 /// Fails unless the code running is in the build file's context.
-fn requireBuild(ev: *Eval, h: *const Host, func: []const u8) Error!void {
+pub fn requireBuild(ev: *Eval, h: *const Host, func: []const u8) Error!void {
     const c = h.context(ev);
     if (c != .build) return ev.fail("`{}()` can only be called from a build file context; current file context is {}", &.{ .{ .s = func }, .{ .s = c.text() } });
 }
@@ -520,7 +532,7 @@ pub fn stringsOf(ev: *Eval, param: []const u8, want: []const u8, v: Value) Error
 }
 
 /// A new list of the strings `xs`.
-fn list(ev: *Eval, xs: []const []const u8) Error!Value {
+pub fn list(ev: *Eval, xs: []const []const u8) Error!Value {
     const l = try ev.arena.create(eval.value.List);
     l.* = .{};
     try l.items.ensureTotalCapacity(ev.arena, xs.len);
@@ -584,6 +596,7 @@ fn readConfigFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidRules => return ev.fail("{}", &.{.{ .s = refusal.message }}),
     };
+    try h.config_reads.append(h.a, try h.a.dupe(u8, key.string));
     return switch (v) {
         .string => |s| .{ .string = s },
         .int => |i| Value.of(i),

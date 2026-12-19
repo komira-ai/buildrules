@@ -135,6 +135,25 @@ test "natives: read_config reads a key RULES.toml declares, of its type, in any 
     try inBzl("fail(read_config(\"x\", \"mode\"))", "fail: opt");
 }
 
+test "natives: read_config keeps each key it read, in order, the package's reads counted" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "rules/b.bzl", "MODE = read_config(\"x\", \"mode\")\n" },
+        .{ "pkg/RULES", "load(\"//rules:defs.bzl\", \"simple\")\nload(\"//rules:b.bzl\", \"MODE\")\nsimple(name = \"x\", out = MODE + str(read_config(\"x\", \"jobs\")) + read_config(\"x\", \"mode\"))\n" },
+    };
+    var repo = try kit.Repo.init(a, &fs, kit.rules_src);
+    var failure: @import("rule.zig").package.Failure = .{};
+    var p = try repo.eval(t.allocator, "root", "pkg", &failure);
+    defer p.deinit();
+    const h = p.nodes[0].rule.host;
+    try t.expectEqual(@as(usize, 3), h.config_reads.items.len);
+    for ([_][]const u8{ "mode", "jobs", "mode" }, h.config_reads.items) |want, got| try t.expectEqualStrings(want, got);
+    try t.expectEqual(@as(usize, 3), h.package_config_reads);
+}
+
 test "natives: read_config of an undeclared key is refused with the file and line of the read" {
     try refused("x = 1\ny = read_config(\"build\", \"missing\", \"fallback\")\n", &.{}, "root//pkg/RULES:2: missing: the key is read, but RULES.toml does not declare it in [config]");
     try inBzl("x = 1\n\nread_config(\"build\", \"nope\")", "root//rules/b.bzl:3: nope: the key is read, but RULES.toml does not declare it in [config]");
@@ -185,5 +204,5 @@ test "natives: native holds the natives and fail, and a build file sees each nat
     try refused("native.fail(\"a\", \"b\")\n", &.{}, "fail: a b");
     // The natives are methods of the package being evaluated.
     try refused("fail(repr(native.glob))\n", &.{}, "fail: <built-in method glob of package value>");
-    try expectOut("fail get_base_path get_cell_name get_parent_modifiers glob implicit_package_symbol load_symbols package package_name read_config read_package_value read_parent_package_value repository_name rule_exists set_cfg_constructor set_modifiers write_package_value", "\" \".join(dir(native))", &.{}, .{});
+    try expectOut("fail get_base_path get_cell_name get_parent_modifiers glob implicit_package_symbol load_symbols npm_lock package package_name read_config read_package_value read_parent_package_value repository_name rule_exists set_cfg_constructor set_modifiers write_package_value", "\" \".join(dir(native))", &.{}, .{});
 }

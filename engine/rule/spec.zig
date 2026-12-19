@@ -30,6 +30,13 @@
 //! which engine/config applies to each target of the rule; another value is refused (``cfg parameter is not a transition object: 1``)
 //! when the arguments are bound. `supports_incoming_transition` and `uses_plugins` are recorded and read by nothing yet. A rule is called
 //! by package.zig (`call`).
+//!
+//! `anon_rule(*, impl, attrs, doc = "", artifact_promise_mappings)` (Buck2's `anon_rule`) makes a rule for `anon_target` (engine/anon):
+//! `artifact_promise_mappings` is a dict of names to functions, each of which picks an artifact from the providers the implementation
+//! returned (`Rule.mappings`). It checks as `rule()` does, without the checks of `cfg` and the rule kinds; and, before step 4, each
+//! attribute's type, in the sorted order, refusing one an anon target cannot be given (`anonCheck`): ``Attr type `attrs.query()` is not
+//! supported for anon rules``. Outside a `.bzl` file it is refused with `rule()`'s words (Buck2 has no refusal of its own for a
+//! `BUCK` file there).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -140,6 +147,9 @@ pub const Rule = struct {
     host: *package.Host,
     /// The module of the file it is in.
     module: *const eval.module.Module,
+    /// Made by `anon_rule` (engine/anon calls it with `anon_target`): its `artifact_promise_mappings`, in the order of the dict. Null
+    /// for a rule `rule()` made.
+    mappings: ?[]const Mapping = null,
 
     /// The cell of the file the rule is in.
     pub fn cell(r: *const Rule) []const u8 {
@@ -248,6 +258,84 @@ pub fn ruleFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     };
     try host.made.append(host.a, r);
     return r.toValue();
+}
+
+/// An artifact an anon rule promises: its name, and the function that picks it from the providers the rule's implementation returned.
+pub const Mapping = struct {
+    name: []const u8,
+    func: Value,
+};
+
+/// `anon_rule(*, impl, attrs, doc = "", artifact_promise_mappings)` (the module comment).
+pub fn anonRuleFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const host = package.Host.of(self);
+    var out: [4]?Value = undefined;
+    try eval.args.bind(ev, "anon_rule", args, &.{
+        .{ .name = "impl", .required = true, .named_only = true },
+        .{ .name = "attrs", .required = true, .named_only = true },
+        doc_param,
+        .{ .name = "artifact_promise_mappings", .required = true, .named_only = true },
+    }, &out);
+    const impl = out[0].?;
+    if (!callable(impl)) return paramType(ev, "impl", "typing.Callable", impl);
+    const given = try attrsOf(ev, out[1].?);
+    const doc = if (out[2]) |d| (if (d == .string) d.string else return paramType(ev, "doc", "str", d)) else "";
+    const mappings = try mappingsOf(ev, out[3].?);
+    if (host.context(ev) != .bzl) return ev.fail("`rule` can only be declared in bzl files", &.{});
+
+    std.mem.sort(Named, given, {}, byName);
+    for (given) |g| if (std.mem.eql(u8, g.name, "name")) return ev.fail("`{}` is not a valid attribute name", &.{.{ .s = g.name }});
+    const spec = try ev.arena.alloc(Entry, implicit.len + given.len);
+    @memcpy(spec[0..implicit.len], &implicit);
+    for (given, spec[implicit.len..]) |g, *e| {
+        try anonCheck(ev, g.attr.ty);
+        if (isImplicit(g.name)) return ev.fail("User provided attribute `{}` overrides internal attribute", &.{.{ .s = g.name }});
+        e.* = .{ .name = try ev.arena.dupe(u8, g.name), .attr = g.attr };
+    }
+    const r = try ev.arena.create(Rule);
+    r.* = .{
+        .impl = impl,
+        .path = try ev.arena.dupe(u8, ev.session.stack.items[ev.session.stack.items.len - 1]),
+        .spec = spec,
+        .doc = doc,
+        .kind = .normal,
+        .cfg = null,
+        .supports_incoming_transition = false,
+        .uses_plugins = &.{},
+        .host = host,
+        .module = package.running(ev),
+        .mappings = mappings,
+    };
+    try host.made.append(host.a, r);
+    return r.toValue();
+}
+
+/// The entries of `artifact_promise_mappings`: a dict of strings to callables, in its order.
+fn mappingsOf(ev: *Eval, v: Value) Error![]const Mapping {
+    const want = "dict[str, typing.Callable]";
+    if (v != .dict) return paramType(ev, "artifact_promise_mappings", want, v);
+    const out = try ev.arena.alloc(Mapping, v.dict.map.count());
+    for (out, v.dict.map.keys(), v.dict.map.values()) |*o, k, x| {
+        if (k.value != .string or !callable(x)) return paramType(ev, "artifact_promise_mappings", want, v);
+        o.* = .{ .name = k.value.string, .func = x };
+    }
+    return out;
+}
+
+/// Refuses an attribute type an anon rule may not have (Buck2's `validate_for_anon_rule`): what is not `any`, `bool`, `int`, `string`,
+/// `enum`, `dep` (of each kind), `source`, `arg`, `label`, or a `dict`, `list`, `tuple`, `one_of` or `option` of such. The type named
+/// is the innermost one refused.
+fn anonCheck(ev: *Eval, ty: *const AttrType) Error!void {
+    switch (ty.*) {
+        .any, .bool, .int, .string, .enumeration, .dep, .source, .arg, .label => {},
+        .list, .option => |inner| try anonCheck(ev, inner),
+        .dict => |d| {
+            try anonCheck(ev, d.key);
+            try anonCheck(ev, d.value);
+        },
+        .tuple, .one_of => |xs| for (xs) |x| try anonCheck(ev, x),
+        .transition_dep, .query, .plugin_dep => return ev.fail("Attr type `{}` is not supported for anon rules", &.{.{ .s = try std.fmt.allocPrint(ev.arena, "{f}", .{ty.*}) }}),
+    }
 }
 
 /// Whether `name` is the name of an implicit attribute or `incoming_transition` (Buck2's `is_internal_attr`).

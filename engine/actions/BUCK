@@ -14,16 +14,24 @@ engine_module(
         "json.zig",
         "record.zig",
         "registry.zig",
+        "run.zig",
         "write.zig",
     ],
     test_srcs = [
         "copy_test.zig",
+        "docs_test.zig",
         "download_test.zig",
+        "dynamic_inputs_test.zig",
         "json_test.zig",
         "kit_test.zig",
         "record_test.zig",
+        "run_test.zig",
         "write_test.zig",
     ],
+    # The table of run's arguments; docs_test.zig holds it to run.zig's parameters.
+    data = {
+        "run-arguments.md": "docs/run-arguments.md",
+    },
     test_deps = [
         "//engine/config:config",
         "//engine/rule:rule",

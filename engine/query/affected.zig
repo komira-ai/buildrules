@@ -29,6 +29,7 @@ const output = @import("output.zig");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const Label = labels.Label;
+const Id = graph.Id;
 const CellPath = labels.CellPath;
 const Failure = graph.Failure;
 const Error = graph.Error;
@@ -47,11 +48,11 @@ pub const RuleFiles = enum { loads, unrecorded };
 
 /// An affected target.
 pub const Target = struct {
-    label: Label,
+    label: Id,
     /// The rule type.
     kind: []const u8,
     /// The targets its `tests` attribute names, in its order.
-    tests: []const Label,
+    tests: []const Id,
 };
 
 pub const Answer = struct {
@@ -66,7 +67,7 @@ pub const Answer = struct {
 };
 
 /// Targets by their label's text, in the order added.
-const Set = std.StringArrayHashMapUnmanaged(Label);
+const Set = std.StringArrayHashMapUnmanaged(Id);
 
 /// The answer for `edits` on the graph `s`. Every allocation is from `a`, meant to be an arena. A read that fails, a `loads` table at a
 /// version other than 1 when a rule file is edited, a `needed_for` the graph does not hold and a dependency cycle among the affected
@@ -82,7 +83,7 @@ pub fn affected(a: Allocator, s: *Stored, edits: []const Edit, needed_for: ?Labe
     };
     for (try sorted(a, edits)) |e| try m.mark(e);
     var kept = try closure(a, m.view, &m.marked, failure);
-    if (needed_for) |x| kept = try needed(&m, &kept, x);
+    if (needed_for) |x| kept = try needed(&m, &kept, .{ .label = x });
     return .{ .trunk = s.trunk(), .rule_files = m.rule_files, .waves = try waves(a, m.view, &kept, failure), .notes = m.notes.items };
 }
 
@@ -120,7 +121,7 @@ const Marker = struct {
     }
 
     /// Marks `targets`, and answers how many they are.
-    fn add(m: *Marker, targets: []const Label) Allocator.Error!usize {
+    fn add(m: *Marker, targets: []const Id) Allocator.Error!usize {
         for (targets) |l| {
             const slot = try m.marked.getOrPut(m.a, try l.text(m.a));
             if (!slot.found_existing) slot.value_ptr.* = l;
@@ -150,7 +151,7 @@ const Marker = struct {
 
     /// The targets of the package whose build file `cp` is, or null when it is no package's: the package of its directory, when the build
     /// file of its targets has the name of `cp`. A package with no targets has no build file name to compare, and would mark nothing.
-    fn buildFileOf(m: *Marker, cp: CellPath) Error!?[]const Label {
+    fn buildFileOf(m: *Marker, cp: CellPath) Error!?[]const Id {
         const targets = try m.s.packageTargets(m.a, dirOf(cp), m.failure) orelse return null;
         if (targets.len == 0) return null;
         const first = try m.view.node(m.a, targets[0], m.failure);
@@ -233,7 +234,7 @@ fn closure(a: Allocator, view: graph.GraphView, marked: *const Set, failure: *Fa
 }
 
 /// Step 3: the targets of `reached` that `x` needs: `x` when it is one of them, and those of them it depends on through them.
-fn needed(m: *Marker, reached: *const Set, x: Label) Error!Set {
+fn needed(m: *Marker, reached: *const Set, x: Id) Error!Set {
     const text = try x.text(m.a);
     // A target the graph does not hold is refused, as `deps` refuses it.
     _ = try m.view.node(m.a, x, m.failure);

@@ -411,7 +411,8 @@ set `RAW_PROFILE_VERSION` to that version (every branch coverage run requires it
 `LLVM_BRANCH_PINS` of [`pins.bzl`](../pins.bzl), all from conda-forge, each a sha256-pinned download: `llvm-tools-23` (`bin/llvm-profdata-23`, `bin/llvm-nm-23`), `libllvm23`
 (`lib/libLLVM.so.23.1`), `libxml2-16` (`lib/libxml2.so.16`, which `libLLVM` loads), `libiconv` (`lib/libiconv.so.2`, which `libxml2` loads), `zstd` (`lib/libzstd.so.1`), `libzlib` (`lib/libz.so.1`)
 and `compiler-rt23` (`lib/clang/23/lib/linux/libclang_rt.profile-x86_64.a`); with the repository's own `libgcc` and `libstdcxx` pins for `lib/libgcc_s.so.1` and `lib/libstdc++.so.6`, and the
-pinned Mojo compiler package of the version for `bin/lld`. `libxml2.so.16` holds a conda install-prefix placeholder in one string, the default path of its XML catalog; neither program reads
+pinned Mojo compiler package of the version for `bin/lld` (and, from Mojo 1.3.0 on, for `lib/libLLVM.so` and `lib/libLLVMSupport.so`, which that `lld` loads from `$ORIGIN/../lib`;
+the `lld` of 1.0.0 to 1.2.0 has LLVM linked in: `lld_members` of rules/mojo/toolchain.bzl). `libxml2.so.16` holds a conda install-prefix placeholder in one string, the default path of its XML catalog; neither program reads
 an XML catalog. The `llvm-tools` package of the same build is not pinned: it holds only links.
 
 `llvm_branch unpack` writes the named members of the packages, each a regular file (a member that is a link in its package is followed within the package; a link to an absolute path or out

@@ -323,3 +323,43 @@ test "cmd_args: lists and cmd_args nested past the evaluator's limit are refused
     try expectShowsRefused(deep_defs, "deep_args().inputs", "cmd_args: arguments nested more than 1000 deep");
     try expectShowsRefused(deep_defs, "get_args(deep_args())", "cmd_args: arguments nested more than 1000 deep");
 }
+
+// A transitive set's arguments projection, as engine/tset makes one: the kit's `test_projection` stands for the values it is given.
+
+test "cmd_args: a transitive set projection is an argument, rendered as each value it stands for, a list's elements one by one, through the scopes around it" {
+    try expect(
+        \\    p = test_projection(["a", [src, "b"], cmd_args(dep.f, format = "-I{}")])
+        \\
+    , "[type(p), get_args(cmd_args(\"x\", p)), get_args(cmd_args(p, format = \"<{}>\")), render_args(cmd_args(p)).inputs, render_args(cmd_args(\"y\", hidden = [p])).hidden]",
+        \\["TransitiveSetArgsProjection", ["x", "a", "pkg/a.c", "b", "-Iout/b/o/out.txt"], ["<a>", "<pkg/a.c>", "<b>", "<-Iout/b/o/out.txt>"], ["out/b/o/out.txt", "pkg/a.c"], ["out/b/o/out.txt", "pkg/a.c"]]
+    );
+}
+
+test "cmd_args: in inputs a transitive set projection is one group, once per set and projection, and none when it reads nothing" {
+    try expect(
+        \\    p = test_projection([src, dep.f])
+        \\    q = test_projection([src], like = p)
+        \\    o = test_projection([dep.p], index = 1, like = p)
+        \\    e = test_projection(["s"])
+        \\    i = cmd_args(src, p, q, o, e, p).inputs
+        \\
+    , "[len(i), repr(i), i == make_inputs([src, q, o]), i == make_inputs([src, p]), i == make_inputs([src, p, test_projection([src], index = 2, like = p)]), i == make_inputs([src, p, dep.f]), len(cmd_args(e).inputs), check_written(cmd_args(p).inputs)]",
+        \\[3, "command_line_inputs(<source artifact pkg/a.c>, test_projection([<source artifact pkg/a.c>, <build artifact o/out.txt bound to root//pkg:b ({L})>]), test_projection([<build artifact o/out.txt/x bound to root//pkg:b ({L})>]))", True, False, False, False, 0, "command_line_inputs(test_projection([<source artifact pkg/a.c>, <build artifact o/out.txt bound to root//pkg:b ({L})>]))"]
+    );
+}
+
+test "cmd_args: under ignore_artifacts a transitive set projection is a group only when one of its inputs is kept, and its outputs are never the command's" {
+    try expect(
+        \\    n = ctx.actions.declare_output("n", has_content_based_path = False)
+        \\    out = ctx.actions.declare_output("o")
+        \\    ctx.actions.run(outputs = [n.as_output(), out.as_output()])
+        \\    kept = test_projection([n, dep.f])
+        \\    dropped = test_projection([n, src])
+        \\    c = cmd_args(kept, dropped, ignore_artifacts = True)
+        \\    r = render_args(c)
+        \\    w = cmd_args(test_projection([out.as_output(), "a"]))
+        \\
+    , "[len(c.inputs), r.argv, r.inputs, r.requires, w.outputs, get_args(w)]",
+        \\[1, ["out/t/n", "out/b/o/out.txt", "out/t/n", "pkg/a.c"], ["out/b/o/out.txt"], ["path"], [], ["out/t/o", "a"]]
+    );
+}

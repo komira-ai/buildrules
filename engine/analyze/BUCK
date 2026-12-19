@@ -1,0 +1,32 @@
+# The `analyze` module of the build engine (engine/README.md). engine_module() declares its targets: the Zig module, its tests, its coverage and
+# floor, and its files (engine/defs.bzl).
+load("@buildrules//engine:defs.bzl", "engine_module")
+
+engine_module(
+    deps = [
+        "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/config:config",
+        "//engine/dynamic:dynamic",
+        "//engine/labels:labels",
+        "//engine/rule:rule",
+        "//engine/tree:tree",
+        "//engine/tset:tset",
+        "//starlark/eval:starlark_eval",
+    ],
+    srcs = [
+        "driver.zig",
+        "limits.zig",
+        "validity.zig",
+    ],
+    test_srcs = [
+        "driver_test.zig",
+        "kit_test.zig",
+        "limits_test.zig",
+        "validity_test.zig",
+    ],
+    test_deps = [
+        "//engine/attrs:attrs",
+        "//engine/rules_toml:rules_toml",
+    ],
+)

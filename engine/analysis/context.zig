@@ -10,13 +10,18 @@
 //!   (`dep`, `exec_dep`, `toolchain_dep`) a `Dependency` holding the providers `DepProviders` gives for its configured label; an
 //!   `attrs.label` value a `Label` of the target's configuration; an `attrs.source` file or directory of the package a source
 //!   `Artifact` (artifact.zig); an `attrs.arg` a `ResolvedStringWithMacros`, each of its macros resolved from the providers of the
-//!   target it names (macros.zig). A value of a kind the analysis does not resolve yet (a source naming a target, a `transition_dep`, a
-//!   query, a plugin dependency) is refused naming the attribute, the target and the kind.
+//!   target it names (macros.zig); an `attrs.query` value a list of `Dependency`, one per target of the query's result in result order, each with the
+//!   providers `DepProviders` gives for it, the result `Inputs.queries` gives (without it the attribute is refused, and so is a result
+//!   `DepProviders` has no providers for). A value of a kind the analysis does not resolve yet (a source naming a target, a
+//!   `transition_dep`, a plugin dependency) is refused naming the attribute, the target and the kind.
 //! - `ctx.label`: the target's `Label`.
 //! - `ctx.actions`: the handle the modules after this one give actions through (`Inputs.actions`); without one, an `AnalysisActions`
 //!   whose one attribute is `declare_output` (outputs.zig).
 //! - `ctx.plugins`: `AnalysisPlugins`, empty: the engine has no plugin kind yet, so indexing it is refused (``The rule did not
 //!   declare that it uses plugins of kind <index>``) and `in` is false.
+//!
+//! What the implementation returned is first given to `Inputs.promises` when the caller gives one (engine/anon runs the anon targets the
+//! analysis asked for there, and resolves its promises), and the value that gives is read as its providers.
 //!
 //! The outputs the implementation declares are those of `Inputs.outputs`, or of a registry `run` makes; once the implementation
 //! returned, every one of them must be bound (outputs.zig, `Outputs.finish`), and its artifacts are then those of a finished analysis.
@@ -56,27 +61,52 @@ pub const DepProviders = struct {
     get: *const fn (ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?*const Collection,
 };
 
+/// The interface through which the analysis evaluates the queries of a node (engine/cquery/closure.zig implements it over the
+/// configured closure of the node's dependencies), Buck2's `AttrResolutionContext::resolve_query` (app/buck2_analysis/src/attrs/resolve/ctx.rs at
+/// the commit analysis.zig names). `resolve` gives the configured label of each target of the result of `query` for `node`, in result
+/// order, allocated in `a`, or `error.Refused` with `refusal` set to the message (a function the query does not support, a target the
+/// evaluator cannot reach).
+pub const Queries = struct {
+    ctx: *anyopaque,
+    resolve: *const fn (ctx: *anyopaque, a: Allocator, node: *const config.configured.Node, query: *const attrs.node_value.Query, refusal: *[]const u8) error{ OutOfMemory, Refused }![]const labels.ConfiguredLabel,
+};
+
 /// What one analysis reads.
 pub const Inputs = struct {
     /// The target, configured with its dependencies; its rule's implementation runs in the session that evaluated its package.
     node: *const config.configured.Node,
     deps: DepProviders,
+    /// What evaluates the queries of `node` (`attrs.query` values and query macros); null: an analysis that holds one is refused.
+    queries: ?Queries = null,
     /// `ctx.actions`; null: an `AnalysisActions` that declares outputs into `outputs`.
     actions: ?Value = null,
     /// The outputs the analysis declares (outputs.zig), which a caller that gives `actions` gives its handle too; null: `run` makes
     /// them for `node`.
     outputs: ?*outputs.Outputs = null,
     /// The kinds of host values that are storable besides those of this module (storable.zig).
-    storable_kinds: []const *const eval.value.HostKind = &.{},
+    storable_kinds: []const storable.Kind = &.{},
     /// Called in the session once the implementation returned and every output it declared is bound, before the collection is marked
     /// (Buck2's `ActionsRegistry::finalize`): where the module of actions makes its records. A failure fails the analysis.
     finish: ?Finish = null,
+    /// Where `run` writes the `ctx` it made, before the implementation runs: the dynamic steps of engine/dynamic give their callback a
+    /// `ctx` with its `label`, `attrs` and `plugins` (`makeContext`), as Buck2's `dynamic_output` does.
+    context: ?*Context = null,
+    /// Called in the session with what the implementation returned, before it is frozen and read as a collection (Buck2's
+    /// `run_promises`): engine/anon analyses the anon targets the analysis asked for and resolves its promises there, and gives the value
+    /// to read in place of the one returned (a promise's value). A failure fails the analysis.
+    promises: ?Promises = null,
 };
 
 /// What `Inputs.finish` calls: `call(ctx, ev)`.
 pub const Finish = struct {
     ctx: *anyopaque,
     call: *const fn (ctx: *anyopaque, ev: *Eval) Error!void,
+};
+
+/// What `Inputs.promises` calls: `call(ctx, ev, returned)`, which gives the value the analysis reads as its providers.
+pub const Promises = struct {
+    ctx: *anyopaque,
+    call: *const fn (ctx: *anyopaque, ev: *Eval, returned: Value) Error!Value,
 };
 
 /// Why an analysis failed: the message, and the error as the interpreter renders it (with the file, line and source line when it has
@@ -100,15 +130,21 @@ pub fn run(a: Allocator, in: Inputs, failure: *Failure) RunError!*const Collecti
     };
     var job: Job = .{ .in = in, .outputs = outs };
     _ = session.call(@constCast(r.module), a, .{ .host = .{ .kind = &job_kind, .ptr = &job.shown } }, .{ .positional = &.{} }) catch |e| {
-        if (e == error.OutOfMemory) return error.OutOfMemory;
-        var out: Writer.Allocating = .init(a);
-        session.render(&out.writer, e) catch return error.OutOfMemory;
-        // A failure of the program has its message; the interpreter's limits have only the rendering's line.
-        const message = if (e == error.Starlark) session.failure().message else std.mem.trimEnd(u8, out.written(), "\n");
-        failure.* = .{ .message = message, .rendered = out.written() };
-        return error.AnalysisFailed;
+        return failed(a, session, e, failure);
     };
     return job.result.?;
+}
+
+/// Sets `failure` to the error `e` of a call in `session`, and gives `error.AnalysisFailed` (`error.OutOfMemory` for `e` out of memory):
+/// what `run` gives, and a dynamic step of engine/dynamic.
+pub fn failed(a: Allocator, session: *eval.module.Session, e: Error, failure: *Failure) RunError {
+    if (e == error.OutOfMemory) return error.OutOfMemory;
+    var out: Writer.Allocating = .init(a);
+    session.render(&out.writer, e) catch return error.OutOfMemory;
+    // A failure of the program has its message; the interpreter's limits have only the rendering's line.
+    const message = if (e == error.Starlark) session.failure().message else std.mem.trimEnd(u8, out.written(), "\n");
+    failure.* = .{ .message = message, .rendered = out.written() };
+    return error.AnalysisFailed;
 }
 
 /// One analysis, as the host value `run` calls inside the session: what it reads and, once it ran, its collection. The value points at
@@ -135,7 +171,9 @@ fn callJob(ev: *Eval, ptr: *const anyopaque, _: Args) Error!Value {
     const shown: *Shown = @ptrCast(@alignCast(@constCast(ptr)));
     const job: *Job = @fieldParentPtr("shown", shown);
     const ctx = try context(ev, job.in, job.outputs);
-    const returned = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
+    if (job.in.context) |out| out.* = contextOf(ctx.host.ptr).*;
+    const called = try eval.call.callValue(ev, job.in.node.node.rule.impl, .{ .positional = &.{ctx} });
+    const returned = if (job.in.promises) |p| try p.call(p.ctx, ev, called) else called;
     eval.value.freeze(returned);
     const c = try collection.fromImpl(ev, returned);
     try @import("builtin.zig").checkFrozen(ev, c.toValue());
@@ -157,6 +195,13 @@ pub const Context = struct {
     actions: Value,
     plugins: Value,
 };
+
+/// The `ctx` value of `c`, made in `a`.
+pub fn makeContext(a: Allocator, c: Context) Allocator.Error!Value {
+    const x = try a.create(Context);
+    x.* = c;
+    return .{ .host = .{ .kind = &context_kind, .ptr = x } };
+}
 
 const context_kind: eval.value.HostKind = .{ .name = "AnalysisContext", .repr = writeContext, .attr = contextAttr, .attr_names = contextAttrNames };
 
@@ -185,6 +230,9 @@ fn contextAttrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
 const plugins_kind: eval.value.HostKind = .{ .name = "AnalysisPlugins", .repr = writeShown, .index = pluginsIndex, .contains = pluginsContains };
 const no_plugins: Shown = .{ .text = "<ctx.plugins>" };
 
+/// `ctx.plugins` with no plugin: what an analysis has, and an anon target's (engine/anon), as Buck2 gives one none.
+pub const plugins: Value = .{ .host = .{ .kind = &plugins_kind, .ptr = &no_plugins } };
+
 fn pluginsIndex(ev: *Eval, _: *const anyopaque, index: Value) Error!Value {
     return ev.fail("The rule did not declare that it uses plugins of kind {}", &.{.{ .v = index }});
 }
@@ -201,7 +249,7 @@ fn context(ev: *Eval, in: Inputs, outs: *outputs.Outputs) Error!Value {
     const values = try ev.arena.alloc(Value, spec.len);
     for (spec, n.values, names, values) |e, v, *name, *value| {
         name.* = e.name;
-        value.* = try resolve(ev, in, e.name, v);
+        value.* = try resolve(ev, in, e.name, argCompatible(e.attr.ty), v);
     }
     const s = try ev.arena.create(eval.value.Struct);
     s.* = .{ .names = names, .values = values };
@@ -210,13 +258,29 @@ fn context(ev: *Eval, in: Inputs, outs: *outputs.Outputs) Error!Value {
         .label = try label.make(ev.arena, .providers, n.label),
         .attrs = .{ .structure = s },
         .actions = in.actions orelse try outputs.handle(ev.arena, outs),
-        .plugins = .{ .host = .{ .kind = &plugins_kind, .ptr = &no_plugins } },
+        .plugins = plugins,
     };
     return .{ .host = .{ .kind = &context_kind, .ptr = c } };
 }
 
-/// The value the attribute `name` of `in.node` holding `v` has in `ctx.attrs`.
-fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
+/// Whether the type `ty` is, or holds, an `attrs.arg(anon_target_compatible = True)`. Buck2 keeps the flag of the `arg` type each value
+/// was coerced by; a type that holds two `arg` types differing in it is not one a rule declares, and here they share the flag of any.
+fn argCompatible(ty: *const attrs.types.AttrType) bool {
+    return switch (ty.*) {
+        .arg => |x| x.anon_target_compatible,
+        .list, .option => |inner| argCompatible(inner),
+        // A dict's keys never hold an arg value: a resolved one is not hashable.
+        .dict => |d| argCompatible(d.value),
+        .tuple, .one_of => |xs| for (xs) |x| {
+            if (argCompatible(x)) break true;
+        } else false,
+        else => false,
+    };
+}
+
+/// The value the attribute `name` of `in.node` holding `v` has in `ctx.attrs`; `compatible` whether its type has an
+/// `attrs.arg(anon_target_compatible = True)` (`argCompatible`), which an `arg` value it holds keeps.
+fn resolve(ev: *Eval, in: Inputs, name: []const u8, compatible: bool, v: NodeValue) Error!Value {
     switch (v) {
         .none => return .none,
         .bool => |b| return .{ .bool = b },
@@ -224,26 +288,63 @@ fn resolve(ev: *Eval, in: Inputs, name: []const u8, v: NodeValue) Error!Value {
         .string, .enum_variant => |s| return .{ .string = s },
         .list => |xs| {
             const l = try eval.ops.newList(ev, xs.len);
-            for (xs) |x| l.items.appendAssumeCapacity(try resolve(ev, in, name, x));
+            for (xs) |x| l.items.appendAssumeCapacity(try resolve(ev, in, name, compatible, x));
             return .{ .list = l };
         },
         .tuple => |xs| {
             const out = try ev.arena.alloc(Value, xs.len);
-            for (xs, out) |x, *o| o.* = try resolve(ev, in, name, x);
+            for (xs, out) |x, *o| o.* = try resolve(ev, in, name, compatible, x);
             return .{ .tuple = out };
         },
         .dict => |es| {
             const d = try eval.ops.newDict(ev);
-            for (es) |e| try d.put(ev, try resolve(ev, in, name, e.key), try resolve(ev, in, name, e.value));
+            for (es) |e| try d.put(ev, try resolve(ev, in, name, compatible, e.key), try resolve(ev, in, name, compatible, e.value));
             return .{ .dict = d };
         },
-        .one_of => |o| return resolve(ev, in, name, o.value.*),
+        .one_of => |o| return resolve(ev, in, name, compatible, o.value.*),
         .dep => |d| return dependency(ev, in, d),
         .label => |l| return label.make(ev.arena, .providers, .{ .label = l.label, .cfg = in.node.label.cfg }),
         .source_file => |s| return artifact.source(ev.arena, s.*),
-        .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps }),
+        .arg => |x| return macros.resolve(ev, x, .{ .ctx = &in, .get = macroTarget, .all = allDeps, .query = macroQuery, .anon_target_compatible = compatible }),
+        .query => |q| return queryAttr(ev, in, name, q),
         else => return ev.fail("attribute `{}` of `{}` holds a value of kind `{}`, which the analysis does not resolve yet", &.{ .{ .s = name }, .{ .s = try in.node.label.text(ev.arena) }, .{ .s = @tagName(v) } }),
     }
+}
+
+/// An `attrs.query` value (Buck2's `ConfiguredQueryAttrExt::resolve`): a list of `Dependency`, one per target of the result in result order,
+/// each the providers of the target's default sub-target.
+fn queryAttr(ev: *Eval, in: Inputs, name: []const u8, q: *const attrs.node_value.Query) Error!Value {
+    const results = try evaluate(ev, in, name, q);
+    const l = try eval.ops.newList(ev, results.len);
+    for (results) |r| l.items.appendAssumeCapacity(try collection.dependency(ev.arena, r.label, r.collection));
+    return .{ .list = l };
+}
+
+/// The result of the query `q` of `in.node` with the providers of each target: from `in.queries`, whose refusal fails the analysis with
+/// its message. `name` is the attribute holding the query (null for a macro, which the failure then does not name).
+fn evaluate(ev: *Eval, in: Inputs, name: ?[]const u8, q: *const attrs.node_value.Query) Error![]const macros.QueryResult {
+    const target = try in.node.label.text(ev.arena);
+    const qs = in.queries orelse {
+        if (name) |n| return ev.fail("attribute `{}` of `{}` holds a query, and the analysis is given no way to evaluate queries", &.{ .{ .s = n }, .{ .s = target } });
+        return ev.fail("the query of `{}` is not evaluated: the analysis is given no way to evaluate queries", &.{.{ .s = target }});
+    };
+    var refusal: []const u8 = "";
+    const ls = qs.resolve(qs.ctx, ev.arena, in.node, q, &refusal) catch |e| switch (e) {
+        error.OutOfMemory => return ev.oom(),
+        error.Refused => return ev.fail("{}", &.{.{ .s = refusal }}),
+    };
+    const out = try ev.arena.alloc(macros.QueryResult, ls.len);
+    for (ls, out) |l, *o| {
+        const c = try in.deps.get(in.deps.ctx, l) orelse return ev.fail("the query `{}` of `{}` gives `{}`, whose providers the analysis is not given", &.{ .{ .s = q.text }, .{ .s = target }, .{ .s = try l.text(ev.arena) } });
+        o.* = .{ .label = l, .collection = c };
+    }
+    return out;
+}
+
+/// The result of a query macro of the target (macros.zig, `Deps.query`).
+fn macroQuery(ctx: *const anyopaque, ev: *Eval, q: *const attrs.node_value.Query) Error![]const macros.QueryResult {
+    const in: *const Inputs = @ptrCast(@alignCast(ctx));
+    return evaluate(ev, in.*, null, q);
 }
 
 /// The `Dependency` of the dependency `d` of `in.node` (`found`).

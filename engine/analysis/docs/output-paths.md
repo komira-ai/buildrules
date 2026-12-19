@@ -17,12 +17,23 @@ An output declared by the target `cell//package:name`, configured with the confi
 | `<target name>__<config hash>` | the target's name, then `__`, then the 16 hexadecimal digits of its configuration |
 | `<declared name>` | the prefix, when one is given, then the name: `prefix/name` |
 
+An output a dynamic step declares (engine/dynamic) is below one more directory, `__dynamic_<n>__`, between the target's directory and
+the declared name, `<n>` the step's number in its target: `declare_output("o.txt")` in step 0 of `root//pkg/sub:t` is at
+`out/root/pkg/sub/t__0123456789abcdef/__dynamic_0__/o.txt`. An output the target gave the step keeps its path: the step binds the same
+path.
+
+An output an anon target declares (engine/anon) is at the path of its name's target, with the 16 hexadecimal digits of the anon target's
+key in place of the configuration hash: `declare_output("o.txt")` in the anon target named `anon//:a` (the default name of the anon rule
+`a`) whose key's digits are `0123456789abcdef` is at `out/anon/a__0123456789abcdef/o.txt`. The digits are the first 8 bytes of the
+SHA-256 of the key, which names the rule, the name, the execution configuration and every attribute's value: two anon targets have one
+directory only when they are one anon target.
+
 For example, `root//pkg/sub:t` configured for a platform whose configuration hash is `0123456789abcdef` declares `p/o.txt`
 (`declare_output("p", "o.txt")`) at `out/root/pkg/sub/t__0123456789abcdef/p/o.txt`. A projection `a.project("x/y")` of an output is the
 path below it: `out/root/pkg/sub/t__0123456789abcdef/p/o.txt/x/y`.
 
-The path is made from the configured target and the declared name only: never from where the repository is checked out, the machine, the
-user, or the time. Two checkouts of one commit at different absolute paths give every output the same path (the test
+The path is made from the configured target and the declared name only (and, for an output a dynamic step declares, the step's
+number): never from where the repository is checked out, the machine, the user, or the time. Two checkouts of one commit at different absolute paths give every output the same path (the test
 `outputs: an output's path is the same in two checkouts of the repository at different paths`). A source artifact has no output path:
 it is its package's path and its own below the cell (`cell//pkg/a.c`).
 
@@ -66,3 +77,5 @@ below the same output, so it sees the same digest.
 The path is one directory per configured target below `out/<cell>/<package>`. A package whose directory is itself named like an output
 directory (`t__0123456789abcdef`, a target name, `__` and 16 hexadecimal digits) holds the outputs of its parent package's target `t`
 alongside its own; no check refuses such a directory name.
+
+A target may itself declare a name below `__dynamic_<n>__/`, the directory of its step `<n>`'s outputs; no check refuses it.

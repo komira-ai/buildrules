@@ -11,6 +11,8 @@
 //! - `target(attr, value)`: Buck2's text of a target's value for the attribute `x` (`coerceAttribute`) in the package `root//foo`, or
 //!   the refusal's text as the error;
 //! - `same(attr, value, attr2, value2)`: whether the two coerced values are equal, failing when equal values hash apart;
+//! - `literals(attr, value)`: the target literals of the coerced query (or of the first query macro of the coerced arg), each a tuple
+//!   `(start, end, label)`: its byte range in the query and the text of its label;
 //! - `unimplemented(attr, value)`: `NodeValue.unimplemented` of the coerced value, or None;
 //! - `plugins(attr)`: the plugin kinds an `attrs.dep` attribute records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a list of
 //!   `(file, name)`;
@@ -163,6 +165,7 @@ const b_bare: eval.value.Builtin = .{ .name = "bare", .call = bareFn };
 const b_canonical: eval.value.Builtin = .{ .name = "canonical", .call = canonicalFn };
 const b_coerced: eval.value.Builtin = .{ .name = "coerced", .call = coercedFn };
 const b_each_refused: eval.value.Builtin = .{ .name = "each_refused", .call = eachRefused };
+const b_literals: eval.value.Builtin = .{ .name = "literals", .call = literalsFn };
 const b_plugins: eval.value.Builtin = .{ .name = "plugins", .call = pluginsFn };
 const b_records: eval.value.Builtin = .{ .name = "records", .call = recordsFn };
 const b_same: eval.value.Builtin = .{ .name = "same", .call = sameFn };
@@ -186,7 +189,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "plugins", "records", "same", "target", "unassigned", "unimplemented" };
+    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "literals", "plugins", "records", "same", "target", "unassigned", "unimplemented" };
     const values = try a.dupe(Value, &[_]Value{
         .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &foo_info } },
@@ -202,6 +205,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         try bound(a, receiver, &b_coerced),
         try bound(a, receiver, &b_each_refused),
         .{ .host = .{ .kind = &fake_kind, .ptr = f } },
+        try bound(a, receiver, &b_literals),
         .{ .builtin = &b_plugins },
         try bound(a, receiver, &b_records),
         try bound(a, receiver, &b_same),
@@ -313,6 +317,28 @@ fn sameFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
 fn unimplementedFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const v = try coerceIn(ev, fixtureOf(self), args, .display);
     return if (v.unimplemented()) |why| .{ .string = why } else .none;
+}
+
+/// `literals(attr, value)`: the target literals of the query `value` is coerced to, or of the first query macro of the arg it is coerced
+/// to, each `(start, end, label text)`.
+fn literalsFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    const v = try coerceIn(ev, fixtureOf(self), args, .display);
+    const found: []const attrs.node_value.QueryLiteral = switch (v) {
+        .query => |q| q.literals,
+        .arg => |x| for (x.parts) |p| {
+            if (p == .macro and p.macro.what == .query) break p.macro.what.query.literals;
+        } else return ev.fail("literals: the arg holds no query macro", &.{}),
+        else => return ev.fail("literals: not a query", &.{}),
+    };
+    const l = try eval.ops.newList(ev, found.len);
+    for (found) |lit| {
+        const triple = try ev.arena.alloc(Value, 3);
+        triple[0] = Value.of(@as(i64, @intCast(lit.start)));
+        triple[1] = Value.of(@as(i64, @intCast(lit.end)));
+        triple[2] = .{ .string = lit.target.text };
+        l.items.appendAssumeCapacity(.{ .tuple = triple });
+    }
+    return .{ .list = l };
 }
 
 /// `plugins(attr)`: the plugin kinds the `attrs.dep` attribute `attr` records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a

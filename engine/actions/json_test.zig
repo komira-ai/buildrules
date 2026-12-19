@@ -93,6 +93,12 @@ test "write_json: a label with its configuration, a target label without, a cell
     );
 }
 
+test "write_json: a transitive set's json projection as the list of its projected values, at any depth (defect: a json projection read as a provider instance)" {
+    try expectJson("", "{\"p\": test_json_projection([1, \"s\", [None], test_json_projection([])])}",
+        \\{"p":[1,"s",[null],[]]}
+    );
+}
+
 test "write_json: pretty nesting of objects in arrays in objects, with UTF-8 and a list holding None (fixture 10)" {
     try expectJson("", "{\"k\": [\"\\u00e9\", {\"n\": [None]}], \"e\": []}, pretty = True",
         "{\n  \"k\": [\n    \"\u{e9}\",\n    {\n      \"n\": [\n        null\n      ]\n    }\n  ],\n  \"e\": []\n}\n");

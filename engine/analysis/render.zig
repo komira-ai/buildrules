@@ -11,6 +11,9 @@
 //! `path_format_absolute`, and `write_project_path`'s comment that `relative_to` overrides `absolute`). A `WriteJsonCliArgs` is written
 //! as the path of its JSON file.
 //!
+//! A transitive set's arguments projection is written as the arguments it stands for, in its order (cmd_args.zig, `Projection`), each
+//! through the scopes around the projection.
+//!
 //! Each `cmd_args` with options that change the writing (cmd_args.zig, `Options.changesWriting`) is a scope around its arguments.
 //! An artifact's path takes the scopes' path options together, the innermost first: its `parent`s are added up, and the innermost
 //! `relative_to`, `absolute_prefix` and `absolute_suffix` win; its path is cut by the parents, made relative to the `relative_to` origin
@@ -51,7 +54,8 @@ const OutputArtifact = artifact.OutputArtifact;
 /// Where the artifacts and cells of a command are in the action's sandbox.
 pub const Resolver = struct {
     ctx: *anyopaque,
-    /// The path of the artifact `x`, relative to the sandbox's root.
+    /// The path of the artifact `x`, relative to the sandbox's root. A promise artifact is given as the artifact it resolved to
+    /// (artifact.zig, `expanded`).
     artifact: *const fn (ctx: *anyopaque, a: Allocator, x: *const Artifact) Allocator.Error![]const u8,
     /// The path of the root of the cell `cell`, relative to the sandbox's root (empty for the sandbox's root).
     cell: *const fn (ctx: *anyopaque, cell: []const u8) []const u8,
@@ -126,7 +130,8 @@ pub fn render(ev: *Eval, args: Value, env: []const EnvArg, r: Resolver) Error!Re
     var inputs: std.ArrayList(Input) = .empty;
     var hidden: std.ArrayList(Input) = .empty;
     for (collected.inputs.items) |m| {
-        const in: Input = .{ .artifact = m.artifact, .path = try r.artifact(r.ctx, ev.arena, m.artifact), .requires = m.requires };
+        const x = try artifact.expanded(ev, m.artifact);
+        const in: Input = .{ .artifact = x, .path = try r.artifact(r.ctx, ev.arena, x), .requires = m.requires };
         try inputs.append(ev.arena, in);
         if (m.hidden) try hidden.append(ev.arena, in);
     }
@@ -188,12 +193,16 @@ const Builder = struct {
         if (v == .string) return b.writeStr(v.string);
         if (Artifact.fromValue(v)) |x| {
             _ = try artifact.input(ev, v);
-            return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, x));
+            return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, try artifact.expanded(ev, x)));
         }
         if (OutputArtifact.fromValue(v)) |o| return b.writePath(try b.r.artifact(b.r.ctx, ev.arena, o.artifact));
         if (label.Label.fromValue(v)) |l| return b.writeStr(l.text);
         if (label.CellPath.fromValue(v)) |c| return b.writePath(try out_path.join(ev.arena, b.r.cell(b.r.ctx, c.of.cell), c.of.path));
         if (cmd_args.runInfo(v)) |args| return b.add(args, depth + 1);
+        if (cmd_args.Projection.fromValue(v)) |p| {
+            for (try p.args(ev)) |x| try b.add(x, depth + 1);
+            return;
+        }
         if (cmd_args.JsonArgs.fromValue(v)) |j| return b.add(j.artifact, depth + 1);
         if (macros.Resolved.fromValue(v)) |r| return b.resolved(r, depth);
         const c = cmd_args.CmdArgs.fromValue(v).?;
@@ -218,6 +227,7 @@ const Builder = struct {
                         try b.pop();
                     },
                     .source => |x| try b.add(x, depth + 1),
+                    .query => |q| try b.query(q, depth),
                     .arg => |x| {
                         try b.push(.{ .delimiter = " " });
                         try b.add(x, depth + 1);
@@ -227,6 +237,20 @@ const Builder = struct {
             },
         };
         return b.pop();
+    }
+
+    /// The result of a query macro, as Buck2's `ResolvedQueryMacro::add_to_arg` writes it: the labels, or the outputs, or each label before
+    /// each of its outputs, with a space (the macro's separator for the last) between one item and the next.
+    fn query(b: *Builder, q: *const macros.QueryValue, depth: usize) Error!void {
+        try b.push(.{ .delimiter = if (q.expansion == .targets_and_outputs) q.separator else " " });
+        for (q.targets, q.outputs) |t, outs| {
+            if (q.expansion == .targets) try b.writeStr(t);
+            for (outs) |x| {
+                if (q.expansion == .targets_and_outputs) try b.writeStr(t);
+                try b.add(x, depth + 1);
+            }
+        }
+        try b.pop();
     }
 
     fn push(b: *Builder, o: cmd_args.Options) Error!void {
@@ -260,7 +284,7 @@ const Builder = struct {
         if (o.relative_to) |rel| {
             const base = if (Artifact.fromValue(rel)) |x| blk: {
                 _ = try artifact.input(ev, rel);
-                break :blk try b.r.artifact(b.r.ctx, ev.arena, x);
+                break :blk try b.r.artifact(b.r.ctx, ev.arena, try artifact.expanded(ev, x));
             } else try b.r.artifact(b.r.ctx, ev.arena, OutputArtifact.fromValue(rel).?.artifact);
             path = try relative(ev.arena, try up(ev, base, o.relative_parent), path);
             root = null;

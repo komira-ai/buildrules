@@ -43,6 +43,7 @@ _ISA_X86_64_V4 = transition(impl = _impl, refs = {"value": "buildrules//platform
 _MOJO_1_0_0 = transition(impl = _impl, refs = {"value": "buildrules//platforms:mojo_1_0_0"})
 _MOJO_1_1_0 = transition(impl = _impl, refs = {"value": "buildrules//platforms:mojo_1_1_0"})
 _MOJO_1_2_0 = transition(impl = _impl, refs = {"value": "buildrules//platforms:mojo_1_2_0"})
+_MOJO_1_3_0 = transition(impl = _impl, refs = {"value": "buildrules//platforms:mojo_1_3_0"})
 
 def _macos_impl(platform, refs):
     os = refs.os[ConstraintValueInfo]
@@ -60,7 +61,7 @@ def _macos_impl(platform, refs):
 # The OS and the CPU of the target platform replaced: the same targets built for macOS on Apple silicon (the Mojo rules then run on the macOS worker).
 _MACOS_AARCH64 = transition(impl = _macos_impl, refs = {"cpu": "buildrules//platforms:aarch64", "os": "buildrules//platforms:macos"})
 
-_DEP_ATTRS = ["deps", "macos_aarch64", "isa_x86_64_v1", "isa_x86_64_v2", "isa_x86_64_v3", "isa_x86_64_v4", "mojo_1_0_0", "mojo_1_1_0", "mojo_1_2_0", "rust_1_85_0", "rust_1_95_0"]
+_DEP_ATTRS = ["deps", "macos_aarch64", "isa_x86_64_v1", "isa_x86_64_v2", "isa_x86_64_v3", "isa_x86_64_v4", "mojo_1_0_0", "mojo_1_1_0", "mojo_1_2_0", "mojo_1_3_0", "rust_1_85_0", "rust_1_95_0"]
 
 def _group_impl(ctx):
     outs = []
@@ -81,6 +82,7 @@ _at = rule(
         "mojo_1_0_0": attrs.list(attrs.transition_dep(cfg = _MOJO_1_0_0), default = []),
         "mojo_1_1_0": attrs.list(attrs.transition_dep(cfg = _MOJO_1_1_0), default = []),
         "mojo_1_2_0": attrs.list(attrs.transition_dep(cfg = _MOJO_1_2_0), default = []),
+        "mojo_1_3_0": attrs.list(attrs.transition_dep(cfg = _MOJO_1_3_0), default = []),
         "rust_1_85_0": attrs.list(attrs.transition_dep(cfg = _RUST_1_85_0), default = []),
         "rust_1_95_0": attrs.list(attrs.transition_dep(cfg = _RUST_1_95_0), default = []),
     },
@@ -88,7 +90,7 @@ _at = rule(
 
 _RUST_CELLS = ["1.85.0", "1.95.0"]
 _ISA_CELLS = ["x86_64_v1", "x86_64_v2", "x86_64_v3", "x86_64_v4"]
-_MOJO_CELLS = ["1.0.0", "1.1.0", "1.2.0"]
+_MOJO_CELLS = ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]
 
 [fail("rules/matrix.bzl has no transition for Rust " + v) for v in RUST_VERSIONS if v not in _RUST_CELLS]
 [fail("rules/matrix.bzl has no transition for Mojo " + v) for v in MOJO_VERSIONS if v not in _MOJO_CELLS]

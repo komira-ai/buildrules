@@ -66,7 +66,8 @@ pub const Case = struct {
     id: []const u8,
     /// The data directory, a path under the group's directory of buck2/.
     dir: []const u8,
-    /// Buck2's command line without `buck2`, its words separated by one space in the table.
+    /// Buck2's command line without `buck2`, its words separated by one space in the table; a word's `\s` is a space of the word, and
+    /// its other escapes are read as the text's are.
     argv: []const []const u8,
     /// What the test changes in its data directory first, or null (`-`).
     setup: ?Setup,
@@ -74,7 +75,7 @@ pub const Case = struct {
     /// Null for `exit`, which reads no stream.
     stream: ?Stream,
     match: Match,
-    /// The text, its escapes read (`\n`, `\t`, `\\`); for `golden`, the path of the golden file under the data directory; for `labels`,
+    /// The text, its escapes read (`\n`, `\t`, `\s`, `\\`); for `golden`, the path of the golden file under the data directory; for `labels`,
     /// the labels separated by one space; for `exit`, empty.
     text: []const u8,
     /// The Rust test the row was written from: `test_x.rs:LINE`.
@@ -244,7 +245,7 @@ fn source(name: []const u8, line: usize, s: []const u8, d: *Diag) Error!void {
     if (!valid) return d.fail("{s}:{d}: the source `{s}` is not FILE.rs:LINE", .{ name, line, s });
 }
 
-/// `s` with its escapes read: `\n`, `\t` and `\\`.
+/// `s` with its escapes read: `\n`, `\t`, `\s` (a space) and `\\`.
 fn unescape(a: Allocator, line: usize, s: []const u8, d: *Diag) Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
@@ -257,10 +258,11 @@ fn unescape(a: Allocator, line: usize, s: []const u8, d: *Diag) Error![]const u8
         const c: u8 = if (i < s.len) switch (s[i]) {
             'n' => '\n',
             't' => '\t',
+            's' => ' ',
             '\\' => '\\',
             else => 0,
         } else 0;
-        if (c == 0) return d.fail("cases.tsv:{d}: `{s}` holds a backslash that is not \\n, \\t or \\\\", .{ line, s });
+        if (c == 0) return d.fail("cases.tsv:{d}: `{s}` holds a backslash that is not \\n, \\t, \\s or \\\\", .{ line, s });
         try out.append(a, c);
     }
     return out.toOwnedSlice(a);
@@ -324,7 +326,7 @@ pub fn cases(a: Allocator, bytes: []const u8, d: *Diag) Error![]Case {
         var words = std.mem.splitScalar(u8, f[2], ' ');
         while (words.next()) |w| {
             if (w.len == 0) return d.fail("cases.tsv:{d}: the command `{s}` has an empty word; its words are separated by one space", .{ r.line, f[2] });
-            try argv.append(a, w);
+            try argv.append(a, try unescape(a, r.line, w, d));
         }
         const before = try setup(a, r.line, f[3], d);
         const exit: Exit = if (std.mem.eql(u8, f[4], "nonzero")) .nonzero else .{

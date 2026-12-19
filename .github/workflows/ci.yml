@@ -232,6 +232,9 @@ jobs:
       - name: The engine on Buck2's configurations test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_configurations
+      - name: The engine on Buck2's cquery test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cquery
       - name: The engine on Buck2's ctargets_command test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_ctargets_command

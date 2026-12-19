@@ -166,4 +166,18 @@ MOPM_HOST_ASSETS = {
             "dir": "mopm-0.0.159-macos-arm64",
         },
     },
+    "0.0.168": {
+        "linux-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.168/mopm-0.0.168-linux-aarch64.tar.gz",
+            "sha256": "390adbe06b885c8814a459d7e67e53eb83a6a16f08651caad8a9b8515d90e7e0",
+            "size": 1744346,
+            "dir": "mopm-0.0.168-linux-aarch64",
+        },
+        "macos-aarch64": {
+            "url": "https://github.com/komira-ai/mopm/releases/download/v0.0.168/mopm-0.0.168-macos-arm64.tar.gz",
+            "sha256": "928b68a63d19583b2ceafb3bc39b6f91f3c9118d142e6eba37b0b63fe0e9b886",
+            "size": 1812615,
+            "dir": "mopm-0.0.168-macos-arm64",
+        },
+    },
 }

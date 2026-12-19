@@ -4,7 +4,7 @@
 //!
 //! A caller makes one `Actions` for an analysis, over the outputs the analysis declares (analysis/outputs.zig), and gives the analysis
 //! its value (`value`, as `Inputs.actions`), its outputs (`Inputs.outputs`) and its hook (`finishHook`, as `Inputs.finish`). Its methods
-//! are `declare_output` (outputs.zig) and the actions of write.zig, copy.zig and download.zig.
+//! are `declare_output` (outputs.zig) and the actions of write.zig, copy.zig, download.zig and run.zig.
 //!
 //! **An action's output** (`output`, Buck2's `get_or_declare_output`) is given as a string, which declares a new output of that name
 //! (with the type the action makes, and `has_content_based_path` as given, true when not), or as the `Artifact` or the `OutputArtifact`
@@ -21,9 +21,14 @@
 //! are refused.
 //!
 //! **Once the analysis is done** (the hook, after every declared output was bound), each action in turn becomes its record
-//! (record.zig): its inputs and outputs by their paths, a write's content rendered (the content as it is then, so an argument added to a
-//! `cmd_args` after the call is in it, as in Buck2, which renders it when the action runs), and the record's name checked against those
-//! before it (record.zig, `Names`). The first refusal fails the analysis. `records` then holds every record, in order.
+//! (record.zig): its inputs and outputs by their paths, a write's content and a run's command rendered (the content as it is then, so
+//! an argument added to a `cmd_args` after the call is in it, as in Buck2, which renders it when the action runs; a run's inputs
+//! collected from its command then, run.zig), and the record's name checked against those before it (record.zig, `Names`). The first
+//! refusal fails the analysis. `records` then holds every record, in order.
+//!
+//! **Methods of a later module.** A module after this one adds methods to `ctx.actions` through `Actions.extension` (engine/dynamic:
+//! `dynamic_output`, `dynamic_output_new`): each is called with `ctx.actions` as its receiver, and finds its own state at
+//! `extension.ctx`. An output a dynamic step produces is read as one: its input names the step (record.zig, `Base.dynamic`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -35,6 +40,7 @@ const json = @import("json.zig");
 const write = @import("write.zig");
 const copy = @import("copy.zig");
 const download = @import("download.zig");
+const run = @import("run.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -59,6 +65,8 @@ pub const Actions = struct {
     pending: std.ArrayList(Pending) = .empty,
     /// One record for each action, in the order they were registered: set once the analysis is done (`finishHook`).
     records: []const record.Record = &.{},
+    /// The methods a later module adds (see the file comment), or null.
+    extension: ?Extension = null,
 
     /// The actions of the analysis that declares into `outputs`, made in `a`.
     pub fn make(a: Allocator, outputs: *analysis.Outputs, options: Options) Allocator.Error!*Actions {
@@ -82,11 +90,18 @@ pub const Actions = struct {
     }
 };
 
+/// What a later module adds to `ctx.actions`: its methods, none of this module's names (`dir(ctx.actions)` lists them with this module's own), and
+/// their state.
+pub const Extension = struct {
+    ctx: *anyopaque,
+    methods: []const eval.value.Builtin,
+};
+
 /// One action as it was registered: what its record is made from once the analysis is done.
 pub const Pending = struct {
     category: []const u8,
     identifier: ?[]const u8,
-    /// The artifacts it reads, each once.
+    /// The artifacts it reads, each once (a run's are collected once the analysis is done: run.zig).
     inputs: []const *const Artifact = &.{},
     outputs: []const Produced,
     work: Work,
@@ -107,6 +122,7 @@ pub const Work = union(enum) {
     symlinked_dir: record.Dir,
     download_file: record.Download,
     cas_artifact: record.CasArtifact,
+    run: *const run.Pending,
 };
 
 /// Registers the action `p`: binds each of its outputs to it (refused when one is bound to another action).
@@ -192,12 +208,13 @@ fn finish(ctx: *anyopaque, ev: *Eval) Error!void {
 /// The record of the action `p`, its content rendered.
 fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
     const a = ev.arena;
-    const inputs = try a.alloc(record.Input, p.inputs.len);
-    for (p.inputs, inputs) |in, *r| r.* = try inputOf(a, in);
+    const read = try a.alloc(record.Input, p.inputs.len);
+    for (p.inputs, read) |in, *r| r.* = try inputOf(a, try analysis.artifact.expanded(ev, in));
+    var inputs: []const record.Input = read;
     const outputs = try a.alloc(record.Output, p.outputs.len);
     for (p.outputs, outputs) |o, *r| {
         const out = o.artifact.output().?;
-        r.* = .{ .path = try out_path.output(a, out.owner.label, out.path), .type = o.type, .content_based = out.content_based };
+        r.* = .{ .path = try analysis.artifact.outputPath(a, out.owner, out.path), .type = o.type, .content_based = out.content_based };
     }
     const opt = x.options;
     const payload: record.Payload = switch (p.work) {
@@ -217,18 +234,28 @@ fn recordOf(ev: *Eval, x: *Actions, p: Pending) Error!record.Record {
         .symlinked_dir => |d| .{ .symlinked_dir = d },
         .download_file => |d| .{ .download_file = d },
         .cas_artifact => |c| .{ .cas_artifact = c },
+        .run => |r| blk: {
+            const done = try run.payload(ev, r, p.category, p.outputs, opt.resolver);
+            inputs = done.inputs;
+            break :blk .{ .run = done.payload };
+        },
     };
     return .{ .category = p.category, .identifier = p.identifier, .inputs = inputs, .outputs = outputs, .payload = payload };
 }
 
-/// The input of the artifact `in`: a source by its cell and path, an output by its owner, its action and its path; with the edge to
-/// the directory output it is, or is below.
-fn inputOf(a: Allocator, in: *const Artifact) Allocator.Error!record.Input {
+/// The input of the artifact `x`: a source by its cell and path, an output by its owner, its action and its path; with the edge to
+/// the directory output it is, or is below. A promise artifact is the artifact it resolved to, which it has once the analysis that made
+/// it is done (analysis's artifact.zig).
+pub fn inputOf(a: Allocator, x: *const Artifact) Allocator.Error!record.Input {
+    const in = analysis.artifact.resolvedOf(x).?;
     switch (try analysis.artifact.location(a, in)) {
         .source => |s| return .{ .base = .{ .source = .{ .cell = s.cell, .path = s.path } } },
         .output => |p| {
             const o = in.output().?;
-            const tree = if (o.dir) try out_path.output(a, o.owner.label, o.path) else null;
+            const tree = if (o.dir) try analysis.artifact.outputPath(a, o.owner, o.path) else null;
+            // Produced by a dynamic step: bound to it in the analysis that declared it, or one of the step's own outputs.
+            if (o.dynamic) |step| return .{ .base = .{ .dynamic = .{ .owner = o.owner.text, .step = step, .action = null, .path = p } }, .tree = tree };
+            if (o.owner.dynamic) |step| return .{ .base = .{ .dynamic = .{ .owner = o.owner.text, .step = step, .action = o.action.?, .path = p } }, .tree = tree };
             return .{ .base = .{ .output = .{ .owner = o.owner.text, .action = o.action.?, .path = p } }, .tree = tree };
         },
     }
@@ -239,7 +266,7 @@ fn paths(a: Allocator, files: []const *const Artifact) Allocator.Error![]const [
     const out = try a.alloc([]const u8, files.len);
     for (files, out) |f, *p| {
         const o = f.output().?;
-        p.* = try out_path.output(a, o.owner.label, o.path);
+        p.* = try analysis.artifact.outputPath(a, o.owner, o.path);
     }
     return out;
 }
@@ -261,6 +288,7 @@ const methods = [_]eval.value.Builtin{
     .{ .name = "copy_file", .call = copy.copyFile },
     .{ .name = "declare_output", .call = declareOutput },
     .{ .name = "download_file", .call = download.downloadFile },
+    .{ .name = "run", .call = run.run },
     .{ .name = "symlink_file", .call = copy.symlinkFile },
     .{ .name = "symlinked_dir", .call = copy.symlinkedDir },
     .{ .name = "write", .call = write.write },
@@ -274,17 +302,24 @@ const method_names = blk: {
 };
 
 fn attr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
-    for (&methods) |*m| {
+    const x: *const Actions = @ptrCast(@alignCast(ptr));
+    const more: []const eval.value.Builtin = if (x.extension) |e| e.methods else &.{};
+    for ([_][]const eval.value.Builtin{ &methods, more }) |ms| for (ms) |*m| {
         if (!std.mem.eql(u8, m.name, name)) continue;
         const b = try ev.arena.create(eval.value.Bound);
         b.* = .{ .receiver = .{ .host = .{ .kind = &kind, .ptr = ptr } }, .method = m };
         return .{ .bound = b };
-    }
+    };
     return null;
 }
 
-fn attrNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
-    return &method_names;
+fn attrNames(ev: *Eval, ptr: *const anyopaque) Error![]const []const u8 {
+    const x: *const Actions = @ptrCast(@alignCast(ptr));
+    const e = x.extension orelse return &method_names;
+    const names = try ev.arena.alloc([]const u8, method_names.len + e.methods.len);
+    @memcpy(names[0..method_names.len], &method_names);
+    for (e.methods, names[method_names.len..]) |m, *n| n.* = m.name;
+    return names;
 }
 
 /// The `Actions` a method was called on.

@@ -749,7 +749,7 @@ a registry package may resolve to another version for each Mojo), with the same 
 version other than the default is one a platform can ask for. Each is refused naming what differs and `buildrules mojo sync`. `mojo check` holds, offline, the part it can read without the rules: the versions of `MOJOS` are those of the manifest, each once and each digits and dots, `MOJO` is among them, and each block is for its version and subdir with its entry's closure; the comparison of units, subdirs and system libraries across versions is the analysis's.
 
 The version is chosen by the **target platform**: the constraint `buildrules//platforms:mojo_version`, one value `mojo_<v>` for each version of `MOJO_VERSIONS`
-(rules/mojo/version_names.bzl: 1.0.0, 1.1.0 and 1.2.0; names, not pins), with the config settings `mojo_is_<v>`. The graph, the toolchain (`toolchains//:mojo_<v>`, with `_<subdir>` as
+(rules/mojo/version_names.bzl: 1.0.0, 1.1.0, 1.2.0 and 1.3.0; names, not pins), with the config settings `mojo_is_<v>`. The graph, the toolchain (`toolchains//:mojo_<v>`, with `_<subdir>` as
 above, and the version's coverage toolchains `_cov_link` and `_cov_branch`), the unit ids, the `.conda` of a registry package (`prebuilt_<import>.conda_mojo_<v>[_<subdir>]`) and the
 name of `:conda` (`-mojo<v>_0.conda`) of every target follow it, through a `select` by version around the `select` by subdir. A platform with no Mojo constraint builds the default,
 so a repository whose packages list one Mojo and whose platforms set none builds the same targets with the same actions and outputs as before (ci/mojo_versions.bzl holds eight
@@ -763,8 +763,9 @@ run `mopm lock`, then `buildrules mojo sync` (default Mojo: 1.0.0, from mopm-too
 
 One cell is `buck2 build --target-platforms buildrules//platforms:linux_x86_64_mojo_1_2_0 //pkg:lib`; several in one build are `mojo_at(name, version, deps)` of rules/matrix.bzl,
 which sets the constraint on whatever platform the build is for, as `rust_at` sets the Rust version. Each version is another configuration, so its actions have their own keys,
-outputs and cache entries. `:table` asks mopm for every version's graphs (`table_check --also <v>[@<subdir>]`). examples/mojo/versions is a package of three versions whose other
-two graphs are fixture data written by hand (no released mopm pins 1.1.0 or 1.2.0): //ci:all builds it at 1.0.0, and ci/mojo_versions.bzl analyses it at each version.
+outputs and cache entries. `:table` asks mopm for every version's graphs (`table_check --also <v>[@<subdir>]`). examples/mojo/versions is a package of four versions whose other
+three graphs are fixture data written by hand (examples/mojo/versions/README.md): //ci:all builds it at 1.0.0, and ci/mojo_versions.bzl analyses it at each version.
+examples/mojo/mojo13 is a package whose default is 1.3.0, synced with mopm 0.0.168: //ci:all builds and tests it with `toolchains//:mojo_1_3_0`.
 
 ### 12.4 How a unit becomes an action
 

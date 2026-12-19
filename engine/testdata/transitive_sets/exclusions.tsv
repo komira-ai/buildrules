@@ -1,0 +1,7 @@
+# The tests of Buck2's tests/core/transitive_sets (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
+# each, written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+# id	source	reason	why
+test_transitive_sets::test_transitive_sets	test_transitive_sets.rs:14	later:build	it builds //:bar, which runs `ctx.actions.write` and a `sh` action over the set's projection, and reads the output: the engine has no `build` over a tree
+test_transitive_sets::test_transitive_set_deduplication	test_transitive_sets.rs:24	later:build	it builds //:test_duplication, whose analysis writes a file with `ctx.actions.write` before it makes the sets: the engine has no `build` over a tree
+test_transitive_sets::test_project_as_args_with_optional_args	test_transitive_sets.rs:30	later:build	it builds //:combined_optional_args and reads the failure from stderr; its analysis writes files with `ctx.actions.write`: the engine has no `build` over a tree
+test_transitive_sets::test_project_as_json_with_optional_args	test_transitive_sets.rs:40	later:build	it builds //:combined_optional_json_args, which runs `ctx.actions.write_json` over the set's json projection, and reads the output: the engine has no `build` over a tree

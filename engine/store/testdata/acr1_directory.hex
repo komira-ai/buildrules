@@ -1,0 +1,18 @@
+# The action cache record, version 1 (engine/key/docs/action-cache.md): a run that wrote one directory and two bytes to stdout.
+# Each line: bytes in hex, then what they are after a '#'. ac_record_golden_test.zig reads them and checks them both ways.
+41 43 52 01                       # magic ACR, version 1
+bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb  # the key it answers
+bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb
+01                                # outputs: 1
+05 6f 75 74 2f 64                 #   out/d
+02                                #   a directory, the digest of its root's folder record:
+33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33
+33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33
+00                                # exit code 0
+02                                # stdout: size 2, sha256:
+44 44 44 44 44 44 44 44 44 44 44 44 44 44 44 44
+44 44 44 44 44 44 44 44 44 44 44 44 44 44 44 44
+00                                # stderr: size 0, the SHA-256 of nothing
+e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24
+27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55
+00                                # duration: 0 microseconds

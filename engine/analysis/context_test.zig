@@ -152,14 +152,15 @@ test "ctx: an attribute holding a value the analysis does not resolve yet is ref
     const fs = pt.files(
         \\def _impl(ctx):
         \\    return [DefaultInfo()]
-        \\r = rule(impl = _impl, attrs = {"c": attrs.query()})
+        \\r = rule(impl = _impl, attrs = {"c": attrs.option(attrs.source(), default = None)})
         \\
     ,
         \\load("//pkg:defs.bzl", "r")
-        \\r(name = "t", c = "deps(//pkg:t)")
+        \\r(name = "b")
+        \\r(name = "t", c = ":b")
         \\
     );
-    try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `query`, which the analysis does not resolve yet");
+    try kit.expectRefused(&fs, "//pkg:t", "attribute `c` of `root//pkg:t ({L})` holds a value of kind `source_label`, which the analysis does not resolve yet");
 }
 
 /// A rule whose implementation fails (`boom`), and one that runs a long loop (`loop`).
@@ -237,4 +238,45 @@ test "ctx: every value an analysis makes is written whole, and a writer that fil
     defer f.deinit();
     const c = try f.analyse("//pkg:t");
     try kit.expectWritten(c.toValue());
+}
+
+test "context: an arg value keeps whether its attribute's type has an attrs.arg(anon_target_compatible = True), at any depth" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const defs =
+        \\OutInfo = provider(fields = ["out"])
+        \\def _r(ctx):
+        \\    x = ctx.attrs
+        \\    return [DefaultInfo(), OutInfo(out = [x.a, x.b, x.c[0], x.d, x.e["k"], x.g[1], x.h, x.i["k"], x.j[0]])]
+        \\r = rule(impl = _r, attrs = {
+        \\    "a": attrs.arg(anon_target_compatible = True),
+        \\    "b": attrs.arg(),
+        \\    "c": attrs.list(attrs.arg(anon_target_compatible = True)),
+        \\    "d": attrs.option(attrs.arg()),
+        \\    "e": attrs.dict(attrs.string(), attrs.arg(anon_target_compatible = True)),
+        \\    "g": attrs.tuple(attrs.string(), attrs.arg(anon_target_compatible = True)),
+        \\    "h": attrs.one_of(attrs.arg()),
+        \\    "i": attrs.dict(attrs.string(), attrs.arg()),
+        \\    "j": attrs.tuple(attrs.arg()),
+        \\})
+        \\
+    ;
+    const build =
+        \\load(":defs.bzl", "r")
+        \\r(name = "t", a = "a", b = "b", c = ["c"], d = "d", e = {"k": "e"}, g = ("s", "g"), h = "h", i = {"k": "i"}, j = ("j",))
+        \\
+    ;
+    const fs = [_][2][]const u8{ .{ "pkg/defs.bzl", defs }, .{ "pkg/RULES", build } };
+    var f: kit.Fixture = undefined;
+    try f.init(a, &fs);
+    defer f.deinit();
+    const c = try f.analyse("//pkg:t");
+    const items = c.providers[1].values[0].list.items.items;
+    const want = [_]bool{ true, false, true, false, true, true, false, false, false };
+    for (items, want) |v, w| try std.testing.expectEqual(w, analysis.macros.Resolved.fromValue(v).?.anon_target_compatible);
+}
+
+test "context: makeContext refuses when its allocation is refused (defect: an undefined ctx given)" {
+    try t.expectError(error.OutOfMemory, analysis.context.makeContext(t.failing_allocator, undefined));
 }

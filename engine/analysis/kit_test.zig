@@ -10,6 +10,7 @@ const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");
 const config = @import("config");
+const attrs = @import("attrs");
 const eval = @import("starlark_eval");
 const analysis = @import("analysis.zig");
 const t = std.testing;
@@ -101,6 +102,21 @@ pub const Fixture = struct {
     acting: bool = false,
     /// What each analysis calls once it is done (`Inputs.finish`).
     finish: ?analysis.Finish = null,
+    /// The queries each analysis can evaluate (`Inputs.queries`), by text; null: it is given none.
+    queries: ?[]const FakeQuery = null,
+    /// The text of each query evaluated, in order.
+    evaluated: std.ArrayList([]const u8) = .empty,
+    /// Where each analysis writes its `ctx` (`Inputs.context`).
+    context: ?*analysis.context.Context = null,
+    /// What each analysis calls once its implementation returned (`Inputs.promises`).
+    promises: ?analysis.context.Promises = null,
+
+    /// A query the fake evaluator knows: the targets of its result (absolute labels, configured as `//cfg:linux`), or the refusal it gives.
+    pub const FakeQuery = struct {
+        text: []const u8,
+        results: []const []const u8 = &.{},
+        refusal: ?[]const u8 = null,
+    };
 
     const Done = struct { node: *const config.configured.Node, collection: *const analysis.Collection };
 
@@ -147,7 +163,8 @@ pub const Fixture = struct {
             for (n.deps) |d| _ = try f.analyseNode(d, true);
         }
         f.runs += 1;
-        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish };
+        var in: analysis.Inputs = .{ .node = n, .deps = f.depProviders(), .finish = f.finish, .context = f.context, .promises = f.promises };
+        if (f.queries != null) in.queries = .{ .ctx = f, .resolve = evaluateQuery };
         if (f.acting) {
             const o = try f.a.create(analysis.Outputs);
             o.* = try analysis.Outputs.init(f.a, n.label);
@@ -157,6 +174,23 @@ pub const Fixture = struct {
         const c = try analysis.run(f.a, in, &f.failure);
         try f.done.append(f.a, .{ .node = n, .collection = c });
         return c;
+    }
+
+    fn evaluateQuery(ctx: *anyopaque, a: Allocator, _: *const config.configured.Node, query: *const attrs.node_value.Query, refusal: *[]const u8) error{ OutOfMemory, Refused }![]const labels.ConfiguredLabel {
+        const f: *Fixture = @ptrCast(@alignCast(ctx));
+        f.evaluated.append(f.a, query.text) catch return error.OutOfMemory;
+        for (f.queries.?) |q| {
+            if (!std.mem.eql(u8, q.text, query.text)) continue;
+            if (q.refusal) |r| {
+                refusal.* = r;
+                return error.Refused;
+            }
+            const out = try a.alloc(labels.ConfiguredLabel, q.results.len);
+            for (q.results, out) |text, *o| o.* = (f.node(text) catch return error.OutOfMemory).label;
+            return out;
+        }
+        refusal.* = "the fake evaluator knows no such query";
+        return error.Refused;
     }
 
     /// The table of the providers analysed so far, by configured label (a sub-target's label is none of them).
@@ -212,12 +246,19 @@ pub const Fixture = struct {
 /// `get_args(x)`, the argument list of `x` rendered through `resolver`; `render_args(x, env = {})`, all of what render.zig gives, as a
 /// struct of `argv`, `env` (a list of `(name, value)`), `inputs`, `requires` (what the command needs of each input), `outputs` and
 /// `hidden` (lists of paths); `make_inputs([x, ...])`, the `CommandLineInputs` of the arguments given; `check_written(x)`, the
-/// repr of `x` once each writer shorter than it has refused it; and what the module of actions does with this module:
+/// repr of `x` once each writer shorter than it has refused it; `test_projection(values, index = 0, like = None)`, a transitive set's
+/// arguments projection standing for `values` (cmd_args.zig, `Projection`), of the set of the projection `like` when one is given, else
+/// of a set of its own; `test_json_projection(values)`, a transitive set's json projection standing for `values`; and what the module of actions does with this module:
 /// `test_associate(artifact, [artifact, ...])`, the artifact carrying those (artifact.zig, `withAssociated`); `test_json_args(artifact,
 /// content)`, a `WriteJsonCliArgs` (cmd_args.zig, `jsonArgs`); `test_freeze(x)`, `x` frozen as an analysis freezes what it returns, and
 /// then returned; `test_argv(x, root = None)`, the argument list of `x` with each path
-/// below `root` when given (render.zig, `argv`); and `test_walk_json(content, lenient = False)`, the artifacts the JSON content reads
-/// (cmd_args.zig, `walkJson`).
+/// below `root` when given (render.zig, `argv`); `test_walk_json(content, lenient = False)`, the artifacts the JSON content reads
+/// (cmd_args.zig, `walkJson`); and `test_from_dynamic(x)`, the collection of the providers a dynamic step returned
+/// (collection.zig, `fromDynamic`); `test_promise(id, short_path = None, content_based = False)`, a promise artifact of a new promise
+/// `id`, made where it is called, asserting those (artifact.zig, `promiseValue`); `test_fulfil(p, artifact)`, the promise of `p`
+/// fulfilled with `artifact` (`fulfil`), then None; `test_check(p, short_path = None, content_based = False, source = False)`, the
+/// artifact the promise of `p` was fulfilled with checked (`check`), then None; and `test_anon(output, digits)`, the analysis that owns
+/// `output` made an anon target's, whose digits are `digits` (`Owner.anon`), then None.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
@@ -230,7 +271,14 @@ pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
         .{ .name = "test_json_args", .value = .{ .builtin = &b_json_args } },
         .{ .name = "test_argv", .value = .{ .builtin = &b_argv } },
         .{ .name = "test_freeze", .value = .{ .builtin = &b_freeze } },
+        .{ .name = "test_from_dynamic", .value = .{ .builtin = &b_from_dynamic } },
         .{ .name = "test_walk_json", .value = .{ .builtin = &b_walk_json } },
+        .{ .name = "test_json_projection", .value = .{ .builtin = &b_test_json_projection } },
+        .{ .name = "test_projection", .value = .{ .builtin = &b_test_projection } },
+        .{ .name = "test_promise", .value = .{ .builtin = &b_test_promise } },
+        .{ .name = "test_fulfil", .value = .{ .builtin = &b_test_fulfil } },
+        .{ .name = "test_check", .value = .{ .builtin = &b_test_check } },
+        .{ .name = "test_anon", .value = .{ .builtin = &b_test_anon } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
     @memcpy(globals[0..n.globals.len], n.globals);
@@ -270,7 +318,10 @@ pub fn writeRepo(root: std.fs.Dir, files: []const [2][]const u8) !void {
 /// A `ctx.actions` that binds outputs, standing for the module of actions: `declare_output` as an analysis has it (outputs.zig),
 /// `run(inputs = [...], outputs = [...])`, one action, which reads each input (artifact.zig, `input`) and binds each output to its
 /// number, counted from 0 in the analysis (`bindOutput`), anything else in either list refused as no artifact; and `write(path,
-/// content, has_content_based_path = ...)`, one action, which declares the output `path` and binds it (its content is not read).
+/// content, has_content_based_path = ...)`, one action, which declares the output `path` and binds it (its content is not read);
+/// `bind_dynamic(output, n)`, the output (an `Artifact` or an `OutputArtifact`) bound to the dynamic step `n` (artifact.zig,
+/// `bindDynamic`); and `step_outputs(n, [output, ...])`, the outputs of the dynamic step `n` (outputs.zig, `initStep`): each output given
+/// declared again in them (`redeclare`), then `d/x` declared in them, the artifacts in that order.
 pub const Acting = struct {
     outputs: *analysis.Outputs,
     actions: u32 = 0,
@@ -279,6 +330,8 @@ pub const Acting = struct {
     const b_declare_output: eval.value.Builtin = .{ .name = "declare_output", .call = declareOutput };
     const b_run: eval.value.Builtin = .{ .name = "run", .call = run };
     const b_write: eval.value.Builtin = .{ .name = "write", .call = writeAction };
+    const b_bind_dynamic: eval.value.Builtin = .{ .name = "bind_dynamic", .call = bindDynamic };
+    const b_step_outputs: eval.value.Builtin = .{ .name = "step_outputs", .call = stepOutputs };
 
     pub fn make(a: Allocator, o: *analysis.Outputs) Allocator.Error!eval.value.Value {
         const x = try a.create(Acting);
@@ -295,14 +348,32 @@ pub const Acting = struct {
     }
 
     fn attr(ev: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.interp.Error!?eval.value.Value {
-        const method = if (std.mem.eql(u8, name, "run")) &b_run else if (std.mem.eql(u8, name, "declare_output")) &b_declare_output else if (std.mem.eql(u8, name, "write")) &b_write else return null;
+        const method = if (std.mem.eql(u8, name, "run")) &b_run else if (std.mem.eql(u8, name, "declare_output")) &b_declare_output else if (std.mem.eql(u8, name, "write")) &b_write else if (std.mem.eql(u8, name, "bind_dynamic")) &b_bind_dynamic else if (std.mem.eql(u8, name, "step_outputs")) &b_step_outputs else return null;
         const b = try ev.arena.create(eval.value.Bound);
         b.* = .{ .receiver = .{ .host = .{ .kind = &kind, .ptr = ptr } }, .method = method };
         return .{ .bound = b };
     }
 
     fn attrNames(_: *eval.interp.Eval, _: *const anyopaque) eval.interp.Error![]const []const u8 {
-        return &.{ "declare_output", "run", "write" };
+        return &.{ "bind_dynamic", "declare_output", "run", "step_outputs", "write" };
+    }
+
+    fn bindDynamic(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+        try args.count(ev, "bind_dynamic", 2, 2);
+        const v = args.positional[0];
+        const x = if (analysis.OutputArtifact.fromValue(v)) |o| o.artifact else analysis.Artifact.fromValue(v).?;
+        return (try analysis.artifact.bindDynamic(ev, x, @intCast(args.positional[1].int.small))).toValue();
+    }
+
+    fn stepOutputs(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+        try args.count(ev, "step_outputs", 2, 2);
+        const o = try ev.arena.create(analysis.Outputs);
+        o.* = try analysis.Outputs.initStep(ev.arena, of(self.?).outputs.owner.label, @intCast(args.positional[0].int.small));
+        const given = args.positional[1].list.items.items;
+        const l = try eval.ops.newList(ev, given.len + 1);
+        for (given) |v| l.items.appendAssumeCapacity(try o.redeclare(ev, analysis.Artifact.fromValue(v).?.output().?));
+        l.items.appendAssumeCapacity(try o.declare(ev, "d", "x", false, false));
+        return .{ .list = l };
     }
 
     fn declareOutput(ev: *eval.interp.Eval, self: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
@@ -342,11 +413,103 @@ pub const Acting = struct {
     }
 };
 
+/// What `test_projection` makes: the projection whose host value points at `p`, standing for `held`.
+const TestProjection = struct {
+    p: analysis.cmd_args.Projection,
+    held: []const eval.value.Value,
+
+    const kind: eval.value.HostKind = .{ .name = "TransitiveSetArgsProjection", .repr = write };
+    const json_kind: eval.value.HostKind = .{ .name = "TransitiveSetJsonProjection", .repr = write };
+
+    fn values(p: *const analysis.cmd_args.Projection, _: *eval.interp.Eval) eval.interp.Error![]const eval.value.Value {
+        const x: *const TestProjection = @fieldParentPtr("p", p);
+        return x.held;
+    }
+
+    /// `test_projection(<the list it stands for>)`.
+    fn write(ptr: *const anyopaque, w: *std.Io.Writer, depth: usize) std.Io.Writer.Error!void {
+        const p: *const analysis.cmd_args.Projection = @ptrCast(@alignCast(ptr));
+        const x: *const TestProjection = @fieldParentPtr("p", p);
+        try w.writeAll("test_projection([");
+        for (x.held, 0..) |v, i| {
+            if (i != 0) try w.writeAll(", ");
+            try eval.value.writeRepr(w, v, depth + 1);
+        }
+        try w.writeAll("])");
+    }
+};
+
+const b_test_projection: eval.value.Builtin = .{ .name = "test_projection", .call = testProjection };
+const b_test_json_projection: eval.value.Builtin = .{ .name = "test_json_projection", .call = testJsonProjection };
+
+fn testJsonProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_json_projection", 1, 1);
+    const x = try ev.arena.create(TestProjection);
+    x.* = .{ .p = .{ .set = x, .index = 0, .values = TestProjection.values }, .held = args.positional[0].list.items.items };
+    return .{ .host = .{ .kind = &TestProjection.json_kind, .ptr = &x.p } };
+}
+
+fn testProjection(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [3]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_projection", args, &.{ .{ .name = "values", .required = true, .positional_only = true }, .{ .name = "index", .named_only = true }, .{ .name = "like", .named_only = true } }, &given);
+    const x = try ev.arena.create(TestProjection);
+    const set: *const anyopaque = if (given[2]) |l| analysis.cmd_args.Projection.fromValue(l).?.set else x;
+    const index: usize = if (given[1]) |i| @intCast(eval.int.toI64(i.int).?) else 0;
+    x.* = .{ .p = .{ .set = set, .index = index, .values = TestProjection.values }, .held = given[0].?.list.items.items };
+    return .{ .host = .{ .kind = &TestProjection.kind, .ptr = &x.p } };
+}
+
+const b_test_promise: eval.value.Builtin = .{ .name = "test_promise", .call = testPromise };
+const b_test_fulfil: eval.value.Builtin = .{ .name = "test_fulfil", .call = testFulfil };
+const b_test_check: eval.value.Builtin = .{ .name = "test_check", .call = testCheck };
+const b_test_anon: eval.value.Builtin = .{ .name = "test_anon", .call = testAnon };
+
+fn testAnon(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_anon", 2, 2);
+    @constCast(analysis.Artifact.fromValue(args.positional[0]).?.output().?.owner).anon = args.positional[1].string;
+    return .none;
+}
+
+fn testPromise(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [3]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_promise", args, &.{ .{ .name = "id", .required = true }, .{ .name = "short_path" }, .{ .name = "content_based" } }, &given);
+    const p = try ev.arena.create(analysis.artifact.Promise);
+    p.* = .{ .id = given[0].?.string };
+    return analysis.artifact.promiseValue(ev.arena, .{
+        .promise = p,
+        .declared_at = try analysis.out_path.callSite(ev),
+        .short_path = if (given[1]) |s| (if (s == .string) s.string else null) else null,
+        .content_based = if (given[2]) |c| c.bool else false,
+    });
+}
+
+fn testFulfil(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_fulfil", 2, 2);
+    const p = analysis.Artifact.fromValue(args.positional[0]).?.base.promise.promise;
+    try analysis.artifact.fulfil(ev.arena, p, analysis.Artifact.fromValue(args.positional[1]).?);
+    return .none;
+}
+
+fn testCheck(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    var given: [4]?eval.value.Value = undefined;
+    try eval.args.bind(ev, "test_check", args, &.{ .{ .name = "p", .required = true }, .{ .name = "short_path" }, .{ .name = "content_based" }, .{ .name = "source" } }, &given);
+    const p = analysis.Artifact.fromValue(given[0].?).?.base.promise.promise;
+    const short: ?[]const u8 = if (given[1]) |s| (if (s == .string) s.string else null) else null;
+    try analysis.artifact.check(ev, p, short, if (given[2]) |c| c.bool else false, if (given[3]) |s| s.bool else false);
+    return .none;
+}
+
 const b_associate: eval.value.Builtin = .{ .name = "test_associate", .call = associate };
 const b_json_args: eval.value.Builtin = .{ .name = "test_json_args", .call = jsonArgs };
 const b_argv: eval.value.Builtin = .{ .name = "test_argv", .call = argvOf };
 const b_freeze: eval.value.Builtin = .{ .name = "test_freeze", .call = freezeOf };
 const b_walk_json: eval.value.Builtin = .{ .name = "test_walk_json", .call = walkJson };
+const b_from_dynamic: eval.value.Builtin = .{ .name = "test_from_dynamic", .call = fromDynamic };
+
+fn fromDynamic(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_from_dynamic", 1, 1);
+    return (try analysis.collection.fromDynamic(ev, args.positional[0])).toValue();
+}
 
 fn associate(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "test_associate", 2, 2);
@@ -457,12 +620,13 @@ fn renderArgs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args
 
 fn makeInputs(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
     try args.count(ev, "make_inputs", 1, 1);
-    var c: analysis.cmd_args.Collected = .{};
+    var groups: std.ArrayList(eval.value.Value) = .empty;
+    var c: analysis.cmd_args.Collected = .{ .groups = &groups };
     for (args.positional[0].list.items.items) |v| {
         if (!analysis.typing.isArg(v)) return analysis.builtin.expected(ev, analysis.typing.arg_text, v);
         try analysis.cmd_args.walk(ev, v, &c);
     }
-    return analysis.cmd_args.inputsValue(ev, c.inputs.items);
+    return analysis.cmd_args.inputsValue(ev, c.inputs.items, groups.items);
 }
 
 /// Expects `v` written to a writer of every length short of its text to fail with `error.WriteFailed`, and to a writer of its
@@ -494,12 +658,18 @@ pub fn repr(a: Allocator, v: eval.value.Value) ![]const u8 {
 /// analysis's, or the graph's refusal), with the configurations written `{L}` and `{E}` (`plain`). Everything is allocated from `a`.
 /// With `acting`, each analysis's `ctx.actions` is an `Acting`.
 pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8, acting: bool) ![]const u8 {
+    return outcomeWith(a, files, target, acting, null);
+}
+
+/// `outcome`, each analysis given the queries `queries` knows (`Fixture.queries`).
+pub fn outcomeWith(a: Allocator, files: []const [2][]const u8, target: []const u8, acting: bool, queries: ?[]const Fixture.FakeQuery) ![]const u8 {
     var f: Fixture = undefined;
     // A refusal of the graph as it reads the platform is a package evaluation that ran out of memory (only a run with allocations
     // refused gets one).
     f.init(a, files) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
     defer f.deinit();
     f.acting = acting;
+    f.queries = queries;
     const c = f.analyse(target) catch |e| switch (e) {
         error.AnalysisFailed => return f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})),
         error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{f.graph.message}),
@@ -516,18 +686,24 @@ pub fn expectOutcome(files: []const [2][]const u8, target: []const u8, want: []c
 
 /// `expectOutcome`, each analysis's `ctx.actions` an `Acting` when `acting`.
 pub fn expectOutcomeOf(files: []const [2][]const u8, target: []const u8, want: []const u8, acting: bool) !void {
+    return expectOutcomeWith(files, target, want, acting, null);
+}
+
+/// `expectOutcomeOf`, each analysis given the queries `queries` knows.
+pub fn expectOutcomeWith(files: []const [2][]const u8, target: []const u8, want: []const u8, acting: bool, queries: ?[]const Fixture.FakeQuery) !void {
     const Run = struct {
         files: []const [2][]const u8,
         target: []const u8,
         want: []const u8,
         acting: bool,
+        queries: ?[]const Fixture.FakeQuery,
         fn run(r: @This(), a: Allocator, refused: bool) !void {
-            const got = try outcome(a, r.files, r.target, r.acting);
+            const got = try outcomeWith(a, r.files, r.target, r.acting, r.queries);
             if (!refused) return t.expectEqualStrings(r.want, got);
             if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "error: "));
         }
     };
-    try sweepRuns(Run{ .files = files, .target = target, .want = want, .acting = acting }, Run.run);
+    try sweepRuns(Run{ .files = files, .target = target, .want = want, .acting = acting, .queries = queries }, Run.run);
 }
 
 /// Expects the analysis of `target` to fail with exactly `message` (`expectOutcome`).
@@ -537,9 +713,14 @@ pub fn expectRefused(files: []const [2][]const u8, target: []const u8, message: 
 
 /// `expectRefused`, each analysis's `ctx.actions` an `Acting` when `acting`.
 pub fn expectRefusedOf(files: []const [2][]const u8, target: []const u8, message: []const u8, acting: bool) !void {
+    return expectRefusedWith(files, target, message, acting, null);
+}
+
+/// `expectRefusedOf`, each analysis given the queries `queries` knows.
+pub fn expectRefusedWith(files: []const [2][]const u8, target: []const u8, message: []const u8, acting: bool, queries: ?[]const Fixture.FakeQuery) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    try expectOutcomeOf(files, target, try std.mem.concat(arena.allocator(), u8, &.{ "error: ", message }), acting);
+    try expectOutcomeWith(files, target, try std.mem.concat(arena.allocator(), u8, &.{ "error: ", message }), acting, queries);
 }
 
 /// Runs `f(ctx, a)` with `a` an allocator over an arena of the testing allocator: once refusing nothing, then once for each allocation

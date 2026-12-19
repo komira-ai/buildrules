@@ -15,10 +15,13 @@ test {
     _ = @import("config_info_test.zig");
     _ = @import("context_test.zig");
     _ = @import("for_actions_test.zig");
+    _ = @import("for_dynamic_test.zig");
     _ = @import("macros_test.zig");
     _ = @import("out_path_test.zig");
     _ = @import("outputs_test.zig");
+    _ = @import("promise_artifact_test.zig");
     _ = @import("provider_test.zig");
+    _ = @import("query_test.zig");
     _ = @import("render_test.zig");
     _ = @import("storable_test.zig");
     _ = @import("subtarget_test.zig");

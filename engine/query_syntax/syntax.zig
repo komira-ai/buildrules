@@ -1,5 +1,5 @@
-//! The grammar of a query, Buck2's (app/buck2_query_parser/src/lib.rs at the commit query.zig names), read into an `Expr` that keeps the
-//! span of every expression so that a failure can point at it:
+//! The grammar of a query, Buck2's (app/buck2_query_parser/src/lib.rs at the commit engine/query/query.zig names), read into an `Expr`
+//! that keeps the span of every expression so that a failure can point at it:
 //!
 //!   EXPR     ::= SINGLE ( OP SINGLE )*             spaces allowed around it
 //!   SINGLE   ::= '(' EXPR ')' | 'set(' WORD* ')' | 'fileset(' WORD* ')' | NAME '(' EXPR ( ',' EXPR )* ')' | INTEGER | WORD
@@ -18,9 +18,9 @@
 //! message for it is nom's verbose error, which this does not reproduce word for word.
 
 const std = @import("std");
-const graph = @import("graph.zig");
+const failures = @import("failure.zig");
 const Allocator = std.mem.Allocator;
-const Span = graph.Span;
+const Span = failures.Span;
 
 pub const BinaryOp = enum { intersect, except, @"union" };
 
@@ -83,7 +83,7 @@ fn isContinuation(b: u8) bool {
 }
 
 /// Parses `query`. The tree and its words are allocated from `a` (an arena) or are slices of `query`.
-pub fn parse(a: Allocator, query: []const u8, failure: *graph.Failure) graph.Error!Expr {
+pub fn parse(a: Allocator, query: []const u8, failure: *failures.Failure) failures.Error!Expr {
     var p: Parser = .{ .a = a, .s = query, .failure = failure };
     const e = p.expr() catch |err| return p.refuse(err);
     if (p.i != query.len) return p.refuse(error.Syntax);
@@ -99,13 +99,13 @@ const Parser = struct {
     /// Where the parse stopped, for the failure, and what it expected there.
     at: usize = 0,
     expected: []const u8 = "an expression",
-    failure: *graph.Failure,
+    failure: *failures.Failure,
 
-    fn refuse(p: *Parser, err: ParseError) graph.Error {
+    fn refuse(p: *Parser, err: ParseError) failures.Error {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         const ctx = try context(p.a, p.s, .{ .start = p.at, .end = p.at });
         const n = try std.fmt.allocPrint(p.a, "{d}", .{p.at});
-        const e = graph.fail(p.a, p.failure, .syntax, &.{ "cannot parse the query at byte ", n, ": expected ", p.expected, ":", ctx });
+        const e = failures.fail(p.a, p.failure, .syntax, &.{ "cannot parse the query at byte ", n, ": expected ", p.expected, ":", ctx });
         p.failure.span = .{ .start = p.at, .end = p.at };
         return e;
     }

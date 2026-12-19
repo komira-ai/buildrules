@@ -13,18 +13,24 @@
 //! | `$(source path)` | the source artifact of the file or directory | never |
 //! | `$(<name>)` | the value `name` has in the `unkeyed_variables` of the `TemplatePlaceholderInfo` of the first dependency of the target that gives one, in the order of its dependencies | ``There was no mapping for <name>.`` |
 //! | `$(<name> t)`, `$(<name> t arg)` | `t`'s `TemplatePlaceholderInfo`'s `keyed_variables[name]`; when that is a dict, its value for `arg` (`DEFAULT` when there is none) | ``Macro `<name>` it not builtin, target `<t>` must provide `TemplatePlaceholderInfo` to resolve it``; ``There was no mapping for <name> in the TemplatePlaceholderInfo for <t>.``; ``The mapping for <name> in the TemplatePlaceholderInfo for <t> was not a dictionary (required because requested arg `<arg>`).``; ``The mapping for <name> in the TemplatePlaceholderInfo for <t> had no mapping for arg `<arg>`.`` |
-//! | `$(query_targets ...)`, `$(query_outputs ...)`, `$(query_targets_and_outputs ...)` | — | ``The query of `$(<macro>)` is not evaluated: the analysis has no query yet`` |
+//! | `$(query_targets q)`, `$(query_outputs q)`, `$(query_targets_and_outputs [sep] q)` | the result of `q` (`Deps.query`: the configured target of each result, with its providers, in result order; Buck2's `AnalysisQueryResult`), each result's unconfigured label, and for the outputs and the targets-and-outputs the `default_outputs` of its `DefaultInfo` | the refusal of the query, or that the analysis is given no queries (context.zig, `Queries`) |
 //!
 //! **The value** (`Resolved`), of type `ResolvedStringWithMacros`, is one command-line argument (typing.zig): rendered (render.zig), its
 //! parts make one argument, joined with nothing between them: a literal as it is; a location the path of each default output of the
-//! `DefaultInfo`, separated by a space; a source its path; any other macro the arguments of its value joined by a space. A macro of a
+//! `DefaultInfo`, separated by a space; a source its path; `$(query_targets q)` the unconfigured label of each result, separated by a
+//! space; `$(query_outputs q)` the path of each default output of each result, separated by a space (a result with none gives nothing);
+//! `$(query_targets_and_outputs [sep] q)` the label of each result and one of its outputs, one after the other and each pair for each
+//! output, all separated by `sep` (a space when none is given: Buck2's `ResolvedQueryMacro::add_to_arg`); any other macro the arguments
+//! of its value joined by a space. A macro of a
 //! `$(@...)` is written `@` and the path of a file its value is written to, which this rendering has none of: it is refused with Buck2's
 //! ``Command line args in this position do not support write-to-file macros``. What it reads (cmd_args.zig, `walk`): for a location
-//! each default output and what `other_outputs` reads, for a source its artifact, for any other macro what its value reads.
+//! each default output and what `other_outputs` reads, for a source its artifact, for a query the outputs it gives, for any other macro
+//! what its value reads.
 //!
 //! It is written as Buck2 writes it: `"` and its parts and `"`: a literal as it is, `@` before a macro written to a file, a location
-//! `$(location <repr of its first default output>)` (`$(location ...)` with none), a source `$(source <cell>//<package>/<path>)`, any
-//! other macro the repr of its value (a string in quotes). It is equal to another of equal parts (a location or another macro of the same value, a source
+//! `$(location <repr of its first default output>)` (`$(location ...)` with none), a source `$(source <cell>//<package>/<path>)`, a
+//! query `$(query_targets ...)`, `$(query_outputs ...)` or `$(query_targets_and_outputs ...)` (Buck2's `Display` of a resolved query
+//! macro, which writes neither the query nor its result), any other macro the repr of its value (a string in quotes). It is equal to another of equal parts (a location or another macro of the same value, a source
 //! of the same file), and to a string when it is that one literal (Buck2's `downcast_str`): `"-O2" in flags` holds for an arg `"-O2"`
 //! (the evaluator asks the element of a list, starlark-rust's `is_in`). Its one method, `startswith(prefix)`, is true when its first
 //! part is a literal that starts with `prefix`. It is not hashable and not written to JSON, as in Buck2; a store cannot keep it yet
@@ -52,6 +58,8 @@ const Instance = provider.Instance;
 /// A value of `attrs.arg` resolved: its parts, each literal as it is and each macro with what it resolved to.
 pub const Resolved = struct {
     parts: []const Part,
+    /// Buck2's `anon_target_compatible`: whether an anon target may be given it (engine/anon); from the attribute's type.
+    anon_target_compatible: bool = false,
 
     pub fn toValue(r: *const Resolved) Value {
         return .{ .host = .{ .kind = &kind, .ptr = r } };
@@ -87,6 +95,8 @@ pub const Resolution = struct {
         source: Value,
         /// A command-line argument: a `RunInfo` or a placeholder's value.
         arg: Value,
+        /// The result of a query macro.
+        query: *const QueryValue,
     },
 
     fn eql(x: Resolution, y: Resolution) bool {
@@ -96,7 +106,27 @@ pub const Resolution = struct {
             .location => |i| i == y.value.location,
             .source => |a| std.mem.eql(u8, artifact.Artifact.fromValue(a).?.key, artifact.Artifact.fromValue(y.value.source).?.key),
             .arg => |v| same(v, y.value.arg),
+            .query => |q| q.eql(y.value.query.*),
         };
+    }
+};
+
+/// What a query macro resolved to (Buck2's `ResolvedQueryMacro`): the result targets, as unconfigured labels, in result order, and for
+/// each its default outputs (artifacts), which a `query_targets` has none of.
+pub const QueryValue = struct {
+    expansion: attrs.macros.Expansion,
+    /// What `query_targets_and_outputs` puts between its items (a space when the macro names none).
+    separator: []const u8,
+    targets: []const []const u8,
+    outputs: []const []const Value,
+
+    /// The outputs of a target are its collection's, so equal targets give equal outputs: they are not compared.
+    fn eql(x: QueryValue, y: QueryValue) bool {
+        if (x.expansion != y.expansion or !std.mem.eql(u8, x.separator, y.separator) or x.targets.len != y.targets.len) return false;
+        for (x.targets, y.targets) |s, t| {
+            if (!std.mem.eql(u8, s, t)) return false;
+        }
+        return true;
     }
 };
 
@@ -140,6 +170,7 @@ fn write(ptr: *const anyopaque, w: *Writer, depth: usize) Writer.Error!void {
                     try w.print("$(source {s}//{s}/{s})", .{ s.package.cell, s.package.path, s.path });
                 },
                 .arg => |v| try eval.value.writeRepr(w, v, depth + 1),
+                .query => |q| try w.print("$({s} ...)", .{q.expansion.word()}),
             }
         },
     };
@@ -152,6 +183,7 @@ fn freeze(ptr: *const anyopaque) void {
         .macro => |m| switch (m.value) {
             .location => |i| eval.value.freeze(i.toValue()),
             .source, .arg => |v| eval.value.freeze(v),
+            .query => |q| for (q.outputs) |os| for (os) |v| eval.value.freeze(v),
         },
     };
 }
@@ -207,6 +239,16 @@ pub const Deps = struct {
     get: *const fn (ctx: *const anyopaque, ev: *Eval, t: attrs.macros.Target) Error!*const collection.Collection,
     /// The collection of each dependency of the target, in the order of its dependencies.
     all: *const fn (ctx: *const anyopaque, ev: *Eval) Error![]const *const collection.Collection,
+    /// The result of the query `q` of the target: each result's configured label and providers, in result order, or a refusal.
+    query: *const fn (ctx: *const anyopaque, ev: *Eval, q: *const attrs.node_value.Query) Error![]const QueryResult,
+    /// Whether the attribute it is of is an `attrs.arg(anon_target_compatible = True)`, which `Resolved` keeps.
+    anon_target_compatible: bool = false,
+};
+
+/// One target of a query's result, with the providers the analysis was given for it.
+pub const QueryResult = struct {
+    label: labels.ConfiguredLabel,
+    collection: *const collection.Collection,
 };
 
 /// The value `arg`, configured, resolved (the module comment).
@@ -222,7 +264,7 @@ pub fn resolve(ev: *Eval, arg: *const Arg, deps: Deps) Error!Value {
         } },
     };
     const r = try ev.arena.create(Resolved);
-    r.* = .{ .parts = parts };
+    r.* = .{ .parts = parts, .anon_target_compatible = deps.anon_target_compatible };
     return r.toValue();
 }
 
@@ -234,12 +276,25 @@ fn resolveMacro(ev: *Eval, m: Macro, deps: Deps) Error!Resolution {
         .source => |s| .{ .source = try artifact.source(ev.arena, s.*) },
         .unkeyed => |name| .{ .arg = try unkeyed(ev, name, deps) },
         .keyed => |k| .{ .arg = try keyed(ev, k, deps) },
-        .query => {
-            var shown: Writer.Allocating = .init(ev.arena);
-            m.what.writeDisplay(&shown.writer) catch return ev.oom();
-            return ev.fail("The query of `$({})` is not evaluated: the analysis has no query yet", &.{.{ .s = shown.written() }});
-        },
+        .query => |q| .{ .query = try resolveQuery(ev, q, deps) },
     } };
+}
+
+/// The result of the query macro `q`: the unconfigured label of each target (Buck2 writes `target.unconfigured()`), and for an
+/// expansion with outputs each one's `default_outputs`.
+fn resolveQuery(ev: *Eval, q: attrs.macros.Query, deps: Deps) Error!*const QueryValue {
+    const query = try ev.arena.create(attrs.node_value.Query);
+    query.* = .{ .text = q.query, .literals = q.literals };
+    const results = try deps.query(deps.ctx, ev, query);
+    const targets = try ev.arena.alloc([]const u8, results.len);
+    const outs = try ev.arena.alloc([]const Value, results.len);
+    for (results, targets, outs) |r, *t, *o| {
+        t.* = try r.label.label.text(ev.arena);
+        o.* = if (q.expansion == .targets) &.{} else r.collection.get(builtin.named("DefaultInfo")).?.get("default_outputs").?.list.items.items;
+    }
+    const v = try ev.arena.create(QueryValue);
+    v.* = .{ .expansion = q.expansion, .separator = q.separator orelse " ", .targets = targets, .outputs = outs };
+    return v;
 }
 
 /// The value of `name` in the `unkeyed_variables` of the first dependency's `TemplatePlaceholderInfo` that has it.

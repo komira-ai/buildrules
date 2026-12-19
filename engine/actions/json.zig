@@ -101,6 +101,8 @@ const Json = struct {
             .host => {
                 if (try j.text(v)) |s| return j.string(s);
                 if (try j.line(v)) |items| return j.array(items, depth);
+                // A transitive set's json projection: the list of its projected values.
+                if (analysis.cmd_args.Projection.fromJsonValue(v)) |p| return j.array(try p.values(p, ev), depth);
                 const i = analysis.provider.Instance.fromValue(v).?;
                 const names = try ev.arena.alloc([]const u8, i.provider.fields.len);
                 for (i.provider.fields, names) |f, *n| n.* = f.name;
@@ -120,7 +122,7 @@ const Json = struct {
         if (analysis.label.CellPath.fromValue(v)) |c| return c.text;
         // An artifact or an output artifact: every output is bound by the time the content is written.
         const artifact = if (OutputArtifact.fromValue(v)) |o| o.artifact else Artifact.fromValue(v);
-        if (artifact) |x| return try analysis.render.pathText(ev.arena, try j.r.artifact(j.r.ctx, ev.arena, x), j.layout.root);
+        if (artifact) |x| return try analysis.render.pathText(ev.arena, try j.r.artifact(j.r.ctx, ev.arena, try analysis.artifact.expanded(ev, x)), j.layout.root);
         const c = analysis.CmdArgs.fromValue(v) orelse return null;
         const o = c.options orelse return null;
         if (o.delimiter == null) return null;
