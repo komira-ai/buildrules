@@ -219,11 +219,12 @@ pub fn redirect(a: Allocator, location: []const u8) ![]const u8 {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // An `Http` in memory.
 
-/// An `Http` that answers every GET with `status` and, for 200, hands `body` to the sink whole (whatever `max` says), or fails with `fail`.
-/// `calls` counts the GETs.
+/// An `Http` that answers every GET with `status` and, for 200, hands `body` to the sink whole (whatever `max` says), or in pieces of
+/// `piece` bytes each (the last one shorter) as a network hands a body on, or fails with `fail`. `calls` counts the GETs.
 pub const FakeHttp = struct {
     status: u16 = 200,
     body: []const u8 = "",
+    piece: ?usize = null,
     fail: ?anyerror = null,
     calls: usize = 0,
 
@@ -239,7 +240,14 @@ pub const FakeHttp = struct {
         status.* = f.status;
         if (f.status != 200) return error.HttpStatus;
         if (f.fail) |e| return e;
-        try sink.write(f.body);
+        var rest = f.body;
+        if (f.piece) |n| {
+            while (rest.len > n) {
+                try sink.write(rest[0..n]);
+                rest = rest[n..];
+            }
+        }
+        try sink.write(rest);
     }
 };
 
@@ -252,6 +260,7 @@ pub fn pinOf(a: Allocator, kind: record.HashKind, bytes: []const u8) !record.Pin
     switch (kind) {
         .sha1 => std.crypto.hash.Sha1.hash(bytes, d[0..20], .{}),
         .sha256 => std.crypto.hash.sha2.Sha256.hash(bytes, d[0..32], .{}),
+        .sha384 => std.crypto.hash.sha2.Sha384.hash(bytes, d[0..48], .{}),
         .sha512 => std.crypto.hash.sha2.Sha512.hash(bytes, d[0..64], .{}),
     }
     return .{ .kind = kind, .digest = d };

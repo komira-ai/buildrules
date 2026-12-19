@@ -211,7 +211,7 @@ test "an unknown top-level key is refused and the message lists the keys there a
     try expectRefused(.{
         .src = "[cells]\nroot = \".\"\n\n[cell]\nother = \"other\"\n",
         .class = .unknown_key,
-        .message = "RULES.toml:4: cell: `cell` is not a key of RULES.toml (the keys: build_file_name, globals, ignore, execution_platforms, cells, external_cells, cell_aliases, platforms, toolchains, config, platform_detectors)",
+        .message = "RULES.toml:4: cell: `cell` is not a key of RULES.toml (the keys: build_file_name, globals, ignore, execution_platforms, cells, external_cells, cell_aliases, platforms, toolchains, config, npm, platform_detectors)",
     });
 }
 
@@ -638,8 +638,60 @@ test "configKeysDigest is SHA-256 over the encoding docs/rules-toml.md gives" {
     try t.expectEqualSlices(u8, &empty, &try digestOf(""));
 }
 
+test "[npm] absent, or empty, gives the default registry and max_download_bytes (256 MiB)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "", "[cells]\nroot = \".\"\n", "[npm]\n" }) |src| {
+        const r = try loadOk(arena.allocator(), src);
+        try t.expectEqualStrings("https://registry.npmjs.org", r.npm.registry);
+        try t.expectEqual(@as(u64, 268435456), r.npm.max_download_bytes);
+    }
+}
+
+test "[npm] gives each key set, and the default of the key not set" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const both = try loadOk(a, "[npm]\nregistry = \"https://npm.mirror.example:8443/repository/npm\"\nmax_download_bytes = 1\n");
+    try t.expectEqualDeep(rt.Npm{ .registry = "https://npm.mirror.example:8443/repository/npm", .max_download_bytes = 1 }, both.npm);
+    const registry = try loadOk(a, "npm = { registry = \"https://npm.mirror.example\" }\n");
+    try t.expectEqualDeep(rt.Npm{ .registry = "https://npm.mirror.example", .max_download_bytes = 256 << 20 }, registry.npm);
+    // The largest a TOML integer can be.
+    const cap = try loadOk(a, "[npm]\nmax_download_bytes = 9223372036854775807\n");
+    try t.expectEqualDeep(rt.Npm{ .max_download_bytes = std.math.maxInt(i64) }, cap.npm);
+}
+
+const not_https = "is not an https URL: one is `https://`, a host and its port if any, and a path if any, with no user, query or fragment, in visible ASCII";
+
+const npm_cases = [_]Case{
+    .{ .src = "npm = \"https://registry.npmjs.org\"\n", .class = .wrong_type, .message = "RULES.toml:1: npm: the value is a string; it must be a table" },
+    .{ .src = "[npm]\nregistry = \"https://registry.npmjs.org\"\nmirror = \"x\"\n", .class = .unknown_key, .message = "RULES.toml:3: npm.mirror: `mirror` is not a key of npm (the keys: registry, max_download_bytes)" },
+    .{ .src = "[npm]\nregistry = 1\n", .class = .wrong_type, .message = "RULES.toml:2: npm.registry: the value is an integer; it must be a string" },
+    .{ .src = "[npm]\nregistry = \"\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"http://registry.npmjs.org\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `http://registry.npmjs.org` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"HTTPS://registry.npmjs.org\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `HTTPS://registry.npmjs.org` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"registry.npmjs.org\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `registry.npmjs.org` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https:///npm\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https:///npm` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://host:port\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://host:port` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://me@registry.example\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://me@registry.example` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://registry.example?a=1\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://registry.example?a=1` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://registry.example#top\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://registry.example#top` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://registry.example/a b\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://registry.example/a b` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://registry.example/\\u007f\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://registry.example/\x7f` " ++ not_https },
+    .{ .src = "[npm]\nregistry = \"https://registry.example/\"\n", .class = .bad_value, .message = "RULES.toml:2: npm.registry: `https://registry.example/` ends with `/`: write it without, as each package's path is joined to it with a `/`" },
+    .{ .src = "[npm]\nmax_download_bytes = \"256MiB\"\n", .class = .wrong_type, .message = "RULES.toml:2: npm.max_download_bytes: the value is a string; it must be an integer" },
+    .{ .src = "[npm]\nmax_download_bytes = 0\n", .class = .bad_value, .message = "RULES.toml:2: npm.max_download_bytes: `0` is not a number of bytes a download may have: it is 1 or more" },
+    .{ .src = "[npm]\nmax_download_bytes = -1\n", .class = .bad_value, .message = "RULES.toml:2: npm.max_download_bytes: `-1` is not a number of bytes a download may have: it is 1 or more" },
+};
+
+test "[npm]: a key that is not registry or max_download_bytes, a registry that is not an https URL or ends with /, and a cap below 1 are refused" {
+    try expectAll(&npm_cases);
+}
+
 const all_cases = gone_cases ++ moved_cases ++ type_cases ++ top_cases ++ path_cases ++ cell_cases ++ external_cases ++ pin_cases ++ subdir_cases ++
-    alias_cases ++ cycle_cases ++ platform_cases ++ config_cases ++ mismatch_cases ++ detector_cases;
+    alias_cases ++ cycle_cases ++ platform_cases ++ config_cases ++ mismatch_cases ++ detector_cases ++
+    npm_cases;
 
 test "each allocation failing in turn gives error.OutOfMemory, and then the same result as with no failure" {
     var sources: [all_cases.len + 2][]const u8 = undefined;

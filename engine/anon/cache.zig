@@ -27,11 +27,18 @@
 //!    `<repr>`)``), and when it is an output not bound;
 //! 6. each output it declared must be bound, and its actions become their records (engine/actions); its providers' storable flag is set.
 //!
+//! **A stored result.** A job whose cache has `results` (engine/job's anon_results.zig binds it to a store, a test to a table) asks it,
+//! after steps 1 and 2, for the stored result of the anon target: found, the anon target's analysis does not run. Its providers are
+//! those stored, each of its rule's mappings is called with them (step 5), and it has no actions in this job: its outputs were built and
+//! stored by the job that analysed it. `Entry.result` is then the digest of the stored record, which an anon target whose attribute is
+//! its request reads for its own key. Not found, the anon target is analysed as above. A failure to read the result fails the analysis
+//! that asked for it, with the message `results` gives.
+//!
 //! An anon target whose analysis asks, at any depth, for its own is refused: ``anon target `<key>` asks for its own analysis``. Buck2's
 //! graph refuses the cycle too, in its own words. A failure fails the analysis that asked for it.
 //!
 //! `Cache.analysed` holds each entry analysed, in the order its analysis ended: the job's action list holds their records after its
-//! target's own (registry.zig, `finishHook`).
+//! target's own (registry.zig, `finishHook`). `Cache.found` holds each entry whose stored result was found, in the order it was.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -49,6 +56,20 @@ const Error = eval.interp.Error;
 const Rule = rule_mod.spec.Rule;
 const Promise = analysis.artifact.Promise;
 
+/// Where a job finds the stored result of an anon target (the file comment).
+pub const Results = struct {
+    ctx: *anyopaque,
+    /// The stored result of `e`, whose requests are each analysed or found by now; null when there is none. A failure is `ev.fail`'s,
+    /// with the message it names.
+    find: *const fn (ctx: *anyopaque, ev: *Eval, e: *const Entry) Error!?Found,
+};
+
+/// A stored result: its providers, and the digest of its record.
+pub const Found = struct {
+    collection: *const analysis.Collection,
+    digest: [32]u8,
+};
+
 /// The anon targets of one job.
 pub const Cache = struct {
     /// The options of the actions of each anon target's analysis.
@@ -58,6 +79,10 @@ pub const Cache = struct {
     entries: std.ArrayList(*Entry) = .empty,
     /// Each entry analysed, in the order its analysis ended.
     analysed: std.ArrayList(*Entry) = .empty,
+    /// Where the job finds a stored result; null: every anon target is analysed.
+    results: ?Results = null,
+    /// Each entry whose stored result was found, in order.
+    found: std.ArrayList(*Entry) = .empty,
 
     /// The entry of the anon target of `rule` with the attributes `coerced`, asked for by an analysis whose execution configuration
     /// is `exec`: the one there is, or a new one, not analysed.
@@ -114,6 +139,14 @@ pub const Cache = struct {
         // one, so it was analysed first (registry.zig, `run`), or it is the promise of a dependency's analysis, done.
         for (e.coerced.promised) |p| try analysis.artifact.check(ev, p.promise, p.short_path, p.content_based, false);
         const a = ev.arena;
+        if (c.results) |res| if (try res.find(res.ctx, ev, e)) |f| {
+            try fulfilAll(ev, e, f.collection);
+            e.collection = f.collection;
+            e.result = f.digest;
+            e.state = .done;
+            try c.found.append(a, e);
+            return;
+        };
         const label: labels.ConfiguredLabel = .{ .label = e.coerced.name, .cfg = .{ .name = "<unspecified>" } };
         const outs = try a.create(analysis.Outputs);
         outs.* = try analysis.Outputs.init(a, label);
@@ -134,7 +167,7 @@ pub const Cache = struct {
         eval.value.freeze(returned);
         const col = try analysis.collection.fromImpl(ev, returned);
         try analysis.builtin.checkFrozen(ev, col.toValue());
-        for (e.rule.mappings orelse &.{}, e.promises) |m, p| try fulfil(ev, p, try eval.call.callValue(ev, m.func, .{ .positional = &.{col.toValue()} }));
+        try fulfilAll(ev, e, col);
         try outs.finish(ev);
         const hook = x.finishHook();
         try hook.call(hook.ctx, ev);
@@ -145,6 +178,11 @@ pub const Cache = struct {
         try c.analysed.append(a, e);
     }
 };
+
+/// Calls each of the mappings of `e`'s rule, in order, with the providers `col`, and fulfils its promise with what it returned (step 5).
+fn fulfilAll(ev: *Eval, e: *Entry, col: *const analysis.Collection) Error!void {
+    for (e.rule.mappings orelse &.{}, e.promises) |m, p| try fulfil(ev, p, try eval.call.callValue(ev, m.func, .{ .positional = &.{col.toValue()} }));
+}
 
 /// Fulfils `p` with the artifact a mapping returned, `v` (the file comment).
 fn fulfil(ev: *Eval, p: *Promise, v: Value) Error!void {
@@ -170,7 +208,10 @@ pub const Entry = struct {
     /// The promise of each of its rule's mappings, in order.
     promises: []const *Promise = &.{},
     state: enum { waiting, running, done } = .waiting,
-    /// Once analysed: its providers, and its actions (their records).
+    /// Once analysed or found: its providers; once analysed, its actions (their records).
     collection: ?*const analysis.Collection = null,
     actions: ?*actions.Actions = null,
+    /// The digest of its stored result record: once found, or once the job stored the result of its analysis (engine/job's
+    /// anon_results.zig). What an anon target whose attribute is its request takes of it into the key its result is stored under.
+    result: ?[32]u8 = null,
 };

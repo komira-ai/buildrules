@@ -3,12 +3,13 @@
 load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
-    # The analysis a key is made from, the configured node and the values it holds, the cells a path is read in, and the tree it reads;
-    # and the action records the action key is made from.
+    # The analysis a key is made from, the configured node and the values it holds, the anon targets of a job (anon_key.zig), the cells a
+    # path is read in, and the tree it reads; and the action records the action key is made from.
     deps = [
         "//engine/actions:actions",
         "//engine/analysis:analysis",
         "//engine/analyze:analyze",
+        "//engine/anon:anon",
         "//engine/attrs:attrs",
         "//engine/config:config",
         "//engine/labels:labels",
@@ -17,6 +18,7 @@ engine_module(
     ],
     srcs = [
         "action_key.zig",
+        "anon_key.zig",
         "gather.zig",
         "target_key.zig",
         "validity.zig",
@@ -25,6 +27,7 @@ engine_module(
     test_srcs = [
         "action_key_golden_test.zig",
         "action_key_test.zig",
+        "anon_key_test.zig",
         "checkout_test.zig",
         "encoding_test.zig",
         "gather_test.zig",

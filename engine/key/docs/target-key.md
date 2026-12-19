@@ -123,6 +123,79 @@ starts `17 00 00 00 00 00 00 00` then `buildrules-target-key-1`; the key is
 The digest was computed from the layout above, apart from the code; the test holds the code to it. The key is predicted (`root//p:b` has
 no result).
 
+## The key of an anon target
+
+An anon target (engine/anon) has no label and no package: a job asks for it by its rule and attributes. The key its result is stored under
+(`anon_key.zig`) is the SHA-256 of one canonical encoding of what that result is made from, so that a job that asks for an anon target of the
+same key finds the result another job stored, and does not analyse it (engine/job's `anon_results.zig`). It is the key of section 3.7 of
+docs/design/cargo-units.md for an anonymous `cargo_unit`, and the per-crate cache of docs/why.md, section 5.3.
+
+**No name.** The anon target's name (`anon//:<name>`) is not in it: the name is for people (docs/design/cargo-units.md, question 6). So
+neither is the digest of the anon target's key in its job (engine/anon's `cache.zig`), which holds the name. Two requests whose attributes
+are equal under different names are two analyses in one job and one stored result. An anon rule whose implementation reads `ctx.label`
+is given, by a job that finds its result, what an analysis under the first name made.
+
+### Inputs
+
+| # | part | made from |
+|---|---|---|
+| 1 | rule | its rule: the `.bzl` file that made it and the name it was assigned to, `cell//path.bzl:name` |
+| 2 | attributes | the bytes engine/anon's `attr.zig` writes of its coerced attributes (their names and values), each reference written by its content (below) |
+| 3 | sources | each read of a source artifact among its attributes, sorted by path, each once; a directory read whole, each entry below it in its own right |
+| 4 | modules | each `.bzl` file the session that made its rule loaded (its package's), sorted by path: the widening of a target key's modules |
+| 5 | config keys | engine/rules_toml's `configKeysDigest()` |
+| 6 | engine | the engine's version |
+| 7 | execution | the execution configuration of the analysis that asked for it |
+
+**References.** engine/anon writes four kinds of value by what names them in the job (`Coerced.references`): a dependency on a configured
+target by its configured label, a request of another anon target by the digest of its key in the job, a source or bound output artifact by
+its identity, a promise artifact by its promise's id. The key writes each in place of those bytes, as a string of attr.zig's form,
+`<length>:<bytes>`, whose bytes are one letter and what it says:
+
+| reference | written | when it cannot be |
+|---|---|---|
+| a request | `r` and the digest of the requested anon target's stored result record, in lowercase hexadecimal | `k` and the digest of its key in the job |
+| a dependency | `r` and the digest of the stored record its providers were read from | `k` and its configured label |
+| a source artifact | `s` and its path below the repository's root; what each read saw is among the sources | - |
+| a bound output artifact | - | `k` and its identity |
+| a promise artifact | `r`, the digest of the stored result record of the anon target that promised it, `#` and the index of its mapping | `k` and the promise's id |
+
+A key with a reference of the last column is **predicted**: no result is stored under it, and none is looked up. A request has a stored
+result once it was found, or once the job that analysed it stored it; the job stores its anon targets in the order their analyses ended, a
+request before the anon target that names it, so that one's key is final by then. As for a target, a request built again to the same record
+leaves the key of the anon target that names it the same.
+
+### Encoding
+
+As above: numbers of 8 bytes, little-endian; texts, digests, lists and reads as for a target key.
+
+1. The format, the text `buildrules-anon-key-1`.
+2. The rule (a text).
+3. The attributes (a text).
+4. The sources: a list of reads.
+5. The modules: a list of reads.
+6. The config keys' digest (a digest).
+7. The engine's version (a text).
+8. The execution configuration: its name (a text) then its hash (a text, empty for none).
+
+Its format name is its own: a change to what it reads or to its layout gives a new name (`-2`).
+
+**Example** (`anon_key_test.zig`, "the example's key"): the rule `root//defs.bzl:u`, the attributes `1:vS0;1:x`, the source `p/a.c` (a file
+of digest `01` × 32), the module `defs.bzl` (a file, `04` × 32), config keys `06` × 32, the engine `engine 1` and the execution configuration
+`root//cfg:exec` with hash `fedcba9876543210`. Their encoding is 275 bytes and starts `15 00 00 00 00 00 00 00` then
+`buildrules-anon-key-1`; the key is
+
+```text
+b109aaff71fff865c549ce55044989f06184e83f5cd0b03c1127d011c9e2abba
+```
+
+The digest was computed from the layout above, apart from the code; the test holds the code to it.
+
+**Validity.** An anon target's key has no calls of a package: its attributes come from the analysis that asked for it, whose own key holds
+that analysis's reads. Its reads are those of its sources and its modules.
+
+**Failure.** As for a target, a path of a cell RULES.toml does not declare (``<anon target>: `` then engine/labels's message).
+
 ## Validity
 
 With each key comes its validity set (`validity.zig`): the calls the evaluation of X's package made of the tree (engine/rule's
