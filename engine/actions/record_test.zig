@@ -73,6 +73,8 @@ const sha512_empty: record.Pin = .{ .kind = .sha512, .digest = bytesOf(sha512_em
 const sha1_empty_hex = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
 const sha256_empty_hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const sha512_empty_hex = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
+const sha384_empty: record.Pin = .{ .kind = .sha384, .digest = bytesOf(sha384_empty_hex) };
+const sha384_empty_hex = "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b";
 
 test "record: every kind written and read back is the record it was, and written again is the same bytes (defect: a field lost or reordered on the way)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
@@ -150,12 +152,35 @@ test "record: the pin text is stable: `<kind>:<lowercase hex>`, and a download's
         "\x47sha256:" ++ sha256_empty_hex ++ "\x00" ++ "\x00", try record.encode(a, records[11]));
 }
 
+test "record: a SHA-384 pin, as an npm integrity gives, is `sha384:<lowercase hex>`, numbered after a SHA-512, and a download pinned by it is written and read back (defect: the kind npm writes refused or misread)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqual(@as(usize, 48), record.HashKind.sha384.size());
+    try t.expectEqualStrings("sha384:" ++ sha384_empty_hex, try std.fmt.allocPrint(a, "{f}", .{sha384_empty}));
+    const out: []const record.Output = &.{.{ .path = "o", .type = .file, .content_based = true }};
+    const r: Record = .{ .category = "download_file", .identifier = null, .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "", .pins = &.{ sha512_empty, sha384_empty } } } };
+    const bytes = try record.encode(a, r);
+    try t.expectEqualSlices(u8, "TACT\x01\x06" ++ "\x0ddownload_file" ++ "\x00" ++ "\x00" ++ "\x01\x01o\x01\x01" ++ "\x00" ++ "\x02" ++
+        "\x87\x01sha512:" ++ sha512_empty_hex ++ "\x67sha384:" ++ sha384_empty_hex ++ "\x00" ++ "\x00", bytes);
+    const back = try record.decode(a, bytes);
+    try t.expectEqualStrings(try kit.describe(a, r), try kit.describe(a, back));
+    // Out of the order of their numbers; a SHA-384 pin with a SHA-256's digest, written and read.
+    var swapped = r;
+    swapped.payload.download_file.pins = &.{ sha384_empty, sha512_empty };
+    try t.expectError(error.Inconsistent, record.encode(a, swapped));
+    var short = r;
+    short.payload.download_file.pins = &.{.{ .kind = .sha384, .digest = sha256_empty.digest }};
+    try t.expectError(error.Inconsistent, record.encode(a, short));
+    try expectDecodeError(error.BadPin, "TACT\x01\x06\x0ddownload_file\x00\x00\x01\x01o\x01\x01\x00\x01\x47sha384:" ++ sha256_empty_hex ++ "\x00\x00");
+}
+
 test "record: a download or a blob whose pins do not agree with its kind is not written (defect: an unpinned download, or a blob not read by its SHA-256, stored)" {
     const out: []const record.Output = &.{.{ .path = "o", .type = .file, .content_based = true }};
     const src: []const record.Input = &.{.{ .base = .{ .source = .{ .cell = "root", .path = "a" } } }};
     const short: record.Pin = .{ .kind = .sha256, .digest = sha1_empty.digest };
     const bad = [_]Record{
-        // No pin; pins out of the order of their kinds; one kind twice; a digest shorter than its kind's.
+        // No pin; pins out of the order of their kinds' numbers; one kind twice; a digest shorter than its kind's.
         .{ .category = "download_file", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{} } } },
         .{ .category = "download_file", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{ sha256_empty, sha1_empty } } } },
         .{ .category = "download_file", .identifier = "o", .inputs = &.{}, .outputs = out, .payload = .{ .download_file = .{ .url = "u", .pins = &.{ sha256_empty, sha256_empty } } } },
