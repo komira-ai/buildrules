@@ -246,7 +246,7 @@ The attributes of each anonymous `cargo_unit`:
 | `pkg`, `version`, `crate_name`, `mode`, `side`, `crate_type`, `edition`, `root`, `cfgs`, profile fields, `links`, `test_flags` | the unit's body, mapped as `buckgen.zig`'s `emitUnit` maps it today |
 | `crate_hash` | the 10 hex of the unit id |
 | `src` | a registry or git unit: the anonymous `crate_src` request for its source (`url`, `sha256`, and `size` and `top` for a git archive, from `sources`) |
-| `srcs` | a member unit: the member's source artifacts that `globs_for` (`rules/rust/cargo.bzl`) selects for the unit, filtered in the step; for a path dependency on another member, that member's `:sources` (question 9) |
+| `srcs` | a member unit: the member's source artifacts that `globs_for` (`rules/rust/unit_attrs.bzl`) selects for the unit, filtered in the step; for a path dependency on another member, that member's `:sources` (question 9) |
 | `deps` | `{extern name: the anonymous request of the dependency unit}`, and `link_deps` for a run depending on a run, as `unit_deps` builds them today |
 | `rustc_flags`, `lint_flags`, `deny_warnings`, `conf_dir` | the member's row in `packages`, as `cargo_package` reads them from the table today |
 | `extra_srcs`, `stamp_env`, `stamp_rustc_env`, `coverage_branches` | arguments of the member's `cargo_package()` line, as today |
@@ -425,7 +425,7 @@ Recommendation: (a). A target's name is a fact of the build file. What is lost: 
 the target graph depend on a build, so it cannot be read before building.
 
 **6. What is an anonymous unit called?**
-Today a unit's label carries its content hash (`_tname`, `rules/rust/cargo.bzl:63`), so it changes with every dependency bump, and
+Today a unit's label carries its content hash (`unit_name`, `rules/rust/unit_attrs.bzl`), so it changes with every dependency bump, and
 anything keyed by label (a history of action times, a diagnostic, a query) sees a new target each time.
 Options: (a) the display name is `<crate>-<version>` with its mode and side, and the hash stays in the key only; (b) the hash in the name,
 as today.

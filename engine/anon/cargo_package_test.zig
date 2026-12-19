@@ -611,7 +611,7 @@ const Small = struct {
     rustc: []const u8 = "1.95.0",
     refused: []const u8 = "{}",
     overrides: []const u8 = "{}",
-    members: []const u8 = "\"crates/a\", \"crates/b\"",
+    members: []const u8 = "[\"crates/a\", \"crates/b\"]",
     form: []const u8 = "dynamic",
     b_args: []const u8 = "extra_srcs = [\"data/b.txt\"]",
 };
@@ -647,7 +647,7 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
             \\load("//:testing.bzl", "units_file")
             \\
             \\units_file(name = "units", src = "units.json", visibility = ["PUBLIC"])
-            \\cargo_members(name = "cargo_members", ws = "", members = [{s}])
+            \\cargo_members(name = "cargo_members", ws = "", members = {s})
             \\
         , .{s.members}) },
         .{ "crates/a/RULES", try std.mem.replaceOwned(u8, a, small_member, "{args}", "") },
@@ -747,7 +747,7 @@ test "cargo_package derived: a unit units.json refuses fails the target that nee
 }
 
 test "cargo_package derived: the step refuses, by name, a member units.json does not have, another schema, an unpinned Rust, a member :cargo_members does not list and an override's native_deps (defect: a silent other answer)" {
-    try expectStepRefused(.{ .members = "\"crates/a\"" }, "//crates/a:lib", "root//crates/a:lib: the unit b-0.1.0:bbbbbbbbbb is of the member crates/b, which the workspace's :cargo_members does not list (cargo_workspace's `members`)");
+    try expectStepRefused(.{ .members = "[\"crates/a\"]" }, "//crates/a:lib", "root//crates/a:lib: the unit b-0.1.0:bbbbbbbbbb is of the member crates/b, which the workspace's :cargo_members does not list (cargo_workspace's `members`)");
     try expectStepRefused(.{ .schema = "2" }, "//crates/a:lib", "root//crates/a:lib: units.json has schema 2; this rule reads schema 1 (cli/src/cargo_units.zig)");
     try expectStepRefused(.{ .rustc = "1.2.3" }, "//crates/a:lib", "root//crates/a:lib: units.json was made for rustc 1.2.3, which rules/rust/pins.bzl does not pin (it pins 1.85.0, 1.95.0): the derived form builds with a pinned release (a release of buildrules-pins.toml is the table form's; docs/design/cargo-units.md, question 8)");
     try expectStepRefused(.{ .overrides = "{\"reg 0.1.0\": {\"why\": \"w\", \"native_deps\": [\"//native:z\"]}}" }, "//crates/a:lib", "root//crates/a:lib: the unit reg-0.1.0:1111111111 links the native_deps of its override (//native:z), labels a step cannot depend on: not in the derived form");
@@ -809,4 +809,15 @@ test "cargo_package derived: a third_party that is not the workspace's generated
         try t.expectError(error.Refused, f.analyse("//crates/a:lib"));
         try t.expect(std.mem.indexOf(u8, f.graph.message, c[1]) != null);
     }
+}
+
+test "cargo_package derived: a workspace that does not list its members is refused by name under the derived form (defect: every member target fails on a missing :cargo_members)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try smallFixture(a, &f, .{ .members = "None" });
+    defer f.deinit();
+    try t.expectError(error.Refused, f.analyse("//crates/a:lib"));
+    try t.expect(std.mem.indexOf(u8, f.graph.message, "cargo_workspace: the derived form (cargo_units = dynamic) needs the workspace's members: give `members`, as Cargo.toml's [workspace] lists them") != null);
 }

@@ -17,4 +17,4 @@ subdir = "prelude"
 [config.cargo_units]
 type = "string"
 default = "dynamic"
-doc = "How cargo_package finds its units: table reads buildrules.lock.bzl, dynamic derives them from Cargo.lock in the build."
+doc = "How cargo_package finds its units: table reads buildrules.lock.bzl, dynamic reads them from units.json, made in the build."

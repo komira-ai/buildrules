@@ -39,14 +39,12 @@ load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "globs_for", "join", 
 # The values of `cargo_units`.
 FORMS = ["table", "dynamic"]
 
-def cargo_units_form(value = None, refuse = fail):
-    """The form of `cargo_package`: the key `cargo_units` (`value` when given, else the configuration's, `table` when it sets none). A value
-    that is not a form is refused, naming the forms. `refuse` is `fail` in a build file; a test passes a recorder (refusal.bzl). Returns the
-    form, or None after a refusal that did not stop."""
-    v = read_config("buildrules", "cargo_units", "table") if value == None else value
+def cargo_units_form():
+    """The form of `cargo_package`: the key `cargo_units`, `table` when the configuration sets none. A value that is not a form is refused,
+    naming the forms."""
+    v = read_config("buildrules", "cargo_units", "table")
     if v not in FORMS:
-        refuse("cargo_units = {}: the form of cargo_package is one of {} (docs/design/cargo-units.md, section 4)".format(v, ", ".join(FORMS)))
-        return None
+        fail("cargo_units = {}: the form of cargo_package is one of {} (docs/design/cargo-units.md, section 4)".format(v, ", ".join(FORMS)))
     return v
 
 # The generated package's path below the workspace root, as buildrules.bzl binds `third_party` (`//<workspace>/third_party/buildrules`).
@@ -58,22 +56,19 @@ def _rel(path):
     p = p[2:] if p.startswith("./") else p
     return p if p not in ("", ".") else "."
 
-def derived_paths(d, third_party, refuse = fail):
+def derived_paths(d, third_party):
     """`(workspace, member)`: the package of the workspace root (cell-relative, "" for the cell's root) and the path, relative to it, of the
     member directory `d` (cell-relative). The workspace is the one `third_party` is the generated package of (cargo_package's argument, which
     buildrules.bzl binds to `//<workspace>/third_party/buildrules`): the derived form does not read the table to find it, so a member the
-    table does not list yet has its targets. A `third_party` of another shape, or a member outside the workspace, is refused, naming it.
-    Returns None after a refusal that did not stop."""
+    table does not list yet has its targets. A `third_party` of another shape, or a member outside the workspace, is refused, naming it."""
     tp = third_party[2:] if third_party.startswith("//") else ""
     if tp != _THIRD_PARTY and not tp.endswith("/" + _THIRD_PARTY):
-        refuse("cargo_package: third_party = {}: the derived form finds the workspace as the package above //<workspace>/{}".format(third_party, _THIRD_PARTY))
-        return None
+        fail("cargo_package: third_party = {}: the derived form finds the workspace as the package above //<workspace>/{}".format(third_party, _THIRD_PARTY))
     ws = tp[:-len(_THIRD_PARTY)].rstrip("/")
     if ws == "" or d == ws:
         return ws, _rel(d)
     if not d.startswith(ws + "/"):
-        refuse("cargo_package: the member {} is not in the workspace {} (third_party = {})".format(d, ws, third_party))
-        return None
+        fail("cargo_package: the member {} is not in the workspace {} (third_party = {})".format(d, ws, third_party))
     return ws, d[len(ws) + 1:]
 
 # ---- :sources and :cargo_members -------------------------------------------------------------------------------------
@@ -124,7 +119,10 @@ _cargo_members = rule(
 
 def cargo_members(name, ws, members):
     """The target `name` of the workspace root package `ws` (cell-relative): the `:sources` of each of `members` (cargo_workspace's, Cargo.toml's
-    [workspace] members, relative to the root), which every member target of the derived form depends on."""
+    [workspace] members, relative to the root), which every member target of the derived form depends on. A workspace that does not list its
+    members (`members = None`) is refused: its member targets would depend on a target that is not there."""
+    if members == None:
+        fail("cargo_workspace: the derived form (cargo_units = dynamic) needs the workspace's members: give `members`, as Cargo.toml's [workspace] lists them")
     _cargo_members(
         name = name,
         members = {_rel(p): "//" + join(ws, _rel(p)) + ":sources" for p in members},

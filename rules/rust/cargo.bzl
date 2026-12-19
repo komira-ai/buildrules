@@ -462,8 +462,8 @@ def cargo_workspace(path = ".", table = None, members = None):
     cargo_sync_patch("sync_patch", table, path, members)
     if members != None:
         cargo_units_targets(ws, lambda f: _join(path, f) if path not in ("", ".") else f, members, table["RUSTC"])
-        if cargo_units_form() == "dynamic":
-            cargo_members("cargo_members", ws, members)
+    if cargo_units_form() == "dynamic":
+        cargo_members("cargo_members", ws, members)
     here = native.package_name()
     third_party = "//" + _join(ws, "third_party/buildrules")
     rust_analyzer_inputs(
