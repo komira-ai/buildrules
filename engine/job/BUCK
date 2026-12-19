@@ -4,21 +4,36 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
     # The action records the executor runs, the action key it looks them up by, the store's records, blobs and folder records it reads and
-    # writes, and the object store interface they go through.
+    # writes, and the object store interface they go through; the anon targets of a job whose results it finds and stores (anon_results.zig),
+    # the key they are stored under, the providers they give and the evaluator those are values of.
     deps = [
         "//engine/actions:actions",
+        "//engine/analysis:analysis",
+        "//engine/anon:anon",
         "//engine/key:key",
         "//engine/store:store",
         "//graphstore:graph",
+        "//starlark/eval:starlark_eval",
     ],
     srcs = [
+        "anon_results.zig",
         "executor.zig",
     ],
     test_srcs = [
+        "anon_kit_test.zig",
+        "anon_results_test.zig",
         "executor_test.zig",
         "failures_test.zig",
         "graph_test.zig",
         "in_process_test.zig",
         "kit_test.zig",
+    ],
+    # What the tests of anon_results.zig evaluate, configure and analyse their targets with (anon_kit_test.zig).
+    test_deps = [
+        "//engine/config:config",
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
+        "//engine/tree:tree",
+        "//engine/tset:tset",
     ],
 )
