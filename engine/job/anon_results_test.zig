@@ -42,12 +42,12 @@ test "anon results: a second job with the same key finds the stored result and r
     const stored = try first.build(a);
     try t.expectEqual(@as(usize, 1), stored.len);
     try t.expectEqual(store.records.Put.written, stored[0].put);
-    try t.expectEqualSlices(u8, &stored[0].digest, &first.cache.analysed.items[0].result.?);
+    try t.expectEqualSlices(u8, &stored[0].digest.?, &first.cache.analysed.items[0].result.?);
 
     const second = try w.job(a, &repo, "//:b", null, &failure);
     try t.expectEqual(@as(usize, 0), second.cache.analysed.items.len);
     try t.expectEqual(@as(usize, 1), second.cache.found.items.len);
-    try t.expectEqualSlices(u8, &stored[0].digest, &second.cache.found.items[0].result.?);
+    try t.expectEqualSlices(u8, &stored[0].digest.?, &second.cache.found.items[0].result.?);
     // Its providers are the stored ones, and its action list holds no action of the unit: nothing of it runs in this job.
     try t.expectEqualStrings("x()", second.out());
     try t.expectEqual(@as(usize, 0), second.actions.records.len);
@@ -88,7 +88,7 @@ test "anon results: the unit's name does not enter the key: another name, or non
         const j = try w.job(a, &repo, target, null, &failure);
         try t.expectEqual(@as(usize, 0), j.cache.analysed.items.len);
         try t.expectEqual(@as(usize, 1), j.cache.found.items.len);
-        try t.expectEqualSlices(u8, &stored[0].digest, &j.cache.found.items[0].result.?);
+        try t.expectEqualSlices(u8, &stored[0].digest.?, &j.cache.found.items[0].result.?);
         // The two anon targets are two in their jobs: their names differ, so do their keys in the job.
         try t.expect(!std.mem.eql(u8, &first.cache.entries.items[0].digest, &j.cache.entries.items[0].digest));
     }
@@ -110,8 +110,8 @@ test "anon results: two names of one key in one job are two analyses and one sto
     try t.expectEqual(store.records.Put.written, stored[0].put);
     try t.expectEqual(store.records.Put.existed, stored[1].put);
     // The second takes the digest of the record under the key, which the first wrote: what a dependent's key reads.
-    try t.expectEqualSlices(u8, &stored[0].digest, &stored[1].digest);
-    try t.expectEqualSlices(u8, &stored[0].digest, &j.cache.analysed.items[1].result.?);
+    try t.expectEqualSlices(u8, &stored[0].digest.?, &stored[1].digest.?);
+    try t.expectEqualSlices(u8, &stored[0].digest.?, &j.cache.analysed.items[1].result.?);
 }
 
 test "anon results: a request among the attributes enters the key by its stored result: unstored, the key is predicted and not looked up; stored first, a later job finds both" {
@@ -298,7 +298,7 @@ test "anon results: a providers' blob the store loses between the lookup and its
     try t.expectEqual(@as(usize, 1), again.cache.analysed.items.len);
 }
 
-test "anon results: a write that finds a record under the key whose blobs are gone keeps it, and takes the digest of its own record" {
+test "anon results: a write that finds a record under the key whose blobs are gone keeps it, and gives no digest, so no key is made from a record the store does not give" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -319,8 +319,9 @@ test "anon results: a write that finds a record under the key whose blobs are go
     try t.expectEqual(@as(usize, 1), second.cache.analysed.items.len);
     const again = try second.build(a);
     try t.expectEqual(store.records.Put.existed, again[0].put);
-    try t.expect(!std.mem.eql(u8, &stored[0].digest, &again[0].digest));
-    try t.expectEqualSlices(u8, &again[0].digest, &second.cache.analysed.items[0].result.?);
+    try t.expect(stored[0].digest != null);
+    try t.expect(again[0].digest == null);
+    try t.expect(second.cache.analysed.items[0].result == null);
 }
 
 test "anon results: providers that cannot be read back fail the analysis, naming the anon target and the error" {

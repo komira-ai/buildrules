@@ -15,7 +15,7 @@
 //! | a request of another anon target | `r` and the digest of its stored result record (`Entry.result`), in hexadecimal | `k` and the digest of its key in the job |
 //! | a dependency on a configured target | `r` and the digest of the stored record its providers were read from (`DepResults`) | `k` and its configured label |
 //! | a source artifact | `s` and its path below the repository's root; what each read of it saw is among the key's sources | - |
-//! | a bound output artifact | - | `o` and its identity |
+//! | a bound output artifact | - | `k` and its identity |
 //! | a promise artifact | `r`, the digest of the stored result record of the anon target that promised it, `#` and the index of its mapping | `k` and the promise's id |
 //!
 //! A key with a reference of the last column is predicted (engine/key's target_key.zig): no result is stored under it, and none looked

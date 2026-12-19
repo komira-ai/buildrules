@@ -157,7 +157,7 @@ its identity, a promise artifact by its promise's id. The key writes each in pla
 | a request | `r` and the digest of the requested anon target's stored result record, in lowercase hexadecimal | `k` and the digest of its key in the job |
 | a dependency | `r` and the digest of the stored record its providers were read from | `k` and its configured label |
 | a source artifact | `s` and its path below the repository's root; what each read saw is among the sources | - |
-| a bound output artifact | - | `o` and its identity |
+| a bound output artifact | - | `k` and its identity |
 | a promise artifact | `r`, the digest of the stored result record of the anon target that promised it, `#` and the index of its mapping | `k` and the promise's id |
 
 A key with a reference of the last column is **predicted**: no result is stored under it, and none is looked up. A request has a stored

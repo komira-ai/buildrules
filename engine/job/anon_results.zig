@@ -14,7 +14,10 @@
 //! engine/store's tr_record.zig) under its key: that blob, its outputs, its action keys and the validity set of its key. The job calls it
 //! for its anon targets in the order their analyses ended (`Cache.analysed`): a request ends before the anon target that names it, so that
 //! one's key is final once the request is stored. It sets `Entry.result` to the digest of the record under the key: the one it wrote, or
-//! the one it found already there, which stays (the first of two jobs that store one key gives the result).
+//! the one it found already there, which stays (the first of two jobs that store one key gives the result). A record already there that a
+//! lookup does not take (a blob it names is gone) stays too, since every write is create-only: then no usable record is under the key,
+//! `Stored.digest` and `Entry.result` stay null, and the key of an anon target that names this one stays predicted, so nothing is stored
+//! under a key no later job makes.
 //!
 //! **Providers.** The store keeps providers as the bytes of the provider format; `Providers` makes the values of an analysis from them in
 //! the job's session. The job hands it in, as it hands engine/analyze the stored providers of a target's dependencies.
@@ -53,11 +56,11 @@ pub const Providers = struct {
     read: *const fn (ctx: *anyopaque, ev: *Eval, bytes: []const u8) anyerror!*const analysis.Collection,
 };
 
-/// What `put` stored: whether it wrote the record or found one under the key, the digest of the record under the key, and the blob of the
-/// providers it wrote.
+/// What `put` stored: whether it wrote the record or found one under the key, the digest of the record a lookup of the key takes (null when
+/// the one found there is not taken: the file comment), and the blob of the providers it wrote.
 pub const Stored = struct {
     put: records.Put,
-    digest: Digest,
+    digest: ?Digest,
     providers: Blob,
 };
 
@@ -137,11 +140,11 @@ pub const AnonResults = struct {
             .validity = k.validity,
             .engine = r.context.engine,
         };
-        var digest = tr.digestOf(try tr.encode(a, rec));
         const did = try records.put_target_result(a, r.store, r.namespace, k.key, rec);
-        if (did == .existed) {
-            if (try records.get_target_result(a, r.store, r.namespace, k.key)) |hit| digest = hit.digest;
-        }
+        const digest: ?Digest = switch (did) {
+            .written => tr.digestOf(try tr.encode(a, rec)),
+            .existed => if (try records.get_target_result(a, r.store, r.namespace, k.key)) |hit| hit.digest else null,
+        };
         e.result = digest;
         return .{ .put = did, .digest = digest, .providers = blob };
     }

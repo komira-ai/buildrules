@@ -114,10 +114,11 @@ test "anon key: the anon target's name is in no key: two that differ in name alo
     try t.expect(one.key.final);
     try t.expectEqualSlices(u8, &one.key.digest, &two.key.digest);
     try t.expect(!std.mem.eql(u8, &w.cache.entries.items[0].digest, &w.cache.entries.items[1].digest));
-    // Its validity set: no call of a package, and the read of its rule's module.
+    // Its validity set: no call of a package, and the reads of the modules its rule's session loaded (RULES.toml's `globals` file too).
     try t.expectEqual(@as(usize, 0), one.validity.package.len);
-    try t.expectEqual(@as(usize, 1), one.validity.reads.len);
+    try t.expectEqual(@as(usize, 2), one.validity.reads.len);
     try t.expectEqualStrings("defs.bzl", one.validity.reads[0].path);
+    try t.expectEqualStrings("prelude/prelude.bzl", one.validity.reads[1].path);
 }
 
 test "anon key: a changed attribute byte, execution configuration, config key, engine or rule module changes the key" {
@@ -228,8 +229,8 @@ test "anon key: each reference is written by its content: a request and a promis
     const ab = "ab" ** 32;
     const cd = "cd" ** 32;
     try t.expectEqualStrings("Q0;65:r" ++ ab ++ "P0;65:r" ++ cd ++ "A0;6:sp/a.cR0;67:r" ++ ab ++ "#11:\x00", k.attributes);
-    // The source's read, then the module's.
-    try t.expectEqual(@as(usize, 2), k.validity.reads.len);
+    // The source's read, then the modules'.
+    try t.expectEqual(@as(usize, 3), k.validity.reads.len);
     try t.expectEqualStrings("p/a.c", k.validity.reads[0].path);
     try t.expectEqualSlices(u8, &kit.sha256("int a;"), &k.validity.reads[0].seen.file);
 }
