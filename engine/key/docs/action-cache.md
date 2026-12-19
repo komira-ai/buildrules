@@ -62,8 +62,9 @@ file it wrote names the tagged inputs the command read. A tagged input the dep f
 Inputs with no tag, the tools and everything else are counted as before. Only a run's inputs can be left out; a null input of any
 other action is refused (`InputLeftOut`).
 
-The engine makes no artifact tags yet (`dep_files` takes only `{}`, engine/actions/docs/run-arguments.md), so until it does no input
-is left out.
+A run's record holds its dep files: for each, the output it is and the inputs its tag tags (engine/actions/docs/dep-files.md).
+engine/actions' dep_file.zig reads the dep files the run wrote and says which inputs are kept, every one when a dep file is missing;
+the job that runs an action by its key is to set each other one null. No job calls it yet.
 
 ### The bytes
 

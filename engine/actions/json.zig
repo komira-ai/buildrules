@@ -18,7 +18,8 @@
 //! | an enum value | its value |
 //! | a `TargetLabel`, a `Label`, a `CellPath` | its text (a `Label` with its configuration) |
 //! | an artifact, an output artifact | its path, as a command line writes it (`./name` for a path of one part), or absolute |
-//! | a command-line argument (`cmd_args`, `RunInfo`, `WriteJsonCliArgs`, ...) | the array of its arguments; one string, the arguments joined, for a `cmd_args` with a `delimiter` |
+//! | a command-line argument (`cmd_args`, `RunInfo`, `WriteJsonCliArgs`, a `TaggedCommandLine`, ...) | the array of its arguments; one string, the arguments joined, for a `cmd_args` with a `delimiter` |
+//! | a `TaggedValue` (analysis/tag.zig) | the value it tags, written in its place |
 //! | anything else (a float, a set, a function, another label type, ...) | refused: ``Expected `<typing.json_text>`, but got `<value>` `` |
 //!
 //! A key of an object goes through serde_json's key writer: a string, and any value written as a string (a label, an artifact, an enum
@@ -103,6 +104,8 @@ const Json = struct {
                 if (try j.line(v)) |items| return j.array(items, depth);
                 // A transitive set's json projection: the list of its projected values.
                 if (analysis.cmd_args.Projection.fromJsonValue(v)) |p| return j.array(try p.values(p, ev), depth);
+                // A `TaggedValue` (a `TaggedCommandLine` is a command line, above): the value it tags.
+                if (analysis.tag.Tagged.fromValue(v)) |t| return j.value(t.inner, depth);
                 const i = analysis.provider.Instance.fromValue(v).?;
                 const names = try ev.arena.alloc([]const u8, i.provider.fields.len);
                 for (i.provider.fields, names) |f, *n| n.* = f.name;

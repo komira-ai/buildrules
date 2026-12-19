@@ -113,6 +113,24 @@ test "attrs.dep records the plugin kinds of pulls_plugins and of pulls_and_pushe
     , "kit: not an attrs.dep attribute");
 }
 
+test "attrs.dep pulls a kind of pulls_plugins only, pushes one of pulls_and_pushes_plugins (both: pushed), and every kind under plugins.All" {
+    try kit.expectRuns(
+        \\d = attrs.dep(pulls_plugins = [RustProcMacro, LintPlugin], pulls_and_pushes_plugins = [LintPlugin])
+        \\assert_eq([pulled(d, RustProcMacro), pulled(d, LintPlugin)], [False, True])
+        \\assert_eq([pulled(attrs.dep(), LintPlugin), pulled(attrs.dep(pulls_plugins = [RustProcMacro]), LintPlugin)], [None, None])
+        \\all = attrs.dep(pulls_plugins = [RustProcMacro], pulls_and_pushes_plugins = ALL)
+        \\assert_eq([pulled(all, RustProcMacro), pulled(all, LintPlugin)], [True, True])
+        \\assert_eq(plugins(all), ([], []))
+        \\assert_eq(repr(all), "attrs.dep()")
+    );
+    // `plugins.All` is no list: `pulls_plugins` refuses it, and a kind not yet named is refused wherever a kind is read.
+    try kit.expectError("attrs.dep(pulls_plugins = ALL)", "Type of parameter `pulls_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...]`, actual `AllPlugins (repr: <all_plugins>)`");
+    try kit.expectError("attrs.dep(pulls_plugins = [LintPlugin], pulls_and_pushes_plugins = 1)", "Type of parameter `pulls_and_pushes_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...] | AllPlugins`, actual `int (repr: 1)`");
+    try kit.expectError("attrs.dep(pulls_plugins = [Unbound])", "Plugin kind has not yet been assigned to a global");
+    try kit.expectError("attrs.dep(pulls_and_pushes_plugins = (LintPlugin, Unbound))", "Plugin kind has not yet been assigned to a global");
+    try kit.expectError("attrs.plugin_dep(kind = Unbound)", "Plugin kind has not yet been assigned to a global");
+}
+
 test "a source that is a label reads no file of the tree" {
     try kit.expectRuns(
         \\coerced(attrs.source(), ":gen")

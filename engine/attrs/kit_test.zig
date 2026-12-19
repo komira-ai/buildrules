@@ -13,11 +13,12 @@
 //! - `same(attr, value, attr2, value2)`: whether the two coerced values are equal, failing when equal values hash apart;
 //! - `unimplemented(attr, value)`: `NodeValue.unimplemented` of the coerced value, or None;
 //! - `plugins(attr)`: the plugin kinds an `attrs.dep` attribute records, `(pulls_plugins, pulls_and_pushes_plugins)`, each a list of
-//!   `(file, name)`;
+//!   `(file, name)`; `pulled(attr, kind)`: whether it pulls the plugins of `kind` (None, False: pulled only, True: pulled and pushed);
 //! - `records()`: each call the package's tree recorded, `<op> <path>` and ` failed <class>` when it failed;
 //! - `TO`, `SPLIT` (a split transition) and `unassigned`, transition objects (transition.zig; `to_transition` and its kin);
 //! - `RunInfo`, `DefaultInfo` (built-in providers), `FooInfo` (a provider of `root//foo/defs.bzl`), and `LintPlugin` (a plugin kind of
-//!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`);
+//!   `root//lint/defs.bzl`) and `RustProcMacro` (a plugin kind of `root//foo/defs.bzl`); `ALL`, the host's `plugins.All`; `Unbound`, a
+//!   plugin kind the host refuses as not yet assigned to a global;
 //! - `fake`: a value the kit's own selector reads (`Ctx.selector`, and the environment's for a default), in place of engine/select's
 //!   `select()`: it is coerced, at any type, to the default the coercion was given, or to the string `"no default"`.
 //!
@@ -98,7 +99,7 @@ pub const Fixture = struct {
         const inner = if (wrap) |w| try w(a, f.mem.tree()) else f.mem.tree();
         f.recording = tree.Recording.init(a, inner);
         f.package = .{ .path = "foo", .tree = f.recording.tree(), .tree_dir = "foo", .repo_dir = "foo", .build_file = "RULES" };
-        f.env = .{ .resolver = &f.resolver, .provider = providerOf, .plugin_kind = pluginKindOf, .selector = &fake_selector };
+        f.env = .{ .resolver = &f.resolver, .provider = providerOf, .plugin_kind = pluginKindOf, .all_plugins = isAll, .selector = &fake_selector };
         return f;
     }
 
@@ -110,6 +111,16 @@ pub const Fixture = struct {
 
 const provider_kind: eval.value.HostKind = .{ .name = "provider_callable", .repr = writeProvider };
 const plugin_kind: eval.value.HostKind = .{ .name = "PluginKind", .repr = writePluginKind };
+const all_kind: eval.value.HostKind = .{ .name = "AllPlugins", .repr = writeAll };
+const unbound_kind: eval.value.HostKind = .{ .name = "PluginKind", .repr = writeUnbound };
+
+fn writeAll(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll("<all_plugins>");
+}
+
+fn writeUnbound(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
+    return w.writeAll("<plugin_kind <unbound>>");
+}
 const fixture_kind: eval.value.HostKind = .{ .name = "kit", .repr = writeKit };
 const fake_kind: eval.value.HostKind = .{ .name = "Fake", .repr = writeFake };
 
@@ -152,7 +163,8 @@ fn providerOf(v: Value) ?attrs.types.ProviderId {
     return p.*;
 }
 
-fn pluginKindOf(v: Value) ?attrs.types.PluginKind {
+fn pluginKindOf(ev: *Eval, v: Value) Error!?attrs.types.PluginKind {
+    if (v == .host and v.host.kind == &unbound_kind) return ev.fail("Plugin kind has not yet been assigned to a global", &.{});
     if (v != .host or v.host.kind != &plugin_kind) return null;
     const p: *const attrs.types.PluginKind = @ptrCast(@alignCast(v.host.ptr));
     return p.*;
@@ -163,7 +175,12 @@ const b_bare: eval.value.Builtin = .{ .name = "bare", .call = bareFn };
 const b_canonical: eval.value.Builtin = .{ .name = "canonical", .call = canonicalFn };
 const b_coerced: eval.value.Builtin = .{ .name = "coerced", .call = coercedFn };
 const b_each_refused: eval.value.Builtin = .{ .name = "each_refused", .call = eachRefused };
+fn isAll(v: Value) bool {
+    return v == .host and v.host.kind == &all_kind;
+}
+
 const b_plugins: eval.value.Builtin = .{ .name = "plugins", .call = pluginsFn };
+const b_pulled: eval.value.Builtin = .{ .name = "pulled", .call = pulledFn };
 const b_records: eval.value.Builtin = .{ .name = "records", .call = recordsFn };
 const b_same: eval.value.Builtin = .{ .name = "same", .call = sameFn };
 const b_target: eval.value.Builtin = .{ .name = "target", .call = targetFn };
@@ -186,8 +203,9 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
             return .{ .bound = x };
         }
     }.of;
-    const names: []const []const u8 = &.{ "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "plugins", "records", "same", "target", "unassigned", "unimplemented" };
+    const names: []const []const u8 = &.{ "ALL", "DefaultInfo", "FooInfo", "LintPlugin", "RunInfo", "RustProcMacro", "SPLIT", "TO", "Unbound", "assert_eq", "attrs", "bare", "canonical", "coerced", "each_refused", "fake", "plugins", "pulled", "records", "same", "target", "unassigned", "unimplemented" };
     const values = try a.dupe(Value, &[_]Value{
+        .{ .host = .{ .kind = &all_kind, .ptr = f } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &default_info } },
         .{ .host = .{ .kind = &provider_kind, .ptr = &foo_info } },
         .{ .host = .{ .kind = &plugin_kind, .ptr = &lint_plugin } },
@@ -195,6 +213,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         .{ .host = .{ .kind = &plugin_kind, .ptr = &rust_proc_macro } },
         split_transition.toValue(),
         to_transition.toValue(),
+        .{ .host = .{ .kind = &unbound_kind, .ptr = f } },
         .{ .builtin = &b_assert_eq },
         ns.values[0],
         .{ .builtin = &b_bare },
@@ -203,6 +222,7 @@ fn extra(a: Allocator, f: *Fixture) !eval.resolve.Predeclared {
         try bound(a, receiver, &b_each_refused),
         .{ .host = .{ .kind = &fake_kind, .ptr = f } },
         .{ .builtin = &b_plugins },
+        .{ .builtin = &b_pulled },
         try bound(a, receiver, &b_records),
         try bound(a, receiver, &b_same),
         try bound(a, receiver, &b_target),
@@ -334,6 +354,15 @@ fn pluginsFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
         slot.* = .{ .list = l };
     }
     return .{ .tuple = both };
+}
+
+/// `pulled(attr, kind)`: whether the `attrs.dep` attribute `attr` pulls the plugins of `kind` (`AttrType.Dep.pulls`): None when it does
+/// not, False when it pulls them only, True when it pulls and pushes them.
+fn pulledFn(ev: *Eval, _: ?Value, args: Args) Error!Value {
+    try args.count(ev, "pulled", 2, 2);
+    const attr = try attrOf(ev, args.positional[0]);
+    const kind = (try pluginKindOf(ev, args.positional[1])).?;
+    return if (attr.ty.dep.pulls(kind)) |b| .{ .bool = b } else .none;
 }
 
 /// `records()`: the calls of the package's tree, in order.

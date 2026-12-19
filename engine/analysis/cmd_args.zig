@@ -45,6 +45,8 @@ const typing = @import("typing.zig");
 const builtin = @import("builtin.zig");
 const collection = @import("collection.zig");
 const macros = @import("macros.zig");
+const tag = @import("tag.zig");
+const Tag = tag.Tag;
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -504,20 +506,28 @@ pub const Requires = enum {
     path,
 };
 
-/// One input as a walk meets it: the artifact, what the command needs of it, and whether it was met in a `hidden` list.
+/// One input as a walk meets it: the artifact, what the command needs of it, whether it was met in a `hidden` list, and the tags of
+/// the tagged values it was met in (tag.zig), each once.
 pub const Met = struct {
     artifact: *const Artifact,
     requires: Requires,
     hidden: bool,
+    tags: []const *const Tag = &.{},
 };
 
 /// What a walk collects (`walk`): the inputs and the output artifacts in the order it met them, each once (one artifact met twice is
-/// one input: the stronger need, and hidden only when both were). A transitive set's projection is walked through, each of its inputs
-/// collected, or, when `groups` is set, kept as one group there, once (`inputs`).
+/// one input: the stronger need, hidden only when both were, and the tags of both). A transitive set's projection is walked through,
+/// each of its inputs collected, or, when `groups` is set, kept as one group there, once (`inputs`). Each output has the tags of the
+/// `tag_artifacts` values it was met in, each once (`output_tags`, one entry for each of `outputs`).
 pub const Collected = struct {
     inputs: std.ArrayList(Met) = .empty,
     outputs: std.ArrayList(*const OutputArtifact) = .empty,
+    output_tags: std.ArrayList([]const *const Tag) = .empty,
     groups: ?*std.ArrayList(Value) = null,
+    /// The tags of a run's dep files: the first input met with two of them at once is noted in `clash` (Buck2's
+    /// `RunCommandArtifactVisitor`).
+    watch: []const *const Tag = &.{},
+    clash: ?Clash = null,
     /// An output not bound yet is passed over, unless its path is made from its content (Buck2's `CommandLineInputVisitor` of
     /// `ctx.actions.write` and `write_json`, which needs only the paths of what it writes, and a content-based path only once its
     /// action is registered); else it is refused.
@@ -528,6 +538,7 @@ pub const Collected = struct {
             if (!std.mem.eql(u8, x.artifact.key, m.artifact.key)) continue;
             if (@intFromEnum(m.requires) < @intFromEnum(x.requires)) x.requires = m.requires;
             x.hidden = x.hidden and m.hidden;
+            x.tags = try unionOf(a, x.tags, m.tags);
             return;
         }
         try c.inputs.append(a, m);
@@ -542,19 +553,71 @@ pub const Collected = struct {
         try c.groups.?.append(a, v);
     }
 
-    fn output(c: *Collected, a: Allocator, o: *const OutputArtifact) Allocator.Error!void {
-        for (c.outputs.items) |x| {
-            if (std.mem.eql(u8, x.key, o.key)) return;
+    fn output(c: *Collected, a: Allocator, o: *const OutputArtifact, tags: []const *const Tag) Allocator.Error!void {
+        for (c.outputs.items, c.output_tags.items) |x, *t| {
+            if (std.mem.eql(u8, x.key, o.key)) {
+                t.* = try unionOf(a, t.*, tags);
+                return;
+            }
         }
         try c.outputs.append(a, o);
+        try c.output_tags.append(a, tags);
     }
 };
 
+/// An input met with two tags of `Collected.watch` at once: the input, and the first two of those, innermost first.
+pub const Clash = struct { artifact: *const Artifact, tags: [2]*const Tag };
+
+/// The clash of the input `x` met in `scope`: the first two tags of `watch` its tagged values give it, innermost first, one tag met
+/// twice counted twice (Buck2's `TaggedVisitor` adds each level's tag); null when fewer than two.
+fn clashOf(x: *const Artifact, scope: ?*const Scope, watch: []const *const Tag) ?Clash {
+    var seen: [2]*const Tag = undefined;
+    var n: usize = 0;
+    var s = scope;
+    while (s) |sc| : (s = sc.up) switch (sc.kind) {
+        .tag => |t| for (watch) |w| if (w.eql(t.tag)) {
+            seen[n] = t.tag;
+            n += 1;
+            if (n == 2) return .{ .artifact = x, .tags = seen };
+            break;
+        },
+        else => {},
+    };
+    return null;
+}
+
+/// The tags of `xs` and then those of `ys` not among them, each once.
+fn unionOf(a: Allocator, xs: []const *const Tag, ys: []const *const Tag) Allocator.Error![]const *const Tag {
+    var out: std.ArrayList(*const Tag) = .empty;
+    for ([_][]const *const Tag{ xs, ys }) |list| for (list) |t| {
+        for (out.items) |u| {
+            if (u.eql(t)) break;
+        } else try out.append(a, t);
+    };
+    if (out.items.len == xs.len) return xs;
+    return out.items;
+}
+
+/// The tags of the scopes `scope` is in, from the innermost out, each once: of every tagged value, or, with `outputs`, of those that
+/// tag outputs too (`tag_artifacts`).
+fn tagsOf(a: Allocator, scope: ?*const Scope, outputs: bool) Allocator.Error![]const *const Tag {
+    var out: []const *const Tag = &.{};
+    var s = scope;
+    while (s) |x| : (s = x.up) switch (x.kind) {
+        .tag => |t| if (!outputs or !t.inputs_only) {
+            out = try unionOf(a, out, &.{t.tag});
+        },
+        else => {},
+    };
+    return out;
+}
+
 /// A scope the walk is in, innermost first: a `hidden` list (whose inputs are needed for their digest only when it is salted), the
 /// arguments of an `ignore_artifacts` scope, which keeps only the inputs whose path is made from their content (Buck2's
-/// `MapProperties` and `PathOnlyVisitor`), or a transitive set's projection, whose outputs are not the command's.
+/// `MapProperties` and `PathOnlyVisitor`), a transitive set's projection, whose outputs are not the command's, or a tagged value
+/// (tag.zig), whose tag each input and output met in it has.
 const Scope = struct {
-    kind: union(enum) { hidden: bool, path_only: *std.ArrayList([]const u8), projection },
+    kind: union(enum) { hidden: bool, path_only: *std.ArrayList([]const u8), projection, tag: *const tag.Tagged },
     up: ?*const Scope,
 };
 
@@ -578,12 +641,16 @@ fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usi
     }
     if (OutputArtifact.fromValue(v)) |o| {
         var s = scope;
-        while (s) |x| : (s = x.up) if (x.kind != .hidden) return;
-        return into.output(ev.arena, o);
+        while (s) |x| : (s = x.up) if (x.kind != .hidden and x.kind != .tag) return;
+        return into.output(ev.arena, o, try tagsOf(ev.arena, scope, true));
     }
     if (runInfo(v)) |r| return visit(ev, r, scope, into, depth + 1);
     if (v != .host) return;
     if (Projection.fromValue(v)) |p| return visitProjection(ev, v, p, scope, into, depth);
+    if (tag.Tagged.fromLine(v)) |t| {
+        const inner: Scope = .{ .kind = .{ .tag = t }, .up = scope };
+        return visit(ev, t.inner, &inner, into, depth + 1);
+    }
     if (macros.Resolved.fromValue(v)) |r| {
         // A location reads its target's default and other outputs; a source its artifact; any other macro what its value reads.
         for (r.parts) |p| switch (p) {
@@ -639,6 +706,10 @@ fn visitJson(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth:
         .structure => |s| for (s.values) |x| try visitJson(ev, x, scope, into, depth + 1),
         .record => |r| for (r.values) |x| try visitJson(ev, x, scope, into, depth + 1),
         .host => {
+            if (tag.Tagged.fromValue(v)) |t| {
+                const inner: Scope = .{ .kind = .{ .tag = t }, .up = scope };
+                return visitJson(ev, t.inner, &inner, into, depth + 1);
+            }
             if (typing.isArg(v)) return visit(ev, v, scope, into, depth + 1);
             if (Projection.fromJsonValue(v)) |p| {
                 const inner: Scope = .{ .kind = .projection, .up = scope };
@@ -667,7 +738,7 @@ fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collec
             m.hidden = true;
             if (salted) m.requires = .digest;
         },
-        .projection => {},
+        .projection, .tag => {},
         .path_only => |rejected| {
             // Only an output whose path is made from its content is needed for its path.
             const o = x.output() orelse return;
@@ -686,6 +757,8 @@ fn visitInput(ev: *Eval, x: *const Artifact, scope: ?*const Scope, into: *Collec
     _ = try artifact.input(ev, x.toValue());
     // A path the command only needs from a hidden list is needed by nothing (Buck2's `SimpleCommandLineArtifactVisitor`).
     if (m.requires == .path and m.hidden) return;
+    m.tags = try tagsOf(ev.arena, scope, false);
+    if (into.clash == null) into.clash = clashOf(x, scope, into.watch);
     try into.input(ev.arena, m);
 }
 
