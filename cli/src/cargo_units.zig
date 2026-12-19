@@ -115,7 +115,7 @@ pub fn buildRefusal(a: std.mem.Allocator, u: Value, p: Value) Error!?[]const u8 
     return null;
 }
 
-/// Why the dependency edges of the unit `u` cannot be given to a `cargo_unit`, or null when they can (rules/rust/cargo.bzl, `unit_deps`):
+/// Why the dependency edges of the unit `u` cannot be given to a `cargo_unit`, or null when they can (rules/rust/unit_attrs.bzl, `unit_deps`):
 /// an edge to a unit `units` does not have, a build-script run that depends on the run of a package without `links` (it has nothing to
 /// read from it), or two different units under one name. A binary is named `bin:<name>` (it becomes CARGO_BIN_EXE_<name>, not an
 /// `--extern`), and the same edge listed twice is one. An edge to a build script an override drops (`dropped`) is not an edge.

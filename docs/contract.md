@@ -94,7 +94,7 @@ built even when the code has errors; what `buildrules rust-project check` builds
 input, so a policy edit re-runs the check and nothing else. The `cargo_unit` targets themselves are named
 by content id (`<crate>-<version>_<hash>`).
 
-What each unit of a member sees **[p7]** (`rules/rust/cargo.bzl`, `globs_for`). A unit's inputs are files of its package, never
+What each unit of a member sees **[p7]** (`rules/rust/unit_attrs.bzl`, `globs_for`). A unit's inputs are files of its package, never
 `BUCK`, `Cargo.toml`, `coverage_floor.txt` or `target/`, plus the package's `extra_srcs`:
 
 | Unit | Files of its package |

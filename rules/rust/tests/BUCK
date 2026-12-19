@@ -92,7 +92,7 @@ refusal_test(
     visibility = ["PUBLIC"],
 )
 
-# ---- the dependency edges of a member's unit (rules/rust/cargo.bzl, `unit_deps`) -----------------------------------------------------------------------
+# ---- the dependency edges of a member's unit (rules/rust/unit_attrs.bzl, `unit_deps`) -----------------------------------------------------------------------
 # The units are the shapes cargo's unit graph has (`cargo test --unit-graph`); the ids are made up. examples/crates builds both shapes through the front door:
 # crates/selfdev (a dev-dependency on the package itself) and crates/linkuser (a build script reading two dependencies with `links`).
 
@@ -164,7 +164,7 @@ refusal_test(
     visibility = ["PUBLIC"],
 )
 
-# ---- the sources of a member's unit (rules/rust/cargo.bzl, `globs_for`) -------------------------------------------------------------------------------
+# ---- the sources of a member's unit (rules/rust/unit_attrs.bzl, `globs_for`) -------------------------------------------------------------------------------
 # examples/crates/crates/hook builds the first case through the front door: a `[[bin]]` at tests/bin/example_hook.rs, which its integration test runs.
 
 # A target whose root is in another top directory than its kind's has that directory too: a `[[bin]]` under tests/, a `[[test]]` under src/, a
@@ -199,7 +199,7 @@ refusal_test(
     visibility = ["PUBLIC"],
 )
 
-# ---- the attributes of a unit's cargo_unit (rules/rust/cargo.bzl, `cargo_unit_attrs`) ------------------------------------------------------------------
+# ---- the attributes of a unit's cargo_unit (rules/rust/unit_attrs.bzl, `cargo_unit_attrs`) ------------------------------------------------------------------
 # One function maps a table unit to the attributes of its cargo_unit: what cli/src/buckgen.zig writes for a registry or git unit and what `cargo_package`
 # declares for a member's unit. Each case wants the attributes that unit's cargo_unit call has today (cases.bzl says where each was read from).
 

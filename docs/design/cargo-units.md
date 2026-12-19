@@ -6,7 +6,10 @@ with the test of section 3.3, `rules/rust/tests:cargo_graphs_shape`; `:units_che
 the graph targets and `:units_<platform>` of linux-arm64 and macos-arm64, each graph made on linux x86_64, the one host whose cargo is
 pinned, `rules/rust/tests:cargo_graphs_platforms`); and so is task 9 as far as Buck2 allows: `:rust_analyzer_inputs` carries `units.json` and
 `rust-project develop` reads its units and rows from it, held equal to its output over the table by `rules/rust/tests:rust_project_units`,
-while the inputs still pick the targets they build from the table, by label, until the anonymous units of task 7; nothing else is. Section 6
+while the inputs still pick the targets they build from the table, by label, until the anonymous units of task 7. Tasks 5a, 5b, 6a and
+6b are built in the engine and `rules/rust/unit_attrs.bzl`; task 7 is built for the engine, which reads `cargo_units = dynamic` from
+RULES.toml (`rules/rust/derived.bzl`, held to the table form over both example cells by `engine/anon/cargo_package_test.zig`), while Buck2
+keeps the table form until the cutover. Nothing else is. Section 6
 holds the questions that need an answer before the rest starts.
 
 The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build works those targets out from `Cargo.toml` and
