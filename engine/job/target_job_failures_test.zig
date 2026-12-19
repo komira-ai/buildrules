@@ -755,6 +755,8 @@ const Case = struct {
     extra: []const [2][]const u8 = &.{},
     prep: ?*const fn (r: *rk.Repo) anyerror!void = null,
     tweak: ?*const fn (r: *rk.Repo, in: *target_job.Inputs) void = null,
+    /// Whether the job reads the store through `Lossy`, which answers a blob as lost while its record still names it.
+    hide_blobs: bool = false,
     target: []const u8 = "//p:a",
     who: target_job.Who = rk.trusted,
     /// Whether the job is given the key the target has at the tree, as it is once `prep` has run.
@@ -777,6 +779,11 @@ fn setup(c: Case, a: Allocator, r: *rk.Repo) !target_job.Inputs {
     const expected = if (c.right_key) try r.keyOf(c.target, c.who) else kit.sha("a key no target has");
     var in = r.inputs(c.target, c.who, expected);
     if (c.tweak) |tw| tw(r, &in);
+    if (c.hide_blobs) {
+        const lossy = try a.create(Lossy);
+        lossy.* = .{ .m = r.m, .hide_get = true };
+        in.store = lossy.store();
+    }
     return in;
 }
 
@@ -966,6 +973,7 @@ const allocation_cases = [_]Case{
     .{ .name = "an unknown target", .target = "//p:nope", .right_key = false, .want = .{ .refused = .graph } },
     .{ .name = "a dependency with no key", .target = "//p:app", .right_key = false, .want = .{ .refused = .dep_key } },
     .{ .name = "a dependency whose record the store lacks", .target = "//p:app", .prep = loseDepRecords, .right_key = false, .want = .{ .refused = .dep_record } },
+    .{ .name = "a dependency whose providers the store lost", .target = "//p:app", .prep = buildDeps, .hide_blobs = true, .right_key = false, .want = .{ .refused = .dep_record } },
     .{ .name = "providers that cannot be read back", .target = "//p:app", .prep = forgetProviders, .right_key = false, .want = .{ .refused = .dep_providers } },
     .{ .name = "a source past another cell", .extra = &.{.{ "RULES.toml", two_cells_rules }}, .want = .built },
     .{ .name = "an analysis that fails", .extra = &.{ .{ "p/defs.bzl", failing_defs }, .{ "p/RULES", bare_build } }, .right_key = false, .want = .{ .refused = .analysis } },
