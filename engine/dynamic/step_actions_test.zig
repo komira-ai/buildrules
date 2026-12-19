@@ -53,7 +53,7 @@ test "step: what the function returned is read as the module gives it, and witho
         \\
         \\R = dynamic_actions(impl = _r, attrs = {})
         \\
-    , "    ctx.actions.dynamic_output_new(R())", "expected a list of Provider objects, got function");
+    , "    ctx.actions.dynamic_output_new(R())", "expected a list of Provider objects, got <function lambda>");
     try kit.expectBodyRefused(top,
         \\    o = ctx.actions.declare_output("o.txt")
         \\    ctx.actions.dynamic_output_new(I(out = o.as_output()))

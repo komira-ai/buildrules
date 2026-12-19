@@ -11,9 +11,9 @@
 //! **The analysis** runs in the session of the analysis that asked for it, when that analysis's implementation has returned
 //! (registry.zig, `run`), as Buck2's does once the promises are run:
 //!
-//! 1. each anon target whose request is among its attributes (attr.zig: a dependency) is analysed, if it was not yet, and that dependency
-//!    given its providers: a request is resolved before the anon target that names it, whatever the order they were asked for in,
-//!    within the one run of the promises of the analysis that asked for them (registry.zig, `run`);
+//! 1. each anon target whose request is among its attributes (attr.zig: a dependency), asked for before this one (its `AnonTarget`
+//!    exists only then), is analysed here if it was not yet, and that dependency given its providers: so within the one run of the
+//!    promises of the analysis that asked for them (registry.zig, `run`), a request is analysed before the anon target that names it;
 //! 2. each promise artifact among its attributes, fulfilled already (the anon target that promised it was asked for earlier, so
 //!    analysed earlier), is checked against what the value asserted (engine/analysis's artifact.zig, `check`);
 //! 3. its rule's implementation is called with a `ctx`: `label` its name in the configuration `<unspecified>`; `attrs` the attributes

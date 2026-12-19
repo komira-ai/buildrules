@@ -52,7 +52,7 @@ test "step: a request from a dynamic step is analysed, in either form and in a s
     ,
         \\ok
         \\step 0:
-        \\  copy - [out out/anon/u__{#0}/one.txt (anon//:u (anon: {#0}) (<unspecified>)) #0] -> [{t}/o.txt]: copy
+        \\  copy o.txt [out out/anon/u__{#0}/one.txt (anon//:u (anon: {#0}) (<unspecified>)) #0] -> [{t}/o.txt]: copy
         \\  write one.txt [] -> [out/anon/u__{#0}/one.txt]: "one<-"
         \\step 1:
         \\  write n.txt [] -> [{t}/n.txt]: "two()"

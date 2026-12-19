@@ -46,7 +46,7 @@
 //! `arg` by its text). It holds each attribute's name.
 //!
 //! A request as an attribute is not in Buck2, whose anon target's attributes are plain values, labels and artifacts: a chain of
-//! requests there takes one `map` of a promise for each link, here none.
+//! requests there takes one `map` of a promise for each link, here none (docs/design/cargo-units.md, section 3.6).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
