@@ -57,7 +57,7 @@ test "step: a request from a dynamic step is analysed, in either form and in a s
         \\step 1:
         \\  write n.txt [] -> [{t}/n.txt]: "two()"
         \\  write two.txt [] -> [out/anon/u__{#1}/two.txt]: "two<-"
-        \\  providers [OutInfo(out="step two()")]
+        \\  providers Providers([OutInfo(out="step two()")])
         \\step 2:
         \\  write m.txt [] -> [{t}/m.txt]: "three()"
         \\  write three.txt [] -> [out/anon/u__{#2}/three.txt]: "three<-"

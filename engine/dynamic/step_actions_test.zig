@@ -31,7 +31,7 @@ test "step: each step, of either form and a step's own, has what the module adde
         \\dynamic 1 f of root//defs.bzl reads [] waits [] binds [{t}/q.txt] captures [q]
         \\step 0:
         \\  write o.txt [] -> [{t}/o.txt]: "yes"
-        \\  providers [P(x="yes")]
+        \\  providers Providers([P(x="yes")])
         \\  hook: returned <function lambda>
         \\  hook: finish after 1 records
         \\step 1:
