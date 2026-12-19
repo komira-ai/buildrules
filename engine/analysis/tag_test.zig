@@ -73,7 +73,7 @@ test "tag: a command-line argument tagged is a TaggedCommandLine, rendered as th
         \\[["x", "./a.c", "./b.c", "s"], "TaggedValue([<source artifact a.c>], tagged ArtifactTag(...))"]
     );
     // A TaggedValue is no argument of a command line.
-    try expectFails(bind ++ "    got = cmd_args(t0.tag_artifacts([a]))\n", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (TaggedValue([<source artifact a.c>], tagged ArtifactTag(...)),))`");
+    try expectFails(bind ++ "    got = cmd_args(t0.tag_artifacts([a]))\n", "Type of parameter `args` doesn't match, expected `tuple[" ++ typing.arg_or_list_text ++ ", ...]`, actual `tuple (repr: (TaggedValue([<source artifact a.c<<...>>tifactTag(...)),))`");
 }
 
 test "tag: each input has the tags of every tagged value it was met in, each output those of tag_artifacts only (defect: tag_inputs tags outputs)" {
