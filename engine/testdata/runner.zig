@@ -241,11 +241,15 @@ fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocat
     };
     const config = find(p.files, ".buckconfig") orelse return "the data directory has no .buckconfig";
     var paths: std.ArrayList([]const u8) = .empty;
-    for (p.files) |f| try paths.append(a, f.path);
+    var own: std.ArrayList(buckconfig.Own) = .empty;
+    for (p.files) |f| {
+        try paths.append(a, f.path);
+        if (std.mem.endsWith(u8, f.path, "/.buckconfig")) try own.append(a, .{ .path = f.path, .text = f.bytes });
+    }
     var bundled_paths: std.ArrayList([]const u8) = .empty;
     for (bundled) |f| try bundled_paths.append(a, f.path);
     var d: tables.Diag = .{ .a = a };
-    const translation = buckconfig.translate(a, config, paths.items, bundled_paths.items, &d) catch |e| switch (e) {
+    const translation = buckconfig.translate(a, config, paths.items, own.items, bundled_paths.items, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => return d.message,
     };
@@ -261,9 +265,21 @@ fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocat
         }
     }
     if (try put(a, &mem, "RULES.toml", translation.rules_toml)) |why| return why;
+    if (command.verb != .uquery) return judged(a, o, p, mem.tree(), command);
+    // A uquery is judged over the graph in memory, then over the stored graph: each must be what the case expects.
+    for ([_]engine.Over{ .memory, .stored }) |over| {
+        var c = command;
+        c.over = over;
+        if (try judged(a, o, p, mem.tree(), c)) |why| return try std.fmt.allocPrint(a, "over the graph {s}: {s}", .{ @tagName(over), why });
+    }
+    return null;
+}
+
+/// Runs `command` over `repo` and judges it against the case: null when it is what the case expects, else why not.
+fn judged(a: Allocator, o: Options, p: Prepared, repo: tree.Tree, command: engine.Command) Allocator.Error!?[]const u8 {
     var out: Writer.Allocating = .init(a);
     var err: Writer.Allocating = .init(a);
-    const code = o.engine.run(o.gpa, mem.tree(), command, &out.writer, &err.writer);
+    const code = o.engine.run(o.gpa, repo, command, &out.writer, &err.writer);
     return verdict.judge(a, p.case, .{ .exit = code, .stdout = out.written(), .stderr = err.written() }, p.golden);
 }
 

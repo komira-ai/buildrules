@@ -7,8 +7,10 @@
 //! Buck2's `targets` without `--json` prints labels: a case reads that list with the `labels` match, which reads the JSON objects.
 //! `cquery ARGS` is the engine's `cquery ARGS`, the arguments as written: engine/cquery's command when its `wants` says the arguments are a
 //! query expression (or have `--target-universe` or `--json`), else engine/config's, which takes target patterns. `ctargets ARGS` is the
-//! engine's `ctargets ARGS` (engine/config's text form of Buck2's `ctargets`), the arguments as written. Any other command of Buck2 (`uquery`, `build`, `audit`, ...) has no command of the engine over a
-//! tree yet: it is refused, and the case fails with that reason.
+//! engine's `ctargets ARGS` (engine/config's text form of Buck2's `ctargets`), the arguments as written. `uquery ARGS` and `query ARGS` (Buck2's
+//! name for the same command) are engine/cquery's `uquery ARGS`, the arguments as written, run over the graph a `Command` says (`over`):
+//! the runner runs such a case twice, over the graph in memory and over the stored graph. Any other command of Buck2 (`build`, `audit`,
+//! ...) has no command of the engine over a tree yet: it is refused, and the case fails with that reason.
 //!
 //! Both commands give the build files the globals of engine/config (the configuration rules and providers, `providers.natives`).
 
@@ -21,12 +23,17 @@ const config = @import("config");
 const cquery = @import("cquery");
 
 /// The commands of the engine the harness runs.
-pub const Verb = enum { targets, cquery, ctargets };
+pub const Verb = enum { targets, cquery, ctargets, uquery };
+
+/// How a `uquery` reads its graph (engine/cquery's uquery.zig).
+pub const Over = cquery.uquery.Over;
 
 pub const Command = struct {
     verb: Verb,
     /// The arguments after the verb.
     args: []const []const u8,
+    /// For `uquery`: the graph it reads.
+    over: Over = .memory,
 };
 
 /// A command of Buck2 as the engine's command, or why the engine cannot run it.
@@ -37,7 +44,8 @@ pub const Translated = union(enum) {
 
 /// `argv` (Buck2's command line without `buck2`, at least one word) as the engine's command.
 pub fn translate(a: Allocator, argv: []const []const u8) Allocator.Error!Translated {
-    const verb = std.meta.stringToEnum(Verb, argv[0]) orelse {
+    const word = if (std.mem.eql(u8, argv[0], "query")) "uquery" else argv[0];
+    const verb = std.meta.stringToEnum(Verb, word) orelse {
         return .{ .refused = try std.fmt.allocPrint(a, "the engine has no `{s}` over a tree", .{argv[0]}) };
     };
     if (verb != .targets) return .{ .command = .{ .verb = verb, .args = argv[1..] } };
@@ -63,7 +71,7 @@ pub const Engine = struct {
 var no_state: u8 = 0;
 
 /// The engine itself: `targets` is engine/rule's `buildrules targets --json`, and `cquery` is engine/cquery's for an expression and engine/config's for
-/// target patterns, and `ctargets` is engine/config's, over the tree.
+/// target patterns, `ctargets` is engine/config's, and `uquery` engine/cquery's over the graph the command says, over the tree.
 pub fn real() Engine {
     return .{ .ctx = &no_state, .runFn = runReal };
 }
@@ -76,6 +84,7 @@ fn runReal(_: *anyopaque, gpa: Allocator, repo: tree.Tree, command: Command, out
             return config.cquery.run(io, command.args);
         },
         .ctargets => return config.cquery.runCtargets(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
+        .uquery => return cquery.uquery.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args, command.over),
         .targets => {
             // The globals live as long as the run.
             var arena = std.heap.ArenaAllocator.init(gpa);

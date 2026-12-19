@@ -2,6 +2,10 @@
 # written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those of
 # ../interpreter/cases.tsv; the data directories are under ../buck2/target_graph/.
 # id	dir	argv	setup	exit	stream	match	text	source
+test_visibility_from_package::test_visibility_from_package_simple	test_visibility_from_package_data	uquery root//simple: --output-attribute=visibility|within_view	-	0	stdout	golden	simple/golden.uquery.json	test_visibility_from_package.rs:14
+test_visibility_from_package::test_visibility_from_package_inherit	test_visibility_from_package_data	uquery root//inherit/... --output-attribute=visibility|within_view	-	0	stdout	golden	inherit/golden.uquery.json	test_visibility_from_package.rs:23
+test_visibility_from_package::test_visibility_from_package_override	test_visibility_from_package_data	uquery root//override/... --output-attribute=visibility|within_view	-	0	stdout	golden	override/golden.uquery.json	test_visibility_from_package.rs:35
+test_visibility_from_package::test_visibility_from_package_public	test_visibility_from_package_data	uquery root//public/... --output-attribute=visibility|within_view	-	0	stdout	golden	public/golden.uquery.json	test_visibility_from_package.rs:47
 test_within_view::test_within_view	test_within_view_data	targets //a/... --json-lines	-	0	stdout	labels	prelude//a:a	test_within_view.rs:16
 test_within_view::test_within_view_outside_view	test_within_view_data	targets //b/...	-	nonzero	stderr	contains	Target's `within_view` attribute does not allow dependency `prelude//a:a`	test_within_view.rs:25
 test_within_view::test_within_view_default_outofview	test_within_view_data	targets //default/... --json-lines	-	0	stdout	labels	prelude//default:a	test_within_view.rs:33

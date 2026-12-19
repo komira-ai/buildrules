@@ -6,6 +6,7 @@ const t = std.testing;
 const Allocator = std.mem.Allocator;
 const runner = @import("runner.zig");
 const tree = runner.tree;
+const engine = runner.engine;
 const kit = @import("kit_test.zig");
 
 const print_case = "p\td\ttargets root//:\t-\t0\tstdout\tlacks\tprint me\tp.rs:1\n";
@@ -62,6 +63,32 @@ test "the engine is given a copy of the data directory: the build file named BUC
     try t.expectEqual(@as(usize, 2), s.args.len);
     try t.expectEqualStrings("--json", s.args[0]);
     try t.expectEqualStrings("root//:", s.args[1]);
+}
+
+test "a uquery case runs over the graph in memory, then over the stored graph, and passes only when both answer what it expects" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try simpleGroup(a, "u\td\tuquery //:\t-\t0\tstdout\tcontains\troot//:a\tu.rs:2\n" ++ "q\td\tquery //:\t-\t0\tstdout\tcontains\troot//:a\tu.rs:3\n");
+    var both: kit.Scripted = .{ .a = a, .out = "root//:a\n" };
+    const passed = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), both.engine_());
+    try t.expectStringStartsWith(passed.report, "pass u (u.rs:2)\npass q (u.rs:3)\n");
+    try t.expectEqual(@as(usize, 4), both.runs);
+    try t.expectEqualSlices(engine.Over, &.{ .memory, .stored, .memory, .stored }, &both.overs);
+    // The stored graph answering otherwise fails the case, naming that graph.
+    var stored: kit.Scripted = .{ .a = a, .out = "root//:a\n", .stored_out = "root//:b\n" };
+    const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), stored.engine_());
+    try t.expectStringStartsWith(r.report, "fail u (u.rs:2): over the graph stored: stdout does not contain `root//:a`\n");
+    // The graph in memory failing fails the case without a run over the stored graph.
+    var memory: kit.Scripted = .{ .a = a, .out = "root//:b\n" };
+    const m = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), memory.engine_());
+    try t.expectStringStartsWith(m.report, "fail u (u.rs:2): over the graph memory: stdout does not contain `root//:a`\n");
+    try t.expectEqual(@as(usize, 2), memory.runs);
+    // Any other verb runs once.
+    const other = try simpleGroup(a, print_case);
+    var once: kit.Scripted = .{ .a = a };
+    _ = try kit.runGroup(a, other.vendored.tree(), other.tables.tree(), once.engine_());
+    try t.expectEqual(@as(usize, 1), once.runs);
 }
 
 test "the runner fails a case whose expected text differs by one character" {

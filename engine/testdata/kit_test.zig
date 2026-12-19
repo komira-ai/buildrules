@@ -52,12 +52,15 @@ pub fn tablesTree(a: Allocator, cases: []const u8, exclusions: []const u8) !*tre
     });
 }
 
-/// An engine that answers every command with `code`, `out` and `err`, and keeps how often it ran, the last command, the RULES.toml and
-/// listing of the root of the last tree it was given, and the bytes of the file `probe` of that tree (or why it could not be read).
+/// An engine that answers every command with `code`, `out` and `err` (`stored_out` for a command over the stored graph, when given), and
+/// keeps how often it ran, the graph of each of its first runs, the last command, the RULES.toml and listing of the root of the last tree
+/// it was given, and the bytes of the file `probe` of that tree (or why it could not be read).
 pub const Scripted = struct {
     a: Allocator,
     code: u8 = 0,
     out: []const u8 = "",
+    stored_out: ?[]const u8 = null,
+    overs: [4]engine.Over = undefined,
     err: []const u8 = "",
     probe: []const u8 = "RULES.toml",
     runs: usize = 0,
@@ -73,6 +76,7 @@ pub const Scripted = struct {
 
     fn run(ctx: *anyopaque, _: Allocator, repo: tree.Tree, command: engine.Command, out: *Writer, err: *Writer) u8 {
         const s: *Scripted = @ptrCast(@alignCast(ctx));
+        if (s.runs < s.overs.len) s.overs[s.runs] = command.over;
         s.runs += 1;
         s.args = command.args;
         var tf: tree.Failure = .{};
@@ -82,7 +86,7 @@ pub const Scripted = struct {
             s.probed_failure = tf.message;
             break :blk "";
         };
-        out.writeAll(s.out) catch {};
+        out.writeAll(if (command.over == .stored) s.stored_out orelse s.out else s.out) catch {};
         err.writeAll(s.err) catch {};
         return s.code;
     }

@@ -20,7 +20,10 @@ engine_module(
         "command.zig",
         "index.zig",
         "nodes.zig",
+        "tree_graph.zig",
+        "unconfigured.zig",
         "universe.zig",
+        "uquery.zig",
     ],
     test_srcs = [
         "closure_test.zig",
@@ -28,5 +31,6 @@ engine_module(
         "kit_test.zig",
         "nodes_test.zig",
         "universe_test.zig",
+        "uquery_test.zig",
     ],
 )

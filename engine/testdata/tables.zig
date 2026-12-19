@@ -84,6 +84,9 @@ pub const Case = struct {
 
 /// The later work of the engine a test needs (README.md, "The tables"): the reason `later:<name>` of exclusions.tsv.
 pub const Later = enum {
+    /// `buck2 audit` and its subcommands (`cells`, `config`, `providers`, `visibility`, ...), which the engine has no command for over a
+    /// tree.
+    audit,
     /// A `.buckconfig` the translation refuses: a section, a key or an include RULES.toml has no form for, a cell's own `.buckconfig`.
     buckconfig,
     /// `buck2 build`, `run`, `test`, `clean`, `bxl`, `expand-external-cell`, the analysis of a rule (its implementation run) and what a
@@ -97,8 +100,8 @@ pub const Later = enum {
     @"load-data",
     /// The arguments of `package()` beyond `visibility` and `within_view`: `visibility_exempt_targets` and its checks.
     @"package-visibility",
-    /// `buck2 uquery`, `aquery` and `audit`, and what the engine's `cquery` does not take: a query expression, a flag it does not have, the
-    /// output of a configuration rule's own target.
+    /// What the engine's `uquery` and `cquery` do not take: a flag or an output form they do not have (`--output-format=starlark`,
+    /// `--stack`, ...), a command run from a directory below the root, the output of a configuration rule's own target.
     query,
     /// `__internal__.sub_packages()`.
     @"sub-packages",

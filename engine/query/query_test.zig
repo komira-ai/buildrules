@@ -8,4 +8,5 @@ test {
     _ = @import("eval_test.zig");
     _ = @import("output_test.zig");
     _ = @import("stored_graph_test.zig");
+    _ = @import("write_graph_test.zig");
 }

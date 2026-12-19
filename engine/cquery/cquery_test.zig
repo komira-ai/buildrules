@@ -12,4 +12,5 @@ test {
     _ = @import("command_test.zig");
     _ = @import("nodes_test.zig");
     _ = @import("universe_test.zig");
+    _ = @import("uquery_test.zig");
 }

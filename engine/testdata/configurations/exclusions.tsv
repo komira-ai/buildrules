@@ -2,10 +2,6 @@
 # each, written by hand from the Rust test. The group is the top-level test_*.rs of the directory; its transition/ subdirectory is the group
 # of ../transition/. The columns are those of ../interpreter/exclusions.tsv.
 # id	source	reason	why
-test_configuration_dep_uquery_correctness::test_default_target_platform	test_configuration_dep_uquery_correctness.rs:53	later:query	the engine has no `uquery` over a tree
-test_configuration_dep_uquery_correctness::test_configured_dep_platform	test_configuration_dep_uquery_correctness.rs:58	later:query	the engine has no `uquery` over a tree
-test_configuration_dep_uquery_correctness::test_transition_dep_refs	test_configuration_dep_uquery_correctness.rs:63	later:query	the engine has no `uquery` over a tree
-test_configuration_dep_uquery_correctness::test_select_keys	test_configuration_dep_uquery_correctness.rs:76	later:query	the engine has no `uquery` over a tree
 test_configuration_info::test_configuration_info_api	test_configuration_info.rs:14	later:build	the engine has no `bxl` over a tree
 test_configuration_info::test_select_resolves_constraint_setting_default	test_configuration_info.rs:20	later:build	analysis of a rule's implementation (the engine computes the providers of the configuration rules only)
 test_configuration_info::test_transition_can_insert_constraint_value	test_configuration_info.rs:33	later:query	the engine's `cquery` takes no query expression such as `deps(...)`
@@ -34,15 +30,15 @@ test_execution_groups::test_exec_compatible_with_attr_constrains_its_group	test_
 test_execution_groups::test_audit_explains_group_constraints	test_execution_groups.rs:500	later:query	the engine has no `audit` over a tree
 test_execution_groups::test_run_in_group_without_platform	test_execution_groups.rs:515	later:build	the engine has no `build` over a tree
 test_execution_groups::test_exec_compatible_with_attr_for_default_group	test_execution_groups.rs:528	later:buckconfig	.buckconfig [build] has no RULES.toml translation
-test_execution_groups::test_two_exec_compatible_with_attrs_for_default_group	test_execution_groups.rs:545	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_exec_compatible_with_attr_in_default_only	test_execution_groups.rs:555	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_two_exec_compatible_with_attrs_for_one_group	test_execution_groups.rs:565	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_exec_compatible_with_attr_with_undeclared_group	test_execution_groups.rs:575	later:query	the engine has no `uquery` over a tree
+test_execution_groups::test_two_exec_compatible_with_attrs_for_default_group	test_execution_groups.rs:545	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_exec_compatible_with_attr_in_default_only	test_execution_groups.rs:555	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_two_exec_compatible_with_attrs_for_one_group	test_execution_groups.rs:565	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_exec_compatible_with_attr_with_undeclared_group	test_execution_groups.rs:575	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_arg_tools_select_only_their_group_platform	test_execution_groups.rs:585	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_arg_tool_is_configured_for_its_group	test_execution_groups.rs:604	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_arg_tool_resolves_in_group_action	test_execution_groups.rs:612	later:query	the engine has no `aquery` over a tree
 test_execution_groups::test_strip_cfg_of_arg_in_group	test_execution_groups.rs:626	later:build	the engine has no `bxl` over a tree
-test_execution_groups::test_arg_with_undeclared_group	test_execution_groups.rs:639	later:query	the engine has no `uquery` over a tree
+test_execution_groups::test_arg_with_undeclared_group	test_execution_groups.rs:639	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_arg_in_group_passed_to_anon_target	test_execution_groups.rs:649	later:query	the engine has no `aquery` over a tree
 test_execution_groups::test_test_runs_on_its_group_platform	test_execution_groups.rs:664	later:build	the engine has no `test` over a tree
 test_execution_groups::test_test_info_copied_field_by_field	test_execution_groups.rs:674	later:build	the engine has no `test` over a tree
@@ -62,39 +58,38 @@ test_execution_groups::test_anon_target_rejects_toolchain_arg_tool_of_other_plat
 test_execution_groups::test_anon_target_without_group_rejects_group_tool	test_execution_groups.rs:858	later:query	the engine has no `aquery` over a tree
 test_execution_groups::test_unbound_node_keeps_group_deps	test_execution_groups.rs:868	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_unbound_node_analyzes_group_exec_dep	test_execution_groups.rs:888	later:build	the engine has no `build` over a tree
-test_execution_groups::test_attr_with_undeclared_group	test_execution_groups.rs:901	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_attr_with_group_of_declared_name_from_other_file	test_execution_groups.rs:911	later:query	the engine has no `uquery` over a tree
+test_execution_groups::test_attr_with_undeclared_group	test_execution_groups.rs:901	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_attr_with_group_of_declared_name_from_other_file	test_execution_groups.rs:911	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_default_group_listed	test_execution_groups.rs:921	later:buckconfig	.buckconfig [build] has no RULES.toml translation
-test_execution_groups::test_default_group_listed_twice	test_execution_groups.rs:928	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_default_group_undeclared_dep	test_execution_groups.rs:938	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_default_group_undeclared_constraints	test_execution_groups.rs:948	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_default_group_undeclared_with_plugins	test_execution_groups.rs:958	later:query	the engine has no `uquery` over a tree
+test_execution_groups::test_default_group_listed_twice	test_execution_groups.rs:928	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_default_group_undeclared_dep	test_execution_groups.rs:938	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_default_group_undeclared_constraints	test_execution_groups.rs:948	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_default_group_undeclared_with_plugins	test_execution_groups.rs:958	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_default_group_undeclared_run	test_execution_groups.rs:968	later:query	the engine has no `aquery` over a tree
 test_execution_groups::test_default_group_undeclared_write	test_execution_groups.rs:978	later:query	the engine has no `aquery` over a tree
-test_execution_groups::test_default_group_undeclared_arg	test_execution_groups.rs:988	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_arg_without_exec_group_holds_flags	test_execution_groups.rs:998	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_arg_without_exec_group_rejects_tool	test_execution_groups.rs:1004	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_mixed_arg_attrs_check_only_args_without_exec_group	test_execution_groups.rs:1019	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_arg_default_without_exec_group_rejects_tool	test_execution_groups.rs:1046	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_tool_attrs_without_exec_group	test_execution_groups.rs:1056	later:query	the engine has no `uquery` over a tree
+test_execution_groups::test_default_group_undeclared_arg	test_execution_groups.rs:988	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_arg_without_exec_group_holds_flags	test_execution_groups.rs:998	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_arg_without_exec_group_rejects_tool	test_execution_groups.rs:1004	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_mixed_arg_attrs_check_only_args_without_exec_group	test_execution_groups.rs:1019	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_arg_default_without_exec_group_rejects_tool	test_execution_groups.rs:1046	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_tool_attrs_without_exec_group	test_execution_groups.rs:1056	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_default_group_undeclared_anon_target	test_execution_groups.rs:1072	later:query	the engine has no `aquery` over a tree
 test_execution_groups::test_default_group_undeclared_test	test_execution_groups.rs:1082	later:build	the engine has no `test` over a tree
 test_execution_groups::test_default_group_undeclared_test_with_only_executor_overrides	test_execution_groups.rs:1095	later:build	the engine has no `build` over a tree
 test_execution_groups::test_default_group_undeclared_test_forwarded	test_execution_groups.rs:1105	later:build	the engine has no `test` over a tree
 test_execution_groups::test_default_group_undeclared_test_explicit_default	test_execution_groups.rs:1116	later:build	the engine has no `test` over a tree
-test_execution_groups::test_duplicate_group	test_execution_groups.rs:1126	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_groups_with_same_name_from_different_files	test_execution_groups.rs:1136	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_toolchain_rule_with_groups	test_execution_groups.rs:1146	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_toolchain_rule_with_default_group	test_execution_groups.rs:1154	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_configuration_rule_with_groups	test_execution_groups.rs:1162	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_group_named_default	test_execution_groups.rs:1170	later:query	the engine has no `uquery` over a tree
-test_execution_groups::test_group_not_assigned_to_global	test_execution_groups.rs:1180	later:query	the engine has no `uquery` over a tree
+test_execution_groups::test_duplicate_group	test_execution_groups.rs:1126	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_groups_with_same_name_from_different_files	test_execution_groups.rs:1136	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_toolchain_rule_with_groups	test_execution_groups.rs:1146	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_toolchain_rule_with_default_group	test_execution_groups.rs:1154	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_configuration_rule_with_groups	test_execution_groups.rs:1162	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_group_named_default	test_execution_groups.rs:1170	later:buckconfig	.buckconfig [build] has no RULES.toml translation
+test_execution_groups::test_group_not_assigned_to_global	test_execution_groups.rs:1180	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_execution_groups::test_run_in_undeclared_group	test_execution_groups.rs:1188	later:build	the engine has no `build` over a tree
 test_execution_groups::test_write_in_undeclared_group	test_execution_groups.rs:1198	later:build	the engine has no `build` over a tree
 test_execution_groups::test_run_with_non_group_value	test_execution_groups.rs:1208	later:build	the engine has no `build` over a tree
 test_execution_groups::test_anon_target_in_group_of_unbound_node	test_execution_groups.rs:1216	later:build	the engine has no `build` over a tree
 test_execution_groups::test_anon_target_in_group_without_platform	test_execution_groups.rs:1231	later:build	the engine has no `build` over a tree
-test_nested_select_coercion::test_nested_select_coercion	test_nested_select_coercion.rs:14	later:query	the engine has no `uquery` over a tree
 test_platform_via_alias::test_platform_via_alias	test_platform_via_alias.rs:15	later:build	analysis of a rule's implementation (the engine computes the providers of the configuration rules only)
 test_platform_wrong_label::test_platform_wrong_label	test_platform_wrong_label.rs:14	later:build	analysis of a rule's implementation (the engine computes the providers of the configuration rules only)
 test_select_buckconfig::test_select_buckconfig	test_select_buckconfig.rs:25	later:buckconfig	subcell/.buckconfig: a .buckconfig below the root has no RULES.toml translation
@@ -102,7 +97,7 @@ test_select_buckconfig::test_select_root_buckconfig	test_select_buckconfig.rs:44
 test_select_incompatible_in_compatible_with::test_select_incompatible_in_ordinary_attribute_is_incompatible	test_select_incompatible_in_compatible_with.rs:14	later:build	the engine has no `build` over a tree
 test_select_incompatible_in_compatible_with::test_select_incompatible_in_target_compatible_with_is_skipped	test_select_incompatible_in_compatible_with.rs:25	later:build	the engine has no `build` over a tree
 test_subtarget_configuration_dep::test_default_target_platform_is_subtarget	test_subtarget_configuration_dep.rs:16	later:buckconfig	.buckconfig [build] has no RULES.toml translation
-test_subtarget_configuration_dep::test_subtarget_in_select_key	test_subtarget_configuration_dep.rs:26	later:query	the engine has no `uquery` over a tree
+test_subtarget_configuration_dep::test_subtarget_in_select_key	test_subtarget_configuration_dep.rs:26	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_target_incompatible::test_incompatible_target_skipping	test_target_incompatible.rs:33	later:build	the engine has no `build` over a tree
 test_target_incompatible::test_dep_incompatible_target_dep_incompatible	test_target_incompatible.rs:59	later:buckconfig	.buckconfig [build] has no RULES.toml translation
 test_target_incompatible::test_dep_incompatible_target_dep_incompatible_dep_incompatible	test_target_incompatible.rs:64	later:buckconfig	.buckconfig [build] has no RULES.toml translation

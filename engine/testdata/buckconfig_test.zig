@@ -14,7 +14,7 @@ fn translated(a: std.mem.Allocator, text: []const u8, paths: []const []const u8)
 /// The translation of `text` with `bundled`, the files of Buck2's bundled cells (`NAME/PATH`).
 fn translatedWith(a: std.mem.Allocator, text: []const u8, paths: []const []const u8, bundled: []const []const u8) !buckconfig.Translation {
     var d: tables.Diag = .{ .a = a };
-    return buckconfig.translate(a, text, paths, bundled, &d);
+    return buckconfig.translate(a, text, paths, &.{}, bundled, &d);
 }
 
 fn expectRefused(text: []const u8, paths: []const []const u8, want: []const u8) !void {
@@ -22,11 +22,32 @@ fn expectRefused(text: []const u8, paths: []const []const u8, want: []const u8) 
 }
 
 fn expectRefusedWith(text: []const u8, paths: []const []const u8, bundled: []const []const u8, want: []const u8) !void {
+    return expectRefusedOwn(text, paths, &.{}, bundled, want);
+}
+
+fn expectRefusedOwn(text: []const u8, paths: []const []const u8, own: []const buckconfig.Own, bundled: []const []const u8, want: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     var d: tables.Diag = .{ .a = arena.allocator() };
-    if (buckconfig.translate(arena.allocator(), text, paths, bundled, &d)) |_| return error.TestExpectedRefusal else |e| try t.expectEqual(error.Refused, e);
+    if (buckconfig.translate(arena.allocator(), text, paths, own, bundled, &d)) |_| return error.TestExpectedRefusal else |e| try t.expectEqual(error.Refused, e);
     try t.expectEqualStrings(want, d.message);
+}
+
+test "a cell's own .buckconfig that repeats the root's [buildfile] name is translated; any other below the root is refused with its line" {
+    const root = "[cells]\nroot = .\nspecial = special\n[buildfile]\nname = TARGETS.fixture\n";
+    const paths = [_][]const u8{ ".buckconfig", "special/.buckconfig", "TARGETS.fixture" };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var d: tables.Diag = .{ .a = arena.allocator() };
+    // Its comments and blank lines are nothing: the translation is the root's alone.
+    const own = [_]buckconfig.Own{.{ .path = "special/.buckconfig", .text = "# the cell's\n[buildfile]\n  name = TARGETS.fixture\n" }};
+    const tr = try buckconfig.translate(arena.allocator(), root, &paths, &own, &.{}, &d);
+    try t.expectEqualStrings("build_file_name = \"BUCK\"\n\n[cells]\n\"root\" = \".\"\n\"special\" = \"special\"\n", tr.rules_toml);
+    try expectRefusedOwn(root, &paths, &.{.{ .path = "special/.buckconfig", .text = "[buildfile]\nname = BUCK\n" }}, &.{}, "special/.buckconfig:2: a cell's own .buckconfig has a RULES.toml translation only when it holds nothing but the root's [buildfile] name");
+    try expectRefusedOwn(root, &paths, &.{.{ .path = "special/.buckconfig", .text = "[buildfile]\nname = TARGETS.fixture\n[project]\nignore = x\n" }}, &.{}, "special/.buckconfig:4: a cell's own .buckconfig has a RULES.toml translation only when it holds nothing but the root's [buildfile] name");
+    try expectRefusedOwn(root, &paths, &.{.{ .path = "special/.buckconfig", .text = "[buildfile\n" }}, &.{}, ".buckconfig:1: `[buildfile` is not a section");
+    try expectRefusedOwn(root, &.{ ".buckconfig", "other/.buckconfig" }, &.{.{ .path = "other/.buckconfig", .text = "" }}, &.{}, "other/.buckconfig: a .buckconfig below the root that is no cell's own has no RULES.toml translation");
+    try expectRefusedOwn(root, &.{ ".buckconfig", "special/deeper/.buckconfig" }, &.{.{ .path = "special/deeper/.buckconfig", .text = "" }}, &.{}, "special/deeper/.buckconfig: a .buckconfig below the root that is no cell's own has no RULES.toml translation");
 }
 
 test "the .buckconfig of most data directories: the root cell, and TARGETS.fixture named BUCK" {
@@ -160,7 +181,6 @@ test "each .buckconfig the translation cannot carry is refused with its line" {
         .{ "", ".buckconfig: no cell is at `.`, the root" },
     };
     for (cases) |c| try expectRefused(c[0], &.{".buckconfig"}, c[1]);
-    try expectRefused(cells, &.{ ".buckconfig", "other/.buckconfig" }, "other/.buckconfig: a .buckconfig below the root has no RULES.toml translation");
     const external = cells ++ "p = p\n[external_cells]\np = bundled\n";
     try expectRefusedWith(external, &.{".buckconfig"}, &.{ "pp/x", "q/p/x" }, ".buckconfig:5: the bundled cell p is not copied in buck2/bundled/");
     try expectRefusedWith(external, &.{".buckconfig"}, &.{ "p/x", "p/.buckconfig" }, ".buckconfig:5: the bundled cell p has a .buckconfig of its own, which has no RULES.toml translation");
@@ -193,7 +213,7 @@ test "a translation answers OutOfMemory, never a wrong file, when an allocation 
         while (true) {
             const a = fa.allocator();
             var d: tables.Diag = .{ .a = a };
-            const tr = buckconfig.translate(a, text, &.{ ".buckconfig", "p/prelude.bzl", "s/X" }, &.{ "n/prelude.bzl", "n/a.bzl" }, &d) catch |e| {
+            const tr = buckconfig.translate(a, text, &.{ ".buckconfig", "p/prelude.bzl", "s/X" }, &.{}, &.{ "n/prelude.bzl", "n/a.bzl" }, &d) catch |e| {
                 if (e == error.OutOfMemory) continue;
                 try t.expectEqualStrings(".buckconfig:4: [nope] has no RULES.toml translation", d.message);
                 break;
