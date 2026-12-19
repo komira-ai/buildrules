@@ -13,7 +13,8 @@
 //!
 //! A caller makes a `Registry` over the analysis's `ctx.actions` (engine/actions, `Actions`) and gives the analysis its hook and its
 //! `context`; once the analysis is done, `Registry.pending` holds the steps it registered. The job runs each step once what it reads
-//! was built, with `step`, and so each step a step registered.
+//! was built, with `step`, and so each step a step registered. A module after this one adds to each step's `ctx.actions` through
+//! `Options.step_actions` (engine/anon: the anon targets a step asks for).
 
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");
@@ -29,6 +30,8 @@ pub const values = @import("values.zig");
 pub const Registry = registry.Registry;
 pub const Options = registry.Options;
 pub const Pending = registry.Pending;
+pub const StepActions = registry.StepActions;
+pub const Added = registry.Added;
 pub const Contents = steps.Contents;
 pub const Outcome = steps.Outcome;
 pub const step = steps.run;

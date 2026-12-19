@@ -1,5 +1,6 @@
 //! What the tests of the module share: a repository in memory whose targets are analysed with engine/actions's `ctx.actions`, `tset`
-//! and this module's methods, each target's analysis a job with its own `Cache` (`Fixture`); what an analysis gives as text (`outcome`);
+//! and this module's methods, each target's analysis a job with its own `Cache` (`Fixture`), with engine/dynamic's methods too and its
+//! steps given this module's (`Fixture.steps`); what an analysis gives as text (`outcome`), and with its steps run (`stepsOutcome`);
 //! and each run again with allocations refused, one call stack at a time (`sweepRuns`).
 
 const std = @import("std");
@@ -12,6 +13,7 @@ const eval = @import("starlark_eval");
 const analysis = @import("analysis");
 const actions = @import("actions");
 const tset = @import("tset");
+const dynamic = @import("dynamic");
 const anon = @import("anon.zig");
 const record = actions.record;
 const t = std.testing;
@@ -86,15 +88,24 @@ pub const Fixture = struct {
     /// The cache of each analysis begun, in order (one that failed too).
     caches: std.ArrayList(*anon.Cache) = .empty,
     failure: analysis.Failure = .{},
+    /// Whether each analysis has engine/dynamic's methods, each step it registers this module's (`registry.stepActions`).
+    steps: bool = false,
 
     pub const Done = struct {
         node: *const config.configured.Node,
         collection: *const analysis.Collection,
         actions: *actions.Actions,
         cache: *anon.Cache,
+        /// The steps it registered, with `Fixture.steps`.
+        pending: []const *dynamic.Pending = &.{},
     };
 
     pub fn init(f: *Fixture, a: Allocator, files: []const [2][]const u8) !void {
+        return f.initWith(a, files, false);
+    }
+
+    /// `init`, with engine/dynamic's natives and methods when `steps` is true.
+    pub fn initWith(f: *Fixture, a: Allocator, files: []const [2][]const u8, steps: bool) !void {
         f.* = .{ .a = a, .mem = try tree.MemTree.init(a), .rules = try a.create(rules_toml.Rules), .resolver = try a.create(labels.Resolver), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration) };
         try f.mem.addFile("RULES.toml", rules_src);
         try f.mem.addFile("prelude/prelude.bzl", prelude_bzl);
@@ -104,7 +115,9 @@ pub const Fixture = struct {
         f.rules.* = try rules_toml.load(a, "RULES.toml", rules_src, &refusal);
         var lf: labels.Failure = .{};
         f.resolver.* = try labels.Resolver.init(a, f.rules, &lf);
-        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.rules, .resolver = f.resolver, .repository = f.mem.tree(), .natives = try anon.natives(a) });
+        f.steps = steps;
+        const natives = if (steps) try withDynamic(a) else try anon.natives(a);
+        f.graph = config.Graph.init(a, .{ .gpa = a, .rules = f.rules, .resolver = f.resolver, .repository = f.mem.tree(), .natives = natives });
         errdefer f.graph.deinit();
         f.targets = config.configured.Targets.init(&f.graph);
         const l = try f.resolver.label(a, "//cfg:linux", .absolute, .{ .cell = "root" }, &lf);
@@ -132,17 +145,22 @@ pub const Fixture = struct {
         cache.* = .{ .options = options, .storable_kinds = tset.storable_kinds };
         try f.caches.append(f.a, cache);
         const exec: labels.Configuration = if (n.execution) |e| e.configuration.name() else .{ .name = "<unspecified>" };
+        const dr: ?*dynamic.Registry = if (f.steps) try dynamic.Registry.make(f.a, x, .{
+            .storable_kinds = tset.storable_kinds,
+            .step_actions = try anon.registry.stepActions(f.a, cache, exec),
+        }) else null;
         const r = try anon.Registry.make(f.a, cache, try tset.actions(f.a, try n.label.text(f.a), x.value()), exec);
         const c = try analysis.run(f.a, .{
             .node = n,
             .deps = .{ .ctx = f, .get = get },
             .actions = r.value(),
             .outputs = o,
-            .finish = try r.finishHook(f.a, x.finishHook(), x),
+            .finish = try r.finishHook(f.a, if (dr) |y| y.finishHook() else x.finishHook(), x),
             .promises = r.promisesHook(),
-            .storable_kinds = tset.storable_kinds,
+            .context = if (dr) |y| &y.context else null,
+            .storable_kinds = if (f.steps) @as([]const analysis.storable.Kind, &step_storable_kinds) else tset.storable_kinds,
         }, &f.failure);
-        const d: Done = .{ .node = n, .collection = c, .actions = x, .cache = cache };
+        const d: Done = .{ .node = n, .collection = c, .actions = x, .cache = cache, .pending = if (dr) |y| y.pending else &.{} };
         try f.done.append(f.a, d);
         return d;
     }
@@ -168,6 +186,28 @@ pub const Fixture = struct {
         return s;
     }
 };
+
+const step_storable_kinds = dynamic.storable_kinds ++ tset.storable_kinds.*;
+
+/// This module's natives with engine/dynamic's (`dynamic_actions`, `dynattrs`), sorted by name, each once.
+fn withDynamic(a: Allocator) !@import("rule").package.Natives {
+    var n = try anon.natives(a);
+    const d = try dynamic.natives(a);
+    var globals: std.ArrayList(eval.value.Named) = .empty;
+    try globals.appendSlice(a, n.globals);
+    for (d.globals) |g| {
+        for (n.globals) |h| {
+            if (std.mem.eql(u8, g.name, h.name)) break;
+        } else try globals.append(a, g);
+    }
+    std.mem.sort(eval.value.Named, globals.items, {}, struct {
+        fn less(_: void, x: eval.value.Named, y: eval.value.Named) bool {
+            return std.mem.lessThan(u8, x.name, y.name);
+        }
+    }.less);
+    n.globals = globals.items;
+    return n;
+}
 
 /// The record `r` as text, one line: `<category> <identifier | -> [<input>, ...] -> [<output>, ...]: <payload>`, an input written
 /// `src <cell>//<path>` or `out <path> (<owner>) #<action>`; the bytes of a write as a Zig string, a run's arguments as a list.
@@ -212,6 +252,117 @@ pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8) !
     } else try w.writeAll("ok");
     for (d.actions.records) |r| try w.print("\n{s}", .{try describe(a, r)});
     return f.plain(out.written());
+}
+
+/// The content of what a step reads: what each write of the job wrote, by its path below the project's root.
+const Written = struct {
+    a: Allocator,
+    files: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
+
+    fn add(w: *Written, rs: []const record.Record) !void {
+        for (rs) |r| switch (r.payload) {
+            .write => |x| try w.files.put(w.a, r.outputs[0].path, x.content),
+            else => {},
+        };
+    }
+
+    fn contents(w: *Written) dynamic.Contents {
+        return .{ .ctx = w, .get = get };
+    }
+
+    fn get(ctx: *anyopaque, _: Allocator, in: record.Input) Allocator.Error!?[]const u8 {
+        const w: *Written = @ptrCast(@alignCast(ctx));
+        return switch (in.base) {
+            .output => |o| w.files.get(o.path),
+            .dynamic => |o| w.files.get(o.path),
+            .source => null,
+        };
+    }
+};
+
+/// What analysing `target` over `files` with engine/dynamic's methods gives, then running each step it registered, and each step those
+/// register, in turn, as text (`Fixture.plain`): `outcome`'s lines, then for each step `step <n>:` and a line for each of its records
+/// (`describe`), indented, and `providers <repr>` when it returned some; or `error: <message>` when the analysis or a step fails. A
+/// step reads what the job's writes wrote; one that reads anything else waits, `step <n> waits`.
+pub fn stepsOutcome(a: Allocator, files: []const [2][]const u8, target: []const u8) ![]const u8 {
+    var f: Fixture = undefined;
+    f.initWith(a, files, true) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
+    defer f.deinit();
+    const d = f.analyse(target) catch |e| switch (e) {
+        error.AnalysisFailed => return f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})),
+        error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{f.graph.message}),
+        else => return e,
+    };
+    var out: std.Io.Writer.Allocating = .init(a);
+    const w = &out.writer;
+    for (d.collection.providers) |p| {
+        if (std.mem.eql(u8, p.provider.name orelse "", "OutInfo")) break try eval.value.writeRepr(w, p.values[0], 0);
+    } else try w.writeAll("ok");
+    for (d.actions.records) |r| try w.print("\n{s}", .{try describe(a, r)});
+    var written: Written = .{ .a = a };
+    try written.add(d.actions.records);
+    var queue: std.ArrayList(*dynamic.Pending) = .empty;
+    try queue.appendSlice(a, d.pending);
+    var i: usize = 0;
+    while (i < queue.items.len) : (i += 1) {
+        const p = queue.items[i];
+        const o = dynamic.step(a, p, written.contents(), &f.failure) catch |e| switch (e) {
+            error.AnalysisFailed => return f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})),
+            else => return e,
+        };
+        switch (o) {
+            .waiting => try w.print("\nstep {d} waits", .{p.index}),
+            .done => |done| {
+                try w.print("\nstep {d}:", .{p.index});
+                for (done.records) |r| try w.print("\n  {s}", .{try describe(a, r)});
+                if (done.providers.providers.len != 0) {
+                    try w.writeAll("\n  providers ");
+                    try eval.value.writeRepr(w, done.providers.toValue(), 0);
+                }
+                try written.add(done.records);
+                try queue.appendSlice(a, done.pending);
+            },
+        }
+    }
+    return f.plain(out.written());
+}
+
+/// Expects `stepsOutcome` over `one(top, body)` for `//:t` to be `want`, each `@` of `want` replaced by the place in `defs.bzl` of the
+/// next of `needles` (as `expectBodyAt`); and, with allocations refused (`sweepRuns`), to fail with `error.OutOfMemory` or to give an
+/// error or `want`.
+pub fn expectSteps(comptime top: []const u8, comptime body: []const u8, want: []const u8, needles: []const []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const fs = comptime one(top, body);
+    const Run = struct {
+        files: []const [2][]const u8,
+        want: []const u8,
+        fn run(r: @This(), a: Allocator, refused: bool) !void {
+            const got = try stepsOutcome(a, r.files, "//:t");
+            if (!refused) return t.expectEqualStrings(r.want, got);
+            if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "error: "));
+        }
+    };
+    try sweepRuns(Run{ .files = &fs, .want = try sited(arena.allocator(), fs[0][1], want, needles) }, Run.run);
+}
+
+/// `want`, each `@` replaced by the place in `text` (`root//defs.bzl`) of the next of `needles`, each of which `text` holds once.
+fn sited(a: Allocator, text: []const u8, want: []const u8, needles: []const []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var next: usize = 0;
+    for (want) |c| {
+        if (c != '@') {
+            try out.append(a, c);
+            continue;
+        }
+        const needle = needles[next];
+        next += 1;
+        const i = std.mem.indexOf(u8, text, needle).?;
+        try t.expect(std.mem.indexOfPos(u8, text, i + 1, needle) == null);
+        try out.appendSlice(a, try analysis.out_path.site(a, "root//defs.bzl", text, i, i + needle.len));
+    }
+    try t.expectEqual(needles.len, next);
+    return out.items;
 }
 
 /// Expects `outcome` over `files` for `target` to be `want`; and, with allocations refused (`sweepRuns`), to fail with
@@ -368,20 +519,5 @@ pub fn expectBodyAt(comptime top: []const u8, comptime body: []const u8, want: [
     defer arena.deinit();
     const a = arena.allocator();
     const fs = comptime one(top, body);
-    const text = fs[0][1];
-    var out: std.ArrayList(u8) = .empty;
-    var next: usize = 0;
-    for (want) |c| {
-        if (c != '@') {
-            try out.append(a, c);
-            continue;
-        }
-        const needle = needles[next];
-        next += 1;
-        const i = std.mem.indexOf(u8, text, needle).?;
-        try t.expect(std.mem.indexOfPos(u8, text, i + 1, needle) == null);
-        try out.appendSlice(a, try analysis.out_path.site(a, "root//defs.bzl", text, i, i + needle.len));
-    }
-    try t.expectEqual(needles.len, next);
-    return expectOutcome(&fs, "//:t", out.items);
+    return expectOutcome(&fs, "//:t", try sited(a, fs[0][1], want, needles));
 }
