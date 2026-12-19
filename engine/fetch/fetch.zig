@@ -8,14 +8,18 @@
 //! request is made. On a miss the executor asks `Fetch.download`, which
 //!
 //! 1. sends one GET to the URL through `Http`, and reads at most the cap: the pin's size when it has one, else `max_download_bytes`
-//!    (256 MiB by default); a longer body is refused (`error.TooLarge`), and one that announces a longer length is refused before a byte
-//!    of it is read;
-//! 2. refuses a body that ends before the length it announced (`error.Truncated`), or whose length is not the pin's size
-//!    (`error.SizeMismatch`);
-//! 3. hashes the bytes with the kind of each pin (SHA-1, SHA-256 or SHA-512; an npm `integrity` is a SHA-512 in SRI form, which
-//!    engine/actions/download.zig reads into a pin) and refuses them unless every pin matches (`error.PinMismatch`);
+//!    (the `[npm]` setting of RULES.toml, engine/rules_toml; 256 MiB by default); a longer body is refused (`error.TooLarge`), and one
+//!    that announces a longer length is refused before a byte of it is read;
+//! 2. hashes the bytes as they arrive, in the same pass, with SHA-256 and with the kind of each other pin (SHA-1, SHA-384 or SHA-512): a
+//!    SHA-256 pin is checked against the one SHA-256, so its bytes are hashed once;
+//! 3. refuses a body that ends before the length it announced (`error.Truncated`), or whose length is not the pin's size
+//!    (`error.SizeMismatch`), and refuses the bytes unless every pin matches (`error.PinMismatch`);
 //! 4. and only then stores them create-only as the blob `cas/l/<their SHA-256>` (engine/store/records.zig), the store's address for
-//!    files, whatever the pins' kinds.
+//!    files, whatever the pins' kinds, named by the SHA-256 of step 2.
+//!
+//! **SRI pins.** `sriPin` reads a Subresource Integrity string, as npm's lockfiles write `integrity`, into a pin, with the reader of
+//! engine/npm_lock (`sri`): the strongest of its SHA-512, SHA-384 and SHA-256 hashes. A SHA-1 alone, two hashes of one algorithm and a
+//! malformed string are refused (`error.NotPin`). An npm pin has no size, so its download stops at `max_download_bytes`.
 //!
 //! The executor then writes the action record, which names that blob. A refusal at any step stores nothing: no blob, no record. The pin is
 //! never changed and the bytes are never kept under any other name: there is no index from a pin to a blob, only the ordinary action record.
@@ -40,13 +44,17 @@ const Allocator = std.mem.Allocator;
 const graph = @import("buck2_graph").graph;
 const ObjectStore = graph.ObjectStore;
 const record = @import("actions").record;
-const records = @import("store").records;
+const store = @import("store");
+const ac_record = store.ac_record;
+const sri = @import("npm_lock").sri;
+const rules_toml = @import("rules_toml");
 const executor = @import("job").executor;
 
 pub const Blob = executor.Blob;
 
-/// The cap of a download whose pin has no size (docs/design/npm-from-package-lock.md, section 6): 256 MiB.
-pub const default_max_download_bytes: u64 = 256 << 20;
+/// The cap of a download whose pin has no size (docs/design/npm-from-package-lock.md, section 6): 256 MiB, the default of
+/// `max_download_bytes` in the `[npm]` section of RULES.toml.
+pub const default_max_download_bytes: u64 = rules_toml.Npm.default_max_download_bytes;
 
 /// The errors this module names; any other is the network's or the store's, unchanged.
 pub const Error = error{
@@ -66,7 +74,24 @@ pub const Error = error{
     PinMismatch,
     /// `fetch` was handed an action that is not a `download_file`.
     NotDownload,
+    /// An SRI string that is not a pin: a SHA-1 alone, two hashes of one algorithm, or malformed (`sriPin`).
+    NotPin,
 };
+
+/// The pin an SRI string `integrity` gives (see the file comment), its digest made in `a`. Any other string is `error.NotPin`, and `why`
+/// says why (made in `a`).
+pub fn sriPin(a: Allocator, integrity: []const u8, why: *[]const u8) anyerror!record.Pin {
+    return switch (try sri.parse(a, integrity)) {
+        .pin => |p| .{ .kind = switch (p.algo) {
+            .sha256 => .sha256,
+            .sha384 => .sha384,
+            .sha512 => .sha512,
+        }, .digest = p.digest },
+        .sha1 => refuse(why, error.NotPin, std.fmt.allocPrint(a, "integrity {s} is sha1, which is not a pin; a pin is sha512, sha384 or sha256", .{integrity})),
+        .two => |algo| refuse(why, error.NotPin, std.fmt.allocPrint(a, "integrity {s} has two {s} hashes", .{ integrity, @tagName(algo) })),
+        .malformed => refuse(why, error.NotPin, std.fmt.allocPrint(a, "integrity {s} is not sha512-, sha384- or sha256-<base64>", .{integrity})),
+    };
+}
 
 /// Where a body's bytes go, in order.
 pub const Sink = struct {
@@ -96,11 +121,50 @@ pub const Http = struct {
     }
 };
 
-/// The bytes of a body, held until they are checked: `max` at most.
+/// The hash of a pin's kind as the bytes pass; a SHA-256 pin has none of its own (`Held.sha256` is its hash).
+const Hasher = union(enum) {
+    sha1: std.crypto.hash.Sha1,
+    sha384: std.crypto.hash.sha2.Sha384,
+    sha512: std.crypto.hash.sha2.Sha512,
+    sha256,
+
+    fn init(kind: record.HashKind) Hasher {
+        return switch (kind) {
+            .sha1 => .{ .sha1 = .init(.{}) },
+            .sha256 => .sha256,
+            .sha384 => .{ .sha384 = .init(.{}) },
+            .sha512 => .{ .sha512 = .init(.{}) },
+        };
+    }
+
+    fn update(h: *Hasher, bytes: []const u8) void {
+        switch (h.*) {
+            .sha256 => {},
+            inline else => |*x| x.update(bytes),
+        }
+    }
+
+    /// The digest, in `out`, which is long enough for any kind; a SHA-256 pin's is `sha256`.
+    fn final(h: *Hasher, sha256: *const ac_record.Digest, out: *[64]u8) []const u8 {
+        switch (h.*) {
+            .sha256 => return sha256,
+            inline else => |*x| {
+                const T = @TypeOf(x.*);
+                x.final(out[0..T.digest_length]);
+                return out[0..T.digest_length];
+            },
+        }
+    }
+};
+
+/// The bytes of a body, held until they are checked: `max` at most; and their SHA-256 and the hash of each pin's kind (`hashers`, in the
+/// order of the pins), made as they pass.
 const Held = struct {
     a: Allocator,
     max: u64,
     bytes: std.ArrayList(u8) = .empty,
+    sha256: std.crypto.hash.sha2.Sha256 = .init(.{}),
+    hashers: []Hasher,
 
     fn sink(h: *Held) Sink {
         return .{ .ctx = h, .write_fn = write };
@@ -111,6 +175,8 @@ const Held = struct {
         // An `Http` that hands on more than it was allowed is held to the cap here too.
         if (bytes.len > h.max - h.bytes.items.len) return error.TooLarge;
         try h.bytes.appendSlice(h.a, bytes);
+        h.sha256.update(bytes);
+        for (h.hashers) |*x| x.update(bytes);
     }
 };
 
@@ -120,14 +186,13 @@ fn refuse(why: *[]const u8, e: anyerror, msg: Allocator.Error![]u8) anyerror {
     return e;
 }
 
-/// The digest of `bytes` by the hash of `kind`, in `out`, which is long enough for any kind.
-fn digestOf(kind: record.HashKind, bytes: []const u8, out: *[64]u8) []const u8 {
-    switch (kind) {
-        .sha1 => std.crypto.hash.Sha1.hash(bytes, out[0..20], .{}),
-        .sha256 => std.crypto.hash.sha2.Sha256.hash(bytes, out[0..32], .{}),
-        .sha512 => std.crypto.hash.sha2.Sha512.hash(bytes, out[0..64], .{}),
-    }
-    return out[0..kind.size()];
+/// Stores `bytes`, whose SHA-256 is `sha256`, create-only as the blob `cas/l/<sha256>`, as engine/store/records.zig's `put_blob` does
+/// with a digest of its own: a blob already there holds these bytes, and the blob of size 0 has no object.
+fn putBlob(s: ObjectStore, bytes: []const u8, sha256: ac_record.Digest) anyerror!Blob {
+    if (bytes.len == 0) return Blob.empty;
+    const object = ac_record.blobKey(sha256);
+    s.put_create_only(&object, bytes) catch |e| if (e != error.Exists) return e;
+    return .{ .size = bytes.len, .sha256 = sha256 };
 }
 
 /// Fetches the bytes of `d` through `http`, checks them against its size and each of its pins, and stores them create-only as a blob of
@@ -136,7 +201,9 @@ fn digestOf(kind: record.HashKind, bytes: []const u8, out: *[64]u8) []const u8 {
 pub fn download(a: Allocator, s: ObjectStore, d: record.Download, http: Http, max_download_bytes: u64, why: *[]const u8) anyerror!Blob {
     if (d.pins.len == 0) return refuse(why, error.NoPin, std.fmt.allocPrint(a, "{s}: a download with no pin is refused; nothing was fetched", .{d.url}));
     const cap = d.size orelse max_download_bytes;
-    var held: Held = .{ .a = a, .max = cap };
+    const hashers = try a.alloc(Hasher, d.pins.len);
+    for (hashers, d.pins) |*x, p| x.* = .init(p.kind);
+    var held: Held = .{ .a = a, .max = cap, .hashers = hashers };
     var status: u16 = 0;
     http.get(d.url, cap, held.sink(), &status) catch |e| return switch (e) {
         error.HttpStatus => refuse(why, e, std.fmt.allocPrint(a, "{s} answered {d}; nothing was stored", .{ d.url, status })),
@@ -153,14 +220,15 @@ pub fn download(a: Allocator, s: ObjectStore, d: record.Download, http: Http, ma
     if (d.size) |n| if (bytes.len != n) {
         return refuse(why, error.SizeMismatch, std.fmt.allocPrint(a, "the bytes at {s} are {d} bytes; the pin says {d}. Nothing was stored", .{ d.url, bytes.len, n }));
     };
+    const sha256 = held.sha256.finalResult();
     var buf: [64]u8 = undefined;
-    for (d.pins) |p| {
-        const got = digestOf(p.kind, bytes, &buf);
+    for (d.pins, held.hashers) |p, *x| {
+        const got = x.final(&sha256, &buf);
         if (!std.mem.eql(u8, got, p.digest)) return refuse(why, error.PinMismatch, std.fmt.allocPrint(a, "the bytes at {s} have {s} {x}; the pin says {x}. Nothing was stored", .{
             d.url, @tagName(p.kind), got, p.digest,
         }));
     }
-    return records.put_blob(s, bytes);
+    return putBlob(s, bytes, sha256);
 }
 
 /// The fetcher the executor asks on a miss (executor.zig, `Fetcher`): `download` over `http`. One `Fetch` serves one thread at a time;
@@ -194,7 +262,7 @@ fn noRun(_: *anyopaque, _: Allocator, _: executor.Request) anyerror!executor.Fin
 /// fetched through `f`, checked, stored, and its record written to `ns`. The outcome is the executor's: `hit` or `ran`, with the one output,
 /// whose blob is the file. Made in `a`; `failure` names the action and, for an error of the download, its URL, and `f.why` says what was
 /// refused. An action of any other kind is `error.NotDownload`, and nothing is looked up.
-pub fn fetch(a: Allocator, act: executor.Action, s: ObjectStore, ns: records.Namespace, f: *Fetch, failure: *executor.Failure) anyerror!executor.Outcome {
+pub fn fetch(a: Allocator, act: executor.Action, s: ObjectStore, ns: store.records.Namespace, f: *Fetch, failure: *executor.Failure) anyerror!executor.Outcome {
     if (act.record.payload != .download_file) return error.NotDownload;
     return executor.execute(a, act, s, ns, no_sandbox, .{ .fetcher = f.fetcher() }, failure);
 }

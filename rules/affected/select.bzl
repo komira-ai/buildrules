@@ -8,7 +8,10 @@ repository root):
   2. a file the change no longer has seeds every target of the nearest package above it (a deleted BUCK file widens: its package
      is gone);
   3. a `BUCK` file seeds every target of its package;
-  4. a `.bzl` file seeds every target of every package whose BUCK file loads it (and the targets that list it);
+  4. a `.bzl` file seeds every target of every package whose BUCK file loads it (and the targets that list it); a `.bzl` no BUCK file
+     loads seeds the targets that own it (as a source, resource or data: vendored test data copied byte for byte is such a file), and
+     widens only when no target owns it either (an owner that holds every file of its package, a scrub, counts: a `.bzl` only a BXL
+     script loads selects it, and a `widen` row is how a consumer keeps such a file widening);
   5. any other file seeds the targets that own it; a file no target owns widens, unless an `inert` row names it (it builds
      nothing).
 
@@ -119,10 +122,11 @@ def select(rules, changed, g, aggregate_package):
             continue
         if f.endswith(".bzl"):
             including = g.including(f)
-            if not including:
-                return _widened("the .bzl file '{}' is loaded by no BUCK file".format(f), len(files), warnings)
+            owners = g.owners(f)
+            if not including and not owners:
+                return _widened("the .bzl file '{}' is loaded by no BUCK file and no target owns it".format(f), len(files), warnings)
             seeds += including
-            seeds += g.owners(f)
+            seeds += owners
             continue
         owners = g.owners(f)
         if owners:

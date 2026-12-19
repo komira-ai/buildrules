@@ -19,7 +19,7 @@ load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "VACUOUS", "WIDENED", "
 FIXTURE = "buildrules//ci/affected_fixture"
 _DIR = "ci/affected_fixture/"
 _AGG_PKG = "ci/affected_fixture/agg"
-_SCOPE = ["{}:{}".format(FIXTURE, n) for n in ["leaf_src", "lonely_src", "leaf", "mid", "top", "lonely"]]
+_SCOPE = ["{}:{}".format(FIXTURE, n) for n in ["leaf_src", "lonely_src", "vendored_src", "leaf", "mid", "top", "lonely", "vendored"]]
 _RULES = struct(
     widen = [(_DIR + "widen*", "a fixture row")],
     inert = [],
@@ -111,7 +111,7 @@ def docs_problems(ctx):
 def affected_problems(ctx):
     out = docs_problems(ctx)
     g = make_graph(ctx, _SCOPE, "buildrules//" + _AGG_PKG + ":")
-    both = ["leaf", "leaf_src", "lonely", "lonely_src", "mid", "top"]
+    both = ["leaf", "leaf_src", "lonely", "lonely_src", "mid", "top", "vendored", "vendored_src"]
 
     # the owner query, then the reverse dependencies within the scope
     out += _real_case(g, "a leaf file selects its owner and every dependent, not the unrelated check", [_DIR + "leaf.txt"], AFFECTED, ["leaf", "leaf_src", "mid", "top"])
@@ -122,6 +122,10 @@ def affected_problems(ctx):
     out += _real_case(g, "a file deleted from the package selects the package", [_DIR + "gone.txt"], AFFECTED, both)
     out += _real_case(g, "a bzl selects the packages that load it", [_DIR + "defs.bzl"], AFFECTED, both)
     out += _real_case(g, "a bzl loaded by another bzl selects the packages that load either, and nothing for the bzl between", [_DIR + "inner.bzl"], AFFECTED, both)
+
+    # a .bzl no BUCK file loads: the targets that own it and their dependents; owned by no target either, it widens
+    out += _real_case(g, "a bzl no BUCK file loads selects the targets that own it and their dependents", [_DIR + "vendored.bzl"], AFFECTED, ["vendored", "vendored_src"])
+    out += _real_case(g, "a bzl no BUCK file loads and no target owns widens", [_DIR + ".unowned.bzl"], WIDENED)
 
     # a file no target owns widens (and exists: `exists` reads the root of this script's cell); inert, it is vacuous
     out += _real_case(g, "a file no target owns widens", [_DIR + ".unowned"], WIDENED)
