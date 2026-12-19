@@ -2,7 +2,7 @@
 # each, written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
 # id	source	reason	why
 test_bundled::test_buckconfig_works_in_external_cells	test_bundled.rs:21	later:query	the engine has no `audit` over a tree (and test_bundled_cell's own .buckconfig has no RULES.toml translation)
-test_bundled::test_uquery	test_bundled.rs:30	later:buckconfig	the bundled cell test_bundled_cell has a .buckconfig of its own that holds more than the root's `[buildfile] name` (`[cell_aliases]`, `[user_section]`, and `name = BUCK.fixture`), which the translation refuses (buckconfig.zig:177); the second check also runs from the subdirectory other (`.rel_cwd("other")`)
+test_bundled::test_uquery	test_bundled.rs:30	later:buckconfig	the bundled cell test_bundled_cell has a .buckconfig of its own that holds more than the root's `[buildfile] name` (`[cell_aliases]`, `[user_section]`, and `name = BUCK.fixture`), which the translation refuses; the second check also runs from the subdirectory other (`.rel_cwd("other")`)
 test_bundled::test_build_local	test_bundled.rs:55	later:build	the engine has no `build` over a tree
 test_bundled::test_build_remote	test_bundled.rs:72	later:build	the engine has no `build` over a tree
 test_bundled::test_materialize_source_directly	test_bundled.rs:89	later:build	the engine has no `build` over a tree

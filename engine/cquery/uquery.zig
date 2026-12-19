@@ -11,8 +11,8 @@
 //!   `buildrules uquery` evaluates one over a graph store. A package that failed to evaluate has no rows a producer could write: a run
 //!   where one did answers what the memory run answered.
 //!
-//! The flags, as Buck2's: `--json`; `--dot`, `--dot-compact`, `--output-format` (`json`, `dot`, `dot_compact`; `starlark` and `html`
-//! are refused by name); `-a`/`--output-attribute REGEX` (repeatable; with any, the output is JSON), `-A`/`--output-all-attributes`,
+//! The flags, as Buck2's: `--json`; `--dot`, `--dot-compact`, `--output-format` (`json`, `dot`, `dot_compact`; any other value, Buck2's
+//! `starlark` and `html` among them, is refused as a usage error); `-a`/`--output-attribute REGEX` (repeatable; with any, the output is JSON), `-A`/`--output-all-attributes`,
 //! `-B`/`--output-basic-attributes`. A flag that takes a value takes it as the next argument or after `=`.
 //!
 //! The arguments after the query (Buck2's multi-query):
@@ -22,7 +22,7 @@
 //!   in the order met, unless one is targets and another files (``can only merge results of one kind``); with `--json` and no attribute,
 //!   the output is a JSON object from each ARG to its result, or to `{"$error": MESSAGE}` for one that failed (the run then exits 1 after
 //!   printing it); with attributes, the merged targets' attributes;
-//! - arguments with no `%s` and no `%Ss` in the query are refused.
+//! - arguments with no `%s` and no `%Ss` in the query are refused; with no argument the query is one, as written.
 //!
 //! A failed query is its error chain, one message to a line, on the error stream. Exit codes: 0 printed; 1 refused (the reason on the
 //! error stream); 2 usage.
@@ -143,13 +143,14 @@ const Query = struct { text: []const u8, arg: ?[]const u8 = null };
 fn queriesOf(a: Allocator, positional: []const []const u8) Allocator.Error!union(enum) { queries: []const Query, refused: []const u8 } {
     const q = positional[0];
     const rest = positional[1..];
-    if (std.mem.indexOf(u8, q, "%Ss") != null) {
+    // With no argument the query is taken as written, `%s` and all, as Buck2 takes it.
+    if (rest.len > 0 and std.mem.indexOf(u8, q, "%Ss") != null) {
         const set = try std.mem.concat(a, u8, &.{ "set(", try std.mem.join(a, " ", rest), ")" });
         const out = try a.alloc(Query, 1);
         out[0] = .{ .text = try std.mem.replaceOwned(u8, a, q, "%Ss", set) };
         return .{ .queries = out };
     }
-    if (std.mem.indexOf(u8, q, "%s") != null) {
+    if (rest.len > 0 and std.mem.indexOf(u8, q, "%s") != null) {
         const out = try a.alloc(Query, rest.len);
         for (rest, out) |arg, *o| o.* = .{ .text = try std.mem.replaceOwned(u8, a, q, "%s", arg), .arg = arg };
         return .{ .queries = out };
@@ -237,16 +238,18 @@ fn evaluateAll(a: Allocator, view: graph.GraphView, resolver: *const labels.Reso
 fn print(a: Allocator, io: Io, resolver: *const labels.Resolver, args: Args, queries: []const Query, outcomes: []const Outcome) RunError!u8 {
     const multi = queries[0].arg != null;
     if (multi and args.format == .json and args.attributes.len == 0) return printByArg(a, io, resolver, queries, outcomes);
-    var merged: ?query.Result = null;
-    for (outcomes) |o| switch (o) {
+    // There is at least one query (queriesOf): the first result, and each after it merged in.
+    var result: query.Result = switch (outcomes[0]) {
         .failed => |chain| return failed(io, chain),
-        .result => |r| merged = if (merged) |m| merge(a, m, r) catch |e| switch (e) {
+        .result => |r| r,
+    };
+    for (outcomes[1..]) |o| switch (o) {
+        .failed => |chain| return failed(io, chain),
+        .result => |r| result = merge(a, result, r) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.MixedKinds => return failed(io, &.{"can only merge results of one kind"}),
-        } else r,
+        },
     };
-    // Every query answered: a multi-query has at least one, or its result is empty targets.
-    const result = merged orelse query.Result{ .targets = &.{} };
     var failure: query.Failure = .{};
     output.write(a, io.out, result, .{ .format = args.format, .attributes = args.attributes }, resolver, &failure) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,

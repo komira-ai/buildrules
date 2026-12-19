@@ -177,8 +177,16 @@ test "uquery: %s makes one query of each argument, their results merged, each ta
     try expectBoth(&files, &.{ "%s", "//pkg:a", "//pkg:e", "-a", "name" }, "exit 0\nout:\n{\n  \"root//pkg:a\": {\n    \"name\": \"a\"\n  },\n  \"root//pkg:e\": {\n    \"name\": \"e\"\n  }\n}\nerr:\n");
 }
 
-test "uquery: %Ss is one query of set(ARG ...)" {
+test "uquery: %Ss is one query of set(ARG ...); with no argument a query is taken as written, `%s` and all" {
     try expectBoth(&files, &.{ "deps(%Ss, 0)", "//pkg:e", "//pkg:a" }, "exit 0\nout:\nroot//pkg:e\nroot//pkg:a\nerr:\n");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "deps(%s)", "deps(%Ss)" }) |q| {
+        const memory = try run(a, &files, &.{q}, .memory);
+        try t.expect(std.mem.startsWith(u8, memory, "exit 1\nout:\nerr:\n"));
+        try t.expectEqualStrings(memory, try run(a, &files, &.{q}, .stored));
+    }
 }
 
 test "uquery: a multi-query with --json is an object from each argument to its result, or to the error of one that failed" {

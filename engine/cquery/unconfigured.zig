@@ -95,7 +95,8 @@ const Config = struct {
     }
 };
 
-/// The label whose canonical text (`cell//package:name`) is `text`, as a select's condition holds one.
+/// The label whose canonical text (`cell//package:name`) is `text`. A select's condition is always that text: engine/attrs resolves it
+/// where the value is read (node_value.zig's `Select`), so both separators are there.
 fn canonical(text: []const u8) labels.Label {
     const slashes = std.mem.indexOf(u8, text, "//").?;
     const colon = std.mem.lastIndexOfScalar(u8, text, ':').?;
