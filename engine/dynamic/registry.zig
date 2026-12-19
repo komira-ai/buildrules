@@ -38,6 +38,9 @@
 //! | a default | ``<method>: the function `<name>` of `<file>` has a default for `<parameter>`, a value of type `<type>`, which a store cannot keep`` |
 //! | an attribute | ``dynamic_output_new: the attribute `<attribute>` of `<callable>` holds a value of type `<type>`, which a store cannot keep`` |
 //!
+//! **A step's `ctx.actions`** is engine/actions's, with these two methods, and with what a module after this one adds to it
+//! (`Options.step_actions`; engine/anon adds its anon targets): step.zig.
+//!
 //! `f` must be a function made by `def` or `lambda`: ``dynamic_output: `f` must be a function made by `def` or `lambda`, got <repr>``.
 //! A parameter of another type is refused as Buck2's signature refuses it: ``<method>: for parameter <name>: got <type>, want <type>``.
 
@@ -62,6 +65,26 @@ pub const Options = struct {
     /// The kinds of host values that a store keeps besides those of engine/analysis and a `DynamicValue` (storable.zig of
     /// engine/analysis): the kinds a caller gives the analysis as `Inputs.storable_kinds`.
     storable_kinds: []const analysis.storable.Kind = &.{},
+    /// What a module after this one adds to the `ctx.actions` of each step (engine/anon: its anon targets), null for nothing
+    /// (step.zig). A step a step registers is given it too.
+    step_actions: ?StepActions = null,
+};
+
+/// The methods a module after this one adds to the `ctx.actions` of a step: `make(ctx, ev, x, then)` gives them for the step whose
+/// actions are `x` and whose analysis, once done, calls `then` (step.zig).
+pub const StepActions = struct {
+    ctx: *anyopaque,
+    make: *const fn (ctx: *anyopaque, ev: *Eval, x: *actions.Actions, then: analysis.Finish) Error!Added,
+};
+
+/// What `StepActions.make` gives one step.
+pub const Added = struct {
+    /// The step's `ctx.actions`: `x.value()` with the module's methods.
+    actions: Value,
+    /// Called with what the step's function returned; gives what the step reads in its place.
+    promises: analysis.context.Promises,
+    /// Called once every output of the step is bound, in place of `then`, which it calls.
+    finish: analysis.Finish,
 };
 
 /// The dynamic steps of one analysis: the target's, or a step's.

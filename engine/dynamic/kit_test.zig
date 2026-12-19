@@ -82,6 +82,9 @@ pub const Fixture = struct {
     cfg: *config.Configuration,
     done: std.ArrayList(Done) = .empty,
     failure: analysis.Failure = .{},
+    /// Whether each step's `ctx.actions` has what `Hooked` adds (`Options.step_actions`), and what that saw, in order.
+    hooked: bool = false,
+    log: std.ArrayList([]const u8) = .empty,
 
     pub const Done = struct {
         node: *const config.configured.Node,
@@ -124,7 +127,8 @@ pub const Fixture = struct {
         const o = try f.a.create(analysis.Outputs);
         o.* = try analysis.Outputs.init(f.a, n.label);
         const x = try actions.Actions.make(f.a, o, .{ .resolver = resolver, .project_root = "/project" });
-        const r = try dynamic.Registry.make(f.a, x, .{ .storable_kinds = &.{} });
+        const hook: dynamic.StepActions = .{ .ctx = f, .make = Hooked.make };
+        const r = try dynamic.Registry.make(f.a, x, .{ .storable_kinds = &.{}, .step_actions = if (f.hooked) hook else null });
         const c = try analysis.run(f.a, .{
             .node = n,
             .deps = .{ .ctx = f, .get = get },
@@ -154,6 +158,53 @@ pub const Fixture = struct {
             s = try std.mem.replaceOwned(u8, f.a, s, dir, try std.fmt.allocPrint(f.a, "{{{s}}}", .{d.node.label.label.name}));
         }
         return s;
+    }
+};
+
+/// What a module after this one adds to a step's `ctx.actions` in a test (`Fixture.hooked`): the attribute `hooked`, the string
+/// `"yes"`; what the step's function returned, a function called with no arguments and what it gives read in its place (as a promise
+/// is read), each logged `returned <repr>`; and, once the step's own finish ran, `finish after <n> records`.
+const Hooked = struct {
+    f: *Fixture,
+    x: *actions.Actions,
+    then: analysis.Finish,
+
+    fn make(ctx: *anyopaque, ev: *eval.interp.Eval, x: *actions.Actions, then: analysis.Finish) eval.interp.Error!dynamic.Added {
+        const h = try ev.arena.create(Hooked);
+        h.* = .{ .f = @ptrCast(@alignCast(ctx)), .x = x, .then = then };
+        return .{
+            .actions = .{ .host = .{ .kind = &kind, .ptr = h } },
+            .promises = .{ .ctx = h, .call = promises },
+            .finish = .{ .ctx = h, .call = finish },
+        };
+    }
+
+    const kind: eval.value.HostKind = .{ .name = "HookedActions", .repr = write, .attr = attr };
+
+    fn of(ptr: *const anyopaque) *Hooked {
+        return @ptrCast(@alignCast(@constCast(ptr)));
+    }
+
+    fn write(_: *const anyopaque, w: *std.Io.Writer, _: usize) std.Io.Writer.Error!void {
+        return w.writeAll("<hooked actions>");
+    }
+
+    fn attr(ev: *eval.interp.Eval, ptr: *const anyopaque, name: []const u8) eval.interp.Error!?eval.value.Value {
+        if (std.mem.eql(u8, name, "hooked")) return .{ .string = "yes" };
+        return try eval.ops.attr(ev, of(ptr).x.value(), name);
+    }
+
+    fn promises(ctx: *anyopaque, ev: *eval.interp.Eval, returned: eval.value.Value) eval.interp.Error!eval.value.Value {
+        const h = of(ctx);
+        try h.f.log.append(h.f.a, try std.fmt.allocPrint(h.f.a, "returned {s}", .{try eval.value.toRepr(ev, returned)}));
+        if (returned != .function) return returned;
+        return eval.call.callValue(ev, returned, .{ .positional = &.{} });
+    }
+
+    fn finish(ctx: *anyopaque, ev: *eval.interp.Eval) eval.interp.Error!void {
+        const h = of(ctx);
+        try h.then.call(h.then.ctx, ev);
+        try h.f.log.append(h.f.a, try std.fmt.allocPrint(h.f.a, "finish after {d} records", .{h.x.records.len}));
     }
 };
 
@@ -261,9 +312,16 @@ fn pathOf(a: Allocator, x: *const analysis.Artifact) ![]const u8 {
 /// some; or `step <n> waits for <path>` (`step <m>`). When `steps` is false no step runs. A failure of the analysis or of a step is
 /// the whole outcome: `error: <message>`. `made`: what the executor writes for an action that is no write (`Executor`).
 pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8, made: []const [2][]const u8, steps: bool) ![]const u8 {
+    return outcomeOf(a, files, target, made, steps, false);
+}
+
+/// `outcome`, each step given what `Hooked` adds when `hooked` is true, and what that saw in a step written after its records, each
+/// line `hook: <what>`.
+pub fn outcomeOf(a: Allocator, files: []const [2][]const u8, target: []const u8, made: []const [2][]const u8, steps: bool, hooked: bool) ![]const u8 {
     var f: Fixture = undefined;
     f.init(a, files) catch |e| return if (e == error.Refused) error.OutOfMemory else e;
     defer f.deinit();
+    f.hooked = hooked;
     const d = f.analyse(target) catch |e| switch (e) {
         error.AnalysisFailed => return f.plain(try std.fmt.allocPrint(a, "error: {s}", .{f.failure.message})),
         error.Refused => return std.fmt.allocPrint(a, "error: {s}", .{f.graph.message}),
@@ -299,6 +357,8 @@ pub fn outcome(a: Allocator, files: []const [2][]const u8, target: []const u8, m
                 for (done.records) |r| try w.print("\n  {s}", .{try describe(a, r)});
                 for (done.pending) |q| try w.print("\n  {s}", .{try describePending(a, q)});
                 if (done.providers.providers.len != 0) try w.print("\n  providers {s}", .{try reprOf(a, done.providers.toValue())});
+                for (f.log.items) |l| try w.print("\n  hook: {s}", .{l});
+                f.log.clearRetainingCapacity();
                 try exec.runAll(done.records);
                 try queue.appendSlice(a, done.pending);
             },
@@ -335,19 +395,25 @@ pub fn expectOutcome(files: []const [2][]const u8, target: []const u8, made: []c
 
 /// `expectOutcome`, with no step run when `steps` is false.
 pub fn expectOutcomeOf(files: []const [2][]const u8, target: []const u8, made: []const [2][]const u8, steps: bool, want: []const u8) !void {
+    try expectHookedOf(files, target, made, steps, false, want);
+}
+
+/// `expectOutcomeOf`, each step given what `Hooked` adds when `hooked` is true (`outcomeOf`).
+pub fn expectHookedOf(files: []const [2][]const u8, target: []const u8, made: []const [2][]const u8, steps: bool, hooked: bool, want: []const u8) !void {
     const Run = struct {
         files: []const [2][]const u8,
         target: []const u8,
         made: []const [2][]const u8,
         steps: bool,
+        hooked: bool,
         want: []const u8,
         fn run(r: @This(), a: Allocator, refused: bool) !void {
-            const got = try outcome(a, r.files, r.target, r.made, r.steps);
+            const got = try outcomeOf(a, r.files, r.target, r.made, r.steps, r.hooked);
             if (!refused) return t.expectEqualStrings(r.want, got);
             if (!std.mem.eql(u8, got, r.want)) try t.expect(std.mem.startsWith(u8, got, "error: "));
         }
     };
-    try sweepRuns(Run{ .files = files, .target = target, .made = made, .steps = steps, .want = want }, Run.run);
+    try sweepRuns(Run{ .files = files, .target = target, .made = made, .steps = steps, .hooked = hooked, .want = want }, Run.run);
 }
 
 /// The files of a package `RULES` that loads `r` from `defs.bzl` (`bzl`) and declares `build`.
@@ -370,6 +436,12 @@ pub fn one(comptime top: []const u8, comptime body: []const u8) [2][2][]const u8
 pub fn expectBody(comptime top: []const u8, comptime body: []const u8, made: []const [2][]const u8, want: []const u8) !void {
     const fs = comptime one(top, body);
     return expectOutcome(&fs, "//:t", made, want);
+}
+
+/// Expects `//:t` of `one(top, body)`, its steps run, each given what `Hooked` adds, to give `want`.
+pub fn expectHooked(comptime top: []const u8, comptime body: []const u8, want: []const u8) !void {
+    const fs = comptime one(top, body);
+    return expectHookedOf(&fs, "//:t", &.{}, true, true, want);
 }
 
 /// Expects `//:t` of `one(top, body)`, its steps run, to fail with `message`.
