@@ -71,7 +71,7 @@ const p_build =
     \\lib(name = "lib", src = "lib.c")
     \\app(name = "app", src = "main.c", deps = [":lib"])
     \\lib(name = "other", src = "other.c")
-    \\group(name = "g", srcs = ["g.txt"])
+    \\group(name = "g", srcs = ["g.txt"], visibility = ["PUBLIC"])
     \\dirs(name = "d", dir = "data")
     \\dyn(name = "dy", dep = ":g")
     \\tool(name = "tc")

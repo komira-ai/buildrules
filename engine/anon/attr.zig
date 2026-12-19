@@ -47,6 +47,12 @@
 //!
 //! A request as an attribute is not in Buck2, whose anon target's attributes are plain values, labels and artifacts: a chain of
 //! requests there takes one `map` of a promise for each link, here none (docs/design/cargo-units.md, section 3.6).
+//!
+//! **References.** Four kinds of value are written by what names them in this job, not by what they hold: a dependency by its configured
+//! label, a request by the digest of its anon target's key (which holds that anon target's name), a source or bound output artifact by its
+//! identity, a promise artifact by its promise's id. `Coerced.references` holds each, in the order written, with the bytes of `encoding`
+//! that name it: the key a store keeps an anon target's result under (engine/key's anon_key.zig) writes each of them by its content in
+//! their place, so that it holds no name.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -80,6 +86,27 @@ pub const Coerced = struct {
     promised: []const *const Promised,
     /// The requests given as dependencies, at any depth, in order: the anon target's analysis analyses each first (cache.zig).
     requests: []const Request = &.{},
+    /// Each value of `encoding` written by what names it in this job (the file comment), in order.
+    references: []const Reference = &.{},
+};
+
+/// A value among the attributes written by what names it in this job (the file comment): the bytes `encoding[start..end]` that name it
+/// (a string, `<length>:<bytes>`), and what it is.
+pub const Reference = struct {
+    start: usize,
+    end: usize,
+    what: What,
+
+    pub const What = union(enum) {
+        /// A configured target's providers, written by its configured label.
+        dependency: *const Dependency,
+        /// Another anon target's request, written by the digest of its key.
+        request: *Entry,
+        /// A source or a bound output artifact, written by its identity (`Artifact.key`).
+        artifact: *const Artifact,
+        /// A promise artifact, written by its promise's id.
+        promise: *const Promised,
+    };
 };
 
 /// Another anon target's request given as a dependency: its entry, and the `Dependency` among the attributes, whose providers its
@@ -132,6 +159,7 @@ pub fn coerceAll(ev: *Eval, rule: *const rule_mod.spec.Rule, given: *eval.value.
         .encoding = c.enc.items,
         .promised = c.promised.items,
         .requests = c.requests.items,
+        .references = c.references.items,
     };
 }
 
@@ -188,6 +216,7 @@ const Coercer = struct {
     enc: std.ArrayList(u8) = .empty,
     promised: std.ArrayList(*const Promised) = .empty,
     requests: std.ArrayList(Request) = .empty,
+    references: std.ArrayList(Reference) = .empty,
     /// Set once an append to `enc` was refused, after which `coerceAll` fails with `error.OutOfMemory`: `str` and `tag` cannot fail, so a
     /// refused append is one error arm (`put`) rather than one at each write.
     refused: bool = false,
@@ -204,6 +233,13 @@ const Coercer = struct {
         c.put(decimal(&buf, s.len));
         c.put(":");
         c.put(s);
+    }
+
+    /// Writes the string `s` (`str`) as a reference to `what`.
+    fn ref(c: *Coercer, s: []const u8, what: Reference.What) Allocator.Error!void {
+        const start = c.enc.items.len;
+        c.str(s);
+        try c.references.append(c.ev.arena, .{ .start = start, .end = c.enc.items.len, .what = what });
     }
 
     /// Writes the tag `t` and the count `n`: `<t><n>;`.
@@ -274,12 +310,12 @@ const Coercer = struct {
                 if (d.kind == .toolchain_dep) return ev.fail("`transition_dep`, and `toolchain_dep` are not supported. By design, anon targets do not support configurations/transitions.", &.{});
                 if (dep) |x| {
                     c.tag('P', 0);
-                    c.str(x.label.text);
+                    try c.ref(x.label.text, .{ .dependency = x });
                     return v;
                 }
                 const e = request.?.entry;
                 c.tag('Q', 0);
-                c.str(&e.digest);
+                try c.ref(&e.digest, .{ .request = e });
                 const l = try analysis.label.make(ev.arena, .providers, .{ .label = e.coerced.name, .cfg = .{ .name = "<unspecified>" } });
                 const y = try ev.arena.create(Dependency);
                 y.* = .{ .label = analysis.label.Label.fromValue(l).?, .collection = &unresolved };
@@ -290,14 +326,14 @@ const Coercer = struct {
                 if (x.base == .promise) {
                     const p = x.base.promise;
                     c.tag('R', @intFromBool(p.content_based));
-                    c.str(p.promise.id);
+                    try c.ref(p.promise.id, .{ .promise = p });
                     c.str(p.short_path orelse "\x00");
                     try c.promised.append(ev.arena, p);
                     return analysis.artifact.promiseValue(ev.arena, .{ .promise = p.promise, .declared_at = null, .short_path = p.short_path, .content_based = p.content_based });
                 }
                 const bound = (try analysis.artifact.input(ev, v)).?;
                 c.tag('A', 0);
-                c.str(bound.key);
+                try c.ref(bound.key, .{ .artifact = bound });
                 // Buck2 gives it without its associated artifacts (`get_bound_artifact`).
                 if (bound.associated.len == 0) return bound.toValue();
                 return (try analysis.artifact.withAssociated(ev.arena, bound, &.{})).toValue();
@@ -384,6 +420,7 @@ const Coercer = struct {
         const written = c.enc.items.len;
         const given = c.promised.items.len;
         const asked = c.requests.items.len;
+        const named = c.references.items.len;
         var errors: std.ArrayList([]const u8) = .empty;
         for (alternatives, 0..) |t, i| {
             c.tag('O', i);
@@ -392,6 +429,7 @@ const Coercer = struct {
             c.enc.shrinkRetainingCapacity(written);
             c.promised.shrinkRetainingCapacity(given);
             c.requests.shrinkRetainingCapacity(asked);
+            c.references.shrinkRetainingCapacity(named);
         }
         if (errors.items.len == 0) return ev.fail("Used one_of with an empty list.", &.{});
         if (errors.items.len == 1) return ev.fail("{}", &.{.{ .s = errors.items[0] }});

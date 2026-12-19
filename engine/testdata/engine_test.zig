@@ -159,3 +159,38 @@ test "a translation answers OutOfMemory when an allocation fails" {
         break;
     }
 }
+
+test "the real engine's cquery sends a query expression and a recursive pattern to engine/cquery and a list of target patterns to engine/config" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try kit.memTree(a, &.{
+        .{ "RULES.toml", "build_file_name = \"BUCK\"\nglobals = \"defs.bzl\"\n\n[cells]\n\"root\" = \".\"\n" },
+        .{ "defs.bzl", "def _i(ctx):\n    return []\n\ns = rule(impl = _i, attrs = {})\n" },
+        .{ "BUCK", "s(name = \"z\")\ns(name = \"a\")\n" },
+    });
+    const e = engine.real();
+    // An expression is engine/cquery's, which refuses a target the package does not have in its own words.
+    var out: std.Io.Writer.Allocating = .init(a);
+    var err: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 1), e.run(t.allocator, m.tree(), .{ .verb = .cquery, .args = &.{"set(root//:nope)"} }, &out.writer, &err.writer));
+    try t.expectEqualStrings("Unknown target `nope` from package `root//`.\n", err.written());
+    try t.expectEqualStrings("", out.written());
+    // A set of the targets that exist prints them, one configured label to a line.
+    var out2: std.Io.Writer.Allocating = .init(a);
+    var err2: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), e.run(t.allocator, m.tree(), .{ .verb = .cquery, .args = &.{"set(root//:a root//:z)"} }, &out2.writer, &err2.writer));
+    try t.expectEqualStrings("root//:a (<unspecified>)\nroot//:z (<unspecified>)\n", out2.written());
+    try t.expectEqualStrings("", err2.written());
+    // A recursive pattern is engine/cquery's too: engine/config's cquery does not take one.
+    var out3: std.Io.Writer.Allocating = .init(a);
+    var err3: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 0), e.run(t.allocator, m.tree(), .{ .verb = .cquery, .args = &.{"//..."} }, &out3.writer, &err3.writer));
+    try t.expectEqualStrings("root//:a (<unspecified>)\nroot//:z (<unspecified>)\n", out3.written());
+    // A list of target patterns is engine/config's.
+    var out4: std.Io.Writer.Allocating = .init(a);
+    var err4: std.Io.Writer.Allocating = .init(a);
+    try t.expectEqual(@as(u8, 1), e.run(t.allocator, m.tree(), .{ .verb = .cquery, .args = &.{ "root//:a", "//..." } }, &out4.writer, &err4.writer));
+    try t.expectEqualStrings("", out4.written());
+    try t.expectEqualStrings("cquery: the recursive pattern `//...` is not taken: give a target or a package\n", err4.written());
+}

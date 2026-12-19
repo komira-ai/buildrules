@@ -11,8 +11,14 @@
 //! - `dep`, `exec_dep`, `toolchain_dep`: a label; the value keeps the attribute's kind and the providers it requires.
 //! - `transition_dep`: a label; with no `cfg` on the attribute, a pair `(dep, transition)` of two labels.
 //! - `label`: a label. `plugin_dep`: a label with no sub-target (``Expected target label without name. Got `<text>` ``).
-//! - `arg`: the string read into its literals and macros, each label or path of a macro read as here (macros.zig). `query`: the
-//!   string as written (the evaluation of a query is a later part of the engine).
+//! - `arg`: the string read into its literals and macros, each label or path of a macro read as here (macros.zig).
+//! - `query` (and the query of a macro): the string is parsed as Buck2's `QueryAttrType::coerce` parses it, and each target literal of it
+//!   (the arguments of the functions that take targets, the words of `set(...)`, the operands of `+`, `-` and `^`) is read as a label,
+//!   as `coerce_providers_label` reads one. The value keeps the string as written and each literal once, sorted by text, with the byte
+//!   range of its first visit. A string that does not parse, a function no table names, and a literal that is not a label (a pattern
+//!   such as `//foo:` or `//foo/...`, or `$declared_deps`) are refused, each with the chain Buck2's error has: the message of the query
+//!   and the two lines that point at it, or `Error evaluating expression:` and the two lines that point at the literal, then
+//!   ``Error parsing target pattern `<text>` `` and the cause. A literal that names a sub-target is kept (Buck2 warns of it).
 //! - `source`: a string with a `:` or a `//` is first read as a label, and is the label when it parses. Else, or when it does not, it is a
 //!   path of the package, after a leading `./` and a trailing `/` are dropped (`.` is the package's own directory). The path must be a
 //!   forward relative path (labels' text), be read in a build file (``Expected a package: `<path>` can only be specified in a build
@@ -43,6 +49,7 @@ const AttrType = types.AttrType;
 const node_value = @import("node_value.zig");
 const NodeValue = node_value.NodeValue;
 const LabelValue = node_value.LabelValue;
+const query_syntax = @import("query_syntax");
 
 /// Where the values of a coercion are read.
 pub const Labels = struct {
@@ -135,6 +142,56 @@ pub fn parse(ctx: *Ctx, s: []const u8) Error!LabelValue {
     // The cell is the resolver's: copied, so the value holds only memory of the arena.
     const owned: labels.Label = .{ .cell = try ctx.arena.dupe(u8, l.cell), .package = l.package, .name = l.name, .sub = l.sub };
     return .{ .label = owned, .text = try owned.text(ctx.arena) };
+}
+
+/// The query `s` is, with its target literals (Buck2's `QueryAttrType::coerce`, the module comment says how it reads); or the refusal.
+pub fn query(ctx: *Ctx, s: []const u8) Error!*const node_value.Query {
+    const text = try ctx.arena.dupe(u8, s);
+    var qf: query_syntax.Failure = .{};
+    const expr = query_syntax.syntax.parse(ctx.arena, text, &qf) catch |e| return queryRefused(ctx, e, qf);
+    var reader: LiteralReader = .{ .ctx = ctx };
+    const visitor: query_syntax.literals.Visitor = .{ .ptr = &reader, .pattern = LiteralReader.pattern };
+    query_syntax.literals.visit(ctx.arena, text, &expr, visitor, &qf) catch |e| return queryRefused(ctx, e, qf);
+    const kept = try query_syntax.literals.coercionSet(ctx.arena, reader.visited.items);
+    const literals = try ctx.arena.alloc(node_value.QueryLiteral, kept.len);
+    for (literals, kept) |*out, l| {
+        // The first visit of a text read it, and each later one reads it the same.
+        out.* = .{ .start = l.start, .end = l.end, .target = reader.targets.get(l.text).? };
+    }
+    const out = try ctx.arena.create(node_value.Query);
+    out.* = .{ .text = text, .literals = literals };
+    return out;
+}
+
+/// Reads each literal a visit hands over as a label, and keeps the visits in order, and the label of each text.
+const LiteralReader = struct {
+    ctx: *Ctx,
+    visited: std.ArrayList(query_syntax.literals.Literal) = .empty,
+    targets: std.StringHashMapUnmanaged(LabelValue) = .empty,
+
+    fn pattern(ptr: *anyopaque, a: Allocator, literal: query_syntax.literals.Literal, failure: *query_syntax.Failure) query_syntax.Error!void {
+        const r: *LiteralReader = @ptrCast(@alignCast(ptr));
+        const target = parse(r.ctx, literal.text) catch |e| {
+            if (e != error.Coerce) return error.OutOfMemory;
+            // The coercion's chain has the root first; the query's has the outermost first.
+            const messages = r.ctx.failure.messages.items;
+            const chain = try a.alloc([]const u8, messages.len);
+            for (chain, 0..) |*m, i| m.* = messages[messages.len - 1 - i];
+            failure.* = .{ .class = .literal, .chain = chain };
+            return error.QueryFailed;
+        };
+        try r.visited.append(a, literal);
+        _ = try r.targets.getOrPutValue(a, literal.text, target);
+    }
+};
+
+/// The refusal of a query: `qf`'s chain, the root first as the coercion keeps its own.
+fn queryRefused(ctx: *Ctx, e: query_syntax.Error, qf: query_syntax.Failure) Error {
+    if (e == error.OutOfMemory) return error.OutOfMemory;
+    ctx.failure.messages.clearRetainingCapacity();
+    var i = qf.chain.len;
+    while (i > 0) : (i -= 1) try ctx.failure.messages.append(ctx.arena, qf.chain[i - 1]);
+    return error.Coerce;
 }
 
 fn labelsOf(ctx: *Ctx) Error!*Labels {

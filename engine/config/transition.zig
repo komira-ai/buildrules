@@ -419,7 +419,8 @@ pub fn starlark(g: *Graph, ev: *Eval, v: NodeValue) EvalError!Value {
         .none, .select, .concat, .select_fail, .select_incompatible => .none,
         .bool => |b| .{ .bool = b },
         .int => |i| Value.of(i),
-        .string, .enum_variant, .query => |s| .{ .string = s },
+        .string, .enum_variant => |s| .{ .string = s },
+        .query => |q| .{ .string = q.text },
         .arg => |x| .{ .string = x.text },
         .list, .tuple => |xs| {
             const out = try ev.arena.alloc(Value, xs.len);

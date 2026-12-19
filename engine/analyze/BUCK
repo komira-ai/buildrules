@@ -26,6 +26,7 @@ engine_module(
         "validity_test.zig",
     ],
     test_deps = [
+        "//engine/attrs:attrs",
         "//engine/rules_toml:rules_toml",
     ],
 )

@@ -5,8 +5,9 @@
 //! a tree; `--json` and `--json-lines` in ARGS are dropped (the engine's `--json` prints the objects `--json-lines` prints one on a line,
 //! and the `labels` match reads either form); every other argument is passed as written, and the engine refuses a flag it does not have.
 //! Buck2's `targets` without `--json` prints labels: a case reads that list with the `labels` match, which reads the JSON objects.
-//! `cquery ARGS` is the engine's `cquery ARGS` and `ctargets ARGS` the engine's `ctargets ARGS` (engine/config's text form of Buck2's
-//! `ctargets`), the arguments as written. Any other command of Buck2 (`uquery`, `build`, `audit`, ...) has no command of the engine over a
+//! `cquery ARGS` is the engine's `cquery ARGS`, the arguments as written: engine/cquery's command when its `wants` says the arguments are a
+//! query expression (or have `--target-universe` or `--json`), else engine/config's, which takes target patterns. `ctargets ARGS` is the
+//! engine's `ctargets ARGS` (engine/config's text form of Buck2's `ctargets`), the arguments as written. Any other command of Buck2 (`uquery`, `build`, `audit`, ...) has no command of the engine over a
 //! tree yet: it is refused, and the case fails with that reason.
 //!
 //! Both commands give the build files the globals of engine/config (the configuration rules and providers, `providers.natives`).
@@ -17,6 +18,7 @@ const Writer = std.Io.Writer;
 const tree = @import("tree");
 const rule = @import("rule");
 const config = @import("config");
+const cquery = @import("cquery");
 
 /// The commands of the engine the harness runs.
 pub const Verb = enum { targets, cquery, ctargets };
@@ -60,14 +62,19 @@ pub const Engine = struct {
 
 var no_state: u8 = 0;
 
-/// The engine itself: `targets` is engine/rule's `buildrules targets --json`, and `cquery` and `ctargets` are engine/config's, over the tree.
+/// The engine itself: `targets` is engine/rule's `buildrules targets --json`, and `cquery` is engine/cquery's for an expression and engine/config's for
+/// target patterns, and `ctargets` is engine/config's, over the tree.
 pub fn real() Engine {
     return .{ .ctx = &no_state, .runFn = runReal };
 }
 
 fn runReal(_: *anyopaque, gpa: Allocator, repo: tree.Tree, command: Command, out: *Writer, err: *Writer) u8 {
     switch (command.verb) {
-        .cquery => return config.cquery.run(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
+        .cquery => {
+            const io: cquery.command.Io = .{ .gpa = gpa, .out = out, .err = err, .tree = repo };
+            if (cquery.command.wants(command.args)) return cquery.command.run(io, command.args);
+            return config.cquery.run(io, command.args);
+        },
         .ctargets => return config.cquery.runCtargets(.{ .gpa = gpa, .out = out, .err = err, .tree = repo }, command.args),
         .targets => {
             // The globals live as long as the run.

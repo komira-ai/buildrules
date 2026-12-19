@@ -8,7 +8,8 @@
 //!   refusal as the chain of Buck2's messages.
 //! - deps.zig: the coercion of the dependency kinds (`dep`, `exec_dep`, `toolchain_dep`, `transition_dep`, `source`, `label`, `arg`,
 //!   `query`, `plugin_dep`): a label parsed by engine/labels where the value is read (`Labels`), a source checked against the package's
-//!   tree (`Package`), each path the check reads read once and through that tree.
+//!   tree (`Package`), each path the check reads read once and through that tree, and a query parsed (engine/query_syntax) with its target
+//!   literals read as labels.
 //! - macros.zig: the value of `attrs.arg`, a string read into its literals and macros (`$(location ...)`, `$(exe ...)`, a user's
 //!   placeholder, ...) with Buck2's parser, its texts and its refusals.
 //! - transition.zig: the transition object `transition()` makes, which `attrs.transition_dep`, `attrs.split_transition_dep` and a

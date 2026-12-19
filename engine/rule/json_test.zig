@@ -17,6 +17,7 @@ fn lv(text: []const u8, cell: []const u8, package: []const u8, name: []const u8)
 
 const dep_a = lv("root//a:a", "root", "a", "a");
 const dep_b = lv("root//b:b[sub]", "root", "b", "b");
+const dep_q = lv("root//q:q", "root", "q", "q");
 const one: NodeValue = .{ .int = 1 };
 /// `"$(location root//a:a) -c"`, as attrs' macros.zig reads it.
 const arg_location: attrs.macros.Arg = .{ .parts = &.{ .{ .macro = .{ .what = .{ .location = .{ .target = dep_a, .kind = .dep } } } }, .{ .literal = " -c" } }, .text = "$(location root//a:a) -c" };
@@ -80,7 +81,7 @@ test "json: each kind of value is written as Buck2 writes it" {
     try expectWritten("\"s\"", .{ .string = "s" });
     try expectWritten("\"variant\"", .{ .enum_variant = "variant" });
     try expectWritten("\"$(location root//a:a) -c\"", .{ .arg = &arg_location });
-    try expectWritten("\"deps(:a)\"", .{ .query = "deps(:a)" });
+    try expectWritten("\"deps(:a)\"", .{ .query = &.{ .text = "deps(:a)" } });
     try expectWritten("[1,\"x\"]", .{ .list = &.{ one, .{ .string = "x" } } });
     try expectWritten("[]", .{ .tuple = &.{} });
     try expectWritten("[1,true]", .{ .tuple = &.{ one, .{ .bool = true } } });
@@ -110,7 +111,7 @@ test "json: a dict is an object sorted by key, a key of the same text kept once 
         .{ .key = .{ .string = "b" }, .value = one },
         .{ .key = .{ .enum_variant = "a" }, .value = .none },
         .{ .key = .{ .arg = &arg_c }, .value = one },
-        .{ .key = .{ .query = "d" }, .value = one },
+        .{ .key = .{ .query = &.{ .text = "d" } }, .value = one },
         .{ .key = .{ .one_of = .{ .value = &.{ .string = "e" }, .index = 0 } }, .value = one },
         .{ .key = .{ .dep = &.{ .target = dep_a, .kind = .dep } }, .value = one },
         .{ .key = .{ .label = &dep_b }, .value = one },
@@ -172,6 +173,7 @@ test "json: buck.deps holds each dependency once per kind, in Buck2's order of k
         .{ .dict = &.{.{ .key = .{ .dep = &.{ .target = tool, .kind = .exec_dep } }, .value = .none }} },
         .{ .select = &.{ .branches = &.{.{ .condition = "root//c:d", .value = .{ .plugin_dep = &exec } }}, .default = null } },
         .{ .select_fail = "x" },
+        .{ .query = &.{ .text = "deps(//q:q)", .literals = &.{.{ .start = 5, .end = 10, .target = dep_q }} } },
         .none,
     } };
     const given = try a.dupe(?NodeValue, &.{ .{ .string = "n" }, deep, null });
@@ -182,11 +184,11 @@ test "json: buck.deps holds each dependency once per kind, in Buck2's order of k
     try t.expectEqualStrings(
         \\  {
         \\    "buck.type":"other//defs.bzl@root:r",
-        \\    "buck.deps":["root//b:b","root//a:a","root//b:b","root//t:run","root//t:cc","root//t:cc","root//a:a","root//t:run"],
+        \\    "buck.deps":["root//b:b","root//a:a","root//q:q","root//b:b","root//t:run","root//t:cc","root//t:cc","root//a:a","root//t:run"],
         \\    "buck.inputs":["root//p/d/x.c","root//p/d/y.c","root//p/f.c","root//p/f.c"],
         \\    "buck.package":"root//p",
         \\    "name":"n",
-        \\    "deep":["root//a:a","root//t:cc",["root//b:b[sub]","root//b:b[sub]"],{"k":"root//a:a"},"root//p/d",{"__type":"selector","entries":{"DEFAULT":"root//p/f.c","root//c:c":"root//t:run"}},{"__type":"concat","items":["root//p/f.c","root//t:cc"]},"root//a:a",{"root//t:cc":null},{"__type":"selector","entries":{"root//c:d":"root//t:run"}},{"__type":"select_fail","message":"x"},null]
+        \\    "deep":["root//a:a","root//t:cc",["root//b:b[sub]","root//b:b[sub]"],{"k":"root//a:a"},"root//p/d",{"__type":"selector","entries":{"DEFAULT":"root//p/f.c","root//c:c":"root//t:run"}},{"__type":"concat","items":["root//p/f.c","root//t:cc"]},"root//a:a",{"root//t:cc":null},{"__type":"selector","entries":{"root//c:d":"root//t:run"}},{"__type":"select_fail","message":"x"},"deps(//q:q)",null]
         \\  }
     , out.written());
 }
@@ -208,7 +210,7 @@ test "json: the target of each macro of an arg is in buck.deps by the macro's ki
         .{ .macro = .{ .what = .{ .location = .{ .target = tc, .kind = .toolchain_dep } } } },
         .{ .macro = .{ .write_to_file = true, .what = .{ .source = &file } } },
         .{ .macro = .{ .what = .{ .unkeyed = "cc" } } },
-        .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "deps(:x)" } } } },
+        .{ .macro = .{ .what = .{ .query = .{ .expansion = .targets, .query = "deps(//q:q)", .literals = &.{.{ .start = 5, .end = 10, .target = dep_q }} } } } },
     });
     const given = try a.dupe(?NodeValue, &.{ .{ .string = "n" }, .{ .arg = cmd }, null });
     const node: rule.Node = .{ .label = .{ .cell = "root", .package = "p", .name = "n" }, .text = "root//p:n", .rule = r, .given = given };
@@ -218,11 +220,11 @@ test "json: the target of each macro of an arg is in buck.deps by the macro's ki
     try t.expectEqualStrings(
         \\  {
         \\    "buck.type":"other//defs.bzl@root:r",
-        \\    "buck.deps":["root//a:a","root//t:run","root//t:cc","root//t:tc"],
+        \\    "buck.deps":["root//a:a","root//t:run","root//q:q","root//t:cc","root//t:tc"],
         \\    "buck.inputs":["root//p/f.c"],
         \\    "buck.package":"root//p",
         \\    "name":"n",
-        \\    "cmd":"$(location root//a:a) $(exe root//t:cc)$(flags root//t:run)$(location_toolchain root//t:tc[x])$(@src f.c)$(cc)$(query_targets deps(:x))"
+        \\    "cmd":"$(location root//a:a) $(exe root//t:cc)$(flags root//t:run)$(location_toolchain root//t:tc[x])$(@src f.c)$(cc)$(query_targets deps(//q:q))"
         \\  }
     , out.written());
 }

@@ -3,7 +3,8 @@
 //! (graph_test.zig), and its refusals and errors with the allocation and store sweeps (failures_test.zig); the target job
 //! (target_job_test.zig, and its refusals and sweeps in target_job_failures_test.zig, over the repository of repo_kit_test.zig), the store
 //! watch it runs the executor through (store_watch_test.zig), the inputs of a target's actions (action_inputs_test.zig) and the paths of
-//! its input tree (input_paths_test.zig); kit_test.zig holds what they share.
+//! its input tree (input_paths_test.zig); kit_test.zig holds what they share. The stored results of anon targets: anon_results_test.zig,
+//! over the jobs of anon_kit_test.zig.
 const std = @import("std");
 const module = @import("job.zig");
 
@@ -18,6 +19,7 @@ test {
     _ = @import("store_watch_test.zig");
     _ = @import("action_inputs_test.zig");
     _ = @import("input_paths_test.zig");
+    _ = @import("anon_results_test.zig");
 }
 
 test "job: the module answers to the name engine/modules.bzl lists it by" {

@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const kit = @import("kit_test.zig");
 const config = @import("config.zig");
+const attrs = @import("attrs");
 const t = std.testing;
 
 /// rules/matrix.bzl's `_impl`, as that file has it: the target platform with the constraint value `refs.value` set, tagged once. Its
@@ -407,7 +408,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
         \\        refs.mac[PlatformInfo].label == "root//cfg:macos_arm64",
         \\        type(platform) == "PlatformInfo" and platform.label == "root//cfg:linux_x86_64",
         \\        len(platform.configuration.constraints) == 2 and platform.configuration.values == {} and platform.configuration.root_values == {},
-        \\        attrs.n == 14 and attrs.flag == True and attrs.s == "x" and attrs.choice == "red" and attrs.cmd == "c" and attrs.q == "deps(x)",
+        \\        attrs.n == 14 and attrs.flag == True and attrs.s == "x" and attrs.choice == "red" and attrs.cmd == "c" and attrs.q == "deps(:b)",
         \\        attrs.names == ["a", "b"] and attrs.pair == ("p", 1) and attrs.env == {"k": "v"},
         \\        attrs.dep == "root//pkg:b" and attrs.td == "root//pkg:b" and attrs.lab == "root//pkg:b" and attrs.src_label == "root//pkg:b",
         \\        attrs.either == 3 and attrs.opt == None and attrs.missing == None,
@@ -432,7 +433,7 @@ test "transition: impl is given the platform, the providers of each ref, and the
     ;
     const build =
         \\load(":defs.bzl", "look")
-        \\look(name = "t", n = 14, flag = True, s = "x", choice = "red", cmd = "c", q = "deps(x)", names = ["a", "b"], pair = ("p", 1),
+        \\look(name = "t", n = 14, flag = True, s = "x", choice = "red", cmd = "c", q = "deps(:b)", names = ["a", "b"], pair = ("p", 1),
         \\     env = {"k": "v"}, dep = ":b", td = ":b", lab = ":b", src = "f.txt", src_label = ":b", either = 3)
         \\stub(name = "b")
         \\
@@ -653,7 +654,7 @@ test "transition: a transition_dep in a package not yet loaded loads it, and eac
     const files = [_][2][]const u8{
         .{ "pkg/defs.bzl", defs },
         .{ "pkg/RULES", "load(\":defs.bzl\", \"at\")\nat(name = \"a\", deps = [\"//other:b\"])\n" },
-        .{ "other/RULES", "stub(name = \"b\")\n" },
+        .{ "other/RULES", "stub(name = \"b\", visibility = [\"PUBLIC\"])\n" },
     };
     const want = "exit 0\nout:\n{\n  \"root//pkg:a ({L})\": {\n    \"deps\": [\n      \"root//other:b ({LA})\"\n    ]\n  }\n}\nerr:\n";
     try kit.expectCquery(&files, &.{ "//pkg:a", on_linux, "-a", "deps" }, try fill(arena.allocator(), want));
@@ -727,4 +728,40 @@ test "transition: the repr of a ref's providers written to a stream with less ro
             try t.expectEqualStrings(want, w.buffered());
         }
     }
+}
+
+const kinds_defs = moved_defs ++ "at = rule(impl = _r, attrs = {\"deps\": attrs.list(attrs.transition_dep(cfg = TR), default = [])})\n";
+
+const kinds_build =
+    \\load(":defs.bzl", "at", "moved")
+    \\moved(name = "m", deps = [":b"])
+    \\at(name = "x", deps = [":b"])
+    \\stub(name = "b")
+    \\
+;
+
+fn dependencyKinds(a: Allocator) !void {
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", kinds_defs }, .{ "pkg/RULES", kinds_build }, .{ "pkg/f.txt", "" } };
+    var repo = try kit.Repo.init(a, &files, kit.rules_src);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    var ts = config.configured.Targets.init(&g);
+    const linux = try a.create(config.Configuration);
+    linux.* = try config.platform.configurationOf(&g, try kit.label(&repo, a, "//cfg:linux_x86_64"));
+    const m = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:m")), linux, .pattern)).?;
+    const x = (try ts.requested(try g.node(try kit.label(&repo, a, "//pkg:x")), linux, .pattern)).?;
+    // A forward node's one dependency, the target it moved to, is a dep.
+    try t.expect(m.forward != null);
+    try t.expectEqual(@as(usize, 1), m.deps.len);
+    try t.expectEqual(m.forward.?, m.deps[0]);
+    try t.expectEqualSlices(attrs.types.DepKind, &.{.dep}, m.dep_kinds);
+    // A transition dependency is a dep too.
+    try t.expectEqual(@as(usize, 1), x.deps.len);
+    try t.expectEqualSlices(attrs.types.DepKind, &.{.dep}, x.dep_kinds);
+}
+
+test "transition: a forward node's dependency and a transition_dep are of the kind dep" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    try dependencyKinds(arena.allocator());
 }

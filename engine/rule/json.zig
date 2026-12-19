@@ -10,7 +10,8 @@
 //!   differ;
 //! - `buck.deps`: the targets of its dependencies, as Buck2 collects them over every attribute in the rule's order, defaults included:
 //!   `attrs.dep` and source labels, then transition dependencies, then execution dependencies, then toolchain dependencies, then plugin
-//!   dependencies, each list without repeats; the target of a macro of an `attrs.arg` is in the list of its kind (attrs' macros.zig);
+//!   dependencies, each list without repeats; the target of a macro of an `attrs.arg` is in the list of its kind (attrs' macros.zig), and
+//!   each target literal of a query (an `attrs.query`, or a query macro) is an `attrs.dep`;
 //! - `buck.inputs`: the source files of its attributes (`cell//path`), those of a `$(source ...)` macro too, in the same walk, repeats
 //!   kept;
 //! - `buck.package`: `cell//path`;
@@ -153,6 +154,7 @@ const Walk = struct {
                 .literal => {},
                 .macro => |m| switch (m.what) {
                     .source => |s| try walk.sourceFile(s),
+                    .query => |q| for (q.literals) |l| try walk.dep(0, l.target),
                     else => if (m.what.dependency()) |d| try walk.dep(switch (d.kind) {
                         .dep => 0,
                         .exec_dep => 2,
@@ -160,7 +162,8 @@ const Walk = struct {
                     }, d.target),
                 },
             },
-            .none, .bool, .int, .string, .enum_variant, .select_fail, .select_incompatible, .label, .query => {},
+            .query => |q| for (q.literals) |l| try walk.dep(0, l.target),
+            .none, .bool, .int, .string, .enum_variant, .select_fail, .select_incompatible, .label => {},
         }
     }
 };
@@ -171,7 +174,8 @@ pub fn writeValue(a: Allocator, w: *Writer, v: NodeValue) Error!void {
         .none => try w.writeAll("null"),
         .bool => |b| try w.writeAll(if (b) "true" else "false"),
         .int => |i| try w.print("{d}", .{i}),
-        .string, .enum_variant, .query => |s| try writeString(w, s),
+        .string, .enum_variant => |s| try writeString(w, s),
+        .query => |q| try writeString(w, q.text),
         .arg => |x| try writeString(w, x.text),
         .list, .tuple => |xs| try writeArray(a, w, xs),
         .dict => |es| {
@@ -217,7 +221,8 @@ fn keyLess(_: void, x: Keyed, y: Keyed) bool {
 /// The string a dict key is written as, or null when it is not a string.
 fn stringKey(v: NodeValue) ?[]const u8 {
     return switch (v) {
-        .string, .enum_variant, .query => |s| s,
+        .string, .enum_variant => |s| s,
+        .query => |q| q.text,
         .arg => |x| x.text,
         .one_of => |o| stringKey(o.value.*),
         .dep => |d| d.target.text,

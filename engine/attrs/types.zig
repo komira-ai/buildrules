@@ -82,7 +82,7 @@ pub const AttrType = union(enum) {
     label,
     /// `attrs.arg`: a string read into its literals and `$(...)` macros (macros.zig).
     arg: Arg,
-    /// `attrs.query`: a query kept as written.
+    /// `attrs.query`: a query as written, its target literals read as labels (deps.zig).
     query,
     /// `attrs.plugin_dep`: the label of a target (no sub-target), a plugin of the kind.
     plugin_dep: PluginKind,

@@ -35,7 +35,7 @@ tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. There are two exceptions. `cfg_constructor` is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. `audit` is the tests of `tests/core/audit` about configurations, `test_audit_configurations` and `test_audit_execution_platform_resolution`: only their data directories are copied to `buck2/audit/`, and the tables list only their tests. The `configurations` group is the top-level
 `test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is the group `transition` (`tests/core/configurations/transition`, copied to `buck2/transition/`). The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
-(`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`).
+(`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`). `cquery` is `tests/core/query/cquery`, copied to `buck2/cquery/` (the other tests of `tests/core/query` are not copied).
 
 A few files are pinned and not copied (their rows have `-` for the file):
 - `test_load_toml_data/example.toml` holds a date, which the scrub (`//tools/scrub:scrub`) refuses.
@@ -78,7 +78,8 @@ There is one `excluded as` line for each reason with at least one exclusion, in 
 
 **The command.** Buck2's `targets ARGS` is the engine's `targets --json ARGS`, with any `--json` or `--json-lines` in ARGS given once as
 `--json` (the engine prints the same objects; the `labels` match reads either form). Every other argument
-is passed as written, and the engine refuses a flag it does not have. Buck2's `cquery ARGS` is the engine's `cquery ARGS`, and Buck2's
+is passed as written, and the engine refuses a flag it does not have. Buck2's `cquery ARGS` is the engine's `cquery ARGS`: engine/cquery's command when its `wants` says the arguments are a query expression
+(or have `--target-universe` or `--json`), else engine/config's, which takes target patterns. Buck2's
 `ctargets ARGS` the engine's `ctargets ARGS` (engine/config: the text form of `buck2 ctargets`, with `--target-platforms` and no other
 flag). Any other command of Buck2 (`uquery`, `build`, `audit`, ...)
 has no engine command over a tree yet. It is refused, and the case fails with that reason.
@@ -114,10 +115,10 @@ is one difference: before a CI label, only spaces and tabs are skipped. Buck2's 
 The fields are separated by tabs, and every field is non-empty. A line that is empty or starts with `#` is skipped. Each table's header
 comment describes its columns. An error names the table and the line.
 
-- **cases.tsv**: id, data directory, Buck2's command (words separated by one space), setup (`-`, `PATH=TEXT` to write a file, or
+- **cases.tsv**: id, data directory, Buck2's command (words separated by one space; `\s` in a word is a space of the word, as `cquery attrfilter(text,\shello,\sroot//:plain)` holds the one word `attrfilter(text, hello, root//:plain)`, and the escapes of the text column are read in a word too), setup (`-`, `PATH=TEXT` to write a file, or
   `PATH+=TEXT` to append to one, as the test does before its command), exit (a number, or `nonzero` for `expect_failure()`), stream
   (`stdout`, `stderr`, or `-` for the `exit` match), match (`contains`, `lacks`, `exact`, `hashed`, `golden`, `json`, `labels`, `exit`), text (`\n`,
-  `\t` and `\\` are escapes, except in `json`, whose text is JSON as written; for `golden`, the golden file's path; for `labels`, the labels separated by spaces; `-` for `exit`), and source.
+  `\t`, `\s` (a space) and `\\` are escapes, except in `json`, whose text is JSON as written; for `golden`, the golden file's path; for `labels`, the labels separated by spaces; `-` for `exit`), and source.
 - **exclusions.tsv**: id, source, reason, why. The reason is one of a closed list, and anything else is refused:
   - `daemon-only`: the test is about Buck2's daemon (cancellation, a restart, state kept between commands). The engine has no daemon.
   - `console-only`: the test is about Buck2's console output.

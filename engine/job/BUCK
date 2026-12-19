@@ -5,11 +5,13 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 engine_module(
     # The action records the executor runs, the action key it looks them up by, the store's records, blobs and folder records it reads and
     # writes, and the object store interface they go through; for the target job, the tree, RULES.toml, the labels, the configured graph,
-    # the analysis and the target key.
+    # the analysis and the target key; the anon targets of a job whose results it finds and stores (anon_results.zig), the key they are
+    # stored under, the providers they give and the evaluator those are values of.
     deps = [
         "//engine/actions:actions",
         "//engine/analysis:analysis",
         "//engine/analyze:analyze",
+        "//engine/anon:anon",
         "//engine/config:config",
         "//engine/key:key",
         "//engine/labels:labels",
@@ -17,9 +19,11 @@ engine_module(
         "//engine/store:store",
         "//engine/tree:tree",
         "//graphstore:buck2_graph",
+        "//starlark/eval:starlark_eval",
     ],
     srcs = [
         "action_inputs.zig",
+        "anon_results.zig",
         "executor.zig",
         "input_paths.zig",
         "store_watch.zig",
@@ -27,6 +31,8 @@ engine_module(
     ],
     test_srcs = [
         "action_inputs_test.zig",
+        "anon_kit_test.zig",
+        "anon_results_test.zig",
         "executor_test.zig",
         "failures_test.zig",
         "fetcher_test.zig",
@@ -38,6 +44,10 @@ engine_module(
         "store_watch_test.zig",
         "target_job_failures_test.zig",
         "target_job_test.zig",
+    ],
+    # What the tests of anon_results.zig evaluate, configure and analyse their targets with (anon_kit_test.zig), besides the modules above.
+    test_deps = [
+        "//engine/tset:tset",
     ],
     # The `buildrules job-build` command (cli/src/job_build.zig) runs the target job.
     visibility = ["//cli:"],

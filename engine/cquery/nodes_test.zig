@@ -1,0 +1,199 @@
+//! A configured target as the node a query reads (nodes.zig): the values of its attributes as `query.graph.Value`s, each variant of
+//! `attrs.node_value.NodeValue`.
+
+const std = @import("std");
+const attrs = @import("attrs");
+const query = @import("query");
+const kit = @import("kit_test.zig");
+const cquery = @import("cquery.zig");
+const t = std.testing;
+const NV = attrs.node_value.NodeValue;
+const graph = query.graph;
+
+fn expectValue(want: graph.Value, v: NV) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const got = try cquery.nodes.value(arena.allocator(), v);
+    try t.expect(valueEql(want, got));
+}
+
+fn valueEql(x: graph.Value, y: graph.Value) bool {
+    if (std.meta.activeTag(x) != std.meta.activeTag(y)) return false;
+    return switch (x) {
+        .none => true,
+        .bool => |b| b == y.bool,
+        .int => |i| i == y.int,
+        .string => |s| std.mem.eql(u8, s, y.string),
+        .text => |s| std.mem.eql(u8, s, y.text),
+        .select_fail => |s| std.mem.eql(u8, s, y.select_fail),
+        .select_incompatible => |s| std.mem.eql(u8, s, y.select_incompatible),
+        .list, .tuple, .concat => |xs| blk: {
+            const ys = switch (y) {
+                .list, .tuple, .concat => |z| z,
+                else => unreachable,
+            };
+            if (xs.len != ys.len) break :blk false;
+            for (xs, ys) |p, q| {
+                if (!valueEql(p, q)) break :blk false;
+            }
+            break :blk true;
+        },
+        .dict => |es| blk: {
+            if (es.len != y.dict.len) break :blk false;
+            for (es, y.dict) |p, q| {
+                if (!valueEql(p.key, q.key) or !valueEql(p.value, q.value)) break :blk false;
+            }
+            break :blk true;
+        },
+        .select => |s| blk: {
+            if (s.entries.len != y.select.entries.len or (s.default == null) != (y.select.default == null)) break :blk false;
+            for (s.entries, y.select.entries) |p, q| {
+                if (!std.mem.eql(u8, p.key, q.key) or !valueEql(p.value, q.value)) break :blk false;
+            }
+            if (s.default) |d| break :blk valueEql(d.*, y.select.default.?.*);
+            break :blk true;
+        },
+    };
+}
+
+test "nodes: a scalar, a string and an enum variant are the value they are" {
+    try expectValue(.none, .none);
+    try expectValue(.{ .bool = true }, .{ .bool = true });
+    try expectValue(.{ .int = -3 }, .{ .int = -3 });
+    try expectValue(.{ .string = "x" }, .{ .string = "x" });
+    try expectValue(.{ .string = "v" }, .{ .enum_variant = "v" });
+}
+
+test "nodes: a list, a tuple, a concatenation and a dict hold their members' values in order" {
+    const xs = [_]NV{ .{ .int = 1 }, .{ .string = "s" } };
+    const want = [_]graph.Value{ .{ .int = 1 }, .{ .string = "s" } };
+    try expectValue(.{ .list = &want }, .{ .list = &xs });
+    try expectValue(.{ .tuple = &want }, .{ .tuple = &xs });
+    try expectValue(.{ .concat = &want }, .{ .concat = &xs });
+    try expectValue(.{ .dict = &.{.{ .key = .{ .string = "k" }, .value = .{ .int = 2 } }} }, .{ .dict = &.{.{ .key = .{ .string = "k" }, .value = .{ .int = 2 } }} });
+    try expectValue(.{ .list = &.{} }, .{ .list = &.{} });
+}
+
+test "nodes: a one_of is the alternative it took, a select its branches and its default, and a failed select its message" {
+    const inner: NV = .{ .int = 7 };
+    try expectValue(.{ .int = 7 }, .{ .one_of = .{ .value = &inner, .index = 1 } });
+    const d: NV = .{ .string = "d" };
+    const branches = [_]attrs.node_value.Select.Branch{.{ .condition = "root//cfg:x", .value = .{ .int = 1 } }};
+    const dv: graph.Value = .{ .string = "d" };
+    const with_default: attrs.node_value.Select = .{ .branches = &branches, .default = &d };
+    const without: attrs.node_value.Select = .{ .branches = &branches, .default = null };
+    try expectValue(.{ .select = .{ .entries = &.{.{ .key = "root//cfg:x", .value = .{ .int = 1 } }}, .default = &dv } }, .{ .select = &with_default });
+    try expectValue(.{ .select = .{ .entries = &.{.{ .key = "root//cfg:x", .value = .{ .int = 1 } }}, .default = null } }, .{ .select = &without });
+    try expectValue(.{ .select_fail = "m" }, .{ .select_fail = "m" });
+    try expectValue(.{ .select_incompatible = "m" }, .{ .select_incompatible = "m" });
+}
+
+test "nodes: every variant of a value is read, and each allocation of the reading can be refused" {
+    const inner: NV = .{ .int = 7 };
+    const d: NV = .{ .list = &.{.{ .string = "d" }} };
+    const target: attrs.node_value.TransitionDep = .{ .target = .{ .label = .{ .cell = "root", .package = "pkg", .name = "x" }, .text = "root//pkg:x (cfg)" } };
+    const branches = [_]attrs.node_value.Select.Branch{
+        .{ .condition = "root//cfg:x", .value = .{ .string = "one" } },
+        .{ .condition = "root//cfg:y", .value = .{ .list = &.{.{ .int = 2 }} } },
+    };
+    const sel: attrs.node_value.Select = .{ .branches = &branches, .default = &d };
+    const items = [_]NV{
+        .none,
+        .{ .bool = false },
+        .{ .enum_variant = "v" },
+        .{ .one_of = .{ .value = &inner, .index = 0 } },
+        .{ .select = &sel },
+        .{ .select_fail = "f" },
+        .{ .select_incompatible = "i" },
+        .{ .dict = &.{.{ .key = .{ .list = &.{.{ .string = "k" }} }, .value = .{ .select = &sel } }} },
+        .{ .transition_dep = &target },
+        .{ .concat = &.{ .{ .string = "a" }, .{ .string = "b" } } },
+    };
+    const Run = struct {
+        fn run(_: void, a: std.mem.Allocator, _: bool) !void {
+            _ = try cquery.nodes.value(a, .{ .list = &items });
+            _ = try cquery.nodes.value(a, .{ .tuple = &items });
+        }
+    };
+    try kit.sweepAll({}, Run.run);
+}
+
+test "nodes: a configured target is read with its dependencies by kind, its tests and inputs, and its attributes; each allocation can be refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try f.init(arena.allocator(), &kit.rich_files);
+    defer f.deinit();
+    const Run = struct {
+        f: *kit.Fixture,
+        fn run(r: @This(), a: std.mem.Allocator, refused: bool) !void {
+            const c = try r.f.node("//pkg:t");
+            const n = try cquery.nodes.convert(a, c);
+            // A target with a configuration dependency, and (below) a forward node and a transition dependency.
+            _ = try cquery.nodes.convert(a, try r.f.node("//pkg:u"));
+            if (refused) return;
+            var check = std.heap.ArenaAllocator.init(t.allocator);
+            defer check.deinit();
+            const chk = check.allocator();
+            try t.expectEqualStrings("root//prelude/prelude.bzl:node", n.rule_type);
+            try t.expectEqualStrings("RULES", n.buildfile);
+            try t.expectEqualStrings("root//pkg:b ({L}),root//pkg:a ({L}),root//pkg:tc ({L}) ({E}),root//pkg:e ({E})", try r.f.plainIn(chk, try ids(chk, n.deps)));
+            try t.expectEqualStrings("root//pkg:b ({L}),root//pkg:a ({L})", try r.f.plainIn(chk, try ids(chk, n.target_deps)));
+            try t.expectEqualStrings("root//pkg:tc ({L}) ({E})", try r.f.plainIn(chk, try ids(chk, n.toolchain_deps)));
+            try t.expectEqualStrings("root//pkg:e ({E})", try r.f.plainIn(chk, try ids(chk, n.exec_deps)));
+            try t.expectEqualStrings("", try ids(chk, n.configuration_deps));
+            try t.expectEqualStrings("root//pkg:tst ({L})", try r.f.plainIn(chk, try ids(chk, n.tests)));
+            var files: std.ArrayList(u8) = .empty;
+            for (n.inputs) |p| try files.print(chk, "{s};", .{try p.text(chk)});
+            try t.expectEqualStrings("root//pkg/a.txt;root//pkg/b.txt;root//pkg/d/x.txt;root//pkg/d/y.txt;root//pkg/b.txt;root//pkg/a.txt;root//pkg/a.txt;root//pkg/a.txt;root//pkg/b.txt;", files.items);
+            try t.expectEqualStrings("root//cfg:exec", n.execution_platform.?);
+            var names: std.ArrayList(u8) = .empty;
+            for (n.attrs) |x| try names.print(chk, "{s},", .{x.name});
+            try t.expect(std.mem.indexOf(u8, names.items, "flag,") != null);
+        }
+    };
+    try kit.sweepAll(Run{ .f = &f }, Run.run);
+}
+
+fn ids(a: std.mem.Allocator, xs: []const graph.Id) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (xs, 0..) |x, i| try out.print(a, "{s}{s}", .{ if (i == 0) "" else ",", try x.text(a) });
+    return out.items;
+}
+
+test "nodes: a configuration dependency of a target is one of its configuration_deps" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: kit.Fixture = undefined;
+    try f.init(a, &kit.rich_files);
+    defer f.deinit();
+    const n = try cquery.nodes.convert(a, try f.node("//pkg:u"));
+    try t.expectEqualStrings("root//cfg:linux_os ({L})", try f.plain(try ids(a, n.configuration_deps)));
+    try t.expectEqualStrings("root//cfg:linux_os ({L})", try f.plain(try ids(a, n.deps)));
+}
+
+test "nodes: a forward node is the rule type `forward` with the attribute `actual` alone, a transition dependency is the configured label; each allocation can be refused" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var f: kit.Fixture = undefined;
+    try f.initConfig(arena.allocator(), &kit.moved_files);
+    defer f.deinit();
+    const Run = struct {
+        f: *kit.Fixture,
+        fn run(r: @This(), a: std.mem.Allocator, refused: bool) !void {
+            const m = try cquery.nodes.convert(a, try r.f.node("//pkg:m"));
+            const x = try cquery.nodes.convert(a, try r.f.node("//pkg:x"));
+            if (refused) return;
+            try t.expectEqualStrings("forward", m.rule_type);
+            try t.expectEqual(@as(usize, 1), m.attrs.len);
+            try t.expectEqualStrings("actual", m.attrs[0].name);
+            try t.expect(std.mem.startsWith(u8, m.attrs[0].value.text, "root//pkg:m (root//cfg:linux+macos_os#"));
+            for (x.attrs) |attr| {
+                if (!std.mem.eql(u8, attr.name, "deps")) continue;
+                try t.expect(std.mem.startsWith(u8, attr.value.list[0].text, "root//pkg:b (root//cfg:linux"));
+            }
+        }
+    };
+    try kit.sweepAll(Run{ .f = &f }, Run.run);
+}
