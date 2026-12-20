@@ -94,7 +94,7 @@ fn noProvider(_: Value) ?attrs.types.ProviderId {
     return null;
 }
 
-fn pluginKindOf(v: Value) ?attrs.types.PluginKind {
+fn pluginKindOf(_: *eval.interp.Eval, v: Value) eval.interp.Error!?attrs.types.PluginKind {
     if (v != .host or v.host.kind != &plugin_kind) return null;
     const p: *const attrs.types.PluginKind = @ptrCast(@alignCast(v.host.ptr));
     return p.*;

@@ -17,11 +17,18 @@
 //!    `toolchain_dep` naming a target whose rule is not a toolchain rule (`is_toolchain_rule = True`) is refused, ``Target `<label>` was
 //!    used as a toolchain_dep, but is not a toolchain rule``; an `attrs.dep` or an
 //!    `attrs.exec_dep` naming one whose rule is, ``Target `<label>` was used not as a toolchain_dep, but is a toolchain rule``;
-//! 3. its execution platform (below), when it has an `exec_dep` or a `toolchain_dep`, or its rule is a toolchain rule;
-//! 4. each dependency configured: one that is incompatible makes the target incompatible, the dependency's reason its cause;
-//! 5. each dependency's `visibility` checked against the target (engine/rule's `visibility.checkEdge`): a dependency in another package
-//!    whose `visibility` does not hold the target is refused with Buck2's text, ``<dep> is not visible to <target> (run `buck2 uquery
-//!    --output-attribute visibility <dep>` to check the visibility)``.
+//! 3. its plugin lists (plugins.zig): its plugin dependencies, and the plugins each `attrs.dep` that pulls plugins pulls from its
+//!    dependency, configured for `cfg` first; and the plugins of each kind its rule uses (`uses_plugins`), each an `exec_dep` (once,
+//!    and once with an `exec_dep` an attribute names), as Buck2 makes them;
+//! 4. its execution platform (below), when it has an `exec_dep` (a plugin too) or a `toolchain_dep`, or its rule is a toolchain rule;
+//! 5. each dependency configured: one that is incompatible makes the target incompatible, the dependency's reason its cause;
+//! 6. each dependency's `visibility` checked against the target (engine/rule's `visibility.checkEdge`), and before them (right after its
+//!    plugin lists) that of each of its own plugin dependencies, of any kind (Buck2's `check_plugin_deps`): a dependency in another
+//!    package whose `visibility` does not hold the target is refused with Buck2's text, ``<dep> is not visible to <target> (run `buck2
+//!    uquery --output-attribute visibility <dep>` to check the visibility)``;
+//! 7. each plugin of a kind its rule uses configured for the configuration of its execution platform, a dependency after the others
+//!    (an `exec_dep` in `Node.dep_kinds`) unless it is one already; a plugin pulled from a dependency is not checked for visibility, as
+//!    in Buck2.
 //!
 //! **Transitions** (transition.zig applies one). Each `attrs.transition_dep` whose attribute names a transition object is built for
 //! the configuration the transition gives for `cfg` and the attributes it reads; each `attrs.split_transition_dep`, for each
@@ -36,7 +43,8 @@
 //! Otherwise each attribute the transition reads must resolve in the new configuration as it did, else
 //! ``Target <label> configuration transitioned`` with the old and new configurations and both values, Buck2's words; and the target in
 //! `cfg` is a forward node: its values those of the target configured for the new configuration, its one dependency that target
-//! (`Node.forward`). A target incompatible in either configuration is incompatible, with the reason of the one it was found in.
+//! (`Node.forward`). A target incompatible in either configuration is incompatible, with the reason of the one it was found in. A
+//! forward node has the plugin lists of that target and uses no plugin kind, as in Buck2.
 //!
 //! The configured values hold each dependency as its configured label, `cell//pkg:name (cfg)` (with its sub-target, if it names one), as
 //! `buck2 cquery -a` prints a dependency; a toolchain's is printed without its execution configuration.
@@ -96,6 +104,7 @@ const platform = @import("platform.zig");
 const resolve = @import("resolve.zig");
 const transition = @import("transition.zig");
 const modifier = @import("modifier.zig");
+const plugins = @import("plugins.zig");
 const Graph = graph.Graph;
 const Error = graph.Error;
 const NodeValue = attrs.NodeValue;
@@ -156,6 +165,16 @@ pub const Node = struct {
     /// A forward node (Buck2's): the target its rule's incoming transition moved to another configuration, which this node stands
     /// for in its own (its `values` are that target's, and it depends on it alone).
     forward: ?*const Node = null,
+    /// Its plugin lists (plugins.zig), the kinds sorted; a forward node's are those of the target it stands for.
+    plugins: []const plugins.List = &.{},
+    /// For each kind its rule uses (`uses_plugins`), in the rule's order: the plugins of that kind, each configured as an `exec_dep`
+    /// (and in `deps`), in the order of the kind's list. None for a forward node.
+    uses: []const Used = &.{},
+
+    pub const Used = struct {
+        kind: attrs.types.PluginKind,
+        deps: []const *const Node,
+    };
 
     /// The configured value of the attribute `name`, or null when the rule has none.
     pub fn get(n: *const Node, name: []const u8) ?NodeValue {
@@ -264,7 +283,7 @@ pub const Targets = struct {
         const kinds = try a.alloc(attrs.types.DepKind, 1);
         kinds[0] = .dep;
         const node = try a.create(Node);
-        node.* = .{ .label = own, .node = n, .values = actual.values, .execution = null, .deps = deps, .dep_kinds = kinds, .forward = actual };
+        node.* = .{ .label = own, .node = n, .values = actual.values, .execution = null, .deps = deps, .dep_kinds = kinds, .forward = actual, .plugins = actual.plugins };
         return .{ .node = node };
     }
 
@@ -281,6 +300,18 @@ pub const Targets = struct {
         };
         var found: Found = .{};
         for (c.values) |v| try found.collect(g, v);
+        const lists = switch (try ts.pluginLists(n, &c, cfg)) {
+            .lists => |x| x,
+            .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
+        };
+        // Each plugin dependency of the target itself, of any kind, is visible to it (Buck2's `check_plugin_deps`); a pulled one need not be.
+        for (lists) |l| for (l.entries) |e| if (e.how == .direct) try checkVisible(g, n, e.node);
+        // The plugins of each kind the rule uses are `exec_dep`s: each once, an `exec_dep` an attribute names already one.
+        for (n.rule.uses_plugins) |k| for (plugins.of(lists, k)) |e| {
+            for (found.exec_deps.items) |x| {
+                if (x.target.eql(e.target)) break;
+            } else try found.exec_deps.append(a, .{ .target = e.target, .node = e.node });
+        };
         const toolchain = n.rule.kind == .toolchain;
         const needs = found.exec_deps.items.len + found.toolchain_deps.items.len != 0;
         const chosen = exec orelse if (needs or toolchain) try ts.execution(c, cfg, &found, needs) else null;
@@ -290,17 +321,46 @@ pub const Targets = struct {
             .value => |x| o.* = x,
             .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
         };
-        for (deps.nodes.items) |d| {
-            var refusal: rule.visibility.Refusal = .{};
-            rule.visibility.checkEdge(a, n, d.node, &refusal) catch |e| switch (e) {
-                error.OutOfMemory => return error.OutOfMemory,
-                error.NotVisible => return g.refuse("{s}", &.{refusal.message}),
+        for (deps.nodes.items) |d| try checkVisible(g, n, d.node);
+        // The plugins of each kind the rule uses, each an `exec_dep` after the dependencies, once; not checked for visibility here, as
+        // Buck2 adds them with `CheckVisibility::No` (a direct plugin dependency was checked above).
+        const uses = try a.alloc(Node.Used, n.rule.uses_plugins.len);
+        for (n.rule.uses_plugins, uses) |k, *u| {
+            const entries = plugins.of(lists, k);
+            const nodes = try a.alloc(*const Node, entries.len);
+            for (entries, nodes) |e, *o| switch (try ts.configure(e.target, try modifier.execDepConfiguration(g, e.target, &chosen.?.configuration), null)) {
+                .node => |x| {
+                    o.* = x;
+                    try deps.add(a, x, .exec_dep);
+                },
+                // When this target's platform was chosen here, each of these was configured for it (`skip`) and none is incompatible.
+                // A toolchain is given its platform by the target that names it, so one of them may be: its reason is the target's.
+                .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
             };
+            u.* = .{ .kind = k, .deps = nodes };
         }
         const node = try a.create(Node);
-        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = deps.nodes.items, .dep_kinds = deps.kinds.items };
+        node.* = .{ .label = own, .node = n, .values = values, .execution = chosen, .deps = deps.nodes.items, .dep_kinds = deps.kinds.items, .plugins = lists, .uses = uses };
         if (toolchain) node.label.exec = if (chosen) |e| e.configuration.name() else data.Configuration.name(&unspecified_exec);
         return .{ .node = node };
+    }
+
+    const Lists = union(enum) {
+        lists: []const plugins.List,
+        incompatible: *const Reason,
+    };
+
+    /// The plugin lists of the target `n`, resolved for `cfg` as `c` (plugins.zig): each dependency that pulls plugins configured for
+    /// `cfg` first, or the reason it is incompatible.
+    fn pluginLists(ts: *Targets, n: *const rule.Node, c: *const resolve.Configured, cfg: *const data.Configuration) Error!Lists {
+        const g = ts.g;
+        var gathered: plugins.Gathered = .{};
+        for (n.rule.spec, c.values) |e, v| try gathered.walk(g, e.attr.ty, v);
+        for (gathered.pulling.items) |p| switch (try ts.configure(p.target, cfg, null)) {
+            .node => |d| try gathered.pull(g.a, p, d.plugins),
+            .incompatible => |r| return .{ .incompatible = r },
+        };
+        return .{ .lists = try gathered.finish(g.a) };
     }
 
     /// The execution platform of the target `c` configured for `cfg` (the file comment): the first that holds; when none does, refused
@@ -549,6 +609,15 @@ const Rewritten = union(enum) {
 
 /// Buck2's `<unspecified_exec>`: the execution configuration of a toolchain that has no execution platform.
 const unspecified_exec: data.Configuration = .{ .builtin = .unspecified_exec };
+
+/// Refuses the edge from the target of `from` to the target of `to` with Buck2's text unless `to`'s `visibility` holds `from`.
+fn checkVisible(g: *Graph, from: *const rule.Node, to: *const rule.Node) Error!void {
+    var refusal: rule.visibility.Refusal = .{};
+    rule.visibility.checkEdge(g.a, from, to, &refusal) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.NotVisible => return g.refuse("{s}", &.{refusal.message}),
+    };
+}
 
 fn incompatible(a: Allocator, target: labels.ConfiguredLabel, cause: Reason.Cause) Allocator.Error!Outcome {
     const r = try a.create(Reason);

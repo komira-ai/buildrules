@@ -22,7 +22,6 @@
 //! same text: `dep("root//foo:bar")`, `exec_dep(...)` and `toolchain_dep(...)` with `providers = [...]` when it requires any,
 //! `transition_dep(<label>, <transition label or None>, providers = [...])`, `label(...)`, `source_label(...)`, `source(<package>,
 //! <path>)`, `source_dir(<package>, <path>, [<file>, ...])`, `arg(<part>, ...)` (macros.zig), `query(...)` and `plugin_dep(...)`.
-//! `unimplemented` names the kinds a later part of the engine reads that it cannot read yet.
 
 const std = @import("std");
 const Writer = std.Io.Writer;
@@ -68,25 +67,6 @@ pub const NodeValue = union(enum) {
     query: *const Query,
     /// A value of `attrs.plugin_dep`: the label of a target, with no sub-target.
     plugin_dep: *const LabelValue,
-
-    /// Why a later part of the engine cannot read `v` yet, or null when it can: a value of `attrs.plugin_dep`, at any depth, is recorded
-    /// but not implemented in this task.
-    pub fn unimplemented(v: NodeValue) ?[]const u8 {
-        return switch (v) {
-            .plugin_dep => "`attrs.plugin_dep` is not implemented in this task: its value is recorded, and analysis cannot use it",
-            .list, .tuple, .concat => |xs| for (xs) |x| {
-                if (x.unimplemented()) |why| break why;
-            } else null,
-            .dict => |es| for (es) |e| {
-                if (e.key.unimplemented() orelse e.value.unimplemented()) |why| break why;
-            } else null,
-            .one_of => |o| o.value.unimplemented(),
-            .select => |s| for (s.branches) |b| {
-                if (b.value.unimplemented()) |why| break why;
-            } else if (s.default) |d| d.unimplemented() else null,
-            else => null,
-        };
-    }
 
     /// Whether the value may be `None` once configured (Buck2's `may_return_none`): `None`, or a `select()` one of whose values, its
     /// default too, may be. A `concat` never is.

@@ -63,6 +63,15 @@ test "write_json: a struct in its call order, a record in its declaration order,
     );
 }
 
+test "write_json: a TaggedValue as the value it tags, a TaggedCommandLine as a command line: the array of its arguments (defect: a tagged value refused or written as its repr)" {
+    try expectJson(
+        \\    t = ctx.actions.artifact_tag()
+        \\
+    , "{\"v\": t.tag_artifacts([test_artifact(\"a.c\"), 1]), \"s\": t.tag_inputs(struct(x = t.tag_inputs(\"y\"))), \"c\": t.tag_inputs(test_artifact(\"b.c\"))}",
+        \\{"v":["./a.c",1],"s":{"x":["y"]},"c":["./b.c"]}
+    );
+}
+
 test "write_json: an artifact as its path: a source of one part `./`-prefixed, an output below the project's root (fixture 6)" {
     try expectJson(
         \\    w = ctx.actions.write("w.txt", "x")

@@ -16,7 +16,8 @@
 //!
 //! What a file sees (Buck2 registers its natives as globals of every file, and its prelude's `native` struct names them again):
 //!
-//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `transition` (transition.zig), the natives below and those of package_file.zig, and
+//! - every file: the universe, `anon_rule` and `rule` (spec.zig), `attrs` (engine/attrs), `plugins` (plugins.zig), `transition`
+//!   (transition.zig), the natives below and those of package_file.zig, and
 //!   `native`, the namespace of the natives and `fail`; and the globals of the host (`Natives`, `Options.natives`): what a later module
 //!   gives an evaluation (engine/config: `select()` and its kin, and the providers), with the provider an `attrs.dep(providers = ...)`
 //!   names and the coercion of a `select()` in an attribute Buck2 makes configurable (spec.zig, `Entry.configurable`);
@@ -66,6 +67,7 @@ const rules_toml = @import("rules_toml");
 const spec = @import("spec.zig");
 const package_file = @import("package_file.zig");
 const vis = @import("visibility.zig");
+const plugins = @import("plugins.zig");
 const Value = eval.value.Value;
 const Args = eval.value.Args;
 const Eval = eval.interp.Eval;
@@ -199,7 +201,7 @@ pub fn evalPackage(a: Allocator, o: Options, failure: *Failure) EvalError!Packag
         .repo_dir = repo_dir,
         .build_file = try (labels.CellPath{ .cell = o.package.cell, .path = try join(a, o.package.path, file_name) }).text(a),
         .attrs_package = .{ .path = o.package.path, .tree = recording.tree(), .tree_dir = repo_dir, .repo_dir = repo_dir, .build_file = file_name },
-        .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = noPluginKind, .selector = o.natives.selector },
+        .env = .{ .resolver = o.resolver, .provider = o.natives.provider, .plugin_kind = plugins.kindOf, .all_plugins = plugins.isAll, .selector = o.natives.selector },
         .natives = o.natives,
     };
     var tf: tree.Failure = .{};
@@ -265,10 +267,6 @@ pub fn refuse(a: Allocator, failure: *Failure, message: []const u8) EvalError {
 }
 
 fn noProvider(_: Value) ?attrs.types.ProviderId {
-    return null;
-}
-
-fn noPluginKind(_: Value) ?attrs.types.PluginKind {
     return null;
 }
 
@@ -399,10 +397,11 @@ pub const Host = struct {
         const anon_rule_v = try bound(a, self, &b_anon_rule);
         const rule_v = try bound(a, self, &b_rule);
         const transition_v = try bound(a, self, &b_transition);
-        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 5 + members.items.len - 1);
+        var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, 6 + members.items.len - 1);
         named.appendAssumeCapacity(.{ .name = "anon_rule", .value = anon_rule_v });
         named.appendAssumeCapacity(.{ .name = "attrs", .value = attrs_ns.values[0] });
         named.appendAssumeCapacity(.{ .name = "native", .value = .{ .structure = ns } });
+        named.appendAssumeCapacity(.{ .name = "plugins", .value = plugins.namespace });
         named.appendAssumeCapacity(.{ .name = "rule", .value = rule_v });
         named.appendAssumeCapacity(.{ .name = "transition", .value = transition_v });
         named.appendSliceAssumeCapacity(members.items[1..]);
