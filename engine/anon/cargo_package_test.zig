@@ -67,6 +67,7 @@ const prelude_bzl = kit.prelude_bzl ++
 
 /// The toolchains and tools the rules name by their default labels, and units.json as a target.
 const testing_bzl =
+    \\load("@buildrules//rules/rust:derived.bzl", "cargo_package_derived", "cargo_units_form")
     \\load("@buildrules//rules/rust:providers.bzl", "RustToolchainInfo")
     \\
     \\def _tc_impl(ctx):
@@ -97,6 +98,12 @@ const testing_bzl =
     \\    return [DefaultInfo(default_output = ctx.attrs.src)]
     \\
     \\units_file = rule(impl = _units_file_impl, attrs = {"src": attrs.source()})
+    \\
+    \\def small_member(third_party, **kw):
+    \\    if cargo_units_form() == "dynamic":
+    \\        cargo_package_derived(path = ".", third_party = third_party, **kw)
+    \\    else:
+    \\        units_file(name = "lib", src = "Cargo.toml")
     \\
 ;
 
@@ -167,7 +174,7 @@ const support = [_][2][]const u8{
     },
     .{ "toolchains_cell/RULES",
     \\load("@buildrules//rules/rust:pins.bzl", "RUST_VERSIONS", "vname")
-    \\load("root//:testing.bzl", "tc")
+    \\load("@root//:testing.bzl", "tc")
     \\
     \\tc(name = "rust", visibility = ["PUBLIC"])
     \\
@@ -175,14 +182,14 @@ const support = [_][2][]const u8{
     \\
     },
     .{ "buildrules/rules/rust/RULES",
-    \\load("root//:testing.bzl", "tool")
+    \\load("@root//:testing.bzl", "tool")
     \\
     \\tool(name = "crate_patch", visibility = ["PUBLIC"])
     \\tool(name = "rustc_diag", visibility = ["PUBLIC"])
     \\
     },
     .{ "buildrules/tools/graph_index/RULES",
-    \\load("root//:testing.bzl", "tool")
+    \\load("@root//:testing.bzl", "tool")
     \\
     \\tool(name = "graph_index_for_host", visibility = ["PUBLIC"])
     \\tool(name = "syntactic_for_host", visibility = ["PUBLIC"])
@@ -291,7 +298,7 @@ fn addTree(a: Allocator, into: *std.ArrayList([2][]const u8), dir: []const u8, p
     var walker = try d.walk(a);
     defer walker.deinit();
     while (try walker.next()) |e| {
-        if (e.kind != .file) continue;
+        if (e.kind != .file and e.kind != .sym_link) continue;
         const bytes = try d.readFileAlloc(a, e.path, 64 << 20);
         try into.append(a, .{ try std.fs.path.join(a, &.{ prefix, e.path }), bytes });
     }
@@ -407,7 +414,18 @@ fn derived(f: *kit.Fixture, label: []const u8) !struct { done: kit.Fixture.Done,
         std.debug.print("{s}, its step: {s}\n", .{ label, f.failure.message });
         return e;
     };
-    return .{ .done = d, .records = o.done.records };
+    return .{ .done = d, .records = try doneRecords(label, o) };
+}
+
+/// The records of the step that ran, or, for one that waits, what it waits for, shown.
+fn doneRecords(label: []const u8, o: dynamic.Outcome) ![]const record.Record {
+    return switch (o) {
+        .done => |x| x.records,
+        .waiting => |w| {
+            std.debug.print("{s}: its step waits for {any}\n", .{ label, w });
+            return error.TestStepWaits;
+        },
+    };
 }
 
 /// `s` with each output directory of a configured or anon target that starts a path, `out/<cell>/<package>/<name>__<digits>` or
@@ -471,7 +489,12 @@ fn compilesOf(a: Allocator, records: []const record.Record, into: *std.StringArr
         for (x.exe) |s| try text.print(a, "exe {s}\n", .{try plain(a, s)});
         for (x.arguments) |s| try text.print(a, "arg {s}\n", .{try plain(a, s)});
         for (x.env) |p| try text.print(a, "env {s}={s}\n", .{ p.key, try plain(a, p.value) });
-        for (r.inputs) |in| try text.print(a, "in {s}\n", .{try plain(a, inputPath(in))});
+        // In the order of their paths as written, which differ between the forms (a table unit's outputs are below its package, an
+        // anon unit's below out/anon): sorted once written `plain`.
+        var ins: std.ArrayList([]const u8) = .empty;
+        for (r.inputs) |in| try ins.append(a, try plain(a, inputPath(in)));
+        std.mem.sort([]const u8, ins.items, {}, lessStr);
+        for (ins.items) |in| try text.print(a, "in {s}\n", .{in});
         const key = try std.fmt.allocPrint(a, "{s} {s}", .{ r.category, r.identifier.? });
         if (into.get(key)) |was| {
             try t.expectEqualStrings(was, text.items);
@@ -641,7 +664,7 @@ fn unitJson(comptime crate: []const u8, comptime source: []const u8, comptime ki
         "\"target_name\": \"" ++ crate ++ "\", \"crate_types\": [\"" ++ (if (std.mem.eql(u8, kind, "lib")) "lib" else "bin") ++ "\"], \"mode\": \"" ++ mode ++ "\", " ++
         "\"side\": \"" ++ (if (std.mem.eql(u8, kind, "custom-build")) "host" else "target") ++ "\", \"edition\": \"2021\", \"crate_root\": \"" ++
         (if (std.mem.eql(u8, kind, "custom-build")) "build.rs" else if (std.mem.eql(u8, kind, "bin")) "src/main.rs" else "src/lib.rs") ++ "\", \"cfgs\": [], " ++ extra ++
-        "\"profile\": {\"lto\": false, \"codegen_backend\": null, \"rpath\": false, \"incremental\": false, \"strip\": \"none\", \"opt_level\": \"0\", " ++
+        "\"profile\": {\"lto\": \"false\", \"codegen_backend\": null, \"rpath\": false, \"incremental\": false, \"strip\": \"none\", \"opt_level\": \"0\", " ++
         "\"debuginfo\": 2, \"debug_assertions\": true, \"overflow_checks\": true, \"panic\": \"unwind\", \"codegen_units\": null}}";
 }
 
@@ -679,15 +702,12 @@ const Small = struct {
     b_args: []const u8 = "extra_srcs = [\"data/b.txt\"]",
 };
 
-/// A member's build file of the small workspace: the derived form when `cargo_units` says so, else a target `:lib` that says `table`.
+/// A member's build file of the small workspace: `small_member` of testing.bzl (a build file has no `if`), which declares the derived
+/// form when `cargo_units` says so, else a target `:lib` that says `table`.
 const small_member =
-    \\load("@buildrules//rules/rust:derived.bzl", "cargo_package_derived", "cargo_units_form")
-    \\load("//:testing.bzl", "units_file")
+    \\load("//:testing.bzl", "small_member")
     \\
-    \\if cargo_units_form() == "dynamic":
-    \\    cargo_package_derived(path = ".", third_party = "//third_party/buildrules"{args})
-    \\else:
-    \\    units_file(name = "lib", src = "Cargo.toml")
+    \\small_member(third_party = "//third_party/buildrules"{args})
     \\
 ;
 
@@ -743,8 +763,19 @@ fn smallCompiles(a: Allocator, s: Small, label: []const u8) !union(enum) { compi
         else => return e,
     };
     var got: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    try compilesOf(a, o.done.records, &got);
+    try compilesOf(a, try doneRecords(label, o), &got);
     return .{ .compiles = got };
+}
+
+/// The compile and run actions of the step of `label` in the small workspace of `s`; a failure shows its message.
+fn smallStep(a: Allocator, s: Small, label: []const u8) !std.StringArrayHashMapUnmanaged([]const u8) {
+    return switch (try smallCompiles(a, s, label)) {
+        .compiles => |c| c,
+        .failure => |m| {
+            std.debug.print("{s}: {s}\n", .{ label, m });
+            return error.TestUnexpectedFailure;
+        },
+    };
 }
 
 /// Expects the step of `label` in the small workspace of `s` to fail with `message`.
@@ -761,8 +792,8 @@ test "cargo_package derived: a unit of another member is asked for with that mem
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const from_a = (try smallCompiles(a, .{}, "//crates/a:lib")).compiles;
-    const from_b = (try smallCompiles(a, .{}, "//crates/b:lib")).compiles;
+    const from_a = try smallStep(a, .{}, "//crates/a:lib");
+    const from_b = try smallStep(a, .{}, "//crates/b:lib");
     const key = "rustc b-0.1.0_bbbbbbbbbb";
     try t.expectEqualStrings(from_b.get(key).?, from_a.get(key).?);
     // b's extra source and its row's flags are in the unit, its stale target/ and Cargo.toml are not.
@@ -780,13 +811,13 @@ test "cargo_package derived: :bin holds the binaries and :lib the library, each 
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const bin = (try smallCompiles(a, .{}, "//crates/b:bin")).compiles;
+    const bin = try smallStep(a, .{}, "//crates/b:bin");
     try t.expect(bin.contains("rustc b-0.1.0_cccccccccc"));
-    const lib = (try smallCompiles(a, .{}, "//crates/b:lib")).compiles;
+    const lib = try smallStep(a, .{}, "//crates/b:lib");
     try t.expect(!lib.contains("rustc b-0.1.0_cccccccccc"));
     try t.expect(lib.contains("rustc b-0.1.0_bbbbbbbbbb"));
     // `:release` takes the release roots: b's library alone.
-    const release = (try smallCompiles(a, .{}, "//crates/b:release")).compiles;
+    const release = try smallStep(a, .{}, "//crates/b:release");
     try t.expectEqual(@as(usize, 1), release.count());
 }
 
@@ -794,7 +825,7 @@ test "cargo_package derived: an override's drop_build_script leaves out the crat
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const got = (try smallCompiles(a, .{ .overrides = "{\"reg 0.1.0\": {\"why\": \"w\", \"drop_build_script\": true, \"patch\": {\"sub\": [{\"file\": \"src/lib.rs\", \"from\": \"x\", \"to\": \"y\"}]}}}" }, "//crates/a:lib")).compiles;
+    const got = try smallStep(a, .{ .overrides = "{\"reg 0.1.0\": {\"why\": \"w\", \"drop_build_script\": true, \"patch\": {\"sub\": [{\"file\": \"src/lib.rs\", \"from\": \"x\", \"to\": \"y\"}]}}}" }, "//crates/a:lib");
     try t.expect(!got.contains("build_script reg-0.1.0_3333333333"));
     try t.expect(!got.contains("rustc reg-0.1.0_2222222222"));
     try t.expect(got.contains("crate_patch reg-0.1.0"));
@@ -803,17 +834,17 @@ test "cargo_package derived: an override's drop_build_script leaves out the crat
 
 test "cargo_package derived: a unit units.json refuses fails the target that needs it, naming the unit and the refusal, and not one that does not (defect: built, or every target failed)" {
     const s: Small = .{ .refused = "{\"reg-0.1.0:1111111111\": \"lto=fat is not in v0\"}" };
-    try expectStepRefused(s, "//crates/a:lib", "root//crates/a:lib: needs the unit reg-0.1.0:1111111111, which units.json refuses: lto=fat is not in v0");
+    try expectStepRefused(s, "//crates/a:lib", "fail: root//crates/a:lib: needs the unit reg-0.1.0:1111111111, which units.json refuses: lto=fat is not in v0");
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     try t.expect((try smallCompiles(arena.allocator(), s, "//crates/b:lib")) == .compiles);
 }
 
 test "cargo_package derived: the step refuses, by name, a member units.json does not have, another schema, an unpinned Rust, a member :cargo_members does not list and an override's native_deps (defect: a silent other answer)" {
-    try expectStepRefused(.{ .members = "[\"crates/a\"]" }, "//crates/a:lib", "root//crates/a:lib: the unit b-0.1.0:bbbbbbbbbb is of the member crates/b, which the workspace's :cargo_members does not list (cargo_workspace's `members`)");
-    try expectStepRefused(.{ .schema = "2" }, "//crates/a:lib", "root//crates/a:lib: units.json has schema 2; this rule reads schema 1 (cli/src/cargo_units.zig)");
-    try expectStepRefused(.{ .rustc = "1.2.3" }, "//crates/a:lib", "root//crates/a:lib: units.json was made for rustc 1.2.3, which rules/rust/pins.bzl does not pin (it pins 1.85.0, 1.95.0): the derived form builds with a pinned release (a release of buildrules-pins.toml is the table form's; docs/design/cargo-units.md, question 8)");
-    try expectStepRefused(.{ .overrides = "{\"reg 0.1.0\": {\"why\": \"w\", \"native_deps\": [\"//native:z\"]}}" }, "//crates/a:lib", "root//crates/a:lib: the unit reg-0.1.0:1111111111 links the native_deps of its override (//native:z), labels a step cannot depend on: not in the derived form");
+    try expectStepRefused(.{ .members = "[\"crates/a\"]" }, "//crates/a:lib", "fail: root//crates/a:lib: the unit b-0.1.0:bbbbbbbbbb is of the member crates/b, which the workspace's :cargo_members does not list (cargo_workspace's `members`)");
+    try expectStepRefused(.{ .schema = "2" }, "//crates/a:lib", "fail: root//crates/a:lib: units.json has schema 2; this rule reads schema 1 (cli/src/cargo_units.zig)");
+    try expectStepRefused(.{ .rustc = "1.2.3" }, "//crates/a:lib", "fail: root//crates/a:lib: units.json was made for rustc 1.2.3, which rules/rust/pins.bzl does not pin (it pins 1.85.0, 1.95.0): the derived form builds with a pinned release (a release of buildrules-pins.toml is the table form's; docs/design/cargo-units.md, question 8)");
+    try expectStepRefused(.{ .overrides = "{\"reg 0.1.0\": {\"why\": \"w\", \"native_deps\": [\"//native:z\"]}}" }, "//crates/a:lib", "fail: root//crates/a:lib: the unit reg-0.1.0:1111111111 links the native_deps of its override (//native:z), labels a step cannot depend on: not in the derived form");
 }
 
 test "cargo_package derived: a member directory units.json does not name fails its targets, naming it and the members units.json has (defect: an empty build)" {
@@ -832,7 +863,7 @@ test "cargo_package derived: a member directory units.json does not name fails i
     const d = try f.analyse("//crates/new:debug");
     var sources: Sources = .{ .f = &f };
     try t.expectError(error.AnalysisFailed, dynamic.step(a, d.pending[0], sources.contents(), &f.failure));
-    try t.expectEqualStrings("root//crates/new:debug: crates/new is not a member in units.json (its members: crates/a, crates/b)", f.failure.message);
+    try t.expectEqualStrings("fail: root//crates/new:debug: crates/new is not a member in units.json (its members: crates/a, crates/b)", f.failure.message);
 }
 
 test "cargo_package derived: the key cargo_units chooses the form from one build file, `table` naming no derived target and another value refused naming the forms (defect: the key not read, or a value taken as a form)" {
