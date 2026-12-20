@@ -84,6 +84,9 @@ pub const Case = struct {
 
 /// The later work of the engine a test needs (README.md, "The tables"): the reason `later:<name>` of exclusions.tsv.
 pub const Later = enum {
+    /// `buck2 audit` and its subcommands (`cells`, `config`, `providers`, `visibility`, ...), which the engine has no command for over a
+    /// tree.
+    audit,
     /// A `.buckconfig` the translation refuses: a section, a key or an include RULES.toml has no form for, a cell's own `.buckconfig`.
     buckconfig,
     /// `buck2 build`, `run`, `test`, `clean`, `bxl`, `expand-external-cell`, the analysis of a rule (its implementation run) and what a
@@ -91,14 +94,18 @@ pub const Later = enum {
     build,
     /// What the engine's `ctargets`, the text form of `buck2 ctargets`, does not do (`--json`, `--json-report`, `--output-attribute`,
     /// `--keep-going`, `--skip-missing-targets`, `--show-target-hash` and the target hash), configuration modifiers given on the command
-    /// line (`?modifier` on a pattern, `--modifier`) and `.bucksettings.toml`.
+    /// line (`?modifier` on a pattern, `--modifier`) and `.bucksettings.toml`; the configuration dependencies a configured dependency or a
+    /// transition adds, and the checks Buck2 makes of what a transition gives.
     configurations,
     /// `load()` of a `.json` or `.toml` file, bound as its value.
     @"load-data",
-    /// The arguments of `package()` beyond `visibility` and `within_view`: `visibility_exempt_targets` and its checks.
+    /// The arguments of `package()` beyond `visibility` and `within_view`: `visibility_exempt_targets` and its checks; what a PACKAGE
+    /// file's `visibility` and `within_view` leave each target of its package; `enforce_within_view_intersection()`.
     @"package-visibility",
-    /// `buck2 uquery`, `aquery` and `audit`, and what the engine's `cquery` does not take: a query expression, a flag it does not have, the
-    /// output of a configuration rule's own target.
+    /// What the engine's `uquery` and `cquery` do not take: a flag or an output form they do not have (`--output-format=starlark`,
+    /// `--stack`, ...), a command run from a directory below the root, the output of a configuration rule's own target; a function or
+    /// attribute type of the build files a query reads that the engine lacks (`oncall()`, `attrs.configuration_label()`), and a check or
+    /// a canonical form Buck2 gives what it reads (a buck1 flavor, a type check at load, an `owner()` across a package boundary).
     query,
     /// `__internal__.sub_packages()`.
     @"sub-packages",

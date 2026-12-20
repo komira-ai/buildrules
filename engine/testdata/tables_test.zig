@@ -209,7 +209,8 @@ test "the reasons: each written as exclusions.tsv writes it and read back, in th
     try t.expectEqualStrings("daemon-only", tables.Reason.all[0].text());
     try t.expectEqualStrings("console-only", tables.Reason.all[1].text());
     try t.expectEqualStrings("rage/log-only", tables.Reason.all[2].text());
-    try t.expectEqualStrings("later:buckconfig", tables.Reason.all[3].text());
+    try t.expectEqualStrings("later:audit", tables.Reason.all[3].text());
+    try t.expectEqualStrings("later:buckconfig", tables.Reason.all[4].text());
     try t.expectEqualStrings("later:sub-packages", (tables.Reason{ .later = .@"sub-packages" }).text());
 }
 

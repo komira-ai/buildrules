@@ -31,6 +31,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const attrs = @import("attrs");
+const labels = @import("labels");
 const NodeValue = attrs.NodeValue;
 const package = @import("package.zig");
 const Node = package.Node;
@@ -72,14 +73,18 @@ pub fn writeTarget(a: Allocator, w: *Writer, n: *const Node) Error!void {
     } else {
         try writeString(w, try std.fmt.allocPrint(a, "{s}@{s}:{s}", .{ r.path, n.label.cell, r.name.? }));
     }
-    var walk: Walk = .{ .a = a };
-    for (r.spec, 0..) |_, i| try walk.value(n.value(i));
+    const walk = try collect(a, n);
     try key(w, "buck.deps", false);
     var deps: std.ArrayList([]const u8) = .empty;
     for (walk.deps) |bucket| try deps.appendSlice(a, bucket.keys());
     try writeStrings(w, deps.items);
     try key(w, "buck.inputs", false);
-    try writeStrings(w, walk.inputs.items);
+    try w.writeByte('[');
+    for (walk.inputs.items, 0..) |f, i| {
+        if (i != 0) try w.writeByte(',');
+        try writeString(w, try f.text(a));
+    }
+    try w.writeByte(']');
     try key(w, "buck.package", false);
     try writeString(w, try n.label.packagePath().text(a));
     for (r.spec, n.given) |e, g| {
@@ -107,26 +112,36 @@ fn writeStrings(w: *Writer, xs: []const []const u8) Error!void {
     try w.writeByte(']');
 }
 
-/// The dependencies and inputs of a target, as Buck2's traversal of its attributes collects them.
-const Walk = struct {
-    a: Allocator,
-    /// deps (with source labels), transition_deps, exec_deps, toolchain_deps, plugin_deps: each a set in the order first met.
-    deps: [5]std.StringArrayHashMapUnmanaged(void) = .{ .empty, .empty, .empty, .empty, .empty },
-    inputs: std.ArrayList([]const u8) = .empty,
+/// The dependencies and inputs of `n` (every attribute in the rule's order, defaults included), as Buck2's traversal of its attributes
+/// collects them: what `buck.deps` and `buck.inputs` print, and what a query reads of an unconfigured target (engine/cquery).
+pub fn collect(a: Allocator, n: *const Node) Allocator.Error!Walk {
+    var walk: Walk = .{ .a = a };
+    for (n.rule.spec, 0..) |_, i| try walk.value(n.value(i));
+    return walk;
+}
 
-    fn dep(walk: *Walk, bucket: usize, l: attrs.node_value.LabelValue) Allocator.Error!void {
+/// The kinds of dependencies, the buckets of `Walk.deps` in the order `buck.deps` lists them.
+pub const Bucket = enum { dep, transition_dep, exec_dep, toolchain_dep, plugin_dep };
+
+/// The dependencies and inputs of a target, as Buck2's traversal of its attributes collects them.
+pub const Walk = struct {
+    a: Allocator,
+    /// One set per `Bucket` (source labels with the deps), each in the order first met: the text of each target, without its
+    /// sub-targets, and the target.
+    deps: [5]std.StringArrayHashMapUnmanaged(labels.Label) = .{ .empty, .empty, .empty, .empty, .empty },
+    /// The source files, `cell` and the path in it, repeats kept.
+    inputs: std.ArrayList(labels.CellPath) = .empty,
+
+    fn dep(walk: *Walk, bucket: Bucket, l: attrs.node_value.LabelValue) Allocator.Error!void {
         // The target, without its sub-targets.
-        const target = try (@import("labels").Label{ .cell = l.label.cell, .package = l.label.package, .name = l.label.name }).text(walk.a);
-        try walk.deps[bucket].put(walk.a, target, {});
+        const target: labels.Label = .{ .cell = l.label.cell, .package = l.label.package, .name = l.label.name };
+        try walk.deps[@intFromEnum(bucket)].put(walk.a, try target.text(walk.a), target);
     }
 
     /// Each file of the source file or directory `s`, an input.
     fn sourceFile(walk: *Walk, s: *const attrs.node_value.SourceFile) Allocator.Error!void {
         const files = s.files orelse &.{s.path};
-        for (files) |f| {
-            const path = try package.join(walk.a, s.package.path, f);
-            try walk.inputs.append(walk.a, try std.fmt.allocPrint(walk.a, "{s}//{s}", .{ s.package.cell, path }));
-        }
+        for (files) |f| try walk.inputs.append(walk.a, .{ .cell = s.package.cell, .path = try package.join(walk.a, s.package.path, f) });
     }
 
     fn value(walk: *Walk, v: NodeValue) Allocator.Error!void {
@@ -141,32 +156,32 @@ const Walk = struct {
                 for (s.branches) |b| try walk.value(b.value);
                 if (s.default) |d| try walk.value(d.*);
             },
-            .dep => |d| try walk.dep(switch (d.kind) {
-                .dep => 0,
-                .exec_dep => 2,
-                .toolchain_dep => 3,
-            }, d.target),
-            .source_label => |l| try walk.dep(0, l.*),
-            .transition_dep => |d| try walk.dep(1, d.target),
-            .plugin_dep => |l| try walk.dep(4, l.*),
+            .dep => |d| try walk.dep(bucketOf(d.kind), d.target),
+            .source_label => |l| try walk.dep(.dep, l.*),
+            .transition_dep => |d| try walk.dep(.transition_dep, d.target),
+            .plugin_dep => |l| try walk.dep(.plugin_dep, l.*),
             .source_file => |s| try walk.sourceFile(s),
             .arg => |arg| for (arg.parts) |p| switch (p) {
                 .literal => {},
                 .macro => |m| switch (m.what) {
                     .source => |s| try walk.sourceFile(s),
-                    .query => |q| for (q.literals) |l| try walk.dep(0, l.target),
-                    else => if (m.what.dependency()) |d| try walk.dep(switch (d.kind) {
-                        .dep => 0,
-                        .exec_dep => 2,
-                        .toolchain_dep => 3,
-                    }, d.target),
+                    .query => |q| for (q.literals) |l| try walk.dep(.dep, l.target),
+                    else => if (m.what.dependency()) |d| try walk.dep(bucketOf(d.kind), d.target),
                 },
             },
-            .query => |q| for (q.literals) |l| try walk.dep(0, l.target),
+            .query => |q| for (q.literals) |l| try walk.dep(.dep, l.target),
             .none, .bool, .int, .string, .enum_variant, .select_fail, .select_incompatible, .label => {},
         }
     }
 };
+
+fn bucketOf(kind: attrs.types.DepKind) Bucket {
+    return switch (kind) {
+        .dep => .dep,
+        .exec_dep => .exec_dep,
+        .toolchain_dep => .toolchain_dep,
+    };
+}
 
 /// Writes `v` as Buck2's `to_json` does (the module comment).
 pub fn writeValue(a: Allocator, w: *Writer, v: NodeValue) Error!void {

@@ -14,6 +14,9 @@
 #   text    the text, with \n, \t and \\ for a newline, a tab and a backslash (json: JSON as written); `-` for the exit match
 #   source  the test's file and the assertion's line
 # id	dir	argv	setup	exit	stream	match	text	source
+test_missing_source_file::test_missing_source_file_at_load_time	test_missing_source_file_data	uquery //package1:	-	nonzero	stderr	contains	Source\sfile\s`non_existent_source_file.txt`\sdoes\snot\sexist\sas\sa\smember\sof\spackage\s`prelude//package1`	test_missing_source_file.rs:20
+test_package_file_within_view_intersection::test_outside_optin_message_is_unchanged#230	test_package_file_within_view_intersection_data	uquery root//no_optin/bad:c	-	nonzero	stderr	contains	Target's\s`within_view`\sattribute\sdoes\snot\sallow\sdependency	test_package_file_within_view_intersection.rs:230
+test_package_file_within_view_intersection::test_outside_optin_message_is_unchanged#231	test_package_file_within_view_intersection_data	uquery root//no_optin/bad:c	-	nonzero	stderr	lacks	Capped\sto	test_package_file_within_view_intersection.rs:231
 test_print::test_print#16	test_print_data	targets root//:	-	0	stderr	contains	print me	test_print.rs:16
 test_print::test_print#17	test_print_data	targets root//:	-	0	stdout	lacks	print me	test_print.rs:17
 test_project_ignore_patterns::test_plain_ignore_name_with_a_closing_brace	test_project_ignore_patterns_data	targets //:	.buckconfig+=[project]\nignore = a}\n	0	stdout	labels	root//:t	test_project_ignore_patterns.rs:24

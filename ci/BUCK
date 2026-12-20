@@ -1567,6 +1567,7 @@ group(name = "all", deps = [
     "//tools/buck2_cases:run_ctargets_command",
     "//tools/buck2_cases:run_external_cells",
     "//tools/buck2_cases:run_interpreter",
+    "//tools/buck2_cases:run_query",
     "//tools/buck2_cases:run_target_graph",
     "//tools/buck2_cases:run_targets_command",
     "//tools/buck2_cases:run_transition",
