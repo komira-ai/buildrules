@@ -20,6 +20,7 @@
 //!   `ResolvedStringWithMacros`, the query macros from the result of the query `Inputs.queries` evaluates (context.zig);
 //! - render.zig: a command line made into what an action runs: its argument list, environment, and sorted inputs, outputs and
 //!   hidden inputs;
+//! - tag.zig: artifact tags (`ctx.actions.artifact_tag()`) and the values they tag;
 //! - storable.zig: whether a provider holds only what a store can keep;
 //! - context.zig: `ctx`, where an analysis reads its dependencies' providers (`DepProviders`), and one analysis run (`run`).
 
@@ -39,6 +40,7 @@ pub const outputs = @import("outputs.zig");
 pub const out_path = @import("out_path.zig");
 pub const render = @import("render.zig");
 pub const macros = @import("macros.zig");
+pub const tag = @import("tag.zig");
 
 pub const Provider = provider.Provider;
 pub const Instance = provider.Instance;

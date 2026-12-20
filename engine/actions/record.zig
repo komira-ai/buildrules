@@ -67,7 +67,10 @@
 //!                                     error_handler opt(module str  name str)  remote_execution_dependencies count map*
 //!                                     re_gang_workers count map*  remote_execution_dynamic_image opt(str)  timeout_seconds
 //!                                     opt(uvarint)  meta_internal_extra_params opt(str)  outputs_for_error_handler count uvarint*
-//!                                     expect_eligible_for_dedupe opt(bool)
+//!                                     expect_eligible_for_dedupe opt(bool)  [dep_files count uvarint (1 at least) dep_file*]
+//!     dep_file: key str  output uvarint  inputs count uvarint*  (the run's `dep_files`, in the dict's order, each present only when
+//!                                     there is one at least: its key, the index of the output it is (the dep file the tool writes),
+//!                                     and the indexes of the inputs it may narrow, the inputs tagged with its tag, increasing)
 //!     pin: str, the text `<kind>:<hex>`.
 //!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.
@@ -78,7 +81,9 @@
 //! input among the inputs, and a package's too; one pin at least for a download, of kinds of increasing numbers; a SHA-256 for a blob),
 //! and a run's values are the ones `run` accepts
 //! (a weight of at least one permit, a percentage of at most 100, a timeout of at least one second, its environment sorted by name with
-//! each name once, each output for the error handler an output of the action, given once), so one record has one encoding. `decode`
+//! each name once, each output for the error handler an output of the action, given once; each dep file's key given once, its output
+//! an output of the action and its inputs inputs of it, increasing), so one record has one encoding. A run with no dep file ends at
+//! `expect_eligible_for_dedupe`, as the records written before dep files did, byte for byte (docs/dep-files.md). `decode`
 //! refuses whatever is not that form; `encode` refuses a record that breaks those rules, so every record it writes is one `decode` reads
 //! back equal.
 
@@ -350,6 +355,16 @@ pub const Run = struct {
     /// Indexes into the record's outputs.
     outputs_for_error_handler: []const u32 = &.{},
     expect_eligible_for_dedupe: ?bool = null,
+    /// `dep_files`, in the dict's order (docs/dep-files.md).
+    dep_files: []const DepFile = &.{},
+};
+
+/// A dep file of a run: its key in `dep_files`, the index of the output it is among the record's outputs, and the indexes of the
+/// inputs tagged with its tag, increasing: those the dep file the tool writes may leave out of the action's key (docs/dep-files.md).
+pub const DepFile = struct {
+    key: []const u8,
+    output: u32,
+    inputs: []const u32,
 };
 
 pub const Payload = union(Kind) {
@@ -564,13 +579,21 @@ fn emitRun(w: *Out, x: Run) void {
     w.uvarint(x.outputs_for_error_handler.len);
     for (x.outputs_for_error_handler) |i| w.uvarint(i);
     w.optBool(x.expect_eligible_for_dedupe);
+    if (x.dep_files.len == 0) return;
+    w.uvarint(x.dep_files.len);
+    for (x.dep_files) |d| {
+        w.str(d.key);
+        w.uvarint(d.output);
+        w.uvarint(d.inputs.len);
+        for (d.inputs) |i| w.uvarint(i);
+    }
 }
 
 /// Whether the counts and the pins of `r` agree with its kind, and a run's values are ones `run` accepts (see the file comment).
 fn consistent(r: Record) bool {
     const outputs: usize = switch (r.payload) {
         .write_macros_to_file => |x| x.contents.len,
-        .run => |x| return r.outputs.len != 0 and runConsistent(x, r.outputs.len),
+        .run => |x| return r.outputs.len != 0 and runConsistent(x, r.outputs.len, r.inputs.len),
         else => 1,
     };
     if (r.outputs.len != outputs) return false;
@@ -599,8 +622,8 @@ fn increasing(pins: []const Pin) bool {
     return true;
 }
 
-/// Whether the values of the run `x`, of `outputs` outputs, are ones `run` accepts (see the file comment).
-fn runConsistent(x: Run, outputs: usize) bool {
+/// Whether the values of the run `x`, of `outputs` outputs and `inputs` inputs, are ones `run` accepts (see the file comment).
+fn runConsistent(x: Run, outputs: usize, inputs: usize) bool {
     const weight_ok = switch (x.weight) {
         .permits => |n| n != 0,
         .percentage => |p| p <= 100,
@@ -613,6 +636,14 @@ fn runConsistent(x: Run, outputs: usize) bool {
     for (x.outputs_for_error_handler, 0..) |o, i| {
         if (o >= outputs) return false;
         if (std.mem.indexOfScalar(u32, x.outputs_for_error_handler[0..i], o) != null) return false;
+    }
+    for (x.dep_files, 0..) |d, i| {
+        if (d.output >= outputs) return false;
+        for (x.dep_files[0..i]) |e| if (std.mem.eql(u8, e.key, d.key)) return false;
+        for (d.inputs, 0..) |in, k| {
+            if (in >= inputs) return false;
+            if (k != 0 and d.inputs[k - 1] >= in) return false;
+        }
     }
     return true;
 }
@@ -798,6 +829,17 @@ fn readRun(a: Allocator, r: *In) DecodeError!Run {
     for (indexes) |*i| i.* = try r.int(u32);
     x.outputs_for_error_handler = indexes;
     x.expect_eligible_for_dedupe = try r.optBool();
+    // A run with no dep file ends here (see the file comment).
+    if (r.at == r.bytes.len) return x;
+    const deps = try a.alloc(DepFile, try r.count());
+    if (deps.len == 0) return error.Inconsistent;
+    for (deps) |*d| {
+        d.* = .{ .key = try r.str(), .output = try r.int(u32), .inputs = undefined };
+        const ins = try a.alloc(u32, try r.count());
+        for (ins) |*i| i.* = try r.int(u32);
+        d.inputs = ins;
+    }
+    x.dep_files = deps;
     return x;
 }
 

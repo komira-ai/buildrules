@@ -113,6 +113,24 @@ test "attrs.dep records the plugin kinds of pulls_plugins and of pulls_and_pushe
     , "kit: not an attrs.dep attribute");
 }
 
+test "attrs.dep pulls a kind of pulls_plugins only, pushes one of pulls_and_pushes_plugins (both: pushed), and every kind under plugins.All" {
+    try kit.expectRuns(
+        \\d = attrs.dep(pulls_plugins = [RustProcMacro, LintPlugin], pulls_and_pushes_plugins = [LintPlugin])
+        \\assert_eq([pulled(d, RustProcMacro), pulled(d, LintPlugin)], [False, True])
+        \\assert_eq([pulled(attrs.dep(), LintPlugin), pulled(attrs.dep(pulls_plugins = [RustProcMacro]), LintPlugin)], [None, None])
+        \\all = attrs.dep(pulls_plugins = [RustProcMacro], pulls_and_pushes_plugins = ALL)
+        \\assert_eq([pulled(all, RustProcMacro), pulled(all, LintPlugin)], [True, True])
+        \\assert_eq(plugins(all), ([], []))
+        \\assert_eq(repr(all), "attrs.dep()")
+    );
+    // `plugins.All` is no list: `pulls_plugins` refuses it, and a kind not yet named is refused wherever a kind is read.
+    try kit.expectError("attrs.dep(pulls_plugins = ALL)", "Type of parameter `pulls_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...]`, actual `AllPlugins (repr: <all_plugins>)`");
+    try kit.expectError("attrs.dep(pulls_plugins = [LintPlugin], pulls_and_pushes_plugins = 1)", "Type of parameter `pulls_and_pushes_plugins` doesn't match, expected `list[PluginKind] | tuple[PluginKind, ...] | AllPlugins`, actual `int (repr: 1)`");
+    try kit.expectError("attrs.dep(pulls_plugins = [Unbound])", "Plugin kind has not yet been assigned to a global");
+    try kit.expectError("attrs.dep(pulls_and_pushes_plugins = (LintPlugin, Unbound))", "Plugin kind has not yet been assigned to a global");
+    try kit.expectError("attrs.plugin_dep(kind = Unbound)", "Plugin kind has not yet been assigned to a global");
+}
+
 test "a source that is a label reads no file of the tree" {
     try kit.expectRuns(
         \\coerced(attrs.source(), ":gen")
@@ -191,24 +209,6 @@ test "a dependency value coerced with no labels is refused, and so is a source" 
     try kit.expectError(
         \\bare(attrs.source(), "a.c")
     , "Error coercing \"a.c\": Coercing `a.c` as a source: A label is read only where its cell is known, and this coercion has none");
-}
-
-test "the value of attrs.plugin_dep is recorded and refused for analysis as not implemented in this task, at any depth; a query is not" {
-    try kit.expectRuns(
-        \\p = "`attrs.plugin_dep` is not implemented in this task: its value is recorded, and analysis cannot use it"
-        \\assert_eq(unimplemented(attrs.query(), "deps(:x)"), None)
-        \\assert_eq(unimplemented(attrs.arg(), "$(query_targets deps(:x))"), None)
-        \\assert_eq(unimplemented(attrs.list(attrs.query()), [":a", ":b"]), None)
-        \\assert_eq(unimplemented(attrs.plugin_dep(kind = RustProcMacro), ":m"), p)
-        \\assert_eq(unimplemented(attrs.list(attrs.plugin_dep(kind = RustProcMacro)), [":m"]), p)
-        \\assert_eq(unimplemented(attrs.tuple(attrs.int(), attrs.plugin_dep(kind = RustProcMacro)), (1, ":m")), p)
-        \\assert_eq(unimplemented(attrs.dict(attrs.string(), attrs.plugin_dep(kind = RustProcMacro)), {"k": ":m"}), p)
-        \\assert_eq(unimplemented(attrs.dict(attrs.string(), attrs.int()), {"k": 1}), None)
-        \\assert_eq(unimplemented(attrs.one_of(attrs.int(), attrs.plugin_dep(kind = RustProcMacro)), ":m"), p)
-        \\assert_eq(unimplemented(attrs.list(attrs.dep()), [":a"]), None)
-        \\assert_eq(unimplemented(attrs.transition_dep(), (":a", ":t")), None)
-        \\assert_eq(unimplemented(attrs.arg(), "$(exe :t)"), None)
-    );
 }
 
 test "equal dependency values hash alike, and values of different kinds or parts are not equal" {

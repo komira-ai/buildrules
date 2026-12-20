@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const record = @import("actions").record;
 const action_key = @import("action_key.zig");
+const dep_file = @import("actions").dep_file;
 const t = std.testing;
 const Record = record.Record;
 const Input = action_key.Input;
@@ -220,6 +221,36 @@ const cases = [_]Case{
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{ src_a }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{ .{ .path = "node_modules/a", .input = 0 } } } } }, .inputs = &.{in_a} },
     .{ .r = .{ .category = "npm_tree", .identifier = "f", .inputs = &.{  }, .outputs = &out_dir, .payload = .{ .npm_tree = .{ .packages = &.{  } } } }, .inputs = &.{} },
 };
+
+/// The key of `compile` with a dep file `deps` (output 0) that tags the header `out/h/a.h` (input 1), read as `content` says (null: the
+/// tool wrote none), the header's digest `header`: each input the dep file leaves out null in the resolution (actions' dep_file.zig).
+fn narrowedKey(content: ?[]const u8, header: Digest) !Digest {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var r = compile(&env_sorted);
+    r.payload.run.dep_files = &.{.{ .key = "deps", .output = 0, .inputs = &.{1} }};
+    var refusal: dep_file.Refusal = .{};
+    var key: []const u8 = "";
+    const kept = try dep_file.narrow(a, r.payload.run, &.{ in_a.path, in_h.path }, &.{content}, &refusal, &key);
+    var h = in_h;
+    h.digest = header;
+    const all = [_]Input{ in_a, h };
+    const inputs = try a.alloc(?Input, all.len);
+    for (all, kept, inputs) |x, k, *o| o.* = if (k) x else null;
+    var kr: action_key.Refusal = .{};
+    return (try action_key.of(a, r, .{ .inputs = inputs, .tools = resolved.tools, .platform = resolved.platform }, &kr)).digest;
+}
+
+test "action key: a tagged input is excluded from the key when the dep file says it was unread (defect: a dep file that cannot narrow the key)" {
+    // The dep file names the source only: the header's digest changes nothing.
+    try expectSame(try narrowedKey("pkg/a.c\n", fill(2)), try narrowedKey("pkg/a.c\n", fill(9)));
+    // It names the header, or no dep file was written: the header's digest is in the key.
+    try expectOther(try narrowedKey("out/h/a.h\n", fill(2)), try narrowedKey("out/h/a.h\n", fill(9)));
+    try expectOther(try narrowedKey(null, fill(2)), try narrowedKey(null, fill(9)));
+    // The untagged source is in the key whatever the dep file says.
+    try expectSame(try narrowedKey(null, fill(2)), try narrowedKey("out/h/a.h", fill(2)));
+}
 
 test "action key: each kind's payload is in the key, each field of it that changes what the action writes (defect: a payload field left out)" {
     var keys: [cases.len]Digest = undefined;

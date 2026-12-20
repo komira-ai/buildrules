@@ -48,9 +48,21 @@
 //! | an error handler the job cannot find by its module and name (not a function its module holds at its top level under its name) | ``ctx.actions.run: `error_handler` must be a function defined with `def` at the top level of a module: the job finds it by its module and name; got `<repr>` `` (the engine's: Buck2 takes any callable) |
 //! | two actions that produce one output | registry.zig's |
 //!
+//! `dep_files` (a dict of a key to an `ArtifactTag`, analysis/tag.zig) names the run's dep files: for each key, the one output its tag
+//! tags (`tag_artifacts`), which the tool writes, and the inputs it tags, which that file may leave out of the action's key
+//! (docs/dep-files.md, dep_file.zig). Checked after the walk, before `metadata_path`, in Buck2's order and words:
+//!
+//! | case | message |
+//! |---|---|
+//! | a tag that tags no output, or more than one | ``` `dep_files` value with key `<key>` has an invalid count of associated outputs. Expected 1, got <n>.``` |
+//! | one tag under two keys | ``` `dep_files` with keys `<first>` and `<second>` are using the same tag``` |
+//! | an input met with the tags of two dep files at once | ``Dep-files input `<repr>` is tagged with multiple tags relevant for dep-files: `<key>` and `<key>` `` |
+//!
+//! A non-empty `incremental_metadata_ignore_tags` is refused, the engine's: ``ctx.actions.run: `incremental_metadata_ignore_tags` is
+//! not supported by the engine yet`` (the engine has no incremental metadata to leave a tag out of).
+//!
 //! The parameters whose values the engine cannot make yet are checked by their types, which then let only their empty value through:
-//! `dep_files` (a dict of `ArtifactTag`), `dep_file_fingerprints` (`DepFileFingerprint`), `incremental_metadata_ignore_tags`
-//! (`ArtifactTag`) and `exec_group` (`ExecGroup`). Buck2's checks of what those values hold are not made, and neither are its checks of
+//! `dep_file_fingerprints` (`DepFileFingerprint`) and `exec_group` (`ExecGroup`). Buck2's checks of what those values hold are not made, and neither are its checks of
 //! the shapes of `remote_execution_dependencies`, `re_gang_workers`, `remote_execution_dynamic_image` and
 //! `meta_internal_extra_params`, which only Buck2's remote executor reads: each is recorded as given. Of
 //! `expect_eligible_for_dedupe`, the check of the outputs is made; that of the inputs (whose paths name a configuration) is not.
@@ -58,6 +70,7 @@
 //! **Category and identifier**: as given; two actions of one analysis under one name are refused once it is done (record.zig, `Names`).
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");
 const registry = @import("registry.zig");
@@ -73,6 +86,7 @@ const OutputArtifact = analysis.OutputArtifact;
 const typing = analysis.typing;
 const cmd_args = analysis.cmd_args;
 const checkParam = analysis.builtin.checkParam;
+const Tag = analysis.tag.Tag;
 
 /// The parameters of `run`, in Buck2's order.
 pub const P = enum {
@@ -172,9 +186,14 @@ pub const Pending = struct {
     /// A `cmd_args`.
     arguments: Value,
     env: []const analysis.render.EnvArg,
-    /// Every field but the command and the environment.
+    /// Every field but the command, the environment and the dep files.
     fields: record.Run,
+    /// `dep_files`, in the dict's order.
+    dep_files: []const DepFile = &.{},
 };
+
+/// A dep file as `run` was given it: its key and its tag.
+pub const DepFile = struct { key: []const u8, tag: *const Tag };
 
 /// The arguments of one call, by parameter, and the ints Buck2 takes as a `u32` (`weight`, `weight_percentage`, `timeout_seconds`).
 const Given = struct {
@@ -219,8 +238,17 @@ pub fn run(ev: *Eval, this: ?Value, args: Args) Error!Value {
         .expect_eligible_for_dedupe = registry.optBool(g.get(.expect_eligible_for_dedupe)),
     };
 
-    // What the command, `exe` and `env` read and write, in Buck2's order: the arguments, `exe`, then (after the weight) `env`.
+    if (g.get(.incremental_metadata_ignore_tags)) |v| if ((if (v == .list) v.list.items.items.len else v.tuple.len) != 0) {
+        return ev.fail("ctx.actions.run: `incremental_metadata_ignore_tags` is not supported by the engine yet", &.{});
+    };
+    // What the command, `exe` and `env` read and write, in Buck2's order: the arguments, `exe`, then (after the weight) `env`; each
+    // input met with the tags of two dep files noted.
     var met: cmd_args.Collected = .{};
+    if (g.get(.dep_files)) |d| {
+        const watch = try ev.arena.alloc(*const Tag, d.dict.map.count());
+        for (d.dict.map.values(), watch) |v, *w| w.* = Tag.fromValue(v).?;
+        met.watch = watch;
+    }
     const arguments = (try cmd_args.make(ev, g.get(.arguments).?)).toValue();
     try cmd_args.walk(ev, arguments, &met);
     const exe: ?Value = if (g.get(.exe)) |v| exeArgs(v) else null;
@@ -235,6 +263,7 @@ pub fn run(ev: *Eval, this: ?Value, args: Args) Error!Value {
         }
     }
 
+    const dep_files: []const DepFile = if (g.get(.dep_files)) |d| try depFiles(ev, d, &met) else &.{};
     fields.metadata = try metadata(ev, g.get(.metadata_env_var), g.get(.metadata_path));
     if (met.outputs.items.len == 0) return ev.fail("expected at least one output artifact, did not get any", &.{});
     const produced = try ev.arena.alloc(registry.Produced, met.outputs.items.len);
@@ -264,13 +293,42 @@ pub fn run(ev: *Eval, this: ?Value, args: Args) Error!Value {
     };
 
     const pending = try ev.arena.create(Pending);
-    pending.* = .{ .exe = exe, .arguments = arguments, .env = env, .fields = fields };
+    pending.* = .{ .exe = exe, .arguments = arguments, .env = env, .fields = fields, .dep_files = dep_files };
     const identifier: ?[]const u8 = if (g.get(.identifier)) |v| switch (v) {
         .string => |s| s,
         else => null,
     } else null;
     try registry.register(ev, x, .{ .category = category, .identifier = identifier, .outputs = produced, .work = .{ .run = pending } });
     return .none;
+}
+
+/// The dep files of `d` (`dep_files`), checked against what the walk `met` found (see the file comment).
+fn depFiles(ev: *Eval, d: Value, met: *const cmd_args.Collected) Error![]const DepFile {
+    const out = try ev.arena.alloc(DepFile, d.dict.map.count());
+    for (d.dict.map.keys(), d.dict.map.values(), out, 0..) |k, v, *o, i| {
+        const t = Tag.fromValue(v).?;
+        var n: usize = 0;
+        for (met.output_tags.items) |tags| {
+            for (tags) |u| if (u.eql(t)) {
+                n += 1;
+                break;
+            };
+        }
+        if (n != 1) return ev.fail("`dep_files` value with key `{}` has an invalid count of associated outputs. Expected 1, got {}.", &.{ .{ .s = k.value.string }, .{ .u = n } });
+        for (out[0..i]) |e| if (e.tag.eql(t)) {
+            return ev.fail("`dep_files` with keys `{}` and `{}` are using the same tag", &.{ .{ .s = e.key }, .{ .s = k.value.string } });
+        };
+        o.* = .{ .key = k.value.string, .tag = t };
+    }
+    if (met.clash) |c| {
+        return ev.fail("Dep-files input `{}` is tagged with multiple tags relevant for dep-files: `{}` and `{}`", &.{ .{ .v = c.artifact.toValue() }, .{ .s = keyOf(out, c.tags[0]) }, .{ .s = keyOf(out, c.tags[1]) } });
+    }
+    return out;
+}
+
+fn keyOf(dep_files: []const DepFile, t: *const Tag) []const u8 {
+    for (dep_files) |d| if (d.tag.eql(t)) return d.key;
+    unreachable;
 }
 
 /// Binds `args` to the parameters, a missing or unknown argument refused in Buck2's words and order (see the file comment). The
@@ -415,6 +473,30 @@ fn handler(ev: *Eval, v: Value) Error!record.Handler {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Once the analysis is done.
 
+/// The record's dep files: for each of `dep_files`, the index among `outputs` of the output its tag tags, and the indexes of the
+/// rendered inputs (the record's, in their order) its tag tags.
+fn depFilesOf(a: Allocator, dep_files: []const DepFile, rendered: analysis.Rendered, outputs: []const registry.Produced) Allocator.Error![]const record.DepFile {
+    const out = try a.alloc(record.DepFile, dep_files.len);
+    for (dep_files, out) |d, *o| {
+        // `run` checked that the tag tags one output, one of `outputs` (the outputs an action binds are fixed when it is registered).
+        const tagged = for (rendered.outputs) |r| {
+            if (hasTag(r.tags, d.tag)) break r.artifact.artifact.output().?;
+        } else unreachable;
+        const output: u32 = for (outputs, 0..) |b, i| {
+            if (b.artifact.output().? == tagged) break @intCast(i);
+        } else unreachable;
+        var ins: std.ArrayList(u32) = .empty;
+        for (rendered.inputs, 0..) |in, i| if (hasTag(in.tags, d.tag)) try ins.append(a, @intCast(i));
+        o.* = .{ .key = d.key, .output = output, .inputs = ins.items };
+    }
+    return out;
+}
+
+fn hasTag(tags: []const *const Tag, t: *const Tag) bool {
+    for (tags) |u| if (u.eql(t)) return true;
+    return false;
+}
+
 /// What the record of the run `p` reads and does: its command and environment rendered through `r`, the inputs collected from them.
 /// An output artifact that is not one of `outputs`, the outputs the run bound, is refused (see the file comment).
 pub fn payload(ev: *Eval, p: *const Pending, category: []const u8, outputs: []const registry.Produced, r: analysis.Resolver) Error!struct { inputs: []const record.Input, payload: record.Run } {
@@ -439,5 +521,6 @@ pub fn payload(ev: *Eval, p: *const Pending, category: []const u8, outputs: []co
     fields.env = env;
     const inputs = try a.alloc(record.Input, rendered.inputs.len);
     for (rendered.inputs, inputs) |in, *i| i.* = try registry.inputOf(a, in.artifact);
+    fields.dep_files = try depFilesOf(a, p.dep_files, rendered, outputs);
     return .{ .inputs = inputs, .payload = fields };
 }

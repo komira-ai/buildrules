@@ -8,6 +8,7 @@
 //!   before its build file into its super package, and `package()` and the package values;
 //! - visibility.zig: `visibility` and `within_view`, a dependency edge refused when its target is not visible to the depender, and a
 //!   target's dependencies held to its `within_view`;
+//! - plugins.zig: `plugins`, the namespace of `plugins.kind()` and `plugins.All`, and the plugin kind a value is;
 //! - npm.zig: `npm_lock(path)`, the entries of a package's package-lock.json, read through the package's recording of the tree with
 //!   engine/npm_lock;
 //! - json.zig: target nodes as `buck2 targets --json --output-all-attributes` prints them;
@@ -25,6 +26,7 @@ pub const targets = @import("targets.zig");
 pub const package_file = @import("package_file.zig");
 pub const visibility = @import("visibility.zig");
 pub const transition = @import("transition.zig");
+pub const plugins = @import("plugins.zig");
 
 pub const Rule = spec.Rule;
 pub const Node = package.Node;

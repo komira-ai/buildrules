@@ -11,6 +11,7 @@
 //! | npm.zig | `npm_unpack`, `npm_tree`: the engine's own actions that lay out an npm lockfile's node_modules tree |
 //! | json.zig | the bytes `write_json` writes |
 //! | record.zig | the record of an action, its encoding, and the uniqueness of the names of the actions of one analysis |
+//! | dep_file.zig | a run's dep files read: the inputs the action's key keeps (docs/dep-files.md) |
 //!
 //! Each method but npm.zig's is Buck2's (at the commit analysis.zig names): its parameters, its result, its refusals word for word, and
 //! the category and identifier of the action it registers.
@@ -23,6 +24,7 @@ pub const run = @import("run.zig");
 pub const npm = @import("npm.zig");
 pub const json = @import("json.zig");
 pub const record = @import("record.zig");
+pub const dep_file = @import("dep_file.zig");
 
 pub const Actions = registry.Actions;
 pub const Options = registry.Options;

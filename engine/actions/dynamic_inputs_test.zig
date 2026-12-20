@@ -11,7 +11,7 @@ test "actions: methods a later module adds are found and listed with this module
         \\    out = [len(before), len(dir(ctx.actions)), [n for n in dir(ctx.actions) if n not in before], hasattr(ctx.actions, "bind_dynamic"), hasattr(ctx.actions, "nothing"), ctx.actions.bind_dynamic(o, 1)]
         \\
     ,
-        \\[13, 15, ["bind_dynamic", "step_output"], True, False, <build artifact o bound to root//:t ({L})>]
+        \\[14, 16, ["bind_dynamic", "step_output"], True, False, <build artifact o bound to root//:t ({L})>]
     );
 }
 

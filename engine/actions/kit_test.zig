@@ -161,14 +161,17 @@ pub const Fixture = struct {
 /// `test_write_macros(actions, output, content, macros, allow_args = False)`, `ctx.actions.write` of a content that holds `macros`
 /// macros that write to a file (the engine resolves none yet: write.zig, `writeOf`); and `test_extend(actions)`, which adds to
 /// `actions` the methods of a later module (`Actions.extension`): `bind_dynamic(output, n)`, the output bound to the dynamic step `n`
-/// (artifact.zig, `bindDynamic`), and `step_output(n, name)`, an output `name` the dynamic step `n` declares, bound to its action 0.
+/// (artifact.zig, `bindDynamic`), and `step_output(n, name)`, an output `name` the dynamic step `n` declares, bound to its action 0;
+/// `test_in_step(actions, n)`, `actions` made those of the dynamic step `n`; and `test_tag_id(tag)`, the text that keys a tag.
 pub fn natives(a: Allocator) Allocator.Error!@import("rule").package.Natives {
     var n = try analysis.natives(a);
     const added = [_]eval.value.Named{
         .{ .name = "test_artifact", .value = .{ .builtin = &test_artifact } },
         .{ .name = "test_associated", .value = .{ .builtin = &test_associated } },
         .{ .name = "test_extend", .value = .{ .builtin = &test_extend } },
+        .{ .name = "test_in_step", .value = .{ .builtin = &test_in_step } },
         .{ .name = "test_json_projection", .value = .{ .builtin = &test_json_projection } },
+        .{ .name = "test_tag_id", .value = .{ .builtin = &test_tag_id } },
         .{ .name = "test_write_macros", .value = .{ .builtin = &test_write_macros } },
     };
     const globals = try a.alloc(eval.value.Named, n.globals.len + added.len);
@@ -187,6 +190,25 @@ const test_artifact: eval.value.Builtin = .{ .name = "test_artifact", .call = ma
 const test_associated: eval.value.Builtin = .{ .name = "test_associated", .call = associated };
 const test_write_macros: eval.value.Builtin = .{ .name = "test_write_macros", .call = writeMacros };
 const test_extend: eval.value.Builtin = .{ .name = "test_extend", .call = extend };
+const test_in_step: eval.value.Builtin = .{ .name = "test_in_step", .call = inStep };
+const test_tag_id: eval.value.Builtin = .{ .name = "test_tag_id", .call = tagId };
+
+/// `test_in_step(actions, n)`: `actions` made the actions of the dynamic step `n` of its target, its outputs then the step's
+/// (analysis' outputs.zig, `initStep`).
+fn inStep(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_in_step", 2, 2);
+    const x: *actions.Actions = @ptrCast(@alignCast(@constCast(args.positional[0].host.ptr)));
+    const o = try ev.arena.create(analysis.Outputs);
+    o.* = try analysis.Outputs.initStep(ev.arena, x.outputs.owner.label, @intCast(args.positional[1].int.small));
+    x.outputs = o;
+    return .none;
+}
+
+/// `test_tag_id(tag)`: the text that keys the artifact tag `tag`, `<owner>#<number>` (analysis' tag.zig, `Tag.id`).
+fn tagId(ev: *eval.interp.Eval, _: ?eval.value.Value, args: eval.value.Args) eval.interp.Error!eval.value.Value {
+    try args.count(ev, "test_tag_id", 1, 1);
+    return .{ .string = analysis.tag.Tag.fromValue(args.positional[0]).?.id };
+}
 
 /// The methods `test_extend` adds, sorted by name.
 const extension_methods = [_]eval.value.Builtin{
@@ -383,6 +405,11 @@ fn describeRun(w: *std.Io.Writer, x: record.Run) !void {
         for (x.outputs_for_error_handler) |i| try w.print(" #{d}", .{i});
     }
     if (x.expect_eligible_for_dedupe) |b| try w.print(" expect_eligible_for_dedupe {}", .{b});
+    for (x.dep_files) |d| {
+        try w.print(" dep_file {s} #{d} [", .{ d.key, d.output });
+        for (d.inputs, 0..) |i, k| try w.print("{s}{d}", .{ if (k == 0) "" else " ", i });
+        try w.writeAll("]");
+    }
 }
 
 fn strings(w: *std.Io.Writer, xs: []const []const u8) !void {
