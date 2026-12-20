@@ -125,10 +125,14 @@ ZigModuleInfo = provider(fields = {
     # The module's root source file.
     "root": provider_field(typing.Any),
     # What a compile importing the module takes as inputs: the files `root`
-    # imports by a relative name, and the `.passed` output of each of the
-    # module's `unit_tests`, so nothing imports the module unless its tests
-    # passed. (The same of its `deps` are in `closure`.)
+    # imports by a relative name. (The same of its `deps` are in `closure`.)
     "inputs": provider_field(list),
+    # The `.passed` output of each of the module's `unit_tests`: an input of
+    # every executable and library that imports the module, so none is built
+    # unless its tests passed. A `zig_test` that imports the module does not
+    # take them, so the tests of a module and of the modules it imports run
+    # side by side. (The same of its `deps` are in `closure`.)
+    "passed": provider_field(list),
     # The modules this one imports by name, as import names.
     "deps": provider_field(list),
     # The target's label, as a string (what two modules of one name are told
@@ -169,7 +173,8 @@ def _zig_module_impl(ctx):
         ZigModuleInfo(
             name = ctx.label.name,
             root = ctx.attrs.src,
-            inputs = ctx.attrs.imports + passed,
+            inputs = ctx.attrs.imports,
+            passed = passed,
             deps = names,
             label = where,
             links = [lib[ZigCLibInfo] for lib in ctx.attrs.c_libs],
@@ -188,7 +193,8 @@ zig_module_rule = rule(
         # Files `src` imports by a relative name (beside it).
         "imports": attrs.list(attrs.source(), default = []),
         "src": attrs.source(),
-        # `zig_test` targets of the module; every importer waits for them.
+        # `zig_test` targets of the module; every executable and library
+        # that imports it waits for them, a `zig_test` does not.
         "unit_tests": attrs.list(attrs.dep(), default = []),
     }, **GRAPH_ATTRS),
 )
@@ -211,7 +217,7 @@ def _zig_sources(ctx):
         paths += [_repo_path(owner, i) for i in e.inputs if i.is_source]
     return sorted({p: True for p in paths if p.endswith(".zig")}.keys())
 
-def _zig_root(ctx):
+def _zig_root(ctx, after_tests):
     """What the compile is given as its root: `src`; with `deps`, an argument
     file naming `src` as the root module and each module it may import (the
     `deps` and what they import, with the imports of each module declared
@@ -220,7 +226,9 @@ def _zig_root(ctx):
     the command line is the one it always was, so no existing action
     changes its key. Two deps of one import name (the
     same target twice, or two targets of one name) fail analysis rather
-    than zig's compile."""
+    than zig's compile. `after_tests`: the compile also takes the `.passed`
+    of the `unit_tests` of every module it imports, so it runs only once
+    they passed (an executable's; a test's runs beside them)."""
     if not ctx.attrs.deps:
         return ctx.attrs.src
     mods = [d[ZigModuleInfo] for d in ctx.attrs.deps]
@@ -243,7 +251,8 @@ def _zig_root(ctx):
         args.append("-lc")
         args += [archives[k] for k in sorted(archives.keys())]
     argfile, _ = ctx.actions.write(ctx.label.name + ".zig_modules", cmd_args(args), allow_args = True)
-    return cmd_args(argfile, format = "@{}", hidden = [ctx.attrs.src] + [e.root for e in closure] + [i for e in closure for i in e.inputs] + archives.values())
+    passed = [p for e in closure for p in e.passed] if after_tests else []
+    return cmd_args(argfile, format = "@{}", hidden = [ctx.attrs.src] + [e.root for e in closure] + [i for e in closure for i in e.inputs] + passed + archives.values())
 
 def _zig_optimize(ctx):
     check_optimize(ctx.label.raw_target(), ctx.attrs.optimize)
@@ -264,7 +273,7 @@ rm -rf "$T"
     # of every zig_exe is what it was before the attributes existed.
     check_target_triple(ctx.label, ctx.attrs.target)
     script = script.replace("-OReleaseSafe -target TARGET -fstrip ", "-O{} -target {} {} ".format(_zig_optimize(ctx), ctx.attrs.target, "-fstrip" if ctx.attrs.strip else "-fno-strip"))
-    cmd = busybox_sh(bb, script, zig, _zig_root(ctx), out.as_output())
+    cmd = busybox_sh(bb, script, zig, _zig_root(ctx, after_tests = True), out.as_output())
     if ctx.attrs.imports:
         # Files `src` imports by a relative name: inputs at their paths, so
         # beside it, and not on the command line.
@@ -336,7 +345,9 @@ def _zig_test_impl(ctx):
     env = {name: dep[DefaultInfo].default_outputs[0] for name, dep in ctx.attrs.env_tools.items()}
     env.update(rerun_env(ctx))
     hidden = list(ctx.attrs.imports)
-    root = _zig_root(ctx)
+    # The tests of the modules it imports are not inputs: they run beside this one, and every executable that imports those modules waits
+    # for both.
+    root = _zig_root(ctx, after_tests = False)
     data_manifest = None
     tools_manifest = None
     driver_hidden = []

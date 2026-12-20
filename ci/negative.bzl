@@ -507,6 +507,9 @@ FAULTY = [
     ("//ci/faulty:host_run_of_a_failing_test", "//ci/faulty:host_run_of_a_passing_test", "FailsByDesign"),
     ("//ci/faulty:pgdemo_row_without_postgres", "crates//crates/pgdemo:pgdemo-0.1.0_9ff37c4d80", "PGDEMO_URL names no Postgres server"),
     ("//ci/faulty:lib_behind_a_failing_test", "//examples/hello:hello_lib", "this test fails by design"),
+    # An executable that imports a Zig module waits for the module's tests (rules/zig/zig.bzl, `ZigModuleInfo`): red with the test's failure. The control is a
+    # test that imports the same module: it runs beside the module's test, not after it, and builds.
+    ("//ci/faulty:zig_exe_of_a_module_behind_a_failing_test", "//ci/faulty:zig_test_of_a_module_behind_a_failing_test", "FailsByDesign"),
     ("//ci/faulty:mojo_test_that_fails", None, "check marker: TEST FAILED: "),
     # A test that blocks forever (ci/faulty/hang.zig) under a hang limit of one second (`test_hang_limit_s = 1`): red, with the hang-limit verdict (docs/contract.md, section 12.8)
     # and the label of the test, and not a pass or a wait for the executor's own timeout. Only the verdict is held here, never how long the run took.

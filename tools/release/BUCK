@@ -23,7 +23,7 @@ _SRCS = [
 ]
 
 # What a release binary's file header must say for its target (an ELF of the right machine, static; a Mach-O of the right cpu). `release package` refuses a
-# binary that is not its target's, and cli/header_test.zig checks the three built binaries with it. Importers wait for its tests.
+# binary that is not its target's, and cli/header_test.zig checks the three built binaries with it. The executables that import it wait for its tests.
 zig_test(
     name = "binhdr_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -40,7 +40,7 @@ zig_module(
 )
 
 # The docs tools a release ships (`tools`) and the names of their assets and the pins file (docs.zig). Read by the packages that check the set
-# against tools/docs/. Importers wait for its tests.
+# against tools/docs/. The executables that import it wait for its tests.
 zig_test(
     name = "docs_unit",
     exec_compatible_with = LINUX_X86_64,

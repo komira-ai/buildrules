@@ -144,7 +144,7 @@ zig_test(
     visibility = ["//ci:"],
 )
 
-# The pin rows and their check, as a module the held publishing tool imports (tools/held), so the tool and the CI check read the table one way. Importers wait for its tests.
+# The pin rows and their check, as a module the held publishing tool imports (tools/held), so the tool and the CI check read the table one way. The executables that import it wait for its tests.
 zig_module(
     name = "bootstrap_pins",
     src = "src/pins.zig",

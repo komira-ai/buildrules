@@ -156,8 +156,8 @@ _TC = struct(gate = "gate", busybox = "bb", compiler = "compiler")
 
 # ---- the process tests of the refusals of the tools (rules/*/tests/*_refuse_test.zig) ----------------------------------------------------------------
 #
-# `refusal_proc` runs a built tool as a child and holds its exit status and its message to what the tool must say when it refuses. It is a module behind its own
-# test, so no refusal test imports it unless it passed.
+# `refusal_proc` runs a built tool as a child and holds its exit status and its message to what the tool must say when it refuses. It is a module with its own
+# test, which the refusal tests that import it run beside (rules/zig/zig.bzl, `ZigModuleInfo`).
 zig_test(
     name = "proc_unit",
     exec_compatible_with = LINUX_X86_64,
