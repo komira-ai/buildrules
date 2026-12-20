@@ -3,7 +3,7 @@
 //! fake that stores bytes it was given; the fetch module's tests run the real one.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const record = @import("actions").record;
 const store = @import("store");
 const ac = store.ac_record;

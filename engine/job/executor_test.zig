@@ -2,7 +2,7 @@
 //! command, the digest of a directory output against one computed by hand, namespaces, what the record holds and what the sandbox is asked.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const record = @import("actions").record;
 const store = @import("store");
 const ac = store.ac_record;

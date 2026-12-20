@@ -3,7 +3,7 @@
 //! sweeps. Every refusal leaves the store as it was.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const record = @import("actions").record;
 const fetch = @import("fetch.zig");
 const kit = @import("kit_test.zig");

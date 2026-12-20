@@ -1,0 +1,575 @@
+//! The target job: the job that builds one configured target, `run`. Its caller (the `buildrules job-build` command, or a runner in the
+//! same process) hands it the repository's tree, the store, the target and its platform, who runs it, the key it expects the target to
+//! have, and the key of each dependency, each already built.
+//!
+//! In order:
+//!
+//! 1. **Probe.** The target result record `tr/<expected key>` is looked up (engine/store's `get_target_result`) in the namespaces who runs
+//!    the job reads. A hit is the answer: nothing of the tree is read (no RULES file is evaluated) and no action runs.
+//! 2. **Load.** On a miss, RULES.toml is read, the target's package evaluated and the target configured for the platform (engine/config).
+//! 3. **Dependencies.** The result record of each dependency is read under the key the caller gave for it, and its providers are read
+//!    back from their blob (`Providers`). A dependency the caller gave no key for, whose record the store does not hold, or whose providers
+//!    cannot be read back, refuses the job, naming the dependency.
+//! 4. **Analysis** of the target alone (engine/analyze), its dependencies' providers those of step 3.
+//! 5. **Key.** The target's final key is made (engine/key's `of`), each dependency contributing the digest of its record. A key that is
+//!    not the expected one refuses the job before anything runs or is written: a caller with a stale key never writes a record under a
+//!    key that does not answer it.
+//! 6. **Actions.** Each action runs through the executor (executor.zig), in the order action_inputs.zig gives, its inputs made there. A
+//!    command that fails ends the job (`Outcome.failed`) and writes no result record. An action that reads an output of a dynamic step is
+//!    deferred; while one is, the job writes no result record and reports the steps as not run (`Outcome.pending`).
+//! 7. **Result.** The providers are stored as a blob in the provider format, then the result record (engine/store's `tr_record`) under the
+//!    key, create-only: when another job wrote one first, its record stays and is the answer.
+//!
+//! **Namespaces.** A trusted job reads and writes the shared namespace. Any other job writes the private namespace of its principal and
+//! reads that namespace, then the shared one (docs/store-layout.md). The class is the caller's to give (the job layer knows who asked);
+//! nothing in the tree sets it. The action cache records of its actions go to the same namespace as its result.
+//!
+//! **Early cutoff.** Given the digest of the record of the same target at the trunk's base (`Inputs.trunk`), the job says whether its result
+//! is the same bytes (`cutoff`): when it is, the keys of the targets that depend on it are the same as at the trunk.
+//!
+//! **Errors.** What the job refuses is an outcome (`Outcome.refused`, its kind and a message naming the target and what was refused). An
+//! error of a sandbox is `error.SandboxFailed`; any other error but `error.OutOfMemory` is the store's, unchanged. `Failure.step` names
+//! the step an error happened in.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const graph = @import("buck2_graph").graph;
+const ObjectStore = graph.ObjectStore;
+const tree = @import("tree");
+const labels = @import("labels");
+const rules_toml = @import("rules_toml");
+const config = @import("config");
+const analysis = @import("analysis");
+const actions = @import("actions");
+const record = actions.record;
+const analyze = @import("analyze");
+const key = @import("key");
+const store = @import("store");
+const records = store.records;
+const tr = store.tr_record;
+const ac = store.ac_record;
+const executor = @import("executor.zig");
+const action_inputs = @import("action_inputs.zig");
+const store_watch = @import("store_watch.zig");
+
+pub const Digest = key.Digest;
+pub const Principal = records.Principal;
+pub const Namespace = records.Namespace;
+pub const ConfiguredLabel = labels.ConfiguredLabel;
+pub const Collection = analysis.Collection;
+
+/// Whether a job's results may be read by every job (`trusted`: a build of the trunk) or only by its principal's (`untrusted`).
+pub const Class = enum { trusted, untrusted };
+
+/// Who runs the job.
+pub const Who = struct {
+    principal: Principal,
+    class: Class,
+
+    /// The namespace the job writes to and starts its lookups in.
+    pub fn namespace(w: Who) Namespace {
+        return switch (w.class) {
+            .trusted => .shared,
+            .untrusted => .{ .private = w.principal },
+        };
+    }
+};
+
+/// A dependency's key, as the caller gives it: its configured label (`cell//package:name (configuration)`) and its final key.
+pub const DepKey = struct { label: []const u8, key: Digest };
+
+/// Where the job reads a dependency's providers back from the bytes of their blob (the provider format, engine/store's
+/// `provider_values`). Null when it cannot.
+pub const Providers = struct {
+    ctx: *anyopaque,
+    read: *const fn (ctx: *anyopaque, a: Allocator, dep: ConfiguredLabel, bytes: []const u8) Allocator.Error!?*const Collection,
+};
+
+pub const Inputs = struct {
+    /// The repository, RULES.toml at its root.
+    tree: tree.Tree,
+    store: ObjectStore,
+    /// The target's label, `cell//package:name` (a cell name may be left out for the root cell).
+    target: []const u8,
+    /// The label of the platform it is configured for.
+    platform: []const u8,
+    who: Who,
+    /// The final key the caller made for the target.
+    expected: Digest,
+    /// The key of each dependency.
+    deps: []const DepKey = &.{},
+    /// The digest of the target's result record at the trunk's base, for `cutoff`.
+    trunk: ?Digest = null,
+    /// The version of the engine, in the key and in the record.
+    engine: []const u8,
+    /// The absolute path of the project's root, for the actions that write one.
+    project_root: []const u8,
+    sandbox: executor.Sandbox,
+    providers: Providers,
+    limits: analyze.Limits = .{},
+    executor: executor.Options = .{},
+    /// The properties of the execution platform, as its executor reports them: in each action key.
+    platform_properties: []const record.Pair = &.{},
+};
+
+/// A record found under the expected key.
+pub const Hit = struct {
+    digest: Digest,
+    namespace: Namespace,
+    record: tr.Record,
+    /// Whether the record is the one at the trunk's base: null when no trunk digest was given.
+    cutoff: ?bool,
+};
+
+/// A target built, its record stored.
+pub const Built = struct {
+    /// The configured label of the target.
+    label: []const u8,
+    /// The digest of the record under the key: this job's, or the one another job stored first.
+    digest: Digest,
+    namespace: Namespace,
+    record: tr.Record,
+    /// `existed` when another job stored a record under the key first: `record` and `digest` are that one's.
+    put: records.Put,
+    cutoff: ?bool,
+    /// The actions that ran (the others were cache hits).
+    ran: usize,
+    providers: *const analysis.Collection,
+};
+
+/// A dynamic step of the target, not run.
+pub const Step = struct {
+    index: u32,
+    /// The file and the name of its function.
+    module: []const u8,
+    function: []const u8,
+};
+
+/// A target whose dynamic steps have not run: no result record was written.
+pub const Pending = struct {
+    steps: []const Step,
+    /// The category and identifier of each action that waits for a step.
+    deferred: []const []const u8,
+    ran: usize,
+};
+
+/// A command that failed: no result record was written.
+pub const Failed = struct {
+    /// The action's category, and its identifier after a space.
+    action: []const u8,
+    status: executor.Status,
+    stdout: executor.Blob,
+    stderr: executor.Blob,
+};
+
+/// What the job refused, by kind.
+pub const Refusal = enum {
+    /// RULES.toml cannot be read or is refused.
+    rules,
+    /// The target's or the platform's label is not one.
+    label,
+    /// The package's evaluation or the target's configuration failed.
+    graph,
+    /// No key was given for a dependency.
+    dep_key,
+    /// The store holds no result under a dependency's key.
+    dep_record,
+    /// A dependency's providers cannot be read back.
+    dep_providers,
+    analysis,
+    /// The target's key cannot be made.
+    key,
+    /// The target's key is not the expected one.
+    key_mismatch,
+    /// The providers cannot be stored.
+    unstorable,
+    /// An input of an action cannot be made, or two actions read from each other.
+    input,
+    /// The executor refused an action (executor.zig's `Error`, action_key.zig's refusals).
+    action,
+};
+
+pub const Refused = struct { kind: Refusal, message: []const u8 };
+
+pub const Outcome = union(enum) {
+    hit: Hit,
+    built: Built,
+    pending: Pending,
+    failed: Failed,
+    refused: Refused,
+};
+
+/// The step an error happened in, and for `error.SandboxFailed` the action.
+pub const Failure = struct {
+    step: []const u8 = "",
+    action: []const u8 = "",
+};
+
+/// Runs the job (the file comment). Everything is made in `a`, which must be an arena that outlives the outcome: the packages the job
+/// evaluates are kept in it.
+pub fn run(a: Allocator, in: Inputs, failure: *Failure) anyerror!Outcome {
+    const ns = in.who.namespace();
+    failure.* = .{ .step = "probe" };
+    if (try records.get_target_result(a, in.store, ns, .{ .digest = in.expected, .final = true })) |h| return .{ .hit = .{
+        .digest = h.digest,
+        .namespace = h.namespace,
+        .record = h.record,
+        .cutoff = cutoffOf(in.trunk, h.digest),
+    } };
+    var j: Job = .{ .a = a, .in = in, .ns = ns, .failure = failure };
+    return j.build() catch |e| switch (e) {
+        error.JobRefused => .{ .refused = j.refused },
+        else => return e,
+    };
+}
+
+/// The target's final key at the tree, as the job makes it (steps 2 to 5 of the file comment): what a caller hands the job as
+/// `Inputs.expected`. Nothing runs and nothing is written; `Inputs.expected` and `Inputs.trunk` are not read, nor the sandbox.
+pub fn finalKey(a: Allocator, in: Inputs, failure: *Failure) anyerror!Keyed {
+    var j: Job = .{ .a = a, .in = in, .ns = in.who.namespace(), .failure = failure };
+    failure.* = .{};
+    const p = j.prepare() catch |e| switch (e) {
+        error.JobRefused => return .{ .refused = j.refused },
+        else => return e,
+    };
+    return .{ .key = .{ .label = j.target, .digest = p.gathered.key.digest } };
+}
+
+/// A target's final key, or why it cannot be made.
+pub const Keyed = union(enum) {
+    key: struct {
+        /// The configured label of the target: the label its dependents name it by (`DepKey.label`).
+        label: []const u8,
+        digest: Digest,
+    },
+    refused: Refused,
+};
+
+fn cutoffOf(trunk: ?Digest, digest: Digest) ?bool {
+    const t = trunk orelse return null;
+    return std.mem.eql(u8, &t, &digest);
+}
+
+/// A dependency as the job read it.
+const Dep = struct {
+    label: labels.ConfiguredLabel,
+    key: Digest,
+    hit: records.TargetHit,
+    collection: *const analysis.Collection,
+};
+
+/// One run of the job past the probe.
+const Job = struct {
+    a: Allocator,
+    in: Inputs,
+    ns: Namespace,
+    failure: *Failure,
+    target: []const u8 = "",
+    refused: Refused = .{ .kind = .rules, .message = "" },
+    rules: *rules_toml.Rules = undefined,
+    resolver: *labels.Resolver = undefined,
+    deps: []const Dep = &.{},
+
+    fn refuse(j: *Job, kind: Refusal, comptime fmt: []const u8, args: anytype) (Allocator.Error || error{JobRefused}) {
+        j.refused = .{ .kind = kind, .message = try std.fmt.allocPrint(j.a, fmt, args) };
+        return error.JobRefused;
+    }
+
+    /// What steps 2 to 5 make: the target, its analysis and its key.
+    const Prepared = struct {
+        node: *const config.configured.Node,
+        res: analyze.Result,
+        gathered: key.Gathered,
+    };
+
+    /// Loads the target, reads its dependencies, analyses it and makes its key (steps 2 to 5 of the file comment, the key unchecked).
+    fn prepare(j: *Job) anyerror!Prepared {
+        const a = j.a;
+        j.target = j.in.target;
+        j.failure.step = "load";
+        const node = try j.load();
+        j.target = try node.label.text(a);
+        j.failure.step = "dependencies";
+        j.deps = try j.readDeps(node);
+
+        j.failure.step = "analysis";
+        var af: analyze.Failure = .{};
+        const res = analyze.analyze(a, .{
+            .node = node,
+            .deps = .{ .ctx = j, .get = providersOf },
+            .actions = .{ .resolver = .{ .ctx = j.resolver, .artifact = artifactPath, .cell = cellPath }, .project_root = j.in.project_root },
+            .limits = j.in.limits,
+        }, &af) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.AnalysisFailed => return j.refuse(.analysis, "{s}", .{af.message}),
+        };
+
+        j.failure.step = "key";
+        var kf: key.Failure = .{};
+        const ctx: key.Context = .{ .tree = j.in.tree, .resolver = j.resolver, .config_keys = rules_toml.configKeysDigest(j.rules), .engine = j.in.engine };
+        const g = key.of(a, ctx, node, &res, .{ .ctx = j, .get = keyOf }, &kf) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.KeyFailed => return j.refuse(.key, "{s}", .{kf.message}),
+        };
+        return .{ .node = node, .res = res, .gathered = g };
+    }
+
+    fn build(j: *Job) anyerror!Outcome {
+        const a = j.a;
+        const prepared = try j.prepare();
+        const node = prepared.node;
+        const res = prepared.res;
+        const g = prepared.gathered;
+        if (!std.mem.eql(u8, &g.key.digest, &j.in.expected)) return j.refuse(.key_mismatch, "{s}: its key at this tree is {s}, not the expected {s}", .{
+            j.target, &std.fmt.bytesToHex(g.key.digest, .lower), &std.fmt.bytesToHex(j.in.expected, .lower),
+        });
+
+        j.failure.step = "actions";
+        var ran: usize = 0;
+        var keys: std.ArrayList(Digest) = .empty;
+        const done = try a.alloc(?[]const ac.Output, res.actions.len);
+        @memset(done, null);
+        var ir: action_inputs.Refusal = .{};
+        const p = action_inputs.plan(a, res.actions, &ir) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Cycle => return j.refuse(.input, "{s}: {s}", .{ j.target, ir.message }),
+        };
+        const dep_outputs = try a.alloc([]const ac.Output, j.deps.len);
+        for (j.deps, dep_outputs) |d, *o| o.* = d.hit.record.outputs;
+        for (p.order) |i| {
+            const r = res.actions[i];
+            const src: action_inputs.Sources = .{ .tree = j.in.tree, .resolver = j.resolver, .store = j.in.store, .actions = res.actions, .done = done, .deps = dep_outputs };
+            const ins = action_inputs.resolve(a, src, r, &ir) catch |e| switch (e) {
+                error.InputRefused => return j.refuse(.input, "{s}: action `{s}`: {s}", .{ j.target, try nameOf(a, r), ir.message }),
+                else => return e,
+            };
+            switch (try j.execute(.{ .record = r, .inputs = ins, .platform = j.in.platform_properties })) {
+                .hit => |h| {
+                    done[i] = h.outputs;
+                    try keys.append(a, h.key.digest);
+                },
+                .ran => |x| {
+                    done[i] = x.outputs;
+                    try keys.append(a, x.key.digest);
+                    ran += 1;
+                },
+                .failed => |f| return .{ .failed = .{ .action = try nameOf(a, r), .status = f.status, .stdout = f.stdout, .stderr = f.stderr } },
+            }
+        }
+        if (res.pending.len != 0 or p.deferred.len != 0) {
+            const steps = try a.alloc(Step, res.pending.len);
+            for (res.pending, steps) |s, *o| o.* = .{ .index = s.index, .module = s.module(), .function = s.name() };
+            const deferred = try a.alloc([]const u8, p.deferred.len);
+            for (p.deferred, deferred) |i, *o| o.* = try nameOf(a, res.actions[i]);
+            return .{ .pending = .{ .steps = steps, .deferred = deferred, .ran = ran } };
+        }
+
+        j.failure.step = "result";
+        const rl = node.node.rule;
+        var pr: store.provider_values.Refusal = .{};
+        const bytes = store.provider_values.write(a, .{ .providers = res.providers, .actions = res.actions, .rule = .{ .module = rl.path, .name = rl.name.? } }, &pr) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            // `Unstorable` names the value in `pr.message`; an action record that cannot be encoded leaves it empty.
+            else => return j.refuse(.unstorable, "{s}: {s} ({s})", .{ j.target, pr.message, @errorName(e) }),
+        };
+        const rec: tr.Record = .{
+            .key = g.key.digest,
+            .providers = try records.put_blob(j.in.store, bytes),
+            .outputs = try outputsOf(a, done),
+            .actions = try sorted(a, keys.items),
+            .tests = &.{},
+            .validity = g.validity,
+            .engine = j.in.engine,
+        };
+        const put = try records.put_target_result(a, j.in.store, j.ns, g.key, rec);
+        var built: Built = .{
+            .label = j.target,
+            .digest = tr.digestOf(try tr.encode(a, rec)),
+            .namespace = j.ns,
+            .record = rec,
+            .put = put,
+            .cutoff = null,
+            .ran = ran,
+            .providers = res.providers,
+        };
+        if (put == .existed) {
+            // Another job stored a record under the key first: it is the answer, whatever this job's bytes are.
+            if (try records.get_target_result(a, j.in.store, j.ns, g.key)) |h| {
+                built.digest = h.digest;
+                built.record = h.record;
+                built.namespace = h.namespace;
+            }
+        }
+        built.cutoff = cutoffOf(j.in.trunk, built.digest);
+        return .{ .built = built };
+    }
+
+    /// The target, configured for the platform, after reading RULES.toml and evaluating its package.
+    fn load(j: *Job) anyerror!*const config.configured.Node {
+        const a = j.a;
+        var tf: tree.Failure = .{};
+        const src = j.in.tree.read(a, "RULES.toml", &tf) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.TreeFailed => return j.refuse(.rules, "RULES.toml: {s}", .{tf.message}),
+        };
+        var rf: rules_toml.Refusal = .{};
+        j.rules = try a.create(rules_toml.Rules);
+        j.rules.* = rules_toml.load(a, "RULES.toml", src, &rf) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidRules => return j.refuse(.rules, "{s}", .{rf.message}),
+        };
+        var lf: labels.Failure = .{};
+        j.resolver = try a.create(labels.Resolver);
+        j.resolver.* = labels.Resolver.init(a, j.rules, &lf) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidLabel => return j.refuse(.rules, "RULES.toml: {s}", .{lf.message}),
+        };
+        const target = try j.label(j.in.target);
+        const platform = try j.label(j.in.platform);
+        const g = try a.create(config.Graph);
+        g.* = config.Graph.init(a, .{ .gpa = a, .rules = j.rules, .resolver = j.resolver, .repository = j.in.tree, .natives = try analyze.natives(a) });
+        const targets = try a.create(config.configured.Targets);
+        targets.* = config.configured.Targets.init(g);
+        const cfg = try a.create(config.Configuration);
+        cfg.* = config.platform.configurationOf(g, platform) catch |e| return j.graphError(e, g);
+        const n = g.node(target) catch |e| return j.graphError(e, g);
+        // `.named` refuses an incompatible target rather than giving null.
+        return (targets.requested(n, cfg, .named) catch |e| return j.graphError(e, g)).?;
+    }
+
+    fn graphError(j: *Job, e: config.graph.Error, g: *const config.Graph) (Allocator.Error || error{JobRefused}) {
+        return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.Refused => j.refuse(.graph, "{s}: {s}", .{ j.target, g.message }),
+        };
+    }
+
+    fn label(j: *Job, text: []const u8) (Allocator.Error || error{JobRefused})!labels.Label {
+        var lf: labels.Failure = .{};
+        return j.resolver.label(j.a, text, .absolute, .{ .cell = j.resolver.root }, &lf) catch |e| switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.InvalidLabel => j.refuse(.label, "`{s}`: {s}", .{ text, lf.message }),
+        };
+    }
+
+    /// Each dependency of `node`: the record under the key the caller gave, and its providers read back.
+    fn readDeps(j: *Job, node: *const config.configured.Node) anyerror![]const Dep {
+        const a = j.a;
+        const out = try a.alloc(Dep, node.deps.len);
+        for (node.deps, out) |d, *o| {
+            const text = try d.label.text(a);
+            const k = for (j.in.deps) |x| {
+                if (std.mem.eql(u8, x.label, text)) break x.key;
+            } else return j.refuse(.dep_key, "{s}: no key was given for its dependency `{s}`", .{ j.target, text });
+            const h = try records.get_target_result(a, j.in.store, j.ns, .{ .digest = k, .final = true }) orelse
+                return j.refuse(.dep_record, "{s}: the store holds no result of its dependency `{s}` under the key {s}", .{ j.target, text, &std.fmt.bytesToHex(k, .lower) });
+            // The lookup found the blob held; a store that lost it since answers as a missing record.
+            const bytes = try records.get_blob(a, j.in.store, h.record.providers) orelse
+                return j.refuse(.dep_record, "{s}: the store lost the providers of its dependency `{s}`", .{ j.target, text });
+            const c = try j.in.providers.read(j.in.providers.ctx, a, d.label, bytes) orelse
+                return j.refuse(.dep_providers, "{s}: the stored providers of its dependency `{s}` cannot be read back", .{ j.target, text });
+            o.* = .{ .label = d.label, .key = k, .hit = h, .collection = c };
+        }
+        return out;
+    }
+
+    fn find(j: *const Job, l: labels.ConfiguredLabel) Allocator.Error!?Dep {
+        const text = try l.text(j.a);
+        for (j.deps) |d| if (std.mem.eql(u8, try d.label.text(j.a), text)) return d;
+        return null;
+    }
+
+    fn providersOf(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?analyze.Stored {
+        const j: *Job = @ptrCast(@alignCast(ctx));
+        const d = try j.find(l) orelse return null;
+        return .{ .collection = d.collection, .digest = d.hit.digest };
+    }
+
+    fn keyOf(ctx: *anyopaque, l: labels.ConfiguredLabel) Allocator.Error!?key.DepKey {
+        const j: *Job = @ptrCast(@alignCast(ctx));
+        const d = try j.find(l) orelse return null;
+        return .{ .key = d.key, .result = d.hit.digest };
+    }
+
+    /// Runs `act` through the executor in the job's sandbox and namespace. An error of the sandbox is `error.SandboxFailed`; an error of
+    /// the store is given unchanged; any other error is the executor's refusal of the action, which refuses the job.
+    fn execute(j: *Job, act: executor.Action) anyerror!executor.Outcome {
+        var sandbox: Watch = .{ .inner = j.in.sandbox };
+        var s: store_watch.StoreWatch = .{ .inner = j.in.store };
+        var ef: executor.Failure = .{};
+        return executor.execute(j.a, act, s.store(), j.ns, sandbox.sandbox(), j.in.executor, &ef) catch |e| {
+            if (e == error.OutOfMemory) return e;
+            if (sandbox.err != null) {
+                j.failure.action = ef.action;
+                return error.SandboxFailed;
+            }
+            if (s.err != null) return e;
+            return j.refuse(.action, "{s}: action `{s}`: {s} `{s}`", .{ j.target, ef.action, @errorName(e), ef.path });
+        };
+    }
+};
+
+/// A sandbox that remembers the error its inner sandbox gave.
+const Watch = struct {
+    inner: executor.Sandbox,
+    err: ?anyerror = null,
+
+    fn sandbox(w: *Watch) executor.Sandbox {
+        return .{ .ctx = w, .vtable = &vtable };
+    }
+
+    const vtable = executor.Sandbox.VTable{ .run = runIn };
+
+    fn runIn(ctx: *anyopaque, a: Allocator, req: executor.Request) anyerror!executor.Finished {
+        const w: *Watch = @ptrCast(@alignCast(ctx));
+        return w.inner.run(a, req) catch |e| {
+            w.err = e;
+            return e;
+        };
+    }
+};
+
+/// The category of `r`, and its identifier after a space when it has one.
+fn nameOf(a: Allocator, r: record.Record) Allocator.Error![]const u8 {
+    const id = r.identifier orelse return r.category;
+    return std.fmt.allocPrint(a, "{s} {s}", .{ r.category, id });
+}
+
+/// Where the analysis's artifacts are: a source below its cell's directory, an output at its path below the project's root.
+fn artifactPath(ctx: *anyopaque, a: Allocator, x: *const analysis.Artifact) Allocator.Error![]const u8 {
+    return switch (try analysis.artifact.location(a, x)) {
+        .source => |s| analysis.out_path.join(a, cellPath(ctx, s.cell), s.path),
+        .output => |p| p,
+    };
+}
+
+/// The directory of the cell `cell` below the project's root. The analysis names only cells RULES.toml declares.
+fn cellPath(ctx: *anyopaque, cell: []const u8) []const u8 {
+    const r: *const labels.Resolver = @ptrCast(@alignCast(ctx));
+    for (r.cells) |c| if (std.mem.eql(u8, c.name, cell)) return c.path;
+    return cell;
+}
+
+/// Every output of the actions that ran, sorted by path.
+fn outputsOf(a: Allocator, done: []const ?[]const ac.Output) Allocator.Error![]const ac.Output {
+    var all: std.ArrayList(ac.Output) = .empty;
+    for (done) |d| try all.appendSlice(a, d.?);
+    std.mem.sort(ac.Output, all.items, {}, struct {
+        fn less(_: void, x: ac.Output, y: ac.Output) bool {
+            return std.mem.order(u8, x.path, y.path) == .lt;
+        }
+    }.less);
+    return all.items;
+}
+
+/// `ds` sorted bytewise. An action's key covers the paths of its outputs and no two actions of a target write one path, so no key is
+/// there twice.
+fn sorted(a: Allocator, ds: []const Digest) Allocator.Error![]const Digest {
+    const out = try a.dupe(Digest, ds);
+    std.mem.sort(Digest, out, {}, struct {
+        fn less(_: void, x: Digest, y: Digest) bool {
+            return std.mem.order(u8, &x, &y) == .lt;
+        }
+    }.less);
+    return out;
+}
