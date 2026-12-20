@@ -248,11 +248,34 @@ seed_zig_exe(
     visibility = ["PUBLIC"],
 )
 
-# Read by the known-defect check of ci/negative (negative_check).
+# Read by the known-defect check of ci/negative (negative_check), and by the tests of engine/anon (below).
 export_file(
     name = "test_run.bzl",
     src = "test_run.bzl",
-    visibility = ["//ci/negative:"],
+    visibility = [
+        "//ci/negative:",
+        "//engine/anon:",
+    ],
+)
+
+# cargo_unit.bzl and the files it loads (pins.bzl and test_run.bzl above), read by the tests of engine/anon that ask for `cargo_unit` and
+# `crate_src` as anon targets (engine/anon/cargo_unit_test.zig).
+export_file(
+    name = "cargo_unit.bzl",
+    src = "cargo_unit.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
+    name = "providers.bzl",
+    src = "providers.bzl",
+    visibility = ["//engine/anon:"],
+)
+
+export_file(
+    name = "select.bzl",
+    src = "select.bzl",
+    visibility = ["//engine/anon:"],
 )
 
 # The coverage of the sources the tests compile (rules/coverage/README.md, "Zig coverage"), and the floor it is held to. crate_patch.zig is
