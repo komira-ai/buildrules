@@ -1,0 +1,73 @@
+# The fixture of the side-by-side check of ci/completeness.bxl and tools/guards (docs/bxl-replacements.md): a small tree, its own aggregate and
+# lists, and one of each defect the coverage check reports. .github/workflows/ci.yml runs `buck2 bxl //ci:completeness.bxl:problems` and
+# `guards completeness` on it (the lists are the `values` of :data) and fails unless both give exactly the lines of problems.txt. Every target
+# here is a graph shape for that check and nothing builds it (ci/all.bzl, EXCLUDED), but the files of both packages are read by the scrub.
+load("@buildrules//rules:matrix.bzl", "group")
+load("@buildrules//tools/guards:defs.bzl", "guard_data")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+guard_data(
+    name = "data",
+    values = {
+        "aggregate": ["//ci/guards_fixture:all"],
+        # `red` is excluded and built by nothing; `built_red` is excluded and the aggregate builds it; the kind() matches nothing.
+        "excluded": [
+            "//ci/guards_fixture:red",
+            "//ci/guards_fixture:built_red",
+            "kind(no_such_rule, //ci/guards_fixture:)",
+        ],
+        "mirror_only": ["//ci/guards_fixture:mirror"],
+        # `gone` is no package, and the fixture's own package is one a list reads.
+        "no_shell_excluded": [
+            "buildrules//ci/guards_fixture",
+            "buildrules//ci/guards_fixture/gone",
+        ],
+        "not_built_kinds": ["constraint_setting|constraint_value"],
+        "package_list_owners": [
+            "ci/guards_fixture/BUCK",
+            "ci/guards_fixture/BUCK",
+        ],
+        # list_two does not read the package b.
+        "package_lists": [
+            "//ci/guards_fixture:list_one",
+            "//ci/guards_fixture:list_two",
+        ],
+        "package_tree": ["//ci/guards_fixture/..."],
+        "tree": ["(//ci/guards_fixture/...)"],
+    },
+)
+
+group(name = "all", deps = [
+    ":built_red",
+    ":covered",
+    ":data",
+    ":list_one",
+    ":list_two",
+    "//ci/guards_fixture/b:b",
+])
+
+# The second closure, as //ci:mojo is the tree's.
+group(name = "mirror", deps = [":mirrored"])
+
+group(name = "covered", deps = [])
+
+group(name = "mirrored", deps = [])
+
+# Built by neither closure and not excluded: the check names it.
+group(name = "uncovered", deps = [])
+
+group(name = "red", deps = [])
+
+group(name = "built_red", deps = [])
+
+# A kind that only describes a configuration is covered by its kind.
+constraint_setting(name = "setting")
+
+group(name = "list_one", deps = [
+    ":scrub_files",
+    "//ci/guards_fixture/b:scrub_files",
+])
+
+group(name = "list_two", deps = [":scrub_files"])
+
+scrub_files()

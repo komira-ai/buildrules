@@ -1,0 +1,7 @@
+# The second package of the side-by-side fixture (ci/guards_fixture/BUCK): one of its lists does not read it.
+load("@buildrules//rules:matrix.bzl", "group")
+load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+
+group(name = "b", deps = [])
+
+scrub_files()

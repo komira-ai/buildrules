@@ -1,0 +1,3 @@
+# The accepted differences of the fixture's side-by-side run (tools/guards/exclusions.tsv has the tree's): kept apart, because a row a run
+# does not use fails that run. The fixture has none: its lines are those of problems.txt on both sides.
+# script	line	reason
