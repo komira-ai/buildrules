@@ -3,7 +3,7 @@
 //! a version 2 list.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const tstr = @import("tstr.zig");
 
 pub const Digest = tstr.Digest;

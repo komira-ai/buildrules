@@ -23,7 +23,7 @@
 //! The same tree gives the same T wherever it is checked out: nothing of the directory's own path, of times or of owners goes in it.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ObjectStore = @import("graph").ObjectStore;
+const ObjectStore = @import("buck2_graph").graph.ObjectStore;
 const store = @import("store");
 const tree = @import("tree");
 const ignore = @import("ignore.zig");

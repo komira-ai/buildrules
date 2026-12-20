@@ -1,0 +1,98 @@
+# The cases of Buck2's tests/core/query (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion,
+# written by hand from the Rust tests; exclusions.tsv has every other test of the group, with its reason. The group is the tests of
+# tests/core/query and of its uquery/ and aquery/ directories (tests/core/query/cquery is the group cquery); their data directories are
+# under ../buck2/query/, those of uquery/ and aquery/ too. The columns are those of ../interpreter/cases.tsv; a command's spaces inside one
+# word are `\s` (tables.zig).
+#
+# Each `uquery` (and `query`, Buck2's other name for it) row runs twice, over the graph in memory and over the stored graph (README.md),
+# and passes only when both runs are what it expects.
+#
+# - The id of a row is `FILE::FUNCTION#LINE`, the line of the check, and `#LINE:WHAT` for a second check on the same line (a loop over a
+#   list of paths has one row per item).
+# - A stdout that must be empty (`assert_eq!(stdout, "")`) is the match `lacks` with the text `//`, the row's exit 0.
+# - `assert_stderr_matches(REGEX)` is `contains` with the literal text the regex requires.
+#
+# id	dir	argv	setup	exit	stream	match	text	source
+test_uquery::test_uquery_none#30	test_uquery_data/bxl_simple	uquery none	-	nonzero	stderr	contains	Error\sparsing\starget\spattern\s`none`	test_uquery.rs:30
+test_uquery::test_uquery_none#35	test_uquery_data/bxl_simple	uquery None	-	nonzero	stderr	contains	expected\svalue\sof\stype\s`targets`,\sgot\s`None`:	test_uquery.rs:35
+test_uquery::test_uquery_none#38	test_uquery_data/bxl_simple	uquery :none	-	0	stdout	exact	root//:none\n	test_uquery.rs:38
+test_uquery::test_uquery_none#41	test_uquery_data/bxl_simple	uquery :None	-	0	stdout	exact	root//:None\n	test_uquery.rs:41
+test_uquery::test_uquery_none#44	test_uquery_data/bxl_simple	uquery ':none'	-	0	stdout	exact	root//:none\n	test_uquery.rs:44
+test_uquery::test_uquery_none#47	test_uquery_data/bxl_simple	uquery ':None'	-	0	stdout	exact	root//:None\n	test_uquery.rs:47
+test_uquery::test_uquery_none#52	test_uquery_data/bxl_simple	uquery set(none)	-	nonzero	stderr	contains	Error\sparsing\starget\spattern\s`none`	test_uquery.rs:52
+test_uquery::test_uquery_none#58	test_uquery_data/bxl_simple	uquery set(None)	-	nonzero	stderr	contains	Error\sparsing\starget\spattern\s`None`	test_uquery.rs:58
+test_uquery::test_uquery_none#63	test_uquery_data/bxl_simple	uquery set('none')	-	nonzero	stderr	contains	Error\sparsing\starget\spattern\s`none`	test_uquery.rs:63
+test_uquery::test_uquery_none#68	test_uquery_data/bxl_simple	uquery set('None')	-	nonzero	stderr	contains	Error\sparsing\starget\spattern\s`None`	test_uquery.rs:68
+test_uquery::test_uquery_none#73	test_uquery_data/bxl_simple	uquery filter('',\snone)	-	nonzero	stderr	contains	Error\sparsing\starget\spattern\s`none`	test_uquery.rs:73
+test_uquery::test_uquery_none#78	test_uquery_data/bxl_simple	uquery filter('',\sNone)	-	nonzero	stderr	contains	None\sis\snot\sa\svalid\svalue\sfor\sfunction\s`filter`\sargument\s[1]\s`set:\s*target\sor\sfile\sexpression*`	test_uquery.rs:78
+test_uquery::test_uquery_none#82	test_uquery_data/bxl_simple	uquery filter(none,\s:none)	-	0	stdout	exact	root//:none\n	test_uquery.rs:82
+test_uquery::test_uquery_none#88	test_uquery_data/bxl_simple	uquery filter(None,\s:None)	-	nonzero	stderr	contains	None\sis\snot\sa\svalid\svalue\sfor\sfunction\s`filter`\sargument\s[0]\s`regex:\s*string*`	test_uquery.rs:88
+test_uquery::test_uquery_none#92	test_uquery_data/bxl_simple	uquery filter('none',\s:none)	-	0	stdout	exact	root//:none\n	test_uquery.rs:92
+test_uquery::test_uquery_none#95	test_uquery_data/bxl_simple	uquery filter('None',\s:None)	-	0	stdout	exact	root//:None\n	test_uquery.rs:95
+test_uquery::test_uquery_none#98	test_uquery_data/bxl_simple	uquery filter(none,\s':none')	-	0	stdout	exact	root//:none\n	test_uquery.rs:98
+test_uquery::test_uquery_none#104	test_uquery_data/bxl_simple	uquery filter(None,\s':None')	-	nonzero	stderr	contains	None\sis\snot\sa\svalid\svalue\sfor\sfunction\s`filter`\sargument\s[0]\s`regex:\s*string*`	test_uquery.rs:104
+test_uquery::test_uquery_none#108	test_uquery_data/bxl_simple	uquery filter('none',\s':none')	-	0	stdout	exact	root//:none\n	test_uquery.rs:108
+test_uquery::test_uquery_none#111	test_uquery_data/bxl_simple	uquery filter('None',\s':None')	-	0	stdout	exact	root//:None\n	test_uquery.rs:111
+test_uquery::test_uquery_none#117	test_uquery_data/bxl_simple	uquery none()	-	nonzero	stderr	contains	unknown\sfunction\s`none`:	test_uquery.rs:117
+test_uquery::test_uquery_inputs#133	test_uquery_data/bxl_simple	uquery inputs(set())	-	0	stdout	lacks	//	test_uquery.rs:133
+test_uquery::test_uquery_union#142	test_uquery_data/bxl_simple	uquery deps(root//lib:lib1)\s+\sset(root//data:data)	-	0	stdout	exact	root//lib:file1\nroot//lib:lib1\nroot//data:data\n	test_uquery.rs:142
+test_uquery::test_uquery_union#155	test_uquery_data/bxl_simple	uquery 'root//bin:the_binary'\s+\sset(root//data:data)	-	0	stdout	exact	root//bin:the_binary\nroot//data:data\n	test_uquery.rs:155
+test_uquery::test_uquery_owner#167	test_uquery_data/bxl_simple	uquery owner(data/buck/build/data.file)	-	0	stdout	exact	root//data:data\n	test_uquery.rs:167
+test_uquery::test_uquery_owner#173	test_uquery_data/bxl_simple	uquery owner(special/file)	special/file=x	0	stdout	lacks	//	test_uquery.rs:173
+test_uquery::test_uquery_owner#178	test_uquery_data/bxl_simple	uquery owner(.buckconfig)	-	0	stdout	lacks	//	test_uquery.rs:178
+test_uquery::test_uquery_owner_missing_file#215:plain	test_uquery_data/bxl_simple	uquery owner('data/buck/build/missing.file')	-	0	stdout	lacks	//	test_uquery.rs:215
+test_uquery::test_uquery_owner_missing_file#215:missing	test_uquery_data/bxl_simple	uquery owner('missing/file')	-	0	stdout	lacks	//	test_uquery.rs:215
+test_uquery::test_uquery_owner_missing_file#215:cell	test_uquery_data/bxl_simple	uquery owner('root//data/buck/build/missing.file')	-	0	stdout	lacks	//	test_uquery.rs:215
+test_uquery::test_uquery_owner_file_created#248	test_uquery_data/bxl_simple	uquery owner(data/buck/build/new.file)	-	0	stdout	lacks	//	test_uquery.rs:248
+test_uquery::test_uquery_owner_file_created#254	test_uquery_data/bxl_simple	uquery owner(data/buck/build/new.file)	data/buck/build/new.file=x	0	stdout	exact	root//data:data\n	test_uquery.rs:254
+test_uquery::test_query_configuration_deps	test_uquery_data/bxl_simple	uquery deps(root//bin:the_binary,\s1,\sconfiguration_deps())	-	0	stdout	contains	root//bin:my_config	test_uquery.rs:340
+test_uquery::test_deps#347	test_uquery_data/bxl_simple	uquery deps(root//bin:the_binary)	-	0	stdout	exact	root//:foo_toolchain\nroot//:bin\nroot//lib:file3\nroot//lib:lib3\nroot//lib:file2\nroot//lib:lib2\nroot//lib:file1\nroot//lib:lib1\nroot//:genrule_binary\nroot//:data\nroot//bin:the_binary\n	test_uquery.rs:347
+test_uquery::test_deps#367	test_uquery_data/bxl_simple	uquery deps(root//bin:the_binary,\s100,\starget_deps())	-	0	stdout	exact	root//bin:the_binary\nroot//:data\nroot//lib:lib1\nroot//lib:lib2\nroot//lib:lib3\nroot//lib:file1\nroot//lib:file2\nroot//lib:file3\n	test_uquery.rs:367
+test_uquery::test_deps#389	test_uquery_data/bxl_simple	uquery deps(deps(root//bin:the_binary,\s100,\starget_deps()),\s1,\sexec_deps())\s-\sdeps(root//bin:the_binary,\s100,\starget_deps())	-	0	stdout	exact	root//:foo_toolchain\nroot//:bin\nroot//:genrule_binary\n	test_uquery.rs:389
+test_uquery::test_attributes#460	test_uquery_data/bxl_simple	uquery set(root//bin:the_binary\s//lib:file1)	-	0	stdout	exact	root//bin:the_binary\nroot//lib:file1\n	test_uquery.rs:460
+test_uquery::test_attributes#466	test_uquery_data/bxl_simple	uquery --json set(root//bin:the_binary\s//lib:file1)	-	0	stdout	json	["root//bin:the_binary","root//lib:file1"]	test_uquery.rs:466
+test_uquery::test_dot#538	test_uquery_data/bxl_simple	uquery --dot deps(root//bin:the_binary,\s100,\starget_deps())	-	0	stdout	golden	expected/dot/deps.golden	test_uquery.rs:538
+test_uquery::test_dot#549	test_uquery_data/bxl_simple	uquery --dot --output-attribute=name --output-attribute=^deps --output-attribute=cmd deps(root//bin:the_binary,\s100,\starget_deps())\s-\s//platforms:	-	0	stdout	golden	expected/dot/attrs.golden	test_uquery.rs:549
+test_uquery::test_dot#557	test_uquery_data/bxl_simple	uquery --dot deps(root//bin:the_binary,\s100,\starget_deps())\s-\sset(//lib:\s//platforms:)	-	0	stdout	golden	expected/dot/subgraph.golden	test_uquery.rs:557
+test_uquery::test_dot_compact#569	test_uquery_data/bxl_simple	uquery --dot-compact deps(root//bin:the_binary,\s100,\starget_deps())	-	0	stdout	golden	expected/dot_compact/deps.golden	test_uquery.rs:569
+test_uquery::test_dot_compact#580	test_uquery_data/bxl_simple	uquery --dot-compact --output-attribute=name --output-attribute=^deps --output-attribute=cmd deps(root//bin:the_binary,\s100,\starget_deps())\s-\s//platforms:	-	0	stdout	golden	expected/dot_compact/attrs.golden	test_uquery.rs:580
+test_uquery::test_dot_compact#588	test_uquery_data/bxl_simple	uquery --dot-compact deps(root//bin:the_binary,\s100,\starget_deps())\s-\sset(//lib:\s//platforms:)	-	0	stdout	golden	expected/dot_compact/subgraph.golden	test_uquery.rs:588
+test_uquery::test_args_as_set#621	test_uquery_data/bxl_simple	uquery %Ss root//bin:the_binary //lib:file1	-	0	stdout	exact	root//bin:the_binary\nroot//lib:file1\n	test_uquery.rs:621
+test_uquery::test_args_as_set#627	test_uquery_data/bxl_simple	uquery --json %Ss root//bin:the_binary //lib:file1	-	0	stdout	json	["root//bin:the_binary","root//lib:file1"]	test_uquery.rs:627
+test_uquery::test_multi_uquery#639	test_uquery_data/bxl_simple	uquery %s root//bin:the_binary //lib:file1	-	0	stdout	exact	root//bin:the_binary\nroot//lib:file1\n	test_uquery.rs:639
+test_uquery::test_multi_uquery#695	test_uquery_data/bxl_simple	uquery --json inputs(%s) //data:data xyz	-	nonzero	stdout	contains	"$error"	test_uquery.rs:695
+test_uquery::test_multi_uquery#696	test_uquery_data/bxl_simple	uquery --json inputs(%s) //data:data xyz	-	nonzero	stdout	contains	data/buck/build/data.file	test_uquery.rs:696
+test_uquery::test_multi_uquery#703	test_uquery_data/bxl_simple	uquery %s deps(root//lib:lib1)	-	0	stdout	exact	root//lib:file1\nroot//lib:lib1\n	test_uquery.rs:703
+test_uquery::test_multi_uquery#708	test_uquery_data/bxl_simple	uquery owner(%s) inputs(root//bin:the_binary)	-	0	stdout	exact	root//bin:the_binary\n	test_uquery.rs:708
+test_uquery::test_multi_uquery#713	test_uquery_data/bxl_simple	uquery owner(%s) data/buck/build/data.file	-	0	stdout	exact	root//data:data\n	test_uquery.rs:713
+test_uquery::test_multi_uquery#719	test_uquery_data/bxl_simple	uquery owner(%s data/buck/build/data.file)	-	0	stdout	exact	root//data:data\n	test_uquery.rs:719
+test_uquery::test_directory_source#739	test_uquery_data/directory_sources	query owner(dir/file1.txt)	-	0	stdout	exact	root//:a_dir\n	test_uquery.rs:739
+test_uquery::test_directory_source#741	test_uquery_data/directory_sources	query inputs(:a_dir)	-	0	stdout	exact	dir/file1.txt\ndir/subdir/file2.txt\ndir/subdir/file3.txt\n	test_uquery.rs:741
+test_uquery::test_uquery_rdeps#864	test_uquery_data/bxl_simple	query rdeps(root//bin:the_binary,\s//lib:file1)	-	0	stdout	exact	root//bin:the_binary\nroot//lib:lib1\nroot//lib:file1\n	test_uquery.rs:864
+test_uquery::test_uquery_rdeps#872	test_uquery_data/bxl_simple	query rdeps(root//bin:the_binary,\s//lib:file1,\s0)	-	0	stdout	exact	root//lib:file1\n	test_uquery.rs:872
+test_uquery::test_uquery_rdeps#877	test_uquery_data/bxl_simple	query rdeps(root//bin:the_binary,\s//lib:file1,\s1)	-	0	stdout	exact	root//lib:lib1\nroot//lib:file1\n	test_uquery.rs:877
+test_uquery::test_uquery_rdeps#882	test_uquery_data/bxl_simple	query rdeps(root//bin:the_binary,\s//lib:file1,\s100)	-	0	stdout	exact	root//bin:the_binary\nroot//lib:lib1\nroot//lib:file1\n	test_uquery.rs:882
+test_uquery::test_uquery_fileset_intersect	test_uquery_data/set_operators	uquery inputs(root//:lib_a)\sintersect\sinputs(root//:lib_b)	-	0	stdout	exact	common.txt\n	test_uquery.rs:902
+test_uquery::test_uquery_fileset_except	test_uquery_data/set_operators	uquery inputs(root//:lib_a)\sexcept\sinputs(root//:lib_b)	-	0	stdout	exact	lib_a.txt\n	test_uquery.rs:912
+test_uquery::test_uquery_fileset_intersect_string	test_uquery_data/set_operators	uquery inputs(root//:lib_a)\sintersect\s"common.txt"\s	-	0	stdout	exact	common.txt\n	test_uquery.rs:922
+test_uquery::test_uquery_fileset_except_string	test_uquery_data/set_operators	uquery inputs(root//:lib_a)\sexcept\s"common.txt"\s	-	0	stdout	exact	lib_a.txt\n	test_uquery.rs:932
+test_uquery::test_uquery_string_intersect_fileset	test_uquery_data/set_operators	uquery \s"common.txt"\sintersect\sinputs(root//:lib_a)	-	0	stdout	exact	common.txt\n	test_uquery.rs:942
+test_uquery::test_uquery_string_except_fileset	test_uquery_data/set_operators	uquery \s"lib_a.txt"\sexcept\sinputs(root//:lib_b)	-	0	stdout	exact	lib_a.txt\n	test_uquery.rs:952
+test_uquery::test_uquery_targetset_intersect	test_uquery_data/set_operators	uquery set(root//:lib_a\sroot//:app)\sintersect\sset(root//:lib_b\sroot//:app)	-	0	stdout	exact	root//:app\n	test_uquery.rs:962
+test_uquery::test_uquery_targetset_except	test_uquery_data/set_operators	uquery set(root//:lib_a\sroot//:app)\sexcept\sset(root//:app)	-	0	stdout	exact	root//:lib_a\n	test_uquery.rs:972
+test_uquery::test_uquery_targetset_intersect_string	test_uquery_data/set_operators	uquery set(root//:lib_a\sroot//:app)\sintersect\s"root//:lib_a"\s	-	0	stdout	exact	root//:lib_a\n	test_uquery.rs:982
+test_uquery::test_uquery_targetset_except_string	test_uquery_data/set_operators	uquery set(root//:lib_a\sroot//:app)\sexcept\s"root//:app"\s	-	0	stdout	exact	root//:lib_a\n	test_uquery.rs:992
+test_uquery::test_uquery_string_intersect_targetset	test_uquery_data/set_operators	uquery \s"root//:lib_a"\sintersect\sset(root//:lib_a\sroot//:app)	-	0	stdout	exact	root//:lib_a\n	test_uquery.rs:1002
+test_uquery::test_uquery_string_except_targetset	test_uquery_data/set_operators	uquery \s"root//:app"\sexcept\sset(root//:lib_a\sroot//:lib_b)	-	0	stdout	exact	root//:app\n	test_uquery.rs:1012
+test_uquery::test_uquery_string_intersect_string	test_uquery_data/set_operators	uquery \s"root//:lib_a"\sintersect\s"root//:lib_a"\s	-	0	stdout	exact	root//:lib_a\n	test_uquery.rs:1022
+test_uquery::test_uquery_string_except_string	test_uquery_data/set_operators	uquery \s"root//:app"\sexcept\s"root//:lib_a"\s	-	0	stdout	exact	root//:app\n	test_uquery.rs:1032
+test_uquery::test_multi_query_mixed_files_and_targets#1054:inputs	test_uquery_data/bxl_simple	uquery --json %s inputs(root//bin:the_binary) root//bin:the_binary	-	0	stdout	contains	"inputs(root//bin:the_binary)"	test_uquery.rs:1054
+test_uquery::test_multi_query_mixed_files_and_targets#1054:target	test_uquery_data/bxl_simple	uquery --json %s inputs(root//bin:the_binary) root//bin:the_binary	-	0	stdout	contains	"root//bin:the_binary"	test_uquery.rs:1054
+test_uquery::test_multi_query_mixed_files_and_targets#1063	test_uquery_data/bxl_simple	uquery %s inputs(root//bin:the_binary) root//bin:the_binary	-	nonzero	stderr	contains	can\sonly\smerge\sresults\sof\sone\skind	test_uquery.rs:1063
+test_uquery::test_nattrfilter_special_attribute#1072	test_uquery_data/bxl_simple	uquery attrfilter(buck.type,\sother_rule,\sroot//bin:the_binary)	-	0	stdout	lacks	//	test_uquery.rs:1072
+test_uquery::test_nattrfilter_special_attribute#1076	test_uquery_data/bxl_simple	uquery nattrfilter(buck.type,\sother_rule,\sroot//bin:the_binary)	-	0	stdout	exact	root//bin:the_binary\n	test_uquery.rs:1076
+test_uquery_allow_partial_graph::test_uquery_deps_without_allow_partial_graph_fails	test_uquery_allow_partial_graph_data	uquery deps(root//:root)	-	nonzero	stderr	contains	intentional\sparse\serror	test_uquery_allow_partial_graph.rs:30
+test_uquery_allow_partial_graph::test_uquery_rdeps_without_allow_partial_graph_fails	test_uquery_allow_partial_graph_data	uquery rdeps(root//...,\sroot//good:g)	-	nonzero	stderr	contains	intentional\sparse\serror	test_uquery_allow_partial_graph.rs:54
+test_uquery_allow_partial_graph::test_uquery_recursive_allow_partial_graph_skips_broken_package#85	test_uquery_allow_partial_graph_data	uquery root//...	-	nonzero	stderr	contains	intentional\sparse\serror	test_uquery_allow_partial_graph.rs:85
+test_uquery_allow_partial_graph::test_uquery_allow_partial_graph_explicit_missing_target_still_fails#107	test_uquery_allow_partial_graph_data	uquery root//:root\s+\sroot//:nonexistent	-	nonzero	stderr	contains	Unknown\starget\s`nonexistent`	test_uquery_allow_partial_graph.rs:107
+test_uquery_allow_partial_graph::test_uquery_allow_partial_graph_explicit_broken_package_still_fails#121	test_uquery_allow_partial_graph_data	uquery root//broken:b	-	nonzero	stderr	contains	intentional\sparse\serror	test_uquery_allow_partial_graph.rs:121

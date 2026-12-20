@@ -48,7 +48,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const ObjectStore = graph.ObjectStore;
 const record = @import("actions").record;
 const action_key = @import("key").action_key;

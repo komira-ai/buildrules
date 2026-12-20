@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const ObjectStore = graph.ObjectStore;
 const key = @import("key");
 const target_key = key.target_key;

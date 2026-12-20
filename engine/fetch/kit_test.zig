@@ -4,7 +4,7 @@
 //! sweeps, every allocation failing in turn and every store call failing in turn.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const record = @import("actions").record;
 const executor = @import("job").executor;
 const fetch = @import("fetch.zig");

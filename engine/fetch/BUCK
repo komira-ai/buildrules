@@ -12,7 +12,7 @@ engine_module(
         "//engine/npm_lock:npm_lock",
         "//engine/rules_toml:rules_toml",
         "//engine/store:store",
-        "//graphstore:graph",
+        "//graphstore:buck2_graph",
     ],
     test_srcs = [
         "action_test.zig",

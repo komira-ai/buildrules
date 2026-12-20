@@ -32,7 +32,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const ObjectStore = graph.ObjectStore;
 const eval = @import("starlark_eval");
 const analysis = @import("analysis");

@@ -36,8 +36,6 @@ test_compatible_with::test_compatible_with#15:pass	test_compatible_with_data	cqu
 test_compatible_with::test_compatible_with#15:pass2	test_compatible_with_data	cquery root//:pass2	-	0	stdout	hashed	root//:pass2 (root//:platform1#<HASH>)\n	test_compatible_with.rs:15
 test_compatible_with::test_compatible_with#26:fail	test_compatible_with_data	cquery root//:fail	-	0	stdout	lacks	//	test_compatible_with.rs:26
 test_compatible_with::test_compatible_with#26:fail2	test_compatible_with_data	cquery root//:fail2	-	0	stdout	lacks	//	test_compatible_with.rs:26
-test_filter::test_cquery_filter_should_not_include_configuration#18	test_filter_data	cquery //...	-	0	stdout	hashed	root//:aaaaa (<unbound>)\nroot//:bbbbb (root//:aaaaa#<HASH>)\n	test_filter.rs:18
-test_filter::test_cquery_filter_should_not_include_configuration#29	test_filter_data	cquery filter('^root//:bbbbb$',\s//...)	-	0	stdout	hashed	root//:bbbbb (root//:aaaaa#<HASH>)\n	test_filter.rs:29
 test_cquery::test_visibility#254	test_cquery_data/visibility	cquery self//:pass1	-	0	stdout	contains	self//:pass1	test_cquery.rs:254
 test_cquery::test_visibility#255	test_cquery_data/visibility	cquery self//:pass2	-	0	stdout	contains	self//:pass2	test_cquery.rs:255
 test_cquery::test_visibility#256	test_cquery_data/visibility	cquery self//:pass3	-	0	stdout	contains	self//:pass3	test_cquery.rs:256
@@ -57,6 +55,8 @@ test_cquery_with_transition::test_attrfilter_preserves_forward_node_attributes#2
 test_cquery_with_transition::test_attrfilter_preserves_forward_node_attributes#33	test_cquery_with_transition_data	cquery attrregexfilter(actual,\s'root//:buck',\sroot//:buck) --target-platforms=root//:p	-	0	stdout	hashed	root//:buck (root//:p#<HASH>)\n	test_cquery_with_transition.rs:33
 test_cquery_with_transition::test_cquery_transition_without_target_universe#61	test_cquery_with_transition_data	cquery root//:buck --target-platforms=root//:p	-	0	stdout	hashed	root//:buck (root//:p#<HASH>)\nroot//:buck (transitioned-to-reindeer#<HASH>)\n	test_cquery_with_transition.rs:61
 test_cquery_with_transition::test_cquery_transition_with_target_universe#96	test_cquery_with_transition_data	cquery root//:buck --target-platforms=root//:p --target-universe root//:buck	-	0	stdout	hashed	root//:buck (root//:p#<HASH>)\nroot//:buck (transitioned-to-reindeer#<HASH>)\n	test_cquery_with_transition.rs:96
+test_filter::test_cquery_filter_should_not_include_configuration#18	test_filter_data	cquery //...	-	0	stdout	hashed	root//:aaaaa (<unbound>)\nroot//:bbbbb (root//:aaaaa#<HASH>)\n	test_filter.rs:18
+test_filter::test_cquery_filter_should_not_include_configuration#29	test_filter_data	cquery filter('^root//:bbbbb$',\s//...)	-	0	stdout	hashed	root//:bbbbb (root//:aaaaa#<HASH>)\n	test_filter.rs:29
 test_owner::test_owner_without_universe_correct#17	test_owner_data/deprecated_correct	cquery owner(bin.sh)	-	0	stdout	lacks	//	test_owner.rs:17
 test_owner::test_owner_without_universe_correct#21	test_owner_data/deprecated_correct	cquery owner(bin.sh)	-	0	stderr	contains	Query has no target literals and `--target-universe` is not specified	test_owner.rs:21
 test_owner_isolated::test_cquery_owner_missing_file_without_explicit_universe#78	test_owner_isolated_data/simple	cquery owner(bin/missing.file)	-	0	stdout	lacks	//	test_owner_isolated.rs:78

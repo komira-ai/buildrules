@@ -62,6 +62,7 @@ zig_exe(
         "ctargets_command",
         "external_cells",
         "interpreter",
+        "query",
         "target_graph",
         "targets_command",
         "transition",

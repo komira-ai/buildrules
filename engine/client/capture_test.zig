@@ -21,7 +21,7 @@ fn scratch() t.TmpDir {
 }
 
 /// `capture.capture` of the directory `dir`, read through a `DirTree`.
-fn captureDir(a: Allocator, gpa: Allocator, objects: @import("graph").ObjectStore, dir: std.fs.Dir, options: capture.Options, refusal: *capture.Refusal) capture.Error!capture.Capture {
+fn captureDir(a: Allocator, gpa: Allocator, objects: @import("buck2_graph").graph.ObjectStore, dir: std.fs.Dir, options: capture.Options, refusal: *capture.Refusal) capture.Error!capture.Capture {
     var tree = DirTree.init(dir);
     return capture.capture(a, gpa, objects, &tree, options, refusal);
 }

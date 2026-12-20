@@ -3,7 +3,7 @@
 //! over a set of scenarios, every allocation failing in turn and every store call failing in turn.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ObjectStore = @import("graph").ObjectStore;
+const ObjectStore = @import("buck2_graph").graph.ObjectStore;
 const record = @import("actions").record;
 const store = @import("store");
 const records = store.records;

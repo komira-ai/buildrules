@@ -1,0 +1,106 @@
+# The tests of Buck2's tests/core/query and of its uquery/ and aquery/ directories (facebook/buck2 at the commit of ../buck2/PINS.tsv)
+# that the harness does not run, one row each (a test some of whose checks run has one row for each check it does not run, the id ending
+# in `#LINE`), written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+#
+# The engine reads every build file as `BUCK` (../README.md): the data directories of this group name theirs `TARGETS.fixture`, so a check
+# whose command or expectation names the build file (`inputs()`, `buildfile()`, `owner(bin/TARGETS.fixture)`, `buck.package`) sees `BUCK`.
+# No reason of the closed list names that; `later:buckconfig` is the nearest, the translation of `[buildfile] name`. A check run from a
+# subdirectory (`rel_cwd`) is `later:query`: every case runs at the root of its data directory.
+#
+# id	source	reason	why
+test_aquery::test_target	test_aquery.rs:14	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_all_outputs	test_aquery.rs:22	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_all_actions	test_aquery.rs:33	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_all_outputs_subtarget	test_aquery.rs:44	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_filter	test_aquery.rs:55	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_deps	test_aquery.rs:70	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_deps_bounded	test_aquery.rs:81	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_rdeps	test_aquery.rs:92	later:build	it runs `buck2 aquery`, a query over the actions of an analysis result: the engine has no `aquery`
+test_aquery::test_bxl_aquery_target	test_aquery.rs:105	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_aquery_all_outputs	test_aquery.rs:112	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_aquery_all_actions	test_aquery.rs:120	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_aquery_all_outputs_subtarget	test_aquery.rs:128	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_aquery_attrfilter	test_aquery.rs:139	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_aquery_deps	test_aquery.rs:147	later:build	the test runs only inside Meta (`meta_only`, on its build farm); it runs `buck2 bxl` on aquery.bxl over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_aquery_eval	test_aquery.rs:155	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_aquery_action_query_node	test_aquery.rs:163	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_action_deps_0	test_aquery.rs:171	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_action_deps	test_aquery.rs:178	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_atarget_set	test_aquery.rs:185	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_aquery::test_bxl_analysis_label	test_aquery.rs:192	later:build	it runs `buck2 bxl` on aquery.bxl, a script over the actions of an analysis result: the engine has no `bxl` or analysis result over a tree
+test_buildfiles::test_allbuildfiles	test_buildfiles.rs:24	later:buckconfig	the expected files name the build file `TARGETS.fixture` (`load/TARGETS.fixture`, `transitive_load/TARGETS.fixture`), which the engine reads as `BUCK`; `allbuildfiles()` is also compared between uquery and cquery output
+test_buildfiles::test_rbuildfiles	test_buildfiles.rs:98	later:buckconfig	the query names the build file `transitive_load/TARGETS.fixture` and the expected output is that path, which the engine reads as `BUCK`
+test_target_call_stacks::test_target_call_stacks_default	test_target_call_stacks.rs:14	later:query	`uquery --stack` and `cquery --stack` print the call stack of the target, a flag the engine's queries do not have
+test_target_configuration_toolchain_deps_traversal::test_cquery_target_deps	test_target_configuration_toolchain_deps_traversal.rs:16	later:buckconfig	the data directory's .buckconfig has a [build] section (execution_platforms = root//config:platforms) that the translation refuses
+test_target_configuration_toolchain_deps_traversal::test_uquery_target_deps	test_target_configuration_toolchain_deps_traversal.rs:25	later:buckconfig	the data directory's .buckconfig has a [build] section (execution_platforms = root//config:platforms) that the translation refuses
+test_target_configuration_toolchain_deps_traversal::test_cquery_configuration_deps	test_target_configuration_toolchain_deps_traversal.rs:34	later:buckconfig	the data directory's .buckconfig has a [build] section (execution_platforms = root//config:platforms) that the translation refuses
+test_target_configuration_toolchain_deps_traversal::test_uquery_configuration_deps	test_target_configuration_toolchain_deps_traversal.rs:45	later:buckconfig	the data directory's .buckconfig has a [build] section (execution_platforms = root//config:platforms) that the translation refuses
+test_target_configuration_toolchain_deps_traversal::test_cquery_toolchain_deps	test_target_configuration_toolchain_deps_traversal.rs:54	later:buckconfig	the data directory's .buckconfig has a [build] section (execution_platforms = root//config:platforms) that the translation refuses
+test_target_configuration_toolchain_deps_traversal::test_uquery_toolchain_deps	test_target_configuration_toolchain_deps_traversal.rs:62	later:buckconfig	the data directory's .buckconfig has a [build] section (execution_platforms = root//config:platforms) that the translation refuses
+test_uquery::test_uquery_none#121	test_uquery.rs:121	later:query	Buck2's query parser refuses `None()` naming the token it stopped at (`in Eof`); the engine's error does not name it
+test_uquery::test_uquery_inputs#130	test_uquery.rs:130	later:buckconfig	the expected output names the build file `TARGETS.fixture`, which the engine reads as `BUCK`
+test_uquery::test_uquery_union#150	test_uquery.rs:150	later:buckconfig	the expected output names the build file `TARGETS.fixture` (buildfile(), inputs()), which the engine reads as `BUCK`
+test_uquery::test_uquery_owner#163	test_uquery.rs:163	later:buckconfig	the query argument `bin/TARGETS.fixture` names the build file, which the engine reads as `BUCK`
+test_uquery::test_uquery_owner#185	test_uquery.rs:185	later:query	the query runs from the subdirectory `special` (`rel_cwd`), and the harness always runs from the data directory's root
+test_uquery::test_uquery_owner#189	test_uquery.rs:189	later:buckconfig	the query argument `root//bin/TARGETS.fixture` names the build file, which the engine reads as `BUCK`
+test_uquery::test_uquery_owner_missing_file#215:absolute	test_uquery.rs:215	later:query	the path is the absolute path of the test's working directory, which a table cannot name
+test_uquery::test_uquery_owner_missing_file#216	test_uquery.rs:216	rage/log-only	the test reads `buck2 log show` for the soft error `owner_invalid_path`
+test_uquery::test_uquery_owner_missing_file#224	test_uquery.rs:224	later:query	the query runs from the subdirectory `special` (`rel_cwd`), and the harness always runs from the data directory's root
+test_uquery::test_uquery_owner_missing_file#226	test_uquery.rs:226	rage/log-only	the test reads `buck2 log show` for the soft error `owner_invalid_path`
+test_uquery::test_uquery_owner_missing_file#227	test_uquery.rs:227	rage/log-only	the test reads `buck2 log show` for the message `File not found: special//data/buck/build/data.file`
+test_uquery::test_uquery_owner_mixed_existing_and_missing_files	test_uquery.rs:232	later:buckconfig	the query argument and the expected output name the build file `bin/TARGETS.fixture`, which the engine reads as `BUCK` (it also reads `buck2 log show`)
+test_uquery::test_uquery_owner_file_created#249	test_uquery.rs:249	rage/log-only	the test reads `buck2 log show` for the soft error `owner_invalid_path`
+test_uquery::test_uquery_owner_file_created#255	test_uquery.rs:255	rage/log-only	the test reads `buck2 log show` to find no soft error `owner_invalid_path`
+test_uquery::test_uquery_owner_file_created#260	test_uquery.rs:260	later:query	the check needs the file created and then deleted, two changes of the data directory, which a case's one setup cannot make
+test_uquery::test_uquery_owner_file_created#261	test_uquery.rs:261	rage/log-only	the test reads `buck2 log show` for the soft error `owner_invalid_path`
+test_uquery::test_query_owner_with_explicit_package_boundary_violation	test_uquery.rs:278	later:query	the engine's `owner()` answers for a file that crosses an explicit package boundary, where Buck2 refuses it
+test_uquery::test_uquery_buildfile	test_uquery.rs:294	later:buckconfig	the expected output names the build file `bin/TARGETS.fixture`, which the engine reads as `BUCK` (and one query runs from the subdirectory `special`)
+test_uquery::test_uquery_targets_in_buildfile	test_uquery.rs:317	later:buckconfig	the query argument `bin/TARGETS.fixture` names the build file, which the engine reads as `BUCK`
+test_uquery::test_uquery_cell	test_uquery.rs:401	later:query	the query runs from a subdirectory (`.rel_cwd("special")`), and the harness always runs from the data directory's root
+test_uquery::test_uquery_relative	test_uquery.rs:408	later:query	the queries run from a subdirectory (`.rel_cwd("special")`, `.rel_cwd("bin")`), and the harness always runs from the data directory's root
+test_uquery::test_uquery_provider_names#422	test_uquery.rs:422	later:query	the engine refuses a target pattern with providers (`[provider_name]`) in a uquery, where Buck2 drops the providers
+test_uquery::test_uquery_provider_names#428	test_uquery.rs:428	later:query	the engine does not refuse a buck1 flavor (`#some_flavor`) in a uquery's target pattern with Buck2's message
+test_uquery::test_query_filter#438	test_uquery.rs:438	later:build	the query reads every package of the data directory, and `bin/kind/rules.bzl` annotates a function's parameter `Artifact`, a type of the analysis the engine's build files do not have as a global yet, so that file fails to load
+test_uquery::test_query_filter#440	test_uquery.rs:440	later:build	the query reads every package of the data directory, and `bin/kind/rules.bzl` annotates a function's parameter `Artifact`, a type of the analysis the engine's build files do not have as a global yet, so that file fails to load
+test_uquery::test_query_filter#447	test_uquery.rs:447	later:buckconfig	the expected text is the build file's name `bin/TARGETS.fixture`, and the engine reads every build file as `BUCK`
+test_uquery::test_query_filter#451	test_uquery.rs:451	later:buckconfig	the expected text is the build file's name `bin/TARGETS.fixture`, and the engine reads every build file as `BUCK`
+test_uquery::test_attributes#497	test_uquery.rs:497	later:buckconfig	the expected attributes name the build file (`buck.package` is `root//bin:TARGETS.fixture`, `srcs` holds `root//bin/TARGETS.fixture`), and the engine reads every build file as `BUCK`
+test_uquery::test_html	test_uquery.rs:599	later:query	the test runs only inside Meta (`meta_only`: it reads the `--output-format=html` graph from Manifold) and sets the environment variable `BUCK_WRAPPER_UUID`
+test_uquery::test_multi_uquery#648	test_uquery.rs:648	later:buckconfig	the query's argument is the build file `bin/TARGETS.fixture`, which the engine reads as `BUCK`
+test_uquery::test_multi_uquery#660	test_uquery.rs:660	later:buckconfig	the query's argument and the expected JSON key are the build file `bin/TARGETS.fixture`, which the engine reads as `BUCK`
+test_uquery::test_multi_uquery#680	test_uquery.rs:680	later:buckconfig	the query's argument is the build file `bin/TARGETS.fixture`, which the engine reads as `BUCK`
+test_uquery::test_testsof#727	test_uquery.rs:727	later:query	the data directory's rules.bzl declares an attribute `attrs.configuration_label()`, an attribute type the engine does not have, so the build file fails to load
+test_uquery::test_testsof#728	test_uquery.rs:728	later:query	the data directory's rules.bzl declares an attribute `attrs.configuration_label()`, an attribute type the engine does not have, so the build file fails to load
+test_uquery::test_testsof#729	test_uquery.rs:729	later:query	the data directory's rules.bzl declares an attribute `attrs.configuration_label()`, an attribute type the engine does not have, so the build file fails to load
+test_uquery::test_directory_source#735	test_uquery.rs:735	later:build	`buck2 build :a_file` is a build; the engine has no build command over a tree
+test_uquery::test_directory_source#736	test_uquery.rs:736	later:build	`buck2 build :a_dir` is a build of a directory source; the engine has no build command over a tree
+test_uquery::test_directory_source#748	test_uquery.rs:748	later:build	`buck2 build does_not_exist:` and its stderr (open source branch) is a build, which the engine cannot run
+test_uquery::test_directory_source#754	test_uquery.rs:754	later:build	`buck2 build subpackage:` and its stderr (open source branch) is a build, which the engine cannot run
+test_uquery::test_directory_source#760	test_uquery.rs:760	later:build	`buck2 build dir_with_subpackage:` and its stderr (open source branch) is a build, which the engine cannot run
+test_uquery::test_oncall#797	test_uquery.rs:797	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_oncall#801	test_uquery.rs:801	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#828	test_uquery.rs:828	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#829	test_uquery.rs:829	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#830	test_uquery.rs:830	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#831	test_uquery.rs:831	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#832	test_uquery.rs:832	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#833	test_uquery.rs:833	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#834	test_uquery.rs:834	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#836	test_uquery.rs:836	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#843:buck.package	test_uquery.rs:843	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#843:buck.type	test_uquery.rs:843	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#843:name	test_uquery.rs:843	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#843:visibility	test_uquery.rs:843	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#844:buck.configuration_deps	test_uquery.rs:844	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_all_attributes#844:buck.oncall	test_uquery.rs:844	later:query	the build file calls `oncall()`, which is not a function of the engine's build files, so the file fails to load (`Variable oncall not found`)
+test_uquery::test_output_format_starlark_golden	test_uquery.rs:850	later:query	`uquery --output-format=starlark --stack` is an output form and a flag the engine's query does not have
+test_uquery::test_query_attrfilter_special_attribute	test_uquery.rs:890	later:buckconfig	the query names the build file `TARGETS.fixture` (`attrfilter(buck.package, 'root//bin:TARGETS.fixture', ...)`) and the expected package is read as `BUCK` by the engine
+test_uquery::test_query_attribute_text	test_uquery.rs:1081	later:query	Buck2 prints the target literals of an `attrs.query()` value and of a `$(query_targets ...)` macro canonical (`:dep` as `root//:dep`); the engine prints other text for those attributes
+test_uquery_allow_partial_graph::test_uquery_deps_allow_partial_graph_skips_broken_edge	test_uquery_allow_partial_graph.rs:34	later:query	the query is run with `--allow-partial-graph`, which the engine's uquery lacks
+test_uquery_allow_partial_graph::test_uquery_rdeps_allow_partial_graph_skips_broken_package	test_uquery_allow_partial_graph.rs:58	later:query	the query is run with `--allow-partial-graph`, which the engine's uquery lacks
+test_uquery_allow_partial_graph::test_uquery_recursive_allow_partial_graph_skips_broken_package#89	test_uquery_allow_partial_graph.rs:89	later:query	the second query is run with `--allow-partial-graph`, which the engine's uquery lacks
+test_uquery_allow_partial_graph::test_uquery_allow_partial_graph_explicit_missing_target_still_fails#111	test_uquery_allow_partial_graph.rs:111	later:query	the second query is run with `--allow-partial-graph`, which the engine's uquery lacks
+test_uquery_allow_partial_graph::test_uquery_allow_partial_graph_explicit_broken_package_still_fails#125	test_uquery_allow_partial_graph.rs:125	later:query	the second query is run with `--allow-partial-graph`, which the engine's uquery lacks
+test_uquery_allow_partial_graph::test_uquery_rdeps_explicit_broken_arg_still_fails	test_uquery_allow_partial_graph.rs:129	later:query	the query is run with `--allow-partial-graph`, which the engine's uquery lacks
+test_uquery_allow_partial_graph::test_uquery_rdeps_explicit_broken_universe_still_fails	test_uquery_allow_partial_graph.rs:140	later:query	the query is run with `--allow-partial-graph`, which the engine's uquery lacks
+test_uquery_allow_partial_graph::test_uquery_allow_partial_graph_clean_query_unaffected	test_uquery_allow_partial_graph.rs:153	later:query	the query is run with `--allow-partial-graph`, which the engine's uquery lacks

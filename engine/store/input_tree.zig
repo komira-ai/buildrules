@@ -12,7 +12,7 @@
 //! here: the caller stores `InputTree.bytes` create-only under `InputTree.key` (`cas/l/<sha256 of the bytes>`), the ref of the job's tree.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ObjectStore = @import("graph").ObjectStore;
+const ObjectStore = @import("buck2_graph").graph.ObjectStore;
 const tstr = @import("tstr.zig");
 const tstree = @import("tstree.zig");
 

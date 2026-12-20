@@ -6,7 +6,7 @@
 //! A refused unit does not fail the workspace: `units.json` names it under `refused`, by unit id, with the refusal, and a target fails
 //! only when the units it needs include a refused one. The refusals are unitgen's (incremental compilation, an alternate registry, a
 //! public or noprelude edge), the ones of a unit a `cargo_unit` cannot build (`buildRefusal`, which buckgen.zig's `emitUnit` also
-//! makes), the dependency edges of a unit (`edgeRefusal`, the check `unit_deps` of rules/rust/cargo.bzl makes) and a git source with
+//! makes), the dependency edges of a unit (`edgeRefusal`, the check `unit_deps` of rules/rust/unit_attrs.bzl makes) and a git source with
 //! no archive in the record. A unit is shared by members, so its refusal is made once, here.
 //!
 //! One units.json is for one (host, target): `--target` is the triple the graphs were made for (`cargo graph --target`), `--host` the
@@ -115,7 +115,7 @@ pub fn buildRefusal(a: std.mem.Allocator, u: Value, p: Value) Error!?[]const u8 
     return null;
 }
 
-/// Why the dependency edges of the unit `u` cannot be given to a `cargo_unit`, or null when they can (rules/rust/cargo.bzl, `unit_deps`):
+/// Why the dependency edges of the unit `u` cannot be given to a `cargo_unit`, or null when they can (rules/rust/unit_attrs.bzl, `unit_deps`):
 /// an edge to a unit `units` does not have, a build-script run that depends on the run of a package without `links` (it has nothing to
 /// read from it), or two different units under one name. A binary is named `bin:<name>` (it becomes CARGO_BIN_EXE_<name>, not an
 /// `--extern`), and the same edge listed twice is one. An edge to a build script an override drops (`dropped`) is not an edge.

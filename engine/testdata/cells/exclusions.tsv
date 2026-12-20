@@ -5,8 +5,8 @@ test_buckconfig_paths::test_include_external_file	test_buckconfig_paths.rs:23	la
 test_buckconfig_paths::test_external_symlink_resolution	test_buckconfig_paths.rs:44	later:buckconfig	a .buckconfig include through a symlink outside the project
 test_buckconfig_paths::test_changing_external_include	test_buckconfig_paths.rs:72	daemon-only	it changes an included file between two commands and checks the daemon reads it again
 test_buckconfig_paths::test_external_symlink_source_file	test_buckconfig_paths.rs:92	later:buckconfig	a .buckconfig include through a symlinked directory the test makes, read back by `audit config`
-test_cell_aliases::test_target_aliases	test_cell_aliases.rs:14	later:query	the engine has no `uquery` over a tree (and the cells' own .buckconfig files have no RULES.toml translation)
-test_empty_buckconfig::test_empty_buckconfig	test_empty_buckconfig.rs:14	later:query	the engine has no `uquery` over a tree
+test_cell_aliases::test_target_aliases	test_cell_aliases.rs:14	later:buckconfig	foo/.buckconfig holds a `[repository_aliases]` section (and a `[buildfile] name=TARGETS.fixture` that differs from the root's), which the translation refuses; the uquery of foo//:t needs the alias bar_alias
+test_empty_buckconfig::test_empty_buckconfig	test_empty_buckconfig.rs:14	later:buckconfig	the data directory's .buckconfig holds only comments, so it names no cell at `.`; the translation refuses it (`no cell is at .`), where Buck2 makes a root cell and then fails for want of a prelude cell
 test_ignore_state_invalidation::test_ignore_state_invalidation_with_re_override_in_arg	test_ignore_state_invalidation.rs:59	rage/log-only	it reads DiceEqualityCheck and CellHasNewConfigs from the event log
 test_ignore_state_invalidation::test_ignore_state_invalidation_with_re_override_in_config	test_ignore_state_invalidation.rs:84	rage/log-only	it reads DiceEqualityCheck and CellHasNewConfigs from the event log
 test_ignore_state_invalidation::test_ignore_state_invalidation_with_re_override_in_external_config	test_ignore_state_invalidation.rs:107	rage/log-only	it reads DiceEqualityCheck and CellHasNewConfigs from the event log

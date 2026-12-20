@@ -6,6 +6,7 @@ const t = std.testing;
 const Allocator = std.mem.Allocator;
 const runner = @import("runner.zig");
 const tree = runner.tree;
+const engine = runner.engine;
 const kit = @import("kit_test.zig");
 
 const print_case = "p\td\ttargets root//:\t-\t0\tstdout\tlacks\tprint me\tp.rs:1\n";
@@ -48,7 +49,7 @@ test "an excluded case prints its reason" {
     try t.expectEqual(@as(usize, 1), s.runs);
 }
 
-test "the engine is given a copy of the data directory: the build file named BUCK, RULES.toml beside it, the translated command" {
+test "the engine is given a copy of the data directory: the build file also at BUCK, RULES.toml beside it, the translated command" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -56,12 +57,38 @@ test "the engine is given a copy of the data directory: the build file named BUC
     var s: kit.Scripted = .{ .a = a };
     _ = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
     try t.expectEqualStrings("build_file_name = \"BUCK\"\n\n[cells]\n\"root\" = \".\"\n", s.rules_toml);
-    const want = [_][]const u8{ ".buckconfig", "BUCK", "RULES.toml", "golden" };
+    const want = [_][]const u8{ ".buckconfig", "BUCK", "RULES.toml", "TARGETS.fixture", "golden" };
     try t.expectEqual(want.len, s.root.len);
     for (want, s.root) |w, e| try t.expectEqualStrings(w, e.name);
     try t.expectEqual(@as(usize, 2), s.args.len);
     try t.expectEqualStrings("--json", s.args[0]);
     try t.expectEqualStrings("root//:", s.args[1]);
+}
+
+test "a uquery case runs over the graph in memory, then over the stored graph, and passes only when both answer what it expects" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const g = try simpleGroup(a, "u\td\tuquery //:\t-\t0\tstdout\tcontains\troot//:a\tu.rs:2\n" ++ "q\td\tquery //:\t-\t0\tstdout\tcontains\troot//:a\tu.rs:3\n");
+    var both: kit.Scripted = .{ .a = a, .out = "root//:a\n" };
+    const passed = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), both.engine_());
+    try t.expectStringStartsWith(passed.report, "pass u (u.rs:2)\npass q (u.rs:3)\n");
+    try t.expectEqual(@as(usize, 4), both.runs);
+    try t.expectEqualSlices(engine.Over, &.{ .memory, .stored, .memory, .stored }, &both.overs);
+    // The stored graph answering otherwise fails the case, naming that graph.
+    var stored: kit.Scripted = .{ .a = a, .out = "root//:a\n", .stored_out = "root//:b\n" };
+    const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), stored.engine_());
+    try t.expectStringStartsWith(r.report, "fail u (u.rs:2): over the graph stored: stdout does not contain `root//:a`\n");
+    // The graph in memory failing fails the case without a run over the stored graph.
+    var memory: kit.Scripted = .{ .a = a, .out = "root//:b\n" };
+    const m = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), memory.engine_());
+    try t.expectStringStartsWith(m.report, "fail u (u.rs:2): over the graph memory: stdout does not contain `root//:a`\n");
+    try t.expectEqual(@as(usize, 2), memory.runs);
+    // Any other verb runs once.
+    const other = try simpleGroup(a, print_case);
+    var once: kit.Scripted = .{ .a = a };
+    _ = try kit.runGroup(a, other.vendored.tree(), other.tables.tree(), once.engine_());
+    try t.expectEqual(@as(usize, 1), once.runs);
 }
 
 test "the runner fails a case whose expected text differs by one character" {
@@ -150,11 +177,11 @@ test "a case the engine cannot run fails with the reason: another verb, no .buck
             "fail verb (f.rs:2): the engine has no `build` over a tree\n" ++
             "fail nobc (f.rs:3): the data directory has no .buckconfig\n" ++
             "fail bad (f.rs:4): .buckconfig:4: [buck2] has no RULES.toml translation\n" ++
-            "fail both (f.rs:5): BUCK is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path\n" ++
-            "fail rules (f.rs:6): RULES.toml is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path\n" ++
+            "fail both (f.rs:5): BUCK is in the data directory already: the copy writes RULES.toml, copies each build file to BUCK and puts each bundled cell at its path\n" ++
+            "fail rules (f.rs:6): RULES.toml is in the data directory already: the copy writes RULES.toml, copies each build file to BUCK and puts each bundled cell at its path\n" ++
             "pass setup (f.rs:7)\n" ++
             "pass bund (f.rs:8)\n" ++
-            "fail taken (f.rs:9): nano/prelude.bzl is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path\n" ++
+            "fail taken (f.rs:9): nano/prelude.bzl is in the data directory already: the copy writes RULES.toml, copies each build file to BUCK and puts each bundled cell at its path\n" ++
             "cases 3/9 excluded 0\n",
         r.report,
     );
@@ -342,6 +369,44 @@ test "a group run answers OutOfMemory, never a wrong report, when an allocation 
             continue;
         };
         // The first run with memory enough is the whole report, line for line: no failure was taken for another answer.
+        try t.expectEqualStrings(want, r.report);
+        break;
+    }
+}
+
+test "a group of uquery cases with a build file and a .buckconfig of a subdirectory and a file added answers OutOfMemory, never a wrong report, when an allocation fails" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The data directory `c` has the cell `sub`, whose own .buckconfig names the build file, as the root's does.
+    const v = try kit.vendored(a, &[_][2][]const u8{
+        .{ "g/c/.buckconfig", "[cells]\n  root = .\n  sub = sub\n\n[buildfile]\n  name = TARGETS.fixture\n" },
+        .{ "g/c/TARGETS.fixture", "" },
+        .{ "g/c/sub/.buckconfig", "[buildfile]\n  name = TARGETS.fixture\n" },
+        .{ "g/c/sub/TARGETS.fixture", "" },
+    });
+    const cases =
+        "uq\tc\tuquery root//:\t-\t0\tstdout\tcontains\tprint me\tf.rs:1\n" ++
+        "uqf\tc\tuquery root//:\t-\t0\tstdout\tcontains\tnope\tf.rs:2\n" ++
+        "add\tc\ttargets root//:\tsub/new.txt+=hi\t0\tstdout\tcontains\tprint me\tf.rs:3\n";
+    const tb = try kit.tablesTree(a, cases, "");
+    var whole: kit.Scripted = .{ .a = a, .out = "print me\n" };
+    const want = (try kit.runGroup(a, v.tree(), tb.tree(), whole.engine_())).report;
+    try t.expectEqualStrings(
+        "pass uq (f.rs:1)\n" ++
+            "fail uqf (f.rs:2): over the graph memory: stdout does not contain `nope`\n" ++
+            "pass add (f.rs:3)\n" ++
+            "cases 2/3 excluded 0\n",
+        want,
+    );
+    var fa = kit.Failing.init();
+    defer fa.deinit();
+    while (true) {
+        var s: kit.Scripted = .{ .a = a, .out = "print me\n" };
+        const r = kit.runGroup(fa.allocator(), v.tree(), tb.tree(), s.engine_()) catch |e| {
+            try t.expect(e == error.OutOfMemory or e == error.WriteFailed);
+            continue;
+        };
         try t.expectEqualStrings(want, r.report);
         break;
     }

@@ -4,23 +4,34 @@ load("@buildrules//engine:defs.bzl", "engine_module")
 
 engine_module(
     # The action records the executor runs, the action key it looks them up by, the store's records, blobs and folder records it reads and
-    # writes, and the object store interface they go through; the anon targets of a job whose results it finds and stores (anon_results.zig),
-    # the key they are stored under, the providers they give and the evaluator those are values of.
+    # writes, and the object store interface they go through; for the target job, the tree, RULES.toml, the labels, the configured graph,
+    # the analysis and the target key; the anon targets of a job whose results it finds and stores (anon_results.zig), the key they are
+    # stored under, the providers they give and the evaluator those are values of.
     deps = [
         "//engine/actions:actions",
         "//engine/analysis:analysis",
+        "//engine/analyze:analyze",
         "//engine/anon:anon",
+        "//engine/config:config",
         "//engine/key:key",
+        "//engine/labels:labels",
+        "//engine/rules_toml:rules_toml",
         "//engine/store:store",
-        "//graphstore:graph",
+        "//engine/tree:tree",
+        "//graphstore:buck2_graph",
         "//starlark/eval:starlark_eval",
     ],
     srcs = [
+        "action_inputs.zig",
         "anon_results.zig",
         "executor.zig",
+        "input_paths.zig",
         "npm.zig",
+        "store_watch.zig",
+        "target_job.zig",
     ],
     test_srcs = [
+        "action_inputs_test.zig",
         "anon_kit_test.zig",
         "anon_results_test.zig",
         "executor_test.zig",
@@ -28,10 +39,16 @@ engine_module(
         "fetcher_test.zig",
         "graph_test.zig",
         "in_process_test.zig",
+        "input_paths_test.zig",
         "kit_test.zig",
         "npm_modules_test.zig",
         "npm_tree_test.zig",
         "npm_unpack_test.zig",
+        "repo_kit_test.zig",
+        "store_watch_test.zig",
+        "target_job_failures_test.zig",
+        "target_job_sweep_test.zig",
+        "target_job_test.zig",
     ],
     # The fixture of npm_modules_test.zig: rules/npm's rule, a lockfile, the tarballs of its packages, and tree.txt, the tree
     # `npm ci --ignore-scripts` made for it (written once; its header says how).
@@ -47,12 +64,11 @@ engine_module(
         "npm/tarballs/eta-1.0.0.tgz": "testdata/npm/tarballs/eta-1.0.0.tgz",
         "npm/tree.txt": "testdata/npm/tree.txt",
     },
-    # What the tests of anon_results.zig and npm_modules_test.zig evaluate, configure and analyse their targets with (anon_kit_test.zig).
+    # What the tests of anon_results.zig and npm_modules_test.zig evaluate, configure and analyse their targets with (anon_kit_test.zig),
+    # besides the modules above.
     test_deps = [
-        "//engine/config:config",
-        "//engine/labels:labels",
-        "//engine/rules_toml:rules_toml",
-        "//engine/tree:tree",
         "//engine/tset:tset",
     ],
+    # The `buildrules job-build` command (cli/src/job_build.zig) runs the target job.
+    visibility = ["//cli:"],
 )

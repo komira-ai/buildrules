@@ -26,7 +26,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
-const ObjectStore = @import("graph").ObjectStore;
+const ObjectStore = @import("buck2_graph").graph.ObjectStore;
 const action_key = @import("key").action_key;
 const tstr = @import("tstr.zig");
 

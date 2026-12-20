@@ -5,7 +5,7 @@
 //! - `attrfilter(attr, value, targets)`, `nattrfilter(attr, value, targets)`, `attrregexfilter(attr, regex, targets)`: the targets whose
 //!   attribute `attr` holds the value (or a value the regex matches), or, for `nattrfilter`, does not. A list, dict, select or `+`
 //!   matches when one of its values (or keys) does; `True` and `False` match as `True`/`true` and `False`/`false`, an integer as its
-//!   decimal text. `attrfilter` and `attrregexfilter` read the special attributes (`buck.type`, `buck.deps`, ...) too.
+//!   decimal text. Each reads the special attributes (`buck.type`, `buck.deps`, ...) too.
 //! - `buildfile(targets)`: the build file of each target's package. `inputs(targets)`: the files the targets read.
 //! - `deps(targets[, depth[, expr]])`, `rdeps(universe, targets[, depth[, expr]])`: the dependencies, the reverse dependencies within
 //!   the closure of `universe`; `depth` bounds the walk (None, or more than 1000000000, for none).
@@ -317,37 +317,36 @@ const Matcher = struct {
     }
 };
 
-/// The attribute `name` of `n`, or with `special` its special attribute of that name; null when it has neither.
-fn attrValue(e: *Evaluator, n: *const Node, name: []const u8, special: bool) Error!?graph.Value {
+/// The attribute `name` of `n`, or its special attribute of that name; null when it has neither.
+fn attrValue(e: *Evaluator, n: *const Node, name: []const u8) Error!?graph.Value {
     if (n.attr(name)) |v| return v;
-    if (!special) return null;
     return graph.specialAttr(e.a, n, name);
 }
 
 /// The attribute filters: `attr`, then `value` (a regex when `regex`), then the targets, then the filter itself.
-fn attrFilter(e: *Evaluator, c: Call, regex_value: bool, special: bool, keep: bool) Error!Value {
+fn attrFilter(e: *Evaluator, c: Call, regex_value: bool, keep: bool) Error!Value {
     const name = try stringAt(e, c, 0);
     const value = try stringAt(e, c, 1);
     const set = try targetsAt(e, c, 2);
     const m: Matcher = if (regex_value) .{ .e = e, .re = try compile(e, value) } else .{ .e = e, .value = value };
     var out: TargetSet = .{};
     for (set.nodes()) |n| {
-        const v = try attrValue(e, n, name, special) orelse continue;
+        const v = try attrValue(e, n, name) orelse continue;
         if (try m.any(v) == keep) try out.add(e.a, n);
     }
     return .{ .targets = out };
 }
 
 fn attrfilter(e: *Evaluator, c: Call) Error!Value {
-    return attrFilter(e, c, false, true, true);
+    return attrFilter(e, c, false, true);
 }
 
 fn nattrfilter(e: *Evaluator, c: Call) Error!Value {
-    return attrFilter(e, c, false, false, false);
+    return attrFilter(e, c, false, false);
 }
 
 fn attrregexfilter(e: *Evaluator, c: Call) Error!Value {
-    return attrFilter(e, c, true, true, true);
+    return attrFilter(e, c, true, true);
 }
 
 fn buildfile(e: *Evaluator, c: Call) Error!Value {
