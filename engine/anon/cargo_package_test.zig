@@ -25,7 +25,7 @@ const actions = @import("actions");
 const analysis = @import("analysis");
 const config = @import("config");
 const dynamic = @import("dynamic");
-const kit = @import("kit_test.zig");
+pub const kit = @import("kit_test.zig");
 const record = actions.record;
 const t = std.testing;
 
@@ -84,6 +84,7 @@ const testing_bzl =
     \\        version_ok = w("version_ok"),
     \\        version = ctx.label.name,
     \\        clippy = w("clippy"),
+    \\        rustfmt = w("rustfmt"),
     \\    )]
     \\
     \\tc = rule(impl = _tc_impl, attrs = {})
@@ -193,6 +194,12 @@ const support = [_][2][]const u8{
     \\tool(name = "rustc_diag", visibility = ["PUBLIC"])
     \\
     },
+    .{ "buildrules/rules/check/RULES",
+    \\load("@root//:testing.bzl", "tool")
+    \\
+    \\tool(name = "check", visibility = ["PUBLIC"])
+    \\
+    },
     .{ "buildrules/tools/graph_index/RULES",
     \\load("@root//:testing.bzl", "tool")
     \\
@@ -209,8 +216,10 @@ const staged = [_][]const u8{
     "buildrules/rules/isa.bzl",
     "buildrules/rules/rust/cargo_unit.bzl",
     "buildrules/rules/rust/derived.bzl",
+    "buildrules/rules/rust/fmt.bzl",
     "buildrules/rules/rust/pins.bzl",
     "buildrules/rules/rust/providers.bzl",
+    "buildrules/rules/rust/refusal.bzl",
     "buildrules/rules/rust/select.bzl",
     "buildrules/rules/rust/test_run.bzl",
     "buildrules/rules/rust/unit_attrs.bzl",
@@ -268,7 +277,7 @@ const table_form_bzl =
 /// names a target (engine/analysis/context.zig), so the table form's units, whose `extra_srcs` is one, are declared without the entries
 /// of `extra_srcs` that name a target. `extra_inputs` are the paths of those sources: each compile and run of the member's own units in
 /// the derived form has each as one more input than the table form's, and nothing else differs.
-const Member = struct {
+pub const Member = struct {
     path: []const u8,
     args: []const u8 = "",
     head: []const u8 = "",
@@ -277,10 +286,11 @@ const Member = struct {
 };
 
 /// An example workspace: its cell, its members as its root BUCK file lists them (`_PATHS`), and the files of the cell outside the members
-/// that a line names (`extra_srcs`), with the build file that exports them.
-const Example = struct { cell: []const u8, members: []const Member, outside: []const []const u8 = &.{}, outside_build: [2][]const u8 = .{ "", "" } };
+/// that a line names (`extra_srcs`) or the root's `:rustfmt_config` reads, with the build file that exports them; and the `src` of that
+/// `:rustfmt_config` (Starlark: the root's config, or None for rustfmt's defaults).
+pub const Example = struct { cell: []const u8, members: []const Member, outside: []const []const u8 = &.{}, outside_build: [2][]const u8 = .{ "", "" }, fmt_config: []const u8 = "None" };
 
-const crates: Example = .{
+pub const crates: Example = .{
     .cell = "crates",
     .members = &.{
         .{ .path = "crates/covdemo" },
@@ -300,11 +310,12 @@ const crates: Example = .{
         },
         .{ .path = "crates/zdemo" },
     },
-    .outside = &.{ "shared/proto", "shared/stamp.rs" },
+    .outside = &.{ "rustfmt.toml", "shared/proto", "shared/stamp.rs" },
     .outside_build = .{ "shared/RULES", "export_file(name = \"stamp.rs\", src = \"stamp.rs\", mode = \"reference\", visibility = [\"PUBLIC\"])\nexport_file(name = \"proto\", src = \"proto\", mode = \"reference\", visibility = [\"PUBLIC\"])\n" },
+    .fmt_config = "\"rustfmt.toml\"",
 };
 
-const gitcrates: Example = .{ .cell = "gitcrates", .members = &.{.{ .path = "crates/gdemo" }} };
+pub const gitcrates: Example = .{ .cell = "gitcrates", .members = &.{.{ .path = "crates/gdemo" }} };
 
 /// The steps of this part, as the derived form names its targets.
 const steps = [_][]const u8{ "bin", "debug", "lib", "release" };
@@ -327,12 +338,12 @@ fn work(a: Allocator) ![]const u8 {
 }
 
 /// `rules_toml_src` with `cargo_units` set to `form`.
-fn rulesToml(a: Allocator, form: []const u8) ![]const u8 {
+pub fn rulesToml(a: Allocator, form: []const u8) ![]const u8 {
     return std.mem.replaceOwned(u8, a, rules_toml_src, "{form}", form);
 }
 
 /// The files every repository of these tests has: the globals, the packages of `support` and the staged rules.
-fn common(a: Allocator, files: *std.ArrayList([2][]const u8)) !void {
+pub fn common(a: Allocator, files: *std.ArrayList([2][]const u8)) !void {
     const w = try work(a);
     try files.append(a, .{ "testing/prelude.bzl", prelude_bzl });
     try files.appendSlice(a, &support);
@@ -340,7 +351,16 @@ fn common(a: Allocator, files: *std.ArrayList([2][]const u8)) !void {
 }
 
 /// The repository of the example `ex` (see the file comment).
-fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
+pub fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
+    return exampleFixtureWith(a, f, ex, .{});
+}
+
+/// What a test adds to the repository of an example: files, and a call each member's build file makes after `table_form`, given the same
+/// arguments, which `load` names (`<file>`, `<symbol>`).
+pub const More = struct { files: []const [2][]const u8 = &.{}, load: [2][]const u8 = .{ "", "" } };
+
+/// The repository of the example `ex` with `more`.
+pub fn exampleFixtureWith(a: Allocator, f: *kit.Fixture, ex: Example, more: More) !void {
     const w = try work(a);
     var files: std.ArrayList([2][]const u8) = .empty;
     try common(a, &files);
@@ -363,36 +383,42 @@ fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
         .{ "units.bzl", units_bzl },
         .{ "table_form.bzl", table_form_bzl },
     });
+    try files.appendSlice(a, more.files);
     var paths: std.ArrayList(u8) = .empty;
     for (ex.members) |m| try paths.print(a, "\"{s}\", ", .{m.path});
     try files.append(a, .{ "RULES", try std.fmt.allocPrint(a,
         \\load("@buildrules//rules/rust:derived.bzl", "cargo_members")
+        \\load("@buildrules//rules/rust:fmt.bzl", "rustfmt_config")
         \\load("//:units.bzl", "table_units")
         \\
         \\table_units(name = "units", visibility = ["PUBLIC"])
         \\cargo_members(name = "cargo_members", ws = "", members = [{s}])
+        \\rustfmt_config(name = "rustfmt_config", src = {s}, visibility = ["PUBLIC"])
         \\
-    , .{paths.items}) });
+    , .{ paths.items, ex.fmt_config }) });
     for (ex.members) |m| {
         const sep = if (m.args.len == 0) "" else ", ";
-        try files.append(a, .{ try std.fmt.allocPrint(a, "{s}/RULES", .{m.path}), try std.fmt.allocPrint(a,
-            \\load("@buildrules//rules/rust:derived.bzl", "cargo_package_derived")
-            \\load("//:table_form.bzl", "table_form")
+        var text: std.ArrayList(u8) = .empty;
+        try text.appendSlice(a, "load(\"@buildrules//rules/rust:derived.bzl\", \"cargo_package_derived\")\nload(\"//:table_form.bzl\", \"table_form\")\n");
+        if (more.load[0].len != 0) try text.print(a, "load(\"{s}\", \"{s}\")\n", .{ more.load[0], more.load[1] });
+        try text.print(a,
             \\{s}
             \\cargo_package_derived(path = ".", third_party = "//third_party/buildrules"{s}{s})
             \\table_form({s})
             \\
-        , .{ m.head, sep, m.args, m.table_args orelse m.args }) });
+        , .{ m.head, sep, m.args, m.table_args orelse m.args });
+        if (more.load[0].len != 0) try text.print(a, "{s}({s})\n", .{ more.load[1], m.table_args orelse m.args });
+        try files.append(a, .{ try std.fmt.allocPrint(a, "{s}/RULES", .{m.path}), text.items });
     }
     try f.initRules(a, try rulesToml(a, "dynamic"), files.items, true);
 }
 
 /// The content of what a step reads: a source by its path, from the repository; an output, by its path, from what a write or a
 /// `write_json` of a job analysed so far wrote.
-const Sources = struct {
+pub const Sources = struct {
     f: *kit.Fixture,
 
-    fn contents(s: *Sources) dynamic.Contents {
+    pub fn contents(s: *Sources) dynamic.Contents {
         return .{ .ctx = s, .get = get };
     }
 
@@ -421,7 +447,7 @@ const Sources = struct {
 
 /// The analysis of `label` and the run of its one step; a failure shows its message. The records are the step's, the anon targets'
 /// following its own.
-fn derived(f: *kit.Fixture, label: []const u8) !struct { done: kit.Fixture.Done, records: []const record.Record } {
+pub fn derived(f: *kit.Fixture, label: []const u8) !struct { done: kit.Fixture.Done, records: []const record.Record } {
     const d = f.analyse(label) catch |e| {
         std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
         return e;
@@ -436,7 +462,7 @@ fn derived(f: *kit.Fixture, label: []const u8) !struct { done: kit.Fixture.Done,
 }
 
 /// The records of the step that ran, or, for one that waits, what it waits for, shown.
-fn doneRecords(label: []const u8, o: dynamic.Outcome) ![]const record.Record {
+pub fn doneRecords(label: []const u8, o: dynamic.Outcome) ![]const record.Record {
     return switch (o) {
         .done => |x| x.records,
         .waiting => |w| {
@@ -449,7 +475,7 @@ fn doneRecords(label: []const u8, o: dynamic.Outcome) ![]const record.Record {
 /// `s` with each output directory of a configured or anon target that starts a path, `out/<cell>/<package>/<name>__<digits>` or
 /// `out/anon/<name>__<digits>` (engine/analysis's docs/output-paths.md), written `{<name>}`: a unit's anon target and its target in the
 /// table form, which have one name, alike.
-fn plain(a: Allocator, s: []const u8) ![]const u8 {
+pub fn plain(a: Allocator, s: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (std.mem.indexOfPos(u8, s, i, "out/")) |at| {
@@ -497,7 +523,7 @@ const compiles = [_][]const u8{ "build_script", "crate_patch", "crate_unpack", "
 
 /// Adds to `into` each action of `records` in `compiles`, by `<category> <identifier>`: its inputs, arguments and environment, one a
 /// line, each `plain`. An action met twice must be the same.
-fn compilesOf(a: Allocator, records: []const record.Record, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
+pub fn compilesOf(a: Allocator, records: []const record.Record, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
     for (records) |r| {
         for (compiles) |c| {
             if (std.mem.eql(u8, c, r.category)) break;
@@ -520,7 +546,7 @@ fn compilesOf(a: Allocator, records: []const record.Record, into: *std.StringArr
     }
 }
 
-fn inputPath(in: record.Input) []const u8 {
+pub fn inputPath(in: record.Input) []const u8 {
     return switch (in.base) {
         .source => |s| s.path,
         .output => |o| o.path,
@@ -530,7 +556,7 @@ fn inputPath(in: record.Input) []const u8 {
 
 /// The compile actions of every unit the table form's `:table_<step>` of `pkg` builds: the actions of each target it depends on, at any
 /// depth; and the outputs it gives, `name path` a line, each path `plain`.
-fn tableForm(a: Allocator, f: *kit.Fixture, pkg: []const u8, step: []const u8, into: *std.StringArrayHashMapUnmanaged([]const u8)) ![]const u8 {
+pub fn tableForm(a: Allocator, f: *kit.Fixture, pkg: []const u8, step: []const u8, into: *std.StringArrayHashMapUnmanaged([]const u8)) ![]const u8 {
     const label = try std.fmt.allocPrint(a, "//{s}:table_{s}", .{ pkg, step });
     const d = f.analyse(label) catch |e| {
         std.debug.print("{s}: {s}{s}\n", .{ label, f.failure.message, f.graph.message });
@@ -549,7 +575,7 @@ fn tableForm(a: Allocator, f: *kit.Fixture, pkg: []const u8, step: []const u8, i
 }
 
 /// `{"name": "path", ...}` as `name path` lines, sorted by name.
-fn outputsText(a: Allocator, json: []const u8) ![]const u8 {
+pub fn outputsText(a: Allocator, json: []const u8) ![]const u8 {
     const v = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
     const keys = try a.dupe([]const u8, v.object.keys());
     std.mem.sort([]const u8, keys, {}, lessStr);
@@ -558,12 +584,12 @@ fn outputsText(a: Allocator, json: []const u8) ![]const u8 {
     return out.items;
 }
 
-fn lessStr(_: void, x: []const u8, y: []const u8) bool {
+pub fn lessStr(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
 /// The entries of the directory a derived step fills: `name path` a line, in the order the directory lays them out, each path `plain`.
-fn entriesOf(a: Allocator, d: kit.Fixture.Done, step: []const u8, records: []const record.Record) ![]const u8 {
+pub fn entriesOf(a: Allocator, d: kit.Fixture.Done, step: []const u8, records: []const record.Record) ![]const u8 {
     const path = try analysis.out_path.output(a, d.node.label, step);
     for (records) |r| {
         if (r.payload != .symlinked_dir or !std.mem.eql(u8, r.outputs[0].path, path)) continue;
@@ -575,7 +601,7 @@ fn entriesOf(a: Allocator, d: kit.Fixture.Done, step: []const u8, records: []con
 }
 
 /// The keys of `m`, sorted.
-fn sortedKeys(a: Allocator, m: std.StringArrayHashMapUnmanaged([]const u8)) ![]const []const u8 {
+pub fn sortedKeys(a: Allocator, m: std.StringArrayHashMapUnmanaged([]const u8)) ![]const []const u8 {
     const keys = try a.dupe([]const u8, m.keys());
     std.mem.sort([]const u8, keys, {}, lessStr);
     return keys;
@@ -583,7 +609,7 @@ fn sortedKeys(a: Allocator, m: std.StringArrayHashMapUnmanaged([]const u8)) ![]c
 
 /// Expects the actions of `got` (the derived form's) to be those of `want` (the table form's), action by action; shows the first that
 /// differs.
-fn expectSameCompiles(a: Allocator, what: []const u8, got: std.StringArrayHashMapUnmanaged([]const u8), want: std.StringArrayHashMapUnmanaged([]const u8)) !void {
+pub fn expectSameCompiles(a: Allocator, what: []const u8, got: std.StringArrayHashMapUnmanaged([]const u8), want: std.StringArrayHashMapUnmanaged([]const u8)) !void {
     const g = try sortedKeys(a, got);
     const w = try sortedKeys(a, want);
     var i: usize = 0;
@@ -609,7 +635,7 @@ const Seen = struct { empty: usize = 0, filled: usize = 0, compiles: usize = 0 }
 /// `into` (the derived form's compiles) with each of `m.extra_inputs` taken out of the inputs of the compiles and runs of `m`'s own units
 /// (`rustc` and `build_script`, identified `<crate>-<version>_<hash>`, the crate the member directory's name); each of those actions
 /// must have each, and no other action any.
-fn withoutExtraInputs(a: Allocator, what: []const u8, m: Member, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
+pub fn withoutExtraInputs(a: Allocator, what: []const u8, m: Member, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
     if (m.extra_inputs.len == 0) return;
     const crate = std.fs.path.basename(m.path);
     var it = into.iterator();
@@ -702,7 +728,7 @@ test "cargo_package derived: every member target depends on every member's :sour
 
 /// A unit body as units.json has it (cli/src/cargo_units.zig), the fields `cargo_unit_attrs` reads: `extra` (JSON members, each
 /// followed by a comma) before the profile.
-fn unitJson(comptime crate: []const u8, comptime source: []const u8, comptime kind: []const u8, comptime mode: []const u8, comptime extra: []const u8) []const u8 {
+pub fn unitJson(comptime crate: []const u8, comptime source: []const u8, comptime kind: []const u8, comptime mode: []const u8, comptime extra: []const u8) []const u8 {
     return "{\"crate\": \"" ++ crate ++ "\", \"version\": \"0.1.0\", \"source\": \"" ++ source ++ "\", \"target_kind\": [\"" ++ kind ++ "\"], " ++
         "\"target_name\": \"" ++ crate ++ "\", \"crate_types\": [\"" ++ (if (std.mem.eql(u8, kind, "lib")) "lib" else "bin") ++ "\"], \"mode\": \"" ++ mode ++ "\", " ++
         "\"side\": \"" ++ (if (std.mem.eql(u8, kind, "custom-build")) "host" else "target") ++ "\", \"edition\": \"2021\", \"crate_root\": \"" ++
@@ -730,8 +756,8 @@ const small_units =
     "\"sources\": {\"reg-0.1.0\": {\"url\": \"https://example.com/reg-0.1.0.crate\", \"sha256\": \"" ++ ("ab" ** 32) ++ "\"}}, " ++
     "\"overrides\": {overrides}}\n";
 
-const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
-const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
+pub const row_a = "{\"path\": \"crates/a\", \"check_cfg\": [], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
+pub const row_b = "{\"path\": \"crates/b\", \"check_cfg\": [\"--check-cfg\", \"cfg(b)\"], \"lints\": {\"rust\": [], \"clippy\": []}, \"deny_warnings\": false, \"actions\": {}}";
 
 /// What a test of the small workspace changes: units.json's fields, the members `:cargo_members` lists, the value of `cargo_units` and
 /// the arguments of `b`'s line.
@@ -747,7 +773,7 @@ const Small = struct {
 
 /// A member's build file of the small workspace: `small_member` of testing.bzl (a build file has no `if`), which declares the derived
 /// form when `cargo_units` says so, else a target `:lib` that says `table`.
-const small_member =
+pub const small_member =
     \\load("//:testing.bzl", "small_member")
     \\
     \\small_member(third_party = "//third_party/buildrules"{args})
