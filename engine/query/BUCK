@@ -18,6 +18,7 @@ engine_module(
         "eval.zig",
         "functions.zig",
         "graph.zig",
+        "json_graph.zig",
         "memory.zig",
         "output.zig",
         "stored_graph.zig",
@@ -30,11 +31,15 @@ engine_module(
         "eval_test.zig",
         # The graph and helpers the other test files read.
         "fixture_test.zig",
+        "json_graph_test.zig",
         "output_test.zig",
         "stored_graph_test.zig",
         # The store in memory and the writer of the tables the stored graph's and the commands' tests read.
         "stored_kit_test.zig",
     ],
-    # The `buildrules` program runs the commands of command.zig.
-    visibility = ["//cli:"],
+    # The `buildrules` program runs the commands of command.zig; the checks of tools/guards evaluate their queries over json_graph.zig's graph.
+    visibility = [
+        "//cli:",
+        "//tools/guards:",
+    ],
 )
