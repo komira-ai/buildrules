@@ -296,6 +296,24 @@ test "log: a build report that cannot be written is exit 1, after the log was pr
     try t.expect(std.mem.startsWith(u8, r.err, "buildrules: log: cannot write the build report out/report.json: "));
 }
 
-test "log: a wait with nothing between two reads returns, its default hook doing nothing (defect: a follow with no hook that never reads again)" {
+/// Counts the calls of a wait's hook.
+const Calls = struct {
+    n: usize = 0,
+
+    fn call(ctx: *anyopaque) void {
+        const c: *Calls = @ptrCast(@alignCast(ctx));
+        c.n += 1;
+    }
+};
+
+test "log: each wait calls its hook once, and a wait with the default hook returns (defect: a wait that skips its hook, or one that never returns)" {
+    var calls: Calls = .{};
+    const w: log_cmd.Wait = .{ .ns = 0, .between = .{ .ctx = &calls, .call = Calls.call } };
+    w.wait();
+    try t.expectEqual(@as(usize, 1), calls.n);
+    w.wait();
+    try t.expectEqual(@as(usize, 2), calls.n);
+    // The default hook: the wait returns, and the hook of another wait is not called.
     (log_cmd.Wait{ .ns = 0 }).wait();
+    try t.expectEqual(@as(usize, 2), calls.n);
 }
