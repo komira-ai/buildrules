@@ -5,6 +5,7 @@
 //!   configured graph); `GraphView`, the interface a graph is read through; `Failure`.
 //! - memory.zig: `Memory`, a `GraphView` over packages held in memory.
 //! - stored_graph.zig: `Stored`, a `GraphView` over the build graph tables of an object store at one trunk (graphstore's `buck2_graph`).
+//! - json_graph.zig: `load`, the graph `buck2 uquery --output-all-attributes --json` prints, read into a `Memory` view and its resolver.
 //! - write_graph.zig: packages of `Node`s written as those tables through graphstore's producer, and `MemoryStore`, an object store in memory.
 //! - command.zig: the commands `buildrules deps`, `rdeps`, `owners`, `targets` and `uquery`, each a query over a `Stored` view, and
 //!   `buildrules affected`.
@@ -31,6 +32,7 @@ const Allocator = std.mem.Allocator;
 pub const graph = @import("graph.zig");
 pub const memory = @import("memory.zig");
 pub const stored_graph = @import("stored_graph.zig");
+pub const json_graph = @import("json_graph.zig");
 pub const write_graph = @import("write_graph.zig");
 pub const command = @import("command.zig");
 pub const affected = @import("affected.zig");

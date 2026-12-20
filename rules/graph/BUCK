@@ -1,5 +1,13 @@
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 # The `[graph]` sub-target of every library rule (README.md): graph.bzl is what the language rules load and checks.bzl is what holds of the sub-targets. The cases of the
-# checks are //rules/graph/tests:all; the indexing is done by the Zig tool of //tools/graph_index. This package has no target of its own but the scrub list.
+# checks are //rules/graph/tests:all; the indexing is done by the Zig tool of //tools/graph_index. This package has no target of its own but the scrub list and
+# graph.bzl as a file.
+
+# Read by the tests of engine/anon that ask for the rules of rules/rust as anon targets (cargo_unit_test.zig): rules/rust/cargo_unit.bzl loads it.
+export_file(
+    name = "graph.bzl",
+    src = "graph.bzl",
+    visibility = ["//engine/anon:"],
+)
 
 scrub_files()

@@ -38,7 +38,7 @@ files is red (section 8), never silently used.
 | `@buildrules//rules/rust:defs.bzl` **[chosen]** | `cargo_workspace`, `cargo_package`; `rust_library`, `rust_binary`, `rust_test` (the hand-written rules, unchanged) | the generated `buildrules.bzl` (and anyone writing rules by hand) |
 | `//:buildrules.bzl` **[chosen]** | `cargo_workspace`, `cargo_package` bound to the generated table; `CARGO`, `THIRD_PARTY` | every BUCK file the CLI writes |
 | `@buildrules//rules/rust:cargo.bzl` **[p7]** | the unbound macros (`table` and `third_party` are required arguments) | `defs.bzl` |
-| `@buildrules//rules/rust:cargo_unit.bzl` **[p7]** | `cargo_unit`, `crate_src`: one compile / build-script / test / lint action each | the generated `third_party/buildrules/BUCK` |
+| `@buildrules//rules/rust:cargo_unit.bzl` **[p7]** | `cargo_unit`, `crate_src`: one compile / build-script / test / lint action each; `cargo_unit_rule()`, the rule of `cargo_unit` for an anonymous target (docs/design/cargo-units.md, section 3.6) | the generated `third_party/buildrules/BUCK` |
 | `@buildrules//rules/rust:toolchain.bzl` | `rust_toolchains()` | the `toolchains` cell, one call |
 | `@buildrules//rules/rust:rust_analyzer.bzl` | `rust_analyzer_inputs` (the target of that name, below) | `cargo.bzl` (`cargo_workspace`) |
 | `@buildrules//rules/blackbox:defs.bzl` **[chosen]** | `blackbox_test`, `farm_probe_test`, `blackbox_package`, `test_executor` (section 16) | a service repository's BUCK files, by hand |

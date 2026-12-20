@@ -1,0 +1,6 @@
+the package buildrules//ci/guards_fixture/b is not in the packages of //ci/guards_fixture:list_two (ci/guards_fixture/BUCK): add `scrub_files()` to its BUCK file and its label to the list, or list it in NO_SHELL_EXCLUDED in ci/no_shell.bzl with a reason
+NO_SHELL_EXCLUDED lists buildrules//ci/guards_fixture, which a list reads (remove the entry)
+NO_SHELL_EXCLUDED lists buildrules//ci/guards_fixture/gone, which is no package (remove it)
+the exclusion kind(no_such_rule, //ci/guards_fixture:) matches no target (remove it)
+buildrules//ci/guards_fixture:built_red is excluded in ci/all.bzl and is built by //ci/guards_fixture:all
+buildrules//ci/guards_fixture:uncovered is built by neither //ci/guards_fixture:all nor //ci/guards_fixture:mirror and is not excluded
