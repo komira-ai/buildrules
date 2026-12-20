@@ -115,6 +115,18 @@ test "npm: each parameter's type is checked with Buck2's words, and a required o
     try kit.expectBodyRefused("    ctx.actions.npm_tree(\"o\", {}, bins = {\"a\": {\"b\": 1}})\n", "Type of parameter `bins` doesn't match, expected `dict[str, dict[str, str]]`, actual `dict (repr: {\"a\": {\"b\": 1}})`");
 }
 
+test "npm: a tarball, and a package's directory, that no action is bound to yet are refused with Buck2's words (defect: an unpack or a tree reading an output nothing makes)" {
+    const unbound = "Artifact must be bound by now. If you are intending to use this artifact as the output of `run`, are you missing an `.as_output()` call?\n  Artifact: (root//:t ({L}))/o";
+    try kit.expectBodyRefused(
+        \\    o = ctx.actions.declare_output("o")
+        \\    ctx.actions.npm_unpack("u", o, name = "a", version = "1")
+    , unbound);
+    try kit.expectBodyRefused(
+        \\    o = ctx.actions.declare_output("o")
+        \\    ctx.actions.npm_tree("t", {"node_modules/a": o})
+    , unbound);
+}
+
 test "npm: an output declared with no kind is the action's directory, and a source artifact is refused as its output" {
     try kit.expectBody(
         \\    ctx.actions.npm_unpack(ctx.actions.declare_output("d"), test_artifact("a"), name = "a", version = "1")
