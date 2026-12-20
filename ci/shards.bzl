@@ -8,8 +8,10 @@ group builds its members' default outputs and nothing of its own, so the shards 
 
 The rows follow the longest actions of the whole set, as the logs of its runs show them: the evaluator's tests and their coverage
 (starlark/), the engine's tests and the runs of Buck2's test data on the engine (engine/, tools/buck2_cases), the graph store's tests and
-coverage (graphstore/), the command line's coverage and its builds for each host (cli/), and the rules' examples and tests (rules/). The
-command line is built on the graph store and the engine, so the last row (the crates syncs and the docs run it) builds it too. ci/workflow_check.zig
+coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
+tools' tests and coverage (tools/, but for tools/buck2_cases, which the engine's row names first). The command line is built on the graph
+store and the engine, and each module's importers wait for its tests, so a row that builds the command line (the last row: the crates syncs
+and the docs run it) runs the engine's tests one after another: the tools have a row of their own so that this row starts that chain early. ci/workflow_check.zig
 holds the matrix of the `shard` job to these names, in this order; the cases in ci/pr_targets_cases.bzl hold that every label of the set
 is in exactly one shard.
 """
@@ -20,6 +22,7 @@ SHARDS = [
     ("graphstore", ["graphstore"]),
     ("cli", ["cli"]),
     ("rules", ["rules"]),
+    ("tools", ["tools"]),
     ("rest", []),
 ]
 

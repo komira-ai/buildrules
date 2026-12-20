@@ -300,7 +300,7 @@ _SHARD_OF_CASES = [
     ("a package below a row's directory", "buildrules//starlark/eval:all_unit", "starlark"),
     ("a sub-target is in the shard of its target", "buildrules//engine/config:coverage[lcov]", "engine"),
     ("a package below a row's deeper directory", "buildrules//tools/buck2_cases:run_analysis", "engine"),
-    ("a package beside a row's deeper directory", "buildrules//tools/channels:channels", "rest"),
+    ("a package beside a row's deeper directory is in the row of the directory above it", "buildrules//tools/channels:channels", "tools"),
     ("a directory that only begins like a row's", "buildrules//starlarkish:x", "rest"),
     ("the root package", "buildrules//:docs", "rest"),
     ("another cell's package of the same directory", "crates//starlark:x", "rest"),
@@ -357,7 +357,7 @@ _CONFIGURATION_CASES = [
     ("the stand-ins and what they wait for in the root cell's platform", _STANDS + [("buildrules//engine/config:unit", _ROOT), ("docs_consumer//:docs_check", _HOST)], []),
     ("a target of the root cell outside the directories in another platform", _STANDS + [("buildrules//tools/release:docs_unit", _HOST)], []),
     ("another cell's package of a directory's name in another platform", _STANDS + [("crates//engine:x", _HOST)], []),
-    ("a directory that only begins like one", _STANDS + [("buildrules//engineering:x", _HOST)], []),
+    ("a directory that only begins like one", _STANDS + [("buildrules//engines:x", _HOST)], []),
     ("a stand-in in the consumer's platform", [("buildrules//cli:release_binaries", _HOST), _STANDS[1]], [
         "buildrules//cli:release_binaries is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
     ]),
@@ -428,6 +428,7 @@ _SHARD_HOMES = [
     ("buildrules//graphstore:coverage_floor", "graphstore"),
     ("buildrules//cli:coverage_floor", "cli"),
     ("buildrules//cli:buildrules_macos_arm64", "cli"),
+    ("buildrules//tools/query_checks:coverage", "tools"),
     ("crates//crates/covdemo:coverage[lcov]", "rest"),
 ]
 
