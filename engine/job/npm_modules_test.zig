@@ -316,7 +316,7 @@ test "npm_modules: nested paths, an alias, a bundled package, .bin links (the fi
     try t.expect(std.mem.startsWith(u8, lineOf(list, "node_modules/alpha/lib/private.txt").?, "file 644 "));
     try t.expect(lineOf(list, "node_modules/alpha/lib/link.js") == null);
     // One version at two paths is one download and one unpack.
-    try t.expectEqualDeep(@as([]const []const u8, &.{ "tarballs/@scope/eta@1.0.0.tgz", "tarballs/beta@1.0.0.tgz", "tarballs/alpha@1.0.0.tgz", "tarballs/beta@2.0.0.tgz", "tarballs/epsilon@1.0.0.tgz", "tarballs/delta@1.0.0.tgz" }), try b.identifiers(a, "download_file"));
+    try t.expectEqualDeep(@as([]const []const u8, &.{ "tarballs/@scope/eta-1.0.0.tgz", "tarballs/beta-1.0.0.tgz", "tarballs/alpha-1.0.0.tgz", "tarballs/beta-2.0.0.tgz", "tarballs/epsilon-1.0.0.tgz", "tarballs/delta-1.0.0.tgz" }), try b.identifiers(a, "download_file"));
     try t.expectEqual(@as(usize, 6), (try b.identifiers(a, "npm_unpack")).len);
     try t.expectEqual(@as(usize, 6), b.requests.len);
 }
@@ -351,7 +351,7 @@ test "npm_modules: a version bump of one package changes the tree's key and runs
     const second = try build(a, bumped, m.store());
     try t.expect(!std.mem.eql(u8, &try first.treeKey(), &try second.treeKey()));
     try t.expectEqualDeep(@as([]const []const u8, &.{
-        "download_file tarballs/beta@2.0.1.tgz",
+        "download_file tarballs/beta-2.0.1.tgz",
         "npm_unpack packages/beta@2.0.1",
         "npm_tree tree",
     }), try second.ran(a));

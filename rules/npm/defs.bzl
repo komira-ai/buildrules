@@ -40,7 +40,8 @@ def _npm_modules_impl(ctx):
             continue
         key = name + "@" + version
         if key not in unpacked:
-            tarball = ctx.actions.download_file("tarballs/" + key + ".tgz", url, **{integrity.split("-")[0]: integrity})
+            # npm's own name of the tarball: `<name>-<version>.tgz`, below the scope of a scoped name.
+            tarball = ctx.actions.download_file("tarballs/" + name + "-" + version + ".tgz", url, **{integrity.split("-")[0]: integrity})
             unpacked[key] = ctx.actions.npm_unpack("packages/" + key, tarball, name = name, version = version)
         packages[path] = unpacked[key]
     tree = ctx.actions.npm_tree("tree", packages, bins = ctx.attrs.bins)
