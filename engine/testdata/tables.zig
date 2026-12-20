@@ -89,8 +89,9 @@ pub const Later = enum {
     audit,
     /// A `.buckconfig` the translation refuses: a section, a key or an include RULES.toml has no form for, a cell's own `.buckconfig`.
     buckconfig,
-    /// `buck2 build`, `run`, `test`, `clean`, `bxl`, `expand-external-cell`, the analysis of a rule (its implementation run) and what a
-    /// built output is checked for.
+    /// An action run (a `buck2 build` of an output or of a validation, `run`, `test`, `install`, what a built output or a build report
+    /// is checked for), `clean`, `bxl`, `expand-external-cell`, `aquery`, and a flag or a pattern of `buck2 build` the engine's
+    /// `analyze --build` does not take (`-c`, `--show-output`, `--out`, a recursive pattern, a sub-target, ...).
     build,
     /// What the engine's `ctargets`, the text form of `buck2 ctargets`, does not do (`--json`, `--json-report`, `--output-attribute`,
     /// `--keep-going`, `--skip-missing-targets`, `--show-target-hash` and the target hash), configuration modifiers given on the command

@@ -137,6 +137,24 @@ test "a case that wants any nonzero exit passes on an engine that exits 1, its s
     try t.expectStringStartsWith(r.report, "pass q (p.rs:2)\nfail r (p.rs:4): stderr does not contain `bang`\n");
 }
 
+test "a build the engine would have to run an action for fails whatever the case expects, even any nonzero exit; another exit is judged (defect: a build passed with no action run)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = "n\td\tbuild root//:x\t-\tnonzero\t-\texit\t-\tb.rs:1\n" ++
+        "e\td\tbuild root//:x\t-\tnonzero\tstderr\tcontains\truns\san\saction\tb.rs:2\n" ++
+        "p\td\taudit providers root//:x\t-\tnonzero\t-\texit\t-\tb.rs:3\n";
+    const g = try simpleGroup(a, cases);
+    var s: kit.Scripted = .{ .a = a, .code = runner.engine.exit_actions, .err = "root//:x (<unspecified>): its build runs an action (a default output that is not a source file), and this command runs none\n" };
+    const r = try kit.runGroup(a, g.vendored.tree(), g.tables.tree(), s.engine_());
+    const why = "the build runs an action, which the engine does not run over a tree: root//:x (<unspecified>): its build runs an action (a default output that is not a source file), and this command runs none\n";
+    try t.expectStringStartsWith(r.report, "fail n (b.rs:1): " ++ why ++ "fail e (b.rs:2): " ++ why ++ "pass p (b.rs:3)\n");
+    // The audit, the last command, was the engine's analyze with the arguments after `providers`.
+    try t.expectEqual(@as(usize, 3), s.runs);
+    try t.expectEqual(@as(usize, 1), s.args.len);
+    try t.expectEqualStrings("root//:x", s.args[0]);
+}
+
 /// A group with one case for each way a case fails without the engine's answer being judged, and a golden case.
 const failing_files = kit.group_files ++ [_][2][]const u8{
     .{ "bundled/nano/prelude.bzl", "stub = 1\n" },
@@ -155,7 +173,7 @@ const failing_files = kit.group_files ++ [_][2][]const u8{
 };
 const failing_cases =
     "gold\td\ttargets root//:\t-\t0\tstdout\tgolden\tgolden/out.golden.txt\tf.rs:1\n" ++
-    "verb\td\tbuild root//:\t-\t0\tstdout\tcontains\tx\tf.rs:2\n" ++
+    "verb\td\trun root//:\t-\t0\tstdout\tcontains\tx\tf.rs:2\n" ++
     "nobc\tnobc\ttargets //:\t-\t0\tstdout\tcontains\tx\tf.rs:3\n" ++
     "bad\tbad\ttargets //:\t-\t0\tstdout\tcontains\tx\tf.rs:4\n" ++
     "both\tboth\ttargets //:\t-\t0\tstdout\tcontains\tx\tf.rs:5\n" ++
@@ -174,7 +192,7 @@ test "a case the engine cannot run fails with the reason: another verb, no .buck
     const r = try kit.runGroup(a, v.tree(), tb.tree(), s.engine_());
     try t.expectEqualStrings(
         "pass gold (f.rs:1)\n" ++
-            "fail verb (f.rs:2): the engine has no `build` over a tree\n" ++
+            "fail verb (f.rs:2): the engine has no `run` over a tree\n" ++
             "fail nobc (f.rs:3): the data directory has no .buckconfig\n" ++
             "fail bad (f.rs:4): .buckconfig:4: [buck2] has no RULES.toml translation\n" ++
             "fail both (f.rs:5): BUCK is in the data directory already: the copy writes RULES.toml, copies each build file to BUCK and puts each bundled cell at its path\n" ++

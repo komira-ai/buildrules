@@ -6,6 +6,7 @@
 //! | driver.zig | `analyze(a, inputs, failure)`: the target's rule's implementation run once, its dependencies' providers read from `DepProviders`; the providers, the action records, the pending dynamic steps and the validity set it gives (`Result`), as bytes too, or the named failure |
 //! | limits.zig | the step and memory caps of one analysis (`Limits`), their flags and their defaults |
 //! | validity.zig | the validity set: the files, the `.bzl` modules, the toolchains' digests and the config keys an analysis read |
+//! | command.zig | `analyze PATTERN...` over a tree: the targets of the patterns configured and analysed after their dependencies, in memory, no action run; with `--build`, the analysis half of `buck2 build`, a build that would run an action refused |
 //!
 //! A package whose targets are analysed so is evaluated with `natives` (engine/config's `Graph` takes them): engine/analysis's natives
 //! with those of engine/tset and engine/dynamic.
@@ -17,6 +18,7 @@ const rule = @import("rule");
 const tset = @import("tset");
 const dynamic = @import("dynamic");
 
+pub const command = @import("command.zig");
 pub const driver = @import("driver.zig");
 pub const limits = @import("limits.zig");
 pub const validity = @import("validity.zig");

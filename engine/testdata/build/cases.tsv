@@ -1,0 +1,65 @@
+# The cases of Buck2's tests/core/build and of its actions/, macros/ and paging/ directories (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/build/ (those of actions/, macros/ and paging/ too, side by side). Buck2's `build` and `audit providers` are
+# engine/analyze's `analyze` (../engine.zig): every target analysed and no action run, so a build is a case only when its analysis decides
+# what the test asserts.
+# id	dir	argv	setup	exit	stream	match	text	source
+test_actions::test_copies_files#127	test_actions_data/actions	build //copy:fails_on_invalid_src	-	nonzero	stderr	contains	Type\sof\sparameter\s`src`	test_actions.rs:127
+test_actions::test_copies_files#132	test_actions_data/actions	build //copy:fails_on_invalid_dest	-	nonzero	stderr	contains	Type\sof\sparameter\s`dest`	test_actions.rs:132
+test_actions::test_simple_run#258	test_actions_data/actions	build //run:rejects_zero_outputs	-	nonzero	stderr	contains	expected\sat\sleast\sone\soutput\sartifact	test_actions.rs:258
+test_actions::test_simple_run#263	test_actions_data/actions	build //run:rejects_bad_args	-	nonzero	stderr	contains	Type\sof\sparameter\s`arguments`\sdoesn't\smatch	test_actions.rs:263
+test_actions::test_anon_targets#315	test_actions_data/actions	build //anon_invalid_defaults/source:default_source_fails	-	nonzero	stderr	contains	Anon\stargets\sdo\snot\ssupport\sdefault\svalues\sfor\s`attrs.source()`,\sspecify\s`source_attr`\sexplicitly	test_actions.rs:315
+test_actions::test_anon_targets#322	test_actions_data/actions	build //anon_invalid_defaults/dep:default_dep_fails	-	nonzero	stderr	contains	Anon\stargets\sdo\snot\ssupport\sdefault\svalues\sfor\s`attrs.dep()`,\sspecify\s`dep_attr`\sexplicitly	test_actions.rs:322
+test_actions::test_anon_targets#329	test_actions_data/actions	build //anon_invalid_defaults/arg:default_arg_fails	-	nonzero	stderr	contains	Anon\stargets\sdo\snot\ssupport\sdefault\svalues\sfor\s`attrs.arg()`,\sspecify\s`arg_attr`\sexplicitly	test_actions.rs:329
+test_actions::test_anon_targets#336	test_actions_data/actions	build //anon_invalid_defaults/arg:arg_not_compatible	-	nonzero	stderr	contains	Arg\sattribute\smust\shave\s`anon_target_compatible`\sset\sto\s`True`	test_actions.rs:336
+test_actions::test_anon_targets#341	test_actions_data/actions	build //anon_invalid_defaults/promise_artifact:bad_short_path	-	nonzero	stderr	contains	assert_short_path()\swas\scalled\swith\s`short_path\s=\sWRONG_PATH`	test_actions.rs:341
+test_actions::test_anon_targets#346	test_actions_data/actions	build //anon_invalid_defaults/anon_rule:bad_anon_rule	-	nonzero	stderr	contains	Attr\stype\s`attrs.plugin_dep()`\sis\snot\ssupported\sfor\sanon\srules	test_actions.rs:346
+test_actions::test_artifact_cycle	test_actions_data/actions	build //run_invalid:artifact_cycle	-	nonzero	stderr	contains	Recursion\slimit\sexceeded	test_actions.rs:486
+test_assembled_dir::test_assembled_dir_rejects_overlapping_paths	test_assembled_dir_data	build root//:overlap_fail	-	nonzero	stderr	contains	must\sbe\snon-overlapping	test_assembled_dir.rs:82
+test_assembled_dir::test_assembled_dir_rejects_empty_path	test_assembled_dir_data	build root//:empty_path_fail	-	nonzero	stderr	contains	must\snot\sbe\sempty	test_assembled_dir.rs:90
+test_assembled_dir::test_assembled_dir_rejects_untyped_entries	test_assembled_dir_data	build root//:untyped_entry_fail	-	nonzero	stderr	contains	AssembledDirEntry	test_assembled_dir.rs:100
+test_cas_artifact::test_cas_artifact_expiration_out_of_range	test_cas_artifact_data	build root//:out_of_range_expiration	-	nonzero	stderr	contains	Out-of-range\svalue\s`4611686018427387904`\sfor\sexpires_after_timestamp	test_cas_artifact.rs:32
+test_error_categorization::test_attr_coercion#236	test_error_categorization_data	build //attr_coercion:int_rule	-	nonzero	stderr	contains	evaluating build file: `root//attr_coercion:TARGETS.fixture	test_error_categorization.rs:236
+test_error_categorization::test_buck2_fail#261	test_error_categorization_data	build //buck2_fail:foobar	-	nonzero	stderr	contains	evaluating build file: `root//buck2_fail:TARGETS.fixture`	test_error_categorization.rs:261
+test_error_categorization::test_starlark_fail_error_categorization#282	test_error_categorization_data	build //starlark_fail:foobar	-	nonzero	stderr	contains	evaluating build file: `root//starlark_fail:TARGETS.fixture`	test_error_categorization.rs:282
+test_error_categorization::test_starlark_parse_error_categorization#301	test_error_categorization_data	build //starlark_parse_error:starlark_parse_error	-	nonzero	stderr	contains	Parse error:	test_error_categorization.rs:301
+test_error_categorization::test_starlark_scope_error_categorization#321	test_error_categorization_data	build //starlark_scope_error:value_err	-	nonzero	stderr	contains	evaluating build file:	test_error_categorization.rs:321
+test_error_categorization::test_targets_error_categorization#341	test_error_categorization_data	targets //starlark_fail:foobar	-	nonzero	stderr	contains	evaluating build file: `root//starlark_fail:TARGETS.fixture`	test_error_categorization.rs:341
+test_macros::test_no_dep_in_source	test_macros_data	build //dep_as_source:uses_dep	-	nonzero	stderr	contains	Source\sfile\s`:trivial`\sdoes\snot\sexist\sas\sa\smember\sof\spackage\s`root//dep_as_source`	test_macros.rs:42
+test_macros::test_unrecognized_macro_fails_loading_find_name_foo_find_3#60	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(find . -name foo)")\n	1	stderr	contains	Unrecognized\smacro\s`find`\s(with\s3\sargs)	test_macros.rs:60
+test_macros::test_unrecognized_macro_fails_loading_output_foo_yaml_output_1#60	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(output foo.yaml)")\n	1	stderr	contains	Unrecognized\smacro\s`output`\s(with\s1\sargs)	test_macros.rs:60
+test_macros::test_unrecognized_macro_fails_loading_find_name_foo_find_3#63	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(find . -name foo)")\n	1	stderr	contains	escape\sit\sas\s`\\$(find\s...)`	test_macros.rs:63
+test_macros::test_unrecognized_macro_fails_loading_output_foo_yaml_output_1#63	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(output foo.yaml)")\n	1	stderr	contains	escape\sit\sas\s`\\$(output\s...)`	test_macros.rs:63
+test_plugins::test_deps_in_cquery_not_uquery#21	test_plugins_data	uquery deps(//tests:reg_a)	-	0	stdout	contains	//tests:reg_a_REAL	test_plugins.rs:21
+test_plugins::test_deps_in_cquery_not_uquery#23	test_plugins_data	cquery deps(//tests:reg_a)	-	0	stdout	lacks	//tests:reg_a_REAL	test_plugins.rs:23
+test_plugins::test_deps_in_cquery_not_uquery#26	test_plugins_data	uquery -a actual //tests:reg_a	-	0	stdout	json	{"root//tests:reg_a":{"actual":"root//tests:reg_a_REAL"}}	test_plugins.rs:26
+test_plugins::test_deps_in_cquery_not_uquery#31	test_plugins_data	cquery -a actual //tests:reg_a	-	0	stdout	json	{"root//tests:reg_a (<unspecified>)":{"actual":"root//tests:reg_a_REAL"}}	test_plugins.rs:31
+test_plugins::test_cquery#114	test_plugins_data	cquery --json -a buck.deps -a buck.execution_platform -a buck.plugins deps(//tests:b)	-	0	stdout	contains	root//tests:reg_a_REAL\s(root//config:platform_linux	test_plugins.rs:114
+test_plugins::test_cquery#119	test_plugins_data	cquery --json -a buck.deps -a buck.execution_platform -a buck.plugins deps(//tests:b)	-	0	stdout	contains	root//tests:reg_a_REAL\s(root//config:platform_windows	test_plugins.rs:119
+test_plugins::test_plugin_dep_errors#162	test_plugins_data	build //test_errors:recursive_target_1	-	0	-	exit	-	test_plugins.rs:162
+test_plugins::test_plugin_dep_errors#164	test_plugins_data	build //test_errors:regular_a	-	0	-	exit	-	test_plugins.rs:164
+test_plugins::test_plugin_dep_errors#167	test_plugins_data	uquery deps(//test_errors:regular_b)	-	0	stdout	contains	//test_errors:toolchain	test_plugins.rs:167
+test_plugins::test_plugin_dep_errors#172	test_plugins_data	build //test_errors:regular_b	-	nonzero	stderr	contains	Plugin\sdep\s`root//test_errors:toolchain`\sis\sa\stoolchain\srule	test_plugins.rs:172
+test_plugins::test_plugin_dep_errors#182	test_plugins_data	build //test_errors:wrong_plugin_kind	-	nonzero	stderr	contains	The\srule\sdid\snot\sdeclare\sthat\sit\suses\splugins\sof\skind\sA	test_plugins.rs:182
+test_plugins::test_repeated_insertion	test_plugins_data	cquery -a buck.plugins //repeated_insertion:different_deps_alias	-	0	stdout	json	{"root//repeated_insertion:different_deps_alias (<unspecified>)":{"buck.plugins":{"Plugin":["root//repeated_insertion:plugin"]}}}	test_plugins.rs:201
+test_plugins::test_visibility#218	test_plugins_data	build //visibility:has_access	-	0	-	exit	-	test_plugins.rs:218
+test_target_aliases::test_target_aliases#16	test_target_aliases_data	targets alias	-	0	-	exit	-	test_target_aliases.rs:16
+test_target_aliases::test_target_aliases#17	test_target_aliases_data	cquery deps(alias)	-	0	-	exit	-	test_target_aliases.rs:17
+test_target_aliases::test_target_aliases#19	test_target_aliases_data	targets chain	-	0	-	exit	-	test_target_aliases.rs:19
+test_target_aliases::test_target_aliases#20	test_target_aliases_data	cquery deps(chain)	-	0	-	exit	-	test_target_aliases.rs:20
+test_target_aliases::test_target_aliases#25	test_target_aliases_data	targets --resolve-alias alias chain //targets:target	-	0	stdout	exact	root//targets:target\nroot//targets:target\nroot//targets:target\n	test_target_aliases.rs:25
+test_target_aliases::test_target_aliases#34	test_target_aliases_data	targets --resolve-alias bad	-	nonzero	stderr	contains	Invalid\salias:\s`bad`	test_target_aliases.rs:34
+test_target_aliases::test_target_aliases#42	test_target_aliases_data	targets --resolve-alias oops	-	nonzero	stderr	contains	Invalid\salias:\s`oops`	test_target_aliases.rs:42
+test_target_aliases::test_target_aliases#47	test_target_aliases_data	targets --resolve-alias targets:not_existent	-	nonzero	stderr	contains	Target\sdoes\snot\sexist\sin\spackage	test_target_aliases.rs:47
+test_target_aliases::test_target_aliases#51	test_target_aliases_data	targets --resolve-alias broken:broken	-	nonzero	stderr	contains	Parse\serror	test_target_aliases.rs:51
+test_target_aliases::test_target_aliases#55	test_target_aliases_data	targets --resolve-alias not_existent:not_existent	-	nonzero	stderr	contains	does\snot\sexist	test_target_aliases.rs:55
+test_target_aliases::test_target_aliases#59	test_target_aliases_data	targets --resolve-alias ...	-	nonzero	stderr	contains	does\snot\sexpand\sto\sa\ssingle\starget	test_target_aliases.rs:59
+test_target_aliases::test_resolve_alias_json	test_target_aliases_data	targets --resolve-alias alias chain //targets:target --json	-	0	stdout	json	[{"alias":"alias","buck.package":"root//targets","name":"target"},{"alias":"chain","buck.package":"root//targets","name":"target"},{"alias":"//targets:target","buck.package":"root//targets","name":"target"}]	test_target_aliases.rs:95
+test_target_aliases::test_resolve_alias_json_lines	test_target_aliases_data	targets --resolve-alias alias chain //targets:target --json-lines	-	0	stdout	json	{"alias":"alias","buck.package":"root//targets","name":"target"}\n{"alias":"chain","buck.package":"root//targets","name":"target"}\n{"alias":"//targets:target","buck.package":"root//targets","name":"target"}\n	test_target_aliases.rs:119
+test_unbound_artifact::test_unbound_artifact	test_unbound_artifact_data	build root//:action_with_unbound_artifact	-	nonzero	stderr	contains	error: Artifact must be bound by now	test_unbound_artifact.rs:18
+test_unbound_artifact::test_unbound_artifact_inside_tset	test_unbound_artifact_data	build root//:action_with_unbound_artifact	-	nonzero	stderr	contains	error: Artifact must be bound by now	test_unbound_artifact.rs:26
+test_uncategorized::test_anon_target_exec_deps#104	test_uncategorized_data/anon_exec_deps	build //tests:exec_dep_rejects_dep	-	nonzero	stderr	contains	exec dep is missing the execution platform resolution	test_uncategorized.rs:104
+test_uncategorized::test_cell_deletion#230	test_uncategorized_data/cell_delete	targets :	-	0	-	exit	-	test_uncategorized.rs:230
+test_uncategorized::test_cell_deletion#234	test_uncategorized_data/cell_delete	targets :	-	0	-	exit	-	test_uncategorized.rs:234
+test_write::test_write_files_fails_invalid_content	test_write_data/write_fails	build //:fails_on_invalid_contents	-	nonzero	stderr	contains	Type of parameter `content`	test_write.rs:139
+test_write::test_write_files_fails_invalid_output	test_write_data/write_fails	build //:fails_on_invalid_output	-	nonzero	stderr	contains	Type of parameter `output`	test_write.rs:147

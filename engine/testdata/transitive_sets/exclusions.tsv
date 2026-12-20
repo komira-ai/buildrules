@@ -1,7 +1,7 @@
 # The tests of Buck2's tests/core/transitive_sets (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
-# each, written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
+# each (one row per assertion for a test split across the two tables), written by hand from the Rust test. The columns are those of
+# ../interpreter/exclusions.tsv.
 # id	source	reason	why
-test_transitive_sets::test_transitive_sets	test_transitive_sets.rs:14	later:build	it builds //:bar, which runs `ctx.actions.write` and a `sh` action over the set's projection, and reads the output: the engine has no `build` over a tree
-test_transitive_sets::test_transitive_set_deduplication	test_transitive_sets.rs:24	later:build	it builds //:test_duplication, whose analysis writes a file with `ctx.actions.write` before it makes the sets: the engine has no `build` over a tree
-test_transitive_sets::test_project_as_args_with_optional_args	test_transitive_sets.rs:30	later:build	it builds //:combined_optional_args and reads the failure from stderr; its analysis writes files with `ctx.actions.write`: the engine has no `build` over a tree
-test_transitive_sets::test_project_as_json_with_optional_args	test_transitive_sets.rs:40	later:build	it builds //:combined_optional_json_args, which runs `ctx.actions.write_json` over the set's json projection, and reads the output: the engine has no `build` over a tree
+test_transitive_sets::test_transitive_sets	test_transitive_sets.rs:14	later:build	the test reads the built output of //:bar from the build report, and the target's default_output needs a run action: the engine has no action execution over a tree
+test_transitive_sets::test_transitive_set_deduplication	test_transitive_sets.rs:24	later:build	//:test_duplication returns DefaultInfo(default_output = out) from a write action, so the build needs an action: the engine has no action execution over a tree
+test_transitive_sets::test_project_as_json_with_optional_args	test_transitive_sets.rs:40	later:build	the build succeeds and the test reads the written JSON output from the build report: the engine has no action execution or output reading over a tree

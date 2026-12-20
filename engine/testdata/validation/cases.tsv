@@ -1,0 +1,8 @@
+# The cases of Buck2's tests/core/validation (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/validation/. Buck2's `build` and `audit providers` are
+# engine/analyze's `analyze` (../engine.zig): every target analysed and no action run, so a build is a case only when its analysis decides
+# what the test asserts.
+# id	dir	argv	setup	exit	stream	match	text	source
+test_typing_validation::test_typing_validation_off_ignores_errors	test_typing_validation_data	build :bad_types_no_validation	-	0	-	exit	-	test_typing_validation.rs:28
+test_typing_validation::test_typing_disabled_skips_validation	test_typing_validation_data	build :typing_disabled	-	0	-	exit	-	test_typing_validation.rs:34

@@ -286,6 +286,9 @@ jobs:
       - name: The engine on Buck2's audit test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_audit
+      - name: The engine on Buck2's build test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_build
       - name: The engine on Buck2's cells test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_cells
@@ -304,6 +307,9 @@ jobs:
       - name: The engine on Buck2's external_cells test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_external_cells
+      - name: The engine on Buck2's incremental_api test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_incremental_api
       - name: The engine on Buck2's interpreter test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_interpreter
@@ -319,6 +325,12 @@ jobs:
       - name: The engine on Buck2's transition test data
         if: matrix.shard == 'engine'
         run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transition
+      - name: The engine on Buck2's transitive_sets test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_transitive_sets
+      - name: The engine on Buck2's validation test data
+        if: matrix.shard == 'engine'
+        run: ./buck2 build --console simple -c buildrules_re.mode=local --out - //tools/buck2_cases:run_validation
 
       # The .deb of the command line (tools/channels, packaging/deb) as the release makes it, from the unstamped linux-x86_64 binary: dpkg reads it. A pull
       # request proves this here, in the shard that builds the command line (`cli`); the release builds the same package from the stamped binaries (release.yml, build-cli). Lintian is not run here: it is a Perl
