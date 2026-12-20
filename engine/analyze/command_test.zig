@@ -209,8 +209,10 @@ test "analyze: a usage error is its reason and the usage, with exit 2 (defect: a
 }
 
 test "analyze: run frees what it made, and says why it stopped when memory or a stream fails (defect: a leak, or a silent exit)" {
-    var mem = try tree.MemTree.init(t.allocator);
-    defer mem.deinit();
+    // The tree's files live in an arena of their own; what `run` makes is from `t.allocator`, which checks it is all freed.
+    var files_arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer files_arena.deinit();
+    var mem = try tree.MemTree.init(files_arena.allocator());
     for (files) |f| try mem.addFile(f[0], f[1]);
     var out: Writer.Allocating = .init(t.allocator);
     defer out.deinit();
