@@ -286,7 +286,7 @@ fn initStaged(r: *rk.Repo, a: Allocator) !void {
         .{ "cfg/RULES", rk.cfg_build },
         .{ "p/defs.bzl", checked_defs },
         .{ "p/RULES", p_build },
-        .{ "buildrules/rules/check/RULES", "tool(name = \"check\")\n" },
+        .{ "buildrules/rules/check/RULES", "tool(name = \"check\", visibility = [\"PUBLIC\"])\n" },
     });
     const work = try std.process.getEnvVarOwned(a, "BUILDRULES_TEST_WORK");
     for (staged) |p| try files.append(a, .{ p, try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ work, p }), 1 << 20) });

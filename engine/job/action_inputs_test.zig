@@ -594,7 +594,7 @@ test "action inputs: a directory with an entry name a folder record cannot hold 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Outputs.
 
-test "action inputs: an output of this target is given as its action's result says, a file with its mode, a directory 0755, a link 0777 (defect: the mode of the output's kind mixed up)" {
+test "action inputs: an output of this target is given as its action's result says, a file with its mode, a directory 0755, a link 0777, and a directory read whole by the edge to itself (defect: the mode of the output's kind mixed up, or a directory refused as not below itself)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
@@ -606,6 +606,11 @@ test "action inputs: an output of this target is given as its action's result sa
     try t.expectEqualDeep(
         executor.Input{ .path = "out/d", .mode = 0o755, .what = .{ .directory = fx.l.root_d } },
         try fx.one(outIn("out/d", null)),
+    );
+    // The analysis gives a directory output read whole its own path as the tree it is (record.Input's `tree`).
+    try t.expectEqualDeep(
+        executor.Input{ .path = "out/d", .mode = 0o755, .what = .{ .directory = fx.l.root_d } },
+        try fx.one(outIn("out/d", "out/d")),
     );
     try t.expectEqualDeep(
         executor.Input{ .path = "out/l", .mode = 0o777, .what = .{ .symlink = "target" } },
@@ -733,6 +738,7 @@ test "action inputs: a dynamic step that reads a directory, a link, a source tha
     const a = ar.allocator();
     const fx = try Fx.init(a, &.{.{ .path = "d/f", .bytes = "f" }});
     try contentRefused(fx, fx.c, outIn("out/d", null), "`out/d` is a directory, and a dynamic step reads the bytes of a file");
+    try contentRefused(fx, fx.c, outIn("out/d", "out/d"), "`out/d` is a directory, and a dynamic step reads the bytes of a file");
     try contentRefused(fx, fx.c, srcIn("root", "d"), "`d` is a directory, and a dynamic step reads the bytes of a file");
     try contentRefused(fx, fx.c, outIn("out/l", null), "`out/l` is a link, and a dynamic step reads the bytes of a file");
     try contentRefused(fx, fx.c, srcIn("root", "gone"), "`gone`: `gone` does not exist in the tree");
@@ -858,7 +864,6 @@ test "action inputs: a path read below an output that is not a directory, or not
     try fx.refused(outIn("out/f/x", "out/f"), "`out/f/x` is read below `out/f`, which is not a directory");
     try fx.refused(outIn("out/l/x", "out/l"), "`out/l/x` is read below `out/l`, which is not a directory");
     try fx.refused(outIn("out/e/x", "out/d"), "`out/e/x` is not below the directory `out/d`");
-    try fx.refused(outIn("out/d", "out/d"), "`out/d` is not below the directory `out/d`");
     try fx.refused(outIn("out/d/", "out/d"), "`out/d/` is not below the directory `out/d`");
     try fx.refused(outIn("out/dx/top", "out/d"), "`out/dx/top` is not below the directory `out/d`");
 }

@@ -188,8 +188,10 @@ fn refuse(a: Allocator, refusal: *Refusal, comptime fmt: []const u8, args: anyty
     return error.InputRefused;
 }
 
-/// The output at `path` (below the directory output `below` when it is set) of this target or of a dependency.
-fn output(a: Allocator, src: Sources, path: []const u8, below: ?[]const u8, refusal: *Refusal) anyerror!executor.Input {
+/// The output at `path` of this target or of a dependency, below the directory output `tree_of` when that is another path. An input
+/// names the directory output it is, or is below (record.Input's `tree`): a `tree_of` equal to `path` is that directory itself.
+fn output(a: Allocator, src: Sources, path: []const u8, tree_of: ?[]const u8, refusal: *Refusal) anyerror!executor.Input {
+    const below = if (tree_of) |b| (if (std.mem.eql(u8, b, path)) null else b) else null;
     const at = below orelse path;
     const found: ?ac.Output = if (producer(src.actions, at)) |p| find(src.done[p].?, at) else for (src.deps) |outs| {
         if (find(outs, at)) |o| break o;
