@@ -149,6 +149,26 @@ pub const step_reads_step_defs =
     \\
 ;
 
+/// A rule whose copy reads the output its dynamic step binds, and whose step's action reads that copy: the two read from each other.
+pub const cycle_step_defs =
+    \\def _lib(ctx):
+    \\    x = ctx.actions.declare_output("x.txt")
+    \\    z = ctx.actions.copy_file("z.txt", x)
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.run(cmd_args("cp", z, outputs[x].as_output()), category = "cp")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [x.as_output()], f = f)
+    \\    return [DefaultInfo(default_output = z)]
+    \\lib = rule(impl = _lib, attrs = {})
+    \\
+;
+
+/// `//p:a` of `source_step_defs`, and the source it reads.
+pub const source_step_files: []const [2][]const u8 = &.{
+    .{ "p/defs.bzl", source_step_defs },
+    .{ "p/RULES", "load(\"//p:defs.bzl\", \"lib\")\nlib(name = \"a\", src = \"in.txt\")\n" },
+    .{ "p/in.txt", "from the tree" },
+};
+
 /// `maker` binds its output to a dynamic step and gives it in `DynOut`; `user` copies the output its dependency gives.
 pub const maker_defs =
     \\DynOut = provider(fields = ["out"])
@@ -708,7 +728,7 @@ test "target job failures: a step whose source file the store lost waits for it 
     defer ar.deinit();
     const a = ar.allocator();
     var r: rk.Repo = undefined;
-    try r.init(a, try filesWith(a, &.{}, &.{ .{ "p/defs.bzl", source_step_defs }, .{ "p/RULES", "load(\"//p:defs.bzl\", \"lib\")\nlib(name = \"a\", src = \"in.txt\")\n" }, .{ "p/in.txt", "from the tree" } }));
+    try r.init(a, try filesWith(a, &.{}, source_step_files));
     var in = r.inputs("//p:a", rk.trusted, try r.keyOf("//p:a", rk.trusted));
     var lossy: Lossy = .{ .m = r.m, .hide_get = true };
     in.store = lossy.store();
@@ -741,6 +761,19 @@ test "target job failures: an action reading an output of its dependency's step 
     try expectStartsWith(o.pending.deferred[0], "copy ");
     // The record of //p:m alone: none of //p:u.
     try t.expectEqual(@as(usize, 1), r.count("/tr/"));
+}
+
+test "target job failures: an action a step registers that reads an action reading the step's output is refused as a cycle, naming the output (defect: a job that plans the two actions round after round)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try initPackage(&r, a, cycle_step_defs, bare_build);
+    const o = try r.run("//p:a", rk.trusted);
+    try t.expect(o == .refused);
+    try t.expectEqual(target_job.Refusal.input, o.refused.kind);
+    try expectEndsWith(o.refused.message, "/z.txt` and what it reads read from each other");
+    try t.expectEqual(@as(usize, 0), r.fake.runs);
 }
 
 test "target job failures: a step that waits for the providers of a step that cannot run is reported as waiting for that step (defect: the wait named as a file)" {

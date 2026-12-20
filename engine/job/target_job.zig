@@ -356,7 +356,7 @@ const Job = struct {
         j.failure.step = "actions";
         var w: Work = .{};
         try w.all.appendSlice(a, res.actions);
-        try w.done.appendNTimes(a, null, res.actions.len);
+        w.done = try widened(a, w.done, w.all.items.len);
         const dep_outputs = try a.alloc([]const ac.Output, j.deps.len);
         for (j.deps, dep_outputs) |d, *o| o.* = d.hit.record.outputs;
         w.deps = dep_outputs;
@@ -395,7 +395,7 @@ const Job = struct {
         const rec: tr.Record = .{
             .key = g.key.digest,
             .providers = try records.put_blob(j.in.store, bytes),
-            .outputs = try outputsOf(a, w.done.items),
+            .outputs = try outputsOf(a, w.done),
             .actions = try sorted(a, w.keys.items),
             .tests = &.{},
             .validity = g.validity,
@@ -426,7 +426,7 @@ const Job = struct {
 
     /// Where action_inputs.zig finds what the actions of `w` read.
     fn sources(j: *const Job, w: *const Work) action_inputs.Sources {
-        return .{ .tree = j.in.tree, .resolver = j.resolver, .store = j.in.store, .actions = w.all.items, .done = w.done.items, .deps = w.deps };
+        return .{ .tree = j.in.tree, .resolver = j.resolver, .store = j.in.store, .actions = w.all.items, .done = w.done, .deps = w.deps };
     }
 
     const Ready = union(enum) { plan: action_inputs.Plan, failed: Failed };
@@ -441,7 +441,7 @@ const Job = struct {
             error.Cycle => return j.refuse(.input, "{s}: {s}", .{ j.target, ir.message }),
         };
         for (p.order) |i| {
-            if (w.done.items[i] != null) continue;
+            if (w.done[i] != null) continue;
             const r = w.all.items[i];
             const ins = action_inputs.resolve(a, j.sources(w), r, &ir) catch |e| switch (e) {
                 error.InputRefused => return j.refuse(.input, "{s}: action `{s}`: {s}", .{ j.target, try nameOf(a, r), ir.message }),
@@ -450,11 +450,11 @@ const Job = struct {
             w.executed += 1;
             switch (try j.execute(.{ .record = r, .inputs = ins, .platform = j.in.platform_properties })) {
                 .hit => |h| {
-                    w.done.items[i] = h.outputs;
+                    w.done[i] = h.outputs;
                     try w.keys.append(a, h.key.digest);
                 },
                 .ran => |x| {
-                    w.done.items[i] = x.outputs;
+                    w.done[i] = x.outputs;
                     try w.keys.append(a, x.key.digest);
                     w.ran += 1;
                 },
@@ -468,10 +468,10 @@ const Job = struct {
     /// ran adds its actions and its steps to `w`, a step that waits stays queued with what it waits for. Gives whether a step ran.
     fn runSteps(j: *Job, w: *Work) anyerror!bool {
         const a = j.a;
-        const now = try a.dupe(Queued, w.queue.items);
-        w.queue.clearRetainingCapacity();
+        // The steps queued for the next round: a list of its own, as a step's are added while the steps of this one run.
+        var next: std.ArrayList(Queued) = .empty;
         var stepped = false;
-        for (now) |q| {
+        for (w.queue.items) |q| {
             var reads: Reads = .{ .bytes = try j.readsOf(w, q.step) };
             var af: analysis.Failure = .{};
             const o = dynamic.step(a, q.step, reads.contents(), &af) catch |e| switch (e) {
@@ -479,16 +479,17 @@ const Job = struct {
                 error.AnalysisFailed => return j.refuse(.analysis, "{s}: dynamic step {d} ({s} {s}): {s}", .{ j.target, q.step.index, q.step.module(), q.step.name(), af.message }),
             };
             switch (o) {
-                .waiting => |x| try w.queue.append(a, .{ .step = q.step, .waits = try waitsOf(a, x) }),
+                .waiting => |x| try next.append(a, .{ .step = q.step, .waits = try waitsOf(a, x) }),
                 .done => |d| {
                     stepped = true;
                     try w.all.appendSlice(a, d.records);
-                    try w.done.appendNTimes(a, null, d.records.len);
-                    for (d.pending) |p| try w.queue.append(a, .{ .step = p });
+                    for (d.pending) |p| try next.append(a, .{ .step = p });
                 },
             }
         }
-        std.mem.sort(Queued, w.queue.items, {}, Queued.before);
+        if (w.done.len != w.all.items.len) w.done = try widened(a, w.done, w.all.items.len);
+        std.mem.sort(Queued, next.items, {}, Queued.before);
+        w.queue = next;
         return stepped;
     }
 
@@ -633,7 +634,7 @@ const Work = struct {
     /// The target's actions, then those of each step in the order the steps ran.
     all: std.ArrayList(record.Record) = .empty,
     /// What each action of `all` gave, by its index: null for one that has not run.
-    done: std.ArrayList(?[]const ac.Output) = .empty,
+    done: []?[]const ac.Output = &.{},
     /// The outputs of each dependency's result record.
     deps: []const []const ac.Output = &.{},
     /// The steps not run, in the order of their numbers.
@@ -644,6 +645,14 @@ const Work = struct {
     executed: usize = 0,
     ran: usize = 0,
 };
+
+/// `done` with a null for each action past its end, up to `n` actions: a new slice.
+fn widened(a: Allocator, done: []const ?[]const ac.Output, n: usize) Allocator.Error![]?[]const ac.Output {
+    const out = try a.alloc(?[]const ac.Output, n);
+    @memcpy(out[0..done.len], done);
+    @memset(out[done.len..], null);
+    return out;
+}
 
 /// A step not run, and what it waited for in the last round it was tried in (empty before that).
 const Queued = struct {

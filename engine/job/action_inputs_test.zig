@@ -732,7 +732,7 @@ test "action inputs: a file whose action has not run, a step's output no action 
     try t.expect(try contentIn(fx, c, outIn("out/f", null)) == null);
 }
 
-test "action inputs: a dynamic step that reads a directory, a link, a source that is not there or an output that is nowhere is refused, naming it (defect: a directory's record read as a file's bytes)" {
+test "action inputs: a dynamic step that reads a directory, a link, a source that is not there, an output that is nowhere or a path below a step's file is refused, naming it (defect: a directory's record read as a file's bytes)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
@@ -743,6 +743,7 @@ test "action inputs: a dynamic step that reads a directory, a link, a source tha
     try contentRefused(fx, fx.c, outIn("out/l", null), "`out/l` is a link, and a dynamic step reads the bytes of a file");
     try contentRefused(fx, fx.c, srcIn("root", "gone"), "`gone`: `gone` does not exist in the tree");
     try contentRefused(fx, fx.c, outIn("nowhere/x", null), "`nowhere/x` is an output of neither this target nor its dependencies' results");
+    try contentRefused(fx, try withStep(fx, true), dynBelow("dyn/x/y", "dyn/x"), "`dyn/x/y` is read below `dyn/x`, which is not a directory");
 }
 
 /// `content` of a file, of a step's output not made, and of a directory, over the world `Sweep` sets up.
