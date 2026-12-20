@@ -76,6 +76,7 @@ scrub_test(
     "//engine/config:scrub_files",
     "//engine/cquery:scrub_files",
     "//engine/dynamic:scrub_files",
+    "//engine/events:scrub_files",
     "//engine/fetch:scrub_files",
     "//engine/graph_use:scrub_files",
     "//engine/job:scrub_files",

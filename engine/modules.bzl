@@ -21,6 +21,7 @@ ENGINE_MODULES = [
     "analyze",
     "key",
     "store",
+    "events",
     "job",
     "sandbox",
     "fetch",
