@@ -180,6 +180,7 @@ const Case = struct { r: Record, inputs: []const ?Input };
 const out_file = [_]record.Output{.{ .path = "out/f", .type = .file, .content_based = false }};
 const sha256_pin: record.Pin = .{ .kind = .sha256, .digest = &([_]u8{0x44} ** 32) };
 const sha512_pin: record.Pin = .{ .kind = .sha512, .digest = &([_]u8{0x55} ** 64) };
+const sha384_pin: record.Pin = .{ .kind = .sha384, .digest = &([_]u8{0x55} ** 48) };
 
 const cases = [_]Case{
     .{ .r = .{ .category = "write", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .write = .{ .content = "x" } } }, .inputs = &.{} },
@@ -196,6 +197,8 @@ const cases = [_]Case{
     .{ .r = .{ .category = "symlinked_dir", .identifier = "f", .inputs = &.{ src_a, src_h }, .outputs = &out_file, .payload = .{ .symlinked_dir = .{ .mode = .symlink, .executable = false, .entries = &.{} } } }, .inputs = &.{ in_a, in_h } },
     .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{sha256_pin} } } }, .inputs = &.{} },
     .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{ sha256_pin, sha512_pin } } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{sha384_pin} } } }, .inputs = &.{} },
+    .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{ sha512_pin, sha384_pin } } } }, .inputs = &.{} },
     .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{sha256_pin}, .size = 3 } } }, .inputs = &.{} },
     .{ .r = .{ .category = "download_file", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .download_file = .{ .url = "https://example.com/f", .pins = &.{sha256_pin}, .is_executable = true } } }, .inputs = &.{} },
     .{ .r = .{ .category = "cas_artifact", .identifier = "f", .inputs = &.{}, .outputs = &out_file, .payload = .{ .cas_artifact = .{ .pin = sha256_pin, .size = 3 } } }, .inputs = &.{} },

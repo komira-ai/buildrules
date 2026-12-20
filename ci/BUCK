@@ -7,9 +7,11 @@ load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
 load(":build_setting.bzl", "setting_at")
 load(":workflow_lint.bzl", "actionlint_check")
-load(":no_shell.bzl", "no_shell")
+load(":no_shell.bzl", "NO_SHELL_EXCLUDED", "no_shell")
 load(":no_ts_site.bzl", "no_ts_site")
 load(":lock_hashes.bzl", "lock_hashes")
+load(":all.bzl", "AGGREGATE", "EXCLUDED", "MIRROR_ONLY", "NOT_BUILT_KINDS", "PACKAGE_LISTS", "PACKAGE_TREE", "TREE")
+load("@buildrules//tools/guards:defs.bzl", "guard_data")
 
 # The program of examples/mojo/build_setting run as the target platform builds it (the package's setting, a machine of its owner), and built for AWS Lambda and for
 # Cloud Run in one build (ci/build_setting.bzl): one unit, three outputs, each compiled by the pinned mopm, each run, and each printing the place its compile was given
@@ -764,7 +766,25 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
+)
+
+# The CPU check the public CI runs before it builds (ci/cpu_check.zig): the machine's /proc/cpuinfo names every x86-64-v3 flag the tests of
+# //ci:matrix need, or the run fails naming the missing ones. Its unit tests run as part of the executable's build.
+zig_test(
+    name = "cpu_check_unit",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cpu_check.zig",
+)
+
+zig_exe(
+    name = "cpu_check",
+    exec_compatible_with = LINUX_X86_64,
+    src = "cpu_check_main.zig",
+    imports = ["cpu_check.zig"],
+    unit_tests = [":cpu_check_unit"],
+    visibility = ["PUBLIC"],
 )
 
 # The release workflow (.github/workflows/release.yml, RELEASING.md): actionlint accepts it (above), and ci/release_check.zig holds it to its write
@@ -781,6 +801,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of workflow_check.zig, which this file imports, run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -800,6 +821,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -821,6 +843,7 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -841,6 +864,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -859,6 +883,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -879,6 +904,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -899,6 +925,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -918,6 +945,7 @@ zig_test(
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -943,6 +971,7 @@ zig_test(
         "tools/buck2": "//:buck2.pin",
         # the tests of the two files this one imports run here too
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -968,6 +997,7 @@ zig_test(
         ".github/workflows/ci.yml": "//:ci.yml",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
     },
 )
 
@@ -1028,6 +1058,8 @@ _PACKAGES = [
     "//ci/graph/t21/c:scrub_files",
     "//ci/graph/t21:scrub_files",
     "//ci/graph:scrub_files",
+    "//ci/guards_fixture/b:scrub_files",
+    "//ci/guards_fixture:scrub_files",
     "//ci:scrub_files",
     "//cli:scrub_files",
     "//cli/blackbox:scrub_files",
@@ -1207,9 +1239,11 @@ _PACKAGES = [
     "//tools/docs:scrub_files",
     "//tools/farm_probe:scrub_files",
     "//tools/graph_index:scrub_files",
+    "//tools/guards:scrub_files",
     "//tools/harness:scrub_files",
     "//tools/held:scrub_files",
     "//tools/install:scrub_files",
+    "//tools/query_checks:scrub_files",
     "//tools/release:scrub_files",
     "//tools/scrub:scrub_files",
     "//tools/stage:scrub_files",
@@ -1307,6 +1341,7 @@ zig_test(
         "rules/mopm/pins.bzl": "//rules/mopm:pins.bzl",
         "tools/buck2": "//:buck2.pin",
         "ci/BUCK": "BUCK",
+        "ci/shards.bzl": "shards.bzl",
         # the tests of the two files this one imports run here too
         ".github/workflows/release.yml": "//:release.yml",
         ".github/workflows/ci.yml": "//:ci.yml",
@@ -1390,6 +1425,8 @@ group(name = "floors", deps = [
     "//tools/docs/skillbundle:coverage_floor",
     "//tools/farm_probe:coverage_floor",
     "//tools/graph_index:coverage_floor",
+    "//tools/guards:coverage_floor",
+    "//tools/query_checks:coverage_floor",
     "//tools/release:coverage_floor",
     "//tools/scrub:coverage_floor",
     "//tools/stage:coverage_floor",
@@ -1448,11 +1485,31 @@ group(name = "mojo_tables", deps = [
     "//examples/mojo/ws/util/base:table",
 ])
 
-# Everything the public runner can build: the public CI builds this one target, and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
+# What ci/completeness.bxl's coverage check reads from ci/all.bzl and ci/no_shell.bzl, as the `values` of a target: tools/guards (the same
+# question answered from a query's graph, docs/bxl-replacements.md) reads them from the graph, and `buck2 bxl //ci:completeness.bxl:problems`
+# from the same target, so the side-by-side check of .github/workflows/ci.yml compares the two on one list.
+guard_data(
+    name = "completeness_data",
+    values = {
+        "aggregate": [AGGREGATE],
+        "excluded": EXCLUDED.keys(),
+        "mirror_only": [MIRROR_ONLY],
+        "no_shell_excluded": NO_SHELL_EXCLUDED.keys(),
+        "not_built_kinds": [NOT_BUILT_KINDS],
+        "package_list_owners": [owner for _, owner in PACKAGE_LISTS],
+        "package_lists": [name for name, _ in PACKAGE_LISTS],
+        "package_tree": [PACKAGE_TREE],
+        "tree": [TREE],
+    },
+)
+
+# Everything the public runner can build: the public CI builds this one target, split into shards that build in parallel (ci/shards.bzl), and a pull request the part of its closure the change can affect (ci/pr_targets.bzl). It names what the other groups do not reach: the C/C++ rules and
 # aws-lc, the gate and kpin tools, the Node toolchain, the type check of the hosting stack, the cargo units outside the matrix. ci/completeness.bxl
 # (`buck2 bxl //ci:completeness.bxl:check`) fails when a target of the tree is in neither this closure, //ci:mojo's, nor EXCLUDED in ci/all.bzl.
 group(name = "all", deps = [
     ":matrix",
+    # What ci/completeness.bxl reads from ci/all.bzl, as the graph shows it to tools/guards (docs/bxl-replacements.md).
+    ":completeness_data",
     "//ci/affected_fixture:all",
     "//ci/mojo_gate:consumer_of_green",
     "//ci/cargo_run:env_test",
@@ -1489,6 +1546,7 @@ group(name = "all", deps = [
     "//ci/faulty:archive_files_of_the_files_beside_a_link_in_the_middle",
     "//examples/mojo/copy_of_cshim:same_bytes",
     ":workflow",
+    ":cpu_check",
     ":mojo_tables",
     ":lock_hashes",
     ":no_typescript_site_files_remain",
@@ -1570,6 +1628,8 @@ group(name = "all", deps = [
     "//tools/farm_probe:rule_check",
     "//tools/graph_index:graph_index",
     "//tools/graph_index:syntactic",
+    "//tools/guards:guards",
+    "//tools/query_checks:query_checks",
     "//tools/deploy:apt_publish",
     "//tools/deploy:apt_publish_driver",
     "//tools/deploy:apt_rotation",
@@ -1795,8 +1855,8 @@ export_file(
 # zig 0.12, which has no block counters, so the report is lines only; each file holds its tests, whose lines are counted with the rest.
 zig_coverage(
     blocks = False,
-    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check"],
-    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig"],
+    test_targets = [":workflow_check", ":release_check", ":stages_check", ":lintian_check", ":no_shell_unit", ":no_ts_site_unit", ":agents_check", ":cpu_check_unit"],
+    expect = ["ci/workflow_check.zig", "ci/release_check.zig", "ci/stages_check.zig", "ci/lintian_check.zig", "ci/no_shell_check.zig", "ci/no_ts_site_check.zig", "ci/agents_check.zig", "ci/cpu_check.zig"],
 )
 
 # AGENTS.md, the rules every change is written and reviewed against: its shared core (between the marker lines) is ci/shared_core.md byte for byte, that copy

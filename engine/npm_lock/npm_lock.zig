@@ -12,7 +12,8 @@
 //! - source.zig: the kind of a `resolved`, the registry layout of a tarball URL, and the paths of the file.
 
 const std = @import("std");
-const sri = @import("sri.zig");
+/// An `integrity` to its pin; engine/fetch reads one with it into the pin of a download.
+pub const sri = @import("sri.zig");
 const source = @import("source.zig");
 const agreement = @import("agree.zig");
 const platform = @import("platform.zig");

@@ -14,6 +14,7 @@ test "key: the module answers to the name engine/modules.bzl lists it by" {
 }
 
 test {
+    _ = @import("anon_key_test.zig");
     _ = @import("encoding_test.zig");
     _ = @import("gather_test.zig");
     _ = @import("validity_test.zig");

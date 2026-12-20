@@ -10,7 +10,9 @@ test "anon: the module answers to the name engine/modules.bzl lists it by" {
 test {
     _ = @import("anon_target_test.zig");
     _ = @import("attr_test.zig");
+    _ = @import("cargo_unit_test.zig");
     _ = @import("promise_test.zig");
     _ = @import("registry_test.zig");
     _ = @import("step_request_test.zig");
+    _ = @import("stored_test.zig");
 }

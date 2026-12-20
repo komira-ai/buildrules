@@ -22,7 +22,7 @@
 //!                                     (each entry's path in the directory and the sandbox path of its input, in the record's order)
 //!              download_file:         count uvarint  pin*  size opt(uvarint)  is_executable bool
 //!              cas_artifact:          pin  size uvarint  is_executable bool
-//!     pin:     kind u8 (1 sha1, 2 sha256, 3 sha512)  digest str
+//!     pin:     kind u8 (1 sha1, 2 sha256, 3 sha512, 4 sha384)  digest str
 //!     map: count uvarint, then each entry's key str and value str.  strs: count uvarint, then each str.
 //!     str: length uvarint, then the bytes.  opt(x): 0, or 1 then x.  bool: 0 or 1.  Every varint in its shortest form.
 //!

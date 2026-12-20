@@ -90,6 +90,8 @@ pub const Fixture = struct {
     failure: analysis.Failure = .{},
     /// Whether each analysis has engine/dynamic's methods, each step it registers this module's (`registry.stepActions`).
     steps: bool = false,
+    /// The `results` each job's cache is given.
+    results: ?anon.Results = null,
 
     pub const Done = struct {
         node: *const config.configured.Node,
@@ -106,13 +108,18 @@ pub const Fixture = struct {
 
     /// `init`, with engine/dynamic's natives and methods when `steps` is true.
     pub fn initWith(f: *Fixture, a: Allocator, files: []const [2][]const u8, steps: bool) !void {
+        return f.initRules(a, rules_src, files, steps);
+    }
+
+    /// `initWith`, the repository's RULES.toml `rules` (which declares the platforms of `rules_src`) instead of `rules_src`.
+    pub fn initRules(f: *Fixture, a: Allocator, rules: []const u8, files: []const [2][]const u8, steps: bool) !void {
         f.* = .{ .a = a, .mem = try tree.MemTree.init(a), .rules = try a.create(rules_toml.Rules), .resolver = try a.create(labels.Resolver), .graph = undefined, .targets = undefined, .cfg = try a.create(config.Configuration) };
-        try f.mem.addFile("RULES.toml", rules_src);
+        try f.mem.addFile("RULES.toml", rules);
         try f.mem.addFile("prelude/prelude.bzl", prelude_bzl);
         try f.mem.addFile("cfg/RULES", cfg_build);
         for (files) |x| try f.mem.addFile(x[0], x[1]);
         var refusal: rules_toml.Refusal = .{};
-        f.rules.* = try rules_toml.load(a, "RULES.toml", rules_src, &refusal);
+        f.rules.* = try rules_toml.load(a, "RULES.toml", rules, &refusal);
         var lf: labels.Failure = .{};
         f.resolver.* = try labels.Resolver.init(a, f.rules, &lf);
         f.steps = steps;
@@ -142,7 +149,7 @@ pub const Fixture = struct {
         o.* = try analysis.Outputs.init(f.a, n.label);
         const x = try actions.Actions.make(f.a, o, options);
         const cache = try f.a.create(anon.Cache);
-        cache.* = .{ .options = options, .storable_kinds = tset.storable_kinds };
+        cache.* = .{ .options = options, .storable_kinds = tset.storable_kinds, .results = f.results };
         try f.caches.append(f.a, cache);
         const exec: labels.Configuration = if (n.execution) |e| e.configuration.name() else .{ .name = "<unspecified>" };
         const dr: ?*dynamic.Registry = if (f.steps) try dynamic.Registry.make(f.a, x, .{
