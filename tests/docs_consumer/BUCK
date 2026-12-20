@@ -4,10 +4,23 @@ load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/docs:defs.bzl", "docs_check")
 load("@buildrules//rules/zig:zig.bzl", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
+load(":released.bzl", "released")
 
 # The docblocks the next release ships for linux-x86_64 is this commit's build of it (docs tools carry no version stamp), so this fixture runs that
 # build where a repository runs its `pinned_file` of the release's asset; the test below holds pins.toml to its bytes.
 _DOCBLOCKS = "buildrules//tools/docs/docblocks:docblocks_linux_x86_64"
+
+# The release's assets this fixture stands in for a download, built as the release builds them: in buildrules' own platform, not this cell's
+# (released.bzl). A build of both cells then builds the command line, the docs tools and the tests they wait for once, not once per platform.
+released(
+    name = "released_docblocks",
+    actual = _DOCBLOCKS,
+)
+
+released(
+    name = "released_binaries",
+    actual = "buildrules//cli:release_binaries",
+)
 
 docs_check(
     name = "docs_check",
@@ -24,10 +37,10 @@ zig_test(
     src = "consumer_test.zig",
     deps = ["buildrules//tools/release:docs", "buildrules//tools/release:binhdr"],
     data = {
-        "docblocks": _DOCBLOCKS,
+        "docblocks": ":released_docblocks",
         "docs_check.json": ":docs_check",
         "pins.toml": "pins.toml",
-        "release_binaries": "buildrules//cli:release_binaries",
+        "release_binaries": ":released_binaries",
     },
     zig = "buildrules//rules/pins:zig_next",
     visibility = ["buildrules//ci:"],

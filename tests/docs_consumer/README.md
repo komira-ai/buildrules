@@ -11,7 +11,10 @@ constraints only). From there it does what such a repository does with the docs 
 
 A repository downloads the release's asset with `pinned_file` (rules/core/pinned_file.bzl). The asset of the next release does not exist while a
 pull request is built, so this fixture runs this commit's build of docblocks for linux-x86_64 instead: a docs tool carries no version stamp,
-so that build has the bytes the release will ship. `:consumer_fixture_pins_docblocks_and_builds_docs_check` holds `pins.toml` to the release
+so that build has the bytes the release will ship. Those builds stand in for downloads, so the cell's own platform does not configure them:
+`released` (`released.bzl`) builds each in buildrules' own platform, as the release does, and a build of both cells builds the command line, the
+docs tools and the Zig tests they wait for once. The cell's platform configures what the repository itself builds: `:docs_check` and its test.
+`:consumer_fixture_pins_docblocks_and_builds_docs_check` holds `pins.toml` to the release
 tool's pins text for this commit's builds of every docs tool and browser module (tools/release/docs.zig), holds the docblocks `:docs_check` ran to the linux-x86_64
 one of them, and requires the report the check wrote.
 

@@ -94,3 +94,34 @@ def shard_labels(labels, shard, members, shards = SHARDS):
     if shard not in names:
         return struct(labels = [], refusal = "ci/pr_targets: --shard is one of {}, not `{}`".format(", ".join(names), shard))
     return struct(labels = [l for l in flatten(labels, members) if shard_of(l, shards) == shard], refusal = "")
+
+# The test of the docs consumer fixture (tests/docs_consumer), a cell with a target platform of its own, and what it reaches of the root cell that
+# the release builds: the command line of every release target with the docs tools beside it, and docblocks for linux-x86_64.
+DOCS_CONSUMER_TEST = "docs_consumer//:consumer_fixture_pins_docblocks_and_builds_docs_check"
+DOCS_CONSUMER_STAND_INS = ["buildrules//cli:release_binaries", "buildrules//tools/docs/docblocks:docblocks_linux_x86_64"]
+
+# The platform the root cell's targets are configured in (.buckconfig, target_platform_detector_spec), and the directories of the root cell whose
+# targets the command line waits for: the engine's modules, the graph store and the command line's own, each with tests that take minutes.
+ROOT_PLATFORM = "buildrules//platforms:linux_x86_64"
+ONE_CONFIGURATION_DIRS = ["cli", "engine", "graphstore"]
+
+def configuration_problems(configured, stand_ins = DOCS_CONSUMER_STAND_INS, dirs = ONE_CONFIGURATION_DIRS, platform = ROOT_PLATFORM, cell = ROOT_CELL):
+    """One line per defect of `configured`, the (label, platform) of each configured target of a closure: a stand-in of `stand_ins` it does not
+    reach, and a stand-in or a target of the root cell under one of `dirs` configured in a platform other than `platform`. Such a target is built a
+    second time, beside the one the root cell builds, with every test its modules wait for: the docs consumer reaches the command line and the docs
+    tools as the release builds them (tests/docs_consumer/released.bzl), so its own platform configures none of them."""
+    problems = []
+    reached = {}
+    for label, configured_in in configured:
+        reached[label] = True
+        if configured_in == platform:
+            continue
+        c, sep, rest = label.partition("//")
+        package = rest.split(":", 1)[0] if sep else ""
+        held = label in stand_ins or (c == cell and [d for d in dirs if package == d or package.startswith(d + "/")])
+        if held:
+            problems.append("{} is configured in {}, not {}: it is built again, with the tests its modules wait for".format(label, configured_in, platform))
+    for s in stand_ins:
+        if s not in reached:
+            problems.append("{} is not in the closure".format(s))
+    return problems

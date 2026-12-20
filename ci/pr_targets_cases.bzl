@@ -9,14 +9,15 @@ build //ci:all.
 
 The shard cases hold ci/shards.bzl: its rows, `shard_of`, `flatten` and `shard_labels` over tables written out here, and over the real
 graph that every label the whole set builds, and every label an engine change selects, is in exactly one shard, the long actions of the
-set in theirs.
+set in theirs. The configuration cases hold `configuration_problems` over tables written out here, and over the real graph that the docs
+consumer fixture reaches the command line, the engine and the graph store in the root cell's platform alone.
 
 `pr_targets_problems(ctx)` returns one line per case that answered otherwise. ci/completeness.bxl reports them (the public CI runs it);
 alone: `buck2 bxl //ci:pr_targets.bxl:check`.
 """
 
 load("@buildrules//ci:pr_targets.bzl", "AGGREGATE", "built_as", "expect_problems", "group_members", "pr_labels", "pr_shard", "pr_targets")
-load("@buildrules//ci:shards.bzl", "SHARDS", "flatten", "shard_labels", "shard_names", "shard_of", "shards_problems")
+load("@buildrules//ci:shards.bzl", "DOCS_CONSUMER_TEST", "SHARDS", "configuration_problems", "flatten", "shard_labels", "shard_names", "shard_of", "shards_problems")
 load("@buildrules//rules/affected:defs.bzl", "AFFECTED", "BROKEN", "EMPTY", "VACUOUS", "WIDENED")
 
 def _answer(kind, labels = [], reason = "", log = ""):
@@ -348,6 +349,53 @@ _SHARD_LABELS_CASES = [
     ("an empty shard name is refused", "", ["buildrules//:all"], [], "ci/pr_targets: --shard is one of x, y, other, not ``"),
 ]
 
+# `configuration_problems` over closures written out here: the stand-ins reached in the root cell's platform, and each way a closure is not so.
+_ROOT = "buildrules//platforms:linux_x86_64"
+_HOST = "docs_consumer//platforms:host"
+_STANDS = [("buildrules//cli:release_binaries", _ROOT), ("buildrules//tools/docs/docblocks:docblocks_linux_x86_64", _ROOT)]
+_CONFIGURATION_CASES = [
+    ("the stand-ins and what they wait for in the root cell's platform", _STANDS + [("buildrules//engine/config:unit", _ROOT), ("docs_consumer//:docs_check", _HOST)], []),
+    ("a target of the root cell outside the directories in another platform", _STANDS + [("buildrules//tools/release:docs_unit", _HOST)], []),
+    ("another cell's package of a directory's name in another platform", _STANDS + [("crates//engine:x", _HOST)], []),
+    ("a directory that only begins like one", _STANDS + [("buildrules//engineering:x", _HOST)], []),
+    ("a stand-in in the consumer's platform", [("buildrules//cli:release_binaries", _HOST), _STANDS[1]], [
+        "buildrules//cli:release_binaries is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
+    ]),
+    ("a stand-in outside the directories in the consumer's platform", [_STANDS[0], ("buildrules//tools/docs/docblocks:docblocks_linux_x86_64", _HOST)], [
+        "buildrules//tools/docs/docblocks:docblocks_linux_x86_64 is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
+    ]),
+    ("a stand-in reached in both platforms", _STANDS + [("buildrules//cli:release_binaries", _HOST)], [
+        "buildrules//cli:release_binaries is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
+    ]),
+    ("an engine module's test in the consumer's platform", _STANDS + [("buildrules//engine/config:unit", _HOST)], [
+        "buildrules//engine/config:unit is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
+    ]),
+    ("the graph store in the consumer's platform", _STANDS + [("buildrules//graphstore:all_unit", _HOST)], [
+        "buildrules//graphstore:all_unit is configured in docs_consumer//platforms:host, not buildrules//platforms:linux_x86_64: it is built again, with the tests its modules wait for",
+    ]),
+    ("a stand-in not reached", [_STANDS[0]], ["buildrules//tools/docs/docblocks:docblocks_linux_x86_64 is not in the closure"]),
+    ("an empty closure reaches no stand-in", [], [
+        "buildrules//cli:release_binaries is not in the closure",
+        "buildrules//tools/docs/docblocks:docblocks_linux_x86_64 is not in the closure",
+    ]),
+]
+
+def _configuration_table_problems():
+    problems = []
+    for name, configured, want in _CONFIGURATION_CASES:
+        got = configuration_problems(configured)
+        if got != want:
+            problems.append("configuration_problems: {}: {} (want {})".format(name, got, want))
+    return problems
+
+# The docs consumer fixture's closure, as Buck2 configures it: (label, platform) of each target.
+def _configuration_real_problems(ctx):
+    configured = []
+    for node in ctx.cquery().eval("deps({})".format(DOCS_CONSUMER_TEST)):
+        platform = str(node.label).partition(" (")[2].partition("#")[0]
+        configured.append((str(node.label.raw_target()), platform))
+    return ["the docs consumer fixture builds the command line once, in the root cell's platform: " + p for p in configuration_problems(configured)]
+
 def _shard_table_problems():
     problems = []
     for name, label, want in _SHARD_OF_CASES:
@@ -424,4 +472,4 @@ def _shard_real_problems(ctx):
     return problems
 
 def pr_targets_problems(ctx):
-    return _table_problems() + _expect_problems_problems() + _shard_table_problems() + _real_problems(ctx) + _shard_real_problems(ctx)
+    return _table_problems() + _expect_problems_problems() + _shard_table_problems() + _configuration_table_problems() + _real_problems(ctx) + _shard_real_problems(ctx) + _configuration_real_problems(ctx)
