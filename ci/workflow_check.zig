@@ -78,8 +78,18 @@ const blackbox_candidate = [_][]const u8{
 /// stored and queried, the program that replaces it, and the comparison of the two outputs. Each is a command as written; one missing is a
 /// replacement no run holds to its script.
 const side_by_side = [_][]const u8{
+    // The coverage check of ci/completeness.bxl and tools/guards, in the completeness job: the script's lines on the tree and on the
+    // fixture ci/guards_fixture, Buck2's graph of the tree, and the program's lines compared with each (on the fixture, also with its
+    // problems.txt).
+    "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems > \"$RUNNER_TEMP/completeness_bxl.txt\"",
+    "./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > \"$RUNNER_TEMP/fixture_bxl.txt\"",
+    "./buck2 uquery -c buildrules_re.mode=local \"deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)\" --output-all-attributes --json > \"$RUNNER_TEMP/graph.json\"",
+    "./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --old \"$RUNNER_TEMP/completeness_bxl.txt\" --exclusions tools/guards/exclusions.tsv",
+    "./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph \"$RUNNER_TEMP/graph.json\" --data //ci/guards_fixture:data --old \"$RUNNER_TEMP/fixture_bxl.txt\" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt",
+    // ci/blackbox_candidate.bxl and ci/mojo_versions.bxl and tools/query_checks, in the same job.
     "./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > \"$RUNNER_TEMP/mojo_versions.old\"",
     "./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks",
+    "./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64",
     "./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > \"$RUNNER_TEMP/graph_absent.json\"",
     "./buck2 uquery -c buildrules_re.mode=local --config-file ci/blackbox_candidate.buckconfig --output-all-attributes --json //ci/blackbox_candidate/... > \"$RUNNER_TEMP/graph_given.json\"",
     "./ci-buildrules graph from-buck2 --uquery \"$RUNNER_TEMP/graph_absent.json\" --cell buildrules --trunk 1 --out \"$RUNNER_TEMP/graph\" --space absent",
@@ -918,6 +928,16 @@ const fixture_wf =
     \\    steps:
     \\      - name: Every target of the tree is covered
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:check
+    \\      - name: Coverage side by side, step 1
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems > "$RUNNER_TEMP/completeness_bxl.txt"
+    \\      - name: Coverage side by side, step 2
+    \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:completeness.bxl:problems -- --data //ci/guards_fixture:data > "$RUNNER_TEMP/fixture_bxl.txt"
+    \\      - name: Coverage side by side, step 3
+    \\        run: ./buck2 uquery -c buildrules_re.mode=local "deps(//... + crates//... + gitcrates//... + toolchains//... + rootcell//... + docs_consumer//...)" --output-all-attributes --json > "$RUNNER_TEMP/graph.json"
+    \\      - name: Coverage side by side, step 4
+    \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --old "$RUNNER_TEMP/completeness_bxl.txt" --exclusions tools/guards/exclusions.tsv
+    \\      - name: Coverage side by side, step 5
+    \\        run: ./buck2 run -c buildrules_re.mode=local //tools/guards:guards -- completeness --graph "$RUNNER_TEMP/graph.json" --data //ci/guards_fixture:data --old "$RUNNER_TEMP/fixture_bxl.txt" --exclusions ci/guards_fixture/exclusions.tsv --want ci/guards_fixture/problems.txt
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event pull_request @ci/pr_targets_engine.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event push @ci/pr_targets_whole.expect
     \\      - run: ./buck2 bxl -c buildrules_re.mode=local //ci:pr_targets.bxl:targets @ci/pr_targets.args @ci/pr_targets_engine.changed --event merge_group @ci/pr_targets_whole.expect
@@ -963,6 +983,8 @@ const fixture_wf =
     \\        run: ./buck2 bxl -c buildrules_re.mode=local //ci:mojo_versions.bxl:check > "$RUNNER_TEMP/mojo_versions.old"
     \\      - name: Side by side, step 2
     \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-query-checks //tools/query_checks:query_checks
+    \\      - name: Side by side, the command line
+    \\        run: ./buck2 build --console simple -c buildrules_re.mode=local --out ci-buildrules //cli:buildrules_linux_x86_64
     \\      - name: Side by side, step 3
     \\        run: ./buck2 uquery -c buildrules_re.mode=local --output-all-attributes --json 'set(//ci/blackbox_candidate/... //examples/mojo/versions/...)' > "$RUNNER_TEMP/graph_absent.json"
     \\      - name: Side by side, step 4
@@ -1474,7 +1496,7 @@ test "the side-by-side check of each BXL script and its query program must run, 
     // each step dropped, one at a time: exactly that one is found
     for (side_by_side) |want| {
         const wf = try mutate(a, r.wf, try std.mem.concat(a, u8, &.{ "        run: ", want, "\n" }), "        run: true\n");
-        const got = try check(a, wf, r.ds, r.cb);
+        const got = try check(a, wf, r.ds, r.cb, r.sb);
         try t.expectEqual(@as(usize, 1), got.items.len);
         try t.expectEqualStrings(try std.fmt.allocPrint(a, "{s}, `{s}`", .{ missing, want }), got.items[0]);
     }
