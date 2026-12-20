@@ -128,8 +128,8 @@ ZigModuleInfo = provider(fields = {
     # imports by a relative name. (The same of its `deps` are in `closure`.)
     "inputs": provider_field(list),
     # The `.passed` output of each of the module's `unit_tests`: an input of
-    # every executable and library that imports the module, so none is built
-    # unless its tests passed. A `zig_test` that imports the module does not
+    # every `zig_exe` that imports the module, so none is built unless its
+    # tests passed. A `zig_test` that imports the module does not
     # take them, so the tests of a module and of the modules it imports run
     # side by side. (The same of its `deps` are in `closure`.)
     "passed": provider_field(list),
@@ -142,7 +142,7 @@ ZigModuleInfo = provider(fields = {
     # linked into every executable and test that imports the module.
     "links": provider_field(list),
     # Every module this one reaches through `deps`, direct ones first, each
-    # once: structs of name, label, root, inputs, deps (import names) and
+    # once: structs of name, label, root, inputs, passed, deps (import names) and
     # links.
     "closure": provider_field(list),
 })
@@ -193,8 +193,8 @@ zig_module_rule = rule(
         # Files `src` imports by a relative name (beside it).
         "imports": attrs.list(attrs.source(), default = []),
         "src": attrs.source(),
-        # `zig_test` targets of the module; every executable and library
-        # that imports it waits for them, a `zig_test` does not.
+        # `zig_test` targets of the module; every `zig_exe` that imports it
+        # waits for them, a `zig_test` does not.
         "unit_tests": attrs.list(attrs.dep(), default = []),
     }, **GRAPH_ATTRS),
 )
@@ -208,7 +208,7 @@ def _repo_path(package, artifact):
 
 def _zig_sources(ctx):
     """The repository paths of the source files `ctx`'s zig test is built from: `src`, `imports`, the roots of its modules and the files
-    those import. A build output (a module's `.passed`) is not a source."""
+    those import. A file a rule makes (a generated import) is not a source."""
     package = ctx.label.package
     paths = [_repo_path(package, ctx.attrs.src)] + [_repo_path(package, i) for i in ctx.attrs.imports]
     for e in zig_closure(str(ctx.label.raw_target()), [d[ZigModuleInfo] for d in ctx.attrs.deps]):
