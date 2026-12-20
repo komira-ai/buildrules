@@ -149,14 +149,16 @@ pub const step_reads_step_defs =
     \\
 ;
 
-/// A rule whose copy reads the output its dynamic step binds, and whose step's action reads that copy: the two read from each other.
+/// A rule whose action `z` reads the output its dynamic step binds, and whose step's action reads what `z` writes: the two read from
+/// each other.
 pub const cycle_step_defs =
     \\def _lib(ctx):
     \\    x = ctx.actions.declare_output("x.txt")
-    \\    z = ctx.actions.copy_file("z.txt", x)
+    \\    z = ctx.actions.declare_output("z.txt")
     \\    def f(ctx, artifacts, outputs):
-    \\        ctx.actions.run(cmd_args("cp", z, outputs[x].as_output()), category = "cp")
+    \\        ctx.actions.run(cmd_args("cp", z, outputs[x].as_output()), category = "back")
     \\    ctx.actions.dynamic_output(dynamic = [], outputs = [x.as_output()], f = f)
+    \\    ctx.actions.run(cmd_args("cp", x, z.as_output()), category = "z")
     \\    return [DefaultInfo(default_output = z)]
     \\lib = rule(impl = _lib, attrs = {})
     \\

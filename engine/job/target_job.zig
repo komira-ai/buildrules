@@ -483,11 +483,12 @@ const Job = struct {
                 .done => |d| {
                     stepped = true;
                     try w.all.appendSlice(a, d.records);
+                    // A later step of this round may read what these actions write: it waits for them.
+                    w.done = try widened(a, w.done, w.all.items.len);
                     for (d.pending) |p| try next.append(a, .{ .step = p });
                 },
             }
         }
-        if (w.done.len != w.all.items.len) w.done = try widened(a, w.done, w.all.items.len);
         std.mem.sort(Queued, next.items, {}, Queued.before);
         w.queue = next;
         return stepped;
