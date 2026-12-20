@@ -4,8 +4,7 @@
 directory name) it declares:
 
 - `:m`, the Zig module (`zig_module`, root `m.zig`, which imports `srcs` beside it): what the modules after it import, by the name `m`, and
-  what the packages outside engine/ that `visibility` names import. The executables that import it wait for its tests; the tests of the
-  modules after it run beside them (rules/zig/zig.bzl, `ZigModuleInfo`).
+  what the packages outside engine/ that `visibility` names import. Its importers wait for its tests.
 - `:unit`, the module's tests (`zig_test` of `m_test.zig`, which imports `test_srcs` beside it, zig 0.15), a build action: the target exists
   only if every test passed. `data` ({destination: source or target}) is copied into the tests' directory, BUILDRULES_TEST_WORK.
 - `:tests`, the same result as a `buck2 test` target: `./buck2 test buildrules//engine/m/...` builds `:unit` and passes when it passed.

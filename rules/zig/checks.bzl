@@ -56,7 +56,7 @@ def zig_closure(where, deps, refuse = fail):
     out = []
     labels = {}
     for dep in deps:
-        for e in [struct(name = dep.name, label = dep.label, root = dep.root, inputs = dep.inputs, passed = dep.passed, deps = dep.deps, links = dep.links)] + dep.closure:
+        for e in [struct(name = dep.name, label = dep.label, root = dep.root, inputs = dep.inputs, deps = dep.deps, links = dep.links)] + dep.closure:
             if e.name in labels:
                 if labels[e.name] != e.label:
                     refuse("{}: two different modules are imported as \"{}\": {} and {} (a zig_module's import name is its target name)".format(where, e.name, labels[e.name], e.label))

@@ -838,29 +838,6 @@ zig_test(
     }.items()
 ]
 
-# A module behind that failing test (rules/zig/zig.bzl, `ZigModuleInfo`): an executable that imports it waits for the test and must be red with the
-# test's failure. A test that imports it does not wait: it runs beside the module's test, and passes. (Control: `zig_test_of_a_module_behind_a_failing_test`,
-# which must build; //ci:completeness.bxl:check builds both, ci/negative.bzl, FAULTY.)
-zig_module(
-    name = "zig_module_behind_a_failing_test",
-    src = "behind_a_failing_test.zig",
-    unit_tests = [":zig_test_that_fails"],
-)
-
-zig_exe(
-    name = "zig_exe_of_a_module_behind_a_failing_test",
-    src = "behind_a_failing_test_main.zig",
-    deps = [":zig_module_behind_a_failing_test"],
-    exec_compatible_with = LINUX_X86_64,
-)
-
-zig_test(
-    name = "zig_test_of_a_module_behind_a_failing_test",
-    src = "behind_a_failing_test_test.zig",
-    deps = [":zig_module_behind_a_failing_test"],
-    exec_compatible_with = LINUX_X86_64,
-)
-
 # The black-box test of the toy (rules/blackbox/tests:toy) with a driver that expects another answer: red by design when `buck2 test` runs it on a farm,
 # with what the service, the fake and the driver said. No build action of it fails (a test target has no output), so it is not a FAULTY row; the same
 # failure is held in //ci:all by //rules/blackbox:blackbox_exe_test ("a driver that fails turns the run red"), which runs the runner on the same packages
