@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 const labels = @import("labels");
 const tree = @import("tree");
 const rules_toml = @import("rules_toml");

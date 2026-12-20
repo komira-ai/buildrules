@@ -26,7 +26,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ObjectStore = @import("graph").ObjectStore;
+const ObjectStore = @import("buck2_graph").graph.ObjectStore;
 const record = @import("actions").record;
 const store = @import("store");
 const tstr = store.tstr;
