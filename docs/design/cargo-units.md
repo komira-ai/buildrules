@@ -6,7 +6,10 @@ with the test of section 3.3, `rules/rust/tests:cargo_graphs_shape`; `:units_che
 the graph targets and `:units_<platform>` of linux-arm64 and macos-arm64, each graph made on linux x86_64, the one host whose cargo is
 pinned, `rules/rust/tests:cargo_graphs_platforms`); and so is task 9 as far as Buck2 allows: `:rust_analyzer_inputs` carries `units.json` and
 `rust-project develop` reads its units and rows from it, held equal to its output over the table by `rules/rust/tests:rust_project_units`,
-while the inputs still pick the targets they build from the table, by label, until the anonymous units of task 7; nothing else is. Section 6
+while the inputs still pick the targets they build from the table, by label, until the anonymous units of task 7. Tasks 5a, 5b, 6a and
+6b are built in the engine and `rules/rust/unit_attrs.bzl`; task 7 is built for the engine, which reads `cargo_units = dynamic` from
+RULES.toml (`rules/rust/derived.bzl`, held to the table form over both example cells by `engine/anon/cargo_package_test.zig`), while Buck2
+keeps the table form until the cutover. Nothing else is. Section 6
 holds the questions that need an answer before the rest starts.
 
 The aim: a Rust crate is one `cargo_unit` target per rustc unit, and the build works those targets out from `Cargo.toml` and
@@ -243,7 +246,7 @@ The attributes of each anonymous `cargo_unit`:
 | `pkg`, `version`, `crate_name`, `mode`, `side`, `crate_type`, `edition`, `root`, `cfgs`, profile fields, `links`, `test_flags` | the unit's body, mapped as `buckgen.zig`'s `emitUnit` maps it today |
 | `crate_hash` | the 10 hex of the unit id |
 | `src` | a registry or git unit: the anonymous `crate_src` request for its source (`url`, `sha256`, and `size` and `top` for a git archive, from `sources`) |
-| `srcs` | a member unit: the member's source artifacts that `globs_for` (`rules/rust/cargo.bzl`) selects for the unit, filtered in the step; for a path dependency on another member, that member's `:sources` (question 9) |
+| `srcs` | a member unit: the member's source artifacts that `globs_for` (`rules/rust/unit_attrs.bzl`) selects for the unit, filtered in the step; for a path dependency on another member, that member's `:sources` (question 9) |
 | `deps` | `{extern name: the anonymous request of the dependency unit}`, and `link_deps` for a run depending on a run, as `unit_deps` builds them today |
 | `rustc_flags`, `lint_flags`, `deny_warnings`, `conf_dir` | the member's row in `packages`, as `cargo_package` reads them from the table today |
 | `extra_srcs`, `stamp_env`, `stamp_rustc_env`, `coverage_branches` | arguments of the member's `cargo_package()` line, as today |
@@ -422,7 +425,7 @@ Recommendation: (a). A target's name is a fact of the build file. What is lost: 
 the target graph depend on a build, so it cannot be read before building.
 
 **6. What is an anonymous unit called?**
-Today a unit's label carries its content hash (`_tname`, `rules/rust/cargo.bzl:63`), so it changes with every dependency bump, and
+Today a unit's label carries its content hash (`unit_name`, `rules/rust/unit_attrs.bzl`), so it changes with every dependency bump, and
 anything keyed by label (a history of action times, a diagnostic, a query) sees a new target each time.
 Options: (a) the display name is `<crate>-<version>` with its mode and side, and the hash stays in the key only; (b) the hash in the name,
 as today.

@@ -10,8 +10,9 @@
 //! Every file is read through a `tree.Tree`: the program (tools/buck2_cases) opens the directories, the tests give trees in memory.
 //!
 //! A case runs over a copy of its data directory in memory (a `tree.MemTree`): the files as they are, with the case's setup made (a file
-//! written or appended to), each build file named `BUCK`, the files of each bundled cell its `.buckconfig` names (buck2/bundled/NAME/) at
-//! the cell's path, and RULES.toml, the translation of the directory's `.buckconfig`. The engine reads nothing else.
+//! written or appended to), each build file also at its directory's `BUCK` (a rule may name the upstream build file as a source), the files
+//! of each bundled cell its `.buckconfig` names (buck2/bundled/NAME/) at the cell's path, and RULES.toml, the translation of the
+//! directory's `.buckconfig`. The engine reads nothing else.
 //!
 //! The report, one line each, in this order: `pass ID (SOURCE)` or `fail ID (SOURCE): WHY` for each case, in the order of cases.tsv;
 //! `excluded ID (SOURCE): REASON: WHY` for each exclusion; `excluded as REASON: K` for each reason of the closed list with K > 0, in the
@@ -241,17 +242,26 @@ fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocat
     };
     const config = find(p.files, ".buckconfig") orelse return "the data directory has no .buckconfig";
     var paths: std.ArrayList([]const u8) = .empty;
-    for (p.files) |f| try paths.append(a, f.path);
+    var own: std.ArrayList(buckconfig.Own) = .empty;
+    for (p.files) |f| {
+        try paths.append(a, f.path);
+        if (std.mem.endsWith(u8, f.path, "/.buckconfig")) try own.append(a, .{ .path = f.path, .text = f.bytes });
+    }
     var bundled_paths: std.ArrayList([]const u8) = .empty;
     for (bundled) |f| try bundled_paths.append(a, f.path);
     var d: tables.Diag = .{ .a = a };
-    const translation = buckconfig.translate(a, config, paths.items, bundled_paths.items, &d) catch |e| switch (e) {
+    const translation = buckconfig.translate(a, config, paths.items, own.items, bundled_paths.items, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => return d.message,
     };
     var mem = try tree.MemTree.init(a);
     for (p.files) |f| {
-        if (try put(a, &mem, try translation.rename(a, f.path), f.bytes)) |why| return why;
+        // The upstream build file stays too: it is a file of its package, which a rule may name as a source.
+        const at = [_][]const u8{ try translation.rename(a, f.path), f.path };
+        const count: usize = if (std.mem.eql(u8, at[0], at[1])) 1 else 2;
+        for (at[0..count]) |path| {
+            if (try put(a, &mem, path, f.bytes)) |why| return why;
+        }
     }
     for (translation.bundled) |b| {
         const dir = try std.mem.concat(a, u8, &.{ b.name, "/" });
@@ -261,9 +271,21 @@ fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocat
         }
     }
     if (try put(a, &mem, "RULES.toml", translation.rules_toml)) |why| return why;
+    if (command.verb != .uquery) return judged(a, o, p, mem.tree(), command);
+    // A uquery is judged over the graph in memory, then over the stored graph: each must be what the case expects.
+    for ([_]engine.Over{ .memory, .stored }) |over| {
+        var c = command;
+        c.over = over;
+        if (try judged(a, o, p, mem.tree(), c)) |why| return try std.fmt.allocPrint(a, "over the graph {s}: {s}", .{ @tagName(over), why });
+    }
+    return null;
+}
+
+/// Runs `command` over `repo` and judges it against the case: null when it is what the case expects, else why not.
+fn judged(a: Allocator, o: Options, p: Prepared, repo: tree.Tree, command: engine.Command) Allocator.Error!?[]const u8 {
     var out: Writer.Allocating = .init(a);
     var err: Writer.Allocating = .init(a);
-    const code = o.engine.run(o.gpa, mem.tree(), command, &out.writer, &err.writer);
+    const code = o.engine.run(o.gpa, repo, command, &out.writer, &err.writer);
     return verdict.judge(a, p.case, .{ .exit = code, .stdout = out.written(), .stderr = err.written() }, p.golden);
 }
 
@@ -271,7 +293,7 @@ fn runCase(a: Allocator, o: Options, p: Prepared, bundled: []const File) Allocat
 fn put(a: Allocator, mem: *tree.MemTree, path: []const u8, bytes: []const u8) Allocator.Error!?[]const u8 {
     mem.addFile(path, bytes) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.PathTaken => return try std.fmt.allocPrint(a, "{s} is in the data directory already: the copy writes RULES.toml, names each build file BUCK and puts each bundled cell at its path", .{path}),
+        error.PathTaken => return try std.fmt.allocPrint(a, "{s} is in the data directory already: the copy writes RULES.toml, copies each build file to BUCK and puts each bundled cell at its path", .{path}),
     };
     return null;
 }

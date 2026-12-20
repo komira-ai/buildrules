@@ -32,15 +32,16 @@ The PR check builds each and prints it into its log. The second command builds t
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
-Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. There are two exceptions. `cfg_constructor` is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. `audit` is the tests of `tests/core/audit` about configurations, `test_audit_configurations` and `test_audit_execution_platform_resolution`: only their data directories are copied to `buck2/audit/`, and the tables list only their tests. The `configurations` group is the top-level
+Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. There are two exceptions. `cfg_constructor` is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. `audit` is `tests/core/audit`, its data directories copied to `buck2/audit/`. `query` is `tests/core/query` but its `cquery/` subdirectory (the group `cquery`): the tests of the directory and of its `uquery/` and `aquery/` subdirectories, their data directories copied side by side to `buck2/query/`. The `configurations` group is the top-level
 `test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is the group `transition` (`tests/core/configurations/transition`, copied to `buck2/transition/`). The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
-(`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`). `cquery` is `tests/core/query/cquery`, copied to `buck2/cquery/` (the other tests of `tests/core/query` are not copied).
+(`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`). `cquery` is `tests/core/query/cquery`, copied to `buck2/cquery/`.
 
 A few files are pinned and not copied (their rows have `-` for the file):
 - `test_load_toml_data/example.toml` holds a date, which the scrub (`//tools/scrub:scrub`) refuses.
-- Some golden files of the visibility, `within_view` and peak-allocation tests, and the stderr goldens of `test_ctargets_json_report` and
-  `test_ctargets_keep_going`, hold a log line with the address of a host of Buck2's maintainers, which the scrub refuses.
+- Some golden files of the visibility, `within_view` and peak-allocation tests, the stderr goldens of `test_ctargets_json_report` and
+  `test_ctargets_keep_going`, and two stderr goldens of `test_audit_providers` (`filter`), hold a log line with the address of a host of
+  Buck2's maintainers, which the scrub refuses.
 - `bundled/nano_prelude/BUCK` would be a package of this repository, whose build files are named `BUCK`, and
   `bundled/nano_prelude/README.md` would be a page of engine/ that docs.toml must list. Neither is read by a case: the cell's build file
   is not evaluated by a `targets` of another cell, and the engine reads no README.
@@ -55,7 +56,7 @@ The tests that read the first two are listed in `exclusions.tsv`. The checks of 
 2. The tables are read. Each case's data directory must exist under `buck2/<group>/`, and each golden must be a file in it. An id cannot be
    in both tables. Tables with no row at all are refused; a group whose every test is excluded runs no case and passes.
 3. Each case runs over a copy of its data directory in memory: the files as they are, changed first as the case's setup says, each build
-   file renamed `BUCK`, a `RULES.toml` translated from the directory's `.buckconfig`, and the files of each bundled cell it names at the
+   file also copied to `BUCK` (a rule may name the build file as a source), a `RULES.toml` translated from the directory's `.buckconfig`, and the files of each bundled cell it names at the
    cell's path.
 4. The run is judged, and the report gets one line for each case, then one line for each exclusion, then the count of each reason.
 
@@ -81,15 +82,21 @@ There is one `excluded as` line for each reason with at least one exclusion, in 
 is passed as written, and the engine refuses a flag it does not have. Buck2's `cquery ARGS` is the engine's `cquery ARGS`: engine/cquery's command when its `wants` says the arguments are a query expression
 (or have `--target-universe` or `--json`), else engine/config's, which takes target patterns. Buck2's
 `ctargets ARGS` the engine's `ctargets ARGS` (engine/config: the text form of `buck2 ctargets`, with `--target-platforms` and no other
-flag). Any other command of Buck2 (`uquery`, `build`, `audit`, ...)
-has no engine command over a tree yet. It is refused, and the case fails with that reason.
+flag). Buck2's `uquery ARGS`, and `query ARGS` (its other name for the command), is engine/cquery's `uquery ARGS`, run twice: over the
+graph in memory, each package evaluated when the query first reads it, and over the stored graph, the packages that run read written as
+the build graph tables of an object store in memory and the query evaluated again over engine/query's view of that store. A query that failed over the tree (a directory that is none, a build file that fails) keeps the first run's answer: the stored graph has no
+tree. The case
+passes only when both runs are what it expects; a failure names the graph (`over the graph stored: ...`). Any other command of Buck2
+(`build`, `audit`, ...) has no engine command over a tree yet. It is refused, and the case fails with that reason.
 
 **The `.buckconfig`.** These parts are translated:
 
 - `[cells]` and `[repositories]`: each cell and its path. Buck2 reads a section's names in byte order and keeps the first name of a path,
   so of `root = .` and `prelude = .` the cell is `prelude` and `root` is its alias.
 - `[cell_aliases]` and `[repository_aliases]`: each alias. An alias of a second name of a cell is an alias of that cell.
-- `[buildfile] name`: the build file. The copy names it `BUCK`. Without it, the build file is `BUCK`, Buck2's default.
+- `[buildfile] name`: the build file. The copy holds it at its own name and at `BUCK`. Without it, the build file is `BUCK`, Buck2's default.
+- a cell's own `.buckconfig` (one below the root, at a cell's path) that holds nothing but the root's `[buildfile] name`: it changes
+  nothing, and is taken.
 - `[project] ignore`: the comma-separated paths, as RULES.toml's `ignore`.
 - `[external_cells] <cell> = bundled`: the cell's files come from `buck2/bundled/<cell>/`, copied to the cell's path. `disabled` is
   skipped.
@@ -98,7 +105,7 @@ has no engine command over a tree yet. It is refused, and the case fails with th
 
 Anything else is refused with its line: another section (`[buck2]`, ...), another `[buildfile]` or `[project]` key, an external cell of
 another origin (`git`), a bundled cell that is not copied or has a `.buckconfig` of its own, more than one build file name, an include,
-and a `.buckconfig` below the root of the data directory. The case fails with that reason.
+and any other `.buckconfig` below the root of the data directory. The case fails with that reason.
 
 **The output.** A case reads stdout or stderr. It checks that the stream contains the text, lacks it, is exactly it (the byte where they
 differ is reported), is exactly it once each configuration hash is `<HASH>` (`hashed`, Buck2's `replace_hash()`: each run of sixteen
@@ -123,7 +130,7 @@ comment describes its columns. An error names the table and the line.
   - `daemon-only`: the test is about Buck2's daemon (cancellation, a restart, state kept between commands). The engine has no daemon.
   - `console-only`: the test is about Buck2's console output.
   - `rage/log-only`: the test reads Buck2's event log (`log show`, recorded events).
-  - `later:WORK`: the first thing in the test that the engine cannot do yet is the later work WORK, one of `buckconfig`, `build`,
+  - `later:WORK`: the first thing in the test that the engine cannot do yet is the later work WORK, one of `audit`, `buckconfig`, `build`,
     `configurations`, `load-data`, `package-visibility`, `query`, `sub-packages` and `targets` (tables.zig's `Later` says what
     each covers).
 

@@ -1,5 +1,5 @@
-//! Buck2's command as the engine's: `targets` with `--json` once (`--json-lines` dropped), `cquery` and `ctargets` as written, every other
-//! argument as written, every other verb refused; and the real engine run over a tree.
+//! Buck2's command as the engine's: `targets` with `--json` once (`--json-lines` dropped), `cquery`, `ctargets` and `uquery` (`query` too)
+//! as written, every other argument as written, every other verb refused; and the real engine run over a tree.
 
 const std = @import("std");
 const t = std.testing;
@@ -45,10 +45,23 @@ test "ctargets is the engine's ctargets with its arguments exactly as written, e
     for (want, got.command.args) |w, g| try t.expectEqualStrings(w, g);
 }
 
+test "uquery and Buck2's other name for it, query, are the engine's uquery over the graph in memory, the arguments exactly as written" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "uquery", "query" }) |verb| {
+        const got = try engine.translate(arena.allocator(), &.{ verb, "--json", "deps(//:t)" });
+        try t.expectEqual(engine.Verb.uquery, got.command.verb);
+        try t.expectEqual(engine.Over.memory, got.command.over);
+        try t.expectEqual(@as(usize, 2), got.command.args.len);
+        try t.expectEqualStrings("--json", got.command.args[0]);
+        try t.expectEqualStrings("deps(//:t)", got.command.args[1]);
+    }
+}
+
 test "a verb the engine has no command for over a tree is refused, naming it" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    for ([_][]const u8{ "uquery", "build", "audit", "ctargetsx", "cqueryx" }) |verb| {
+    for ([_][]const u8{ "uqueryx", "build", "audit", "ctargetsx", "cqueryx" }) |verb| {
         const got = try engine.translate(arena.allocator(), &.{ verb, "//:" });
         try t.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "the engine has no `{s}` over a tree", .{verb}), got.refused);
     }
@@ -193,4 +206,23 @@ test "the real engine's cquery sends a query expression and a recursive pattern 
     try t.expectEqual(@as(u8, 1), e.run(t.allocator, m.tree(), .{ .verb = .cquery, .args = &.{ "root//:a", "//..." } }, &out4.writer, &err4.writer));
     try t.expectEqualStrings("", out4.written());
     try t.expectEqualStrings("cquery: the recursive pattern `//...` is not taken: give a target or a package\n", err4.written());
+}
+
+test "the real engine's uquery is engine/cquery's, over the graph in memory and over the stored graph alike" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try kit.memTree(a, &.{
+        .{ "RULES.toml", "build_file_name = \"BUCK\"\nglobals = \"defs.bzl\"\n\n[cells]\n\"root\" = \".\"\n" },
+        .{ "defs.bzl", "def _i(ctx):\n    return []\n\ns = rule(impl = _i, attrs = {\"deps\": attrs.list(attrs.dep(), default = [])})\n" },
+        .{ "BUCK", "s(name = \"z\", deps = [\":a\"])\ns(name = \"a\")\n" },
+    });
+    const e = engine.real();
+    for ([_]engine.Over{ .memory, .stored }) |over| {
+        var out: std.Io.Writer.Allocating = .init(a);
+        var err: std.Io.Writer.Allocating = .init(a);
+        try t.expectEqual(@as(u8, 0), e.run(t.allocator, m.tree(), .{ .verb = .uquery, .args = &.{"deps(root//:z)"}, .over = over }, &out.writer, &err.writer));
+        try t.expectEqualStrings("root//:a\nroot//:z\n", out.written());
+        try t.expectEqualStrings("", err.written());
+    }
 }

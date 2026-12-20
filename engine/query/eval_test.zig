@@ -393,7 +393,9 @@ test "filter, attrfilter, nattrfilter and attrregexfilter over every shape of at
     }
     try fx.expect("nattrfilter(name, foo, //app:)", "root//app:bin\n");
     try fx.expect("nattrfilter(name, bin, //app:)", "");
-    try fx.expect("nattrfilter(buck.type, x, //app:)", "");
+    // nattrfilter reads the special attributes too, as Buck2's test_nattrfilter_special_attribute holds.
+    try fx.expect("nattrfilter(buck.type, x, //app:)", "root//app:bin\nroot//app:test\n");
+    try fx.expect("nattrfilter(buck.type, cxx_test, //app:)", "root//app:bin\n");
     try fx.expect("attrregexfilter(labels, '^pr', //app:)", "root//app:bin\n");
     try fx.expect("attrregexfilter(buck.type, '_test$', //app:)", "root//app:test\n");
     try fx.expect("attrregexfilter(linkable, 'rue$', //app:)", "root//app:bin\n");

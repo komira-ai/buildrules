@@ -1,7 +1,7 @@
 # The tests of Buck2's tests/core/target_graph (facebook/buck2 at the commit of ../buck2/PINS.tsv) that the harness does not run, one row
 # each, written by hand from the Rust test. The columns are those of ../interpreter/exclusions.tsv.
 # id	source	reason	why
-test_visibility_from_package::test_visibility_from_package_simple	test_visibility_from_package.rs:14	later:query	the engine has no `uquery` over a tree
-test_visibility_from_package::test_visibility_from_package_inherit	test_visibility_from_package.rs:23	later:query	the engine has no `uquery` over a tree
-test_visibility_from_package::test_visibility_from_package_override	test_visibility_from_package.rs:35	later:query	the engine has no `uquery` over a tree
-test_visibility_from_package::test_visibility_from_package_public	test_visibility_from_package.rs:47	later:query	the engine has no `uquery` over a tree
+test_visibility_from_package::test_visibility_from_package_simple	test_visibility_from_package.rs:14	later:package-visibility	the `visibility` and `within_view` a PACKAGE file's `package()` gives the targets of its package, and what a target's own empty or `None` value leaves of them, are not what the engine prints
+test_visibility_from_package::test_visibility_from_package_inherit	test_visibility_from_package.rs:23	later:package-visibility	the `visibility` and `within_view` a PACKAGE file's `package()` gives the targets of its package, and what a target's own empty or `None` value leaves of them, are not what the engine prints
+test_visibility_from_package::test_visibility_from_package_override	test_visibility_from_package.rs:35	later:package-visibility	the `visibility` and `within_view` a PACKAGE file's `package()` gives the targets of its package, and what a target's own empty or `None` value leaves of them, are not what the engine prints
+test_visibility_from_package::test_visibility_from_package_public	test_visibility_from_package.rs:47	later:package-visibility	the `visibility` and `within_view` a PACKAGE file's `package()` gives the targets of its package, and what a target's own empty or `None` value leaves of them, are not what the engine prints

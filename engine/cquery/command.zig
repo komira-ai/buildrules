@@ -216,7 +216,7 @@ pub fn runIn(a: Allocator, io: Io, argv: []const []const u8) RunError!u8 {
 /// The globals of a build file and of the `.bzl` files it loads: engine/config's (which reads the configuration rules' providers), the types
 /// `Select` and `ProviderCollection` (`type_globals`), and from engine/analysis's those it lacks (`provider()` and `provider_field()`, the
 /// builtin providers and the functions rules are written with).
-fn buildFileNatives(a: Allocator) Allocator.Error!rule.package.Natives {
+pub fn buildFileNatives(a: Allocator) Allocator.Error!rule.package.Natives {
     const base = try config.providers.natives(a);
     const more = try analysis.natives(a);
     var all: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + more.globals.len + type_globals.len);
@@ -394,7 +394,7 @@ fn addNode(a: Allocator, nodes: *std.ArrayList(*const rule.Node), n: *const rule
 }
 
 /// Why the directory of the recursive pattern `cp` cannot be walked, in Buck2's text (`ReadDirError`), or null when it is a directory.
-fn notADirectory(a: Allocator, t: tree.Tree, g: *Graph, cp: labels.CellPath) config.graph.Error!?[]const u8 {
+pub fn notADirectory(a: Allocator, t: tree.Tree, g: *Graph, cp: labels.CellPath) config.graph.Error!?[]const u8 {
     var lf: labels.Failure = .{};
     // The pattern was resolved by the graph's resolver, so its cell is one of the resolver's: the one error left is running out of memory.
     const path = g.o.resolver.projectPath(a, cp, &lf) catch return error.OutOfMemory;
@@ -409,7 +409,7 @@ fn notADirectory(a: Allocator, t: tree.Tree, g: *Graph, cp: labels.CellPath) con
 
 /// Appends `dir` (relative to the root of the repository) to `dirs` when it holds a build file, then walks each directory below it that
 /// RULES.toml does not ignore.
-fn walk(a: Allocator, t: tree.Tree, resolver: *const labels.Resolver, build_file: []const u8, dir: []const u8, dirs: *std.ArrayList([]const u8), failure: *tree.Failure) tree.Error!void {
+pub fn walk(a: Allocator, t: tree.Tree, resolver: *const labels.Resolver, build_file: []const u8, dir: []const u8, dirs: *std.ArrayList([]const u8), failure: *tree.Failure) tree.Error!void {
     const entries = try t.list(a, dir, failure);
     for (entries) |e| {
         if (e.kind == .file and std.mem.eql(u8, e.name, build_file)) try dirs.append(a, dir);

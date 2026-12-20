@@ -23,6 +23,7 @@ engine_module(
         "output.zig",
         "stored_graph.zig",
         "traverse.zig",
+        "write_graph.zig",
     ],
     test_srcs = [
         "affected_test.zig",
@@ -36,6 +37,7 @@ engine_module(
         "stored_graph_test.zig",
         # The store in memory and the writer of the tables the stored graph's and the commands' tests read.
         "stored_kit_test.zig",
+        "write_graph_test.zig",
     ],
     # The `buildrules` program runs the commands of command.zig; the checks of tools/guards evaluate their queries over json_graph.zig's graph.
     visibility = [

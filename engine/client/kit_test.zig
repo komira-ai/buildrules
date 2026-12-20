@@ -2,7 +2,7 @@
 //! and helpers that make the files of a working tree in a test's scratch directory.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const graph = @import("graph");
+const graph = @import("buck2_graph").graph;
 
 /// Objects in memory. `puts` is every key written, in order; `asks` every key asked about (its first byte read). `fail_ask` fails every
 /// question with that error, `fail_put` every write; `racing` answers every question `NotFound` and every write `Exists`, as a store
