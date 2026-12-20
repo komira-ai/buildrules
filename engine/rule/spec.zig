@@ -30,8 +30,7 @@
 //! which engine/config applies to each target of the rule; another value is refused (``cfg parameter is not a transition object: 1``)
 //! when the arguments are bound. `supports_incoming_transition` is recorded and read by nothing yet; `uses_plugins`, a list or a tuple of
 //! plugin kinds (plugins.zig), is what engine/config gives the rule's targets as execution dependencies and engine/analysis as
-//! `ctx.plugins`. A rule is called
-//! by package.zig (`call`).
+//! `ctx.plugins`. A rule is called by package.zig (`call`).
 //!
 //! `anon_rule(*, impl, attrs, doc = "", artifact_promise_mappings)` (Buck2's `anon_rule`) makes a rule for `anon_target` (engine/anon):
 //! `artifact_promise_mappings` is a dict of names to functions, each of which picks an artifact from the providers the implementation

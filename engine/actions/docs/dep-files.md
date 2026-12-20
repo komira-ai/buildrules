@@ -58,5 +58,5 @@ digest counted by the key, when:
 
 Every other tagged input is left out of the key: its entry in `Resolution.inputs` is null (engine/key/action_key.zig). A line naming a
 path that is no input is read and changes nothing. The job that runs an action by its key is to make that resolution once the action
-ran; no job does yet, and `narrow` with the key test (`action key: a tagged input is excluded from the key when the dep file says it was
-unread`) is what this page describes.
+ran. No job does yet: `narrow` (engine/actions/dep_file.zig) gives the inputs a key keeps, and the key test `action key: a tagged input
+is excluded from the key when the dep file says it was unread` reads a key from them.

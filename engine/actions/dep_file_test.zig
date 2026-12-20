@@ -71,7 +71,7 @@ test "dep file: an input every dep file that tags it leaves unnamed is left out;
     // Both written, naming nothing: both tagged inputs are left out.
     try t.expectEqual([3]bool{ false, true, false }, try kept(&.{ "", "" }));
     // Both written, neither names input 2 (a directory) nor anything below it: left out.
-    try t.expectEqual([3]bool{ false, true, false }, try kept(&.{ "src/b.c\n", "gen" ++ "x/y\n" }));
+    try t.expectEqual([3]bool{ false, true, false }, try kept(&.{ "src/b.c\n", "genx/y\n" }));
     // A path below the directory input keeps it; `inc` above input 0 keeps it; lines trimmed, blank ones skipped.
     try t.expectEqual([3]bool{ true, true, true }, try kept(&.{ "\n  inc \r\n\t\n", "gen/dir/x.h" }));
     // The exact path, in the second dep file only, keeps input 2.
