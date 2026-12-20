@@ -1402,6 +1402,7 @@ group(name = "floors", deps = [
     "//rules/rust:coverage_floor",
     "//rules/rust:coverage_cargo_shape_floor",
     "//rules/rust:coverage_crate_patch_floor",
+    "//rules/rust:coverage_rust_tests_floor",
     "//rules/rust:coverage_sync_patch_floor",
     "//rules/rust:coverage_units_check_floor",
     "//rules/toolbox:coverage_floor",
