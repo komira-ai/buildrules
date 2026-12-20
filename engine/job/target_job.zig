@@ -16,9 +16,21 @@
 //!    key that does not answer it.
 //! 6. **Actions.** Each action runs through the executor (executor.zig), in the order action_inputs.zig gives, its inputs made there. A
 //!    command that fails ends the job (`Outcome.failed`) and writes no result record. An action that reads an output of a dynamic step is
-//!    deferred; while one is, the job writes no result record and reports the steps as not run (`Outcome.pending`).
-//! 7. **Result.** The providers are stored as a blob in the provider format, then the result record (engine/store's `tr_record`) under the
-//!    key, create-only: when another job wrote one first, its record stays and is the answer.
+//!    deferred until the step ran.
+//! 7. **Dynamic steps.** The job then runs the target's dynamic steps (engine/dynamic), a second analysis inside the same job, in rounds:
+//!    each round runs every action that can run, then, in the order of their numbers, each step not yet run, given the bytes of what it
+//!    reads (action_inputs.zig's `content`). A step whose inputs are not made yet waits for a later round; a round counts when a step ran. The actions a step registers join
+//!    the target's, and the steps it registers wait for the next round. A step runs its own function, the one the record of the step
+//!    (`dynamic.Pending`) holds, from the module this job loaded and analysed the target in, with the values the record captured.
+//!    - A step whose analysis fails refuses the job (`Refusal.analysis`), naming the step.
+//!    - More than `Inputs.max_rounds` rounds (`--dynamic-max-rounds`) refuses the job (`Refusal.dynamic_rounds`), naming the steps not
+//!      run: a step that registers a step that registers a step... never ends otherwise.
+//!    - A round in which no action and no step ran ends the job (`Outcome.pending`): each step not run and what it waits for, each
+//!      action not run, and no result record. This is a step that reads a file whose bytes the store does not hold, or an action that
+//!      reads an output of a dependency's step that the dependency's result lacks.
+//! 8. **Result.** The providers are stored as a blob in the provider format, then the result record (engine/store's `tr_record`) under the
+//!    key, create-only: when another job wrote one first, its record stays and is the answer. The record lists the outputs and the action
+//!    keys of every action that ran, the steps' actions among them.
 //!
 //! **Namespaces.** A trusted job reads and writes the shared namespace. Any other job writes the private namespace of its principal and
 //! reads that namespace, then the shared one (docs/store-layout.md). The class is the caller's to give (the job layer knows who asked);
@@ -48,6 +60,7 @@ const store = @import("store");
 const records = store.records;
 const tr = store.tr_record;
 const ac = store.ac_record;
+const dynamic = @import("dynamic");
 const executor = @import("executor.zig");
 const action_inputs = @import("action_inputs.zig");
 const store_watch = @import("store_watch.zig");
@@ -110,7 +123,17 @@ pub const Inputs = struct {
     executor: executor.Options = .{},
     /// The properties of the execution platform, as its executor reports them: in each action key.
     platform_properties: []const record.Pair = &.{},
+    /// The most rounds of dynamic steps the job runs (step 7 of the file comment): what `--dynamic-max-rounds` sets, which takes 1 or
+    /// more. With 0 a target with a step is refused.
+    max_rounds: u32 = default_max_rounds,
 };
+
+/// The rounds of dynamic steps a job runs at most when its caller sets none. A round runs each step whose inputs are made, so a target
+/// needs as many as its longest chain of steps, each reading what the step before made or registered by it.
+pub const default_max_rounds: u32 = 1000;
+
+/// The flag of the `job-build` command that sets `Inputs.max_rounds`.
+pub const max_rounds_flag = "--dynamic-max-rounds";
 
 /// A record found under the expected key.
 pub const Hit = struct {
@@ -143,12 +166,16 @@ pub const Step = struct {
     /// The file and the name of its function.
     module: []const u8,
     function: []const u8,
+    /// What it waits for: the path of a file it reads (`cell//path` for a source), or `dynamic step <n>` for a step whose providers it
+    /// reads.
+    waits: []const u8,
 };
 
-/// A target whose dynamic steps have not run: no result record was written.
+/// A target whose dynamic steps cannot all run: no result record was written.
 pub const Pending = struct {
+    /// Each step not run, in the order of their numbers.
     steps: []const Step,
-    /// The category and identifier of each action that waits for a step.
+    /// The category and identifier of each action not run.
     deferred: []const []const u8,
     ran: usize,
 };
@@ -183,10 +210,12 @@ pub const Refusal = enum {
     key_mismatch,
     /// The providers cannot be stored.
     unstorable,
-    /// An input of an action cannot be made, or two actions read from each other.
+    /// An input of an action, or a file a dynamic step reads, cannot be made; or two actions read from each other.
     input,
     /// The executor refused an action (executor.zig's `Error`, action_key.zig's refusals).
     action,
+    /// The dynamic steps did not end within `Inputs.max_rounds` rounds.
+    dynamic_rounds,
 };
 
 pub const Refused = struct { kind: Refusal, message: []const u8 };
@@ -325,43 +354,34 @@ const Job = struct {
         });
 
         j.failure.step = "actions";
-        var ran: usize = 0;
-        var keys: std.ArrayList(Digest) = .empty;
-        const done = try a.alloc(?[]const ac.Output, res.actions.len);
-        @memset(done, null);
-        var ir: action_inputs.Refusal = .{};
-        const p = action_inputs.plan(a, res.actions, &ir) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.Cycle => return j.refuse(.input, "{s}: {s}", .{ j.target, ir.message }),
-        };
+        var w: Work = .{};
+        try w.all.appendSlice(a, res.actions);
+        try w.done.appendNTimes(a, null, res.actions.len);
         const dep_outputs = try a.alloc([]const ac.Output, j.deps.len);
         for (j.deps, dep_outputs) |d, *o| o.* = d.hit.record.outputs;
-        for (p.order) |i| {
-            const r = res.actions[i];
-            const src: action_inputs.Sources = .{ .tree = j.in.tree, .resolver = j.resolver, .store = j.in.store, .actions = res.actions, .done = done, .deps = dep_outputs };
-            const ins = action_inputs.resolve(a, src, r, &ir) catch |e| switch (e) {
-                error.InputRefused => return j.refuse(.input, "{s}: action `{s}`: {s}", .{ j.target, try nameOf(a, r), ir.message }),
-                else => return e,
+        w.deps = dep_outputs;
+        try w.queue.ensureTotalCapacity(a, res.pending.len);
+        for (res.pending) |p| w.queue.appendAssumeCapacity(.{ .step = p });
+        var rounds: u32 = 0;
+        while (true) {
+            const before = w.executed;
+            j.failure.step = "actions";
+            const p = switch (try j.runReady(&w)) {
+                .failed => |f| return .{ .failed = f },
+                .plan => |x| x,
             };
-            switch (try j.execute(.{ .record = r, .inputs = ins, .platform = j.in.platform_properties })) {
-                .hit => |h| {
-                    done[i] = h.outputs;
-                    try keys.append(a, h.key.digest);
-                },
-                .ran => |x| {
-                    done[i] = x.outputs;
-                    try keys.append(a, x.key.digest);
-                    ran += 1;
-                },
-                .failed => |f| return .{ .failed = .{ .action = try nameOf(a, r), .status = f.status, .stdout = f.stdout, .stderr = f.stderr } },
+            if (w.queue.items.len == 0 and p.deferred.len == 0) break;
+            var stepped = false;
+            if (w.queue.items.len != 0) {
+                if (rounds == j.in.max_rounds) return j.refuse(.dynamic_rounds, "{s}: its dynamic steps did not end within {d} rounds ({s}); not run: {s}", .{
+                    j.target, j.in.max_rounds, max_rounds_flag, try j.namesOf(w.queue.items),
+                });
+                j.failure.step = "dynamic";
+                stepped = try j.runSteps(&w);
+                rounds += @intFromBool(stepped);
             }
-        }
-        if (res.pending.len != 0 or p.deferred.len != 0) {
-            const steps = try a.alloc(Step, res.pending.len);
-            for (res.pending, steps) |s, *o| o.* = .{ .index = s.index, .module = s.module(), .function = s.name() };
-            const deferred = try a.alloc([]const u8, p.deferred.len);
-            for (p.deferred, deferred) |i, *o| o.* = try nameOf(a, res.actions[i]);
-            return .{ .pending = .{ .steps = steps, .deferred = deferred, .ran = ran } };
+            // Nothing ran: no later round runs anything either.
+            if (!stepped and w.executed == before) return .{ .pending = try j.pendingOf(&w, p) };
         }
 
         j.failure.step = "result";
@@ -375,8 +395,8 @@ const Job = struct {
         const rec: tr.Record = .{
             .key = g.key.digest,
             .providers = try records.put_blob(j.in.store, bytes),
-            .outputs = try outputsOf(a, done),
-            .actions = try sorted(a, keys.items),
+            .outputs = try outputsOf(a, w.done.items),
+            .actions = try sorted(a, w.keys.items),
             .tests = &.{},
             .validity = g.validity,
             .engine = j.in.engine,
@@ -389,7 +409,7 @@ const Job = struct {
             .record = rec,
             .put = put,
             .cutoff = null,
-            .ran = ran,
+            .ran = w.ran,
             .providers = res.providers,
         };
         if (put == .existed) {
@@ -402,6 +422,105 @@ const Job = struct {
         }
         built.cutoff = cutoffOf(j.in.trunk, built.digest);
         return .{ .built = built };
+    }
+
+    /// Where action_inputs.zig finds what the actions of `w` read.
+    fn sources(j: *const Job, w: *const Work) action_inputs.Sources {
+        return .{ .tree = j.in.tree, .resolver = j.resolver, .store = j.in.store, .actions = w.all.items, .done = w.done.items, .deps = w.deps };
+    }
+
+    const Ready = union(enum) { plan: action_inputs.Plan, failed: Failed };
+
+    /// Runs every action of `w` that has not run and whose inputs are made (step 6 of the file comment); gives the plan they ran by, or the
+    /// command that failed.
+    fn runReady(j: *Job, w: *Work) anyerror!Ready {
+        const a = j.a;
+        var ir: action_inputs.Refusal = .{};
+        const p = action_inputs.plan(a, w.all.items, w.deps, &ir) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Cycle => return j.refuse(.input, "{s}: {s}", .{ j.target, ir.message }),
+        };
+        for (p.order) |i| {
+            if (w.done.items[i] != null) continue;
+            const r = w.all.items[i];
+            const ins = action_inputs.resolve(a, j.sources(w), r, &ir) catch |e| switch (e) {
+                error.InputRefused => return j.refuse(.input, "{s}: action `{s}`: {s}", .{ j.target, try nameOf(a, r), ir.message }),
+                else => return e,
+            };
+            w.executed += 1;
+            switch (try j.execute(.{ .record = r, .inputs = ins, .platform = j.in.platform_properties })) {
+                .hit => |h| {
+                    w.done.items[i] = h.outputs;
+                    try w.keys.append(a, h.key.digest);
+                },
+                .ran => |x| {
+                    w.done.items[i] = x.outputs;
+                    try w.keys.append(a, x.key.digest);
+                    w.ran += 1;
+                },
+                .failed => |f| return .{ .failed = .{ .action = try nameOf(a, r), .status = f.status, .stdout = f.stdout, .stderr = f.stderr } },
+            }
+        }
+        return .{ .plan = p };
+    }
+
+    /// Runs, in the order of their numbers, each step of `w` that was queued before this round (step 7 of the file comment): a step that
+    /// ran adds its actions and its steps to `w`, a step that waits stays queued with what it waits for. Gives whether a step ran.
+    fn runSteps(j: *Job, w: *Work) anyerror!bool {
+        const a = j.a;
+        const now = try a.dupe(Queued, w.queue.items);
+        w.queue.clearRetainingCapacity();
+        var stepped = false;
+        for (now) |q| {
+            var reads: Reads = .{ .bytes = try j.readsOf(w, q.step) };
+            var af: analysis.Failure = .{};
+            const o = dynamic.step(a, q.step, reads.contents(), &af) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.AnalysisFailed => return j.refuse(.analysis, "{s}: dynamic step {d} ({s} {s}): {s}", .{ j.target, q.step.index, q.step.module(), q.step.name(), af.message }),
+            };
+            switch (o) {
+                .waiting => |x| try w.queue.append(a, .{ .step = q.step, .waits = try waitsOf(a, x) }),
+                .done => |d| {
+                    stepped = true;
+                    try w.all.appendSlice(a, d.records);
+                    try w.done.appendNTimes(a, null, d.records.len);
+                    for (d.pending) |p| try w.queue.append(a, .{ .step = p });
+                },
+            }
+        }
+        std.mem.sort(Queued, w.queue.items, {}, Queued.before);
+        return stepped;
+    }
+
+    /// The bytes of each file the step `p` reads, in the order of `p.inputs`: null for one that has none yet.
+    fn readsOf(j: *Job, w: *const Work, p: *const dynamic.Pending) anyerror![]const ?[]const u8 {
+        const a = j.a;
+        const out = try a.alloc(?[]const u8, p.inputs.len);
+        for (p.inputs, out) |x, *o| {
+            var ir: action_inputs.Refusal = .{};
+            o.* = action_inputs.content(a, j.sources(w), try actions.registry.inputOf(a, x), &ir) catch |e| switch (e) {
+                error.InputRefused => return j.refuse(.input, "{s}: dynamic step {d} ({s} {s}): {s}", .{ j.target, p.index, p.module(), p.name(), ir.message }),
+                else => return e,
+            };
+        }
+        return out;
+    }
+
+    /// What the job gives when a round ran nothing (step 7 of the file comment): each step queued and each action not run.
+    fn pendingOf(j: *Job, w: *const Work, p: action_inputs.Plan) Allocator.Error!Pending {
+        const a = j.a;
+        const steps = try a.alloc(Step, w.queue.items.len);
+        for (w.queue.items, steps) |q, *o| o.* = .{ .index = q.step.index, .module = q.step.module(), .function = q.step.name(), .waits = q.waits };
+        const deferred = try a.alloc([]const u8, p.deferred.len);
+        for (p.deferred, deferred) |i, *o| o.* = try nameOf(a, w.all.items[i]);
+        return .{ .steps = steps, .deferred = deferred, .ran = w.ran };
+    }
+
+    /// `dynamic step <n> (<module> <function>)` for each step of `qs`, separated by a comma.
+    fn namesOf(j: *Job, qs: []const Queued) Allocator.Error![]const u8 {
+        var out: std.Io.Writer.Allocating = .init(j.a);
+        for (qs, 0..) |q, i| out.writer.print("{s}dynamic step {d} ({s} {s})", .{ if (i == 0) "" else ", ", q.step.index, q.step.module(), q.step.name() }) catch return error.OutOfMemory;
+        return out.written();
     }
 
     /// The target, configured for the platform, after reading RULES.toml and evaluating its package.
@@ -508,6 +627,62 @@ const Job = struct {
         };
     }
 };
+
+/// The actions of a job and the steps it has still to run (steps 6 and 7 of the file comment).
+const Work = struct {
+    /// The target's actions, then those of each step in the order the steps ran.
+    all: std.ArrayList(record.Record) = .empty,
+    /// What each action of `all` gave, by its index: null for one that has not run.
+    done: std.ArrayList(?[]const ac.Output) = .empty,
+    /// The outputs of each dependency's result record.
+    deps: []const []const ac.Output = &.{},
+    /// The steps not run, in the order of their numbers.
+    queue: std.ArrayList(Queued) = .empty,
+    /// The key of each action that ran or was found, in the order of that.
+    keys: std.ArrayList(Digest) = .empty,
+    /// The actions run through the executor, and of those the ones that ran (the others were cache hits).
+    executed: usize = 0,
+    ran: usize = 0,
+};
+
+/// A step not run, and what it waited for in the last round it was tried in (empty before that).
+const Queued = struct {
+    step: *dynamic.Pending,
+    waits: []const u8 = "",
+
+    fn before(_: void, x: Queued, y: Queued) bool {
+        return x.step.index < y.step.index;
+    }
+};
+
+/// The bytes of the files a step reads (`dynamic.Contents`), by the order the step asks for them: engine/dynamic's `step` asks once for
+/// each of `Pending.inputs`, in order, and stops at the first with none.
+const Reads = struct {
+    bytes: []const ?[]const u8,
+    next: usize = 0,
+
+    fn contents(r: *Reads) dynamic.Contents {
+        return .{ .ctx = r, .get = get };
+    }
+
+    fn get(ctx: *anyopaque, _: Allocator, _: record.Input) Allocator.Error!?[]const u8 {
+        const r: *Reads = @ptrCast(@alignCast(ctx));
+        defer r.next += 1;
+        return r.bytes[r.next];
+    }
+};
+
+/// What a step waits for, as `Step.waits` says it.
+fn waitsOf(a: Allocator, x: dynamic.steps.Waiting) Allocator.Error![]const u8 {
+    return switch (x) {
+        .step => |p| std.fmt.allocPrint(a, "dynamic step {d}", .{p.index}),
+        .artifact => |in| switch (in.base) {
+            .source => |s| std.fmt.allocPrint(a, "{s}//{s}", .{ s.cell, s.path }),
+            .output => |o| o.path,
+            .dynamic => |o| o.path,
+        },
+    };
+}
 
 /// A sandbox that remembers the error its inner sandbox gave.
 const Watch = struct {

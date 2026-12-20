@@ -1,5 +1,5 @@
 //! The target job's (target_job.zig) refusals, errors and rarer outcomes, over a repository in memory: each kind of refusal with its message
-//! and the step it came in, an error of the sandbox, a target with dynamic steps, early cutoff on a hit and on a build, a result found in
+//! and the step it came in, an error of the sandbox, dynamic steps that cannot run, early cutoff on a hit and on a build, a result found in
 //! the shared namespace by an untrusted job, a result record that exists whose objects were lost, and the actions found in the cache. The
 //! two sweeps over a set of scenarios are in target_job_sweep_test.zig, which takes its repositories and stores from this file.
 const std = @import("std");
@@ -8,6 +8,7 @@ const graph = @import("buck2_graph").graph;
 const store = @import("store");
 const records = store.records;
 const ac = store.ac_record;
+const tr = store.tr_record;
 const executor = @import("executor.zig");
 const target_job = @import("target_job.zig");
 const kit = @import("kit_test.zig");
@@ -57,6 +58,143 @@ pub const dynamic_defs =
     \\    ctx.actions.dynamic_output(dynamic = [mid], outputs = [out.as_output()], f = f)
     \\    copy = ctx.actions.copy_file("copy.txt", out)
     \\    return [DefaultInfo(default_output = copy)]
+    \\lib = rule(impl = _lib, attrs = {})
+    \\
+;
+
+/// Two steps of `dynamic_output_new`: `_a` reads the file an action wrote, `_b` the providers `_a` returns.
+pub const chained_defs =
+    \\def _a(actions, src, out):
+    \\    actions.write(out, src.read_string())
+    \\    return []
+    \\A = dynamic_actions(impl = _a, attrs = {"src": dynattrs.artifact_value(), "out": dynattrs.output()})
+    \\def _b(actions, v, out):
+    \\    actions.write(out, "after a")
+    \\    return []
+    \\B = dynamic_actions(impl = _b, attrs = {"v": dynattrs.dynamic_value(), "out": dynattrs.output()})
+    \\def _lib(ctx):
+    \\    mid = ctx.actions.write("mid.txt", "m")
+    \\    a = ctx.actions.declare_output("a.txt")
+    \\    b = ctx.actions.declare_output("b.txt")
+    \\    va = ctx.actions.dynamic_output_new(A(src = mid, out = a.as_output()))
+    \\    ctx.actions.dynamic_output_new(B(v = va, out = b.as_output()))
+    \\    return [DefaultInfo(default_outputs = [a, b])]
+    \\lib = rule(impl = _lib, attrs = {})
+    \\
+;
+
+/// A step that registers a step: `f` (step 0) writes `x` and registers `g` (step 2), which reads `x` and writes `a`; `h` (step 1) writes
+/// `b`. `g` can run only once the write of `x` ran, a round after `f`.
+pub const nested_defs =
+    \\def _lib(ctx):
+    \\    a = ctx.actions.declare_output("a")
+    \\    b = ctx.actions.declare_output("b")
+    \\    def f(ctx, artifacts, outputs):
+    \\        x = ctx.actions.declare_output("x.txt")
+    \\        ctx.actions.write(x, "from f")
+    \\        def g(ctx, artifacts, outputs):
+    \\            ctx.actions.write(outputs[a].as_output(), artifacts[x].read_string() + ", then g")
+    \\        ctx.actions.dynamic_output(dynamic = [x], outputs = [outputs[a].as_output()], f = g)
+    \\    def h(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[b].as_output(), "h")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [a.as_output()], f = f)
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [b.as_output()], f = h)
+    \\    both = ctx.actions.declare_output("both.txt")
+    \\    ctx.actions.run(cmd_args("cat", a, b, both.as_output()), category = "cat")
+    \\    return [DefaultInfo(default_output = both)]
+    \\lib = rule(impl = _lib, attrs = {})
+    \\
+;
+
+/// Two steps whose function registers the same function as a step again, for the output it was given: they never end.
+pub const endless_defs =
+    \\def _again(ctx, artifacts, outputs):
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [list(outputs.values())[0].as_output()], f = _again)
+    \\def _lib(ctx):
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = _again)
+    \\    other = ctx.actions.declare_output("other.txt")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [other.as_output()], f = _again)
+    \\    return [DefaultInfo(default_outputs = [out, other])]
+    \\lib = rule(impl = _lib, attrs = {})
+    \\
+;
+
+/// A rule whose dynamic step reads its source `src`.
+pub const source_step_defs =
+    \\def _lib(ctx):
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    src = ctx.attrs.src
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[out].as_output(), artifacts[src].read_string())
+    \\    ctx.actions.dynamic_output(dynamic = [src], outputs = [out.as_output()], f = f)
+    \\    return [DefaultInfo(default_output = out)]
+    \\lib = rule(impl = _lib, attrs = {"src": attrs.source()})
+    \\
+;
+
+/// A rule whose second dynamic step reads the output the first binds.
+pub const step_reads_step_defs =
+    \\def _lib(ctx):
+    \\    a = ctx.actions.declare_output("a.txt")
+    \\    b = ctx.actions.declare_output("b.txt")
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[a].as_output(), "a")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [a.as_output()], f = f)
+    \\    def g(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[b].as_output(), artifacts[a].read_string() + "b")
+    \\    ctx.actions.dynamic_output(dynamic = [a], outputs = [b.as_output()], f = g)
+    \\    return [DefaultInfo(default_output = b)]
+    \\lib = rule(impl = _lib, attrs = {})
+    \\
+;
+
+/// `maker` binds its output to a dynamic step and gives it in `DynOut`; `user` copies the output its dependency gives.
+pub const maker_defs =
+    \\DynOut = provider(fields = ["out"])
+    \\def _maker(ctx):
+    \\    out = ctx.actions.declare_output("made.txt")
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[out].as_output(), "made by a step")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
+    \\    return [DefaultInfo(default_output = out), DynOut(out = out)]
+    \\maker = rule(impl = _maker, attrs = {})
+    \\def _user(ctx):
+    \\    out = ctx.actions.copy_file("used.txt", ctx.attrs.dep[DynOut].out)
+    \\    return [DefaultInfo(default_output = out)]
+    \\user = rule(impl = _user, attrs = {"dep": attrs.dep()})
+    \\
+;
+
+pub const maker_build =
+    \\load("//p:defs.bzl", "maker", "user")
+    \\maker(name = "m")
+    \\user(name = "u", dep = ":m")
+    \\
+;
+
+/// A rule whose dynamic step fails.
+pub const failing_step_defs =
+    \\def _lib(ctx):
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    def f(ctx, artifacts, outputs):
+    \\        fail("no step today")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = f)
+    \\    return [DefaultInfo(default_output = out)]
+    \\lib = rule(impl = _lib, attrs = {})
+    \\
+;
+
+/// A rule whose dynamic step reads the directory an action wrote.
+pub const directory_step_defs =
+    \\def _lib(ctx):
+    \\    d = ctx.actions.declare_output("d", dir = True)
+    \\    ctx.actions.run(cmd_args("mk", d.as_output()), category = "mk")
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[out].as_output(), "x")
+    \\    ctx.actions.dynamic_output(dynamic = [d], outputs = [out.as_output()], f = f)
+    \\    return [DefaultInfo(default_output = out)]
     \\lib = rule(impl = _lib, attrs = {})
     \\
 ;
@@ -539,25 +677,90 @@ test "target job failures: an error of the sandbox is error.SandboxFailed with t
     try t.expectEqual(@as(usize, 0), r.count("/ac/"));
 }
 
-test "target job failures: a target with a dynamic step runs what it can, names the step and the deferred action, and writes no result (defect: a result stored for a build that is not done)" {
+test "target job failures: a dynamic step whose file has no bytes in the store ends the job with each step not run, what it waits for, and each action not run, and writes no result (defect: a job that waits for ever, or stores a result for a build that is not done)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
     var r: rk.Repo = undefined;
     try initPackage(&r, a, dynamic_defs, bare_build);
-    const o = try r.run("//p:a", rk.trusted);
+    var in = r.inputs("//p:a", rk.trusted, try r.keyOf("//p:a", rk.trusted));
+    // The write of mid.txt stores its bytes, which the store then answers as missing.
+    var lossy: Lossy = .{ .m = r.m, .hide_get = true };
+    in.store = lossy.store();
+    const o = (try attemptIn(a, in)).outcome;
     try t.expect(o == .pending);
     const p = o.pending;
     try t.expectEqual(@as(usize, 1), p.steps.len);
     try t.expectEqual(@as(u32, 0), p.steps[0].index);
     try t.expectEqualStrings("f", p.steps[0].function);
-    try rk.expectContains(p.steps[0].module, "defs.bzl");
+    try t.expectEqualStrings("root//p/defs.bzl", p.steps[0].module);
+    try expectEndsWith(p.steps[0].waits, "/mid.txt");
     try t.expectEqual(@as(usize, 1), p.deferred.len);
-    try rk.expectContains(p.deferred[0], "copy");
+    try expectStartsWith(p.deferred[0], "copy ");
     // The write of `mid.txt` ran; the copy that waits for the step did not.
     try t.expectEqual(@as(usize, 1), p.ran);
     try t.expectEqual(@as(usize, 1), r.count("/ac/"));
     try t.expectEqual(@as(usize, 0), r.count("/tr/"));
+}
+
+test "target job failures: a step whose source file the store lost waits for it by its cell and path (defect: a source named as an output)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try r.init(a, try filesWith(a, &.{}, &.{ .{ "p/defs.bzl", source_step_defs }, .{ "p/RULES", "load(\"//p:defs.bzl\", \"lib\")\nlib(name = \"a\", src = \"in.txt\")\n" }, .{ "p/in.txt", "from the tree" } }));
+    var in = r.inputs("//p:a", rk.trusted, try r.keyOf("//p:a", rk.trusted));
+    var lossy: Lossy = .{ .m = r.m, .hide_get = true };
+    in.store = lossy.store();
+    const o = (try attemptIn(a, in)).outcome;
+    try t.expect(o == .pending);
+    try t.expectEqual(@as(usize, 1), o.pending.steps.len);
+    try t.expectEqualStrings("root//p/in.txt", o.pending.steps[0].waits);
+    try t.expectEqual(@as(usize, 0), o.pending.deferred.len);
+    try t.expectEqual(@as(usize, 0), o.pending.ran);
+}
+
+test "target job failures: an action reading an output of its dependency's step that the dependency's result lacks ends the job with that action not run and no step (defect: the job waits for a step of its own that does not exist)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try initPackage(&r, a, maker_defs, maker_build);
+    _ = try r.build("//p:m", rk.trusted);
+    // The record of //p:m without its outputs.
+    for (r.m.objects.keys(), r.m.objects.values()) |k, *v| {
+        if (std.mem.indexOf(u8, k, "/tr/") == null) continue;
+        var rec = try tr.decode(a, v.*);
+        rec.outputs = &.{};
+        v.* = try tr.encode(a, rec);
+    }
+    const o = try r.run("//p:u", rk.trusted);
+    try t.expect(o == .pending);
+    try t.expectEqual(@as(usize, 0), o.pending.steps.len);
+    try t.expectEqual(@as(usize, 1), o.pending.deferred.len);
+    try expectStartsWith(o.pending.deferred[0], "copy ");
+    // The record of //p:m alone: none of //p:u.
+    try t.expectEqual(@as(usize, 1), r.count("/tr/"));
+}
+
+test "target job failures: a step that waits for the providers of a step that cannot run is reported as waiting for that step (defect: the wait named as a file)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try initPackage(&r, a, chained_defs, bare_build);
+    var in = r.inputs("//p:a", rk.trusted, try r.keyOf("//p:a", rk.trusted));
+    var lossy: Lossy = .{ .m = r.m, .hide_get = true };
+    in.store = lossy.store();
+    const o = (try attemptIn(a, in)).outcome;
+    try t.expect(o == .pending);
+    const p = o.pending;
+    try t.expectEqual(@as(usize, 2), p.steps.len);
+    try expectEndsWith(p.steps[0].waits, "/mid.txt");
+    try t.expectEqual(@as(u32, 1), p.steps[1].index);
+    try t.expectEqualStrings("_b", p.steps[1].function);
+    try t.expectEqualStrings("dynamic step 0", p.steps[1].waits);
+    try t.expectEqual(@as(usize, 0), p.deferred.len);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

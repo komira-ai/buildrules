@@ -1,9 +1,11 @@
 //! The inputs of a target's actions, as the target job hands them to the executor (executor.zig): the order its actions run in, and what
 //! each input of an action is.
 //!
-//! **Order.** An action that reads an output of another action of the same analysis runs after it (`plan`): the actions run in the order
-//! the analysis registered them, each moved after the actions it reads from. An action that reads an output of a dynamic step (an input of
-//! kind `dynamic`), or reads from such an action, is deferred: it runs once the step has run, which is not this module's to do.
+//! **Order.** An action that reads an output of another action of the same target runs after it (`plan`): the actions run in the order
+//! they were registered, each moved after the actions it reads from. An output of a dynamic step (an input of kind `dynamic`) is an output
+//! of the action of the step that writes it, once the step ran and the job added the step's actions to the target's; until then an action
+//! that reads it, or reads from such an action, is deferred. Running the steps is the job's (target_job.zig). A dependency's output bound
+//! to one of its dynamic steps is in that dependency's result, and defers nothing.
 //!
 //! **Inputs.** Each input of an action's record becomes one executor input at its path below the project's root (`resolve`):
 //!
@@ -17,6 +19,10 @@
 //! A source file is given the mode 0644 and a source directory 0755: the tree answers a file's kind and size, not its mode bits. A link
 //! of the tree, or anything that is not a file or a directory, cannot be read through it and is refused, as is an input that is none of
 //! the rows above. Each refusal fills `Refusal.message` with the input's path and why.
+//!
+//! **Content.** A dynamic step reads the bytes of the files it reads (`content`): a source file's from the tree, an output's from the store,
+//! found as `resolve` finds it. An output whose action has not run, or a step's output no action of the target writes yet, has no content
+//! yet (null), nor has a file whose bytes the store does not hold. A directory or a link is refused: a step reads a file's bytes.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -42,6 +48,12 @@ pub const Plan = struct {
     deferred: []const u32,
 };
 
+/// Whether `outs` (the outputs of each dependency's result record) holds an output at `path`.
+fn inDeps(deps: []const []const ac.Output, path: []const u8) bool {
+    for (deps) |outs| if (find(outs, path) != null) return true;
+    return false;
+}
+
 /// The action of `rs` that writes the output at `path`, or null when none does.
 fn producer(rs: []const record.Record, path: []const u8) ?u32 {
     for (rs, 0..) |r, i| for (r.outputs) |o| {
@@ -50,30 +62,49 @@ fn producer(rs: []const record.Record, path: []const u8) ?u32 {
     return null;
 }
 
-/// The path an input of kind `output` is written under by its action: the directory output it is below (`Input.tree`), else its own.
+/// The path an output input is written under by its action: the directory output it is below (`Input.tree`), else its own. Null for
+/// a source.
 fn writtenAt(in: record.Input) ?[]const u8 {
     return switch (in.base) {
         .output => |o| in.tree orelse o.path,
-        else => null,
+        .dynamic => |o| in.tree orelse o.path,
+        .source => null,
     };
+}
+
+/// Whether `in` is an output of a dynamic step that no action of `rs` writes and no dependency's result holds: a step that has not run.
+fn unmade(rs: []const record.Record, deps: []const []const ac.Output, in: record.Input) bool {
+    if (in.base != .dynamic) return false;
+    const at = writtenAt(in).?;
+    return producer(rs, at) == null and !inDeps(deps, at);
 }
 
 const Mark = enum { unseen, visiting, placed, deferred };
 
-/// The order of the actions `rs` (the file comment). Two actions that read from each other cannot both run first: `error.Cycle`, with
-/// the message naming the output of the first action found on the cycle.
-pub fn plan(a: Allocator, rs: []const record.Record, refusal: *Refusal) (Allocator.Error || error{Cycle})!Plan {
+/// The order of the actions `rs` (the file comment), `deps` the outputs of each dependency's result record. Two actions that read from
+/// each other cannot both run first: `error.Cycle`, with the message naming the output of the first action found on the cycle.
+pub fn plan(a: Allocator, rs: []const record.Record, deps: []const []const ac.Output, refusal: *Refusal) (Allocator.Error || error{Cycle})!Plan {
     const marks = try a.alloc(Mark, rs.len);
     @memset(marks, .unseen);
     var order: std.ArrayList(u32) = .empty;
-    for (0..rs.len) |i| _ = try visit(a, rs, marks, @intCast(i), &order, refusal);
+    const g: Graph = .{ .rs = rs, .deps = deps, .marks = marks };
+    for (0..rs.len) |i| _ = try visit(a, g, @intCast(i), &order, refusal);
     var deferred: std.ArrayList(u32) = .empty;
     for (marks, 0..) |m, i| if (m == .deferred) try deferred.append(a, @intCast(i));
     return .{ .order = order.items, .deferred = deferred.items };
 }
 
+/// What `plan` walks: the actions, the dependencies' outputs, and the mark of each action.
+const Graph = struct {
+    rs: []const record.Record,
+    deps: []const []const ac.Output,
+    marks: []Mark,
+};
+
 /// Places the action `i` after the actions it reads from: whether it runs (false when it is deferred).
-fn visit(a: Allocator, rs: []const record.Record, marks: []Mark, i: u32, order: *std.ArrayList(u32), refusal: *Refusal) (Allocator.Error || error{Cycle})!bool {
+fn visit(a: Allocator, g: Graph, i: u32, order: *std.ArrayList(u32), refusal: *Refusal) (Allocator.Error || error{Cycle})!bool {
+    const rs = g.rs;
+    const marks = g.marks;
     switch (marks[i]) {
         .placed => return true,
         .deferred => return false,
@@ -86,10 +117,10 @@ fn visit(a: Allocator, rs: []const record.Record, marks: []Mark, i: u32, order: 
     marks[i] = .visiting;
     var runs = true;
     for (rs[i].inputs) |in| {
-        if (in.base == .dynamic) runs = false;
+        if (unmade(rs, g.deps, in)) runs = false;
         const at = writtenAt(in) orelse continue;
         const p = producer(rs, at) orelse continue;
-        if (!try visit(a, rs, marks, p, order, refusal)) runs = false;
+        if (!try visit(a, g, p, order, refusal)) runs = false;
     }
     marks[i] = if (runs) .placed else .deferred;
     if (runs) try order.append(a, i);
@@ -101,9 +132,9 @@ pub const Sources = struct {
     tree: tree.Tree,
     resolver: *const labels.Resolver,
     store: ObjectStore,
-    /// The actions of the target.
+    /// The actions of the target: its analysis's, then those of each dynamic step that ran.
     actions: []const record.Record,
-    /// What each action of the target gave, by its index: null for an action that has not run.
+    /// What each action of `actions` gave, by its index: null for an action that has not run.
     done: []const ?[]const ac.Output,
     /// The outputs of each dependency's result record.
     deps: []const []const ac.Output,
@@ -115,13 +146,36 @@ pub const Error = error{InputRefused};
 /// `refusal` says which and why. An error of the store or of the tree's allocations is given unchanged.
 pub fn resolve(a: Allocator, src: Sources, r: record.Record, refusal: *Refusal) anyerror![]const executor.Input {
     const out = try a.alloc(executor.Input, r.inputs.len);
-    for (r.inputs, out) |in, *o| o.* = switch (in.base) {
+    for (r.inputs, out) |in, *o| o.* = try one(a, src, in, refusal);
+    return out;
+}
+
+/// The executor input `in` is (the file comment).
+fn one(a: Allocator, src: Sources, in: record.Input, refusal: *Refusal) anyerror!executor.Input {
+    return switch (in.base) {
         .source => |s| try source(a, src, .{ .cell = s.cell, .path = s.path }, refusal),
         .output => |x| try output(a, src, x.path, in.tree, refusal),
-        // plan() deferred every action that reads an output of a dynamic step.
-        .dynamic => |x| return refuse(a, refusal, "`{s}` is the output of a dynamic step, which has not run", .{x.path}),
+        // plan() deferred every action that reads an output of a step that has not run.
+        .dynamic => |x| if (unmade(src.actions, src.deps, in))
+            return refuse(a, refusal, "`{s}` is the output of a dynamic step, which has not run", .{x.path})
+        else
+            try output(a, src, x.path, in.tree, refusal),
     };
-    return out;
+}
+
+/// The bytes of the file `in` names, for a dynamic step that reads it (the file comment): null while it has none yet. Made in `a`; on
+/// `error.InputRefused`, `refusal` says which and why. An error of the store is given unchanged.
+pub fn content(a: Allocator, src: Sources, in: record.Input, refusal: *Refusal) anyerror!?[]const u8 {
+    if (writtenAt(in)) |at| if (producer(src.actions, at)) |p| {
+        if (src.done[p] == null) return null;
+    };
+    if (unmade(src.actions, src.deps, in)) return null;
+    const x = try one(a, src, in, refusal);
+    return switch (x.what) {
+        .file => |b| try records.get_blob(a, src.store, b),
+        .directory => return refuse(a, refusal, "`{s}` is a directory, and a dynamic step reads the bytes of a file", .{x.path}),
+        .symlink => return refuse(a, refusal, "`{s}` is a link, and a dynamic step reads the bytes of a file", .{x.path}),
+    };
 }
 
 /// The kind of an entry the job does not read, as its refusal names it: a link, or a FIFO, a socket or a device.
