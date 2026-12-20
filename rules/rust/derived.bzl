@@ -91,18 +91,30 @@ CargoMembersInfo = provider(fields = {
     "members": provider_field(typing.Any),
 })
 
+def _extra_target(ctx, x):
+    """The one output of a target the line's `extra_srcs` names, as an `attrs.source` given a label is in Buck2."""
+    outs = x[DefaultInfo].default_outputs
+    if len(outs) != 1:
+        fail("{}: extra_srcs names {}, which has {} default outputs; an extra source is one file or directory".format(ctx.label.raw_target(), x.label.raw_target(), len(outs)))
+    return outs[0]
+
 def _sources_impl(ctx):
     files = {s.short_path: s for s in ctx.attrs.srcs}
+    extra_srcs = list(ctx.attrs.extra_srcs) + [_extra_target(ctx, x) for x in ctx.attrs.extra_targets]
     return [
         # One directory holding the package's files at their paths, as the table form's filegroup gives it (`:cargo_shape` and the sync read it).
         DefaultInfo(default_output = ctx.actions.copied_dir(ctx.label.name, files)),
-        CargoMemberInfo(files = files, extra_srcs = ctx.attrs.extra_srcs, stamp_env = ctx.attrs.stamp_env, stamp_rustc_env = ctx.attrs.stamp_rustc_env),
+        CargoMemberInfo(files = files, extra_srcs = extra_srcs, stamp_env = ctx.attrs.stamp_env, stamp_rustc_env = ctx.attrs.stamp_rustc_env),
     ]
 
 _member_sources = rule(
     impl = _sources_impl,
     attrs = {
+        # The entries of the line's `extra_srcs` that are files of the package, then those that name a target (`_is_label`), as dependencies
+        # whose one output is the source: the engine does not resolve an `attrs.source` that names a target, and every member target
+        # depends on every member's `:sources`.
         "extra_srcs": attrs.list(attrs.source(allow_directory = True), default = []),
+        "extra_targets": attrs.list(attrs.dep(), default = []),
         "srcs": attrs.list(attrs.source()),
         "stamp_env": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         "stamp_rustc_env": attrs.dict(attrs.string(), attrs.dep(), default = {}),
@@ -299,13 +311,18 @@ _cargo_member = rule(
     },
 )
 
+def _is_label(s):
+    """Whether an entry of `extra_srcs` names a target, as `attrs.source` reads it: it holds `:` or `//`."""
+    return ":" in s or "//" in s
+
 def cargo_package_derived(path, third_party, extra_srcs = [], stamp_env = {}, stamp_rustc_env = {}):
     """The targets of one member in the derived form (see the module comment); the arguments are `cargo_package`'s."""
     ws, rel = derived_paths(member_dir(path), third_party)
     _member_sources(
         name = "sources",
         srcs = native.glob(["**"], exclude = ["target/**", "BUCK"]) + ["BUCK"],
-        extra_srcs = extra_srcs,
+        extra_srcs = [s for s in extra_srcs if not _is_label(s)],
+        extra_targets = [s for s in extra_srcs if _is_label(s)],
         stamp_env = stamp_env,
         stamp_rustc_env = stamp_rustc_env,
         visibility = ["PUBLIC"],

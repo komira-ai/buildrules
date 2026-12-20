@@ -99,6 +99,11 @@ const testing_bzl =
     \\
     \\units_file = rule(impl = _units_file_impl, attrs = {"src": attrs.source()})
     \\
+    \\def _two_impl(ctx):
+    \\    return [DefaultInfo(default_outputs = [ctx.actions.write("one", "1"), ctx.actions.write("two", "2")])]
+    \\
+    \\two_outputs = rule(impl = _two_impl, attrs = {})
+    \\
     \\def small_member(third_party, **kw):
     \\    if cargo_units_form() == "dynamic":
     \\        cargo_package_derived(path = ".", third_party = third_party, **kw)
@@ -258,7 +263,18 @@ const table_form_bzl =
 
 /// One member of an example workspace: its directory, and the arguments of its `cargo_package()` line in its BUCK file (Starlark), with
 /// what else that file declares that the line names.
-const Member = struct { path: []const u8, args: []const u8 = "", head: []const u8 = "" };
+///
+/// `table_args` are the arguments the table form is given when they are not `args`: the engine does not resolve an `attrs.source` that
+/// names a target (engine/analysis/context.zig), so the table form's units, whose `extra_srcs` is one, are declared without the entries
+/// of `extra_srcs` that name a target. `extra_inputs` are the paths of those sources: each compile and run of the member's own units in
+/// the derived form has each as one more input than the table form's, and nothing else differs.
+const Member = struct {
+    path: []const u8,
+    args: []const u8 = "",
+    head: []const u8 = "",
+    table_args: ?[]const u8 = null,
+    extra_inputs: []const []const u8 = &.{},
+};
 
 /// An example workspace: its cell, its members as its root BUCK file lists them (`_PATHS`), and the files of the cell outside the members
 /// that a line names (`extra_srcs`), with the build file that exports them.
@@ -273,12 +289,14 @@ const crates: Example = .{
         .{ .path = "crates/linkuser" },
         .{ .path = "crates/macros" },
         .{ .path = "crates/pgdemo" },
-        .{ .path = "crates/protos", .args = "extra_srcs = [\"//shared:proto\"]" },
+        .{ .path = "crates/protos", .args = "extra_srcs = [\"//shared:proto\"]", .table_args = "", .extra_inputs = &.{"shared/proto"} },
         .{ .path = "crates/selfdev" },
         .{
             .path = "crates/stamped",
             .head = "load(\"@buildrules//rules/rust:cargo_unit.bzl\", \"stamp_file\")\n\nstamp_file(name = \"build_commit\", src = \"build_commit.txt\")\n",
             .args = "extra_srcs = [\"//shared:stamp.rs\"], stamp_env = {\"FIXTURE_BUILD_COMMIT_OVERRIDE\": \":build_commit\"}, stamp_rustc_env = {\"FIXTURE_BUILD_COMMIT\": \":build_commit\"}",
+            .table_args = "stamp_env = {\"FIXTURE_BUILD_COMMIT_OVERRIDE\": \":build_commit\"}, stamp_rustc_env = {\"FIXTURE_BUILD_COMMIT\": \":build_commit\"}",
+            .extra_inputs = &.{"shared/stamp.rs"},
         },
         .{ .path = "crates/zdemo" },
     },
@@ -364,7 +382,7 @@ fn exampleFixture(a: Allocator, f: *kit.Fixture, ex: Example) !void {
             \\cargo_package_derived(path = ".", third_party = "//third_party/buildrules"{s}{s})
             \\table_form({s})
             \\
-        , .{ m.head, sep, m.args, m.args }) });
+        , .{ m.head, sep, m.args, m.table_args orelse m.args }) });
     }
     try f.initRules(a, try rulesToml(a, "dynamic"), files.items, true);
 }
@@ -588,6 +606,30 @@ fn expectSameCompiles(a: Allocator, what: []const u8, got: std.StringArrayHashMa
 const Seen = struct { empty: usize = 0, filled: usize = 0, compiles: usize = 0 };
 
 /// Holds each step of each member of `ex` in the derived form to the same step in the table form (see the file comment).
+/// `into` (the derived form's compiles) with each of `m.extra_inputs` taken out of the inputs of the compiles and runs of `m`'s own units
+/// (`rustc` and `build_script`, identified `<crate>-<version>_<hash>`, the crate the member directory's name); each of those actions
+/// must have each, and no other action any.
+fn withoutExtraInputs(a: Allocator, what: []const u8, m: Member, into: *std.StringArrayHashMapUnmanaged([]const u8)) !void {
+    if (m.extra_inputs.len == 0) return;
+    const crate = std.fs.path.basename(m.path);
+    var it = into.iterator();
+    while (it.next()) |e| {
+        const key = e.key_ptr.*;
+        const own = for ([_][]const u8{ "rustc ", "build_script " }) |c| {
+            if (std.mem.startsWith(u8, key, c) and std.mem.startsWith(u8, key[c.len..], crate) and key.len > c.len + crate.len and key[c.len + crate.len] == '-') break true;
+        } else false;
+        for (m.extra_inputs) |p| {
+            const line = try std.fmt.allocPrint(a, "in {s}\n", .{p});
+            const at = std.mem.indexOf(u8, e.value_ptr.*, line);
+            if (own != (at != null)) {
+                std.debug.print("{s}: `{s}` {s} the input {s}\n", .{ what, key, if (own) "lacks" else "has", p });
+                return error.TestExpectedEqual;
+            }
+            if (at) |i| e.value_ptr.* = try std.mem.concat(a, u8, &.{ e.value_ptr.*[0..i], e.value_ptr.*[i + line.len ..] });
+        }
+    }
+}
+
 fn expectExample(ex: Example) !Seen {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -601,6 +643,7 @@ fn expectExample(ex: Example) !Seen {
         const got = try derived(&f, try std.fmt.allocPrint(a, "//{s}:{s}", .{ m.path, step }));
         var derived_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
         try compilesOf(a, got.records, &derived_compiles);
+        try withoutExtraInputs(a, what, m, &derived_compiles);
         var table_compiles: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
         const want_outputs = try tableForm(a, &f, m.path, step, &table_compiles);
         try expectSameCompiles(a, what, derived_compiles, table_compiles);
@@ -727,8 +770,9 @@ fn smallFiles(a: Allocator, files: *std.ArrayList([2][]const u8), s: Small) !voi
         .{ "units.json", units },
         .{ "RULES", try std.fmt.allocPrint(a,
             \\load("@buildrules//rules/rust:derived.bzl", "cargo_members")
-            \\load("//:testing.bzl", "units_file")
+            \\load("//:testing.bzl", "two_outputs", "units_file")
             \\
+            \\two_outputs(name = "two", visibility = ["PUBLIC"])
             \\units_file(name = "units", src = "units.json", visibility = ["PUBLIC"])
             \\cargo_members(name = "cargo_members", ws = "", members = {s})
             \\
@@ -753,7 +797,7 @@ fn smallCompiles(a: Allocator, s: Small, label: []const u8) !union(enum) { compi
     try smallFixture(a, &f, s);
     defer f.deinit();
     const d = f.analyse(label) catch |e| switch (e) {
-        error.AnalysisFailed => return .{ .failure = f.failure.message },
+        error.AnalysisFailed => return .{ .failure = try a.dupe(u8, f.failure.message) },
         error.Refused => return .{ .failure = f.graph.message },
         else => return e,
     };
@@ -914,4 +958,8 @@ test "cargo_package derived: a workspace that does not list its members is refus
     defer f.deinit();
     try t.expectError(error.Refused, f.analyse("//crates/a:lib"));
     try t.expect(std.mem.indexOf(u8, f.graph.message, "cargo_workspace: the derived form (cargo_units = dynamic) needs the workspace's members: give `members`, as Cargo.toml's [workspace] lists them") != null);
+}
+
+test "cargo_package derived: an extra source that names a target with other than one output is refused by name, from any member's target (defect: the first output taken, or the target passed on)" {
+    try expectStepRefused(.{ .b_args = "extra_srcs = [\"//:two\"]" }, "//crates/a:lib", "fail: root//crates/b:sources: extra_srcs names root//:two, which has 2 default outputs; an extra source is one file or directory");
 }
