@@ -14,7 +14,8 @@ const rules_text = "execution_platforms = [\"linux\"]\n" ++ kit.rules_src ++ "\n
 /// and uses it; `bin` pulls `K` only and uses it; `blind` pulls and pushes `K` and uses no kind; `all` pulls and pushes every kind;
 /// `both` has a plugin dependency of `K` and pulls and pushes it; `with_tool` has an `exec_dep` and pulls `K`; `tc` is a toolchain rule;
 /// `nest` holds plugin dependencies of `K` in a list, a tuple, a dict's keys and values and a `one_of`; `twice` names dependencies in
-/// three attributes, `a` and `c` pulling `K` only and `b` pulling and pushing it.
+/// three attributes, `a` and `c` pulling `K` only and `b` pulling and pushing it; `tc_uses` is a toolchain rule that pulls `K` and uses it,
+/// and `with_tc` names a toolchain dependency.
 const defs_bzl =
     \\K = plugins.kind()
     \\L = plugins.kind()
@@ -34,6 +35,8 @@ const defs_bzl =
     \\}, uses_plugins = [K])
     \\with_tool = rule(impl = _impl, attrs = {"tool": attrs.exec_dep(), "deps": attrs.list(attrs.dep(pulls_plugins = [K]))}, uses_plugins = [K])
     \\tc = rule(impl = _impl, attrs = {}, is_toolchain_rule = True)
+    \\tc_uses = rule(impl = _impl, attrs = {"deps": attrs.list(attrs.dep(pulls_plugins = [K]), default = [])}, uses_plugins = [K], is_toolchain_rule = True)
+    \\with_tc = rule(impl = _impl, attrs = {"toolchain": attrs.toolchain_dep()})
     \\nest = rule(impl = _impl, attrs = {
     \\    "l": attrs.list(attrs.plugin_dep(kind = K), default = []),
     \\    "t": attrs.option(attrs.tuple(attrs.plugin_dep(kind = K)), default = None),
@@ -60,7 +63,7 @@ const defs_bzl =
 ;
 
 const build =
-    \\load(":defs.bzl", "alias_k", "alias_l", "lib", "bin", "blind", "all", "both", "with_tool", "tc", "moved", "nest", "twice")
+    \\load(":defs.bzl", "alias_k", "alias_l", "lib", "bin", "blind", "all", "both", "with_tool", "tc", "moved", "nest", "twice", "tc_uses", "with_tc")
     \\stub(name = "impl")
     \\stub(name = "other")
     \\stub(name = "l_impl")
@@ -101,6 +104,11 @@ const build =
     \\bin(name = "two_kinds", deps = [":pm", ":lpm_impl"])
     \\alias_k(name = "hidden_pm", actual = "//vis:private")
     \\lib(name = "pulls_hidden", deps = ["//vis:pub_pm"])
+    \\alias_k(name = "pm_mac", actual = ":mac_only")
+    \\tc_uses(name = "tc_mac", deps = [":pm_mac"])
+    \\with_tc(name = "uses_tc_mac", toolchain = ":tc_mac")
+    \\tc_uses(name = "tc_ok", deps = [":pm"])
+    \\with_tc(name = "uses_tc_ok", toolchain = ":tc_ok")
     \\
 ;
 
@@ -323,6 +331,28 @@ test "plugins: a dependency that pulls plugins and is incompatible makes its tar
 
 test "plugins: a plugin incompatible with the execution platform rules that platform out, as an exec_dep does (defect: plugins left out of platform selection)" {
     try expectRefusedWith("//pkg:uses_bad", "No compatible execution platform for `root//pkg:uses_bad ({L})`:\n  Skipped root//cfg:linux_x86_64");
+}
+
+test "plugins: a toolchain configured for the execution platform it is given, a plugin it uses incompatible with that platform, rules the platform out (defect: the plugin taken as compatible)" {
+    try expectRefusedWith("//pkg:uses_tc_mac", "No compatible execution platform for `root//pkg:uses_tc_mac ({L})`:\n  Skipped root//cfg:linux_x86_64");
+}
+
+test "plugins: a toolchain configured for the execution platform it is given uses its plugins configured for that platform" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = [_][2][]const u8{ .{ "pkg/defs.bzl", defs_bzl }, .{ "pkg/RULES", build }, .{ "vis/RULES", vis_build } };
+    var repo = try kit.Repo.init(a, &files, rules_text);
+    var g = try repo.graph(a, a);
+    defer g.deinit();
+    const node = try configure(&repo, &g, a, "//pkg:uses_tc_ok");
+    try t.expectEqual(@as(usize, 1), node.deps.len);
+    const tc = node.deps[0];
+    try t.expectEqualStrings("root//pkg:tc_ok", try tc.label.label.text(a));
+    try t.expectEqual(@as(usize, 1), tc.uses.len);
+    try t.expectEqual(@as(usize, 1), tc.uses[0].deps.len);
+    try t.expectEqualStrings("root//pkg:impl", try tc.uses[0].deps[0].label.label.text(a));
+    try t.expectEqualStrings(try linuxText(&repo, &g, a), try tc.uses[0].deps[0].label.cfg.text(a));
 }
 
 test "plugins: a forward node has the plugin lists of the target it stands for and uses no kind; that target uses its plugins" {
