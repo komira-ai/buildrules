@@ -9,9 +9,10 @@ group builds its members' default outputs and nothing of its own, so the shards 
 The rows follow the longest actions of the whole set, as the logs of its runs show them: the evaluator's tests and their coverage
 (starlark/), the engine's tests and the runs of Buck2's test data on the engine (engine/, tools/buck2_cases), the graph store's tests and
 coverage (graphstore/), the command line's coverage and its builds for each host (cli/), the rules' examples and tests (rules/), and the
-tools' tests and coverage (tools/, but for tools/buck2_cases, which the engine's row names first). The command line is built on the graph
-store and the engine, and each module's importers wait for its tests, so a row that builds the command line (the last row: the crates syncs
-and the docs run it) runs the engine's tests one after another: the tools have a row of their own so that this row starts that chain early. ci/workflow_check.zig
+tools' tests and coverage (the directories of tools/ that do not run the command line). The command line is built on the graph store and the
+engine, and each module's importers wait for its tests, so a row that builds the command line (the last row: the crates syncs and the docs run
+it) runs the engine's tests one after another, and its other work delays the start of that chain: the tools have a row of their own so that
+the last row starts it early, and the tools' row holds nothing that runs the command line, so it does not run that chain at all. ci/workflow_check.zig
 holds the matrix of the `shard` job to these names, in this order; the cases in ci/pr_targets_cases.bzl hold that every label of the set
 is in exactly one shard.
 """
@@ -22,7 +23,34 @@ SHARDS = [
     ("graphstore", ["graphstore"]),
     ("cli", ["cli"]),
     ("rules", ["rules"]),
-    ("tools", ["tools"]),
+    # Every directory of tools/ with a package but tools/docs itself, whose test reads the command line of every release target
+    # (//cli:release_binaries): a shard that builds the command line runs the engine's tests one after another, and the last row does.
+    # (tools/buck2_cases is the engine's.) A directory added to tools/ is in the last row until it is named here.
+    ("tools", [
+        "tools/bootstrap",
+        "tools/buck2_contract",
+        "tools/channels",
+        "tools/deploy",
+        "tools/docs/browser",
+        "tools/docs/cli_reference",
+        "tools/docs/docblocks",
+        "tools/docs/docsite",
+        "tools/docs/fixture_gate",
+        "tools/docs/protodoc",
+        "tools/docs/protomcp",
+        "tools/docs/skillbundle",
+        "tools/farm_probe",
+        "tools/graph_index",
+        "tools/guards",
+        "tools/harness",
+        "tools/held",
+        "tools/install",
+        "tools/query_checks",
+        "tools/release",
+        "tools/scrub",
+        "tools/stage",
+        "tools/testkit",
+    ]),
     ("rest", []),
 ]
 

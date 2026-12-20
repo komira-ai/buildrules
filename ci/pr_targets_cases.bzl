@@ -300,7 +300,8 @@ _SHARD_OF_CASES = [
     ("a package below a row's directory", "buildrules//starlark/eval:all_unit", "starlark"),
     ("a sub-target is in the shard of its target", "buildrules//engine/config:coverage[lcov]", "engine"),
     ("a package below a row's deeper directory", "buildrules//tools/buck2_cases:run_analysis", "engine"),
-    ("a package beside a row's deeper directory is in the row of the directory above it", "buildrules//tools/channels:channels", "tools"),
+    ("a package beside a row's deeper directory", "buildrules//tools/channels:channels", "tools"),
+    ("a package above a row's deeper directories is in the last row", "buildrules//tools/docs:release_set_test", "rest"),
     ("a directory that only begins like a row's", "buildrules//starlarkish:x", "rest"),
     ("the root package", "buildrules//:docs", "rest"),
     ("another cell's package of the same directory", "crates//starlark:x", "rest"),
@@ -428,7 +429,7 @@ _SHARD_HOMES = [
     ("buildrules//graphstore:coverage_floor", "graphstore"),
     ("buildrules//cli:coverage_floor", "cli"),
     ("buildrules//cli:buildrules_macos_arm64", "cli"),
-    ("buildrules//tools/query_checks:coverage", "tools"),
+    ("buildrules//tools/query_checks:coverage_floor", "tools"),
     ("crates//crates/covdemo:coverage[lcov]", "rest"),
 ]
 
