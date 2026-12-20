@@ -250,7 +250,8 @@ seed_zig_exe(
 
 # rust_tests (rust_tests.zig, derived.bzl): the one test command of a member's `:test` in the derived form of cargo_package, which runs every
 # test binary of the member and reports each by name. Its tests run the toolbox as the test binaries. The entry point, rust_tests_main.zig, only
-# forwards the process to the library's `run`; no test imports it, so it is not in `expect` below.
+# forwards the process to the library's `run`; no unit test imports it, so it is not in `expect` below, and rust_tests_exe_test starts it
+# as a process.
 seed_zig_test(
     name = "rust_tests_unit",
     exec_compatible_with = LINUX_X86_64,
@@ -266,6 +267,17 @@ seed_zig_exe(
     src = "rust_tests_main.zig",
     imports = ["rust_tests.zig"],
     unit_tests = [":rust_tests_unit"],
+    zig = "buildrules//rules/pins:zig_next",
+    visibility = ["PUBLIC"],
+)
+
+# The built rust_tests started as a process, as the `rust_test` action of `:test` starts it: its status, stdout, stderr and DIR for passing
+# tests, a failing test and no arguments (rust_tests_exe_test.zig).
+seed_zig_test(
+    name = "rust_tests_exe_test",
+    exec_compatible_with = LINUX_X86_64,
+    src = "rust_tests_exe_test.zig",
+    env_tools = {"RUST_TESTS": ":rust_tests", "TOOLBOX": "buildrules//rules/toolbox:toolbox"},
     zig = "buildrules//rules/pins:zig_next",
     visibility = ["PUBLIC"],
 )

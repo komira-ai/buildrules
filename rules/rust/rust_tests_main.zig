@@ -1,5 +1,6 @@
 //! The entry point of rust_tests (rust_tests.zig, whose `run` is the whole command): the process's arguments and working directory, then
-//! what `run` said on stdout and stderr, and its status. Nothing else is here, so the tests of the library are the tests of the command.
+//! what `run` said on stdout and stderr, and its status. Nothing else is here, so the tests of the library are the tests of the command;
+//! rust_tests_exe_test.zig starts the built executable to hold this file to them.
 
 const std = @import("std");
 const R = @import("rust_tests.zig");

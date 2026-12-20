@@ -53,6 +53,7 @@ group(name = "rust_default", deps = _RUST + [
     "//rules/rust:crt_static_test",
     # The test command of cargo_package's derived form, welded to its tests; no target of the table form reads it.
     "//rules/rust:rust_tests",
+    "//rules/rust:rust_tests_exe_test",
     "//rules/rust:shim_killed_test",
     "//rules/rust/tests:cargo_graphs_platforms",
     "//rules/rust/tests:cargo_graphs_shape",
