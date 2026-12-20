@@ -9,6 +9,7 @@ const std = @import("std");
 const kit = @import("testkit.zig");
 const main = @import("main.zig");
 const job_build = @import("job_build.zig");
+const Ctx = @import("ctx.zig").Ctx;
 const job = @import("job");
 const tree = @import("query").tree;
 const t = std.testing;
@@ -288,20 +289,33 @@ const Forgets = struct {
     }
 };
 
-test "job-build: a dynamic step whose file the store lost is exit 1: each step not run and what it waits for, and each action not run" {
-    const h = try harness();
-    defer h.destroy();
+/// The job of `//p:l` over the harness `h`, whose command forgets the file its step reads, with `c`'s streams.
+fn runLost(h: *kit.Harness, c: *Ctx) !u8 {
     const l = try keyOf(h, "//p:l");
     var store_dir = try h.tmp.dir.openDir("store", .{});
     defer store_dir.close();
     var forgets: Forgets = .{ .dir = store_dir, .bytes = "lost" };
-    const code = job_build.runWith(&h.ctx, (try flags(h.a(), "//p:l", &l.hex, &.{}))[1..], main.version, forgets.sandbox());
+    return job_build.runWith(c, (try flags(h.a(), "//p:l", &l.hex, &.{}))[1..], main.version, forgets.sandbox());
+}
+
+test "job-build: a dynamic step whose file the store lost is exit 1: each step not run and what it waits for, and each action not run; with streams that fail, still exit 1" {
+    const h = try harness();
+    defer h.destroy();
+    const code = try runLost(h, &h.ctx);
     const err = h.err.written();
     try t.expectEqual(@as(u8, 1), code);
     try t.expect(kit.contains(err, "buildrules: job-build: dynamic step 0 (root//p/defs.bzl f) waits for "));
     try t.expect(kit.contains(err, "/mid.txt\nbuildrules: job-build: action `copy "));
     try t.expect(kit.contains(err, "copy.txt` has not run\n"));
     try t.expect(std.mem.endsWith(u8, err, "buildrules: job-build: the target's dynamic steps cannot all run: no result was stored\n"));
+
+    const h2 = try harness();
+    defer h2.destroy();
+    var failing = std.Io.Writer.failing;
+    var c = h2.ctx;
+    c.out = &failing;
+    c.err = &failing;
+    try t.expectEqual(@as(u8, 1), try runLost(h2, &c));
 }
 
 /// A sandbox whose command ends as `status` says, having written to stdout and stderr.
