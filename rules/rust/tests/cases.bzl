@@ -2,12 +2,13 @@
 the source-glob cases and of the unit-attribute cases (a BUCK file may not define functions)."""
 
 load("//cli/src/fixture:buildrules.lock.bzl", FIXTURE_PACKAGES = "PACKAGES", FIXTURE_RUSTC = "RUSTC", FIXTURE_UNITS = "UNITS")
-load("//rules/rust:cargo.bzl", "cargo_unit_attrs", "check_coverage_toolchain", "check_toolchain", "globs_for", "unit_deps")
+load("//rules/rust:cargo.bzl", "check_coverage_toolchain", "check_toolchain")
 load("@crates//:buildrules.lock.bzl", CRATES_PACKAGES = "PACKAGES", CRATES_UNITS = "UNITS")
 load("@gitcrates//:buildrules.lock.bzl", GITCRATES_UNITS = "UNITS")
 load("//rules/rust:fmt.bzl", "fmt_plan", "workspace_fmt_config")
 load("//rules/rust:pins.bzl", "RUST_DEFAULT", "RUST_VERSIONS")
 load("//rules/rust:refusal.bzl", "recording")
+load("//rules/rust:unit_attrs.bzl", "cargo_unit_attrs", "globs_for", "unit_deps")
 
 _COMPONENTS = ["rustc", "rust_std", "cargo", "clippy"]
 
@@ -62,7 +63,7 @@ def ws_config_of(members, configs):
     conf = workspace_fmt_config(members, configs, refuse = refuse)
     return conf, got
 
-# ---- the dependency edges of a unit (cargo.bzl, `unit_deps`) ----------------------------------------------------------------------------------------------
+# ---- the dependency edges of a unit (unit_attrs.bzl, `unit_deps`) ----------------------------------------------------------------------------------------------
 
 def edge_unit(mode, deps = [], kind = "lib", name = "pkg", links = None):
     """The part of a table unit `unit_deps` reads: `deps` as [extern name, unit id], in the table's order."""
@@ -85,7 +86,7 @@ def edges_mismatch(u, units, want):
 def edge_refusals(u, units):
     return edges_of(u, units)[1]
 
-# ---- the sources of a member's unit (cargo.bzl, `globs_for`) ----------------------------------------------------------------------------------------------
+# ---- the sources of a member's unit (unit_attrs.bzl, `globs_for`) ----------------------------------------------------------------------------------------------
 
 def globs_mismatch(cases):
     """[] when `globs_for` gives each unit of `cases` (target kind, crate root, wanted globs) the wanted globs, in order, else every difference."""
@@ -94,7 +95,7 @@ def globs_mismatch(cases):
         out += same("globs_for({} {})".format(kind, root), globs_for({"target_kind": [kind], "crate_root": root}), want)
     return out
 
-# ---- the attributes of a unit's cargo_unit (cargo.bzl, `cargo_unit_attrs`) -------------------------------------------------------------------------------
+# ---- the attributes of a unit's cargo_unit (unit_attrs.bzl, `cargo_unit_attrs`) -------------------------------------------------------------------------------
 # What each case wants is the attributes of the `cargo_unit` call the table's unit has today, but `name` and `visibility`: for a registry or git unit the
 # call cli/src/buckgen.zig wrote into the example cell's third_party/buildrules/BUCK, for a member unit the call `cargo_package` makes. A dependency's
 # label is the generated package's name for it (`third_party_label`), and a member's sources are the globs they are taken by (`globs_given`).

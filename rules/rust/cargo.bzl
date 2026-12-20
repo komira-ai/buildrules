@@ -16,6 +16,11 @@ hand-written rules:
 Starlark cannot read TOML and a `load` cannot name a computed path, so the table is passed in as a value. Nothing here parses a
 manifest: lints, policy, features, profiles and dependency edges were baked into the table by `buildrules sync`.
 
+That is the table form, what Buck2 builds. The configuration key `cargo_units` chooses the form from the same build file (derived.bzl,
+`cargo_units_form`): `table` (the default; .buckconfig does not set the key) is what this file declares below; `dynamic` (RULES.toml's
+default, for the engine) is the derived form, which ignores the table and finds the member's units in units.json, made in the build
+(derived.bzl, `cargo_package_derived`): so far `:sources`, `:lib`, `:bin` (always, empty for a member with no binary), `:debug` and `:release`.
+
 Targets of a member package (all always present but `:coverage_floor`):
 
     :lib       the library units (debug profile)                :bin       the binaries (only if the member has some)
@@ -53,52 +58,15 @@ load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage_floor_rule")
 load("//rules/core:platform.bzl", "LINUX_X86_64")
 load(":cargo_unit.bzl", "cargo_unit", "unit_group")
 load(":coverage.bzl", "rust_coverage")
+load(":derived.bzl", "cargo_members", "cargo_package_derived", "cargo_units_form")
 load(":fmt.bzl", "AUTO_ROOTS", "CONFIG_NAMES", "fmt_plan", "rustfmt_check", "rustfmt_config", "workspace_config_candidates", "workspace_fmt_config")
 load(":pins.bzl", "RUST_VERSIONS")
 load(":refusal.bzl", "recording")
 load(":rust_analyzer.bzl", "rust_analyzer_inputs")
 load(":select.bzl", "has_llvm_tools", "llvm_tools_for", "rust_version_for", "toolchain_for")
 load(":sync.bzl", "cargo_sync")
+load(":unit_attrs.bzl", "NOT_SOURCES", "cargo_unit_attrs", "globs_for", _join = "join", _member_dir = "member_dir", _tname = "unit_name")
 load(":units.bzl", "cargo_units_targets")
-
-def _tname(uid):
-    return uid.replace(":", "_")
-
-def _strip_of(p):
-    """The `strip` of a cargo profile as cargo_unit takes it: None for none, a name, or False for a value the table does not spell."""
-    s = p["strip"]
-    if s in (None, "none", "None"):
-        return None
-    if type(s) == "dict":
-        if "deferred" in s:
-            return None
-        r = s.get("resolved")
-        if r == "None":
-            return None
-        if type(r) == "dict" and "Named" in r:
-            return r["Named"]
-        if type(r) == "string":
-            return r.lower()
-    return False
-
-def _join(a, b):
-    if not a or a == ".":
-        return b
-    if not b or b == ".":
-        return a
-    return a + "/" + b
-
-def _member_dir(path):
-    """The member directory `path` (relative to the BUCK file calling cargo_package), cell-relative."""
-    d = native.package_name()
-    for part in path.split("/"):
-        if part in ("", "."):
-            continue
-        if part == "..":
-            d = d.rsplit("/", 1)[0] if "/" in d else ""
-        else:
-            d = _join(d, part)
-    return d
 
 def _member_of(table, d):
     """(name, PACKAGES row, the workspace's package, cell-relative) of the member whose directory is `d` (cell-relative), or None when
@@ -129,174 +97,9 @@ def _label(did, units, ws, third_party, here):
     pkg = _join(ws, d["path"])
     return (":" if pkg == here else "//" + pkg + ":") + _tname(did)
 
-def unit_deps(u, units, label_of, refuse = fail):
-    """The dependency edges of table unit `u` as cargo_unit takes them: `{"deps": {extern name: label}, "link_deps": [label]}`.
-
-    A binary of the package is keyed `bin:<name>` (it becomes CARGO_BIN_EXE_<name>, not `--extern`). A build-script run's dependencies on the
-    runs of dependencies with `links` are its `link_deps` (their metadata reaches the script as DEP_<LINKS>_<KEY>), as cli/src/buckgen.zig
-    makes them for registry units; its `deps` is then its own compiled script alone. The same edge listed twice is taken once: cargo lists a
-    package's own library twice in a test's dependencies when a dev-dependency on the package itself turns on a feature.
-
-    `label_of(id)` is the label of a unit. `refuse` is called with the reason when two different units have one name, or a run depends on
-    the run of a package without `links`; the default, `fail`, stops the load. Returns None after a refusal that did not stop.
-    """
-    deps, ids, link_deps = {}, {}, []
-    for ext, did in u["deps"]:
-        d = units[did]
-        if u["mode"] == "run-custom-build" and d["mode"] == "run-custom-build":
-            if not d.get("links"):
-                refuse("{}: depends on the run of {}, which has no links".format(u["crate"], did))
-                return None
-            link_deps.append(label_of(did))
-            continue
-        key = ("bin:" + d["target_name"]) if d["target_kind"] == ["bin"] and d["mode"] == "build" else ext
-        if key in deps:
-            if ids[key] == did:
-                continue
-            refuse("{}: two dependencies named {}".format(u["crate"], key))
-            return None
-        deps[key] = label_of(did)
-        ids[key] = did
-    return {"deps": deps, "link_deps": link_deps}
-
-def cargo_unit_attrs(uid, u, units, label_of, row = None, sources = None, src = None, rustc = None, twin = None, conf_dir = None, override = None, dropped = [], refuse = fail):
-    """The attributes of the `cargo_unit` of table unit `u` (id `uid`, `units` the table's units), but `name` and `visibility`: for a registry or
-    git unit what cli/src/buckgen.zig writes into the generated third-party package, for a member's unit what `cargo_package` declares. What a
-    member's `cargo_package()` line adds (extra_srcs, the test runs' data and Postgres, stamps, coverage) is the caller's.
-
-    Args:
-        label_of: a unit id -> the label of that unit: each value of `deps` and item of `link_deps` (`unit_deps`).
-        row: a member unit: the member's PACKAGES row; its check-cfg flags and `[lints.rust]` are the unit's `rustc_flags`.
-        sources: a member unit: globs relative to the member's directory -> the files they select; `srcs` is what it gives for `globs_for(u)`.
-        src: a registry or git unit: its `crate_src`.
-        rustc: the Rust version the unit names, or None for none.
-        twin: "lint" or "typecheck" for the unit's twin in that mode (`unit_mode` keeps the unit's own); for lint also the row's clippy
-            lints, its `deny_warnings` and `conf_dir`, the workspace's clippy.toml or None.
-        override: a registry unit's entry of overrides.json: its `cfgs` are added to the crate's units but its build script's, its
-            `native_deps` to a build of the crate.
-        dropped: ids of units an override dropped; an edge to one is left out.
-        refuse: called with the reason for what cargo_unit does not build (a profile or crate type not in v0, two dependencies under one
-            name); `fail`, the default, stops the load. Returns None after a refusal that did not stop.
-    """
-    p = u["profile"]
-    if str(p["lto"]) != "false":
-        refuse("{}: lto={} is not in v0".format(uid, p["lto"]))
-        return None
-    if p["codegen_backend"] != None:
-        refuse("{}: codegen_backend {}".format(uid, p["codegen_backend"]))
-        return None
-    if p["rpath"] or p["incremental"] or p.get("split_debuginfo"):
-        refuse("{}: rpath/incremental/split_debuginfo not supported".format(uid))
-        return None
-    strip = _strip_of(p)
-    if strip == False:
-        refuse("{}: unrecognized strip value {}".format(uid, p["strip"]))
-        return None
-    cts = u["crate_types"]
-    if not cts:
-        refuse("{}: no crate types".format(uid))
-        return None
-
-    # A dependency is built as the library cargo links: a package that also declares cdylib or staticlib has them in its unit, but dependents take the rlib.
-    ct = "rlib" if ("rlib" in cts or "lib" in cts) else cts[0]
-    ctype = {"bin": "bin", "lib": "rlib", "proc-macro": "proc-macro", "rlib": "rlib"}.get(ct)
-    if ctype == None:
-        refuse("{}: crate type {} not in v0".format(uid, ct))
-        return None
-    edges = unit_deps(dict(u, deps = [d for d in u["deps"] if d[1] not in dropped]), units, label_of, refuse = refuse)
-    if edges == None:
-        return None
-    member = u["source"] == "path"
-    custom = u["target_kind"] == ["custom-build"]
-    kw = dict(
-        pkg = u["crate"],
-        version = u["version"],
-        crate_name = u["crate"].replace("-", "_") if custom else u["target_name"].replace("-", "_"),
-        mode = u["mode"],
-        crate_type = ctype,
-        side = u["side"],
-        edition = u["edition"],
-        root = u["crate_root"],
-        crate_hash = uid.split(":")[1],
-        opt_level = str(p["opt_level"]),
-        debuginfo = str(p["debuginfo"]),
-        debug_assertions = p["debug_assertions"],
-        overflow_checks = p["overflow_checks"],
-    )
-    if member:
-        kw["target_kind"] = u["target_kind"][0]
-        kw["target_name"] = u["target_name"]
-        kw["rustc_flags"] = list(row["check_cfg"]) + list(row["lints"]["rust"])
-        kw["srcs"] = sources(globs_for(u))
-    else:
-        # A registry or git crate's warnings are not the workspace's to fix, as under cargo (`--cap-lints`).
-        kw["cap_lints"] = True
-        kw["src"] = src
-        if u.get("subdir"):
-            kw["src_dir"] = u["subdir"]
-    if custom:
-        kw["build_script_name"] = u["target_name"].replace("-", "_")
-    if u["mode"] == "run-custom-build" and u.get("links"):
-        # The package's `links`: CARGO_MANIFEST_LINKS of its script, and the name its metadata reaches dependents' scripts under (DEP_<LINKS>_<KEY>).
-        kw["links"] = u["links"]
-    if p["panic"] != "unwind":
-        kw["panic"] = p["panic"]
-    if strip:
-        kw["strip"] = strip
-    if p["codegen_units"] != None:
-        kw["codegen_units"] = str(p["codegen_units"])
-    cfgs = list(u["cfgs"]) + (list(override.get("cfgs", [])) if override and not custom else [])
-    if cfgs:
-        kw["cfgs"] = cfgs
-    if override and override.get("native_deps") and not custom and u["mode"] == "build":
-        kw["native_deps"] = list(override["native_deps"])
-    if edges["deps"]:
-        kw["deps"] = edges["deps"]
-    if edges["link_deps"]:
-        kw["link_deps"] = edges["link_deps"]
-    if rustc:
-        kw["rustc"] = rustc
-    if twin:
-        kw["mode"] = twin
-        kw["unit_mode"] = u["mode"]
-        if twin == "lint":
-            kw["lint_flags"] = list(row["lints"]["clippy"])
-            kw["deny_warnings"] = row["deny_warnings"]
-            if conf_dir:
-                kw["conf_dir"] = conf_dir
-    return kw
-
-# Files of a package that no unit reads: the BUCK file, the manifest (the table holds what the compile needs from it, and `:check` its hash) and
-# cargo's own output directory.
-_NOT_SOURCES = ["BUCK", "Cargo.toml", "coverage_floor.txt", "target/**"]
-
 def _sources(globs):
     """A member unit's `srcs` (`cargo_unit_attrs`): the package's files the globs select, but those no unit reads."""
-    return native.glob(globs, exclude = _NOT_SOURCES)
-
-def globs_for(u):
-    """The globs, relative to the package directory, of the files table unit `u` of a member compiles from (its `srcs`; `_NOT_SOURCES` are left out).
-
-    A build script, compiled and run, has the whole package (`**`). Any other unit has the directory of its kind: an integration test `tests/**`,
-    every other target `src/**` (a library also `build.rs`). A target whose root is in another top directory of the package also has that
-    directory: a `[[bin]]` at `tests/bin/example_hook.rs` has `tests/**`, a `[[test]]` at `src/check.rs` has `src/**`, a `[[bin]]` at
-    `tools/lambda/canary/main.rs` has `tools/**`. A root at the top of the package (`path = "main.rs"`) adds nothing.
-    """
-    kind = u["target_kind"][0]
-
-    # A build script, compiled and run, has the whole package, as under cargo: it reads what it compiles from (`proto/`) and its `#[path]`
-    # modules (`src/names.rs`) from there. A cargo `rerun-if-changed` would narrow that; it is recorded, not used (cargo_unit.bzl).
-    if kind == "custom-build":
-        return ["**"]
-    g = ["tests/**"] if kind == "test" else ["src/**"]
-    if kind == "lib":
-        g = g + ["build.rs"]
-    root = u["crate_root"]
-    if "/" in root:
-        top = root.split("/", 1)[0] + "/**"
-        if top not in g:
-            g = g + [top]
-    return g
+    return native.glob(globs, exclude = NOT_SOURCES)
 
 def _outside_globs(mine):
     """Globs of the directories that hold the roots of this package's targets outside src/ and tests/."""
@@ -494,9 +297,16 @@ def cargo_package(path = ".", table = None, third_party = None, check = None, ex
             beside it. It applies to the member's own tests and to the instrumented twins of its library and binaries.
         refuse: what a refused table calls with the reason; `fail` (the default) stops the load. Only the tests of the refusal
             pass anything else (rules/rust/refusal.bzl): a package that was refused declares nothing.
+
+    With the key `cargo_units` = `dynamic` the targets are the derived form's (derived.bzl, `cargo_package_derived`): `table` is not read,
+    and `check`, `refuse` and `coverage_branches` are not used.
     """
     if table == None or third_party == None:
         fail("cargo_package: `table` and `third_party` are required (they are written by the generator)")
+    if cargo_units_form() == "dynamic":
+        # The derived form (derived.bzl): the units come from units.json, made in the build; the table is not read.
+        cargo_package_derived(path, third_party, extra_srcs = extra_srcs, stamp_env = stamp_env, stamp_rustc_env = stamp_rustc_env)
+        return
     rustc = check_toolchain(table, refuse)
     if rustc == None:
         return
@@ -625,8 +435,10 @@ def cargo_workspace(path = ".", table = None, members = None):
     the units in the build (units.bzl): `:cargo_shape`, `:cargo_sources`, `:graph_<member>_<verb>` and `:units`, which refuses members that
     are not Cargo.toml's; and, when the root has the table, `:units_check`, red unless units.json has the table's unit ids and bodies and its
     roots per member and verb, naming each difference. `:rust_analyzer_inputs` then carries `:units`, which `buildrules rust-project develop`
-    reads in place of the table; the members' targets still read the table. `:sync_patch` stages these members instead of the table's, so
-    the sync on the farm adds a member the table does not list yet (`cargo_sync_patch`).
+    reads in place of the table; the members' targets of the table form still read the table. `:sync_patch` stages these members instead of
+    the table's, so the sync on the farm adds a member the table does not list yet (`cargo_sync_patch`). With `members` and the key
+    `cargo_units` = `dynamic`, also `:cargo_members` (derived.bzl): every member's `:sources`, which each member target of the derived form
+    depends on.
     """
     if table == None:
         fail("cargo_workspace: `table` is required")
@@ -650,6 +462,8 @@ def cargo_workspace(path = ".", table = None, members = None):
     cargo_sync_patch("sync_patch", table, path, members)
     if members != None:
         cargo_units_targets(ws, lambda f: _join(path, f) if path not in ("", ".") else f, members, table["RUSTC"])
+    if cargo_units_form() == "dynamic":
+        cargo_members("cargo_members", ws, members)
     here = native.package_name()
     third_party = "//" + _join(ws, "third_party/buildrules")
     rust_analyzer_inputs(

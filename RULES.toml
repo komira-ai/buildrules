@@ -1,5 +1,6 @@
 # The cells of this repository, as the build engine reads them (engine/, docs/rules-toml.md). It holds what the engine reads today: the root
-# cell, and Buck2's prelude as an external cell, carried unchanged, pinned by commit and tree digest (docs/prelude-pin.md). buck2 reads .buckconfig.
+# cell, Buck2's prelude as an external cell, carried unchanged, pinned by commit and tree digest (docs/prelude-pin.md), and the configuration
+# key that chooses the form of cargo_package (rules/rust/derived.bzl). buck2 reads .buckconfig.
 
 [cells]
 buildrules = "."
@@ -11,3 +12,9 @@ git = "https://github.com/facebook/buck2.git"
 commit = "6507dd157a6f81a810c48583edf1758dd0c337c5"
 sha256 = "43f050d388ea0dd33ab162c974bba72a94d49f1e19fa0b4ec3cc4f455f99d0f7"
 subdir = "prelude"
+
+# The engine builds a cargo member's units from units.json, made in the build; Buck2, which reads .buckconfig, gets `table` (docs/design/cargo-units.md, section 4).
+[config.cargo_units]
+type = "string"
+default = "dynamic"
+doc = "How cargo_package finds its units: table reads buildrules.lock.bzl, dynamic reads them from units.json, made in the build."
