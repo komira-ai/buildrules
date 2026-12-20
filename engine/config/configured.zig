@@ -333,8 +333,9 @@ pub const Targets = struct {
                     o.* = x;
                     try deps.add(a, x, .exec_dep);
                 },
-                // The execution platform was chosen with each of these configured for it (`skip`): one incompatible ruled it out.
-                .incompatible => unreachable,
+                // When this target's platform was chosen here, each of these was configured for it (`skip`) and none is incompatible.
+                // A toolchain is given its platform by the target that names it, so one of them may be: its reason is the target's.
+                .incompatible => |r| return incompatible(a, own, .{ .dependency = r }),
             };
             u.* = .{ .kind = k, .deps = nodes };
         }
