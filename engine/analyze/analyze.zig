@@ -38,12 +38,13 @@ pub const Validity = validity.Validity;
 pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     var n = try dynamic.natives(a);
     const more = (try tset.natives(a)).globals;
-    var globals: std.ArrayList(eval.value.Named) = .empty;
-    try globals.appendSlice(a, n.globals);
+    // Room for every name at once: the names of `more` that `n` lacks go in without another allocation.
+    var globals: std.ArrayList(eval.value.Named) = try .initCapacity(a, n.globals.len + more.len);
+    globals.appendSliceAssumeCapacity(n.globals);
     for (more) |g| {
         for (n.globals) |h| {
             if (std.mem.eql(u8, g.name, h.name)) break;
-        } else try globals.append(a, g);
+        } else globals.appendAssumeCapacity(g);
     }
     std.mem.sort(eval.value.Named, globals.items, {}, byName);
     n.globals = globals.items;
