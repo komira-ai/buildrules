@@ -25,7 +25,7 @@ const rules_src =
 /// The rules the tests analyse: `num` gives one more than the sum of its dependencies' `NumInfo`; `out` a declared output as its default
 /// output; `src` its sources as its default and other outputs; `other` a declared output as an other output, or a command line holding
 /// one (`wrap`); `valid` a validation, optional
-/// or not; `reads` writes a file of the paths of its sources, an action the build does not need; `failing` fails.
+/// or not, and a `NumInfo` of 0 for the `num` that depends on it; `reads` writes a file of the paths of its sources, an action the build does not need; `failing` fails.
 const defs_bzl =
     \\NumInfo = provider(fields = ["v"])
     \\
@@ -55,7 +55,7 @@ const defs_bzl =
     \\
     \\def _valid(ctx):
     \\    specs = [ValidationSpec(name = n, validation_result = ctx.actions.write(n + ".json", "{}"), optional = ctx.attrs.optional) for n in ctx.attrs.checks]
-    \\    return [DefaultInfo(), ValidationInfo(validations = specs)]
+    \\    return [DefaultInfo(), NumInfo(v = 0), ValidationInfo(validations = specs)]
     \\
     \\valid = rule(impl = _valid, attrs = {"checks": attrs.list(attrs.string()), "optional": attrs.bool(default = False)})
     \\
