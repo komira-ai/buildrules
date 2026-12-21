@@ -193,8 +193,12 @@ test "provider: Buck2's type names are globals a type annotation writes: `Provid
         \\
     ;
     try expectShows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = None)))", "1");
-    try expectShows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = made(ctx, \"h\"))))", "1");
-    try expectShows(defs, "len(wrap(ctx, OutInfo(out = 1), made(ctx, \"o\")))", "1");
+    // An artifact is made by an action: `ctx.actions` is the kit's `Acting`, whose `run` binds it.
+    const with_artifact = "storable true: Providers([" ++ default_info ++ ", OutInfo(out=1)])";
+    const held = shows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = made(ctx, \"h\"))))");
+    try kit.expectOutcomeOf(&held, "//pkg:t", with_artifact, true);
+    const passed = shows(defs, "len(wrap(ctx, OutInfo(out = 1), made(ctx, \"o\")))");
+    try kit.expectOutcomeOf(&passed, "//pkg:t", with_artifact, true);
     try expectShowsRefused(defs, "HoldsInfo(p = 1, c = ctx, a = None)", "Value for parameter `p` mismatches type `Provider`: `1`");
     try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = 1, a = None)", "Value for parameter `c` mismatches type `AnalysisContext`: `1`");
     try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = ctx, a = 1)", "Value for parameter `a` mismatches type `Artifact | None`: `1`");
