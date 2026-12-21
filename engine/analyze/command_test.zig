@@ -257,3 +257,52 @@ test "analyze: run frees what it made, and says why it stopped when memory or a 
     var refusing = std.Io.Writer.failing;
     try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &full, .err = &refusing, .tree = mem.tree() }, &.{"//pkg:top"}));
 }
+
+const Stream = enum { out, err };
+
+/// Runs `argv` over `over` once with streams that take everything, then once for each length short of what `stream` took, that stream
+/// a fixed buffer of that length: each run must stop with exit 1 when a write does not fit.
+fn expectStreamFails(over: []const [2][]const u8, argv: []const []const u8, build: bool, stream: Stream) !void {
+    var files_arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer files_arena.deinit();
+    var mem = try tree.MemTree.init(files_arena.allocator());
+    for (over) |f| try mem.addFile(f[0], f[1]);
+    const runner: *const fn (command.Io, []const []const u8) u8 = if (build) &command.runBuild else &command.run;
+    var out: Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var err: Writer.Allocating = .init(t.allocator);
+    defer err.deinit();
+    _ = runner(.{ .gpa = t.allocator, .out = &out.writer, .err = &err.writer, .tree = mem.tree() }, argv);
+    const full = if (stream == .out) out.written().len else err.written().len;
+    try t.expect(full > 0);
+    for (0..full) |cap| {
+        const buf = try t.allocator.alloc(u8, cap);
+        defer t.allocator.free(buf);
+        var small: Writer = .fixed(buf);
+        var other: Writer.Allocating = .init(t.allocator);
+        defer other.deinit();
+        const io: command.Io = .{
+            .gpa = t.allocator,
+            .out = if (stream == .out) &small else &other.writer,
+            .err = if (stream == .err) &small else &other.writer,
+            .tree = mem.tree(),
+        };
+        try t.expectEqual(command.exit_fail, runner(io, argv));
+    }
+}
+
+test "analyze: a stream that fills up part way through any text the run writes ends the run with exit 1 (defect: a write error ignored)" {
+    // The providers' lines; then on the error stream: the usage, a refusal, a failing analysis, RULES.toml unread, refused and of a
+    // refused cell, the note of a skipped target, and a build that would run an action.
+    try expectStreamFails(&files, &.{ "//pkg:top", "//pkg:leaf" }, false, .out);
+    try expectStreamFails(&files, &.{}, false, .err);
+    try expectStreamFails(&files, &.{"//pkg:nope"}, false, .err);
+    try expectStreamFails(&files, &.{"//bad:on_f"}, false, .err);
+    try expectStreamFails(files[1..], &.{"//pkg:leaf"}, false, .err);
+    const bad_rules = [_][2][]const u8{.{ "RULES.toml", "[cells\n" }};
+    try expectStreamFails(&bad_rules, &.{"//pkg:leaf"}, false, .err);
+    const bad_cell = [_][2][]const u8{.{ "RULES.toml", "[cells]\nroot = \".\"\nRoot = \".\"\n" }};
+    try expectStreamFails(&bad_cell, &.{"//pkg:leaf"}, false, .err);
+    try expectStreamFails(&files, &.{ "//compat:", "--target-platforms", "exec" }, false, .err);
+    try expectStreamFails(&files, &.{"//pkg:o"}, true, .err);
+}

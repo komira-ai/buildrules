@@ -33,8 +33,8 @@ The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
 Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. These groups are exceptions. `cfg_constructor` is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. `audit` is `tests/core/audit`, its data directories copied to `buck2/audit/`. `build` is `tests/core/build` and its `actions/`,
-`macros/` and `paging/` subdirectories, as one group: the data directories of the tests that have a case are copied side by side to
-`buck2/build/` (every other test of the group is an exclusion, which reads no data). `query` is `tests/core/query` but its `cquery/` subdirectory (the group `cquery`): the tests of the directory and of its `uquery/` and `aquery/` subdirectories, their data directories copied side by side to `buck2/query/`. The `configurations` group is the top-level
+`macros/` and `paging/` subdirectories, as one group: the data directories of the tests chosen as cases are copied side by side to
+`buck2/build/`, also where every row of such a test has since become an exclusion (every other test of the group is an exclusion, which reads no data). `query` is `tests/core/query` but its `cquery/` subdirectory (the group `cquery`): the tests of the directory and of its `uquery/` and `aquery/` subdirectories, their data directories copied side by side to `buck2/query/`. The `configurations` group is the top-level
 `test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is the group `transition` (`tests/core/configurations/transition`, copied to `buck2/transition/`). The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
 (`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`). `cquery` is `tests/core/query/cquery`, copied to `buck2/cquery/`.
