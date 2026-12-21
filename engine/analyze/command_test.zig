@@ -97,7 +97,7 @@ const files = [_][2][]const u8{
     .{ "pkg/RULES", pkg_build },
     .{ "pkg/a.txt", "a" },
     .{ "pkg/b.txt", "b" },
-    .{ "other/RULES", "load(\"root//:defs.bzl\", \"reads\")\nreads(name = \"r\", srcs = [\"c.txt\"])\n" },
+    .{ "other/RULES", "load(\"@root//:defs.bzl\", \"reads\")\nreads(name = \"r\", srcs = [\"c.txt\"])\n" },
     .{ "other/c.txt", "c" },
     .{ "bad/RULES", "load(\"//:defs.bzl\", \"failing\", \"num\")\nfailing(name = \"f\")\nnum(name = \"on_f\", deps = [\":f\"])\n" },
     .{ "compat/RULES", "load(\"//:defs.bzl\", \"num\")\nnum(name = \"c\", target_compatible_with = [\"//cfg:linux_os\"])\nnum(name = \"d\")\n" },
