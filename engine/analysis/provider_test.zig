@@ -186,11 +186,15 @@ test "provider: Buck2's type names are globals a type annotation writes: `Provid
         \\HoldsInfo = provider(fields = {"p": Provider, "c": AnalysisContext, "a": Artifact | None})
         \\def wrap(ctx: AnalysisContext, x: Provider, out: Artifact | None = None) -> list[Provider]:
         \\    return [x]
+        \\def made(ctx: AnalysisContext, name: str) -> Artifact:
+        \\    out = ctx.actions.declare_output(name)
+        \\    ctx.actions.run(outputs = [out.as_output()])
+        \\    return out
         \\
     ;
     try expectShows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = None)))", "1");
-    try expectShows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = ctx.actions.write(\"h\", \"x\"))))", "1");
-    try expectShows(defs, "len(wrap(ctx, OutInfo(out = 1), ctx.actions.write(\"o\", \"x\")))", "1");
+    try expectShows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx, a = made(ctx, \"h\"))))", "1");
+    try expectShows(defs, "len(wrap(ctx, OutInfo(out = 1), made(ctx, \"o\")))", "1");
     try expectShowsRefused(defs, "HoldsInfo(p = 1, c = ctx, a = None)", "Value for parameter `p` mismatches type `Provider`: `1`");
     try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = 1, a = None)", "Value for parameter `c` mismatches type `AnalysisContext`: `1`");
     try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = ctx, a = 1)", "Value for parameter `a` mismatches type `Artifact | None`: `1`");
