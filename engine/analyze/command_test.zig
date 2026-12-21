@@ -25,7 +25,7 @@ const rules_src =
 /// The rules the tests analyse: `num` gives one more than the sum of its dependencies' `NumInfo`; `out` a declared output as its default
 /// output; `src` its sources as its default and other outputs; `other` a declared output as an other output, or a command line holding
 /// one (`wrap`); `valid` a validation, optional
-/// or not, and a `NumInfo` of 0 for the `num` that depends on it; `reads` writes a file of the paths of its sources, an action the build does not need; `failing` fails.
+/// or not, and a `NumInfo` of 0 for the `num` that depends on it; `reads` writes a file of the paths of its sources and of an output, an action the build does not need; `failing` fails.
 const defs_bzl =
     \\NumInfo = provider(fields = ["v"])
     \\
@@ -60,7 +60,8 @@ const defs_bzl =
     \\valid = rule(impl = _valid, attrs = {"checks": attrs.list(attrs.string()), "optional": attrs.bool(default = False)})
     \\
     \\def _reads(ctx):
-    \\    ctx.actions.write("r.txt", cmd_args(ctx.attrs.srcs))
+    \\    w = ctx.actions.write("w.txt", "x")
+    \\    ctx.actions.write("r.txt", cmd_args(ctx.attrs.srcs, w))
     \\    return [DefaultInfo()]
     \\
     \\reads = rule(impl = _reads, attrs = {"srcs": attrs.list(attrs.source(), default = [])})
@@ -158,7 +159,7 @@ test "analyze: a dependency reached twice gives its providers to each dependant,
 
 test "analyze: --build of targets whose build runs no action prints nothing and exits 0: no output, source outputs, an optional validation, an action nothing needs (defect: a refusal)" {
     try expect(&.{ "--build", "//pkg:top", "//pkg:s", "//pkg:uses_opt" }, .{ .exact = "exit 0\nout:\nerr:\n" });
-    // An action no output or validation needs is not run, here one reading sources of two cells.
+    // An action no output or validation needs is not run, here one reading sources of two cells and an output.
     try expect(&.{ "--build", "//pkg:r", "other//:r" }, .{ .exact = "exit 0\nout:\nerr:\n" });
 }
 
@@ -198,6 +199,9 @@ test "analyze: a pattern, a platform or RULES.toml it cannot read is refused wit
     try t.expect(std.mem.startsWith(u8, try analysed(a, &bad_rules, &.{"//pkg:leaf"}), "exit 1\nout:\nerr:\n"));
     const bad_cell = [_][2][]const u8{.{ "RULES.toml", "[cells]\nroot = \".\"\nRoot = \".\"\n" }};
     try t.expect(std.mem.startsWith(u8, try analysed(a, &bad_cell, &.{"//pkg:leaf"}), "exit 1\nout:\nerr:\n"));
+    const no_root = [_][2][]const u8{.{ "RULES.toml", "[cells]\nother = \"o\"\n" }};
+    const got_no_root = try analysed(a, &no_root, &.{"//pkg:leaf"});
+    try t.expect(std.mem.startsWith(u8, got_no_root, "exit 1\nout:\nerr:\n") and std.mem.indexOf(u8, got_no_root, "No cell name for the root path") != null);
 }
 
 test "analyze: a usage error is its reason and the usage, with exit 2 (defect: a flag taken as a pattern)" {
@@ -235,6 +239,19 @@ test "analyze: run frees what it made, and says why it stopped when memory or a 
     var full: Writer = .fixed(&none);
     try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &full, .err = &err.writer, .tree = mem.tree() }, &.{"//pkg:top"}));
     try t.expectEqualStrings("cannot analyse the targets: WriteFailed\n", err.written());
+
+    // A stream that takes the text but cannot pass it on fails when the run flushes it: the output, then the error stream (which
+    // holds the note of a skipped target).
+    var out_buf: [1024]u8 = undefined;
+    var late_out: Writer = .{ .vtable = Writer.failing.vtable, .buffer = &out_buf };
+    err.clearRetainingCapacity();
+    try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &late_out, .err = &err.writer, .tree = mem.tree() }, &.{"//pkg:top"}));
+    try t.expectEqualStrings("cannot analyse the targets: WriteFailed\n", err.written());
+    var err_buf: [1024]u8 = undefined;
+    var late_err: Writer = .{ .vtable = Writer.failing.vtable, .buffer = &err_buf };
+    out.clearRetainingCapacity();
+    try t.expectEqual(command.exit_fail, command.run(.{ .gpa = t.allocator, .out = &out.writer, .err = &late_err, .tree = mem.tree() }, &.{ "//compat:", "--target-platforms", "exec" }));
+    try t.expectStringStartsWith(late_err.buffered(), "Skipped 1 incompatible targets:\n");
 
     // An error stream that refuses the message still leaves the exit status.
     var refusing = std.Io.Writer.failing;

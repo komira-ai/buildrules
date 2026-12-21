@@ -181,6 +181,21 @@ test "provider: an instance equals one of the same provider with equal fields, a
     try kit.expectOutcome(&fs, "//pkg:t", "storable true: Providers([" ++ default_info ++ ", OutInfo(out=[True, False, False, False, False, True])])");
 }
 
+test "provider: Buck2's type names are globals a type annotation writes: `Provider` any provider instance, the others their host values; called, each is refused (defect: `AnalysisContext` or `Provider` not a global)" {
+    const defs =
+        \\HoldsInfo = provider(fields = {"p": Provider, "c": AnalysisContext, "a": Artifact | None})
+        \\def wrap(ctx: AnalysisContext, x: Provider, out: Artifact | None = None) -> list[Provider]:
+        \\    return [x]
+        \\
+    ;
+    try expectShows(defs, "len(wrap(ctx, HoldsInfo(p = DefaultInfo(), c = ctx)))", "1");
+    try expectShows(defs, "len(wrap(ctx, OutInfo(out = 1), ctx.actions.write(\"o\", \"x\")))", "1");
+    try expectShowsRefused(defs, "HoldsInfo(p = 1, c = ctx)", "Value for parameter `p` mismatches type `Provider`: `1`");
+    try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = 1)", "Value for parameter `c` mismatches type `AnalysisContext`: `1`");
+    try expectShowsRefused(defs, "HoldsInfo(p = DefaultInfo(), c = ctx, a = 1)", "Value for parameter `a` mismatches type `Artifact | None`: `1`");
+    inline for (@import("typing.zig").type_names) |n| try expectShowsRefused(defs, n ++ "()", "Operation `call` not supported on type `type`");
+}
+
 test "provider: a field's type may be any type expression, a tuple type among them" {
     const defs =
         \\PairInfo = provider(fields = {"t": (int, str)})

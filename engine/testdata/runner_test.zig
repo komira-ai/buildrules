@@ -142,7 +142,7 @@ test "a build the engine would have to run an action for fails whatever the case
     defer arena.deinit();
     const a = arena.allocator();
     const cases = "n\td\tbuild root//:x\t-\tnonzero\t-\texit\t-\tb.rs:1\n" ++
-        "e\td\tbuild root//:x\t-\tnonzero\tstderr\tcontains\truns\san\saction\tb.rs:2\n" ++
+        "e\td\tbuild root//:x\t-\tnonzero\tstderr\tcontains\truns\\san\\saction\tb.rs:2\n" ++
         "p\td\taudit providers root//:x\t-\tnonzero\t-\texit\t-\tb.rs:3\n";
     const g = try simpleGroup(a, cases);
     var s: kit.Scripted = .{ .a = a, .code = runner.engine.exit_actions, .err = "root//:x (<unspecified>): its build runs an action (a default output that is not a source file), and this command runs none\n" };
