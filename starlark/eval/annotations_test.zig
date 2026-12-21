@@ -155,6 +155,28 @@ test "a host type (a record or an enum of the builtins) is checked by its own te
     , .{ .extra = .{ .names = &.{"Digit"}, .values = &.{.{ .builtin = &digit_builtin }} } });
 }
 
+test "| of two types is their union when the program runs, a type value a field takes; | of anything else is refused as before" {
+    try kit.expectRunsWith(
+        \\R = record(x = field(int | None, default = None))
+        \\assert_eq(R().x, None)
+        \\assert_eq(R(x = 1).x, 1)
+        \\assert_eq(repr(int | None), "int | None")
+        \\assert_eq(repr(None | str | bool), "None | str | bool")
+        \\assert_eq(type(int | None), "type")
+        \\E = enum("a", "b")
+        \\S = record(e = field(E | None, default = None), r = field(R | typing.Any, default = None), d = field(Digit | str, default = 1))
+        \\assert_eq(S(e = E("a")).e, E("a"))
+        \\assert_eq(S(r = R()).r, R())
+        \\assert_eq(repr(E | R | Digit), "E | R | Digit")
+        \\assert_fails(lambda: int | 1, "unknown binary op: function | int")
+        \\assert_fails(lambda: 1 | None, "unknown binary op: int | NoneType")
+        \\assert_fails(lambda: len | None, "unknown binary op: function | NoneType")
+        \\assert_fails(lambda: record(x = int) | None, "unknown binary op: function | NoneType")
+        \\assert_fails(lambda: enum("a") | None, "unknown binary op: function | NoneType")
+        \\assert_fails(lambda: [int, str] | None, "unknown binary op: list | NoneType")
+    , .{ .extra = .{ .names = &.{"Digit"}, .values = &.{.{ .builtin = &digit_builtin }} } });
+}
+
 test "type values print as their annotation" {
     try kit.expectRuns(
         \\assert_eq(repr(typing.Any), "typing.Any")

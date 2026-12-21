@@ -381,6 +381,17 @@ test "a host value whose kind names a type is an annotation; one whose kind name
     try kit.expectErrorWith("def f(x: a):\n    pass", "Type `thing(one)` is not a valid type annotation", .{ .extra = keys });
 }
 
+test "| of a host value whose kind names a type and another type is their union when the program runs; of one whose kind names none, it is refused" {
+    try kit.expectRunsWith(
+        \\R = record(x = field(k | None, default = None))
+        \\assert_eq(R(x = j).x, j)
+        \\assert_eq(R().x, None)
+        \\assert_eq(repr(k | None), "Key | None")
+        \\assert_fails(lambda: nameless | None, "unknown binary op: Key | NoneType")
+        \\assert_fails(lambda: a | None, "unknown binary op: Thing | NoneType")
+    , .{ .extra = keys });
+}
+
 /// A dict `{"k": 1}` made through `Session.host`.
 fn made(s: *eval.module.Session, m: *eval.module.Module) eval.interp.Error!Value {
     const ev = try s.host(m);

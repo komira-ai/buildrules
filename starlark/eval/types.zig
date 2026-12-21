@@ -4,7 +4,7 @@
 //! type annotation `str` for argument `x`` (`for return type` for a return value, and also for an assignment, as upstream writes it).
 //!
 //! The types: `int`, `str`, `bool`, `float`, `None`, `list` and `list[T]`, `dict` and `dict[K, V]`, `tuple`, `tuple[A, B]` and
-//! `tuple[T, ...]`, `A | B` (a union; `T | None` is an optional T), `typing.Any` and `typing.Callable`. A record type and an enum type
+//! `tuple[T, ...]`, `A | B` (a union; `T | None` is an optional T; also a value when the program runs, `unionValue`), `typing.Any` and `typing.Callable`. A record type and an enum type
 //! that a global names (record.zig, enums.zig) are `Custom` types: a name, an identity and a test of a value. Only these run-time
 //! checks are made: none of starlark-rust's static type checking is (starlark/README.md, "Types").
 
@@ -237,6 +237,27 @@ pub fn fromValue(ev: *Eval, v: Value) Error!*const Type {
         else => {},
     }
     return invalid(ev, try value.toStr(ev, v));
+}
+
+/// `a | b` of two values that name types (`int | None`, `Artifact | None`, a record type `| None`), as starlark-rust's `|` on types
+/// makes a union when the program runs: the type value of their union. Null when either names no type, so `|` on other values is
+/// refused as before.
+pub fn unionValue(ev: *Eval, a: Value, b: Value) Error!?Value {
+    if (!namesType(a) or !namesType(b)) return null;
+    return .{ .type = try union2(ev, try fromValue(ev, a), try fromValue(ev, b)) };
+}
+
+/// Whether `fromValue` reads `v` as a type without refusing it: None, a type value, a builtin that is a type, a record or enum type a
+/// global names, or a host value whose kind names a type. A tuple or list of types is not an operand of `|`.
+fn namesType(v: Value) bool {
+    return switch (v) {
+        .none, .type => true,
+        .builtin => |b| b.as_type != null,
+        .record_type => |r| r.name != null,
+        .enum_type => |e| e.name != null,
+        .host => |h| if (h.kind.as_type) |f| f(h.ptr) != null else false,
+        else => false,
+    };
 }
 
 fn custom(ev: *Eval, name: []const u8, id: u64, matches: *const fn (id: u64, v: Value) bool) Error!*const Type {
