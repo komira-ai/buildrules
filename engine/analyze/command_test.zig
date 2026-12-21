@@ -292,8 +292,8 @@ fn expectStreamFails(over: []const [2][]const u8, argv: []const []const u8, buil
 }
 
 test "analyze: a stream that fills up part way through any text the run writes ends the run with exit 1 (defect: a write error ignored)" {
-    // The providers' lines; then on the error stream: the usage, a refusal, a failing analysis, RULES.toml unread, refused and of a
-    // refused cell, the note of a skipped target, and a build that would run an action.
+    // The providers' lines; then on the error stream: the usage, a refusal, a failing analysis, RULES.toml unread, refused, and with no
+    // root cell (which the label resolver refuses), the note of a skipped target, and a build that would run an action.
     try expectStreamFails(&files, &.{ "//pkg:top", "//pkg:leaf" }, false, .out);
     try expectStreamFails(&files, &.{}, false, .err);
     try expectStreamFails(&files, &.{"//pkg:nope"}, false, .err);
@@ -301,8 +301,8 @@ test "analyze: a stream that fills up part way through any text the run writes e
     try expectStreamFails(files[1..], &.{"//pkg:leaf"}, false, .err);
     const bad_rules = [_][2][]const u8{.{ "RULES.toml", "[cells\n" }};
     try expectStreamFails(&bad_rules, &.{"//pkg:leaf"}, false, .err);
-    const bad_cell = [_][2][]const u8{.{ "RULES.toml", "[cells]\nroot = \".\"\nRoot = \".\"\n" }};
-    try expectStreamFails(&bad_cell, &.{"//pkg:leaf"}, false, .err);
+    const no_root = [_][2][]const u8{.{ "RULES.toml", "[cells]\nother = \"o\"\n" }};
+    try expectStreamFails(&no_root, &.{"//pkg:leaf"}, false, .err);
     try expectStreamFails(&files, &.{ "//compat:", "--target-platforms", "exec" }, false, .err);
     try expectStreamFails(&files, &.{"//pkg:o"}, true, .err);
 }
