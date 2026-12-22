@@ -74,13 +74,14 @@ its marker only when the test passed. A failing test therefore leaves `:lib` unb
 member's units, a binary, `:build`, a conda package made from it). Build `:lib_ungated` to work on a library whose tests are red.
 
 The ISA level of the target platform reaches the test and binary builds as compiler flags (rules/isa.bzl, one table for every
-toolchain) and the test runs as the platform's `exec_compatible_with`, so the farm schedules it on a worker that has the level.
+toolchain) and the test runs as the platform's `exec_compatible_with`, so the farm schedules it on a worker that has the level. A platform
+with no level gives those builds the fixed CPU of its OS and CPU (x86-64-v3 on linux x86_64, apple-m1 on macOS arm64), never the worker's.
 
 The Mojo version of the target platform (`buildrules//platforms:mojo_<v>`; none: the default, `MOJO`) chooses the graph, the toolchain and the unit ids of every target
 of a package whose table holds graphs for several versions (`MOJOS`), and its dependencies are configured with it: rules/mojo/versions.bzl.
 """
 
-load("//rules:isa.bzl", "ISA_LEVELS", "isa_select", "required_isa", "test_exec_compatible_with")
+load("//rules:isa.bzl", "mojo_cpu_args", "required_isa", "test_exec_compatible_with")
 load(":exec.bzl", "gated", "test_exec", "unit_exec", "unsupported_exec")
 load("//rules/core:pinned_file.bzl", "pinned_file")
 load("//rules/core:platform.bzl", "LINUX_X86_64", "TOOL_EXEC")
@@ -499,7 +500,9 @@ def mojo_package(path = ".", table = None, natives = {}, test_data = {}, test_en
     toolchain_base = by_version(lambda v: toolchain_of(v, BASE_SUBDIR))
     toolchain = by_cell(toolchain_of)
     mopm = "toolchains//:mopm_" + vname(table["MOPM"]["version"])
-    build_args = isa_select(lambda l: list(ISA_LEVELS[l]["mojo"]), [])
+    # The CPU every program and test compile is given (machine code, or the bitcode the instrumented link compiles): the ISA level's, or the fixed one of the
+    # platform's OS and CPU when it has none. Never the worker's (rules/isa.bzl, `mojo_cpu_args`).
+    build_args = mojo_cpu_args()
     taken = {}
 
     def name_once(n):

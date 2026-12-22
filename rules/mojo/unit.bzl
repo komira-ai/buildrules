@@ -81,6 +81,20 @@ def check_closure_known(who, toolchain, held, closure, refuse = fail):
     if closure not in held:
         refuse("{}: the graph pins the toolchain closure {}, which {} does not hold (it holds {}): the pins file and the table disagree; run `buildrules mojo sync`".format(who, closure, toolchain, ", ".join(held)))
 
+def check_target_cpu(who, kind, build_args, refuse = fail):
+    """A program or a test (its machine code, or the bitcode its instrumented link compiles) names the CPU it is built for, once: `mojo build` without
+    `--target-cpu`, or with `native`, compiles for the CPU of the worker that runs it, so one action key would hold different bytes on different workers.
+    A library (`mopm precompile`, a `.mojoc`) holds no machine code and names none. `build_args` are what mojo_launch puts after `build` (rules/isa.bzl,
+    `mojo_cpu_args`, and the defines of a test). `refuse` is `fail` in a build; a test passes a recorder (rules/rust/refusal.bzl)."""
+    at = [i for i in range(len(build_args)) if build_args[i] == "--target-cpu"]
+    if kind == "lib":
+        if at:
+            refuse("{}: a library is given {}: a `.mojoc` holds no machine code, so it names no CPU".format(who, build_args))
+        return
+    if len(at) != 1 or at[0] + 1 >= len(build_args) or build_args[at[0] + 1].startswith("-") or build_args[at[0] + 1] == "native":
+        refuse(("{}: a {} compile must name its CPU once, as `--target-cpu <cpu>`, and is given {}: without it `mojo build` compiles for the CPU of the " +
+                "worker that runs it. The CPU comes from the target platform (rules/isa.bzl, `mojo_cpu_args`)").format(who, kind, build_args))
+
 def link_extra_archives(natives):
     """The archives a program links after the ones its graph lists (`extra_link_archives`): those the listed `native_library` targets bring with them through their deps. An
     archive is told from another by its identity, never by its file name."""
@@ -148,6 +162,7 @@ def _unit_impl(ctx):
             cfg += "macos_host={}\n".format(h)
     else:
         cfg = "wrapper=wrapper\ncompiler=compiler\nzig=zig\ncc_target={}\n".format(tc.cc_target)
+    check_target_cpu(str(ctx.label), ctx.attrs.kind, ctx.attrs.build_args)
     for a in ctx.attrs.build_args:
         cfg += "build_arg={}\n".format(a)
 
@@ -237,7 +252,7 @@ mojo_unit_rule = rule(
         "natives": attrs.dict(attrs.string(), attrs.dep(), default = {}),
         # The `link` of the unit in mopm's graph: the system libraries its final link adds after every archive (rules/native/link.bzl). Not read for a library.
         "link": attrs.list(attrs.string(), default = []),
-        # Arguments mojo_launch puts right after `build` (the ISA flags of a test or binary).
+        # Arguments mojo_launch puts right after `build`: the CPU of a test or binary (`check_target_cpu`), then the defines of a test.
         "build_args": attrs.list(attrs.string(), default = []),
         # import name -> unit id, for every unit this one imports (directly or not): the graph's closure, which the dependency targets must give.
         "closure_ids": attrs.dict(attrs.string(), attrs.string(), default = {}),

@@ -79,7 +79,7 @@ constraint_setting(name = "linux_arm64_hardware", visibility = ["PUBLIC"])
 constraint_value(name = "skipped_waiting_on_linux_arm64_hardware", constraint_setting = ":linux_arm64_hardware", visibility = ["PUBLIC"])
 
 # ---- ISA levels (rules/isa.bzl) -----------------------------------------------------------------
-# `isa_level` is a TARGET constraint. No value = no flag (today's action keys). A target platform adds one value;
+# `isa_level` is a TARGET constraint. No value = no rustc flag and zig's baseline, and Mojo's fixed CPU of the OS and CPU (rules/isa.bzl, `mojo_cpu_args`). A target platform adds one value;
 # `linux_x86_64_v3` is linux_x86_64 plus `isa_x86_64_v3`. The cpu value of each platform is its level's family, so an x86 level never meets an aarch64 cpu.
 constraint_setting(name = "isa_level", visibility = ["PUBLIC"])
 

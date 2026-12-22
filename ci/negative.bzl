@@ -49,6 +49,8 @@ CASES = [
     ("//ci/negative:mojo_unit_linking_a_cxx_archive_without_cxx_in_its_link", PLATFORM, "links a native library with C++ sources, and the link of the unit is []: `c++` must be in it"),
     ("//ci/negative:mojo_instrumented_link_of_a_cxx_archive_without_cxx_in_its_link", PLATFORM, "links a native library with C++ sources, and the link of the unit is []: `c++` must be in it"),
     ("//ci/negative:mojo_conda_of_a_cxx_archive_without_cxx_in_its_link", PLATFORM, "links a native library with C++ sources, and the link of the unit is []: `c++` must be in it"),
+    # The unit of a test given no CPU is refused: `mojo build` without `--target-cpu` compiles for the CPU of the worker (rules/mojo/unit.bzl, `check_target_cpu`).
+    ("//ci/negative:mojo_unit_of_a_test_without_a_target_cpu", PLATFORM, "a test compile must name its CPU once, as `--target-cpu <cpu>`, and is given []"),
     # A program of `[targets] bins` whose path leaves the package's directory is refused by the `:conda` that would stage it (rules/mojo/pack.bzl, `workspace_tree`).
     ("//ci/negative:mojo_conda_of_a_program_leaving_the_package", PLATFORM, "mojo_conda: the program ../elsewhere/hello.mojo of the package at examples/mojo/registry/conda_bins leaves the package directory"),
     ("//ci/negative:mojo_test_run_with_a_zero_hang_limit", PLATFORM, "test_hang_limit_s 0 is not a positive whole number of seconds"),
