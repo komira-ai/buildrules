@@ -5,7 +5,7 @@
 //! | native | what it gives |
 //! |---|---|
 //! | `sha1(val, /)`, `sha256(val, /)` | the digest of the string's bytes, as lower-case hexadecimal (functions/sha1.rs, sha256.rs) |
-//! | `regex(regex, /, *, fancy=False)` | a compiled regular expression (engine/regex), a value of type `BuckRegex` (buck2_interpreter/src/types/regex.rs); a pattern it refuses fails the call with engine/regex's reason; `fancy` reads the same syntax, the fancy-only parts refused by name |
+//! | `regex(regex, /, *, fancy=False)` | a compiled regular expression (engine/regex), a value of type `BuckRegex` (buck2_interpreter/src/types/regex.rs); a pattern it refuses fails the call with engine/regex's reason; `fancy`, a bool, is accepted and changes nothing: every pattern is read with the one syntax engine/regex has |
 //! | `BuckRegex` | the type of those values, in a type annotation (`regex` names it too, as Buck2's `as_type`) |
 //! | `regex_match(regex, str, /)` | whether the pattern matches anywhere in the string (functions/regex.rs) |
 //! | `host_info()`, bound to the package | the struct Buck2 gives (functions/host_info.rs): `os` and `arch`, a struct of `is_<name>` flags each, the one of the machine its caller names true (`Machine`), `is_unknown` when it names none; `buck2 = True`; `xcode`, a struct of `version_string`, `major_version`, `minor_version`, `patch_version` and `build_number`, each `None` (the engine reads no Xcode) |
