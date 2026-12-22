@@ -55,18 +55,21 @@ zig_exe(
     for group in [
         "analysis",
         "audit",
+        "build",
         "cells",
         "cfg_constructor",
         "configurations",
         "cquery",
         "ctargets_command",
         "external_cells",
+        "incremental_api",
         "interpreter",
         "query",
         "target_graph",
         "targets_command",
         "transition",
         "transitive_sets",
+        "validation",
     ]
 ]
 

@@ -445,11 +445,11 @@ pub fn providerId(v: Value) ?attrs.types.ProviderId {
 
 /// What a host gives a package evaluation whose rules are analysed: engine/config's natives (engine/select's globals), with the builtin
 /// providers (builtin.zig) in place of engine/config's, the functions an implementation calls (`cmd_args`, ...: `builtin.functions`),
-/// and `provider` and `provider_field`. Made in `a`.
+/// `provider` and `provider_field`, and the names of Buck2's types a type annotation writes (`typing.globals`). Made in `a`.
 pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     const builtin = @import("builtin.zig");
     const base = try config.providers.natives(a);
-    var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + builtin.all.len + builtin.functions.len + 2);
+    var named: std.ArrayList(eval.value.Named) = try .initCapacity(a, base.globals.len + builtin.all.len + builtin.functions.len + 2 + @import("typing.zig").globals.len);
     for (base.globals) |n| {
         if (config.providers.Provider.fromValue(n.value) != null or std.mem.eql(u8, n.name, "cmd_args")) continue;
         named.appendAssumeCapacity(n);
@@ -458,6 +458,7 @@ pub fn natives(a: Allocator) Allocator.Error!rule.package.Natives {
     named.appendSliceAssumeCapacity(&builtin.functions);
     named.appendAssumeCapacity(.{ .name = "provider", .value = .{ .builtin = &b_provider } });
     named.appendAssumeCapacity(.{ .name = "provider_field", .value = .{ .builtin = &b_provider_field } });
+    named.appendSliceAssumeCapacity(&@import("typing.zig").globals);
     std.mem.sort(eval.value.Named, named.items, {}, byName);
     return .{ .globals = named.items, .provider = providerId, .selector = base.selector };
 }

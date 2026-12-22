@@ -32,7 +32,9 @@ The PR check builds each and prints it into its log. The second command builds t
 The commit is the one the buck2 release of `tools/buck2` was built from. `buck2 --version` prints it after the date. At that commit the
 tests of `tests/core` are Rust (`test_*.rs`), so a row cites `FILE.rs:LINE`.
 
-Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. There are two exceptions. `cfg_constructor` is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. `audit` is `tests/core/audit`, its data directories copied to `buck2/audit/`. `query` is `tests/core/query` but its `cquery/` subdirectory (the group `cquery`): the tests of the directory and of its `uquery/` and `aquery/` subdirectories, their data directories copied side by side to `buck2/query/`. The `configurations` group is the top-level
+Each group is the directory `tests/core/<group>` of Buck2; `_GROUPS` in `BUCK` lists them. These groups are exceptions. `cfg_constructor` is `tests/e2e/configurations/cfg_constructor` (the modifier tests of `tests/core/configurations` live there at this commit), copied to `buck2/cfg_constructor/`. `audit` is `tests/core/audit`, its data directories copied to `buck2/audit/`. `build` is `tests/core/build` and its `actions/`,
+`macros/` and `paging/` subdirectories, as one group: the data directories of the tests chosen as cases are copied side by side to
+`buck2/build/`, also where every row of such a test has since become an exclusion (every other test of the group is an exclusion, which reads no data). `query` is `tests/core/query` but its `cquery/` subdirectory (the group `cquery`): the tests of the directory and of its `uquery/` and `aquery/` subdirectories, their data directories copied side by side to `buck2/query/`. The `configurations` group is the top-level
 `test_*.rs` of `tests/core/configurations`: its `transition/` subdirectory is the group `transition` (`tests/core/configurations/transition`, copied to `buck2/transition/`). The bundled cells of
 Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are copied to `buck2/bundled/`: `nano_prelude`
 (`tests/e2e_util/nano_prelude`) and `test_bundled_cell` (`app/buck2_external_cells_bundled/test_data`). `cquery` is `tests/core/query/cquery`, copied to `buck2/cquery/`.
@@ -40,8 +42,9 @@ Buck2 that a `.buckconfig` names with `[external_cells] <cell> = bundled` are co
 A few files are pinned and not copied (their rows have `-` for the file):
 - `test_load_toml_data/example.toml` holds a date, which the scrub (`//tools/scrub:scrub`) refuses.
 - Some golden files of the visibility, `within_view` and peak-allocation tests, the stderr goldens of `test_ctargets_json_report` and
-  `test_ctargets_keep_going`, and two stderr goldens of `test_audit_providers` (`filter`), hold a log line with the address of a host of
-  Buck2's maintainers, which the scrub refuses.
+  `test_ctargets_keep_going`, two stderr goldens of `test_audit_providers` (`filter`), and the golden of
+  `test_targets_error_categorization` (`build`), hold a log line with the address of a host of Buck2's maintainers, which the scrub
+  refuses.
 - `bundled/nano_prelude/BUCK` would be a package of this repository, whose build files are named `BUCK`, and
   `bundled/nano_prelude/README.md` would be a page of engine/ that docs.toml must list. Neither is read by a case: the cell's build file
   is not evaluated by a `targets` of another cell, and the engine reads no README.
@@ -86,8 +89,14 @@ flag). Buck2's `uquery ARGS`, and `query ARGS` (its other name for the command),
 graph in memory, each package evaluated when the query first reads it, and over the stored graph, the packages that run read written as
 the build graph tables of an object store in memory and the query evaluated again over engine/query's view of that store. A query that failed over the tree (a directory that is none, a build file that fails) keeps the first run's answer: the stored graph has no
 tree. The case
-passes only when both runs are what it expects; a failure names the graph (`over the graph stored: ...`). Any other command of Buck2
-(`build`, `audit`, ...) has no engine command over a tree yet. It is refused, and the case fails with that reason.
+passes only when both runs are what it expects; a failure names the graph (`over the graph stored: ...`). Buck2's `build ARGS` is the
+engine's `analyze --build ARGS` (engine/analyze's command.zig): each target of the patterns configured as `cquery` configures it and
+analysed after its dependencies, and no action run. A build whose analysis fails exits 1 with the failure on stderr; a build of targets
+that need no action (no output but source files, no validation that is not optional) exits 0; a build that would run an action exits 3,
+and the case fails with that reason whatever it expects (`nonzero` included): what the action would have given is not known. Buck2's
+`audit providers ARGS` is the engine's `analyze ARGS`, which prints each target's providers in the engine's own form, not Buck2's. Any
+other command of Buck2 (`run`, `test`, `bxl`, another `audit`, ...) has no engine command over a tree yet. It is refused, and the case
+fails with that reason.
 
 **The `.buckconfig`.** These parts are translated:
 

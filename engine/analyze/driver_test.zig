@@ -478,3 +478,47 @@ test "analyze: a query attribute with no Queries given fails naming the attribut
     const got = try counted(arena.allocator(), &with_query, "//:t", .{});
     try t.expect(std.mem.indexOf(u8, got[0], "attribute `q` of `root//:t ({L})` holds a query, and the analysis is given no way to evaluate queries") != null);
 }
+
+/// A target with a step that waits on another step's DynamicValue and reads a source file of the package.
+const dyn_src = kit.pkg(
+    \\def _a_impl(actions, out):
+    \\    actions.write(out, "a")
+    \\    return []
+    \\A = dynamic_actions(impl = _a_impl, attrs = {"out": dynattrs.output()})
+    \\def _s_impl(actions, v, f, out):
+    \\    actions.write(out, "s")
+    \\    return []
+    \\S = dynamic_actions(impl = _s_impl, attrs = {"v": dynattrs.dynamic_value(), "f": dynattrs.artifact_value(), "out": dynattrs.output()})
+    \\def _r(ctx):
+    \\    a = ctx.actions.declare_output("a.txt")
+    \\    s = ctx.actions.declare_output("s.txt")
+    \\    va = ctx.actions.dynamic_output_new(A(out = a.as_output()))
+    \\    ctx.actions.dynamic_output_new(S(v = va, f = ctx.attrs.file, out = s.as_output()))
+    \\    return [DefaultInfo(default_outputs = [a, s])]
+    \\r = rule(impl = _r, attrs = {"file": attrs.source()})
+    \\
+, "r(name = \"t\", file = \"VERSION\")\n");
+
+test "analyze: a dynamic step's record names a source it reads as cell//path and the steps it waits for by number, whole or not at all (defect: a source or a wait left out of the bytes)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = dyn_src ++ [_][2][]const u8{.{ "VERSION", "0.8\n" }};
+    var f: kit.Fixture = undefined;
+    try f.init(a, &files, .{});
+    defer f.deinit();
+    const r = try f.analyse("//:t");
+    try t.expectEqual(@as(usize, 2), r.pending.len);
+    const shown = try f.shown(r);
+    try t.expect(std.mem.indexOf(u8, shown, "\ndynamic 0 root//defs.bzl _a_impl reads waits binds {t}/a.txt captures\n") != null);
+    try t.expect(std.mem.indexOf(u8, shown, "\ndynamic 1 root//defs.bzl _s_impl reads root//VERSION waits 0 binds {t}/s.txt captures\n") != null);
+    // A writer out of room at any byte fails, so the print of the source and of the wait is cut at every point.
+    const whole = try r.bytes(a);
+    const room = try a.alloc(u8, whole.len);
+    for (0..whole.len) |k| {
+        var w: std.Io.Writer = .fixed(room[0..k]);
+        try t.expectError(error.WriteFailed, r.write(a, &w));
+    }
+    // Each allocation refused in turn: an error, never another result.
+    try kit.expectOutcome(&files, "//:t", .{}, try kit.outcome(a, &files, "//:t", .{}));
+}

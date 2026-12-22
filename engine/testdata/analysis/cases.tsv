@@ -1,5 +1,8 @@
-# The cases of Buck2's tests/core/analysis (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per assertion, written
-# by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those of
-# ../interpreter/cases.tsv; the data directories are under ../buck2/analysis/. Every test of the group builds with actions run or runs
-# `audit`, so none is a case yet.
+# The cases of Buck2's tests/core/analysis (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/analysis/. Buck2's `build` and `audit providers` are
+# engine/analyze's `analyze` (../engine.zig): every target analysed and no action run, so a build is a case only when its analysis decides
+# what the test asserts.
 # id	dir	argv	setup	exit	stream	match	text	source
+test_analysis_action_ids_unique::test_analysis_action_ids_unique_identifier_within_category	test_analysis_action_ids_unique_data/identifier	audit providers //:yyy	-	nonzero	stderr	contains	Action category `foo` contains duplicate identifier `x`	test_analysis_action_ids_unique.rs:18
+test_analysis_action_ids_unique::test_analysis_action_ids_unique_singleton_category	test_analysis_action_ids_unique_data/category	audit providers //:zzz	-	nonzero	stderr	contains	Analysis produced multiple actions with category `foo` and at least one of them had no identifier	test_analysis_action_ids_unique.rs:26
