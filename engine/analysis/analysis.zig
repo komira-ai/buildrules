@@ -7,7 +7,7 @@
 //! - builtin.zig: the builtin providers of Buck2 as provider types, each with Buck2's parameters, fields, types and checks; the
 //!   providers themselves are in build_info.zig (`DefaultInfo`, `RunInfo`, ...), test_info.zig (`ExternalRunnerTestInfo`) and
 //!   config_info.zig (`ConfigurationInfo`, ...);
-//! - typing.zig: the types of their parameters, written as Buck2 writes them;
+//! - typing.zig: the types of their parameters, written as Buck2 writes them, and the names of Buck2's types a type annotation writes;
 //! - cmd_args.zig: `cmd_args`, a command line: its options, methods and refusals, and what it reads and writes;
 //! - collection.zig: the collection of providers an implementation returns, its sub-targets, and a dependency as an implementation
 //!   sees it;

@@ -1,5 +1,6 @@
 //! The types the builtin providers and `cmd_args` give their parameters, each written as Buck2 writes it in a type error (Buck2's
-//! `starlark_type_repr` of each parameter, at the commit analysis.zig names), and the test of a value against it.
+//! `starlark_type_repr` of each parameter, at the commit analysis.zig names), and the test of a value against it; and the names of
+//! Buck2's types (`AnalysisContext`, `Artifact`, `Provider`, ...) as globals a type annotation writes (`globals`).
 //!
 //! A value of a type the engine's modules define (an artifact, a label, a provider instance, `cmd_args`) is known by the name `type()`
 //! gives it, as Buck2 knows it by its type: an artifact is a host value of type `Artifact`, whichever module made it. The names a
@@ -195,6 +196,52 @@ pub fn isJson(v: Value) bool {
         .host => isArg(v) or isHost(v, "TaggedValue") or isHost(v, "TransitiveSetJsonProjection") or @import("provider.zig").Instance.fromValue(v) != null,
         else => false,
     };
+}
+
+/// The names Buck2 gives its types as globals, which a `.bzl` file writes in a type annotation (`def _impl(ctx: AnalysisContext) ->
+/// list[Provider]:`): each is the type of the host values whose kind has that name, but `Provider`, the type of every provider instance,
+/// a builtin's or one of `provider()`. Sorted. engine/anon gives `AnonTarget` and `AnonTargets` itself.
+pub const type_names = [_][]const u8{
+    "AnalysisActions",
+    "AnalysisContext",
+    "Artifact",
+    "CellPath",
+    "Dependency",
+    "Label",
+    "OutputArtifact",
+    "Promise",
+    "Provider",
+    "ProviderCollection",
+    "TargetLabel",
+};
+
+/// `type_names` as globals: each a builtin whose `as_type` is its type. Called, each is refused, as Buck2 refuses calling a type.
+pub const globals = blk: {
+    var out: [type_names.len]eval.value.Named = undefined;
+    for (&out, &type_builtins) |*n, *b| n.* = .{ .name = b.name, .value = .{ .builtin = b } };
+    break :blk out;
+};
+
+const type_builtins = blk: {
+    var out: [type_names.len]eval.value.Builtin = undefined;
+    for (&out, type_names, &type_values) |*b, n, *ty| b.* = .{ .name = n, .call = callType, .as_type = ty };
+    break :blk out;
+};
+
+const type_values = blk: {
+    var out: [type_names.len]Type = undefined;
+    for (&out, type_names, 0..) |*ty, n, i| ty.* = .{ .custom = &.{ .name = n, .id = i, .matches = isNamed } };
+    break :blk out;
+};
+
+fn isNamed(id: u64, v: Value) bool {
+    const n = type_names[id];
+    if (std.mem.eql(u8, n, "Provider")) return @import("provider.zig").Instance.fromValue(v) != null;
+    return isHost(v, n);
+}
+
+fn callType(ev: *eval.interp.Eval, _: ?Value, _: eval.value.Args) eval.interp.Error!Value {
+    return ev.fail("Operation `call` not supported on type `type`", &.{});
 }
 
 pub fn listOf(comptime t: *const Type) Type {

@@ -1,0 +1,23 @@
+# The cases of Buck2's tests/core/build and of its actions/, macros/ and paging/ directories (facebook/buck2 at the commit of ../buck2/PINS.tsv) the harness runs, one row per
+# assertion, written by hand from the Rust test; exclusions.tsv has every other test of the group, with its reason. The columns are those
+# of ../interpreter/cases.tsv; the data directories are under ../buck2/build/ (those of actions/, macros/ and paging/ too, side by side). Buck2's `build` and `audit providers` are
+# engine/analyze's `analyze` (../engine.zig): every target analysed and no action run, so a build is a case only when its analysis decides
+# what the test asserts.
+# id	dir	argv	setup	exit	stream	match	text	source
+test_actions::test_copies_files#127	test_actions_data/actions	build //copy:fails_on_invalid_src	-	nonzero	stderr	contains	Type\sof\sparameter\s`src`	test_actions.rs:127
+test_actions::test_copies_files#132	test_actions_data/actions	build //copy:fails_on_invalid_dest	-	nonzero	stderr	contains	Type\sof\sparameter\s`dest`	test_actions.rs:132
+test_actions::test_anon_targets#346	test_actions_data/actions	build //anon_invalid_defaults/anon_rule:bad_anon_rule	-	nonzero	stderr	contains	Attr\stype\s`attrs.plugin_dep()`\sis\snot\ssupported\sfor\sanon\srules	test_actions.rs:346
+test_actions::test_artifact_cycle	test_actions_data/actions	build //run_invalid:artifact_cycle	-	nonzero	stderr	contains	Recursion\slimit\sexceeded	test_actions.rs:486
+test_error_categorization::test_starlark_parse_error_categorization#301	test_error_categorization_data	build //starlark_parse_error:starlark_parse_error	-	nonzero	stderr	contains	Parse error:	test_error_categorization.rs:301
+test_error_categorization::test_starlark_scope_error_categorization#321	test_error_categorization_data	build //starlark_scope_error:value_err	-	nonzero	stderr	contains	evaluating build file:	test_error_categorization.rs:321
+test_macros::test_no_dep_in_source	test_macros_data	build //dep_as_source:uses_dep	-	nonzero	stderr	contains	Source\sfile\s`:trivial`\sdoes\snot\sexist\sas\sa\smember\sof\spackage\s`root//dep_as_source`	test_macros.rs:42
+test_macros::test_unrecognized_macro_fails_loading_find_name_foo_find_3#60	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(find . -name foo)")\n	1	stderr	contains	Unrecognized\smacro\s`find`\s(with\s3\sargs)	test_macros.rs:60
+test_macros::test_unrecognized_macro_fails_loading_output_foo_yaml_output_1#60	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(output foo.yaml)")\n	1	stderr	contains	Unrecognized\smacro\s`output`\s(with\s1\sargs)	test_macros.rs:60
+test_macros::test_unrecognized_macro_fails_loading_find_name_foo_find_3#63	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(find . -name foo)")\n	1	stderr	contains	escape\sit\sas\s`\\$(find\s...)`	test_macros.rs:63
+test_macros::test_unrecognized_macro_fails_loading_output_foo_yaml_output_1#63	test_macros_data	uquery //:invalid	TARGETS.fixture=load("//source:defs.bzl", "echo_rule")\necho_rule(name = "invalid", arg = "$(output foo.yaml)")\n	1	stderr	contains	escape\sit\sas\s`\\$(output\s...)`	test_macros.rs:63
+test_unbound_artifact::test_unbound_artifact	test_unbound_artifact_data	build root//:action_with_unbound_artifact	-	nonzero	stderr	contains	error: Artifact must be bound by now	test_unbound_artifact.rs:18
+test_unbound_artifact::test_unbound_artifact_inside_tset	test_unbound_artifact_data	build root//:action_with_unbound_artifact	-	nonzero	stderr	contains	error: Artifact must be bound by now	test_unbound_artifact.rs:26
+test_uncategorized::test_cell_deletion#230	test_uncategorized_data/cell_delete	targets :	-	0	-	exit	-	test_uncategorized.rs:230
+test_uncategorized::test_cell_deletion#234	test_uncategorized_data/cell_delete	targets :	-	0	-	exit	-	test_uncategorized.rs:234
+test_write::test_write_files_fails_invalid_content	test_write_data/write_fails	build //:fails_on_invalid_contents	-	nonzero	stderr	contains	Type of parameter `content`	test_write.rs:139
+test_write::test_write_files_fails_invalid_output	test_write_data/write_fails	build //:fails_on_invalid_output	-	nonzero	stderr	contains	Type of parameter `output`	test_write.rs:147

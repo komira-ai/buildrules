@@ -320,7 +320,7 @@ const deep_defs =
 
 test "cmd_args: lists and cmd_args nested past the evaluator's limit are refused, not followed" {
     try expectShowsRefused(deep_defs, "cmd_args(deep_list())", "cmd_args: a list nested more than 1000 deep");
-    try expectShowsRefused(deep_defs, "deep_args().inputs", "cmd_args: arguments nested more than 1000 deep");
+    try expectShowsRefused(deep_defs, "deep_args().inputs", "Recursion limit exceeded: cmd_args: arguments nested more than 1000 deep");
     try expectShowsRefused(deep_defs, "get_args(deep_args())", "cmd_args: arguments nested more than 1000 deep");
 }
 

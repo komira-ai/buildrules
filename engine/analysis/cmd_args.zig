@@ -24,7 +24,8 @@
 //! only an output whose path is made from its content stays an input, needed for its path only, and its outputs are none; a hidden one
 //! of those is refused (``Artifact(s) {"<repr>", ...} are content-based and `hidden` under `ignore_artifacts`: nothing renders them,
 //! so nothing would carry their content to the action``). Under `experimental_salt_hidden` the hidden values are inputs needed for
-//! their digest only. Lists and `cmd_args` nested past the evaluator's limit (`max_nesting`) are refused, not followed.
+//! their digest only. Lists and `cmd_args` nested past the evaluator's limit (`max_nesting`) are refused, not followed; the walk of what
+//! a command reads says so in Buck2's words first (``Recursion limit exceeded: cmd_args: arguments nested more than 1000 deep``).
 //!
 //! A transitive set's arguments projection (`TransitiveSetArgsProjection`, engine/tset) is an argument too (`Projection`): it stands for
 //! the projected value of each node its traversal visits, in that order, each a command-line argument or a list of them. A command made
@@ -628,7 +629,9 @@ pub fn walk(ev: *Eval, v: Value, into: *Collected) Error!void {
 }
 
 fn visit(ev: *Eval, v: Value, scope: ?*const Scope, into: *Collected, depth: usize) Error!void {
-    if (depth == eval.value.max_nesting) return ev.fail("cmd_args: arguments nested more than {} deep", &.{.{ .u = eval.value.max_nesting }});
+    // Buck2's words lead: its visit of what a command line reads stops at its recursion limit (a `cmd_args` that holds itself in
+    // `hidden` is the case of tests/core/build/actions test_artifact_cycle).
+    if (depth == eval.value.max_nesting) return ev.fail("Recursion limit exceeded: cmd_args: arguments nested more than {} deep", &.{.{ .u = eval.value.max_nesting }});
     if (Artifact.fromValue(v)) |x| {
         try visitInput(ev, x, scope, into);
         // What the artifact carries is read with it (Buck2's `StarlarkDeclaredArtifact::visit_artifacts`).
