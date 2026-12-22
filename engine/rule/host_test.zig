@@ -144,3 +144,20 @@ test "host: with none, its names are not globals" {
     try t.expect(std.mem.startsWith(u8, got, "error: "));
     try t.expect(std.mem.indexOf(u8, got, "Variable `") != null);
 }
+
+test "host: a global of the host replaces the language's and the engine's of its name, in a file and in __buck2_builtins__" {
+    const mine = [_]eval.value.Named{
+        .{ .name = "len", .value = .{ .string = "host len" } },
+        .{ .name = "sha1", .value = .{ .string = "host sha1" } },
+    };
+    const fs = [_][2][]const u8{
+        .{ "rules/defs.bzl", kit.defs_bzl },
+        .{ "pkg/RULES", "load(\"//rules:defs.bzl\", \"simple\")\nsimple(name = \"x\", out = \" \".join([len, sha1, str(__buck2_builtins__.sha1 == sha1), str(hasattr(__buck2_builtins__, \"len\"))]))\n" },
+    };
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const o: kit.Options = .{ .natives = .{ .globals = &mine } };
+    const got = try kit.evaluate(arena.allocator(), &fs, o);
+    try t.expect(std.mem.indexOf(u8, got, "\"out\":\"host len host sha1 True False\"") != null);
+    try kit.sweep(&fs, o, got);
+}

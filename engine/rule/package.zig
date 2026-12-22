@@ -430,25 +430,64 @@ pub const Host = struct {
         named.appendAssumeCapacity(.{ .name = "transition", .value = transition_v });
         named.appendSliceAssumeCapacity(members.items[1..]);
         // The stubs first, so that a module that implements one replaces it.
-        const with_stubs = try layer(a, try layer(a, eval.builtins.universe, &@import("stubs.zig").globals), named.items);
-        const all = try layer(a, try layer(a, with_stubs, &@import("load_natives.zig").globals), h.natives.globals);
-        return withBuiltins(a, all);
+        return globalsOf(a, eval.builtins.universe, &.{ &@import("stubs.zig").globals, named.items, &@import("load_natives.zig").globals, h.natives.globals });
     }
 };
 
-/// `all` with `__buck2_builtins__`, Buck2's namespace of its natives (globals.rs, `base_globals`): every name of `all` but those of
-/// starlark-rust's standard globals, which Buck2 does not repeat there.
-fn withBuiltins(a: Allocator, all: eval.resolve.Predeclared) Allocator.Error!eval.resolve.Predeclared {
-    var names: std.ArrayList([]const u8) = .empty;
-    var values: std.ArrayList(Value) = .empty;
-    for (all.names, all.values) |n, v| {
-        if (isStandard(n)) continue;
-        try names.append(a, n);
-        try values.append(a, v);
+/// The globals of every file, sorted by name: `base` (the language's universe) with each of `overs` laid over it in turn, a name of a later
+/// one replacing the same name of an earlier one, and `__buck2_builtins__`, Buck2's namespace of its natives (globals.rs, `base_globals`):
+/// every one of them but starlark-rust's standard globals, which Buck2 does not repeat there. Every package evaluation makes them, so each
+/// array is allocated once, at its size.
+fn globalsOf(a: Allocator, base: eval.resolve.Predeclared, overs: []const []const eval.value.Named) Allocator.Error!eval.resolve.Predeclared {
+    var total: usize = base.names.len + 1;
+    for (overs) |o| total += o.len;
+    const all = try a.alloc(eval.value.Named, total);
+    var n: usize = 0;
+    for (base.names, base.values) |name, v| {
+        if (namedIn(overs, name)) continue;
+        all[n] = .{ .name = name, .value = v };
+        n += 1;
+    }
+    for (overs, 1..) |o, later| {
+        for (o) |x| {
+            if (namedIn(overs[later..], x.name)) continue;
+            all[n] = x;
+            n += 1;
+        }
+    }
+    std.mem.sort(eval.value.Named, all[0..n], {}, byName);
+    var kept: usize = 0;
+    for (all[0..n]) |x| kept += @intFromBool(!isStandard(x.name));
+    const ns_names = try a.alloc([]const u8, kept);
+    const ns_values = try a.alloc(Value, kept);
+    var j: usize = 0;
+    for (all[0..n]) |x| {
+        if (isStandard(x.name)) continue;
+        ns_names[j] = x.name;
+        ns_values[j] = x.value;
+        j += 1;
     }
     const ns = try a.create(eval.value.Struct);
-    ns.* = .{ .names = names.items, .values = values.items, .kind = .namespace };
-    return layer(a, all, &.{.{ .name = "__buck2_builtins__", .value = .{ .structure = ns } }});
+    ns.* = .{ .names = ns_names, .values = ns_values, .kind = .namespace };
+    // `__buck2_builtins__` into its place, the sorted ones after it moved up one.
+    const builtins: eval.value.Named = .{ .name = "__buck2_builtins__", .value = .{ .structure = ns } };
+    var at = n;
+    while (at > 0 and byName({}, builtins, all[at - 1])) : (at -= 1) all[at] = all[at - 1];
+    all[at] = builtins;
+    n += 1;
+    const names = try a.alloc([]const u8, n);
+    const values = try a.alloc(Value, n);
+    for (all[0..n], names, values) |x, *name, *v| {
+        name.* = x.name;
+        v.* = x.value;
+    }
+    return .{ .names = names, .values = values };
+}
+
+/// Whether one of `overs` has a global named `name`.
+fn namedIn(overs: []const []const eval.value.Named, name: []const u8) bool {
+    for (overs) |o| for (o) |x| if (std.mem.eql(u8, x.name, name)) return true;
+    return false;
 }
 
 /// starlark-rust's standard globals (`GlobalsBuilder::standard`): the language's, not Buck2's library extensions or natives.
