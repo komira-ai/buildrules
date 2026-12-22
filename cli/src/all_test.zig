@@ -23,6 +23,7 @@ test {
     _ = @import("cargo_platforms_test.zig");
     _ = @import("cargo_units_test.zig");
     _ = @import("cargo_walk_test.zig");
+    _ = @import("check_load_cmd_test.zig");
     _ = @import("contract_test.zig");
     _ = @import("ctx_test.zig");
     _ = @import("failclosed_test.zig");

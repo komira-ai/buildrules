@@ -428,6 +428,7 @@ pub fn getIndex(ev: *Eval, object: Value, index: Value) Error!Value {
         .range => |r| return Value.of(r.at(try indexOf(ev, object, index, @intCast(r.len())))),
         .enum_type => |t| return t.values[try indexOf(ev, object, index, t.values.len)],
         .builtin => |b| if (b.as_type) |t| if (try types.appliedValue(ev, t, index)) |a| return .{ .type = a },
+        .type => |t| if (try types.appliedValue(ev, t, index)) |a| return .{ .type = a },
         .dict => |d| return try d.get(ev, index) orelse ev.fail("key {} not in dict", &.{.{ .v = index }}),
         .host => |h| if (h.kind.index) |f| return f(ev, h.ptr, index),
         else => {},

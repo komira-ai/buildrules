@@ -302,7 +302,8 @@ fn isSnake(s: []const u8) bool {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // CommandExecutorConfig.
 
-pub const command_executor_config: eval.value.Builtin = .{ .name = "CommandExecutorConfig", .call = makeExecutorConfig };
+/// `CommandExecutorConfig(...)`; as a type (Buck2's `as_type`), the values it makes.
+pub const command_executor_config: eval.value.Builtin = .{ .name = "CommandExecutorConfig", .call = makeExecutorConfig, .as_type = &@import("typing.zig").executor_config };
 
 /// engine/config's `CommandExecutorConfig`, whose call binds the arguments.
 const config_executor = &config.providers.all[0];

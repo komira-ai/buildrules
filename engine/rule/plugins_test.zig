@@ -72,7 +72,7 @@ test "plugins.kind(): named by its global, written <plugin_kind _0> while its mo
 }
 
 test "plugins.All and the namespace, each written as Buck2 writes it" {
-    try expectOut("<all_plugins> AllPlugins PluginKind plugins All kind", "AR");
+    try expectOut("<all_plugins> AllPlugins PluginKind plugins All PluginKind kind", "AR");
 }
 
 test "a rule takes a plugin dependency, a dependency of plugins.All and uses_plugins of its kinds (defect: a kind refused as not one)" {

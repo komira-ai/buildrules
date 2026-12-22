@@ -200,19 +200,38 @@ pub fn isJson(v: Value) bool {
 
 /// The names Buck2 gives its types as globals, which a `.bzl` file writes in a type annotation (`def _impl(ctx: AnalysisContext) ->
 /// list[Provider]:`): each is the type of the host values whose kind has that name, but `Provider`, the type of every provider instance,
-/// a builtin's or one of `provider()`. Sorted. engine/anon gives `AnonTarget` and `AnonTargets` itself.
+/// a builtin's or one of `provider()`. Sorted. engine/anon gives `AnonTarget` and `AnonTargets` itself. A type whose values no module
+/// makes yet (`ActionErrorCtx` and `ActionSubError`, the arguments of an action's error handler) names them all the same, so that an
+/// annotation naming it loads; no value matches it.
 pub const type_names = [_][]const u8{
+    "ActionErrorCtx",
+    "ActionSubError",
     "AnalysisActions",
     "AnalysisContext",
     "Artifact",
+    "ArtifactTag",
+    "ArtifactValue",
+    "Attr",
     "CellPath",
+    "CellRoot",
+    "ConfiguredProvidersLabel",
+    "ConfiguredTargetLabel",
     "Dependency",
+    "DynamicValue",
     "Label",
     "OutputArtifact",
+    "ProjectRoot",
     "Promise",
     "Provider",
     "ProviderCollection",
+    "ProvidersLabel",
+    "ResolvedDynamicValue",
+    "ResolvedStringWithMacros",
+    "Select",
+    "TaggedCommandLine",
+    "TaggedValue",
     "TargetLabel",
+    "WriteJsonCliArgs",
 };
 
 /// `type_names` as globals: each a builtin whose `as_type` is its type. Called, each is refused, as Buck2 refuses calling a type.

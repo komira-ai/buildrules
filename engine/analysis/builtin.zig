@@ -82,7 +82,7 @@ pub fn of(comptime s: *const Spec) provider.Provider {
     };
     return .{ .name = s.name, .file = "", .fields = fields, .builtin = .{
         .spec = s,
-        .callable = provider.callableKind(callableName(s.name)),
+        .callable = provider.callableKind(callableName(s.name), s.name),
         .instance = provider.instanceKind(s.name),
     } };
 }

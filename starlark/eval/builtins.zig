@@ -1,10 +1,12 @@
 //! The predeclared names of every module (the universe): the constants `None`, `True` and `False`; the types that annotations name
-//! (`bool`, `dict`, `float`, `int`, `list`, `str`, `tuple`, and `typing.Any` and `typing.Callable`); the global functions of
+//! (`bool`, `dict`, `float`, `int`, `list`, `range`, `set`, `str`, `tuple`, and `typing.Any`, `typing.Callable`, `typing.Iterable` and
+//! `typing.Never`); the global functions of
 //! starlark-rust (`stdlib/funcs/other.rs`, `min_max.rs`, `zip.rs`, `values/types/num/globals.rs`, `values/types/string/globals.rs`,
 //! `values/typing/type_compiled/globals.rs`): `abs`, `all`, `any`, `chr`, `dir`, `enumerate`, `fail`, `getattr`, `hasattr`, `hash`,
 //! `isinstance`, `len`, `max`, `min`, `ord`, `print`, `range`, `repr`, `reversed`, `sorted`, `type` and `zip`, with `set` and `struct`,
 //! which are only made here (their methods are the builtins'); and the library extensions Buck2's dialects have: `record` and `field`
-//! (record.zig), `enum` (enums.zig), `partial` (partial.zig) and the namespace `json` (json.zig).
+//! (record.zig), `enum` (enums.zig), `partial` (partial.zig), the namespace `json` (json.zig), and `filter`, `map` and `namespace`
+//! (extra.zig).
 //! Parameters are bound by args.zig; a text that starlark-go's scripts check (starlark/conformance/data/eval_go) is starlark-go's.
 
 const std = @import("std");
@@ -25,6 +27,7 @@ const ops = @import("ops.zig");
 const types = @import("types.zig");
 const float = @import("float.zig");
 const resolve = @import("resolve.zig");
+const extensions = @import("extra.zig");
 const Eval = interp.Eval;
 const Error = interp.Error;
 
@@ -56,11 +59,11 @@ const b_min = builtin("min", minFn, null);
 const b_ord = builtin("ord", ordFn, null);
 const b_partial = builtin("partial", @import("partial.zig").partialFn, null);
 const b_print = builtin("print", printFn, null);
-const b_range = builtin("range", rangeFn, null);
+const b_range = builtin("range", rangeFn, &types.range);
 const b_record = builtin("record", @import("record.zig").recordFn, null);
 const b_repr = builtin("repr", reprFn, null);
 const b_reversed = builtin("reversed", reversedFn, null);
-const b_set = builtin("set", setFn, null);
+const b_set = builtin("set", setFn, &types.set);
 const b_sorted = builtin("sorted", sortedFn, null);
 const b_str = builtin("str", strFn, &types.str);
 const b_struct = builtin("struct", structFn, &types.structure);
@@ -68,7 +71,11 @@ const b_tuple = builtin("tuple", tupleFn, &types.tuple);
 const b_type = builtin("type", typeFn, null);
 const b_zip = builtin("zip", zipFn, null);
 
-var typing: value.Struct = .{ .names = &.{ "Any", "Callable" }, .values = &.{ .{ .type = &types.any }, .{ .type = &types.callable } }, .kind = .namespace };
+var typing: value.Struct = .{
+    .names = &.{ "Any", "Callable", "Iterable", "Never" },
+    .values = &.{ .{ .type = &types.any }, .{ .type = &types.callable }, .{ .type = &types.iterable }, .{ .type = &types.never } },
+    .kind = .namespace,
+};
 
 /// The universe, sorted by name.
 pub const universe: resolve.Predeclared = .{
@@ -87,6 +94,7 @@ pub const universe: resolve.Predeclared = .{
         "enumerate",
         "fail",
         "field",
+        "filter",
         "float",
         "getattr",
         "hasattr",
@@ -96,8 +104,10 @@ pub const universe: resolve.Predeclared = .{
         "json",
         "len",
         "list",
+        "map",
         "max",
         "min",
+        "namespace",
         "ord",
         "partial",
         "print",
@@ -129,6 +139,7 @@ pub const universe: resolve.Predeclared = .{
         .{ .builtin = &b_enumerate },
         .{ .builtin = &b_fail },
         .{ .builtin = &b_field },
+        .{ .builtin = &extensions.b_filter },
         .{ .builtin = &b_float },
         .{ .builtin = &b_getattr },
         .{ .builtin = &b_hasattr },
@@ -138,8 +149,10 @@ pub const universe: resolve.Predeclared = .{
         .{ .structure = &@import("json.zig").namespace },
         .{ .builtin = &b_len },
         .{ .builtin = &b_list },
+        .{ .builtin = &extensions.b_map },
         .{ .builtin = &b_max },
         .{ .builtin = &b_min },
+        .{ .builtin = &extensions.b_namespace },
         .{ .builtin = &b_ord },
         .{ .builtin = &b_partial },
         .{ .builtin = &b_print },

@@ -33,6 +33,12 @@ pages = ["docs/contract.md", "docs/rules-toml.md", "docs/pins.md", "docs/prelude
 name = "Known defects"
 pages = ["docs/cxx_defects.md"]
 
+# The natives of Buck2's prelude that the build engine gives every file as stubs, each failing when called, and the work that implements
+# each; engine/check_load's tests hold the table to the code.
+[[section]]
+name = "Prelude stubs"
+pages = ["docs/prelude-stubs.md"]
+
 # What the rules cost on a farm, measured: each page names its runs, its commands and what the numbers do not show.
 [[section]]
 name = "Measurements"

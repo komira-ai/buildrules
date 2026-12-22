@@ -5,14 +5,22 @@ load("@buildrules//rules/zig:zig.bzl", "zig_test")
 load("@buildrules//tools/scrub:defs.bzl", "scrub_files")
 
 # The cells the build engine reads, Buck2's prelude among them (docs/prelude-pin.md): the tests of engine/rules_toml and engine/tree check
-# the prelude's pin against the archive of its commit.
+# the prelude's pin against the archive of its commit, and those of engine/check_load load every .bzl file of it.
 export_file(
     name = "RULES.toml",
     src = "RULES.toml",
     visibility = [
+        "//engine/check_load:",
         "//engine/rules_toml:",
         "//engine/tree:",
     ],
+)
+
+# The natives the engine gives Buck2's prelude as stubs: engine/check_load's tests hold the table to engine/rule/stubs.zig.
+export_file(
+    name = "prelude-stubs.md",
+    src = "docs/prelude-stubs.md",
+    visibility = ["//engine/check_load:"],
 )
 
 # Read by the CI workflow check (ci/BUCK).

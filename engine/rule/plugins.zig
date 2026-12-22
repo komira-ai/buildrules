@@ -1,6 +1,7 @@
 //! `plugins`, the namespace every file sees (Buck2's `register_plugins`, app/buck2_interpreter_for_build/src/plugins.rs at the commit
-//! attrs.zig names): `plugins.kind()`, which makes a plugin kind, and `plugins.All`, which `attrs.dep(pulls_and_pushes_plugins = ...)`
-//! takes to pull and push the plugins of every kind.
+//! attrs.zig names): `plugins.kind()`, which makes a plugin kind, `plugins.All`, which `attrs.dep(pulls_and_pushes_plugins = ...)`
+//! takes to pull and push the plugins of every kind, and `plugins.PluginKind`, the type of the kinds in an annotation (calling it is
+//! refused).
 //!
 //! A plugin kind (type `PluginKind`) takes its name from the first global it is assigned to (`export_as`), as a provider does, and is
 //! the pair of that name and the file `plugins.kind()` was called in: `K = plugins.kind()` in `root//defs.bzl` is the kind
@@ -91,8 +92,23 @@ fn writeNamespace(_: *const anyopaque, w: *Writer, _: usize) Writer.Error!void {
 
 const b_kind: eval.value.Builtin = .{ .name = "kind", .call = kindFn };
 
+/// `plugins.PluginKind`, the type of the kinds (Buck2's `#[starlark_types(StarlarkPluginKind as PluginKind)]`), for annotations.
+const b_plugin_kind: eval.value.Builtin = .{ .name = "PluginKind", .call = callType, .as_type = &kind_type };
+
+const kind_type: eval.types.Type = .{ .custom = &.{ .name = "PluginKind", .id = 0, .matches = isKind } };
+
+fn isKind(_: u64, v: Value) bool {
+    return v == .host and v.host.kind == &kind_kind;
+}
+
+/// Calling a type is refused, as Buck2 refuses it.
+fn callType(ev: *Eval, _: ?Value, _: Args) Error!Value {
+    return ev.fail("Operation `call` not supported on type `type`", &.{});
+}
+
 fn namespaceAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Value {
     if (std.mem.eql(u8, name, "All")) return all;
+    if (std.mem.eql(u8, name, "PluginKind")) return .{ .builtin = &b_plugin_kind };
     if (!std.mem.eql(u8, name, "kind")) return null;
     const b = try ev.arena.create(eval.value.Bound);
     b.* = .{ .receiver = .{ .host = .{ .kind = &namespace_kind, .ptr = ptr } }, .method = &b_kind };
@@ -100,7 +116,7 @@ fn namespaceAttr(ev: *Eval, ptr: *const anyopaque, name: []const u8) Error!?Valu
 }
 
 fn namespaceNames(_: *Eval, _: *const anyopaque) Error![]const []const u8 {
-    return &.{ "All", "kind" };
+    return &.{ "All", "PluginKind", "kind" };
 }
 
 /// `plugins`, the value of the global.
