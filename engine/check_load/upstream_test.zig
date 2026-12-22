@@ -1,8 +1,8 @@
 //! Buck2's prelude at the commit RULES.toml pins (the archive of the commit, unpacked: engine/rules_toml's `:buck2`), loaded in the
 //! project testdata/RULES.toml describes. Every `.bzl` file of it loads but those testdata/excluded.txt lists, which fail as they fail in
-//! Buck2; the rules a build file gets from it are those testdata/buck2_rules.txt lists, which Buck2 printed for the same build file
-//! (testdata/rules_probe.star); the order the files are loaded in changes neither. The tests print what they found (`loaded N/M`, the
-//! stubs, the rules) to the test's log.
+//! Buck2; the rules a build file gets from it are those the pinned Buck2 release prints for the same build file
+//! (testdata/rules_probe.star) in this build (`:buck2_rules`, tools/buck2_cases/prelude_rules.zig); the order the files are loaded in
+//! changes neither. The tests print what they found (`loaded N/M`, the stubs, the rules) to the test's log.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

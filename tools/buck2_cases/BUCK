@@ -1,5 +1,6 @@
 # The program that runs a group of Buck2's test data against the engine (engine/testdata/README.md), and the runs the PR check builds. The
 # harness itself is the library //engine/testdata:testdata; this package opens the directories it reads.
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
 load("@buildrules//rules/coverage:zig_cover.bzl", "zig_coverage")
 load("@buildrules//rules/zig:zig.bzl", "zig_exe", "zig_test")
 load("@buildrules//rules:matrix.bzl", "group")
@@ -18,16 +19,40 @@ zig_test(
     zig = _ZIG,
 )
 
+zig_test(
+    name = "prelude_rules_unit",
+    src = "prelude_rules_test.zig",
+    imports = ["prelude_rules.zig"],
+    exec_tools = {"BUCK2_STAND_IN": ":prelude_rules_stand_in"},
+    zig = _ZIG,
+)
+
+# What prelude_rules_unit runs in place of Buck2.
+zig_exe(
+    name = "prelude_rules_stand_in",
+    src = "prelude_rules_stand_in.zig",
+    zig = _ZIG,
+)
+
 group(
     name = "tests",
-    deps = [":sys_unit"],
+    deps = [
+        ":prelude_rules_unit",
+        ":sys_unit",
+    ],
     visibility = ["PUBLIC"],
 )
 
-# main.zig only forwards its arguments and streams to the library's `entry`, and is compiled into no unit test.
+# main.zig and prelude_rules_main.zig only forward their arguments and streams to `entry`, and are compiled into no unit test.
 zig_coverage(
-    test_targets = [":sys_unit"],
-    expect = ["tools/buck2_cases/sys.zig"],
+    test_targets = [
+        ":prelude_rules_unit",
+        ":sys_unit",
+    ],
+    expect = [
+        "tools/buck2_cases/prelude_rules.zig",
+        "tools/buck2_cases/sys.zig",
+    ],
 )
 
 # The program, built only when the unit tests passed.
@@ -72,5 +97,27 @@ zig_exe(
         "validation",
     ]
 ]
+
+# The program that writes the rules Buck2 gives a build file from its prelude (prelude_rules.zig), built only when its unit tests passed,
+# and the Buck2 release it runs: linux x86_64's file of the release built from the commit RULES.toml pins for the prelude
+# (`buck2 2026-09-14-6507dd157a6f81a810c48583edf1758dd0c337c5`, docs/prelude-pin.md), so that the prelude's files and the natives
+# they name are of one commit. tools/buck2 pins a later release, which lacks natives of this prelude (`warning`). engine/check_load's
+# `:buck2_rules` runs them (defs.bzl's `prelude_rules`).
+zig_exe(
+    name = "prelude_rules",
+    src = "prelude_rules_main.zig",
+    imports = ["prelude_rules.zig"],
+    unit_tests = [":prelude_rules_unit", _ZIG_VERSION],
+    zig = _ZIG,
+    visibility = ["PUBLIC"],
+)
+
+pinned_file(
+    name = "buck2_release.zst",
+    url = "https://github.com/facebook/buck2/releases/download/2026-09-15/buck2-x86_64-unknown-linux-gnu.zst",
+    sha256 = "1268fce33fb61273091dd5dd8c60b65de1521a3caa36b88983813e882b7ffd89",
+    size_bytes = 39587698,
+    visibility = ["PUBLIC"],
+)
 
 scrub_files()
