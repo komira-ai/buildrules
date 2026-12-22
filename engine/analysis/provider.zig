@@ -63,7 +63,8 @@ pub const Provider = struct {
     fields: []const Field,
     /// Null for a provider `provider()` made.
     builtin: ?Builtin = null,
-    /// The type it names in a type annotation (`info: FooInfo`), its instances: set when a global names it (`exportProvider`).
+    /// The type it names in a type annotation (`info: FooInfo`), its instances: set when a global names it (`exportProvider`); a builtin's
+    /// is `builtinType` (`custom` unused).
     custom: eval.types.Custom = .{ .name = "", .id = 0, .matches = isInstanceOf },
     ty: Type = .any,
 
@@ -96,26 +97,23 @@ pub const not_bound = "The result of `provider()` must be assigned to a top-leve
 pub const kind: eval.value.HostKind = .{ .name = "ProviderCallable", .repr = writeProvider, .call = callProvider, .export_as = exportProvider, .as_type = userType };
 
 /// The kind of a builtin provider, named `name` (Buck2's callable type, `run_info_callable`); in a type annotation it names the type of
-/// its instances, named `instance` (`info: RunInfo`), as Buck2's builtin providers do.
-pub fn callableKind(comptime name: []const u8, comptime instance: []const u8) eval.value.HostKind {
-    return .{ .name = name, .repr = writeProvider, .call = callProvider, .as_type = BuiltinType(instance).asType };
+/// its instances (`info: RunInfo`), as Buck2's builtin providers do: the provider's `ty` (`builtinType`).
+pub fn callableKind(comptime name: []const u8) eval.value.HostKind {
+    return .{ .name = name, .repr = writeProvider, .call = callProvider, .as_type = userType };
 }
 
-/// The type of the instances of the builtin provider `name`.
-fn BuiltinType(comptime name: []const u8) type {
-    return struct {
-        const ty: Type = .{ .custom = &.{ .name = name, .id = 0, .matches = matches } };
-        fn asType(_: *const anyopaque) ?*const Type {
-            return &ty;
-        }
-        fn matches(_: u64, v: Value) bool {
-            const i = Instance.fromValue(v) orelse return false;
-            return i.isBuiltin(name);
-        }
-    };
+/// The type of the instances of the builtin provider `name`, its `ty`: its id is the hash of the name (`isBuiltinNamed`).
+pub fn builtinType(comptime name: []const u8) Type {
+    return .{ .custom = &.{ .name = name, .id = comptime std.hash.Wyhash.hash(0, name), .matches = isBuiltinNamed } };
 }
 
-/// The type a user provider names: its instances, once a global named it; null (no type) before.
+/// Whether `v` is an instance of the builtin provider whose name hashes to `id`.
+fn isBuiltinNamed(id: u64, v: Value) bool {
+    const i = Instance.fromValue(v) orelse return false;
+    return i.provider.builtin != null and std.hash.Wyhash.hash(0, i.provider.name.?) == id;
+}
+
+/// The type a provider names: its instances (`ty`), once a global named it (a builtin always has its name); null (no type) before.
 fn userType(ptr: *const anyopaque) ?*const Type {
     const p = providerOf(ptr);
     if (p.name == null) return null;
@@ -126,7 +124,7 @@ fn userType(ptr: *const anyopaque) ?*const Type {
 fn isInstanceOf(id: u64, v: Value) bool {
     const i = Instance.fromValue(v) orelse return false;
     const p: *const Provider = @ptrFromInt(id);
-    return i.provider == p or (i.provider.builtin == null and i.provider.name != null and i.provider.same(p));
+    return i.provider == p or (i.provider.builtin == null and i.provider.same(p));
 }
 
 /// The kind of an instance of a builtin provider: `type(RunInfo())` is `RunInfo`.

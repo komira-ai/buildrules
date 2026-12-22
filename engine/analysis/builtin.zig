@@ -80,9 +80,9 @@ pub fn of(comptime s: *const Spec) provider.Provider {
         const final = out;
         break :blk &final;
     };
-    return .{ .name = s.name, .file = "", .fields = fields, .builtin = .{
+    return .{ .name = s.name, .file = "", .fields = fields, .ty = provider.builtinType(s.name), .builtin = .{
         .spec = s,
-        .callable = provider.callableKind(callableName(s.name), s.name),
+        .callable = provider.callableKind(callableName(s.name)),
         .instance = provider.instanceKind(s.name),
     } };
 }
@@ -194,6 +194,8 @@ pub const all = blk: {
     var out: [groups.len]provider.Provider = undefined;
     @setEvalBranchQuota(100_000);
     for (groups, &out) |s, *p| p.* = of(s);
+    // `builtinType` tells the builtins apart by the hash of the name: no two may share one.
+    for (out, 0..) |x, i| for (out[0..i]) |y| if (x.ty.custom.id == y.ty.custom.id) @compileError("two builtin providers' names hash alike: " ++ x.name.? ++ ", " ++ y.name.?);
     std.mem.sortUnstable(provider.Provider, &out, {}, byName);
     const final = out;
     break :blk final;

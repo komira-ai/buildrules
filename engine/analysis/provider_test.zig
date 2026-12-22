@@ -286,7 +286,7 @@ test "provider: a provider names the type of its instances in an annotation, a b
 }
 
 test "provider: isinstance of a provider is whether the value is an instance of it, a builtin's or one `provider()` made" {
-    try expectShows(type_defs, "[isinstance(MyInfo(x = 1), MyInfo), isinstance(OtherInfo(y = 1), MyInfo), isinstance(RunInfo(), RunInfo), isinstance(MyInfo(x = 1), RunInfo)]", "[True, False, True, False]");
+    try expectShows(type_defs, "[isinstance(MyInfo(x = 1), MyInfo), isinstance(OtherInfo(y = 1), MyInfo), isinstance(RunInfo(), RunInfo), isinstance(MyInfo(x = 1), RunInfo), isinstance(RunInfo(), MyInfo), isinstance(1, MyInfo), isinstance(1, RunInfo)]", "[True, False, True, False, False, False, False]");
 }
 
 test "provider: a provider no global names yet names no type" {
