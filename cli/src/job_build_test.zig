@@ -1,13 +1,16 @@
 //! job-build: `buildrules job-build` runs the target job (engine/job/target_job.zig, whose own tests hold what the job does) over a tree
 //! and a store directory: the usage lists it; a target of writes is built (exit 0, `built`), then found (`hit`), with the cutoff against a
-//! trunk's digest; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, a dynamic step not run, a
-//! failed command (its log's digests printed) and an action with no sandbox are exit 1; a call of the store that failed is exit 3, and an
-//! object the store gave that is not one is exit 4.
+//! trunk's digest; with --request its events are written to the request's log; a target with a dynamic step is built, the step run in
+//! the job; each flag's refusal is exit 2, as is a key that is not the target's; a refused build, dynamic steps past
+//! --dynamic-max-rounds, a dynamic step that cannot run (each step and action not run printed), a failed command (its log's digests
+//! printed) and an action with no sandbox are exit 1; a call of the store that failed is exit 3, and an object the store gave that is
+//! not one is exit 4.
 
 const std = @import("std");
 const kit = @import("testkit.zig");
 const main = @import("main.zig");
 const job_build = @import("job_build.zig");
+const Ctx = @import("ctx.zig").Ctx;
 const job = @import("job");
 const events = @import("events");
 const tree = @import("query").tree;
@@ -49,7 +52,8 @@ const cfg_build =
     \\
 ;
 
-/// `note` writes a file; `use` writes a file and depends on its `deps`; `cc` runs a command; `dyn` writes a file a dynamic step reads.
+/// `note` writes a file; `use` writes a file and depends on its `deps`; `cc` runs a command; `dyn` writes a file a dynamic step reads;
+/// `endless` has a step that registers itself again for ever; `lost` writes the file its step reads, then runs a command (`Forgets`).
 const defs_bzl =
     \\def _note(ctx):
     \\    return [DefaultInfo(default_output = ctx.actions.write(ctx.label.name + ".txt", "note " + ctx.label.name))]
@@ -71,15 +75,35 @@ const defs_bzl =
     \\    ctx.actions.copy_file("copy.txt", out)
     \\    return [DefaultInfo(default_output = out)]
     \\dyn = rule(impl = _dyn, attrs = {})
+    \\def _again(ctx, artifacts, outputs):
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [list(outputs.values())[0].as_output()], f = _again)
+    \\def _endless(ctx):
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    ctx.actions.dynamic_output(dynamic = [], outputs = [out.as_output()], f = _again)
+    \\    return [DefaultInfo(default_output = out)]
+    \\endless = rule(impl = _endless, attrs = {})
+    \\def _lost(ctx):
+    \\    mid = ctx.actions.write("mid.txt", "lost")
+    \\    gone = ctx.actions.declare_output("gone")
+    \\    ctx.actions.run(cmd_args("forget", gone.as_output()), category = "forget")
+    \\    out = ctx.actions.declare_output("out.txt")
+    \\    def f(ctx, artifacts, outputs):
+    \\        ctx.actions.write(outputs[out].as_output(), artifacts[mid].read_string())
+    \\    ctx.actions.dynamic_output(dynamic = [mid], outputs = [out.as_output()], f = f)
+    \\    ctx.actions.copy_file("copy.txt", out)
+    \\    return [DefaultInfo(default_output = gone)]
+    \\lost = rule(impl = _lost, attrs = {})
     \\
 ;
 
 const p_build =
-    \\load("//p:defs.bzl", "note", "use", "cc", "dyn")
+    \\load("//p:defs.bzl", "note", "use", "cc", "dyn", "endless", "lost")
     \\note(name = "n")
     \\use(name = "u", deps = [":n"])
     \\cc(name = "c")
     \\dyn(name = "d")
+    \\endless(name = "e")
+    \\lost(name = "l")
     \\
 ;
 
@@ -200,6 +224,8 @@ test "job-build: each flag's refusal is a usage error" {
         .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--dep", "x=12" }), .says = "--dep x=12: the key is not 64 hexadecimal digits" },
         .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--trunk", "zz" }), .says = "--trunk zz: not 64 hexadecimal digits" },
         .{ .argv = try flags(h.a(), "//p:n", "12", &.{}), .says = "--key 12: not 64 hexadecimal digits" },
+        .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--dynamic-max-rounds", "0" }), .says = "--dynamic-max-rounds 0: not a number of at least 1" },
+        .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--dynamic-max-rounds", "many" }), .says = "--dynamic-max-rounds many: not a number of at least 1" },
         .{ .argv = try flags(h.a(), "//p:n", zeros, &.{ "--request", "Bad" }), .says = "--request Bad: lowercase letters" },
         .{ .argv = &.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "ci", "--class", "friend", "--key", zeros }, .says = "--class friend: trusted or untrusted" },
         .{ .argv = &.{ "job-build", "--tree", "repo", "--store", "store", "--target", "//p:n", "--platform", "//cfg:linux", "--principal", "Ci", "--class", "trusted", "--key", zeros }, .says = "--principal Ci: lowercase letters" },
@@ -226,7 +252,7 @@ test "job-build: a key that is not the target's is a usage error, and nothing is
     try t.expect(!h.has("store/ns"));
 }
 
-test "job-build: a refused target, a dependency's providers, an action with no sandbox and a dynamic step not run are exit 1" {
+test "job-build: a refused target, a dependency's providers and an action with no sandbox are exit 1" {
     const h = try harness();
     defer h.destroy();
     const missing = h.run(try flags(h.a(), "//p:nope", zeros, &.{}));
@@ -244,15 +270,73 @@ test "job-build: a refused target, a dependency's providers, an action with no s
     const cc = h.run(try flags(h.a(), "//p:c", &c.hex, &.{}));
     try t.expectEqual(@as(u8, 1), cc.code);
     try t.expectEqualStrings("buildrules: job-build: action `cc` runs a process, and this command has no sandbox to run it in\n", cc.err);
+}
 
+test "job-build: a target's dynamic step runs in the job, then the copy of what it wrote, and the target is built" {
+    const h = try harness();
+    defer h.destroy();
     const d = try keyOf(h, "//p:d");
-    const dyn = h.run(try flags(h.a(), "//p:d", &d.hex, &.{}));
-    try t.expectEqual(@as(u8, 1), dyn.code);
-    try t.expect(kit.contains(dyn.err, "buildrules: job-build: dynamic step 0 (root//p/defs.bzl f) has not run\n"));
-    // The deferred action is named by its category and its identifier, which names its output.
-    try t.expect(kit.contains(dyn.err, "buildrules: job-build: action `copy "));
-    try t.expect(kit.contains(dyn.err, "copy.txt` waits for a dynamic step\n"));
-    try t.expect(std.mem.endsWith(u8, dyn.err, "buildrules: job-build: the target's dynamic steps have not run: no result was stored\n"));
+    const r = h.run(try flags(h.a(), "//p:d", &d.hex, &.{}));
+    try t.expectEqualStrings("", r.err);
+    try t.expectEqual(@as(u8, 0), r.code);
+    // The write of mid.txt, the step's write of out.txt and the copy, all in-process.
+    try t.expect(std.mem.endsWith(u8, r.out, " shared written ran 3\n"));
+}
+
+test "job-build: dynamic steps past --dynamic-max-rounds are exit 1, naming the step not run, and nothing is stored" {
+    const h = try harness();
+    defer h.destroy();
+    const e = try keyOf(h, "//p:e");
+    const r = h.run(try flags(h.a(), "//p:e", &e.hex, &.{ "--dynamic-max-rounds", "2" }));
+    try t.expectEqual(@as(u8, 1), r.code);
+    try t.expectEqualStrings(try std.fmt.allocPrint(h.a(), "buildrules: job-build: {s}: its dynamic steps did not end within 2 rounds (--dynamic-max-rounds); not run: dynamic step 2 (root//p/defs.bzl _again)\n", .{e.label}), r.err);
+    try t.expect(!h.has(try std.fmt.allocPrint(h.a(), "store/ns/shared/tr/{s}", .{&e.hex})));
+}
+
+/// A sandbox whose command deletes the blob of `bytes` from the store at `dir` (as a store that lost it), then writes its one output.
+const Forgets = struct {
+    dir: std.fs.Dir,
+    bytes: []const u8,
+
+    fn sandbox(f: *Forgets) job.executor.Sandbox {
+        return .{ .ctx = f, .vtable = &.{ .run = run } };
+    }
+
+    fn run(ctx: *anyopaque, a: std.mem.Allocator, _: job.executor.Request) anyerror!job.executor.Finished {
+        const f: *Forgets = @ptrCast(@alignCast(ctx));
+        try f.dir.deleteFile(try std.fmt.allocPrint(a, "cas/l/{s}", .{&sha(f.bytes)}));
+        return .{ .status = .{ .exited = 0 }, .outputs = try a.dupe(job.executor.Produced, &.{.{ .file = .{ .mode = 0o644, .bytes = "x" } }}) };
+    }
+};
+
+/// The job of `//p:l` over the harness `h`, whose command forgets the file its step reads, with `c`'s streams.
+fn runLost(h: *kit.Harness, c: *Ctx) !u8 {
+    const l = try keyOf(h, "//p:l");
+    var store_dir = try h.tmp.dir.openDir("store", .{});
+    defer store_dir.close();
+    var forgets: Forgets = .{ .dir = store_dir, .bytes = "lost" };
+    var counter: Counter = .{};
+    return job_build.runWith(c, (try flags(h.a(), "//p:l", &l.hex, &.{}))[1..], main.version, forgets.sandbox(), counter.clock());
+}
+
+test "job-build: a dynamic step whose file the store lost is exit 1: each step not run and what it waits for, and each action not run; with streams that fail, still exit 1" {
+    const h = try harness();
+    defer h.destroy();
+    const code = try runLost(h, &h.ctx);
+    const err = h.err.written();
+    try t.expectEqual(@as(u8, 1), code);
+    try t.expect(kit.contains(err, "buildrules: job-build: dynamic step 0 (root//p/defs.bzl f) waits for "));
+    try t.expect(kit.contains(err, "/mid.txt\nbuildrules: job-build: action `copy "));
+    try t.expect(kit.contains(err, "copy.txt` has not run\n"));
+    try t.expect(std.mem.endsWith(u8, err, "buildrules: job-build: the target's dynamic steps cannot all run: no result was stored\n"));
+
+    const h2 = try harness();
+    defer h2.destroy();
+    var failing = std.Io.Writer.failing;
+    var c = h2.ctx;
+    c.out = &failing;
+    c.err = &failing;
+    try t.expectEqual(@as(u8, 1), try runLost(h2, &c));
 }
 
 /// A sandbox whose command ends as `status` says, having written to stdout and stderr.

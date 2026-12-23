@@ -1,6 +1,7 @@
 //! The events the target job (target_job.zig) writes to its stream (engine/events), read back as `buildrules log` reads them: the
 //! sequence of a build, of a hit and of a build whose actions were all found in the cache; a failed command with its log's digests in the
-//! build report; each status a failure carries; a refusal and a dynamic step not run; no stream, no event; an error of the store while an
+//! build report; each status a failure carries; a refusal, a target whose dynamic steps run, and a dynamic step that cannot run; no
+//! stream, no event; an error of the store while an
 //! event is written, which is the store's; and the allocation and store sweeps over a job that writes events.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -320,16 +321,38 @@ test "target job events: a refused job writes its start and a finish with the re
     try t.expectEqualStrings("Jobs: 1 (cached: 0, ran: 0, failed: 1)", try x.follower.summary().line(a));
 }
 
-test "target job events: a dynamic step not run writes its round and a pending finish (defect: a pending job reported as built)" {
+test "target job events: a target whose dynamic step runs writes each action, the step's among them, and a built finish with its outputs (defect: a step's action left out of the log)" {
     var ar = arena();
     defer ar.deinit();
     const a = ar.allocator();
     var r: rk.Repo = undefined;
-    try r.init(a, try tf.filesWith(a, &.{}, &.{ .{ "p/defs.bzl", tf.dynamic_defs }, .{ "p/RULES", tf.bare_build } }));
+    try r.init(a, try dynamicFiles(a));
     var c: Counter = .{};
     const x = try runEvents(&r, "//p:a", rk.trusted, "r1", &c);
+    try t.expect(x.outcome == .built);
+    // The write of `mid.txt`, the step's write of `out.txt` and the copy all run in-process: no process is started.
+    try expectKinds(a, &x, &.{ .job_start, .action_end, .action_end, .action_end, .finish });
+    const fin = x.at(4).body.finish;
+    try t.expectEqual(events.record.Outcome.built, fin.outcome);
+    try t.expectEqual(@as(u64, 3), fin.ran);
+    try t.expectEqual(@as(usize, 3), fin.outputs.len);
+    try t.expectEqual(x.outcome.built.digest, fin.result.?);
+}
+
+test "target job events: a dynamic step that cannot run writes its round and a pending finish (defect: a pending job reported as built)" {
+    var ar = arena();
+    defer ar.deinit();
+    const a = ar.allocator();
+    var r: rk.Repo = undefined;
+    try r.init(a, try dynamicFiles(a));
+    var c: Counter = .{};
+    // The job reads a store that has lost every blob, so the step never has the bytes of `mid.txt`; the log is in the store itself.
+    var in = r.inputs("//p:a", rk.trusted, try r.keyOf("//p:a", rk.trusted));
+    var lossy: tf.Lossy = .{ .m = r.m, .hide_get = true };
+    in.store = lossy.store();
+    const x = try runIn(&r, in, "r1", &c);
     try t.expect(x.outcome == .pending);
-    // The write of `mid.txt` ran in-process; the copy that waits for the step did not.
+    // The write of `mid.txt` ran in-process; the step and the copy that waits for it did not.
     try expectKinds(a, &x, &.{ .job_start, .action_end, .dynamic_round, .finish });
     const round = x.at(2).body.dynamic_round;
     try t.expectEqual(@as(u64, 1), round.round);
@@ -420,6 +443,8 @@ const Scenario = struct {
     behave: kit.Fake.Behave = kit.echo,
     who: target_job.Who = rk.trusted,
     wrong_key: bool = false,
+    /// Whether the job reads the store through `Lossy`, which answers every blob as lost; its stream writes to the store itself.
+    lossy: bool = false,
     want: std.meta.Tag(target_job.Outcome),
 };
 
@@ -449,7 +474,8 @@ const scenarios = [_]Scenario{
     .{ .prep = buildFirstLoseRecord, .want = .built },
     .{ .behave = kit.fails, .want = .failed },
     .{ .wrong_key = true, .want = .refused },
-    .{ .files = dynamicFiles, .want = .pending },
+    .{ .files = dynamicFiles, .want = .built },
+    .{ .files = dynamicFiles, .lossy = true, .want = .pending },
 };
 
 /// The repository of `s` and the inputs of its job, its stream over the repository's store.
@@ -459,6 +485,11 @@ fn setup(s: Scenario, a: Allocator, r: *rk.Repo, c: *Counter) !target_job.Inputs
     r.fake.behave = s.behave;
     var in = r.inputs("//p:a", s.who, if (s.wrong_key) kit.sha("a key no target has") else try r.keyOf("//p:a", s.who));
     in.events = try streamOf(a, r.m.store(), "r1", in.expected, c);
+    if (s.lossy) {
+        const lossy = try a.create(tf.Lossy);
+        lossy.* = .{ .m = r.m, .hide_get = true };
+        in.store = lossy.store();
+    }
     return in;
 }
 
