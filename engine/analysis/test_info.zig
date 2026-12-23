@@ -112,7 +112,7 @@ pub const resource_kind: eval.value.HostKind = .{
     .attr_names = resourceAttrNames,
 };
 
-pub const required_local_resource: eval.value.Builtin = .{ .name = "RequiredTestLocalResource", .call = makeResource };
+pub const required_local_resource: eval.value.Builtin = .{ .name = "RequiredTestLocalResource", .call = makeResource, .as_type = &@import("typing.zig").required_local_resource };
 
 fn makeResource(ev: *Eval, _: ?Value, args: Args) Error!Value {
     var out: [3]?Value = undefined;

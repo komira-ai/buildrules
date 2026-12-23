@@ -15,6 +15,7 @@ test {
     _ = @import("defaults_test.zig");
     _ = @import("enums_test.zig");
     _ = @import("equality_test.zig");
+    _ = @import("extensions_test.zig");
     _ = @import("float_test.zig");
     _ = @import("frozen_test.zig");
     _ = @import("heap_test.zig");

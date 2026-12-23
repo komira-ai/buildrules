@@ -147,6 +147,12 @@ pub const Rules = struct {
     platform_detectors: []const PlatformDetector = &.{},
     npm: Npm = .{},
 
+    /// Whether RULES.toml declares the config key `key`.
+    pub fn declares(self: *const Rules, key: []const u8) bool {
+        for (self.config) |c| if (std.mem.eql(u8, c.name, key)) return true;
+        return false;
+    }
+
     /// The value of the config key `key`, read at `site`. A key RULES.toml does not declare is refused (`undeclared_config_key`) with the
     /// file and line of the read; the message is allocated from `arena`.
     pub fn readConfig(self: *const Rules, arena: Allocator, key: []const u8, site: Site, refusal: *Refusal) Error!ConfigValue {

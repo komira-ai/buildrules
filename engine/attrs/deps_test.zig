@@ -1,8 +1,8 @@
 //! Properties of the dependency kinds beyond one case of cases.tsv (deps.zig): a relative label is the absolute one, an unknown cell is
 //! named, a missing source is refused, `exec_dep` and `dep` differ in the node, `toolchain_dep` keeps its kind, each path a source check
 //! reads is read once and through the recording tree, a tree that cannot be read is named, a value read with no labels is refused, the
-//! kinds a later part of the engine cannot read yet say so, `attrs.dep` keeps its plugin kinds, and the namespace stops cleanly when an
-//! allocation is refused.
+//! kinds a later part of the engine cannot read yet say so, `attrs.dep` keeps its plugin kinds, `configuration_label` is a `dep`, and the
+//! namespace stops cleanly when an allocation is refused.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -44,6 +44,14 @@ test "exec_dep and dep differ in the node (flag kept)" {
         \\assert_eq(canonical(attrs.exec_dep(), ":t"), 'exec_dep("root//foo:t")')
         \\assert_eq(canonical(attrs.dep(), ":t"), 'dep("root//foo:t")')
     );
+}
+
+test "configuration_label is a dependency with no providers and no default, as Buck2 makes it" {
+    try kit.expectRuns(
+        \\assert_eq(repr(attrs.configuration_label(doc = "the platform")), repr(attrs.dep()))
+        \\assert_eq(canonical(attrs.configuration_label(), ":t"), 'dep("root//foo:t")')
+    );
+    try kit.expectError("attrs.configuration_label(default = \":t\")", "attrs.configuration_label: unexpected keyword argument \"default\"");
 }
 
 test "configured_dep is a pair of a dependency and the label of its platform" {

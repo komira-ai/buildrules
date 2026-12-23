@@ -7,6 +7,7 @@
 //! | `any` | `*, doc="", default` | `attrs.any()` |
 //! | `arg` | `*, json=False, default, doc="", anon_target_compatible=False` | `attrs.arg()`: a string read into its literals and macros (macros.zig; `json` is checked and not used, `anon_target_compatible` kept in the type for engine/anon) |
 //! | `bool` | `*, default, doc=""` | `attrs.bool()` |
+//! | `configuration_label` | `*, doc=""` | `attrs.dep()` with no providers, and no default (as Buck2 makes it) |
 //! | `configured_dep` | `*, providers=[], default, doc=""` | `attrs.tuple(attrs.dep(), attrs.label())`: a pair `(dep, platform)`, the dependency built for the platform (Buck2 coerces the same pair of strings) |
 //! | `default_only` | `inner, /, *, doc=""` | `inner` with its default, which a target may not set |
 //! | `dep` | `*, providers=[], pulls_plugins=[], pulls_and_pushes_plugins=[], default, doc=""` | `attrs.dep()`: a label, built in the target's configuration |
@@ -49,8 +50,6 @@
 //! `transition_dep`'s default is read in the file's cell too, but its refusal has no `Error coercing attribute default` context, as in
 //! Buck2. `pulls_and_pushes_plugins` takes a list or a tuple of plugin kinds, or the value the host says is `plugins.All` (every kind
 //! pulled and pushed: `pulls_plugins` is then checked and not kept, as in Buck2).
-//!
-//! Buck2's `configuration_label` is not here.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -106,6 +105,7 @@ const constructors = [_]Builtin{
     .{ .name = "any", .call = anyFn },
     .{ .name = "arg", .call = argFn },
     .{ .name = "bool", .call = boolFn },
+    .{ .name = "configuration_label", .call = configurationLabelFn },
     .{ .name = "configured_dep", .call = configuredDepFn },
     .{ .name = "default_only", .call = defaultOnlyFn },
     .{ .name = "dep", .call = depFn },
@@ -348,6 +348,15 @@ fn depFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
     const doc = try docOf(ev, out[4]);
     d.providers = try providerIds(ev, env, providers);
     return make(ev, env, .{ .dep = d }, out[3], doc);
+}
+
+/// `attrs.configuration_label(*, doc="")`: Buck2 makes it `AttrType::dep` with no providers, no plugins and no default.
+fn configurationLabelFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
+    var out: [1]?Value = undefined;
+    try eval.args.bind(ev, "attrs.configuration_label", args, &.{doc_param}, &out);
+    const env = envOf(self);
+    const doc = try docOf(ev, out[0]);
+    return make(ev, env, .{ .dep = .{ .kind = .dep } }, null, doc);
 }
 
 fn execDepFn(ev: *Eval, self: ?Value, args: Args) Error!Value {
