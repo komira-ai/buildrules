@@ -13,6 +13,11 @@ compiler emits v3 code on any worker. TEST actions of a target at level vN (N >=
 of that level (`ISA=x86-64-vN`), chosen by `exec_compatible_with = test_exec_compatible_with()`; the farm then schedules them on a
 worker that reports at least that level. x86-64-v1 is the baseline every x86-64 worker has, so it needs no platform of its own.
 
+A platform with no level passes no rustc flag (rustc's default for its target triple is the family's baseline) and zig's baseline (`zig_cpu`). Mojo is
+different: `mojo build` without `--target-cpu` compiles for the CPU of the worker that runs it, so one action key would hold different bytes on different
+workers, and a binary built on a worker with AVX-512 could stop with SIGILL on one without. A Mojo compile on a platform with no level is therefore given a
+fixed CPU of its OS and CPU (`MOJO_DEFAULT_CPU`; rules/mojo/target_cpu.bzl, `mojo_cpu_args`), never none.
+
 Verified on the farm: `rustc -C target-cpu=x86-64-vN` and `zig cc -mcpu=x86_64_vN` (docs/contract.md section 11).
 Mojo: the x86-64 spellings are verified on the farm (`mojo build --target-cpu x86-64-v3` is accepted and changes the test binary, rules/mojo); the Arm spellings are not.
 """
@@ -55,6 +60,20 @@ def isa_select(per_level, default):
     m = {isa_is(l): per_level(l) for l in ISA_LEVELS}
     m["DEFAULT"] = default
     return select(m)
+
+# The CPU of a Mojo compile on a platform with no ISA level, by its OS and CPU (the keys of rules/core/platform.bzl `by_os_cpu`; rules/mojo/target_cpu.bzl chooses). Linux x86_64: x86-64-v3 (AVX2, BMI2, FMA).
+# A test on such a platform asks for no `ISA` property, so it runs on any x86-64 worker: a farm whose x86-64 workers do not all run x86-64-v3 builds its Mojo tests
+# on a platform with a level (docs/contract.md, section 11). macOS arm64: the first Apple silicon generation, so a binary runs on
+# every Apple silicon Mac. Linux aarch64: the armv8.0-a row's CPU. A platform that states neither vocabulary takes linux x86_64's, as `by_host` does.
+MOJO_DEFAULT_CPU = {
+    "linux_aarch64": "generic",
+    "linux_x86_64": "x86-64-v3",
+    "macos_aarch64": "apple-m1",
+}
+
+def mojo_default_cpu_args(os_cpu):
+    """The `mojo build` flags of a platform with no ISA level whose OS and CPU are `os_cpu` (a key of `MOJO_DEFAULT_CPU`)."""
+    return ["--target-cpu", MOJO_DEFAULT_CPU[os_cpu]]
 
 def rustc_isa_flags():
     """rustc flags for the target's ISA level (empty on a platform without one: today's keys are unchanged)."""
